@@ -1,0 +1,122 @@
+⬆ trail 0.29.0 → 0.30.5 available: run `trail upgrade` (restart your agent after).
+⚠ the diff is over 400 KB; only the first 400 KB is checked
+checking 64 changed files against 148 learnings and 0 skills
+
+✗ core/CMakeLists.txt:154
+  brings back plugin process rust, which Jacob's learning ruled out
+  Jacob · Nov 14: Porting the plugin worker process to Rust: same speed,
+  more code for a subset of features; not decided either way.
+✗ core/clap-host/tests/HostTests.cpp:191
+  sets load to 0, which Jacob's learning warned about
+  Jacob · Nov 15: Reproduce with load, not alone: the test passes in 0.2
+  s by itself; 12 at once with 48 busy loops failed about 1 run in 30
+  before the fix, 0 of 480 after.
+✗ core/clap-host/tests/HostTests.cpp:447
+  changes load from 1 to 0
+  Jacob · Nov 16: The wake mirror is an atomic pointer (seq_cst, so a
+  wake and a mirror set cannot both miss each other; a plain load on
+  the audio path). carry_count is an atomic written relaxed under the
+  gate and read relaxed by
+● README.md:117
+  brings back plugin worker process, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 14: Porting the plugin worker process to Rust: same speed,
+  more code for a subset of features; not decided either way.
+● core/CMakeLists.txt:4
+  brings back engine core, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 16: The engine core's cost
+  (core/engine/rust/src/notes.rs): median of five plus a 2x guard, its
+  per-note value held 0.8 to 1.4 us loaded against 0.6 to 1.05 alone.
+● core/CMakeLists.txt:154
+  brings back voice fixture oscairn, which Jacob's learning ruled out
+  worth a look, can't fail the check: not on the base branch yet
+  Jacob · Nov 17: Bit-exact audio for the voice fixture and Oscairn's
+  plugins: they call libm (sin, exp, pow), whose last bits vary
+  between OS releases.
+● core/CMakeLists.txt:162
+  changes clap from 0 to 60
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 21: The CLAP hosts (C++ and Rust) ask draft 2's importance
+  only after a block with active_voices != 0 (no voice sounding: no
+  context sounding, the report is empty): the SDK helper's list() over
+  128 voices is saved at rest, on
+● core/CMakeLists.txt:218
+  sets set_tests_properties to 30, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 15: Lengthening the test's wait (5 s to 30 s): the value
+  never comes back, and 3000 passes under load ran past the test's 120
+  s limit, which is the likely cause of the macOS "Timeout" with no
+  FAIL line (not
+● core/clap-host/CMakeLists.txt:1
+  brings back engine core, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 16: The engine core's cost
+  (core/engine/rust/src/notes.rs): median of five plus a 2x guard, its
+  per-note value held 0.8 to 1.4 us loaded against 0.6 to 1.05 alone.
+● core/clap-host/README.md:3
+  brings back fixture oscairn plugin, which Jacob's learning ruled out
+  worth a look, can't fail the check: not on the base branch yet
+  Jacob · Nov 17: Bit-exact audio for the voice fixture and Oscairn's
+  plugins: they call libm (sin, exp, pow), whose last bits vary
+  between OS releases.
+● core/clap-host/README.md:3
+  brings back engine core, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 16: The engine core's cost
+  (core/engine/rust/src/notes.rs): median of five plus a 2x guard, its
+  per-note value held 0.8 to 1.4 us loaded against 0.6 to 1.05 alone.
+● core/clap-host/rust/src/bindings.rs:19
+  brings back rested block event, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 15: Pre-waking rested workers' audio threads at the start
+  of a block with input events (ring the doorbell, no request):
+  interleaved A/B 3x30 cycles, 5 effects: waking chain 157 us with it,
+  133 without, 97 rest off.
+● core/clap-host/rust/src/discovery.rs:2
+  brings back bit audio fixture, which Jacob's learning ruled out
+  worth a look, can't fail the check: not on the base branch yet
+  Jacob · Nov 17: Bit-exact audio for the voice fixture and Oscairn's
+  plugins: they call libm (sin, exp, pow), whose last bits vary
+  between OS releases.
+● core/clap-host/rust/src/discovery.rs:2
+  brings back read list plugin, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 21: Reading the importance lists lazily through the plugin
+  callback at choose time: core_importance.cpp hands the lists in
+  finish from a stack array, and a shared block is rewritten by the
+  worker once its next block starts; the core must take
+● core/clap-host/rust/src/discovery.rs:2
+  brings back plugin worker process, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 14: Porting the plugin worker process to Rust: same speed,
+  more code for a subset of features; not decided either way.
+● core/clap-host/rust/src/discovery.rs:5
+  brings back rest first note, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 27: A skip separate from rest that would not make the
+  first note cold: there is no such thing; not calling the worker is
+  what lets its thread park and its caches go cold.
+● core/clap-host/rust/src/discovery.rs:6
+  brings back binding local, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 17: Regenerating bindings.rs with the local bindgen
+  (CommandLineTools libclang): it rewrites every layout test's
+  formatting and the clap-host bindings too; only MADE_FROM's first
+  hash was edited, as before.
+● core/clap-host/rust/src/discovery.rs:31
+  brings back load thread, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 14: Moving the whole load to its own thread: ruled out by
+  the CLAP thread binding above.
+● core/clap-host/rust/src/discovery.rs:46
+  brings back give part, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 15: Give each part its own prepared sound.
+● core/clap-host/rust/src/discovery.rs:75
+  brings back unsafe drop, which Jacob's learning ruled out
+  worth a look, can't fail the check: not about this file
+  Jacob · Nov 16: Allowing `unsafe_op_in_unsafe_fn` to drop lines
+  (reverted earlier by the coordinator).
+
+· 3 conflicts · fix them, or say why in the commit message or PR description

@@ -1125,7 +1125,12 @@ void Session::fadeOut(const std::set<NodeId>& nodes) {
     for(double done=0;done<1;done=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()/fadeSeconds){
         graph_.setLiveGain(releaseSlot,float(1-done));std::this_thread::sleep_for(std::chrono::milliseconds(5));}
     graph_.setLiveGain(releaseSlot,0);
-    std::this_thread::sleep_for(std::chrono::duration<double>(2.0*maxFrames_/sampleRate_)); // its last ramp heard before an instance is taken over
+    // Its last ramp heard before an instance is taken over: two blocks the audio thread has rendered, not two blocks of the clock
+    // (issue 350: a callback held up under load had the fade at 5 % when the instances went, a cut of 0.01). A device whose audio
+    // has stopped is waited for no longer than the fade took.
+    const auto heard=framesProcessed_.load(std::memory_order_relaxed)+2*uint64_t(maxFrames_);
+    const auto until=std::chrono::steady_clock::now()+std::chrono::duration<double>(fadeSeconds);
+    while(framesProcessed_.load(std::memory_order_relaxed)<heard && std::chrono::steady_clock::now()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Session::unfade() { graph_.setLiveGain(releaseSlot,1);graph_.unfade(releaseSlot);graph_.commit(); }

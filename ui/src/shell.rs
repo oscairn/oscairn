@@ -612,6 +612,12 @@ pub fn library_files_dir(dir: PathBuf) {
     with_app(|a| a.library.set_files_dir(dir))
 }
 
+/// Tests: the folder the Setlist's file chooser starts in (a setlist exported).
+#[cfg(test)]
+pub fn setlist_files_dir(dir: PathBuf) {
+    with_app(|a| a.setlist.set_files_dir(dir))
+}
+
 /// A navigation action from any source, on the UI thread.
 #[cfg(test)]
 pub fn act(action: Action) {

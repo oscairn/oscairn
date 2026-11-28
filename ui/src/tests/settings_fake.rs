@@ -46,6 +46,16 @@ pub struct Audio {
     pub pending_rate: Option<u32>,
 }
 
+/// The capture buffer as a setting (issue #19): the saved length (0: Off) and the discrete choices — Off (0), 10, 15,
+/// 30, 60 and 120 where they fit the device's `max` — as `capture.buffer` answers them.
+#[derive(Clone, Debug)]
+pub struct Capture {
+    pub seconds: f64,
+    pub default: f64,
+    pub max: f64,
+    pub choices: Vec<f64>,
+}
+
 /// A MIDI input as the engine keeps it.
 #[derive(Clone, Debug)]
 pub struct Port {
@@ -94,6 +104,8 @@ enum JobKind {
 
 pub struct Settings {
     pub audio: Audio,
+    /// The capture buffer as a setting (issue #19): what `capture.buffer` answers and changes.
+    pub capture: Capture,
     pub ports: Vec<Port>,
     /// Keys: name, public key.
     pub keys: Vec<(String, String)>,
@@ -162,6 +174,7 @@ impl Settings {
                 cannot_open: vec![],
                 pending_rate: None,
             },
+            capture: Capture { seconds: 30., default: 30., max: 120., choices: vec![0., 10., 15., 30., 60., 120.] },
             ports: vec![],
             keys: vec![],
             repos: vec![Repo { address: "https://packages.oscairn.org".into(), name: "Oscairn".into(), key: "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841".into(), origin: "official".into(), enabled: true }],
@@ -579,6 +592,25 @@ impl Settings {
                 Ok(self.audio_json(self.audio.rate))
             }
             "audio.set" => self.audio_set(p),
+            // capture.buffer (json_rpc.cpp:785-807, issue #19): `{}` answers the saved choice and the discrete ones
+            // (Off 0 or up to the device's max); `{seconds}` saves a choice, a value that is not one is -32602.
+            "capture.buffer" => {
+                if p.get("seconds").is_some() {
+                    self.fields(p, &["seconds"])?;
+                    let seconds = p["seconds"].as_f64().ok_or_else(|| refused(-32602, "Expected a number"))?;
+                    if !self.capture.choices.contains(&seconds) {
+                        return Err(refused(-32602, "capture is not one of the choices this device offers"));
+                    }
+                    self.capture.seconds = seconds;
+                    return Ok(json!({"accepted": true, "seconds": seconds, "memory": 0}));
+                }
+                self.fields(p, &[])?;
+                Ok(json!({
+                    "seconds": self.capture.seconds, "default": self.capture.default, "max": self.capture.max,
+                    "choices": self.capture.choices.iter().map(|s| json!({"seconds": s, "memory": 0})).collect::<Vec<_>>(),
+                    "memory": {},
+                }))
+            }
             m if m.starts_with("controllers.") => {
                 let r = self.controllers(m, p);
                 if r.is_ok() && m != "controllers.inputs" {

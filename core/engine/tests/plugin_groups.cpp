@@ -426,6 +426,7 @@ namespace
         float before = 0, after = 0; // part 3's loudest held block before the kill, and in the first whole stretch after it came back
         std::vector<uint32_t> compared; // those blocks
         uint32_t again = UINT32_MAX; // that stretch's first block
+        std::thread stalled; // the second run's stall of the instrument
         for(uint32_t b = 0; b < 2000 && !(back && b == again + 90); ++b)
         {
             std::this_thread::sleep_until(next += period);
@@ -442,11 +443,17 @@ namespace
             if(b > 350 && silent && held && w.peak(3) > 1e-4f && !back)
             {
                 back = true; again = (b / 100 + 1) * 100;
-                if(stall && tines.instrument > 0) std::thread([pid = pid_t(tines.instrument)] { kill(pid, SIGSTOP); std::this_thread::sleep_for(std::chrono::milliseconds(6)); kill(pid, SIGCONT); }).detach();
+                // Held until a block is seen missed, not for a fixed 6 ms: a machine that pauses the paced blocks as long as it
+                // pauses the instrument meets no stall at all (issue 350).
+                if(stall && tines.instrument > 0) stalled = std::thread([&, pid = pid_t(tines.instrument)] {
+                    const auto was = instrumentMisses(); kill(pid, SIGSTOP);
+                    for(const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1); instrumentMisses() == was && std::chrono::steady_clock::now() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    kill(pid, SIGCONT); });
             }
             if(b < 300 && held) { before = std::max(before, w.peak(3)); compared.push_back(b); }
             if(b >= again && held) { after = std::max(after, w.peak(3)); compared.push_back(b); }
         }
+        if(stalled.joinable()) stalled.join();
         // A miss is counted in the block it happened in, or as its answer is collected in the next.
         auto near = [&](uint32_t b, int p) { for(uint32_t x = b ? b - 1 : 0; x <= b + 1 && x < missed.size(); ++x) if(missed[x][size_t(p)]) return true; return false; };
         std::string quiet; uint32_t excused = 0;

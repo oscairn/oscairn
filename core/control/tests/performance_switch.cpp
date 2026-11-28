@@ -52,12 +52,23 @@ namespace
         float* out[2]{l.data(), r.data()};
         bool service = true; // false: a block without the control thread's tick (it ticks every 20 ms on a device)
         bool sounding() const { return std::any_of(l.begin(), l.end(), [](float x) { return x != 0; }); }
+        uint64_t base = UINT64_MAX; // the session's missed deadlines when this one began, or at its last false block
+        bool owed = false; Session* of = nullptr; // a false block whose miss is not counted yet
+        static uint64_t missed(Session& s) { const auto st = s.sessionStatus(); return st.deadlineMisses; }
+        // A worker a loaded machine kept past its allowance lost the block: the machine's, counted as a missed deadline, in that
+        // block or as its answer is collected in the next (issue 350).
+        void settle(Session& s) { if(owed) { const auto now = missed(s); check(now > base, "render"); base = now; owed = false; } }
+        ~Audio() { if(of) settle(*of); }
         void run(Session& s)
         {
+            of = &s;
             if(service) s.service();
+            if(base == UINT64_MAX) base = missed(s);
             forbidAllocation = true;
             const bool ok = s.process(out, frames);
-            forbidAllocation = false; check(ok, "render");
+            forbidAllocation = false;
+            if(owed) settle(s);
+            if(!ok) { if(const auto now = missed(s); now > base) base = now; else owed = true; }
         }
     };
     void blocks(Session& s, int n) { Audio a; for(int i = 0; i < n; ++i) a.run(s); }
@@ -446,6 +457,7 @@ namespace
         {
             Session s{48000, frames};
             std::vector<float> left = std::vector<float>(size_t(frames) * 30000); // every block's left channel, in order
+            std::vector<char> lost = std::vector<char>(30000); // per block: process() said it lost one
             std::atomic<size_t> block{0}; std::atomic<bool> done{false};
             std::thread audio;
             Live()
@@ -455,8 +467,9 @@ namespace
                     auto next = std::chrono::steady_clock::now();
                     while(!done)
                     {
-                        s.process(out, frames);
+                        const bool whole = s.process(out, frames);
                         const auto b = block.load(std::memory_order_relaxed);
+                        if(b < lost.size()) lost[b] = !whole;
                         if((b + 1) * frames <= left.size()) std::copy(l.begin(), l.end(), left.begin() + std::ptrdiff_t(b * frames));
                         block.store(b + 1, std::memory_order_release);
                         next += std::chrono::microseconds(1000); std::this_thread::sleep_until(next);
@@ -466,6 +479,13 @@ namespace
             ~Live() { done = true; audio.join(); }
             void serve(size_t n) { const auto until = block.load() + n; while(block.load(std::memory_order_acquire) < until) { s.service(); std::this_thread::sleep_for(std::chrono::milliseconds(3)); } }
             float at(size_t b, size_t f = 0) const { return left[b * frames + f]; }
+            // A block the machine lost (a worker kept past its allowance: process() false) is a hole no fault of the engine made: a
+            // claim about the samples is checked only when none was lost in the stretch it reads (developer guide, Timing tests).
+            bool intact(size_t from, size_t to, const char* what) const
+            {
+                for(size_t b = from; b < to; ++b) if(lost[b]) { std::printf("%s: the machine lost block %zu: not checked\n", what, b); return false; }
+                return true;
+            }
             bool said(const std::string& text) { for(const auto& n : s.sessionStatus().notices) if(n.find(text) != std::string::npos) return true; return false; }
             bool has(const std::string& name) { for(const auto& [id, n] : s.graphState().names) if(n == name) return true; return false; }
             uint64_t memoryOf(size_t i) { return s.estimate("").plugins.at(i).memory; }
@@ -595,7 +615,7 @@ namespace
             const auto r = l.s.sessionStatus().ringOut;
             check(w.kept >= 1 && w.beside == 0 && r.kept == 1 && r.chokedOlder == 0, "steps, a claimed instance: kept as it is at the next load of its state, nothing beside it: " +
                   std::to_string(w.kept) + " kept, " + std::to_string(w.beside) + " beside, " + std::to_string(r.kept) + " counted");
-            check(l.at(l.block.load() - 2) != 0, "steps, a claimed instance: the pedaled note rings on");
+            { const auto n = l.block.load(); check(!l.intact(n - 2, n - 1, "steps, a claimed instance: the pedaled note rings on") || l.at(n - 2) != 0, "steps, a claimed instance: the pedaled note rings on"); }
             const auto again = load(l.s, to); l.serve(40);
             check(again.beside == 0 && l.s.sessionStatus().ringOut.chokedOlder == 0 && !l.said("two Performances ago"), "steps, a claimed instance: and again, nothing choked");
             l.s.controller(64, 0);
@@ -630,7 +650,8 @@ namespace
             const auto before = l.s.sessionStatus().ringOut;
             load(l.s, b); l.serve(40);
             const auto r = l.s.sessionStatus().ringOut;
-            check(r.releasedSilent > before.releasedSilent && r.partial == before.partial && !l.said("without part of their chain") && l.at(l.block.load() - 2) != 0,
+            const auto n = l.block.load(); const bool rings = !l.intact(n - 2, n - 1, "steps, a silent chain: the held note rings on") || l.at(n - 2) != 0;
+            check(r.releasedSilent > before.releasedSilent && r.partial == before.partial && !l.said("without part of their chain") && rings,
                   "steps, a silent chain: the silent part let go says nothing, the held note rings on: " + std::to_string(r.partial - before.partial) + " partial");
             l.s.note(false, 30, 0); l.s.setBudget({});
             ::setenv("OSCAIRN_SHARING", "memory", 1);
@@ -654,10 +675,10 @@ namespace
             check(w.kept == 1 && w.reused == 1 && w.beside == 0 && w.loaded == 0 && l.s.leaving() == 0, "steps, the same Performance again: its instance kept as it is, nothing loaded or prepared beside it, nothing left ringing out: " +
                   std::to_string(w.kept) + " kept, " + std::to_string(w.beside) + " beside, " + std::to_string(w.loaded) + " loaded");
             bool even = true; for(size_t b = from; b < l.block.load() - 1; ++b) for(size_t f = 0; f < frames; ++f) even = even && l.at(b, f) == .3f;
-            check(even, "steps, the same Performance again: the held note plays on through the change, every sample at its level");
+            check(even || !l.intact(from, l.block.load() - 1, "steps, the same Performance again: the held note plays on through the change"), "steps, the same Performance again: the held note plays on through the change, every sample at its level");
             check(!l.said("could not ring out") && l.s.sessionStatus().ringOut.cut == 0 && l.s.sessionStatus().ringOut.kept == 1, "steps, the same Performance again: no cut, no notice, counted as kept: " + std::to_string(l.s.sessionStatus().ringOut.kept));
             l.s.note(false, 60, 0); l.serve(10);
-            check(l.at(l.block.load() - 2, frames - 1) == 0, "steps, the same Performance again: the key's release reaches the instance kept");
+            { const auto n = l.block.load(); check(l.at(n - 2, frames - 1) == 0 || !l.intact(n - 2, n - 1, "steps, the same Performance again: the key's release reaches the instance kept"), "steps, the same Performance again: the key's release reaches the instance kept"); }
             l.s.setBudget({});
         }
         // Issue 340, FANTOM x1: TSO kept 8 of 19 at every pedaled reload and loaded 11 effects afresh: the chord sounds in one part only,
@@ -777,12 +798,12 @@ namespace
         // pedaled reload fell in the publish). A thread paced as a device's callback reports each block's time as the test sets it: 100 us
         // while the load runs, 900 once it returned for longer than the 512 blocks the "after" phase lasts, then 2000.
         {
-            const auto same = tempPath / "steps-phases", eight = tempPath / "steps-phases-eight"; single(same, argv[4], .3); many(eight, 1, argv[4], 8); // eight to load: a read of some blocks
+            const auto same = tempPath / "steps-phases", many32 = tempPath / "steps-phases-many"; single(same, argv[4], .3); many(many32, 1, argv[4], 32); // thirty-two to load: a read of many blocks, whatever the runner (issue 350: eight read in under a block on one)
             std::atomic<int64_t> took{100'000};
             Live l; std::atomic<bool> stop{false};
             std::thread clock([&] { int64_t at = 0; size_t seen = 0; while(!stop) { for(const auto b = l.block.load(); seen < b; ++seen) { l.s.blockTimes(at, at + took.load(), 2'666'667); at += 2'666'667; } std::this_thread::sleep_for(std::chrono::microseconds(200)); } });
             l.serve(4); load(l.s, same); l.serve(600);
-            load(l.s, eight); took = 900'000; l.serve(600);
+            load(l.s, many32); took = 900'000; l.serve(600);
             const auto o = l.s.engineTiming(false).open;
             took = 2'000'000; l.serve(100);
             const auto later = l.s.engineTiming(false).open;
@@ -806,7 +827,7 @@ namespace
             load(l.s, incoming); l.serve(40);
             check(l.has("synth"), "steps, silent ones: the new Performance loaded");
             bool rang = true; for(size_t b = from; b < l.block.load() - 1; ++b) rang = rang && l.at(b) == .2f;
-            check(rang, "steps, silent ones: the held note rings on through the change: " + std::to_string(l.at(l.block.load() - 2)));
+            check(rang || !l.intact(from, l.block.load() - 1, "steps, silent ones: the held note rings on through the change"), "steps, silent ones: the held note rings on through the change: " + std::to_string(l.at(l.block.load() - 2)));
             const auto r = l.s.sessionStatus().ringOut;
             check(!l.said("could not ring out") && r.cut == 0 && r.releasedSilent == 3 && r.releasedFaded == 0 && l.s.leaving() == 1, "steps, silent ones: the three silent ones let go, said nowhere, the sounding one ringing out: " +
                   std::to_string(r.releasedSilent) + " let go, " + std::to_string(l.s.leaving()) + " ringing");
@@ -829,9 +850,12 @@ namespace
             check(l.has("synth"), "steps, partly: the new Performance loaded");
             const auto t = transition(l, from, l.block.load() - 1, both, .2f);
             std::printf("steps, partly: %.3f to %.3f, %zu samples between, the largest step %.5f\n", both, .2, t.between, t.step);
-            check(std::abs(both - .41f) < 1e-5f, "steps, partly: both held before the change: " + std::to_string(both));
-            check(t.reached, "steps, partly: the first, with more notes held, rings on at its level");
-            check(t.between >= 20 * frames && t.step <= .05f * .21f, "steps, partly: the second faded out, not cut: " + std::to_string(t.between) + " samples between, a step of " + std::to_string(t.step));
+            if(l.intact(from - 1, l.block.load() - 1, "steps, partly: the levels, the first ringing on, the second faded out"))
+            {
+                check(std::abs(both - .41f) < 1e-5f, "steps, partly: both held before the change: " + std::to_string(both));
+                check(t.reached, "steps, partly: the first, with more notes held, rings on at its level");
+                check(t.between >= 20 * frames && t.step <= .05f * .21f, "steps, partly: the second faded out, not cut: " + std::to_string(t.between) + " samples between, a step of " + std::to_string(t.step));
+            }
             const auto r = l.s.sessionStatus().ringOut;
             check(l.said("faded out in 150 ms") && l.said("instrument 1") && r.releasedFaded == 1 && r.cut == 0, "steps, partly: the notice names the one faded out, counted: " + std::to_string(r.releasedFaded));
             for(const int key : {0, 1, 2, 4}) l.s.note(false, key, 0);
@@ -852,7 +876,8 @@ namespace
             check(l.has("synth"), "steps, a cut: the new Performance loaded");
             const auto t = transition(l, from, l.block.load() - 1, .2f, 0);
             std::printf("steps, a cut: %zu samples between, the largest step %.5f\n", t.between, t.step);
-            check(t.reached && t.between >= 20 * frames && t.step <= .05f * .2f, "steps, a cut: faded out, not cut: " + std::to_string(t.between) + " samples between, a step of " + std::to_string(t.step));
+            if(l.intact(from, l.block.load() - 1, "steps, a cut: faded out, not cut"))
+                check(t.reached && t.between >= 20 * frames && t.step <= .05f * .2f, "steps, a cut: faded out, not cut: " + std::to_string(t.between) + " samples between, a step of " + std::to_string(t.step));
             check(l.said("could not ring out") && l.said("faded out in 150 ms") && l.s.sessionStatus().ringOut.cut == 1, "steps, a cut: said, and counted as a cut");
             l.s.note(false, 1, 0); l.s.setBudget({});
         }

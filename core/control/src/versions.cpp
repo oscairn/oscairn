@@ -28,6 +28,7 @@
 #include <fstream>
 #include <mutex>
 #include <set>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -477,8 +478,23 @@ namespace oscairn
         // durably before the first rename and settled from what is on disk: so a crash or a failure at
         // any step leaves every item in the library, old or new, and a later start finishes or rolls
         // back each one (the owner's rule: nothing a user made is lost or unreachable). One at a time
-        // in the process: Sessions share the data folder.
+        // across processes (an engine, a CLI, the check tool share a data folder): every move, undo, forget
+        // and settle holds an exclusive lock on the data folder's .moves.lock for its whole run, and one that
+        // cannot have it does nothing (a start skips settling, a move or undo is refused).
         std::mutex journalMutex;
+        struct MovesLock
+        {
+            int fd = -1;
+            std::lock_guard<std::mutex> guard{journalMutex};
+            MovesLock()
+            {
+                fd = ::open((dataHome() / ".moves.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+                if(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) != 0) { ::close(fd); fd = -1; }
+            }
+            ~MovesLock() { if(fd >= 0) { ::flock(fd, LOCK_UN); ::close(fd); } }
+            bool held() const { return fd >= 0; }
+            void require() const { if(fd < 0) throw std::runtime_error("another process is moving or undoing items in this data folder; try again when it is done"); }
+        };
         void syncPath(const fs::path& p) { const int fd = ::open(p.c_str(), O_RDONLY); if(fd >= 0) { ::fsync(fd); ::close(fd); } }
         void writeDurably(const fs::path& file, const std::string& text)
         {
@@ -493,12 +509,27 @@ namespace oscairn
             fs::rename(temporary, file);
             syncPath(file.parent_path());
         }
-        // OSCAIRN_MOVE_CRASH_AT=N ends the process at the Nth journal step (fault injection for tests).
+        // OSCAIRN_MOVE_CRASH_AT=N ends the process at the Nth journal step, OSCAIRN_MOVE_PAUSE_AT=N waits 4 s there (fault injection for tests).
         void crashPoint()
         {
             static const long at = [] { const char* v = std::getenv("OSCAIRN_MOVE_CRASH_AT"); return v ? std::atol(v) : 0L; }();
+            static const long pause = [] { const char* v = std::getenv("OSCAIRN_MOVE_PAUSE_AT"); return v ? std::atol(v) : 0L; }();
             static long count = 0;
-            if(at > 0 && ++count == at) std::_Exit(86);
+            ++count;
+            if(at > 0 && count == at) std::_Exit(86);
+            if(pause > 0 && count == pause) std::this_thread::sleep_for(std::chrono::seconds(4));
+        }
+        // A move's folder emptied of what a move makes (its journal and copies) and removed only when nothing else is
+        // left in it: an item folder there is never removed by a settle.
+        void removeMoveDir(const fs::path& dir)
+        {
+            std::error_code e;
+            for(const auto& entry : fs::directory_iterator(dir, e))
+            {
+                const auto name = entry.path().filename().string();
+                if(name == "move.json" || name == ".move.json.tmp" || (name.size() > 4 && name.compare(name.size() - 4, 4, ".new") == 0)) fs::remove_all(entry.path(), e);
+            }
+            fs::remove(dir, e); // fails, leaving it, while anything else is there
         }
         void renameDurably(const fs::path& from, const fs::path& to)
         {
@@ -528,7 +559,9 @@ namespace oscairn
             j.plugin = {text(detail::member(p, "format")), text(detail::member(p, "id")), text(detail::member(p, "version"))};
             j.to = text(detail::member(doc.get(), "to")); j.date = text(detail::member(doc.get(), "date"));
             j.state = text(detail::member(doc.get(), "state"));
-            if(j.state.empty()) j.state = "done";
+            const V items = detail::member(doc.get(), "items");
+            if((j.state != "preparing" && j.state != "swapping" && j.state != "done") || !items || items->type != json_type_array)
+                throw std::runtime_error("move " + move + " has a journal that cannot be read");
             for(const auto i : elements(detail::member(doc.get(), "items")))
                 j.items.push_back({text(detail::member(i, "id")), text(detail::member(i, "kind")), text(detail::member(i, "revision")), text(detail::member(i, "path"))});
             for(const auto i : elements(detail::member(doc.get(), "undoing"))) j.undoing.push_back(text(i));
@@ -573,8 +606,7 @@ namespace oscairn
             }
             j.items = std::move(kept);
             j.state = "done";
-            std::error_code e;
-            if(j.items.empty()) fs::remove_all(dir, e);
+            if(j.items.empty()) removeMoveDir(dir);
             else writeJournal(j);
             return swapped;
         }
@@ -598,8 +630,7 @@ namespace oscairn
             }
             std::erase_if(j.items, [&](const auto& i) { return undone.count(i.id); });
             j.undoing.clear();
-            std::error_code e;
-            if(j.items.empty()) fs::remove_all(dir, e);
+            if(j.items.empty()) removeMoveDir(dir);
             else writeJournal(j);
             return undone;
         }
@@ -607,17 +638,25 @@ namespace oscairn
 
     void Session::recoverVersionMoves()
     {
-        std::lock_guard guard(journalMutex);
         std::error_code e;
+        if(!fs::is_directory(movesFolder(), e)) return;
+        const MovesLock lock;
+        if(!lock.held()) { std::fprintf(stderr, "oscairn: another process is moving items in this data folder; its kept moves are left for it to settle\n"); return; }
         bool changed = false;
         for(const auto& entry : fs::directory_iterator(movesFolder(), e))
+        {
+            const auto name = entry.path().filename().string();
+            if(!entry.is_directory() || name.front() == '.') continue;
+            // A move cut short before its journal: only copies it made (an older build's), cleaned when nothing else is there.
+            if(!fs::exists(entry.path() / "move.json", e)) { removeMoveDir(entry.path()); continue; }
             try
             {
-                auto j = readJournal(entry.path().filename().string());
-                if(j.state == "swapping") { settleSwap(j); changed = true; }
+                auto j = readJournal(name);
+                if(j.state == "preparing" || j.state == "swapping") { settleSwap(j); changed = true; }
                 else if(!j.undoing.empty()) { settleUndo(j); changed = true; }
             }
-            catch(const std::exception& x) { std::fprintf(stderr, "oscairn: the kept move %s could not be settled: %s\n", entry.path().filename().string().c_str(), x.what()); }
+            catch(const std::exception& x) { std::fprintf(stderr, "oscairn: the kept move %s could not be settled: %s\n", name.c_str(), x.what()); }
+        }
         if(changed) library().rescan();
     }
 
@@ -646,13 +685,17 @@ namespace oscairn
             }
             if(!ready.empty())
             {
-                std::lock_guard guard(journalMutex);
-                j.move = date().substr(0, 10) + "-" + fresh().substr(0, 8); j.date = date(); j.state = "swapping";
+                const MovesLock moving;
+                moving.require();
+                j.move = date().substr(0, 10) + "-" + fresh().substr(0, 8); j.date = date(); j.state = "preparing";
                 j.plugin = w.target.plugin; j.to = w.target.to;
                 const auto dir = movesFolder() / j.move;
                 fs::create_directories(dir);
-                // The copies beside the journal first, so a settle can always find them.
-                for(const auto* c : ready) { fs::rename(c->copy, dir / (c->item.id + ".new")); j.items.push_back({c->item.id, c->item.kind, c->wrote, c->inside}); }
+                // The journal first (preparing), then the copies beside it, so a settle always knows what it made.
+                for(const auto* c : ready) j.items.push_back({c->item.id, c->item.kind, c->wrote, c->inside});
+                writeJournal(j);
+                for(const auto* c : ready) { fs::rename(c->copy, dir / (c->item.id + ".new")); syncPath(dir); crashPoint(); }
+                j.state = "swapping";
                 writeJournal(j);
                 for(const auto* c : ready)
                 {
@@ -667,7 +710,13 @@ namespace oscairn
         {
             error = e.what();
             // What was done is settled from the disk and recorded; a journal that cannot be written is settled at the next start.
-            try { std::lock_guard guard(journalMutex); if(!j.move.empty() && fs::exists(journalOf(j.move))) { auto now = readJournal(j.move); settleSwap(now); j = now; } else { std::error_code x; if(!j.move.empty()) fs::remove_all(movesFolder() / j.move, x); j = {}; } }
+            try
+            {
+                const MovesLock settling;
+                settling.require();
+                if(!j.move.empty() && fs::exists(journalOf(j.move))) { auto now = readJournal(j.move); settleSwap(now); j = now; }
+                else { if(!j.move.empty()) removeMoveDir(movesFolder() / j.move); j = {}; }
+            }
             catch(const std::exception& x) { error += std::string("; and settling it failed (the next start settles it): ") + x.what(); }
         }
         std::set<std::string> moved;
@@ -711,9 +760,10 @@ namespace oscairn
         auto& l = library();
         std::vector<VersionUndone> out;
         {
-            std::lock_guard guard(journalMutex);
+            const MovesLock lock;
+            lock.require();
             auto j = readJournal(move);
-            if(j.state != "done") throw std::runtime_error("the move " + move + " is not settled");
+            if(j.state != "done" || !j.undoing.empty()) throw std::runtime_error("the move " + move + " is not settled");
             // Which items: each the move wrote and nothing saved since, recorded before the first rename.
             for(const auto& i : j.items)
             {
@@ -742,9 +792,14 @@ namespace oscairn
 
     void Session::forgetVersionMove(const std::string& move)
     {
-        std::lock_guard guard(journalMutex);
-        if(readJournal(move).state != "done") throw std::runtime_error("the move " + move + " is not settled");
-        fs::remove_all(movesFolder() / move);
+        const MovesLock lock;
+        lock.require();
+        const auto j = readJournal(move);
+        if(j.state != "done" || !j.undoing.empty()) throw std::runtime_error("the move " + move + " is not settled (an undo was cut short); start again to settle it");
+        // What forgetting it means: the kept folders of its items go, then what the move made.
+        std::error_code e;
+        for(const auto& i : j.items) fs::remove_all(movesFolder() / move / i.id, e);
+        removeMoveDir(movesFolder() / move);
     }
 
     Control::VersionUsed Session::useVersion(const PluginVersion& plugin, const std::string& to, const std::vector<NodeId>& asked, bool withoutClaim)

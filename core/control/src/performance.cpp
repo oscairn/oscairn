@@ -797,13 +797,18 @@ namespace {
 
 void Session::tailNotice(const std::string& notice) { notices_.push_back(notice); std::fprintf(stderr,"oscairn: %s\n",notice.c_str()); }
 
-void Session::loadPerformance(const std::string& directory) {
+void Session::loadPerformance(const std::string& directory,bool fresh) {
+    struct Fresh{bool& on;~Fresh(){on=false;}} freshly{fresh_=fresh};
     try{openPerformance(directory);}
     catch(const std::exception& e){++refusedLoads_;refusal_=e.what();throw;}
 }
 
 void Session::openPerformance(const std::string& directory) {
     const auto began=std::chrono::steady_clock::now();
+    // engine.timing (issue 340): the callback's longest block in each phase of this load, from zero. shortcut: a block the audio thread
+    // records as this begins may land in the last load's "after"; a diagnostic, not worth a lock.
+    openPhase_.store(1,std::memory_order_release);for(auto& m:phaseMaxNs_)m.store(0,std::memory_order_relaxed);
+    struct Phase{std::atomic<uint32_t>& p;~Phase(){uint32_t was=1;p.compare_exchange_strong(was,0);}} phase{openPhase_}; // a load that fails stops at read
     audition_.reset(); // opening a Performance keeps what an audition tried; auditionStart sets its own after
     const auto root=performanceRoot(directory);
     // Over the budget it is refused, saying what does not fit (RFC 0025), keeping what is prepared.
@@ -859,7 +864,7 @@ void Session::openPerformance(const std::string& directory) {
                              static_cast<unsigned long long>(freed>>20),static_cast<unsigned long long>(have>>20),static_cast<unsigned long long>(need>>20),static_cast<unsigned long long>(fresh>>20));}}
     // Prepared ahead (RFC 0021), the cue only publishes it; another one prepared is let go first.
     auto prepared=std::move(prepared_);preparedOpportunistic_=false;
-    if(prepared && (prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset();
+    if(prepared && (fresh_ || prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset(); // a fresh load reads its own
     // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
     if(prepared && std::any_of(prepared->held.begin(),prepared->held.end(),[&](const auto& h){return unsaved() || edited_.count(h.first) || !nodes_.count(h.first);}))prepared.reset();
     // Issue 330 (C): what it lets go while it sounds fades out first (the memory case too, which was a cut of about 1 ms on the
@@ -869,11 +874,11 @@ void Session::openPerformance(const std::string& directory) {
     struct Unfade{Session& s;bool on;~Unfade(){if(on)try{s.unfade();}catch(...){}}} unfading{*this,!faded.empty()};
     // Read at the cue, it may take over the playing Performance's free instances where keeping them warm would not fit (RFC 0021); a cut, any of them;
     // those let go for it, whether they sounded or not.
-    if(!prepared)prepared=readTaking(root,!keepInstances_,!seamless,incoming,shares,released,shares.steps.memory);
+    if(!prepared)prepared=readTaking(root,!keepInstances_ && !fresh_,!seamless,incoming,shares,released,shares.steps.memory);
     auto stats=prepared->stats;
     size_t keptSounding=0; // instances kept as they are while they sound, budget or not
     for(const auto& [was,now]:prepared->held)keptSounding+=graph_.contains(was) && !graph_.silent(was,uint64_t(sampleRate_/10));
-    {Clock publish{stats.publish};open(*prepared,seamless,fades,released);}
+    {Clock publish{stats.publish};openPhase_.store(2,std::memory_order_release);open(*prepared,seamless,fades,released);openPhase_.store(3,std::memory_order_release);}
     unfading.on=false; // those it faded are gone with the plan they played in (fadeOut sets the gain again before it names it)
     if(!uncertain.empty()){notices_.push_back(uncertain);std::fprintf(stderr,"oscairn: %s\n",uncertain.c_str());}
     if(!cut.empty()){if(fades)++ringOut_.faded;else if(!seamless)++ringOut_.cut;tailNotice(cut);}
@@ -899,7 +904,7 @@ std::unique_ptr<Session::Prepared> Session::readTaking(const fs::path& root,bool
     checkWorkers();
     std::vector<NodeId> stopped;auto stoppedNow=[&]{for(const auto& [n,name]:nodes_)if(!graph_.host(n).failure().empty() && std::find(stopped.begin(),stopped.end(),n)==stopped.end())stopped.push_back(n);};
     stoppedNow();
-    auto free=warm_;
+    auto free=fresh_?std::vector<Free>{}:warm_; // a fresh load takes none kept warm either
     if(playing){auto more=freeInstances(all,released);
         // The middle rule (RFC 0021): unless it cuts, a playing instance is kept warm instead of taken
         // over while keeping it fits the warm limit and, with memory classes, what admission leaves
@@ -1074,16 +1079,13 @@ std::vector<Session::Free> Session::freeInstances(bool all,const std::set<NodeId
 // worker: learning 2026-11-21): it opened from that state (its source, or a state of the same bytes) and nothing changed it since,
 // no edit of this Performance (a control moved counts) and none in its plugin's own editor (a gesture, edited_).
 NodeId Session::holding(const fs::path& root,const std::string& key,const std::string& id,const std::string& version,const std::set<NodeId>& skip) const {
-    if(keepInstances_ || unsaved())return 0; // an audition takes nothing set aside over
+    if(keepInstances_ || fresh_ || unsaved())return 0; // an audition takes nothing set aside over; a fresh load keeps nothing
     const auto folder=root/"nodes"/key;
     std::error_code e;const auto when=fs::last_write_time(root/"performance.json",e);if(e)return 0;
     const auto source=folder.string()+"@"+std::to_string(static_cast<long long>(when.time_since_epoch().count())); // as read() names it
     std::optional<std::string> digest;
     for(const auto& [n,name]:nodes_){
         const auto loaded=loaded_.find(n);if(skip.count(n) || edited_.count(n) || loaded==loaded_.end())continue;
-        // Silent three seconds: take compares it with the file and resets it, or gives it the state again where they differ (a
-        // Sampler loaded fresh saves another state than its file until it is given it again: FANTOM k8). Unseen only what sounds.
-        if(graph_.silent(n,uint64_t(sampleRate_*3)))continue;
         const auto& h=graph_.host(n);
         if(h.descriptor().id!=id || h.descriptor().version!=version || !h.failure().empty() || dynamic_cast<const SoundContext*>(&h))continue;
         // An earlier change's tail still ringing out of it: its ring-out routes are this node's, which a kept instance leaves behind.
@@ -1095,7 +1097,15 @@ NodeId Session::holding(const fs::path& root,const std::string& key,const std::s
         bool same=loaded->second.source==source;
         if(const auto s=stateOf_.find(n);!same && s!=stateOf_.end() && !s->second.empty()){if(!digest)digest=stateDigest(folder);same=*digest==s->second;}
         if(!same)continue;
-        try{if(h.effectResources())continue;}catch(const std::exception&){continue;} // engines offering effect contexts go by slice 1
+        // Silent three seconds: take compares it with the file and resets it, or gives it the state again where they differ (a
+        // Sampler loaded fresh saves another state than its file until it is given it again: FANTOM k8). Unseen only what sounds.
+        // An engine offering effect contexts (issue 340) is never taken over (slice 1), so it is kept as it is, its tail going on, silent
+        // or not (silent ones loaded afresh at every reload: TSO's 11 effects behind its silent parts and buses, FANTOM x1), only alone in
+        // its group (no other node a context of it) and opened from this very file (its source, not a state of the same bytes: a file
+        // saved again may wire it otherwise); else it goes by slice 1, as before.
+        bool effect=false;try{effect=h.effectResources().has_value();}catch(const std::exception&){continue;}
+        if(!effect && graph_.silent(n,uint64_t(sampleRate_*3)))continue;
+        if(effect && (graph_.effectSource(n,{n})!=n || loaded->second.source!=source))continue;
         return n;}
     return 0;
 }
@@ -1186,8 +1196,12 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     // now, when it has room for all of them, instead of loading another instance.
     std::map<std::string,uint32_t> group;for(auto node:nodes)++group[text(field(node,"engine"))];
     std::map<NodeId,uint32_t> claimed; // contexts taken per playing engine
+    // Issue 330 (A): by node key, the open nodes whose instance holds its saved state as it is (holding), found once every node
+    // is known (below), in document order as the estimate finds them; neither claimed nor taken over by another node.
+    std::map<std::string,NodeId> holds;std::set<NodeId> holders;std::vector<std::pair<NodeId,NodeId>> held;
     auto playing=[&](const std::string& id,const std::string& path,const std::string& version,uint32_t count)->std::optional<NodeId>{
-        for(const auto& [n,name]:nodes_){const auto& h=graph_.host(n);const auto& p=h.descriptor();if(p.id!=id || p.path!=path || p.version!=version || !h.failure().empty())continue;
+        if(fresh_)return std::nullopt; // a fresh load: an engine of its own
+        for(const auto& [n,name]:nodes_){const auto& h=graph_.host(n);const auto& p=h.descriptor();if(holders.count(n) || p.id!=id || p.path!=path || p.version!=version || !h.failure().empty())continue; // one kept as it is stays alone (issue 340)
             // One of its groups to a playing engine: two in one would share an instance they would not share opened fresh (RFC 0045).
             const auto r=h.effectResources();auto& taken=claimed[graph_.effectSource(n)];
             if(r && !taken && r->capacity>=r->prepared+count){taken=count;return n;}}
@@ -1213,9 +1227,6 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         return Want{id,saved,build,wanted,worker};};
     auto same=[&](const Want& w,const PluginHost& h,const Loaded& l){const auto& p=h.descriptor();std::error_code e;
         return p.id==w.id && p.version==w.version && l.build==w.build && h.inWorker()==w.worker && (p.path==w.path.string() || fs::equivalent(p.path,w.path,e));};
-    // Issue 330 (A): by node key, the open nodes whose instance holds its saved state as it is (holding), found once every node
-    // is known (below), in document order as the estimate finds them; neither claimed nor taken over by another node.
-    std::map<std::string,NodeId> holds;std::set<NodeId> holders;std::vector<std::pair<NodeId,NodeId>> held;
     // leading (RFC 0045): the node may start a group, so no playing instance that could lead one (its state is given last, after the read).
     auto take=[&](V plugin,const std::string& key,bool leading)->std::optional<size_t>{
         if(free.empty())return std::nullopt;
@@ -1238,7 +1249,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     auto keeps=[&](const std::shared_ptr<PluginHost>& h){return std::any_of(free.begin(),free.end(),[&](const Free& f){return f.host==h && sources.count(f.loaded.source);});};
     // leading: as take's.
     auto claim=[&](V node,V plugin,const std::string& key,uint64_t room,bool leading)->std::optional<NodeId>{
-        if(keepInstances_)return std::nullopt;
+        if(keepInstances_ || fresh_)return std::nullopt;
         std::optional<Want> w;
         for(const auto& [n,name]:nodes_){
             const auto loaded=loaded_.find(n);if(loaded==loaded_.end() || holders.count(n) || std::find(taken.begin(),taken.end(),n)!=taken.end() || keeps(graph_.node(n).host))continue;
@@ -1312,7 +1323,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         return runtime;};
     // The playing Performance's engines of the plugin, build and placement a node would load; none in an audition.
     auto playingEngines=[&](V plugin){
-        std::vector<std::shared_ptr<SoundContext::Engine>> out;if(keepInstances_)return out;
+        std::vector<std::shared_ptr<SoundContext::Engine>> out;if(keepInstances_ || fresh_)return out;
         std::optional<Want> w;
         for(const auto& [n,name]:nodes_)if(const auto* c=dynamic_cast<const SoundContext*>(&graph_.host(n))){
             const auto& e=c->engine();if(std::find(out.begin(),out.end(),e)!=out.end() || !e->host->failure().empty())continue; // a failed worker's engine takes nothing
@@ -3297,11 +3308,11 @@ std::vector<std::string> Session::libraryFolders() { return library().folders();
 void Session::addLibraryFolder(const std::string& folder) { library().addFolder(folder); }
 void Session::removeLibraryFolder(const std::string& folder) { library().removeFolder(folder); }
 
-void Session::loadPerformanceFromLibrary(const std::string& id) {
+void Session::loadPerformanceFromLibrary(const std::string& id,bool fresh) {
     auto& l=library();
     const auto* item=l.find(id);
     if(!item || item->kind!="performance")bad("no such Performance in the library");
-    loadPerformance(item->path);
+    loadPerformance(item->path,fresh);
     l.used(id);
 }
 

@@ -660,6 +660,137 @@ namespace
             check(l.at(l.block.load() - 2, frames - 1) == 0, "steps, the same Performance again: the key's release reaches the instance kept");
             l.s.setBudget({});
         }
+        // Issue 340, FANTOM x1: TSO kept 8 of 19 at every pedaled reload and loaded 11 effects afresh: the chord sounds in one part only,
+        // and every effect behind a silent part, or on a bus fed by none, was silent three seconds, which holding leaves to take over, and
+        // an effect engine is never taken over. As TSO: a part held through its insert and a send to a bus, a second part silent through an
+        // insert of its own. Every effect is kept, sounding or not, and the reload changes not one sample; a reload with nothing held loads
+        // nothing either (plain TSO reloads loaded its 13 effects every time). Its -chain variant places it as the FANTOM does.
+        {
+            ::unsetenv("OSCAIRN_SHARING"); // parts apart, as on the unit
+            const auto tso = tempPath / "steps-silent-fx"; chained(tso, argv[1], {argv[3]}, {argv[3]}, .5, .4, true);
+            auto run = [&](int reload, Switch* w, size_t* leaving) {
+                Session t(48000, frames);
+                load(t, tso); quiet(t);
+                t.note(true, 30, .8); blocks(t, 40); // the lower part only; the upper one silent three seconds and more
+                if(reload) { *w = load(t, tso); *leaving = t.leaving(); }
+                std::vector<float> out; Audio a;
+                for(int i = 0; i < 300; ++i) { a.run(t); out.insert(out.end(), a.l.begin(), a.l.end()); if(i == 100) t.note(false, 30, 0); }
+                return out;
+            };
+            Switch w; size_t leaving = 0;
+            const auto plain = run(0, nullptr, nullptr), reloaded = run(1, &w, &leaving);
+            report("steps: a part held, one silent, a bus: reloaded", w);
+            size_t differ = 0; for(size_t i = 0; i < plain.size(); ++i) differ += plain[i] != reloaded[i];
+            check(w.loaded == 0 && w.reused == 5 && leaving == 0, "steps, silent effects: the silent part's insert kept with the rest, nothing loaded, nothing ringing out beside: " +
+                  std::to_string(w.reused) + " reused, " + std::to_string(w.loaded) + " loaded, " + std::to_string(leaving) + " ringing out");
+            check(differ == 0, "steps, silent effects: every sample as with no reload: " + std::to_string(differ) + " of " + std::to_string(plain.size()) + " differ");
+            Session t(48000, frames);
+            load(t, tso); quiet(t);
+            const auto again = load(t, tso);
+            check(again.loaded == 0, "steps, silent effects: a reload with nothing held loads no effect afresh: " + std::to_string(again.loaded) + " loaded");
+            ::setenv("OSCAIRN_SHARING", "memory", 1);
+        }
+        // Issue 340: the same Performance again with a key held, a synth through a Delay (an engine offering effect contexts). The
+        // synth was kept as it is, but the Delay loaded afresh beside the old one ringing out: on the FANTOM eight new effect workers
+        // and a second set of tails at every pedaled reload, the callback near its deadline and now and then a late or silent block.
+        // Now the Delay is kept too: rendered block by block on this thread, the reload changes not one sample against no reload at
+        // all (no click, no tail doubled or restarted). The file saved again (its stamp moved, its wiring might differ) keeps
+        // nothing, as before.
+        {
+            const auto fx = tempPath / "steps-same-fx"; ringing(fx, 0, argv[1], argv[3], .5);
+            auto run = [&](int reload, Switch* w, size_t* leaving) {
+                Session t(48000, frames);
+                load(t, fx); blocks(t, 20);
+                t.note(true, 60, .8); blocks(t, 40);
+                if(reload == 2) { std::error_code e; fs::last_write_time(fx / "performance.json", fs::last_write_time(fx / "performance.json") + std::chrono::seconds(2), e); }
+                if(reload) { *w = load(t, fx); *leaving = t.leaving(); }
+                std::vector<float> out; Audio a;
+                for(int i = 0; i < 300; ++i) { a.run(t); out.insert(out.end(), a.l.begin(), a.l.end()); if(i == 100) t.note(false, 60, 0); }
+                return out;
+            };
+            Switch w, again; size_t leaving = 0, leavingAgain = 0;
+            const auto plain = run(0, nullptr, nullptr), reloaded = run(1, &w, &leaving);
+            report("steps: the same Performance again, a key held, through a Delay", w);
+            size_t differ = 0; for(size_t i = 0; i < plain.size(); ++i) differ += plain[i] != reloaded[i];
+            check(w.kept == 2 && w.loaded == 0 && leaving == 0, "steps, kept effects: the synth and its Delay kept as they are, nothing loaded, nothing ringing out beside: " +
+                  std::to_string(w.kept) + " kept, " + std::to_string(w.loaded) + " loaded, " + std::to_string(leaving) + " ringing out");
+            check(differ == 0, "steps, kept effects: every sample as with no reload: " + std::to_string(differ) + " of " + std::to_string(plain.size()) + " differ");
+            run(2, &again, &leavingAgain);
+            check(again.kept == 0 && leavingAgain >= 1, "steps, kept effects: the file saved again keeps nothing unseen (as before): what sounded rings out beside new instances: " +
+                  std::to_string(again.kept) + " kept, " + std::to_string(leavingAgain) + " ringing out");
+        }
+        // Issue 333: a fresh load keeps nothing. The same synth through a Delay, a key held: an ordinary reload keeps both as they are, a
+        // fresh one loads both anew and lets the old ones ring out beside them. And an edit of each kind before an ordinary reload (a
+        // parameter, the sound selected, the scene, the mix) keeps nothing unseen: the saved state comes back.
+        {
+            const auto fx = tempPath / "fresh-fx"; ringing(fx, 0, argv[1], argv[3], .5);
+            const auto scened = tempPath / "fresh-scenes";
+            {
+                Session s(48000, frames);
+                const auto n = s.add("synth", argv[1]); const auto part = s.addPart("Part"); s.insertIntoPart(part, 0, n);
+                const auto fxn = s.add("delay", argv[3]); s.insertIntoPart(part, 1, fxn); s.commit();
+                check(s.selectSound(n, s.prepareSound(n, "Scened", {{1, .4}})), "a sound");
+                const auto a = s.addScene("A"); s.storeScene(a);
+                check(s.setParameter(fxn, 2, .2), "the Delay's feedback in scene B"); const auto b = s.addScene("B"); s.storeScene(b);
+                s.selectScene(a); blocks(s, 2); s.savePerformance(scened.string());
+            }
+            auto named = [](Session& t, const std::string& name) { for(const auto& [id, n] : t.graphState().names) if(n == name) return id; return NodeId(0); };
+            auto held = [&](const fs::path& file, const std::function<void(Session&)>& edit, bool fresh, size_t* leaving) {
+                Session t(48000, frames);
+                load(t, file); blocks(t, 20);
+                t.note(true, 60, .8); blocks(t, 40);
+                if(edit) { edit(t); blocks(t, 4); }
+                const auto loaded = pluginInstancesLoaded(), kept = t.keptStates();
+                t.loadPerformance(file.string(), fresh);
+                Switch w; w.loaded = pluginInstancesLoaded() - loaded; w.kept = t.keptStates() - kept;
+                if(leaving) *leaving = t.leaving();
+                t.note(false, 60, 0);
+                return w;
+            };
+            size_t leaving = 0;
+            const auto plain = held(fx, {}, false, &leaving);
+            check(plain.kept == 2 && plain.loaded == 0 && leaving == 0, "fresh: an ordinary reload keeps the synth and its Delay: " + std::to_string(plain.kept) + " kept");
+            const auto fresh = held(fx, {}, true, &leaving);
+            check(fresh.kept == 0 && fresh.loaded == 2 && leaving >= 1, "fresh: a fresh reload keeps nothing, loads both anew, the old ones ringing out beside: " +
+                  std::to_string(fresh.kept) + " kept, " + std::to_string(fresh.loaded) + " loaded, " + std::to_string(leaving) + " ringing out");
+            const std::vector<std::pair<std::string, std::function<void(Session&)>>> edits{
+                {"a parameter", [&](Session& t) { check(t.setParameter(named(t, "delay"), 2, .9), "the Delay's feedback moved"); }},
+                {"the sound selected", [&](Session& t) { const auto n = named(t, "synth"); check(t.selectSound(n, t.prepareSound(n, "Other", {{1, .9}})), "another sound selected"); }},
+                {"the mix", [&](Session& t) { t.setPartLevel(t.graphState().parts.at(0).id, .2, false); }}};
+            for(const auto& [what, edit] : edits)
+            {
+                const auto w = held(fx, edit, false, nullptr);
+                check(w.kept == 0, "fresh: after an edit of " + what + " an ordinary reload keeps nothing unseen: " + std::to_string(w.kept) + " kept");
+            }
+            const auto scene = held(scened, [&](Session& t) { t.selectScene(t.graphState().scenes.at(1).id); }, false, nullptr);
+            check(scene.kept == 0, "fresh: after another scene selected an ordinary reload keeps nothing unseen: " + std::to_string(scene.kept) + " kept");
+            {
+                Session t(48000, frames); load(t, fx); blocks(t, 20); t.note(true, 60, .8); blocks(t, 40);
+                const auto d = named(t, "delay"); const double saved = t.parameter(d, 2);
+                check(t.setParameter(d, 2, .9), "the Delay's feedback moved"); blocks(t, 4);
+                t.loadPerformance(fx.string());
+                check(std::abs(t.parameter(named(t, "delay"), 2) - saved) < 1e-6, "fresh: an ordinary reload after an edit brings the saved value back: " + std::to_string(t.parameter(named(t, "delay"), 2)));
+                t.note(false, 60, 0);
+            }
+        }
+        // Issue 340: engine.timing's open gives the callback's longest block in each phase of the load (the FANTOM's longest callback of a
+        // pedaled reload fell in the publish). A thread paced as a device's callback reports each block's time as the test sets it: 100 us
+        // while the load runs, 900 once it returned for longer than the 512 blocks the "after" phase lasts, then 2000.
+        {
+            const auto same = tempPath / "steps-phases", eight = tempPath / "steps-phases-eight"; single(same, argv[4], .3); many(eight, 1, argv[4], 8); // eight to load: a read of some blocks
+            std::atomic<int64_t> took{100'000};
+            Live l; std::atomic<bool> stop{false};
+            std::thread clock([&] { int64_t at = 0; size_t seen = 0; while(!stop) { for(const auto b = l.block.load(); seen < b; ++seen) { l.s.blockTimes(at, at + took.load(), 2'666'667); at += 2'666'667; } std::this_thread::sleep_for(std::chrono::microseconds(200)); } });
+            l.serve(4); load(l.s, same); l.serve(600);
+            load(l.s, eight); took = 900'000; l.serve(600);
+            const auto o = l.s.engineTiming(false).open;
+            took = 2'000'000; l.serve(100);
+            const auto later = l.s.engineTiming(false).open;
+            stop = true; clock.join();
+            std::printf("steps, callback by phase: read %.0f, publish %.0f, after %.0f us; 100 blocks on, after %.0f us\n", o.callbackRead, o.callbackPublish, o.callbackAfter, later.callbackAfter);
+            check(o.callbackRead == 100 && o.callbackPublish <= 100 && o.callbackAfter == 900, "steps, callback by phase: each phase its own longest block: read " + std::to_string(o.callbackRead) + ", after " + std::to_string(o.callbackAfter));
+            check(later.callbackAfter == 900 && later.callbackRead == 100, "steps, callback by phase: after ends with its 512 blocks: " + std::to_string(later.callbackAfter));
+        }
         // B: four instruments, one key held on the first. Beside all four it does not fit, beside the one sounding it does: the
         // three silent ones go, the held note rings on, and nothing is said.
         {
@@ -1169,8 +1300,9 @@ int main(int argc, char** argv)
             compare(t, again, "again: J -> J, silent"); quiet(t);
             t.note(true, 60, .8); blocks(t, 10);
             w = load(t, again); report("again: J -> J, a note held", w);
-            // Issue 330: nothing changed it since it opened from this state, so the synth is kept as it is, sounding: no sound beside, no reset.
-            check(w.beside == 0 && w.loaded == 0 && w.kept == 1 && w.open.beside == 0, "loaded again, a note held: the synth kept as it is, nothing beside it");
+            // Issue 330: nothing changed it since it opened from this state, so the synth is kept as it is, sounding: no sound beside, no reset;
+            // and its Delay with it (issue 340: kept at the silent reload before as well, so it holds its source still).
+            check(w.beside == 0 && w.loaded == 0 && w.kept == 2 && w.open.beside == 0, "loaded again, a note held: the synth and its Delay kept as they are, nothing beside them: " + std::to_string(w.kept) + " kept");
             {
                 Audio audio; bool rang = false; for(int i = 0; i < 20; ++i) { audio.run(t); rang = rang || audio.sounding(); }
                 check(rang, "again: the held note plays on through the change");

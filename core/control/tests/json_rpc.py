@@ -255,6 +255,22 @@ try:
     assert rpc('harmony.get')['result']['key']['root'] == 9  # refused keys changed nothing
     assert rpc('graph.get')['result']['staged']  # a key is an edit, staged until commit
     rpc('graph.commit')
+    # pads: the pad map is fetched and set whole, a malformed map is a -32602 (pads.get/pads.set).
+    pads = rpc('pads.get')['result']
+    assert pads['bank'] == 0 and len(pads['banks']) == 8 and all(len(b) == 16 for b in pads['banks'])
+    pads['bank'] = 4
+    pads['banks'][0][0] = {'note': 60, 'channel': 2, 'velocity': 0.3, 'pressure': 'channel'}
+    assert rpc('pads.set', {'map': pads})['result'] == {'accepted': True}
+    assert rpc('pads.get')['result'] == pads
+    error(rpc('pads.get', {'junk': 1}), -32602)
+    error(rpc('pads.set'), -32602)
+    error(rpc('pads.set', {'map': {'bank': 0}}), -32602)  # no banks
+    error(rpc('pads.set', {'map': {'bank': 0, 'banks': [[{'note':36,'channel':-1,'velocity':0,'pressure':'poly'}]*15 for _ in range(8)]}}), -32602)  # 15 pads, not 16
+    error(rpc('pads.set', {'map': {'bank': 0, 'banks': [0]*7}}), -32602)  # 7 banks, not 8
+    error(rpc('pads.set', {'map': {'bank': 0, 'banks': [p[:] for p in pads['banks']], 'junk': 1}}), -32602)  # a stray field
+    error(rpc('pads.set', {'map': {'bank': 0, 'banks': [[{'note':36,'channel':-1,'velocity':0,'pressure':'bad'} for _ in range(16)] for _ in range(8)]}}), -32602)  # unknown pressure
+    error(rpc('pads.set', {'map': {'bank': 9, 'banks': [p[:] for p in pads['banks']]}}), -32602)  # bank out of range
+    assert rpc('pads.get')['result'] == pads  # the refused sets changed nothing
     print('ok: JSON-RPC envelopes, IDs, batches, notifications, validation, limits and queue errors')
 finally:
     proc.stdin.close()

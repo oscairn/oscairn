@@ -153,6 +153,10 @@ pub struct Settings {
     pub fail: Vec<(String, String)>,
     pub list: u64,
     pub midi_list: u64,
+    /// The MIDI outputs, `session.status`'s `midiOutputs`: each `{source, name, kind, port}`.
+    pub midi_outputs: Vec<Value>,
+    /// What `transport.get` answers for `clockOutputs`: the device rules the clock goes to.
+    pub clock_outputs: Vec<Value>,
     next_key: u32,
 }
 
@@ -200,6 +204,8 @@ impl Settings {
             fail: vec![],
             list: 1,
             midi_list: 1,
+            midi_outputs: vec![],
+            clock_outputs: vec![],
             next_key: 1,
         }
     }
@@ -649,6 +655,17 @@ impl Settings {
                 let list: Vec<Value> = self.libraries.iter().map(|(id, name, items)| json!({"id": id, "name": name, "items": items})).collect();
                 Ok(json!({"libraries": list}))
             }
+            "transport.get" => {
+                self.fields(p, &[])?;
+                Ok(json!({"playing": false, "tempo": 120.0, "beat": 0, "clockSource": "internal", "clockOutputs": self.clock_outputs}))
+            }
+            "transport.set" => {
+                self.fields(p, &["playing", "tempo", "clockSource", "clockOutputs"])?;
+                if let Some(o) = p.get("clockOutputs") {
+                    self.clock_outputs = o.as_array().cloned().ok_or_else(|| refused(-32602, "clockOutputs is an array of device rules"))?;
+                }
+                Ok(json!({"accepted": true}))
+            }
             _ => Err(refused(-32601, "Method not found")),
         }
     }
@@ -658,6 +675,6 @@ impl Settings {
         if let Some(r) = self.audio.pending_rate.take() {
             self.audio.rate = r;
         }
-        json!({"audioReady": true, "audioDevice": self.audio.output, "sampleRate": self.audio.rate, "bufferSize": self.audio.size, "audioDeviceList": self.list, "midiPortList": self.midi_list, "cpuLoad": 0.1, "midiInputs": [], "midiOutputs": []})
+        json!({"audioReady": true, "audioDevice": self.audio.output, "sampleRate": self.audio.rate, "bufferSize": self.audio.size, "audioDeviceList": self.list, "midiPortList": self.midi_list, "cpuLoad": 0.1, "midiInputs": [], "midiOutputs": self.midi_outputs})
     }
 }

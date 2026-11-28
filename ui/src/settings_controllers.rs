@@ -18,6 +18,10 @@ pub enum Step {
     List,
     /// controllers.choose or controllers.ignore, of the port by name.
     Change(String),
+    /// transport.get: what the clock outputs are.
+    Clock,
+    /// transport.set: a per-output Clock out switch.
+    ClockSet,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,6 +93,52 @@ impl Port {
     }
 }
 
+/// A MIDI output, with whether the transport's clock goes to it (`Clock out`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Output {
+    pub name: String,
+    /// The device rule that picks this output, as a part's `midiOut` devices picks one.
+    pub rule: Value,
+    /// Whether the clock (and Start, Stop, Song Position) goes out it now.
+    pub clock: bool,
+}
+
+impl Output {
+    /// The device rule for one MIDI output, as a part's MIDI out menu makes one (part.rs `options`).
+    fn rule_of(v: &Value) -> Value {
+        let rule = |kind: &str, port: i64, pattern: &str, matches: &str| json!({"kind": kind, "port": port, "pattern": pattern, "match": matches});
+        match v["kind"].as_str() {
+            Some("builtIn") => rule("builtIn", 0, "", "contains"),
+            Some("port") => rule("port", v["port"].as_i64().unwrap_or(0), "", "contains"),
+            Some("network") => rule("network", 0, v["name"].as_str().unwrap_or_default(), "equals"),
+            _ => rule("usbNamed", 0, v["name"].as_str().unwrap_or_default(), "equals"),
+        }
+    }
+
+    /// The MIDI outputs of `session.status`'s `midiOutputs`, and whether each is one `clockOutputs` names (the rules
+    /// `transport.get` returns, as the engine keeps what it was sent).
+    pub fn all(v: &Value, clock: &[Value]) -> Vec<Output> {
+        v["midiOutputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| {
+                let rule = Output::rule_of(o);
+                Output { name: o["name"].as_str().unwrap_or_default().into(), clock: clock.iter().any(|c| c == &rule), rule }
+            })
+            .collect()
+    }
+
+    /// What the clock row is, in plain words.
+    pub fn said(&self) -> String {
+        if self.clock {
+            format!("{} sends the tempo, Start, Stop and Song Position when the transport plays.", self.name)
+        } else {
+            format!("{} sends no clock. The clock goes out the outputs turned on here.", self.name)
+        }
+    }
+}
+
 /// The menu's items: Automatic, None, each profile that fits, then each of them together where several do.
 const AUTOMATIC: usize = 1;
 const NONE: usize = 2;
@@ -97,6 +147,10 @@ const FIRST: usize = 3;
 #[derive(Default)]
 pub struct Controllers {
     ports: Vec<Port>,
+    /// The MIDI outputs, and whether the clock goes out each.
+    outputs: Vec<Output>,
+    /// The clock's outputs as the engine keeps them (`transport.get`'s `clockOutputs`).
+    clock: Vec<Value>,
     busy: bool,
     list_error: String,
     /// The port a refusal is about, and what it said.
@@ -127,6 +181,34 @@ impl Controllers {
         c.ask(Any::Controllers(Step::Change(self.ports[port].name.clone())), method, params);
     }
 
+    /// `transport.get`: what the clock's outputs are now.
+    fn clock(&mut self, c: &mut Ctx) {
+        self.busy = true;
+        c.ask(Any::Controllers(Step::Clock), "transport.get", json!({}));
+    }
+
+    /// Whether `row` is one of the clock rows after the ports': each output's Clock out switch.
+    fn out_at(&self, row: usize) -> Option<usize> {
+        row.checked_sub(self.ports.len() * 2).filter(|i| *i < self.outputs.len())
+    }
+
+    /// A Clock out switch turns the output in the clock's set, and asks the engine for it.
+    fn toggle_clock(&mut self, i: usize, c: &mut Ctx) {
+        if self.busy {
+            return;
+        }
+        self.outputs[i].clock = !self.outputs[i].clock;
+        let rules: Vec<Value> = self.outputs.iter().filter(|o| o.clock).map(|o| o.rule.clone()).collect();
+        self.busy = true;
+        self.refused = None;
+        c.ask(Any::Controllers(Step::ClockSet), "transport.set", json!({"clockOutputs": rules}));
+    }
+
+    /// The outputs of a status, with each one's clock as the engine keeps it.
+    fn outputs(&mut self, s: &Value) {
+        self.outputs = Output::all(s, &self.clock);
+    }
+
     pub fn reply(&mut self, step: Step, result: Result<Value, Error>, c: &mut Ctx) {
         match (step, result) {
             (Step::List, Ok(r)) => {
@@ -149,6 +231,26 @@ impl Controllers {
                 self.refused = Some((name, e.message));
                 self.list(c);
             }
+            (Step::Clock, Ok(r)) => {
+                self.busy = false;
+                self.clock = r["clockOutputs"].as_array().cloned().unwrap_or_default();
+                self.refused = None;
+                for o in &mut self.outputs {
+                    o.clock = self.clock.iter().any(|c| c == &o.rule);
+                }
+            }
+            // The clock could not be read: the outputs keep the last state.
+            (Step::Clock, Err(e)) => {
+                self.busy = false;
+                self.list_error = e.message;
+            }
+            (Step::ClockSet, Ok(_)) => {
+                self.busy = false;
+            }
+            // The engine kept the last clock outputs: read them back, shown as they are.
+            (Step::ClockSet, Err(_e)) => {
+                self.clock(c);
+            }
         }
     }
 }
@@ -158,6 +260,7 @@ impl Page for Controllers {
         self.seen = None;
         self.refused = None;
         self.list(c);
+        self.clock(c);
     }
 
     fn noun(&self) -> &'static str {
@@ -165,10 +268,11 @@ impl Page for Controllers {
     }
 
     fn rows(&self) -> Vec<SettingData> {
-        if self.ports.is_empty() {
+        if self.ports.is_empty() && self.outputs.is_empty() {
             return vec![SettingData { label: "MIDI inputs".into(), value: if self.listed { "No MIDI input is connected" } else { "Reading..." }.into(), kind: 4, ..Default::default() }];
         }
-        self.ports
+        let mut out: Vec<SettingData> = self
+            .ports
             .iter()
             .flat_map(|p| {
                 let profile = choice(p.name.as_str(), p.choice_text());
@@ -176,7 +280,11 @@ impl Page for Controllers {
                 let ignore = switch("Ignore this port", p.ignored);
                 [profile, if self.busy { faint(ignore) } else { ignore }]
             })
-            .collect()
+            .collect();
+        // A Clock out switch per MIDI output, after the inputs: the transport's clock, Start, Stop and Song Position go
+        // out an output turned on (RFC 0012).
+        out.extend(self.outputs.iter().map(|o| if self.busy { faint(switch(&o.name, o.clock)) } else { switch(&o.name, o.clock) }));
+        out
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
@@ -195,6 +303,9 @@ impl Page for Controllers {
                     lines.extend(failed(why));
                 }
             }
+        } else if let Some(o) = at.and_then(|a| self.out_at(a)).map(|i| &self.outputs[i]) {
+            lines.push(head(&o.name));
+            lines.extend(said(&o.said()));
         } else if self.ports.is_empty() && self.listed && self.list_error.is_empty() {
             lines.extend(said("No MIDI input is connected. A controller plugged in shows here."));
         }
@@ -202,6 +313,9 @@ impl Page for Controllers {
     }
 
     fn press(&mut self, at: usize, c: &mut Ctx) {
+        if let Some(i) = self.out_at(at) {
+            return self.toggle_clock(i, c);
+        }
         let Some((i, ignore)) = self.at(at) else { return };
         if self.busy {
             return;
@@ -247,6 +361,8 @@ impl Page for Controllers {
     }
 
     fn status(&mut self, s: &Value, c: &mut Ctx) {
+        // The MIDI outputs now, each with whether the clock goes out it.
+        self.outputs(s);
         // The inputs came or went, or a choice changed (here or elsewhere): read again.
         let now = s["midiPortList"].as_u64().unwrap_or(0);
         match self.seen {
@@ -383,6 +499,34 @@ mod tests {
         assert_eq!(two.at(3), Some((1, true)));
         assert_eq!(two.at(4), None);
         assert_eq!(Controllers::default().at(0), None);
+    }
+
+    #[test]
+    fn out_at_names_the_clock_rows_after_the_ports() {
+        let c = Controllers { ports: vec![port(""), port("mackie")], outputs: vec![Output::default(), Output::default()], ..Default::default() };
+        assert_eq!(c.out_at(3), None, "the ports' four rows are inputs");
+        assert_eq!(c.out_at(4), Some(0), "the first clock row after them");
+        assert_eq!(c.out_at(5), Some(1));
+        assert_eq!(c.out_at(6), None);
+        assert_eq!(Controllers::default().out_at(0), None);
+    }
+
+    #[test]
+    fn outputs_read_the_status_and_the_clocks_set() {
+        let clock = json!([{"kind": "port", "port": 1, "pattern": "", "match": "contains"}, {"kind": "usbNamed", "port": 0, "pattern": "Keys", "match": "equals"}]);
+        let os = Output::all(&json!({"midiOutputs": [
+            {"source": 1, "name": "Volca", "kind": "port", "port": 1},
+            {"source": 2, "name": "Keys", "kind": "usbNamed", "port": 0},
+            {"source": 3, "name": "Other", "kind": "port", "port": 3}
+        ]}), clock.as_array().unwrap());
+        assert_eq!(os.len(), 3);
+        assert!(os[0].clock, "a named port's rule is the clock's");
+        assert!(os[1].clock, "a named USB output's rule is the clock's");
+        assert!(!os[2].clock, "an output the clock does not name is off");
+        assert_eq!(os[0].rule, json!({"kind": "port", "port": 1, "pattern": "", "match": "contains"}));
+        assert_eq!(os[1].rule, json!({"kind": "usbNamed", "port": 0, "pattern": "Keys", "match": "equals"}));
+        assert!(Output::all(&json!({}), &[]).is_empty(), "no outputs where the status has none");
+        assert!(Output::all(&json!({"midiOutputs": []}), &[]).is_empty());
     }
 
     impl Port {

@@ -287,7 +287,7 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
     r.page(Id::Repositories);
     r.page(Id::Keys);
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "controllers.inputs", "packages.repositories", "keys.list", "packages.preinstalled"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "controllers.inputs", "transport.get", "packages.repositories", "keys.list", "packages.preinstalled"]);
     assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
     r.e.calls.clear();
     r.page(Id::Audio);
@@ -304,12 +304,12 @@ fn a_busy_engine_is_asked_again() {
     let mut r = Rig::desktop("busy");
     r.e.busy = 2;
     r.page(Id::Controllers);
-    assert_eq!(r.e.methods(), ["controllers.inputs"], "refused as busy");
-    assert_eq!(r.delayed, [("controllers.inputs".to_string(), Duration::from_millis(300))]);
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get"], "refused as busy");
+    assert_eq!(r.delayed, [("controllers.inputs".to_string(), Duration::from_millis(300)), ("transport.get".to_string(), Duration::from_millis(300))]);
     r.act(Action::Move { pane: None, by: 1 }); // the screen is alive
     assert!(rows(r.ui()).iter().any(|x| x.cursor));
     r.later_all();
-    assert_eq!(r.e.methods(), ["controllers.inputs", "controllers.inputs", "controllers.inputs"], "refused twice, then answered");
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get", "controllers.inputs", "transport.get"], "refused twice, then answered");
     assert_eq!(labels(r.ui()), ["MIDI inputs"]);
     assert_eq!(value_of(r.ui(), "MIDI inputs"), "No MIDI input is connected");
 }
@@ -557,7 +557,7 @@ fn each_port_has_its_profile_and_an_ignore_switch() {
     assert_eq!(info(r.ui()), [vec!["Wooden Keys".to_string()], wrapped("No controller profile fits it: it plays notes as any MIDI input does.")].concat());
     r.act(Action::Move { pane: None, by: 2 });
     assert_eq!(info(r.ui()), [vec!["Mixer Surface".to_string()], wrapped("Read as Mackie Control by Mixer Surface.")].concat());
-    assert_eq!(r.e.methods(), ["controllers.inputs"]);
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get"]);
 }
 
 // A profile is chosen from Automatic, None, each that fits and Each of these where several do; each is one request, kept
@@ -649,6 +649,41 @@ fn the_ports_are_listed_again_when_the_status_says_so() {
     let after = r.e.methods().len();
     r.status();
     assert_eq!(r.e.methods().len(), after + 1);
+}
+
+// A Clock out switch per MIDI output, after the inputs: it shows the engine's clock outputs, and a press is one
+// `transport.set` putting that output in (or out of) the clock's set (RFC 0012). The engine sends clock, Start and
+// Stop together to every output it names.
+#[test]
+fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
+    let mut e = Fake::new();
+    e.ports = vec![port("Pad Controller", &[("pads-a", "Pad Box")])];
+    e.midi_outputs = vec![
+        json!({"source": 1, "name": "Volca Drum", "kind": "port", "port": 1}),
+        json!({"source": 2, "name": "Controller", "kind": "port", "port": 2}),
+    ];
+    // The clock goes out the Volca Drum now (its own device rule, as a part's MIDI out picks it).
+    e.clock_outputs = vec![json!({"kind": "port", "port": 1, "pattern": "", "match": "contains"})];
+    let mut r = Rig::new("ctl-clock", None, e);
+    r.page(Id::Controllers);
+    r.status(); // the outputs come in a status, as the engine pushes them
+    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Volca Drum", "Controller"]);
+    assert_eq!(value_of(r.ui(), "Volca Drum"), "On", "the engine's clock output");
+    assert_eq!(value_of(r.ui(), "Controller"), "Off");
+    r.act(Action::Move { pane: None, by: 1 }); // the first move shows the list
+    r.act(Action::Move { pane: None, by: 2 }); // onto the Volca Drum
+    assert_eq!(info(r.ui()).join(" "), "Volca Drum Volca Drum sends the tempo, Start, Stop and Song Position when the transport plays.");
+    // Turn the Controller on too: it joins the clock's outputs, both rules sent as one request.
+    r.press_index(3);
+    assert_eq!(r.e.called("transport.set").last().unwrap(), &json!({"clockOutputs": [
+        {"kind": "port", "port": 1, "pattern": "", "match": "contains"},
+        {"kind": "port", "port": 2, "pattern": "", "match": "contains"}
+    ]}));
+    assert_eq!(value_of(r.ui(), "Controller"), "On");
+    // Turn the Volca Drum off: it leaves the set.
+    r.press_index(2);
+    assert_eq!(r.e.called("transport.set").last().unwrap(), &json!({"clockOutputs": [{"kind": "port", "port": 2, "pattern": "", "match": "contains"}]}));
+    assert_eq!(value_of(r.ui(), "Volca Drum"), "Off");
 }
 
 // ---- D: Audio ----

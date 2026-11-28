@@ -424,8 +424,9 @@ fn the_settings_tiles_status_is_a_plain_line() {
     f.answer("record.get", json!({"takes": []})); // a first status asks for the takes and the meters
     f.answer("memory.state", json!({"systemAvailable": 496u64 << 20, "device": 0}));
     f.answer("transport.get", json!({"tempo": 120, "playing": false}));
-    let lines: Vec<String> = f.screen.ui.global::<HomeState>().get_tiles().iter().map(|t| t.line.to_string()).collect();
-    assert_eq!(lines[4], "Audio: 48 kHz", "the Settings tile's plain line: {lines:?}");
+    let tiles: Vec<(String, String)> = f.screen.ui.global::<HomeState>().get_tiles().iter().map(|t| (t.name.to_string(), t.line.to_string())).collect();
+    let settings = tiles.iter().find(|t| t.0 == "Settings").unwrap_or_else(|| panic!("a Settings tile: {tiles:?}"));
+    assert_eq!(settings.1, "Audio: 48 kHz", "the Settings tile's plain line: {tiles:?}");
 }
 
 // Home at rest costs nothing: shown, nothing changing, ticks of the event loop ask the engine nothing and draw no

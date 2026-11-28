@@ -85,7 +85,9 @@ the top-level `CMakeLists.txt` runs every registered test with `HOME` set to the
 `OSCAIRN_CONFIG_HOME` under `build-dev/test-data/<test>/`. The `test-home-clear` fixture empties both
 before a run, and `test-home-empty` runs last and fails if anything appeared in `test-home`, so a
 test that unsets a folder variable or reaches for `~` is caught; restore a variable's old value
-instead of unsetting it. The names group by area:
+instead of unsetting it. The `control-library-scale` test's full 50,000-item run, with its 50 ms search check, is for
+optimized builds (RelWithDebInfo, Release); a Debug build runs the same test on 5,000 items without the timing gate. The names
+group by area:
 
 | Names | What they cover | Built with |
 | --- | --- | --- |
@@ -130,6 +132,7 @@ CI: what a slow machine cannot fake, the direction that shows the fault.
 | `control-performance-switch-stress-hosts` | | its first Performance's workers are all given up before the next one opens, so none is a dead instance the supervisor has not seen yet |
 | `plugin-groups-*` (chain kill) | another part's silent block counts against the kill when no plugin on its path (the shared instrument, its chain) missed its deadline from the block before to the one after; part 3 as loud as before when none on its path missed one around the blocks compared | the other parts never silent off CI; part 3 goes silent and comes back; every insert of its chain restarted with its own gain |
 | `voice-importance-scenario` | the lead gives up nothing and keeps both keys, the piano loses nothing for the lead's own lane, no flapping over 2,000 blocks: the guard counted no lost block on the part the claim is about; the piano's claim counts only what the rules that take across lanes (the device's, the losses', the deadline's) gave up, not what its own lane gave up for its own time (a slow machine's voices cost more than the fixture's figure), and only when no lane was held off its core and neither part lost a block | no part silent; every plugin kept to its caps (`importanceMismatch` 0); the piano's voices give way where they free what is short; the lead gives up its own for its own lane |
+| `control-performance-switch-steps` (`-workers`, `-hosts`) | each claim about the samples the audio thread rendered (a held note's level, a fade's width and largest step): no block in the stretch it reads was lost (`process()` false: a worker kept past its allowance), and every block is rendered, as `render` says, unless the session counted a missed deadline | the fade is never a cut of the audio that was rendered: the engine waits for two rendered blocks after the fade's gain reaches 0 before it takes the instances over; the notices, counts and what stays loaded |
 | `worker-service` | services shown at the interval at first and after a parameter is set, and ticks past it held back once quiet: the ticks came in time to show them | each tick serviced the worker only once due, and always once due, by the clock it ran at (the last service's tick bounds its ask) |
 
 Other tests with a `timing` flag (`guard-*` apart from `deadline`, `worker-timing`, `control-worker-deadline`,

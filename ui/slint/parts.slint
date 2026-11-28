@@ -461,7 +461,7 @@ export component Parts inherits Rectangle {
     property <int> buses: PartsState.bus-names.length;
     // The scroll bar, when the list is longer than the view: its own lane at the list's right edge, the rows narrower by it.
     property <bool> long: PartsState.total > PartsState.per-view;
-    property <length> lane: root.long ? Theme.scroll-lane : 0px;
+    property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     // A finger drag on a row scrolls the list: the anchor (the view the drag began at) and the row pitch it follows.
     property <bool> dz-on: false;
     property <int> dz-first0: 0;
@@ -495,7 +495,7 @@ export component Parts inherits Rectangle {
     VerticalLayout {
         x: Theme.margin;
         y: root.list-y;
-        width: root.width - 2 * Theme.margin - root.lane + (root.long ? Theme.scroll-overlap : 0px);
+        width: root.width - 2 * Theme.margin - root.lane;
         height: root.list-height;
         spacing: root.gap;
         alignment: start;

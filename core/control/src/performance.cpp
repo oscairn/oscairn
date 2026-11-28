@@ -801,7 +801,8 @@ namespace {
 
 void Session::tailNotice(const std::string& notice) { notices_.push_back(notice); std::fprintf(stderr,"oscairn: %s\n",notice.c_str()); }
 
-void Session::loadPerformance(const std::string& directory) {
+void Session::loadPerformance(const std::string& directory,bool fresh) {
+    struct Fresh{bool& on;~Fresh(){on=false;}} freshly{fresh_=fresh};
     try{openPerformance(directory);}
     catch(const std::exception& e){++refusedLoads_;refusal_=e.what();throw;}
 }
@@ -867,7 +868,7 @@ void Session::openPerformance(const std::string& directory) {
                              static_cast<unsigned long long>(freed>>20),static_cast<unsigned long long>(have>>20),static_cast<unsigned long long>(need>>20),static_cast<unsigned long long>(fresh>>20));}}
     // Prepared ahead (RFC 0021), the cue only publishes it; another one prepared is let go first.
     auto prepared=std::move(prepared_);preparedOpportunistic_=false;
-    if(prepared && (prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset();
+    if(prepared && (fresh_ || prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset(); // a fresh load reads its own
     // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
     if(prepared && std::any_of(prepared->held.begin(),prepared->held.end(),[&](const auto& h){return unsaved() || edited_.count(h.first) || !nodes_.count(h.first);}))prepared.reset();
     // Issue 330 (C): what it lets go while it sounds fades out first (the memory case too, which was a cut of about 1 ms on the
@@ -877,7 +878,7 @@ void Session::openPerformance(const std::string& directory) {
     struct Unfade{Session& s;bool on;~Unfade(){if(on)try{s.unfade();}catch(...){}}} unfading{*this,!faded.empty()};
     // Read at the cue, it may take over the playing Performance's free instances where keeping them warm would not fit (RFC 0021); a cut, any of them;
     // those let go for it, whether they sounded or not.
-    if(!prepared)prepared=readTaking(root,!keepInstances_,!seamless,incoming,shares,released,shares.steps.memory);
+    if(!prepared)prepared=readTaking(root,!keepInstances_ && !fresh_,!seamless,incoming,shares,released,shares.steps.memory);
     auto stats=prepared->stats;
     size_t keptSounding=0; // instances kept as they are while they sound, budget or not
     for(const auto& [was,now]:prepared->held)keptSounding+=graph_.contains(was) && !graph_.silent(was,uint64_t(sampleRate_/10));
@@ -905,9 +906,12 @@ std::unique_ptr<Session::Prepared> Session::readTaking(const fs::path& root,bool
     // A worker that died a moment ago, not yet seen by its supervisor, reads as failed now: no instance of it is taken over
     // (it is loaded afresh, as for one known to have failed), and its supervisor restarts it.
     checkWorkers();
-    std::vector<NodeId> stopped;auto stoppedNow=[&]{for(const auto& [n,name]:nodes_)if(!graph_.host(n).failure().empty() && std::find(stopped.begin(),stopped.end(),n)==stopped.end())stopped.push_back(n);};
+    // A worker that stopped is told by its failure, which its supervisor clears when it restarts it, within the open (issue 350:
+    // a stopped worker failed during the read, restarted at once, and no notice said so): so a restart since counts too.
+    std::vector<NodeId> stopped;std::map<NodeId,uint64_t> restarts;for(const auto& [n,name]:nodes_)restarts[n]=graph_.host(n).statistics().restarts;
+    auto stoppedNow=[&]{for(const auto& [n,name]:nodes_)if((!graph_.host(n).failure().empty() || graph_.host(n).statistics().restarts>restarts[n]) && std::find(stopped.begin(),stopped.end(),n)==stopped.end())stopped.push_back(n);};
     stoppedNow();
-    auto free=warm_;
+    auto free=fresh_?std::vector<Free>{}:warm_; // a fresh load takes none kept warm either
     if(playing){auto more=freeInstances(all,released);
         // The middle rule (RFC 0021): unless it cuts, a playing instance is kept warm instead of taken
         // over while keeping it fits the warm limit and, with memory classes, what admission leaves
@@ -938,6 +942,7 @@ std::unique_ptr<Session::Prepared> Session::readTaking(const fs::path& root,bool
             for(auto& w:warm_)w.loaded.source.clear();for(auto& f:free)f.loaded.source.clear();
             checkWorkers();stoppedNow();
             if(workerFailures()==failures || pass>=free.size()+nodes_.size())throw;}}
+    stoppedNow(); // a worker that failed inside the read, which took its instances afresh without the read failing
     if(!stopped.empty()){std::string names;for(const auto n:stopped)names+=(names.empty()?"":", ")+nodes_.at(n);
         p->notices.push_back("Plugins of the last Performance whose worker had stopped, loaded afresh where this one uses them: "+names);std::fprintf(stderr,"oscairn: %s\n",p->notices.back().c_str());}
     std::erase_if(warm_,[&](const Free& w){return std::find(p->warm.begin(),p->warm.end(),w.host.get())!=p->warm.end();});
@@ -1082,7 +1087,7 @@ std::vector<Session::Free> Session::freeInstances(bool all,const std::set<NodeId
 // worker: learning 2026-11-21): it opened from that state (its source, or a state of the same bytes) and nothing changed it since,
 // no edit of this Performance (a control moved counts) and none in its plugin's own editor (a gesture, edited_).
 NodeId Session::holding(const fs::path& root,const std::string& key,const std::string& id,const std::string& version,const std::set<NodeId>& skip) const {
-    if(keepInstances_ || unsaved())return 0; // an audition takes nothing set aside over
+    if(keepInstances_ || fresh_ || unsaved())return 0; // an audition takes nothing set aside over; a fresh load keeps nothing
     const auto folder=root/"nodes"/key;
     std::error_code e;const auto when=fs::last_write_time(root/"performance.json",e);if(e)return 0;
     const auto source=folder.string()+"@"+std::to_string(static_cast<long long>(when.time_since_epoch().count())); // as read() names it
@@ -1128,7 +1133,12 @@ void Session::fadeOut(const std::set<NodeId>& nodes) {
     for(double done=0;done<1;done=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()/fadeSeconds){
         graph_.setLiveGain(releaseSlot,float(1-done));std::this_thread::sleep_for(std::chrono::milliseconds(5));}
     graph_.setLiveGain(releaseSlot,0);
-    std::this_thread::sleep_for(std::chrono::duration<double>(2.0*maxFrames_/sampleRate_)); // its last ramp heard before an instance is taken over
+    // Its last ramp heard before an instance is taken over: two blocks the audio thread has rendered, not two blocks of the clock
+    // (issue 350: a callback held up under load had the fade at 5 % when the instances went, a cut of 0.01). A device whose audio
+    // has stopped is waited for no longer than the fade took.
+    const auto heard=framesProcessed_.load(std::memory_order_relaxed)+2*uint64_t(maxFrames_);
+    const auto until=std::chrono::steady_clock::now()+std::chrono::duration<double>(fadeSeconds);
+    while(framesProcessed_.load(std::memory_order_relaxed)<heard && std::chrono::steady_clock::now()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Session::unfade() { graph_.setLiveGain(releaseSlot,1);graph_.unfade(releaseSlot);graph_.commit(); }
@@ -1203,6 +1213,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     // is known (below), in document order as the estimate finds them; neither claimed nor taken over by another node.
     std::map<std::string,NodeId> holds;std::set<NodeId> holders;std::vector<std::pair<NodeId,NodeId>> held;
     auto playing=[&](const std::string& id,const std::string& path,const std::string& version,uint32_t count)->std::optional<NodeId>{
+        if(fresh_)return std::nullopt; // a fresh load: an engine of its own
         for(const auto& [n,name]:nodes_){const auto& h=graph_.host(n);const auto& p=h.descriptor();if(holders.count(n) || p.id!=id || p.path!=path || p.version!=version || !h.failure().empty())continue; // one kept as it is stays alone (issue 340)
             // One of its groups to a playing engine: two in one would share an instance they would not share opened fresh (RFC 0045).
             const auto r=h.effectResources();auto& taken=claimed[graph_.effectSource(n)];
@@ -1251,7 +1262,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     auto keeps=[&](const std::shared_ptr<PluginHost>& h){return std::any_of(free.begin(),free.end(),[&](const Free& f){return f.host==h && sources.count(f.loaded.source);});};
     // leading: as take's.
     auto claim=[&](V node,V plugin,const std::string& key,uint64_t room,bool leading)->std::optional<NodeId>{
-        if(keepInstances_)return std::nullopt;
+        if(keepInstances_ || fresh_)return std::nullopt;
         std::optional<Want> w;
         for(const auto& [n,name]:nodes_){
             const auto loaded=loaded_.find(n);if(loaded==loaded_.end() || holders.count(n) || std::find(taken.begin(),taken.end(),n)!=taken.end() || keeps(graph_.node(n).host))continue;
@@ -1325,7 +1336,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         return runtime;};
     // The playing Performance's engines of the plugin, build and placement a node would load; none in an audition.
     auto playingEngines=[&](V plugin){
-        std::vector<std::shared_ptr<SoundContext::Engine>> out;if(keepInstances_)return out;
+        std::vector<std::shared_ptr<SoundContext::Engine>> out;if(keepInstances_ || fresh_)return out;
         std::optional<Want> w;
         for(const auto& [n,name]:nodes_)if(const auto* c=dynamic_cast<const SoundContext*>(&graph_.host(n))){
             const auto& e=c->engine();if(std::find(out.begin(),out.end(),e)!=out.end() || !e->host->failure().empty())continue; // a failed worker's engine takes nothing
@@ -3323,11 +3334,11 @@ std::vector<std::string> Session::libraryFolders() { return library().folders();
 void Session::addLibraryFolder(const std::string& folder) { library().addFolder(folder); }
 void Session::removeLibraryFolder(const std::string& folder) { library().removeFolder(folder); }
 
-void Session::loadPerformanceFromLibrary(const std::string& id) {
+void Session::loadPerformanceFromLibrary(const std::string& id,bool fresh) {
     auto& l=library();
     const auto* item=l.find(id);
     if(!item || item->kind!="performance")bad("no such Performance in the library");
-    loadPerformance(item->path);
+    loadPerformance(item->path,fresh);
     l.used(id);
 }
 

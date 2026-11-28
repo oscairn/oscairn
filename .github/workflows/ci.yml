@@ -230,6 +230,7 @@ jobs:
           if-no-files-found: ignore
 
   ui-rust:
+    name: ui-rust (shard ${{ matrix.shard }} of 3)
     # The Rust UI (ui/) is built by no other CI job (OSCAIRN_UI is off): its tests, which render headless through Slint's
     # software renderer, and clippy with warnings as errors, as docs/rust-ui.md's gate. Dependencies come from crates.io
     # at ui/Cargo.lock (--locked), the vendored KMS backend by the patch in ui/Cargo.toml. Not run here: the tests that
@@ -237,6 +238,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
       - name: Install the libraries the desktop backend builds against
@@ -256,12 +261,14 @@ jobs:
         if: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
       - name: Test
         working-directory: ui
-        run: cargo test --locked
+        # 1070 tests, 10 min on a four-core runner: three shards (tools/ci-cargo-shard.sh, which checks that they are the whole list)
+        run: ../tools/ci-cargo-shard.sh 3 ${{ matrix.shard }} --locked
       - name: Clippy
+        if: matrix.shard == 0
         working-directory: ui
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Save cargo
-        if: ${{ !cancelled() && steps.cargo.outputs.cache-hit != 'true' && github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.cargo.outputs.cache-hit != 'true' && github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
         uses: actions/cache/save@v4
         with:
           path: |

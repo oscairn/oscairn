@@ -196,11 +196,13 @@ build). When none can, the build jobs, and so the test jobs, are skipped, and th
 is the one name a branch rule should require, since a skipped matrix job reports under no name a rule could list.
 
 **The `ui-rust` job** builds the Rust UI, which no other CI job does (`OSCAIRN_UI` is off; only the release workflow
-builds `oscairn-ui`): `cargo test --locked` (every test renders headless through Slint's software renderer) and
-`cargo clippy --locked --all-targets -- -D warnings`, on Linux, in `ui/`, with crates from crates.io at `ui/Cargo.lock`
+builds `oscairn-ui`): `cargo test --locked` in three shards (`tools/ci-cargo-shard.sh`: the sorted test list dealt out
+round-robin, run by exact name, with the check that the shards are the whole list; the suite is 1070 tests, 10 min on a
+four-core runner) (every test renders headless through Slint's software renderer) and
+`cargo clippy --locked --all-targets -- -D warnings` (in shard 0), on Linux, in `ui/`, with crates from crates.io at `ui/Cargo.lock`
 and the vendored KMS backend by the patch in `ui/Cargo.toml`. The tests that need the real engine (`OSCAIRN_ENGINE`) or the
 JUCE app (`OSCAIRN_APP`) are not given them here, and skip themselves. It runs when `ui/`, `hosts/standalone/profiles`,
-`hosts/standalone/themes` (which `ui/build.rs` embeds) or `.github/` change (`tools/ci-skippable.sh --ui`), so a change
+`hosts/standalone/themes` and `hosts/standalone/icons` (which the UI embeds or reads) or `.github/` change (`tools/ci-skippable.sh --ui`), so a change
 to `ui/` alone runs it and skips the C++ builds, and a change to the C++ alone skips it. Cached: `~/.cargo/registry` and
 `ui/target`, keyed by the toolchain, `Cargo.lock`, `Cargo.toml` and `ui/vendor`. Not on macOS: its runners are the scarce ones.
 

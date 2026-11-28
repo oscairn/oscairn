@@ -182,12 +182,16 @@ sanitizer in four shards that each built. After: pull request run 46126666243, c
 | cpp-reference-host | 13.9 (Build 3.2, tests 9.8) | build 1.1, then 2 shards of 6.1 and 6.3 |
 | thread-sanitizer | 4 shards of 15.2 to 31.3 (each: Build 3.5 to 4.2, tests 11.2 to 26.5) | build 2.2, then 10 shards of 8.0 to 10.3 (each: setup 0.4, take the build 0.6 to 2.7, tests 6.2 to 8.9) |
 | standalone-launch | 9.4 | 3.0 |
+| ui-rust (new) | one job, cold cargo: 14.3 (tests 10.5 of it; failed once, see below) | 3 shards, cargo cache warm (run 46140852482): 5.5, 7.6 and 9.0 (tests 4.2 to 6.7; clippy 1.8 in shard 0) |
 
 The longest path of a run without queueing is the changes job (0.1), the sanitizer build (2.2) and the slowest
 sanitizer shard (10.3): about 13 min, from about 31. Wall times seen, queue included: 18.5 min on a run whose shards
 started promptly, 26.5 min on one whose sanitizer shards waited up to 12 min for runners (other runs share the
 organization's limit). The sanitizer's compute is about the same as before (93 against 99 runner minutes: the four
-rebuilds are replaced by ten downloads of the 2 GB tree); only its wall time fell.
+rebuilds are replaced by ten downloads of the 2 GB tree); only its wall time fell. The first `ui-rust` run, one job on a
+four-core runner, failed `tests::light_theme_renders_the_stage_screens` ("light-routing: 6.18% of the screen in a dark
+theme's text color"); it passes on macOS, in a Linux container, in the whole suite there, and in the next CI run, so it
+looks load- or timing-dependent on a runner; it is not explained.
 
 **Paths that skip the builds.** The `changes` job of `ci.yml` lists the files a change touches (a pull request against
 its base, a push against the previous head) and `tools/ci-skippable.sh` says whether any of them can matter: Markdown

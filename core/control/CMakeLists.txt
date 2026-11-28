@@ -265,6 +265,10 @@ add_test(NAME control-plugin-check-state-from-sound-changes COMMAND oscairn-plug
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8 --sound-changes)
 add_test(NAME control-plugin-check-state-from-ports COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_ports> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1)
+# A silent test state proves nothing: the fixture's gain at 0 is silence, so that state fails instead of passing.
+add_test(NAME control-plugin-check-state-from-silent COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+    --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0)
+set_tests_properties(control-plugin-check-state-from-silent PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: with every --param: the test state is silent in 1" TIMEOUT 120)
 set_tests_properties(control-plugin-check-state-from-ports PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: moves to 2: refused .*ports are not the same in 2")
 set_tests_properties(control-plugin-check-state-from-changed PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: with every --param: parameter 7 \\(Gain\\) reads 0.400000 in 2, 0.800000 in 1")
 set_tests_properties(control-plugin-check-state-from-sound PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: renders the same as 1 within -60 dB")

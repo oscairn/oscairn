@@ -411,6 +411,23 @@ fn an_unchanged_status_costs_no_request_and_no_frame() {
     assert_eq!(r["method"], "memory.state");
 }
 
+// Issue #26 item 4: the Settings tile's status line on Home is a plain short line (the engine's
+// rate), never the raw device text the engine reports as the audio device.
+#[test]
+fn the_settings_tiles_status_is_a_plain_line() {
+    let mut f = Fixture::new("settings-plain-line");
+    f.engine.answer(); // session.hello
+    f.pump();
+    f.serve(11, &json!({})); // the connection's setup, answered as a quiet engine would
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": {"cpuLoad": 0.42, "audioDevice": "hw:0,0", "sampleRate": 48000}})));
+    f.pump();
+    f.answer("record.get", json!({"takes": []})); // a first status asks for the takes and the meters
+    f.answer("memory.state", json!({"systemAvailable": 496u64 << 20, "device": 0}));
+    f.answer("transport.get", json!({"tempo": 120, "playing": false}));
+    let lines: Vec<String> = f.screen.ui.global::<HomeState>().get_tiles().iter().map(|t| t.line.to_string()).collect();
+    assert_eq!(lines[4], "Audio: 48 kHz", "the Settings tile's plain line: {lines:?}");
+}
+
 // Home at rest costs nothing: shown, nothing changing, ticks of the event loop ask the engine nothing and draw no
 // frame (docs/rust-ui.md: idle means zero requests and zero redraws).
 #[test]
@@ -1766,6 +1783,9 @@ fn applying_a_theme_sets_every_property() {
         assert_eq!((g.get_warning(), g.get_focus()), (d.warning.unwrap_or(slint::Color::from_rgb_u8(0xa7, 0x88, 0x15)), d.focus.unwrap_or(d.colors[6])), "{}", t.id);
         assert_eq!((g.get_radius(), g.get_font_scale(), g.get_spacing()), (d.radius, d.font_scale, d.spacing), "{}", t.id);
         assert_eq!((g.get_gap(), g.get_margin(), g.get_pad(), g.get_pad_wide(), g.get_pad_narrow(), g.get_pad_tight()), (4. * d.spacing, 6. * d.spacing, 10. * d.spacing, 12. * d.spacing, 8. * d.spacing, 4. * d.spacing), "{}: paddings and gaps scale", t.id);
+        // The scroll bar's width is the theme's `scrollWidth` (the bar fills it, nothing around); a list's gap to it is the tight padding.
+        assert_eq!(g.get_scroll_lane(), d.scroll_width, "{}: the scroll bar's width is the theme's", t.id);
+        assert_eq!(g.get_scroll_gap(), g.get_pad_tight(), "{}: a list's gap to its scroll bar is the tight padding", t.id);
         let st = d.style;
         assert_eq!((g.get_buttons(), g.get_edges(), g.get_depth(), g.get_sliders()), (st.buttons, st.edges, st.depth, st.sliders), "{}", t.id);
         assert_eq!((g.get_tabs(), g.get_marks(), g.get_sections(), g.get_rows()), (st.tabs, st.marks, st.sections, st.rows), "{}", t.id);

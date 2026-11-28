@@ -52,17 +52,23 @@ namespace
         float* out[2]{l.data(), r.data()};
         bool service = true; // false: a block without the control thread's tick (it ticks every 20 ms on a device)
         bool sounding() const { return std::any_of(l.begin(), l.end(), [](float x) { return x != 0; }); }
-        uint64_t base = UINT64_MAX; // the session's missed deadlines when this one began
+        uint64_t base = UINT64_MAX; // the session's missed deadlines when this one began, or at its last false block
+        bool owed = false; Session* of = nullptr; // a false block whose miss is not counted yet
         static uint64_t missed(Session& s) { const auto st = s.sessionStatus(); return st.deadlineMisses; }
+        // A worker a loaded machine kept past its allowance lost the block: the machine's, counted as a missed deadline, in that
+        // block or as its answer is collected in the next (issue 350).
+        void settle(Session& s) { if(owed) { const auto now = missed(s); check(now > base, "render"); base = now; owed = false; } }
+        ~Audio() { if(of) settle(*of); }
         void run(Session& s)
         {
+            of = &s;
             if(service) s.service();
             if(base == UINT64_MAX) base = missed(s);
             forbidAllocation = true;
             const bool ok = s.process(out, frames);
             forbidAllocation = false;
-            // A worker a loaded machine kept past its allowance lost the block: the machine's, counted as a missed deadline (issue 350).
-            if(!ok) { const auto now = missed(s); check(now > base, "render"); base = now; }
+            if(owed) settle(s);
+            if(!ok) { if(const auto now = missed(s); now > base) base = now; else owed = true; }
         }
     };
     void blocks(Session& s, int n) { Audio a; for(int i = 0; i < n; ++i) a.run(s); }
@@ -792,12 +798,12 @@ namespace
         // pedaled reload fell in the publish). A thread paced as a device's callback reports each block's time as the test sets it: 100 us
         // while the load runs, 900 once it returned for longer than the 512 blocks the "after" phase lasts, then 2000.
         {
-            const auto same = tempPath / "steps-phases", eight = tempPath / "steps-phases-eight"; single(same, argv[4], .3); many(eight, 1, argv[4], 8); // eight to load: a read of some blocks
+            const auto same = tempPath / "steps-phases", many32 = tempPath / "steps-phases-many"; single(same, argv[4], .3); many(many32, 1, argv[4], 32); // thirty-two to load: a read of many blocks, whatever the runner (issue 350: eight read in under a block on one)
             std::atomic<int64_t> took{100'000};
             Live l; std::atomic<bool> stop{false};
             std::thread clock([&] { int64_t at = 0; size_t seen = 0; while(!stop) { for(const auto b = l.block.load(); seen < b; ++seen) { l.s.blockTimes(at, at + took.load(), 2'666'667); at += 2'666'667; } std::this_thread::sleep_for(std::chrono::microseconds(200)); } });
             l.serve(4); load(l.s, same); l.serve(600);
-            load(l.s, eight); took = 900'000; l.serve(600);
+            load(l.s, many32); took = 900'000; l.serve(600);
             const auto o = l.s.engineTiming(false).open;
             took = 2'000'000; l.serve(100);
             const auto later = l.s.engineTiming(false).open;

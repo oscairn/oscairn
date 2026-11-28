@@ -116,6 +116,37 @@ fn a_notice_is_reached_without_touch() {
     assert!(!ui.global::<NoticeState>().get_open());
 }
 
+// The notice scrolls the same way the shared lists do (issue #269): when it holds more choices than a
+// view fits a scroll bar shows (total > per-view), and the window keeps the cursor on a shown choice:
+// a move past the view turns it, and the bar or a drag turns it too, the cursor on a shown one.
+#[test]
+fn the_notice_scrolls_a_list_longer_than_its_view() {
+    let s = Screen::new();
+    let ui = s.ui.clone_strong();
+    let mut n = Notice::open(&ui, LONG, "Delete these six performances?", &["One", "Two", "Three", "Four", "Five", "Six"]);
+    ui.global::<NoticeState>().set_per_view(2);
+    let ns = ui.global::<NoticeState>();
+    assert!(ns.get_total() > ns.get_per_view(), "a longer list shows the scroll bar: {} choices, {} in a view", ns.get_total(), ns.get_per_view());
+    // A dial move past the last shown choice turns the window so the cursor stays on a shown one
+    // (the first move drops past the window, as a list's does; the second reaches the last choice).
+    n.act(crate::nav::Action::Move { pane: None, by: 5 });
+    n.act(crate::nav::Action::Move { pane: None, by: 5 });
+    let ns = ui.global::<NoticeState>();
+    assert_eq!(ns.get_cursor(), 5, "the cursor is on the last choice");
+    assert!(
+        i64::from(ns.get_cursor()) >= i64::from(ns.get_first()) && i64::from(ns.get_cursor()) < i64::from(ns.get_first()) + i64::from(ns.get_per_view()),
+        "a move keeps the cursor on a shown choice: cursor {}, first {}",
+        ns.get_cursor(),
+        ns.get_first()
+    );
+    assert_eq!(ns.get_first(), 4, "the window turned to the whole view that holds the choice");
+    // The bar or a drag asked for the first choice: the window turns back, the cursor on a shown one.
+    n.scroll_to(0);
+    let ns = ui.global::<NoticeState>();
+    assert_eq!((ns.get_first(), ns.get_cursor()), (0, 0), "a scroll to the first choice: the window and the cursor on it");
+    assert_eq!((ns.get_total(), ns.get_per_view()), (6, 2), "the list and view stay consistent");
+}
+
 // A menu and a notice shown over an at-rest screen cost nothing once they settle: with nothing
 // changing, a tick draws no frame and the window is not animating (the sweep that moves the loading
 // chip is not here).
@@ -158,6 +189,44 @@ fn the_menu_scrolls_a_list_longer_than_its_view() {
     assert_eq!(ms.get_first(), 0, "back to the first view");
     assert!(ms.get_rows().iter().any(|r| r.cursor), "a cursor is still on a shown row");
     assert_eq!((ms.get_total(), ms.get_first()), (9, 0), "the list and view stay consistent");
+}
+
+// A modal shows its scroll bar only when its content is taller than its view (issue #269): the menu (a dialog) when it holds
+// more rows than a view, the notice when its question overflows the window; both fit it and show none. The notice's bar shows when
+// its total passes the choices that fit.
+#[test]
+fn a_menu_and_a_notice_show_their_bar_only_when_they_overflow() {
+    // The menu: a longer list shows the bar, a list that fits shows none.
+    let s = Screen::new();
+    let ui = s.ui.clone_strong();
+    let mut tall = Menu::open(&ui, "M", long_menu());
+    ui.global::<MenuState>().set_rows_per_view(3);
+    tall.show();
+    let ms = ui.global::<MenuState>();
+    assert!(ms.get_total() > ms.get_rows_per_view(), "a longer list shows the scroll bar: {} rows, {} in a view", ms.get_total(), ms.get_rows_per_view());
+    let mut short = Menu::open(&ui, "S", vec![Item::choice("Only", 1), Item::choice("Two", 2)]);
+    ui.global::<MenuState>().set_rows_per_view(5);
+    short.show();
+    let ms = ui.global::<MenuState>();
+    assert!(ms.get_total() <= ms.get_rows_per_view(), "a list that fits shows no scroll bar: {} rows, {} in a view", ms.get_total(), ms.get_rows_per_view());
+    // The notice: many choices overflow the small window and show the bar; one choice fits and shows none.
+    let mut s = Screen::sized(800, 480);
+    let ui = s.ui.clone_strong();
+    let many = ["A fairly long choice label"; 18];
+    Notice::open(&ui, "Many", "A message.", &many);
+    s.frame();
+    s.frame();
+    let ns = ui.global::<NoticeState>();
+    assert!(ns.get_total() > ns.get_per_view(), "a notice taller than the view shows its scroll bar ({} choices)", many.len());
+    // The bar is the theme's width, nothing around it.
+    let t = ui.global::<crate::Theme>();
+    assert_eq!(ui.get_notice_bar_w(), t.get_scroll_lane(), "the notice's bar is the lane wide");
+    Notice::open(&ui, "Just", "A short message.", &["OK"]);
+    s.frame();
+    s.frame();
+    let ns = ui.global::<NoticeState>();
+    assert!(ns.get_total() <= ns.get_per_view(), "a notice that fits shows no scroll bar");
+    assert_eq!(ui.get_notice_bar_w(), 0., "a notice that fits has no bar to measure");
 }
 
 // A long menu fits the small window in the light theme: at 800x480 and at the FANTOM-07's 1280x720 at

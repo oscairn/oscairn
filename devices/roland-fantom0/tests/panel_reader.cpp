@@ -134,6 +134,13 @@ namespace
               lamp("button:105") == 70 && lamp("button:106") == 71 && lamp("button:107") == 72 && lamp("button:108") == 73 &&
               lamp("pad:1") == 84 && lamp("pad:8") == 91 && lamp("pad:16") == 99 && !lamp("wheel:1") && !lamp("tempo"),
             "the lamps found on 2026-11-28, by their control's name: S1 S2, the ZONE buttons in green, the pads in red");
+        // The confirmed mapping (docs/fantom-0.md #lamps): 41 is WRITE and 45 MENU, and neither it, LPF, HPF,
+        // BPF (37-39), PKG (40) nor TEMPO (1) has a control in the map yet, so no control carries their lamp.
+        std::vector<uint16_t> used;
+        for(const auto& c : fantom.controls) if(c.lamp) used.push_back(*c.lamp);
+        for(uint16_t gratis : {1u, 37u, 38u, 39u, 40u, 41u, 45u})
+            check(std::find(used.begin(), used.end(), gratis) == used.end(),
+                  "WRITE, MENU, LPF, HPF, BPF, PKG and TEMPO are no control in the map yet (lamp " + std::to_string(gratis) + " unused)");
         check(PanelMap::parse(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "lamp": 1023})")).controls[0].lamp == 1023, "a switch's lamp");
         check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "lamp": 1024})")) && refused(mapJson(R"({"kind": "encoder", "id": 1, "control": "jog", "lamp": 3})")), "a lamp past 1023, or on an encoder");
         {

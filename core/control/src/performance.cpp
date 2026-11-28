@@ -2991,6 +2991,26 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
     std::vector<std::pair<std::string,std::set<std::tuple<std::string,std::string,std::string>>>> uses;
     // RFC 0043: a source that cannot be read keeps every version, as nothing says which it needs; never counted as unused.
     std::vector<std::string> unreadable;
+    // A library folder the user added whose drive is away, or that cannot be listed, lists none of its items: it keeps them all.
+    for(const auto& folder:libraryFolders()){
+        std::error_code e;
+        fs::directory_iterator listed(folder,e);
+        if(e || !fs::is_directory(folder,e))unreadable.push_back(folder);
+    }
+    // Only Performances and Sounds pin plugin versions (their nodes); other item types hold none.
+    // A document whose nodes cannot be read as the format says keeps every version too.
+    auto pinsOf=[](V doc){
+        const V nodes=member(doc,"nodes");
+        if(!nodes || nodes->type!=json_type_array)bad("no nodes list");
+        std::set<std::tuple<std::string,std::string,std::string>> plugins;
+        for(auto node:nodeList(doc)){
+            const V plugin=member(node,"plugin");
+            const auto format=text(field(plugin,"format")),id=text(field(plugin,"id")),version=text(field(plugin,"version"));
+            if(format.empty() || id.empty() || version.empty())bad("a node names no plugin");
+            plugins.insert({format,id,version});
+        }
+        return plugins;
+    };
     for(const auto& item:library().items()){
         const auto type=itemType(item.kind);
         if(!type || (type->format!="oscairn.performance" && type->format!="oscairn.sound"))continue; // a type whose documents hold no plugins
@@ -2998,9 +3018,7 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             const auto bytes=state_files::read(fs::path(item.path)/type->document,4*1024*1024);
             const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
             if(!doc)bad("not JSON");
-            std::set<std::tuple<std::string,std::string,std::string>> plugins;
-            for(auto node:nodeList(doc.get())){const V plugin=field(node,"plugin");plugins.insert({text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))});}
-            uses.push_back({item.name.empty()?"Untitled":item.name,std::move(plugins)});
+            uses.push_back({item.name.empty()?"Untitled":item.name,pinsOf(doc.get())});
         }catch(const std::exception&){unreadable.push_back(item.name.empty()?"Untitled":item.name);}
     }
     // Performances saved outside the library (performance.save's folders), as they are while their folder is here.
@@ -3012,9 +3030,7 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             const auto bytes=state_files::read(folder/"performance.json",4*1024*1024);
             const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
             if(!doc)bad("not JSON");
-            std::set<std::tuple<std::string,std::string,std::string>> plugins;
-            for(auto node:nodeList(doc.get())){const V plugin=field(node,"plugin");plugins.insert({text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))});}
-            outside.push_back({folder.string(),std::move(plugins)});
+            outside.push_back({folder.string(),pinsOf(doc.get())});
         }catch(const std::exception&){unreadable.push_back(folder.string());} // away (a drive not here) or unreadable: it keeps them
     }
     // Kept moves (Moves/<move>/move.json): the version they moved from, which undoing them needs.

@@ -52,7 +52,9 @@ Checked when built and tested; the sections below say how.
       marks; `newest`; `plugins.keep`; `plugins.removeUnused`, reading what keeps each version again
       before each one goes and refused while a version job runs; a source that cannot be read (an
       item document, a saved Performance's folder on a drive that is away, a kept move's journal)
-      keeps every version, after the independent review. Not built: plugin roots recorded when `performance.save` writes outside the
+      keeps every version, after the independent review, as do a library folder the user added that
+      is away and a document whose nodes cannot be read; only Performances and Sounds pin plugin
+      versions, so other item types are not read for them. Not built: plugin roots recorded when `performance.save` writes outside the
       library, so a drive that is away keeps its pins; the undo history and an audition as roots;
       the Installed content page)
 - [ ] 7. The offers: the Library, the Catalog's **Update sounds using this**, the Setlist's scope (#185)

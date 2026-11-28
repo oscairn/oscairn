@@ -1487,9 +1487,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   each `{kind,name}`: `item` (a library item using it, by name), `open` (the open Performance
   plays it), `outside` (a Performance saved outside the library uses it, by folder), `move` (a kept
   move left items at it, or names it as it settles, by its date), `kept`, and `unreadable` (a source
-  that could not be read: an item document unreadable or over 4 MB, a saved Performance's folder on
-  a drive that is away, an unreadable kept move; it keeps every version, as nothing says which it
-  needs). The open Performance's undo history and an audition's set-aside chain are not counted yet.
+  that could not be read: an item document unreadable, over 4 MB or whose nodes cannot be read as
+  the format says, a library folder the user added that is away or cannot be listed, a saved
+  Performance's folder on a drive that is away, an unreadable kept move; it keeps every version, as
+  nothing says which it needs). Only Performances and Sounds pin plugin versions; other item types
+  hold none. The open Performance's undo history and an audition's set-aside chain are not counted yet.
 - `plugins.keep` takes `{format,id,version,keep}` and returns `{"accepted":true}`: marks the
   version to keep (or not), in the store's `plugin.json`.
 - `plugins.removeUnused` (`{}`) returns `{plugins}`: the preview, each version nothing keeps

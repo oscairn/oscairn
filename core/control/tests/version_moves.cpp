@@ -255,7 +255,7 @@ int main(int argc, char** argv)
             ::unsetenv("KICK_FIXTURE_REFUSE_NTH");
             s.service();
             check(!why.empty() && version(n1) == "1" && version(n2) == "1" && std::abs(s.parameter(n1, 7) - .8) < 1e-9 && std::abs(s.parameter(n2, 7) - .3) < 1e-9 && s.history().undo == history,
-                  "a replacement failing puts back every node as it was, with no step: " + why + "; " + version(n1) + version(n2));
+                  "a replacement failing puts back every node as it was, with no step: " + why + "; " + version(n1) + version(n2) + "; left " + slurp(nth));
         }
         const auto used = s.useVersion(v1, "2", {n1});
         s.service();
@@ -324,8 +324,21 @@ int main(int argc, char** argv)
             const auto bytes = slurp(doc);
             std::ofstream(doc) << "{ not json";
             check(kinds("1").find("unreadable") != std::string::npos && s.removeUnusedPlugins().empty(), "an unreadable item document keeps it: " + kinds("1"));
+            // A document that parses but whose nodes are not what the format says (here: none listed) keeps it too.
+            auto nodeless = bytes;
+            const auto nodes = nodeless.find("\"nodes\":");
+            nodeless.replace(nodes, 8, "\"nodez\":");
+            std::ofstream(doc) << nodeless;
+            check(kinds("1").find("unreadable") != std::string::npos, "a document whose nodes cannot be read keeps it: " + kinds("1"));
             std::ofstream(doc) << bytes;
             s.deleteLibraryItem(spare.performance); s.deleteLibraryItem(spare.sound);
+            // A library folder the user added, on a drive that is away, keeps it.
+            fs::create_directories(temp / "usb" / "sounds");
+            s.addLibraryFolder((temp / "usb" / "sounds").string());
+            fs::rename(temp / "usb", temp / "usb-unplugged");
+            check(kinds("1").find("unreadable") != std::string::npos, "a library folder on a drive that is away keeps it: " + kinds("1"));
+            fs::rename(temp / "usb-unplugged", temp / "usb");
+            s.removeLibraryFolder((temp / "usb" / "sounds").string());
             {
                 Session t(rate, frames);
                 const auto n = t.add("synth", stored("2").string(), id);

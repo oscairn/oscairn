@@ -231,7 +231,7 @@ fn nothing_in_the_performance_app_hands_the_display_over() {
     assert!(pressed > 300, "the walk pressed {pressed}");
 }
 
-// The apps on Home that are not ported still hand over: the Groovebox (and Recordings, where a profile offers it); the
+// The apps on Home that are not ported still hand over (Recordings, where a profile offers it); the
 // Performance, the Library, the Setlist and Settings are in this shell.
 #[test]
 fn the_home_tiles_that_still_hand_over_are_the_unported_apps() {
@@ -255,7 +255,7 @@ fn the_home_tiles_that_still_hand_over_are_the_unported_apps() {
     }
     eprintln!("tiles that hand over: {handing:?} of {names:?}");
     assert!(!handing.iter().any(|n| ["Performance", "Library", "Setlist", "Settings"].contains(&n.as_str())), "{handing:?}");
-    assert_eq!(handing, ["Groovebox"], "the one app not ported is still the JUCE app's");
+    assert!(handing.is_empty(), "every app on Home is in this shell: {handing:?}");
 }
 
 // The same walk from Home's Library tile: every stop and every bar action of the Library app, the catalog and the file chooser
@@ -271,6 +271,12 @@ fn nothing_in_the_library_app_hands_the_display_over() {
     settle(&mut f);
     assert_eq!(ui.get_screen(), 13, "the Library tile opens the Rust Library");
     no_handover(&ui, "the Library tile");
+    // The screens the launcher lists, from its model alone (the Library's two kinds, each its own list screen; the
+    // sidebar lines narrow a kind's list, they do not open a screen), computed before the walk dabbles: the walk must
+    // reach every one, and pressing into and through a screen costs presses, whose floor a full walk clears.
+    let expected_screens: Vec<String> = crate::library::Kind::ALL.iter().map(|k| format!("13:Library › {}", k.plural())).collect();
+    const MIN_PRESSES_PER_SCREEN: usize = 8; // enter the screen, its stops and the bar's actions
+    let expected = expected_screens.len() * MIN_PRESSES_PER_SCREEN;
     let (mut seen, mut pressed) = (HashSet::new(), 0);
     for page in 0..2 {
         walk(&mut f, 1, 7, &mut seen, &mut pressed, &mut vec![Step::Page(page)]);
@@ -296,9 +302,15 @@ fn nothing_in_the_library_app_hands_the_display_over() {
     let mut screens: Vec<&String> = seen.iter().collect();
     screens.sort();
     eprintln!("walked {} places with {pressed} presses: {screens:?}", seen.len());
+    // The walk reached every screen the launcher lists, and pressed through them all: the floor is the model's own
+    // (a screen takes at least `MIN_PRESSES_PER_SCREEN` presses to be pressed through), not the walk's, so a screen
+    // the walk skips falls short of it, whatever the walk counted inside.
+    for s in &expected_screens {
+        assert!(seen.contains(s), "the walk never reached the launcher's screen {s}: {screens:?}");
+    }
+    assert!(pressed >= expected, "the walk pressed {pressed}, below the {expected} presses the {} listed screens need", expected_screens.len());
     assert!(seen.iter().any(|s| s.starts_with("13:Library")), "the Library's list was walked: {screens:?}");
     assert!(seen.len() >= 2, "the walk went into what opens (filters, menus, the catalog): {screens:?}");
-    assert!(pressed > 25, "the walk pressed {pressed}");
 }
 
 // The same walk from Home's Settings tile: every page of its rail, every stop and bar action, the menus and questions.
@@ -309,7 +321,7 @@ fn nothing_in_the_settings_app_hands_the_display_over() {
     f.pump();
     let ui = f.screen.ui.clone_strong();
     shell::settings_in_rust(true);
-    ui.global::<HomeState>().invoke_tapped(4); // the Settings tile
+    ui.global::<HomeState>().invoke_tapped(3); // the Settings tile
     settle(&mut f);
     assert_eq!(ui.get_screen(), 14, "the Settings tile opens the Rust Settings");
     no_handover(&ui, "the Settings tile");

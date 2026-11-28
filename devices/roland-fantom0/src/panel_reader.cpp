@@ -182,7 +182,7 @@ namespace oscairn
         if(const auto* d = member(layout, "analogDeadband")) p.analogDeadband = whole(d, "layout.analogDeadband", 0, 4095);
         std::set<std::pair<int, uint32_t>> seen;
         each(member(root, "controls"), "controls", 1024, [&](const json_value_s* v) {
-            fields(v, {"kind", "id", "control", "max", "step", "invert", "navigate", "lamp"}, "a control");
+            fields(v, {"kind", "id", "control", "max", "step", "invert", "navigate", "lamp", "lamps"}, "a control");
             Control c;
             const auto kind = text(member(v, "kind"), "a control's kind");
             c.kind = kind == "encoder" ? Kind::Encoder : kind == "analog" ? Kind::Analog : kind == "switch" ? Kind::SwitchOn : Kind::Unknown;
@@ -216,6 +216,18 @@ namespace oscairn
                 c.navigate = nav;
             }
             if(const auto* l = member(v, "lamp")) { require(c.kind == Kind::SwitchOn, "only a switch has a lamp"); c.lamp = uint16_t(whole(l, "a control's lamp", 0, 1023)); }
+            if(const auto* ls = member(v, "lamps"))
+            {
+                require(c.kind == Kind::SwitchOn, "only a switch has lamps");
+                require(ls->type == json_type_object, "a control's lamps must be an object of colors");
+                for(auto* e = static_cast<const json_object_s*>(ls->payload)->start; e; e = e->next)
+                {
+                    const std::string color(e->name->string, e->name->string_size);
+                    require(color == "red" || color == "green" || color == "blue", "a control's lamp color must be red, green or blue, not " + color);
+                    require(c.lamps.emplace(color, uint16_t(whole(e->value, "a control's lamp", 0, 1023))).second, "a control's lamp color " + color + " is given twice");
+                }
+                require(!c.lamps.empty(), "a control's lamps has at least one color");
+            }
             const auto* id = member(v, "id");
             if(!id) return; // not mapped yet
             c.id = uint32_t(whole(id, "a control's id", 0, 4294967295.0));

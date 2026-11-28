@@ -1517,7 +1517,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   (`state` `swapping`), and every step is settled from the disk: a failure ends the job `failed`
   with what was swapped recorded and the rest as it was, and an engine start settles a move or an
   undo a crash cut short, finishing or rolling back each item, so the library always holds every
-  item, old or new. An item saved while the job ran is left (`savedSince`). Without the
+  item, old or new. The journal is written (`state` `preparing`) before the copies go beside it.
+  Moves, undos, forgets and settles hold an exclusive lock on the data folder's `.moves.lock`: a
+  move or undo that cannot have it is refused (another process is moving items), and a start that
+  cannot have it leaves the settling to that process. `versions.forget` refuses a move whose undo
+  was cut short until a start settles it. An item saved while the job ran is left (`savedSince`). Without the
   publisher's claim (`plugins.list`'s `opensStateFrom`, honored only when it covers `version`,
   both versions are dotted numbers, and the key that made it is, at the time of the move, trusted
   for plugins and not revoked in the trust store and signed `to`'s build here and an installed

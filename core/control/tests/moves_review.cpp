@@ -6,8 +6,12 @@
 //  - D2: another key's archive of the same version must not replace the publisher's recorded claim,
 //    and plugins.list never shows a claim key that signed no build in the store;
 //  - D3: a move that cannot record itself ends failed, the item untouched, and a later job can start;
-//  - a crash at each step of a move and of an undo, then a start: every item is in the library, old
-//    or new, opens, and the kept move still names each moved item;
+//  - a crash at each step of a move (its journal, each copy beside it, each rename) and of an undo,
+//    then a start: every item is in the library, old or new, opens, and the kept move still names each
+//    moved item;
+//  - a second process starting while a move runs leaves it alone, and the move completes whole;
+//  - forget refuses an undo cut short, a journal without its state is unreadable, and a move's folder
+//    left with only copies is cleaned at a start while one holding anything else is kept;
 //  - isolation (oscairn-moves-review-test ... isolation): a state that never loads and one that takes
 //    too much memory each refuse their item, in a worker, and a cancel ends a waiting item at once.
 //   oscairn-moves-review-test FIXTURE-V1 FIXTURE-V2 OSCAIRN-SIGN [isolation FIXTURE-V2-HANG FIXTURE-V2-HOG]
@@ -24,6 +28,7 @@
 #include <sstream>
 #include <string>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <thread>
 
 using namespace oscairn;
@@ -251,12 +256,12 @@ int main(int argc, char** argv)
             install(s, v2, "2", true, true);
             items = {save(s, "Alpha"), save(s, "Beta")};
         }
-        for(int step = 1; step <= 7; ++step)
+        for(int step = 1; step <= 10; ++step)
         {
             const auto at = temp / ("crash-move-" + std::to_string(step));
             fs::copy(base, at, fs::copy_options::recursive);
             const auto code = std::system(("OSCAIRN_MOVE_CRASH_AT=" + std::to_string(step) + " " + shell(fs::absolute(argv[0])) + " --crash-move " + shell(at) + " >/dev/null 2>&1").c_str());
-            check(WIFEXITED(code) && WEXITSTATUS(code) == (step <= 6 ? 86 : 0), "the move's child ends at step " + std::to_string(step) + " (" + std::to_string(WEXITSTATUS(code)) + ")");
+            check(WIFEXITED(code) && WEXITSTATUS(code) == (step <= 9 ? 86 : 0), "the move's child ends at step " + std::to_string(step) + " (" + std::to_string(WEXITSTATUS(code)) + ")");
             recovered(at, items, "move, crash at step " + std::to_string(step));
         }
         const auto moved = temp / "crash-moved";
@@ -269,6 +274,61 @@ int main(int argc, char** argv)
             const auto code = std::system(("OSCAIRN_MOVE_CRASH_AT=" + std::to_string(step) + " " + shell(fs::absolute(argv[0])) + " --crash-undo " + shell(at) + " >/dev/null 2>&1").c_str());
             check(WIFEXITED(code) && WEXITSTATUS(code) == (step <= 5 ? 86 : 0), "the undo's child ends at step " + std::to_string(step) + " (" + std::to_string(WEXITSTATUS(code)) + ")");
             recovered(at, items, "undo, crash at step " + std::to_string(step));
+        }
+        // A second process starts while the first is mid-move (held 4 s after its first item went aside): it leaves
+        // the move alone, and the move completes with every item moved and kept.
+        {
+            const auto at = temp / "two-processes";
+            fs::copy(base, at, fs::copy_options::recursive);
+            const pid_t child = ::fork();
+            if(child == 0)
+            {
+                ::setenv("OSCAIRN_MOVE_PAUSE_AT", "5", 1);
+                ::execl(fs::absolute(argv[0]).c_str(), argv[0], "--crash-move", at.c_str(), (char*)nullptr);
+                std::_Exit(127);
+            }
+            bool swapping = false;
+            for(int i = 0; i < 600 && !swapping; ++i)
+            {
+                std::error_code e;
+                for(const auto& m : fs::directory_iterator(at / "Moves", e)) if(slurp(m.path() / "move.json").find("\"state\":\"swapping\"") != std::string::npos) swapping = true;
+                if(!swapping) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            check(swapping, "the first process is mid-move");
+            std::this_thread::sleep_for(std::chrono::milliseconds(300)); // past its first rename, into the pause
+            { home(at); Session other(rate, frames); } // starts, and must not settle the live move
+            int code = 0; ::waitpid(child, &code, 0);
+            check(WIFEXITED(code) && WEXITSTATUS(code) == 0, "the first process completes its move");
+            home(at);
+            Session s(rate, frames);
+            const auto moves = s.versionMoves();
+            check(moves.size() == 1 && moves[0].items.size() == 2, "the move is kept whole");
+            for(const auto& item : items) check(versionOf(s, item) == "2" && fs::is_directory(at / "Moves" / moves.at(0).move / item), item + " moved and kept, though another process started meanwhile");
+        }
+        // Forget refuses an undo cut short; a journal without its state is unreadable, not "done with nothing".
+        {
+            const auto at = temp / "forget";
+            fs::copy(moved, at, fs::copy_options::recursive);
+            home(at);
+            Session s(rate, frames);
+            const auto move = s.versionMoves().at(0).move;
+            const auto journal = at / "Moves" / move / "move.json";
+            const auto bytes = slurp(journal);
+            auto unsettled = bytes;
+            unsettled.replace(unsettled.find("\"undoing\":[]"), 12, "\"undoing\":[\"" + items[0] + "\"]");
+            std::ofstream(journal) << unsettled;
+            check(refusal([&] { s.forgetVersionMove(move); }).find("not settled") != std::string::npos && fs::is_directory(at / "Moves" / move / items[0]), "forget refuses an undo cut short, keeping the folders: " + refusal([&] { s.forgetVersionMove(move); }));
+            auto stateless = bytes;
+            stateless.replace(stateless.find("\"state\":\"done\","), 15, "");
+            std::ofstream(journal) << stateless;
+            check(s.versionMoves().empty() && !refusal([&] { s.forgetVersionMove(move); }).empty() && fs::is_directory(at / "Moves" / move / items[0]), "a journal without its state is not read as done");
+            std::ofstream(journal) << bytes;
+            // A move's folder with only copies (cut short before its journal, by an older build) goes at a start; one holding more stays.
+            fs::create_directories(at / "Moves" / "2026-11-28-copies" / "x.new" / "nodes");
+            fs::create_directories(at / "Moves" / "2026-11-28-other" / "x.new");
+            fs::create_directories(at / "Moves" / "2026-11-28-other" / "someone-else");
+            { Session again(rate, frames); }
+            check(!fs::exists(at / "Moves" / "2026-11-28-copies") && fs::is_directory(at / "Moves" / "2026-11-28-other" / "someone-else"), "a folder of copies only is cleaned, one with anything else kept");
         }
     }
     return failures ? 1 : 0;

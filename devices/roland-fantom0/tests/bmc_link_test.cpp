@@ -354,18 +354,31 @@ namespace
         check( bytes( 1, true ) == Bytes{ 0x0c, 0x00, 0x75, 0x00, 0x85, 0x01, 0x48, 0x16, 0, 0, 0, 0x04 }, "lamp 1 lit: level 150, as the app's" );
         check( bytes( 1, false ) == Bytes{ 0x0c, 0x00, 0x75, 0x00, 0x85, 0x01, 0x00, 0x00, 0, 0, 0, 0x04 }, "and off" );
         check( bytes( 131, true )[5] == 0x03 && bytes( 131, true )[6] == 0x49, "a number past 127: its top bits in byte 2" );
+        // A level on its own: 0-255, and the on/off form is exactly level 150 and 0.
+        auto level = []( uint16_t lamp, uint8_t v ) { const auto f = bmcLamp( lamp, v ); return Bytes( f.begin(), f.end() ); };
+        check( level( 1, 150 ) == bytes( 1, true ) && level( 1, 0 ) == bytes( 1, false ), "level 150 and 0 are the on and off forms, byte for byte" );
+        check( level( 1, 60 )[7] == 60 && level( 1, 120 )[7] == 120, "a middle level lands in byte 3 (the level field)" );
+        {
+            const Bytes lo = level( 1, 60 ), hi = level( 1, 120 );
+            bool onlyLevelField = lo.size() == hi.size();
+            for( size_t i = 0; onlyLevelField && i < lo.size(); ++i ) if( i != 7 && lo[i] != hi[i] ) onlyLevelField = false;
+            check( onlyLevelField, "two different levels' frames differ only in the level field" );
+        }
         std::vector<Bytes> sent;
         bool open = true;
         BmcLamps l( [&]( const uint8_t* f, size_t n ) { if( open ) sent.emplace_back( f, f + n ); return open; }, 5 );
-        check( l.set( { { 1, true }, { 55, true } } ) == 2 && sent == std::vector<Bytes>{ bytes( 1, true ), bytes( 55, true ) }, "two lamps lit: two frames" );
-        check( l.set( { { 1, true }, { 55, true } } ) == 0 && sent.size() == 2, "the same again: nothing sent" );
-        check( l.set( { { 1, false } } ) == 1 && sent.back() == bytes( 1, false ), "one changed: only it" );
-        check( l.set( { { 2, true }, { 3, true }, { 4, true } } ) == -1 && sent.size() == 3, "past the rate: refused, nothing sent" );
+        check( l.set( { { 1, uint8_t( 150 ) }, { 55, uint8_t( 150 ) } } ) == 2 && sent == std::vector<Bytes>{ bytes( 1, true ), bytes( 55, true ) }, "two lamps lit: two frames" );
+        check( l.set( { { 1, uint8_t( 150 ) }, { 55, uint8_t( 150 ) } } ) == 0 && sent.size() == 2, "the same level again: nothing sent" );
+        check( l.set( { { 1, uint8_t( 0 ) } } ) == 1 && sent.back() == bytes( 1, false ), "one changed: only it" );
+        check( l.set( { { 1, uint8_t( 0 ) } } ) == 0 && sent.size() == 3, "a repeated level sends nothing" );
+        check( l.set( { { 1, uint8_t( 60 ) } } ) == 1 && sent.back() == level( 1, 60 ), "a changed level sends once, at the new level" );
+        check( l.set( { { 1, uint8_t( 60 ) } } ) == 0 && sent.size() == 4, "and the new level again, nothing" );
+        check( l.set( { { 2, uint8_t( 150 ) }, { 3, uint8_t( 150 ) }, { 4, uint8_t( 150 ) } } ) == -1 && sent.size() == 4, "past the rate: refused, nothing sent" );
         open = false;
-        check( l.set( { { 2, true } } ) == 0, "the link not open: not sent" );
+        check( l.set( { { 2, uint8_t( 150 ) } } ) == 0, "the link not open: not sent" );
         open = true;
         std::this_thread::sleep_for( 250ms );
-        check( l.set( { { 2, true } } ) == 1 && sent.back() == bytes( 2, true ), "and sent the next time, once the rate allows" );
+        check( l.set( { { 2, uint8_t( 150 ) } } ) == 1 && sent.back() == bytes( 2, true ), "and sent the next time, once the rate allows" );
 
         const int master = ::posix_openpt( O_RDWR | O_NOCTTY );
         check( master >= 0 && ::grantpt( master ) == 0 && ::unlockpt( master ) == 0, "a pty" );

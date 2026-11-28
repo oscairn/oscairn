@@ -460,6 +460,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
     grid.on_show_tab(|k| with_app(|a| a.on_params(|p| p.show_tab(k))));
     grid.on_scrolled(|by| with_app(|a| a.on_params(|p| p.scrolled(by))));
     grid.on_list_scrolled(|first| with_app(|a| a.on_params(|p| p.list_scroll_to(first))));
+    grid.on_scroll_tiles(|first| with_app(|a| a.on_params(|p| p.scroll_tiles(first))));
     grid.on_view_down(|v, x, y| {
         let mut taken = false;
         with_app(|a| taken = a.on_params(|p| p.view_down(v, x, y)));

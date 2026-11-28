@@ -126,6 +126,11 @@ export global GridState {
     in property <[GridPanel]> panels;
     in property <length> scroll; // how far the tiles are scrolled up
     in property <length> content; // how high the page is in all: a mark at the right edge says where the view is when it is more
+    // The shared scroll bar when the page is taller than the view: where the view is in the tiles (a touch aid, the cursor stays on a shown row).
+    in property <int> tiles-total;
+    in property <int> tiles-first;
+    in property <int> tiles-per-view;
+    callback scroll-tiles(int);
     in property <string> message;
     // The search button in the header (a plugin of more than 24 parameters): the text searched for, and the cursor on it.
     in property <bool> search-shown;
@@ -678,6 +683,9 @@ export component Grid inherits Rectangle {
     property <length> footer: GridState.message == "" ? 0 : Theme.touch;
     property <length> area-width: tabs.content-width;
     property <length> area-height: tabs.content-height;
+    // The page is taller than its view: the shared scroll bar shows (in the lane the tiles were laid out
+    // narrower by, leaving the theme's scroll gap, so it never draws over a tile).
+    property <bool> tall: GridState.content > root.area-height + 0.5px;
     changed area-width => {
         GridState.view-width = area-width;
         GridState.resized();
@@ -776,20 +784,18 @@ export component Grid inherits Rectangle {
             release(k) => { GridState.release(k); }
             tap(k, stop) => { GridState.tap(k, stop); }
         }
-        // The page is higher than its view: a track at the right edge and in it where the view is, so nothing is cut without a mark.
-        if GridState.content > root.area-height + 0.5px: Rectangle {
-            x: parent.width - Theme.pad-tight;
-            width: Theme.pad-tight;
+        // The shared scroll bar in its own lane at the right edge: a tap on the track or a drag asks for
+        // the view at that place (the tiles are laid out narrower by the lane, so it never draws over one).
+        page-bar := ScrollBar {
+            visible: root.tall;
+            x: parent.width - Theme.scroll-lane;
+            y: 0px;
+            width: Theme.scroll-lane;
             height: parent.height;
-            background: Theme.track;
-            border-radius: self.width / 2;
-            Rectangle {
-                property <length> thumb: max(Theme.pad-tight * 3, parent.height * root.area-height / GridState.content);
-                y: (parent.height - self.height) * GridState.scroll / max(1px, GridState.content - root.area-height);
-                height: self.thumb;
-                background: Theme.accent;
-                border-radius: parent.border-radius;
-            }
+            total: GridState.tiles-total;
+            first: GridState.tiles-first;
+            per-view: GridState.tiles-per-view;
+            scrolled(page) => { GridState.scroll-tiles(page); }
         }
         // Lines between a card's tiles.
         for t in GridState.tiles: Rectangle {

@@ -358,6 +358,38 @@ fn the_dropdown_list_scrolls_when_longer_than_a_view() {
     assert!(!g.get_list_open());
 }
 
+// The grid's own page (a sound block's parameters) scrolls like the shared lists (issue #269): when the
+// page is taller than the view the shared scroll bar shows in its lane, and the cursor's row stays in view
+// as the dial moves it; a page that fits the view shows no bar.
+#[test]
+fn the_page_keeps_the_cursor_in_view_and_shows_the_bar_when_taller() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, every_kind(), &every_kind_values());
+    let g = ui.global::<crate::GridState>();
+
+    // A view that fits the whole page: no bar.
+    g.set_view_height(2000.);
+    p.shown();
+    assert!(g.get_content() <= g.get_view_height() + 0.5, "the page holds in a tall view ({} in {})", g.get_content(), g.get_view_height());
+
+    // A small view, so the page is taller than it: the bar shows, and the cursor's row stays in view.
+    g.set_view_height(220.);
+    p.shown();
+    assert!(g.get_content() > g.get_view_height(), "a taller page shows its scroll bar ({} in {})", g.get_content(), g.get_view_height());
+    assert!(g.get_tiles_total() > g.get_tiles_per_view(), "the bar's view holds fewer tiles ({}) than the page ({})", g.get_tiles_per_view(), g.get_tiles_total());
+    // The last tile is out of the small view: the dial reaches it and the view follows.
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(cursor(ui).as_deref(), Some("Cutoff"));
+    p.act(Action::Move { pane: None, by: 1000 });
+    assert_eq!(cursor(ui).as_deref(), Some("Release"), "the dial reached the last tile");
+    let view = g.get_view_height();
+    let scroll = g.get_scroll();
+    let t = tiles(ui).into_iter().find(|t| t.cursor).expect("a cursor");
+    assert!(t.y >= scroll && t.y + t.h <= scroll + view + 0.5, "the cursor's row is in view: tile {}-{} in {}-{}", t.y, t.y + t.h, scroll, scroll + view);
+    s.frame();
+}
+
 // The columns follow the width the grid is given: two to six.
 #[test]
 fn the_grid_reflows_for_the_width() {

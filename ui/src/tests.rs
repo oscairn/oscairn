@@ -187,6 +187,50 @@ fn settings(ui: &Shell, cpu: Show, ram: Show) {
     shell::show_settings(ui, MeterSettings { cpu, ram });
 }
 
+// For each of the four values the profile's topBar can carry, the top bar shows or hides the
+// bar and the percent exactly as it says (both, only the bar, only the percent, or neither).
+#[test]
+fn the_meters_show_what_their_setting_says() {
+    for cpu in [Show::None, Show::Bar, Show::Percent, Show::Both] {
+        let s = Screen::new();
+        settings(&s.ui, cpu, Show::Both);
+        let bar = s.ui.global::<Bar>();
+        assert_eq!(bar.get_cpu_bar(), cpu.bar(), "{cpu:?}: the bar");
+        assert_eq!(bar.get_cpu_percent(), cpu.percent(), "{cpu:?}: the percent");
+    }
+    for ram in [Show::None, Show::Bar, Show::Percent, Show::Both] {
+        let s = Screen::new();
+        settings(&s.ui, Show::Both, ram);
+        let bar = s.ui.global::<Bar>();
+        assert_eq!(bar.get_ram_bar(), ram.bar(), "{ram:?}: the bar");
+        assert_eq!(bar.get_ram_percent(), ram.percent(), "{ram:?}: the percent");
+    }
+    // A profile that says nothing keeps today's look: both.
+    let s = Screen::new();
+    settings(&s.ui, Show::Both, Show::Both);
+    let bar = s.ui.global::<Bar>();
+    assert!(bar.get_cpu_bar() && bar.get_cpu_percent() && bar.get_ram_bar() && bar.get_ram_percent());
+}
+
+// Main feeds the profile's `screens[].topBar` through `settings::top_bar` (the user's
+// top-bar.json over it) into `show_settings`. A profile that asks for a bar only on the CPU and
+// nothing on the RAM is shown exactly so, and the default main used to pass would have shown both.
+#[test]
+fn profile_top_bar_reaches_the_bar() {
+    // The screen points OSCAIRN_CONFIG_HOME at the tests' empty config (no top-bar.json): the user
+    // has not chosen, so the profile's meters stand. A bar-only/none profile is shown exactly so,
+    // and the default main used to pass would have shown both.
+    let s = Screen::new();
+    let profile = crate::profile::Profile::parse(r#"{"format":"oscairn.profile","screens":[{"topBar":{"cpu":"bar","ram":"none"}}]}"#).unwrap();
+    let fed = crate::settings::top_bar(profile.top_bar);
+    assert_eq!(fed, MeterSettings { cpu: Show::Bar, ram: Show::None }, "no user file: the profile's meters");
+    assert_ne!(fed, MeterSettings::default(), "the default main passed would not show bar-only");
+    settings(&s.ui, fed.cpu, fed.ram);
+    let bar = s.ui.global::<Bar>();
+    assert!(bar.get_cpu_bar() && !bar.get_cpu_percent(), "CPU is bar only");
+    assert!(!bar.get_ram_bar() && !bar.get_ram_percent(), "RAM is hidden");
+}
+
 fn meters(ui: &Shell, cpu: i32, ram: i32) {
     let bar = ui.global::<Bar>();
     bar.set_cpu(cpu);

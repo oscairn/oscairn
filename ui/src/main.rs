@@ -92,7 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
     theme::apply(&ui, &theme::chosen(&places, &settings::chosen_theme(), &profile.theme));
     let watch = slint::Timer::default();
     theme::follow(&ui, places, profile.theme.clone(), &watch);
-    shell::show_settings(&ui, settings::top_bar(topbar::MeterSettings::default()));
+    shell::show_settings(&ui, settings::top_bar(profile.top_bar));
     // macOS has no parent-death signal: a child of the app that has died (a crash, SIGKILL) ends with it, not on as an orphan.
     #[cfg(target_os = "macos")]
     let orphan = slint::Timer::default();

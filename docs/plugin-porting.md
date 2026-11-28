@@ -1157,7 +1157,9 @@ What changes for the plugin:
   different, when the new render differs by more than -60 dB below the old one; with it the
   difference is printed for you to judge. A note effect (no audio out) is compared by the MIDI it sends instead of a render. The check needs `oscairn-plugin-worker` (beside it, or named by `OSCAIRN_PLUGIN_WORKER`), as a move opens plugins only in workers. Run it against every published version from your
   `--opens-state-from` version up to this one. It proves the states it played, not every sound a
-  musician made.
+  musician made. Give it edited states, not only your defaults: each `--param` setting a musician would change,
+  as a default state can hide a parameter the new version reads differently. A state that is silent in
+  the old build fails the check, as it would prove nothing.
   Samples or patches your plugin reads ship as an asset package (`oscairn-sign asset-package`),
   named by your plugin package with `--asset-dependency <library-id> <least-version>`: the
   Catalog lists it under Content, and one installed only because your package needed it says

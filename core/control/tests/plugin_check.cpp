@@ -261,6 +261,9 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
         s.loadPerformanceFromLibrary(item);
         const auto before = render(s, notes);
         const auto notesBefore = notesSent;
+        // A pass must mean something: the old build plays the test state (sound, or notes for a note effect).
+        constexpr double floor = 1e-4; // -80 dB
+        if(noteEffect ? notesBefore.empty() : !(finite(before) && rms(before) > floor)) { check(false, what + ": the test state is silent in " + oldVersion + ", so it proves nothing"); continue; }
         // Moved by a session where it is not the open Performance, as a library move of the open one is refused.
         Control::VersionJob done;
         {
@@ -281,14 +284,14 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
         if(noteEffect)
         {
             std::printf("%s: %zu MIDI messages out before, %zu after\n", what.c_str(), notesBefore.size(), notesSent.size());
-            if(soundChanges && notesSent != notesBefore) std::printf("  reported, not a failure: the release says what sounds different\n");
-            else check(!notesBefore.empty() && notesSent == notesBefore, what + ": sends the same notes as " + oldVersion);
+            if(soundChanges && notesSent != notesBefore) { check(!notesSent.empty(), what + ": sends notes in " + version); std::printf("  reported, not a failure: the release says what sounds different\n"); }
+            else check(notesSent == notesBefore, what + ": sends the same notes as " + oldVersion);
             continue;
         }
         const double level = rms(before), off = difference(before, after);
         const double db = off == 0 ? -std::numeric_limits<double>::infinity() : 20 * std::log10(off / std::max(level, 1e-12));
         std::printf("%s: render differs by %.1f dB below the old render (rms %g, difference %g)\n", what.c_str(), db, level, off);
-        if(soundChanges) std::printf("  reported, not a failure: the release says what sounds different\n");
+        if(soundChanges) { check(finite(after) && rms(after) > floor, what + ": the moved state sounds in " + version + ": rms " + std::to_string(rms(after))); std::printf("  reported, not a failure: the release says what sounds different\n"); }
         else check(db <= -60, what + ": renders the same as " + oldVersion + " within -60 dB");
     }
 }

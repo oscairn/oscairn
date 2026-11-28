@@ -18,6 +18,9 @@ on:
       tag:
         description: 'With publish: the existing tag (v and the version) to build and to attach to'
         default: ''
+      fantom_base:
+        description: 'fantom-0: a prebuilt Buildroot base image to build Oscairn on (ghcr.io/oscairn/oscairn-os-base:KEY, from the FANTOM base workflow, which is not run yet); empty: build everything'
+        default: ''
       cache:
         description: 'Use the build caches of the desktop jobs (ccache and cargo; off: they build from nothing and save nothing)'
         type: boolean
@@ -99,7 +102,7 @@ jobs:
         if: matrix.kind != 'fantom'
         run: tools/install-rust.sh
 
-      # ccache for the C++ and, on Linux (the only release that builds oscairn-ui), cargo's downloads and target
+      # ccache for the C++ and, on the desktop releases (which build oscairn-ui), cargo's downloads and target
       # folders; the key names the job, the OS, the compiler and the Rust release (.github/actions/cache-build).
       - name: Restore the build caches
         if: matrix.kind != 'fantom'
@@ -110,7 +113,7 @@ jobs:
           name: release-${{ matrix.target }}
           variant: release-standalone-ui
           ccache-size: 300M
-          rust: ${{ matrix.kind == 'linux' }}
+          rust: ${{ matrix.kind != 'fantom' }}
           build-dir: build-release
 
       - name: Build
@@ -127,7 +130,7 @@ jobs:
           enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
           name: release-${{ matrix.target }}
           variant: release-standalone-ui
-          rust: ${{ matrix.kind == 'linux' }}
+          rust: ${{ matrix.kind != 'fantom' }}
           build-dir: build-release
 
       # The FANTOM-0 bundle ---------------------------------------------------------------------
@@ -154,9 +157,20 @@ jobs:
             fantom-0-buildroot-${{ hashFiles('os/buildroot/**', 'os/docker/Dockerfile', 'os/scripts/container-build.sh') }}-
             fantom-0-buildroot-
 
+      - name: Pull the prebuilt base
+        if: matrix.kind == 'fantom' && inputs.fantom_base != ''
+        env:
+          BASE: ${{ inputs.fantom_base }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull "$BASE" || { echo "::error::$BASE is not published: run the FANTOM base workflow first (docs/releasing.md)"; exit 1; }
+
       - name: Build the bundle
         id: bundle
         if: matrix.kind == 'fantom'
+        env:
+          OSCAIRN_OS_BASE_IMAGE: ${{ inputs.fantom_base }}
         run: |
           work=$RUNNER_TEMP/oscairn-os
           mkdir -p "$work"

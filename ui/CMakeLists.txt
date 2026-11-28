@@ -9,6 +9,20 @@ set(ui_features --no-default-features --features $<IF:$<OR:$<BOOL:${OSCAIRN_ROLA
 set(ui_options "")
 # The release and the commit the JUCE apps are built with, which the Settings app's About page says (src/settings_keys.rs).
 set(ui_env RUSTUP_AUTO_INSTALL=0 "OSCAIRN_RELEASE=${OSCAIRN_RELEASE}" "OSCAIRN_SOURCE_COMMIT=${OSCAIRN_SOURCE_COMMIT}")
+# cargo and rustup live under the invoking user's home by default; pass the real paths through
+# explicitly (resolved at configure time) so the ui-rust test still finds the toolchain and its
+# crates when a runner sets HOME to an empty or unrelated folder.
+if(NOT "$ENV{CARGO_HOME}" STREQUAL "")
+    set(_ui_cargo_home "$ENV{CARGO_HOME}")
+else()
+    set(_ui_cargo_home "$ENV{HOME}/.cargo")
+endif()
+if(NOT "$ENV{RUSTUP_HOME}" STREQUAL "")
+    set(_ui_rustup_home "$ENV{RUSTUP_HOME}")
+else()
+    set(_ui_rustup_home "$ENV{HOME}/.rustup")
+endif()
+list(APPEND ui_env "CARGO_HOME=${_ui_cargo_home}" "RUSTUP_HOME=${_ui_rustup_home}")
 if(OSCAIRN_UI_VENDOR)
     list(APPEND ui_options --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
 endif()
@@ -33,14 +47,10 @@ add_custom_target(oscairn_ui ALL
     VERBATIM COMMAND_EXPAND_LISTS)
 install(PROGRAMS "${ui_binary}" DESTINATION bin)
 # Its tests: headless (the software renderer into a buffer, no window), a fake engine on a
-# socket, and the real engine with no audio device when this build has it, and the JUCE app
-# beside it to compare the session's setup with (session_setup_matches_the_juce_app).
+# socket, and the real engine with no audio device when this build has it.
 set(ui_test_env "")
 if(TARGET oscairn_engine_host)
     list(APPEND ui_test_env "OSCAIRN_ENGINE=$<TARGET_FILE:oscairn_engine_host>")
-endif()
-if(TARGET oscairn_standalone)
-    list(APPEND ui_test_env "OSCAIRN_APP=$<TARGET_FILE:oscairn_standalone>")
 endif()
 add_test(NAME ui-rust COMMAND ${CMAKE_COMMAND} -E env ${ui_env} ${ui_test_env}
     ${SAMPLEPACK_CARGO} test --release --locked ${ui_options} ${ui_features} --target-dir "${ui_dir}"

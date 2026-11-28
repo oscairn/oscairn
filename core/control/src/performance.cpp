@@ -902,7 +902,10 @@ std::unique_ptr<Session::Prepared> Session::readTaking(const fs::path& root,bool
     // A worker that died a moment ago, not yet seen by its supervisor, reads as failed now: no instance of it is taken over
     // (it is loaded afresh, as for one known to have failed), and its supervisor restarts it.
     checkWorkers();
-    std::vector<NodeId> stopped;auto stoppedNow=[&]{for(const auto& [n,name]:nodes_)if(!graph_.host(n).failure().empty() && std::find(stopped.begin(),stopped.end(),n)==stopped.end())stopped.push_back(n);};
+    // A worker that stopped is told by its failure, which its supervisor clears when it restarts it, within the open (issue 350:
+    // a stopped worker failed during the read, restarted at once, and no notice said so): so a restart since counts too.
+    std::vector<NodeId> stopped;std::map<NodeId,uint64_t> restarts;for(const auto& [n,name]:nodes_)restarts[n]=graph_.host(n).statistics().restarts;
+    auto stoppedNow=[&]{for(const auto& [n,name]:nodes_)if((!graph_.host(n).failure().empty() || graph_.host(n).statistics().restarts>restarts[n]) && std::find(stopped.begin(),stopped.end(),n)==stopped.end())stopped.push_back(n);};
     stoppedNow();
     auto free=fresh_?std::vector<Free>{}:warm_; // a fresh load takes none kept warm either
     if(playing){auto more=freeInstances(all,released);
@@ -935,6 +938,7 @@ std::unique_ptr<Session::Prepared> Session::readTaking(const fs::path& root,bool
             for(auto& w:warm_)w.loaded.source.clear();for(auto& f:free)f.loaded.source.clear();
             checkWorkers();stoppedNow();
             if(workerFailures()==failures || pass>=free.size()+nodes_.size())throw;}}
+    stoppedNow(); // a worker that failed inside the read, which took its instances afresh without the read failing
     if(!stopped.empty()){std::string names;for(const auto n:stopped)names+=(names.empty()?"":", ")+nodes_.at(n);
         p->notices.push_back("Plugins of the last Performance whose worker had stopped, loaded afresh where this one uses them: "+names);std::fprintf(stderr,"oscairn: %s\n",p->notices.back().c_str());}
     std::erase_if(warm_,[&](const Free& w){return std::find(p->warm.begin(),p->warm.end(),w.host.get())!=p->warm.end();});
@@ -1125,7 +1129,12 @@ void Session::fadeOut(const std::set<NodeId>& nodes) {
     for(double done=0;done<1;done=std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count()/fadeSeconds){
         graph_.setLiveGain(releaseSlot,float(1-done));std::this_thread::sleep_for(std::chrono::milliseconds(5));}
     graph_.setLiveGain(releaseSlot,0);
-    std::this_thread::sleep_for(std::chrono::duration<double>(2.0*maxFrames_/sampleRate_)); // its last ramp heard before an instance is taken over
+    // Its last ramp heard before an instance is taken over: two blocks the audio thread has rendered, not two blocks of the clock
+    // (issue 350: a callback held up under load had the fade at 5 % when the instances went, a cut of 0.01). A device whose audio
+    // has stopped is waited for no longer than the fade took.
+    const auto heard=framesProcessed_.load(std::memory_order_relaxed)+2*uint64_t(maxFrames_);
+    const auto until=std::chrono::steady_clock::now()+std::chrono::duration<double>(fadeSeconds);
+    while(framesProcessed_.load(std::memory_order_relaxed)<heard && std::chrono::steady_clock::now()<until)std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Session::unfade() { graph_.setLiveGain(releaseSlot,1);graph_.unfade(releaseSlot);graph_.commit(); }

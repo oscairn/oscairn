@@ -93,7 +93,7 @@ namespace oscairn
             in = {ControlInput::Kind::Relative, relativeSteps(encoding, d2, steps) / 127.0};
         }
         else in = {ControlInput::Kind::Absolute, message == Message::PitchBend ? (d1 | (d2 << 7)) / 16383.0 : message == Message::Pressure ? d1 / 127.0 : d2 / 127.0};
-        return play(*r, group.midi.latch, in, value);
+        return play(*r, group.midi.latch, in, s, value);
     }
 
     std::vector<ControllerMapping::Action> ControllerMapping::handle(const AssignmentSource& s, const std::vector<ControlGroup>& groups, uint32_t part, GroupPositions& positions,
@@ -102,20 +102,29 @@ namespace oscairn
         const auto resolved = resolveControls(s, groups, part, positions);
         const auto r = std::find_if(resolved.begin(), resolved.end(), [&](const ResolvedControl& c) { return c.control == control; });
         if(r == resolved.end()) return {};
-        return play(*r, false, in, value);
+        return play(*r, false, in, s, value);
     }
 
-    std::vector<ControllerMapping::Action> ControllerMapping::play(const ResolvedControl& r, bool latch, ControlInput in, const std::function<double(const Assignment&)>& value)
+    std::vector<ControllerMapping::Action> ControllerMapping::play(const ResolvedControl& r, bool latch, ControlInput in, const AssignmentSource& s, const std::function<double(const Assignment&)>& value)
     {
         // What it plays: its target, or with a function and nothing assigned, each part's Sound's
         // (none: the controller's message reaches the parts on its own).
         std::vector<Assignment> targets;
-        if(r.target.kind != Assignment::Kind::None) targets.push_back(r.target);
+        if(r.target.kind != Assignment::Kind::None) { targets.push_back(r.target); targets.insert(targets.end(), r.also.begin(), r.also.end()); }
         else for(const auto& [p, t] : r.parts) targets.push_back(t);
         std::vector<Action> out;
         constexpr double tolerance = 1.0 / 127 + 1e-9;
         for(const auto& t : targets)
         {
+            if(t.kind == Assignment::Kind::Scene && !t.id)
+            {
+                // Scene 0: select by value. A position picks the scene at that point of the list, once per change; a switch or an encoder plays nothing.
+                if(in.kind != ControlInput::Kind::Absolute || s.scenes.empty()) continue;
+                const auto pick = s.scenes[std::min(s.scenes.size() - 1, size_t(std::clamp(in.value, 0.0, 1.0) * s.scenes.size()))].first;
+                auto& last = byValue_[r.control];
+                if(last != pick) { last = pick; out.push_back({r.control, {Assignment::Kind::Scene, 0, 0, pick}, 1}); }
+                continue;
+            }
             const double now = std::clamp(value(t), 0.0, 1.0);
             if(in.kind == ControlInput::Kind::Switch)
             {

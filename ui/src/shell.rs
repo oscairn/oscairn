@@ -23,6 +23,7 @@ use crate::lamps;
 use crate::library;
 use crate::settings_app;
 use crate::menu;
+use crate::panel;
 use crate::notice;
 use crate::mixer;
 use crate::params;
@@ -92,6 +93,7 @@ pub enum Request {
     Sounds(sounds::Request),
     Params(params::Request),
     Scene(scene::Request),
+    Panel(panel::Request),
     LibraryApp(library::Request),
     SettingsApp(settings_app::Call),
 }
@@ -164,6 +166,8 @@ pub enum Screen {
     Library = 13,
     /// The Settings app (settings_app.rs), opened from Home.
     Settings = 14,
+    /// Every control of the device, defaults and custom (panel.rs), opened from the Parts list.
+    Panel = 15,
 }
 
 pub struct App {
@@ -222,6 +226,7 @@ pub struct App {
     sounds: sounds::Screen,
     params: params::Screen,
     scene: scene::Screen,
+    panel: panel::Screen,
     library: library::Screen,
     settings: settings_app::Screen,
     /// A question over the screen that asked it (notice.rs).
@@ -282,7 +287,7 @@ fn with_app(f: impl FnOnce(&mut App)) {
 
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
-    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene)
+    matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
 }
 
 /// The screens that follow levels and mutes moved live (controls.changed).
@@ -519,6 +524,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             sounds: sounds::Screen::new(ui),
             params: params::Screen::new(ui),
             scene: scene::Screen::new(ui),
+            panel: panel::Screen::new(ui),
             library: library::Screen::new(ui),
             settings: settings_app::Screen::new(ui, profile),
             question: None,
@@ -992,6 +998,10 @@ impl App {
                 }
                 return;
             }
+            Request::Panel(r) => {
+                self.on_panel(|p| p.reply(r, result));
+                return;
+            }
             Request::SettingsApp(call) => {
                 self.on_settings(|s| s.reply(call, result));
                 return;
@@ -1065,6 +1075,7 @@ impl App {
                 self.on_parts(|p| p.graph(&r));
                 self.on_mixer(|m| m.graph(&r));
                 self.on_controls(|c| c.graph(&r));
+                self.on_panel(|p| p.graph(&r));
                 self.on_routing(|x| x.graph(&r));
                 self.on_chain(|c| c.graph(&r));
                 self.on_sounds(|c| c.graph(&r));
@@ -1096,7 +1107,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Shell | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::LibraryApp(_) | Request::SettingsApp(_) => {}
+            Request::Subscribe | Request::Shell | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) => {}
         }
     }
 
@@ -1266,6 +1277,7 @@ impl App {
             (Screen::Chain, _) => self.chain_act(|c| c.act(action)),
             (Screen::Sounds, _) => self.sounds_act(|c| c.act(action)),
             (Screen::Scene, _) => self.scene_act(|c| c.act(action)),
+            (Screen::Panel, _) => self.panel_act(|c| c.act(action)),
             (Screen::Library, _) => self.library_act(|c| c.act(action)),
             (Screen::Settings, _) => self.settings_act(|c| c.act(action)),
             (Screen::Params, _) => self.params_act(|c| c.act(action)),
@@ -1364,6 +1376,7 @@ impl App {
             Screen::Parts => parts.push("Parts".into()),
             Screen::Mixer => parts.extend(["Parts", "Mixer"].map(String::from)),
             Screen::Controls => parts.extend(["Parts", "Controls"].map(String::from)),
+            Screen::Panel => parts.extend(["Parts", "Panel"].map(String::from)),
             Screen::Routing => parts.extend(["Parts", "Routing"].map(String::from)),
             Screen::Library => parts.extend(self.library.path()),
             Screen::Settings => parts.extend(self.settings.path()),
@@ -1377,6 +1390,7 @@ impl App {
             Screen::Setlist => self.setlist.bar_tools(),
             Screen::Routing => self.routing.bar_tools(),
             Screen::Mixer => self.mixer.bar_tools(),
+            Screen::Panel => self.panel.bar_tools(),
             Screen::Params => self.params.bar_tools(),
             Screen::Library => self.library.bar_tools(),
             Screen::Settings => self.settings.bar_tools(),
@@ -1389,7 +1403,7 @@ impl App {
         let learn = (self.screen == Screen::Play && self.play.can_learn()).then(|| self.play.learning());
         let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on }).collect();
         if has_actions(self.screen) {
-            let then = topbar::then(self.screen == Screen::Play, matches!(self.screen, Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing), learn);
+            let then = topbar::then(self.screen == Screen::Play, matches!(self.screen, Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel), learn);
             // The scene's setup needs a scene playing: none is (the engine says 0) after an undone `scenes.add` left none selected.
             let scene = self.last_graph["scenes"].as_array().is_some_and(|s| s.iter().any(|s| s["id"] == self.last_graph["scene"]));
             list.extend(topbar::actions(&self.history, then).into_iter().map(|(what, label, enabled)| topbar::Act { what, label, enabled: enabled && (what != topbar::Do::Scene || scene), on: false }));
@@ -1518,6 +1532,7 @@ impl App {
             Screen::Setlist => self.on_setlist(setlist::Screen::manage_menu),
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
+            Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
             Screen::Params => self.params_act(|p| p.search_tap()),
             Screen::Library => self.library_act(|l| l.tool(i)),
             Screen::Settings => self.settings_act(|s| s.tool(i)),
@@ -1619,6 +1634,7 @@ impl App {
             Screen::Chain => self.chain.at_top(),
             Screen::Sounds => self.sounds.at_top(),
             Screen::Scene => self.scene.at_top(),
+            Screen::Panel => self.panel.at_top(),
             Screen::Params => self.params.at_top(),
             Screen::Library => self.library.at_top(),
             Screen::Settings => self.settings.at_top(),
@@ -1947,6 +1963,10 @@ impl App {
             }
             parts::Outcome::Page(parts::Page::Mixer) => self.go(Screen::Mixer),
             parts::Outcome::Page(parts::Page::Controls) => self.go(Screen::Controls),
+            parts::Outcome::Page(parts::Page::Panel) => {
+                self.panel.open();
+                self.go(Screen::Panel);
+            }
             parts::Outcome::Page(parts::Page::Routing) => {
                 self.routing.opened();
                 self.start_scan();
@@ -2093,6 +2113,24 @@ impl App {
         }
     }
 
+    /// Something for the Panel screen, then what it asks the engine sent.
+    fn on_panel<R>(&mut self, f: impl FnOnce(&mut panel::Screen) -> R) -> R {
+        let r = f(&mut self.panel);
+        for (request, method, params) in std::mem::take(&mut self.panel.out) {
+            self.send(Request::Panel(request), method, params);
+        }
+        if self.screen == Screen::Panel {
+            self.show_bar();
+        }
+        r
+    }
+
+    fn panel_act(&mut self, f: impl FnOnce(&mut panel::Screen) -> panel::Outcome) {
+        if self.on_panel(f) == panel::Outcome::Back {
+            self.go(Screen::Parts);
+        }
+    }
+
     fn params_act(&mut self, f: impl FnOnce(&mut params::Screen) -> params::Outcome) {
         match self.on_params(f) {
             params::Outcome::Back => self.go(Screen::Chain),
@@ -2108,6 +2146,7 @@ impl App {
             Screen::Chain => self.on_chain(chain::Screen::shown),
             Screen::Sounds => self.on_sounds(sounds::Screen::shown),
             Screen::Scene => self.on_scene(scene::Screen::shown),
+            Screen::Panel => self.on_panel(panel::Screen::shown),
             Screen::Mixer => self.on_mixer(mixer::Screen::shown),
             Screen::Controls => self.on_controls(controls::Screen::shown),
             Screen::Routing => self.on_routing(routing::Screen::shown),
@@ -2134,7 +2173,7 @@ impl App {
             Screen::Play => self.go(self.play_from),
             Screen::Part => self.part_act(|p| p.back()),
             Screen::Parts => self.go(Screen::Play),
-            Screen::Mixer | Screen::Controls | Screen::Routing => self.go(Screen::Parts),
+            Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel => self.go(Screen::Parts),
             Screen::Chain => self.chain_act(|c| c.back()),
             Screen::Sounds => self.sounds_act(|c| c.back()),
             Screen::Scene => self.go(Screen::Play),
@@ -2150,6 +2189,7 @@ impl App {
             Screen::Chain => self.chain_act(|c| c.tap(i)),
             Screen::Sounds => self.sounds_act(|c| c.tap(i)),
             Screen::Scene => self.scene_act(|c| c.tap(i)),
+            Screen::Panel => self.panel_act(|c| c.tap(i)),
             Screen::Library => self.library_act(|c| c.tap(i)),
             Screen::Settings => self.settings_act(|c| c.tap(i)),
             _ => {}
@@ -2162,6 +2202,7 @@ impl App {
             Screen::Chain => self.on_chain(|c| c.step_row(i, by)),
             Screen::Sounds => self.on_sounds(|c| c.step_row(i, by)),
             Screen::Scene => self.on_scene(|c| c.step_row(i, by)),
+            Screen::Panel => self.on_panel(|c| c.step_row(i, by)),
             Screen::Library => self.on_library(|c| c.step_row(i, by)),
             Screen::Settings => self.on_settings(|c| c.step_row(i, by)),
             _ => {}
@@ -2175,6 +2216,7 @@ impl App {
             Screen::Chain => self.on_chain(|c| c.scroll_to(first)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_to(first)),
             Screen::Scene => self.on_scene(|c| c.scroll_to(first)),
+            Screen::Panel => self.on_panel(|c| c.scroll_to(first)),
             Screen::Library => self.on_library(|c| c.scroll_to(first)),
             Screen::Settings => self.on_settings(|c| c.scroll_to(first)),
             _ => {}
@@ -2187,6 +2229,7 @@ impl App {
             Screen::Chain => self.on_chain(|c| c.scroll_info(by)),
             Screen::Sounds => self.on_sounds(|c| c.scroll_info(by)),
             Screen::Scene => self.on_scene(|c| c.scroll_info(by)),
+            Screen::Panel => self.on_panel(|c| c.scroll_info(by)),
             Screen::Library => self.on_library(|c| c.scroll_info(by)),
             Screen::Settings => self.on_settings(|c| c.scroll_info(by)),
             _ => {}
@@ -2408,6 +2451,9 @@ impl App {
             if self.screen == Screen::Scene {
                 self.on_scene(scene::Screen::hidden);
             }
+            if self.screen == Screen::Panel {
+                self.on_panel(panel::Screen::hidden);
+            }
             if self.screen == Screen::Params {
                 self.on_params(params::Screen::hidden);
                 self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["params.changed"]}));
@@ -2441,7 +2487,10 @@ impl App {
         if screen == Screen::Scene {
             self.on_scene(scene::Screen::shown);
         }
-        if matches!(screen, Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing) {
+        if screen == Screen::Panel {
+            self.on_panel(panel::Screen::shown);
+        }
+        if matches!(screen, Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel) {
             self.ask_performance();
         }
         if screen == Screen::Parts {

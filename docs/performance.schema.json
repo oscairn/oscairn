@@ -256,7 +256,7 @@
     "assignments": {
       "type": "array",
       "maxItems": 4096,
-      "description": "Physical controls' overrides (RFC 0011), by the control's logical identity, numbered across a device's assign groups (an external controller's after the device's own), and each part's Sound's own assignments; each control at most once per part (0 the Performance)",
+      "description": "Physical controls' overrides (RFC 0011), by the control's logical identity, numbered across a device's assign groups (an external controller's after the device's own), and each part's Sound's own assignments; each control at most once per part for a Sound's own; the Performance's (part 0) may repeat a control with different targets (stacked)",
       "items": {
         "oneOf": [
           {

@@ -1818,6 +1818,7 @@ mod mixer;
 mod wires;
 mod routing;
 mod controls;
+mod panel;
 mod layout;
 mod light_theme;
 mod chrome;

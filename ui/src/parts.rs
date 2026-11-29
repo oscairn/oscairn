@@ -114,6 +114,7 @@ pub enum Page {
     Mixer,
     Controls,
     Routing,
+    Panel,
 }
 
 impl Page {
@@ -122,6 +123,7 @@ impl Page {
             Page::Mixer => "Mixer",
             Page::Controls => "Controls",
             Page::Routing => "Routing",
+            Page::Panel => "Panel",
         }
     }
 
@@ -134,7 +136,7 @@ enum Tool {
     AddBus,
 }
 
-const TOOLS: [Tool; 5] = [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus];
+const TOOLS: [Tool; 6] = [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus, Tool::Page(Page::Panel)];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {

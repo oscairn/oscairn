@@ -13,24 +13,23 @@ Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 
 ## Progress
 
-Checked when built and tested; the sections below say how. Step issues are made after the
-owner's review.
+Checked when built and tested; the sections below say how. The device shell's Wayland compositor is #390, under #158.
 
-- [ ] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop)
-- [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI
-- [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one
-- [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio
-- [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop
-- [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor
-- [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets
-- [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel
-- [ ] 8. Packaging, signing and checks for a UI module
-- [ ] 9. The same UI inside the exported plugin (CLAP GUI)
-- [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format
-- [ ] 11. Standalone app from the same project
-- [ ] 12. Rust SDK crate
-- [ ] 13. JUCE adapter
-- [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters
+- [ ] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop) (#391)
+- [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
+- [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
+- [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394)
+- [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
+- [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor (#396)
+- [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets (#397)
+- [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel (#398)
+- [ ] 8. Packaging, signing and checks for a UI module (#399)
+- [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
+- [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
+- [ ] 11. Standalone app from the same project (#402)
+- [ ] 12. Rust SDK crate (#403)
+- [ ] 13. JUCE adapter (#404)
+- [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)
 
 ## Problem
 

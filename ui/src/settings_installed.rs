@@ -216,7 +216,7 @@ impl Installed {
             (Step::Libraries, Err(e)) => {
                 self.libraries_error = e.message;
             }
-            // Cancelled while checking, or the page left: the answer asks nothing.
+            // Canceled while checking, or the page left: the answer asks nothing.
             (Step::Removal(item), _) if self.checking.as_ref() != Some(&item) => self.busy = false,
             (Step::Removal(item), Ok(r)) => {
                 self.busy = false;

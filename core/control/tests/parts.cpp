@@ -2542,12 +2542,12 @@ namespace
         check(near(x.l[frames - 1], .3125) && s.plansCompiled() == sending, "a send's level moved, heard at the next block, no plan: " + std::to_string(x.l[frames - 1]));
         s.setSend(part, room, {}); s.removePart(room); s.remove(thru); s.commit(); x.run(s);
         // A scene's glide: every step a live gain, from the last block's value to the next.
-        const auto centre = s.addScene("Centre");
+        const auto center = s.addScene("Center");
         s.setPartPan(part, -1); s.setPartLevel(part, .5, false); s.commit();
         const auto left = s.addScene("Left");
         s.setSceneTransition(left, 40, Scene::Curve::Linear, Scene::Launch::Now);
-        s.selectScene(centre); x.run(s); s.service(); x.run(s);
-        check(near(x.r[frames - 1], .25), "the centre scene: " + std::to_string(x.r[frames - 1]));
+        s.selectScene(center); x.run(s); s.service(); x.run(s);
+        check(near(x.r[frames - 1], .25), "the center scene: " + std::to_string(x.r[frames - 1]));
         const auto gliding = s.plansCompiled();
         s.selectScene(left);
         std::vector<float> right;
@@ -2556,7 +2556,7 @@ namespace
         const bool between = std::any_of(right.begin(), right.end(), [](float v) { return v > .01 && v < .24; });
         check(between && near(x.r[frames - 1], 0) && near(x.l[frames - 1], .125), "the glide moves through the values between to the scene's: " + std::to_string(x.l[frames - 1]) + " " + std::to_string(x.r[frames - 1]));
         check(s.plansCompiled() == gliding, "its steps compile no plan: " + std::to_string(s.plansCompiled() - gliding));
-        s.removeScene(centre); s.removeScene(left); s.setPartPan(part, 0); s.setPartLevel(part, 1, false); s.commit(); x.run(s);
+        s.removeScene(center); s.removeScene(left); s.setPartPan(part, 0); s.setPartLevel(part, 1, false); s.commit(); x.run(s);
         // Through an empty bus: its fader is a live gain too, multiplied with the part's.
         const auto bus = s.addPart("Bus", {PartInput::Kind::Bus}); s.setPartOutput(part, bus); s.commit(); x.run(s);
         const auto through = s.plansCompiled();

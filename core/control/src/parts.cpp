@@ -285,8 +285,8 @@ namespace oscairn
             if(unsentSend && liveGains) liveGains->staticSends.insert({w.part, w.send});
             const bool silent = structural || unsentSend || (liveWire ? w.fixedMute : w.mute);
             const auto compiled = pairs(g, layout, w, 1);
-            auto centred = w; centred.pan = 0;
-            const auto unpanned = panSlots ? pairs(g, layout, centred, 1) : compiled; // the pan is the slots'
+            auto centered = w; centered.pan = 0;
+            const auto unpanned = panSlots ? pairs(g, layout, centered, 1) : compiled; // the pan is the slots'
             w.connected = compiled.has_value();
             // A baked wire's faders stay static while it is silent too: unmuting it must compile the
             // route back, not only write a live gain it has none of.
@@ -1174,8 +1174,8 @@ namespace oscairn
                     if(live && w.send && w.faders.size() + 2 <= slots.size() && liveSend(part->id, w.send)) send = sendSlots_.at({part->id, w.send});
                     const bool silent = (live ? w.fixedMute : w.mute) || (soloed.count({w.to, w.toPort}) && !w.solo) || !w.enabled || disabled_.count(w.to) || rungOut_.count(w.from);
                     const auto at = first(w.from, w.fromPort, false);
-                    auto centred = w; if(pan) centred.pan = 0; // the pan is the slots'
-                    const auto compiled = pairs(graph_, layout, centred, live ? (send ? w.unsent : w.fixed) : w.level);
+                    auto centered = w; if(pan) centered.pan = 0; // the pan is the slots'
+                    const auto compiled = pairs(graph_, layout, centered, live ? (send ? w.unsent : w.fixed) : w.level);
                     if(silent || !at || !compiled) continue;
                     for(const auto& p : *compiled)
                     {

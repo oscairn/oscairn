@@ -126,6 +126,7 @@ int main()
         check(refused(replaced(json, "\"reliability\"", "\"shader\": 1, \"reliability\"")), "an unknown field");
         check(refused(replaced(json, "\"instrument\"", "\"unbreakable\"")), "an unknown reliability");
         check(refused(replaced(json, "\"surface\": \"panel\"", "\"surface\": \"hologram\"")), "an unknown surface");
+        check(refused(replaced(json, "\"surface\": \"panel\"", "\"surface\": \"compact\"")), "the Compact surface is gone (issue #285)");
         check(refused(replaced(json, "\"block\": 128", "\"block\": 4")), "a block too small");
         check(refused(replaced(json, "\"cores\": 4, \"realtimeCores\": 1", "\"cores\": 1, \"realtimeCores\": 4")), "more realtime cores than cores");
         const std::string cores = "\"cores\": 4, \"realtimeCores\": 1";

@@ -529,7 +529,7 @@ namespace oscairn::standalone
                     dbRaw->setText(level > 0 ? juce::String(20 * std::log10(level), 1) + " dB" : juce::String::fromUTF8("−∞ dB"), juce::dontSendNotification);
                 });
                 (*showDb)(); updates.push_back(showDb);
-                // The fader and its meters as a pair, centred, 18 pixels apart.
+                // The fader and its meters as a pair, centered, 18 pixels apart.
                 auto pair = inner.withSizeKeepingCentre(std::min(inner.getWidth(), 28 + 18 + 10), inner.getHeight());
                 auto faderArea = pair.removeFromLeft(28); pair.removeFromLeft(18);
                 const auto meter = pair.removeFromLeft(10);

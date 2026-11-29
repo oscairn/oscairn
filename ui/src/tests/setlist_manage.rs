@@ -163,10 +163,10 @@ fn a_new_setlist_is_named_and_saved() {
     manage(&mut f, "Setlist", "New setlist...");
     type_text(&f, "");
     asks_nothing(&mut f, "a new setlist with no name");
-    // The keyboard cancelled: nothing made.
+    // The keyboard canceled: nothing made.
     manage(&mut f, "Setlist", "New setlist...");
     shell::act(Action::Cancel(None));
-    asks_nothing(&mut f, "a new setlist cancelled");
+    asks_nothing(&mut f, "a new setlist canceled");
 }
 
 // Rename, tags and color change the setlist's info and keep the rest of the document as it was.
@@ -226,7 +226,7 @@ fn a_setlist_is_duplicated_and_deleted() {
     assert!(f.screen.ui.global::<NoticeState>().get_open());
     assert!(f.screen.ui.global::<NoticeState>().get_title().contains("Night 1 copy"), "{}", f.screen.ui.global::<NoticeState>().get_title());
     shell::act(Action::Cancel(None));
-    asks_nothing(&mut f, "a delete cancelled");
+    asks_nothing(&mut f, "a delete canceled");
     // Delete, then the first choice.
     manage(&mut f, "Setlist", "Delete...");
     let choices: Vec<_> = f.screen.ui.global::<NoticeState>().get_choices().iter().map(|c| c.to_string()).collect();
@@ -288,7 +288,7 @@ fn banks_are_made_renamed_moved_and_deleted() {
     manage(&mut f, "Bank", "Delete...");
     assert!(f.screen.ui.global::<NoticeState>().get_open());
     shell::act(Action::Cancel(None));
-    asks_nothing(&mut f, "a bank delete cancelled");
+    asks_nothing(&mut f, "a bank delete canceled");
     manage(&mut f, "Bank", "Delete...");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));

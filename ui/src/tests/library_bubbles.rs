@@ -464,7 +464,7 @@ fn a_narrow_bubble_hides_its_count_and_shows_its_name_whole() {
     assert!((g.w - room).abs() < 0.5, "a name too wide for the bubble fills the sidebar, not overflowing it");
     // The count yields first: a bubble too narrow for the name and the number together hides the count and draws the
     // name whole. Proof: the same long name drawn without a count is pixel-identical here, because no room is borrowed
-    // from the name (under the old behaviour the count kept its room and the name was cut, so the two bubbles differed).
+    // from the name (under the old behavior the count kept its room and the name was cut, so the two bubbles differed).
     let plain = count_bubbles("h1-long0", LONG, 0);
     let band = bubble_band(&s, LONG);
     let band0 = bubble_band(&plain, LONG);

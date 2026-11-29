@@ -266,7 +266,7 @@ namespace oscairn::standalone
         recovery_.setBounds(dense(*this) ? getLocalBounds().removeFromTop(44).reduced(denseGap, 0) : getLocalBounds().removeFromTop(44).reduced(4)); // dense: a touch target tall, Restart in it
         // Scale the board to fit the tighter dimension. A stretching layout is laid out at its
         // design size and takes the space left in the other, which may be less than the layout's
-        // own size: its elements move and stretch by their anchors. Otherwise the board is centred.
+        // own size: its elements move and stretch by their anchors. Otherwise the board is centered.
         const bool stretch = layout_.resize == Layout::Resize::Stretch;
         const auto scale = stretch ? juce::jmin( getWidth() / (float)designWidth_, getHeight() / (float)designHeight_ )
                                    : juce::jmin( getWidth() / (float)layout_.width, getHeight() / (float)layout_.height );

@@ -164,7 +164,7 @@ fn measure(w: usize, h: usize, scale: f32) -> Vec<(String, f64)> {
             _ => {}
         }
     }
-    // The last node is at the baseline: its centre is on the fill's bottom edge, found in a column before it.
+    // The last node is at the baseline: its center is on the fill's bottom edge, found in a column before it.
     let last = found[found.len() - 1];
     let column = (last.0 - 14. * k) as usize;
     for y in (y0..y1).rev() {

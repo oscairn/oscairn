@@ -118,7 +118,7 @@ namespace oscairn::standalone
         juce::DialogWindow::LaunchOptions options;
         options.dialogTitle = title;
         options.content.setOwned(content); options.componentToCentreAround = over; options.useNativeTitleBar = true; options.resizable = false;
-        options.dialogBackgroundColour = ink(Ink::Background); // JUCE's default is light grey, under the theme's text
+        options.dialogBackgroundColour = ink(Ink::Background); // JUCE's default is light gray, under the theme's text
         auto* dialog = launchDialog(options);
         content->cancel.onClick = [dialog] { dialog->exitModalState(0); };
         content->go.onClick = [dialog, content, then = std::move(start)] {
@@ -1148,7 +1148,7 @@ namespace oscairn::standalone
             juce::DialogWindow::LaunchOptions options;
             options.dialogTitle = "Install " + text(archive.name);
             options.content.setOwned(content); options.componentToCentreAround = safe.getComponent(); options.useNativeTitleBar = true; options.resizable = false;
-            options.dialogBackgroundColour = ink(Ink::Background); // JUCE's default is light grey, under the theme's text
+            options.dialogBackgroundColour = ink(Ink::Background); // JUCE's default is light gray, under the theme's text
             auto* dialog = launchDialog(options);
             content->cancel.onClick = [dialog] { dialog->exitModalState(0); };
             content->go.onClick = [safe, dialog, content, file] {

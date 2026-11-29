@@ -42,7 +42,6 @@ namespace oscairn::standalone
         // level, or its M for its mute), a scene, or a knob's target. Default removes its override.
         void learn(bool on);
         bool learning() const { return learning_; }
-        bool canLearn() const { return engine_.rowKnobs() > 0; } // a device with knobs
         void learnTarget(const Assignment&); // touched while learning, after a knob moved
         // The channel the selected part's input takes, 0..15; -1 with none selected, or any channel.
         int selectedChannel() const { const auto* p = partRow(selected_); return p && p->channel > 0 ? p->channel - 1 : -1; }
@@ -65,7 +64,6 @@ namespace oscairn::standalone
         void changeListenerCallback(juce::ChangeBroadcaster*) override; // the engine changed: the values at once
         void refresh();
         void rebuild();
-        void publishRow();
         int mode() const { return std::max(1, desktopMode(*this)); }
         std::vector<Control::ParamInfo> parametersOf(NodeId node);
         std::string nodeName(NodeId node) const;

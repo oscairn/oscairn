@@ -137,7 +137,7 @@ mute, solo, devices, key range, transpose and pedals are set without leaving it.
   part or a tap on its name (Play's press no longer mutes; M and S stay on the strip). A settings list
   with a border cursor, the dial changing a value after a press, a devices list as the JUCE menu, the
   three pedals' receive each (all, none, own), the sound, engine, sends and insert effects read only,
-  and a labelled row that hands over to the JUCE app for the rest. Requests: `parts.level`,
+  and a labeled row that hands over to the JUCE app for the rest. Requests: `parts.level`,
   `parts.pan`, `parts.solo`, `parts.input`, `session.status`; none new. Tests (`src/tests/part.rs`):
   cursor per pane, each edit's request, pedal round trip, refusal, touch, back, handover, themes.
   Not run on a unit; no window was shown.

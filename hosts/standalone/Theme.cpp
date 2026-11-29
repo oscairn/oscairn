@@ -479,7 +479,7 @@ void Theme::drawComboBox(juce::Graphics& g,int width,int height,bool,int,int,int
     const auto arrow=juce::Rectangle<float>(float(width-height),0,float(height),float(height)).withSizeKeepingCentre(height*.42f,height*.42f);
     drawIcon(g,"chevron-down",arrow,box.findColour(juce::ComboBox::arrowColourId).withMultipliedAlpha(box.isEnabled()?1.f:.4f));
 }
-// Linear sliders: the Line style draws a thin track and a light thumb; a slider centred on zero
+// Linear sliders: the Line style draws a thin track and a light thumb; a slider centered on zero
 // (pan, transpose: the property "bipolar") fills from its center in either style.
 int Theme::getSliderThumbRadius(juce::Slider& slider){return current.style.sliders!=ThemeStyle::Sliders::Filled?8:LookAndFeel_V4::getSliderThumbRadius(slider);}
 void Theme::drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,float position,float minimum,float maximum,juce::Slider::SliderStyle style,juce::Slider& slider) {
@@ -567,7 +567,7 @@ void Theme::drawButtonBackground(juce::Graphics& g,juce::Button& button,const ju
 void Theme::drawRotarySlider(juce::Graphics& g,int x,int y,int width,int height,float position,float start,float end,juce::Slider& slider) {
     if(!slider.getProperties()["endless"]) {
         // A thin track arc, the value lit along it in the accent (from the center when the range
-        // is centred on zero), and a disc with a pointer, like the sliders' thumbs.
+        // is centered on zero), and a disc with a pointer, like the sliders' thumbs.
         const auto bounds=juce::Rectangle<int>(x,y,width,height).toFloat().reduced(2);
         const float radius=std::min(bounds.getWidth(),bounds.getHeight())/2,line=std::max(2.f,radius*.14f);
         const auto center=bounds.getCentre();const float angle=start+position*(end-start);

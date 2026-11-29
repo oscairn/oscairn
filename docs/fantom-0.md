@@ -1885,8 +1885,7 @@ on the display; `--engine-only` the engine alone.
    nothing, for comparing.
 
    The profile sets `compute.workerSpin` to 0 (issue 8): the engine's thread sleeps on a worker
-   at once rather than spin up to 200 us for its result ([RFC 0045](
-   rfcs/0045-audio-scheduling-on-small-devices.md#spinning-before-sleeping)).
+   at once rather than spin up to 200 us for its result ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#spinning-before-sleeping)).
    `OSCAIRN_WORKER_SPIN_US=200 ./oscairn-fantom-start` turns the spin back on for comparing.
 
    No wait on a worker goes past the audio callback's deadline (its start plus the period less

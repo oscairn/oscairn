@@ -1059,16 +1059,6 @@ namespace oscairn::standalone
             for(const auto& p : grid_.panels_) drawSection(g, p, ink(Ink::Surface));
             g.setColour(ink(Ink::Muted)); g.setFont(juce::FontOptions(textSize(TextRole::Small, mode), juce::Font::bold));
             for(const auto& h : grid_.headings_) g.drawText(h.text, h.bounds, juce::Justification::bottomLeft, true);
-            // The line the device's knobs play: its tiles tinted and outlined in the accent.
-            if(grid_.engine_.rowKnobs() > 0)
-                for(const auto& t : grid_.tiles_)
-                    if(grid_.inLine(t.bounds))
-                    {
-                        const auto r = t.bounds.toFloat().reduced(1.5f);
-                        const float corner = t.linked ? 0.f : themeData().radius + 2;
-                        g.setColour(ink(Ink::Accent).withAlpha(.12f)); g.fillRoundedRectangle(r, corner);
-                        g.setColour(ink(Ink::Accent)); g.drawRoundedRectangle(r, corner, 1.5f);
-                    }
         }
     private:
         ParameterGrid& grid_;
@@ -1138,20 +1128,18 @@ namespace oscairn::standalone
         for(const auto& t : tiles_) if(t.bounds.contains(at)) { selectLine(t.bounds); return; }
     }
 
-    bool ParameterGrid::columns() const { return engine_.rowEdge() == Engine::Edge::Left || engine_.rowEdge() == Engine::Edge::Right; }
-
     void ParameterGrid::selectLine(const juce::Rectangle<int>& tile)
     {
-        line_ = columns() ? tile.getX() : tile.getY();
+        line_ = tile.getY();
         publishRow();
-        content_->repaint(); repaint(strip_);
+        content_->repaint(); repaint();
     }
 
     void ParameterGrid::publishRow()
     {
         std::vector<const Tile*> row;
         for(const auto& t : tiles_) if(inLine(t.bounds)) row.push_back(&t);
-        std::sort(row.begin(), row.end(), [this](const Tile* a, const Tile* b) { return columns() ? a->bounds.getY() < b->bounds.getY() : a->bounds.getX() < b->bounds.getX(); });
+        std::sort(row.begin(), row.end(), [](const Tile* a, const Tile* b) { return a->bounds.getX() < b->bounds.getX(); });
         std::vector<Engine::RowParam> published;
         for(const auto* t : row) published.push_back({name_, params_[t->param].id, params_[t->param].name});
         engine_.setRow(std::move(published));
@@ -1186,29 +1174,6 @@ namespace oscairn::standalone
     void ParameterGrid::paint(juce::Graphics& g)
     {
         g.fillAll(ink(Ink::Background));
-        if(!strip_.isEmpty())
-        {
-            // A cell per knob, in order: the parameter it plays and its value, or nothing.
-            const int knobs = engine_.rowKnobs(), mode = std::max(1, desktopMode(*this));
-            const bool vertical = engine_.rowEdge() == Engine::Edge::Left || engine_.rowEdge() == Engine::Edge::Right;
-            const auto& row = engine_.row();
-            auto area = strip_;
-            for(int i = 0; i < knobs; ++i)
-            {
-                const auto cell = vertical ? area.removeFromTop(strip_.getHeight() / knobs) : area.removeFromLeft(strip_.getWidth() / knobs);
-                drawSection(g, cell.reduced(1), size_t(i) < row.size() ? ink(Ink::Raised) : ink(Ink::Surface));
-                if(size_t(i) >= row.size()) continue;
-                auto text = cell.reduced(8, 2);
-                g.setColour(ink(Ink::Text)); g.setFont(juce::FontOptions(textSize(TextRole::Small, mode), juce::Font::bold));
-                if(vertical)
-                {
-                    g.drawText(juce::String::fromUTF8(row[size_t(i)].name.c_str()), text.removeFromTop(text.getHeight() / 2), juce::Justification::bottomLeft, true);
-                    g.setColour(ink(Ink::Muted)); g.setFont(juce::FontOptions(textSize(TextRole::Small, mode)));
-                    g.drawText(juce::String::fromUTF8(engine_.paramText(row[size_t(i)].node, row[size_t(i)].param, engine_.param(row[size_t(i)].node, row[size_t(i)].param)).c_str()), text, juce::Justification::topLeft, true);
-                }
-                else g.drawText(juce::String::fromUTF8(row[size_t(i)].name.c_str()), text, juce::Justification::centred, true);
-            }
-        }
         if(pages_.empty())
         {
             g.setColour(ink(Ink::Muted)); g.setFont(juce::FontOptions(textSize(TextRole::Body, std::max(1, desktopMode(*this)))));
@@ -1264,20 +1229,6 @@ namespace oscairn::standalone
                 b.setBounds(area.getX() + x, area.getY() + y, w, height); x += w + 2;
             }
             area.removeFromTop(y + height + 8);
-        }
-        // The device's row knobs, named along the screen's edge nearest them.
-        strip_ = {};
-        if(const int knobs = engine_.rowKnobs(); knobs > 0)
-        {
-            using Edge = Engine::Edge;
-            const int across = mode == 2 ? 44 : 32, along = 140;
-            switch(engine_.rowEdge())
-            {
-            case Edge::Bottom: strip_ = area.removeFromBottom(across); break;
-            case Edge::Top: strip_ = area.removeFromTop(across); break;
-            case Edge::Left: strip_ = area.removeFromLeft(along); break;
-            case Edge::Right: strip_ = area.removeFromRight(along); break;
-            }
         }
         viewport_.setBounds(area);
         content_->setSize(area.getWidth() - viewport_.getScrollBarThickness(), content_->getHeight());
@@ -1563,7 +1514,7 @@ namespace oscairn::standalone
                         auto s = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
                         s->setRange(p.minimum, p.maximum, p.stepped ? 1.0 : 0.0);
                         s->setDoubleClickReturnValue(true, p.defaultValue);
-                        // Centred on zero (pan, detune): a symmetric range whose default is zero.
+                        // Centered on zero (pan, detune): a symmetric range whose default is zero.
                         if(p.minimum < 0 && p.maximum > 0 && std::abs(p.minimum + p.maximum) < 1e-9 * (p.maximum - p.minimum) && p.defaultValue == 0) s->getProperties().set("bipolar", true);
                         s->onValueChange = [this, raw = s.get(), node, id] { engine_.setParam(node, id, raw->getValue()); };
                         s->onDragStart = [this, node, id] { engine_.paramGesture(node, id, true); };
@@ -1579,7 +1530,7 @@ namespace oscairn::standalone
         content_->setSize(width, std::max(y, 1));
         // Keep the line selected if it is still there, else the first.
         if(std::none_of(tiles_.begin(), tiles_.end(), [&](const Tile& t) { return inLine(t.bounds); }))
-            line_ = tiles_.empty() ? -1 : this->columns() ? 0 : tiles_.front().bounds.getY();
+            line_ = tiles_.empty() ? -1 : tiles_.front().bounds.getY();
         publishRow();
         publishScreen();
         stale_ = !engine_.controlReady(); // the engine answers value texts only when it is free
@@ -1629,7 +1580,6 @@ namespace oscairn::standalone
             catch(const std::exception&) {}
         publishScreen(); // shown or hidden with the app around it
         if(!panels_.empty()) content_->repaint(); // envelopes follow their parameters too
-        if(!strip_.isEmpty()) repaint(strip_);
         // Values change from automation, scenes, controls and other clients: follow them, and
         // the texts that arrived since a tile showed its value's number in their place.
         const bool texts = std::exchange(texts_, engine_.textsArrived()) != texts_;

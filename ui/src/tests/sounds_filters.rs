@@ -426,7 +426,7 @@ fn the_sound_chooser_renders_in_the_light_theme() {
 // Reachability: the sound chooser and every action it offers reached from Home with panel moves only
 // (the dial `move`, `move:1`, confirm, cancel/EXIT), no touch: the List (Search, Filters, each Sound's
 // actions), and the Filters' Favorites, Recent, the library (every source) and the tags (each tag, and
-// the tag colours and hidden). Each press is asserted by its real effect: the request the fake engine
+// the tag colors and hidden). Each press is asserted by its real effect: the request the fake engine
 // received, or the view that changed. What is counted comes from the screen's own models — the
 // fixture's Sounds, its tags and the installed libraries — never a hard-coded number.
 
@@ -627,7 +627,7 @@ fn sounds_reachable_from_home_by_panel_moves() {
         assert_eq!(title(&ui), "Sound: filters", "{source}: chosen, back at the filters");
     }
     offered_vs_pressed(&sources_offered, &sources_pressed, "sources");
-    // Tags: each tag of the fixture toggles on and off, and the tag colours and the hidden come too.
+    // Tags: each tag of the fixture toggles on and off, and the tag colors and the hidden come too.
     filters_pressed.insert("Tags".into());
     ctx.seen.borrow_mut().clear();
     walk_press_label(&mut f, &ui, &mut ctx, "Tags");
@@ -644,7 +644,7 @@ fn sounds_reachable_from_home_by_panel_moves() {
         walk_press_label(&mut f, &ui, &mut ctx, tag);
         assert!(last_req(&ctx, "library.query").get("tags").is_none(), "{tag}: let go");
     }
-    // The tag's colour and hiding, from the tag menu: Hide a tag or give it a color > the tag > its menu.
+    // The tag's color and hiding, from the tag menu: Hide a tag or give it a color > the tag > its menu.
     tags_pressed.insert("Hide a tag or give it a color".into());
     walk_press_label(&mut f, &ui, &mut ctx, "Hide a tag or give it a color");
     assert_eq!(title(&ui), "Sound: choose a tag");
@@ -656,12 +656,12 @@ fn sounds_reachable_from_home_by_panel_moves() {
     tag_menu_pressed.insert("Color".into());
     walk_press_label(&mut f, &ui, &mut ctx, "Color");
     assert_eq!(title(&ui), "Sound: color of warm");
-    assert!(labels(&ui).iter().any(|l| l == "Red"), "the colour list offers Red");
+    assert!(labels(&ui).iter().any(|l| l == "Red"), "the color list offers Red");
     ctx.seen.borrow_mut().clear();
     walk_press_label(&mut f, &ui, &mut ctx, "Red");
     let tag = last_req(&ctx, "library.tag");
-    assert_eq!((tag["tag"].as_str(), json!(&tag["hidden"])), (Some("warm"), json!(false)), "the chosen colour is sent");
-    // Choosing a colour returns to the tag's menu, where the hiding lives.
+    assert_eq!((tag["tag"].as_str(), json!(&tag["hidden"])), (Some("warm"), json!(false)), "the chosen color is sent");
+    // Choosing a color returns to the tag's menu, where the hiding lives.
     assert_eq!(title(&ui), "Sound: tag warm");
     tag_menu_pressed.insert("Hide from the tag list".into());
     ctx.seen.borrow_mut().clear();

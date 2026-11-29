@@ -507,7 +507,7 @@ int main(int argc, char** argv)
             // last edit, shown soon after the edit or undo without the test refreshing the view.
             auto undoButton = [&] { const auto f = all<juce::Button>(view, [](juce::Button& b) { return b.getButtonText().startsWith("Undo"); }); return f.empty() ? nullptr : f.front(); };
             auto engineUndo = [&] { auto name = std::make_shared<std::string>(); engine.edit([name](Control& c) { *name = c.history().undo; }); return *name; };
-            auto labelled = [&](const std::string& when) {
+            auto labeled = [&](const std::string& when) {
                 const auto want = engineUndo();
                 const auto right = [&] { const auto* b = undoButton(); return b && (want.empty() ? !b->isEnabled() : b->isEnabled() && b->getButtonText() == "Undo " + juce::String::fromUTF8(want.c_str())); };
                 const auto from = juce::Time::getMillisecondCounter();
@@ -531,11 +531,11 @@ int main(int argc, char** argv)
                     drag(ops, {x, ops->getHeight() / 2.f}, {x, 0.f});
                     check(wait([&] { return !changed(fm, fmBase).empty(); }), "dragging operator 2's level bar edits FM: " + join(changed(fm, fmBase)));
                     const auto before = engineUndo();
-                    labelled("after the drag");
+                    labeled("after the drag");
                     snapshot(view, "3-fm-operators-edited");
                     undo();
                     check(wait([&] { return changed(fm, fmBase).empty(); }), "Undo puts FM back: " + join(changed(fm, fmBase)));
-                    labelled("after the undo");
+                    labeled("after the undo");
                     check(engineUndo() != before, "and Undo then names the edit before it, or nothing: \"" + engineUndo() + "\"");
                 }
             }
@@ -561,7 +561,7 @@ int main(int argc, char** argv)
                     }
                     std::fprintf(stderr, "  Analog's envelope: %d drags from the left to find its first point\n", drags);
                     check(wait([&] { return !changed(analog, analogBase).empty(); }, 2), "dragging its envelope's first point edits Analog: " + join(changed(analog, analogBase)));
-                    labelled("after the envelope drag");
+                    labeled("after the envelope drag");
                     snapshot(view, "3-analog-envelope-edited");
                     undo();
                     check(wait([&] { return changed(analog, analogBase).empty(); }), "Undo puts Analog back: " + join(changed(analog, analogBase)));

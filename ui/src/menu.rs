@@ -6,7 +6,7 @@
 //! which starts on the first row that can be chosen; nothing is chosen until a press; Cancel goes up a
 //! level and at the first closes. A row cannot be chosen when it is disabled. How many rows show is
 //! what fills the height (the component says), so it follows the window, the spacing and the type;
-//! the view is cut from the first row and follows the cursor, Page turns it.
+//! the view scrolls continuously (a row may show in part at an edge), follows the cursor by the least scroll, and Page moves it a view.
 
 use crate::nav::{Action, Cursor, UNIT};
 use crate::{MenuRow, MenuState, Shell};

@@ -9,7 +9,7 @@
 //! hosts/standalone/Setlist.cpp does it: slots numbered across pages, empty slots passed over,
 //! a placeholder or a Performance not in the library stopped at. A slot asked for while another
 //! opens opens next, the last one chosen winning (as the JUCE Engine queues library loads).
-//! Slots show a view at a time: the cursor leaving it turns a whole view, never scrolling.
+//! Slots scroll by the row, continuously: the cursor leaving the view scrolls it the least that shows its row whole.
 
 mod manage;
 

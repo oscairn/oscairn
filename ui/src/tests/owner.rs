@@ -193,12 +193,12 @@ fn the_main_list_s_track_is_the_whole_view() {
 fn the_scroll_bar_is_tapped_and_dragged() {
     let mut s = scene("owner-drag", 300);
     let ui = s.ui();
-    let offset = |ui: &Shell| (ui.global::<crate::PartState>().get_first() * 1000 + ui.global::<crate::PartState>().get_shift()) as i32;
+    let offset = |ui: &Shell| ui.global::<crate::PartState>().get_first() * 1000 + ui.global::<crate::PartState>().get_shift();
     let first_shown = |s: &Shelf| -> usize {
         let text = super::library::footer(&s.ui()).1;
         text.split_whitespace().nth(1).and_then(|r| r.split('–').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("a footer with a range: {text:?}"))
     };
-    let view = ui.global::<crate::PartState>().get_rows_view() as i32;
+    let view = ui.global::<crate::PartState>().get_rows_view();
     assert_eq!(first_shown(&s), 1);
     s.e.calls.clear();
     // A tap on the track below the thumb: one view on, not a jump to the tap and not a whole page of rows.

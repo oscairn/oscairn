@@ -292,7 +292,7 @@ mod tests {
         assert_eq!((next.at, next.offset()), (Some(6), 6_000 + 1_000 - 6_400), "row 6 ends at 7000, the view at 6400");
         // And back up: the least that shows the row's top.
         let mid = c.scrolled(10_300).to(12);
-        assert_eq!(mid.offset(), 10_300 - 0, "a row already whole stays");
+        assert_eq!(mid.offset(), 10_300, "a row already whole stays");
         assert_eq!(mid.moved(-1).moved(-1).offset(), 10_000, "row 10's top at the view's");
         // A list shorter than its view never scrolls.
         assert_eq!(Cursor { view: 6400, ..Cursor::new(5, 6) }.scrolled(1_000).offset(), 0);

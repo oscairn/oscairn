@@ -287,7 +287,7 @@ impl Page for Controllers {
         // A Clock out switch per MIDI output, after the inputs: the transport's clock, Start, Stop and Song Position go
         // out an output turned on (RFC 0012).
         out.extend(self.outputs.iter().map(|o| {
-            let row = switch(&format!("Clock out: {}", o.name), o.clock);
+            let row = switch(format!("Clock out: {}", o.name), o.clock);
             if self.busy { faint(row) } else { row }
         }));
         out

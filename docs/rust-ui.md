@@ -317,7 +317,7 @@ sidebar and no footer.
   one open ticked and the cursor on it; the dial moves, nothing is read or shown until the press (`setlists.get` for a
   setlist; a bank asks nothing), Cancel closes it unchanged.
 - **The slots** of the bank shown have all the room under the bar, a view at a time (the setlist's
-  grid, or as many list rows as fit); the cursor leaving the view turns a whole view, and past the
+  grid, or as many list rows as fit), scrolled continuously by the row's pixels (a row may show in part at an edge); the cursor leaving the view scrolls it the least that shows the cursor's row whole, and past the
   bank's end goes on to the next bank. Confirm or a tap opens a slot (`library.load`); a slot
   chosen while one opens waits and opens next, the last chosen winning, as the JUCE engine client
   queues library loads; a load refused as busy (`-32009`, another client's long request) is tried
@@ -391,7 +391,7 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   silences it. The master (Performance level) is pinned at the right. Previous and Next show at the
   ends of the scene row while the open Performance is the Setlist's slot playing (`performance.info`'s
   `id` against the Setlist's `current`), as the JUCE Play shows them. The strips show as many at a
-  time as fit (as many as the screen holds at 110 px each); the cursor past them turns a whole view.
+  time as fit (as many as the screen holds at 110 px each); the cursor past them turns a whole view (the strips are a row across, not a scrolling list).
 - **Without touch:** pane 0 (the left knob, E1) moves a border cursor over the scenes, pane 1 (E6)
   over the parts, the dial the pane last touched; a press (ENTER) on a scene selects it
   (`scenes.select`), on a part selects it (the Part screen, below); EXIT drops the cursors, then goes
@@ -748,7 +748,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
   `scroll-lane`, `scroll-thumb-min`): a thin bar in its own lane at the list's right edge (the rows are narrower by the
   lane), always shown, its thumb the view's share of the list (at least a touch target long) at the view's place. A touch
   only: a tap on the track or a drag on it asks for the view at that place (`PartState.scrolled`, `Browser::scroll_to`,
-  a whole view at a time; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
+  scrolling is continuous, never by page: the offset is any value from 0 to the content less the view, so the last row is always reachable and a row shows in part at an edge; the thumb drags by the pixel, a tap on the track moves one view, a finger drag on the rows follows the finger; its lane is a touch target wide, `Theme.scroll-lane`, the visible bar a third of that), drops the cursor
   (scrolling selects nothing), keeps the footer in step, and asks the engine
   for nothing (the list is held whole); it is not a cursor stop.
 - **Requests:** `library.query` (`kind`, `limit` 1000, `text`, `tags`, `favorites`, `recent`, `source`), `library.libraries`,

@@ -66,6 +66,7 @@ export component Home inherits Rectangle {
         @image-url("../../hosts/standalone/icons/settings.svg"),
     ];
     for tile[i] in HomeState.tiles: Section {
+        visible: floor(i / root.columns) >= root.first-row; // a row scrolled off is not drawn in the margin above the view
         x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);
         y: Theme.margin + (floor(i / root.columns) - root.first-row) * (root.tile-height + gap);
         width: root.tile-width;

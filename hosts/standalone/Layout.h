@@ -16,14 +16,14 @@ namespace oscairn::standalone
     {
         /// Where an element goes when a stretching layout gets extra space: along each
         /// axis it keeps its distance from the start (left, top) or the end (right,
-        /// bottom), stays centred, or stretches with the space.
+        /// bottom), stays centered, or stretches with the space.
         struct Anchor
         {
             enum Edge
             {
                 Start,
                 End,
-                Centre,
+                Center,
                 Stretch
             };
             Edge x = Start, y = Start;

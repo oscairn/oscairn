@@ -725,7 +725,7 @@ namespace
             }
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        const float centre = heard; // pan 0: the right channel at full
+        const float center = heard; // pan 0: the right channel at full
         std::vector<double> toSound, firstStep, glideEnd;
         std::vector<uint64_t> blocksToSound, blocksToStep, blocksToEnd;
         std::atomic<bool> done{false};
@@ -737,7 +737,7 @@ namespace
             {
                 std::this_thread::sleep_for(std::chrono::microseconds(40000 + random() % 3000));
                 const uint8_t value = i % 2 ? 0 : 127;
-                const float goal = value ? centre : 0.f; // panned right: full; left: none
+                const float goal = value ? center : 0.f; // panned right: full; left: none
                 const auto sent = Clock::now();
                 cc(s, 1, value);
                 const auto from = blocks.count.load(std::memory_order_acquire); // counted once the engine has it, not while this thread waits to send
@@ -769,7 +769,7 @@ namespace
         midi.join();
         // The glides, from the control thread, as a scene button's move is applied there. Each is
         // watched on the channel it fades in, for its first step (the balance moves the other only
-        // past the centre), and the one it fades out, for its end.
+        // past the center), and the one it fades out, for its end.
         s.setSceneTransition(left, 20, Scene::Curve::Linear, Scene::Launch::Now);
         s.setSceneTransition(right, 20, Scene::Curve::Linear, Scene::Launch::Now);
         for(int i = 0; i < 20; ++i)

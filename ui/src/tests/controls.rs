@@ -911,7 +911,7 @@ fn long_names_fit_the_small_screens_and_draw_in_the_light_theme() {
     let corner: [u8; 3] = [s.pixels[0].r, s.pixels[0].g, s.pixels[0].b];
     assert_eq!(corner, [bg.red(), bg.green(), bg.blue()], "the background where nothing is drawn");
     // No dark theme's surface left: the page is drawn in the light theme's colors, so no more than a
-    // small share (thin dark text) is darker than a mid grey. (The stage screens' near-white "#F6F8FA"
+    // small share (thin dark text) is darker than a mid gray. (The stage screens' near-white "#F6F8FA"
     // ink heuristic does not fit here: the light theme's own white surface renders through the software
     // renderer near that value.)
     let share = s.pixels.iter().filter(|p| 0.2126 * f64::from(p.r) + 0.7152 * f64::from(p.g) + 0.0722 * f64::from(p.b) < 80.0).count();

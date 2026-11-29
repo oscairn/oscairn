@@ -193,9 +193,9 @@ impl Keyboard {
         } else {
             let k = self.keys[self.at];
             let row = (k.row + dy).clamp(0, if self.on_screen { 4 } else { 0 });
-            let centre = |k: &Key| (k.x + k.w / 2.) / k.total;
-            let here = centre(&k);
-            let best = shown.iter().copied().filter(|i| self.keys[*i].row == row).min_by(|a, b| (centre(&self.keys[*a]) - here).abs().total_cmp(&(centre(&self.keys[*b]) - here).abs()));
+            let center = |k: &Key| (k.x + k.w / 2.) / k.total;
+            let here = center(&k);
+            let best = shown.iter().copied().filter(|i| self.keys[*i].row == row).min_by(|a, b| (center(&self.keys[*a]) - here).abs().total_cmp(&(center(&self.keys[*b]) - here).abs()));
             if let Some(i) = best {
                 self.at = i;
             }

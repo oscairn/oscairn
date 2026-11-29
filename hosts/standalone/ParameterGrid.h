@@ -136,10 +136,8 @@ namespace oscairn::standalone
         void publishRow();               // the selected line to the engine, for "row:N" knobs
         void publishScreen();            // the page to the engine while it shows, for screen knobs
         ScreenPage published_;
-        bool columns() const;            // the knobs sit beside the screen: they play a column
-        bool inLine(const juce::Rectangle<int>& tile) const { return (columns() ? tile.getX() : tile.getY()) == line_; }
-        juce::Rectangle<int> strip_;     // names what each of the device's row knobs plays
-        int line_ = -1;                  // the selected row's top, or column's left, in the content
+        bool inLine(const juce::Rectangle<int>& tile) const { return tile.getY() == line_; }
+        int line_ = -1;                  // the selected row's top, in the content
         struct Tile
         {
             size_t param;

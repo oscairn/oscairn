@@ -302,7 +302,7 @@ namespace oscairn::standalone
                     for(size_t i = 0; i < l.size(); ++i) l[i] = keyed[i].second;
                 }
             }
-            // Pixels: columns left to right, each centred on the tallest.
+            // Pixels: columns left to right, each centered on the tallest.
             std::vector<int> x(static_cast<size_t>(columns)), width(static_cast<size_t>(columns), 0), height(static_cast<size_t>(columns), 0);
             for(int r = 0; r < columns; ++r)
             {

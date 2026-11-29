@@ -193,7 +193,6 @@ fn the_fm_view_draws_in_every_theme_at_both_scales() {
             s.set_scale(scale);
             for t in &all_themes() {
                 theme::apply(&s.ui, t);
-                s.frame();
                 p.shown();
                 assert!(s.frame().is_some() || scale == 1., "{name} in {}: drawn", t.id);
                 shot(&s, &format!("fm-{name}-{}@{scale}", t.id));

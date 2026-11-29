@@ -30,6 +30,56 @@ use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// `new` as the rows of `current`: written into its rows where it is a model of as many (only the rows that differ, so only
+/// those are repainted), else a model of its own, which the caller sets.
+fn sync<T: Clone + 'static>(current: ModelRc<T>, new: Vec<T>, same: impl Fn(&T, &T) -> bool) -> Option<ModelRc<T>> {
+    if let Some(m) = current.as_any().downcast_ref::<VecModel<T>>() {
+        if m.row_count() == new.len() {
+            for (k, row) in new.into_iter().enumerate() {
+                if m.row_data(k).is_none_or(|old| !same(&old, &row)) {
+                    m.set_row_data(k, row);
+                }
+            }
+            return None;
+        }
+    }
+    Some(Rc::new(VecModel::from(new)).into())
+}
+
+fn rows_same<T: PartialEq + Clone + 'static>(a: &ModelRc<T>, b: &ModelRc<T>) -> bool {
+    a.row_count() == b.row_count() && a.iter().zip(b.iter()).all(|(x, y)| x == y)
+}
+
+fn tile_same(a: &GridTile, b: &GridTile) -> bool {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    (x.choices, y.choices) = (ModelRc::default(), ModelRc::default());
+    (x.icons, y.icons) = (ModelRc::default(), ModelRc::default());
+    x == y && rows_same(&a.choices, &b.choices) && rows_same(&a.icons, &b.icons)
+}
+
+/// The panels as the rows of `current`: a panel whose frame and title held has each of its drawn lists written into place (only
+/// the shapes, labels, boxes and points that differ repaint), else the panel's row is replaced.
+fn sync_panels(current: ModelRc<GridPanel>, new: Vec<GridPanel>) -> Option<ModelRc<GridPanel>> {
+    let Some(m) = current.as_any().downcast_ref::<VecModel<GridPanel>>().filter(|m| m.row_count() == new.len()) else { return Some(Rc::new(VecModel::from(new)).into()) };
+    for (k, mut row) in new.into_iter().enumerate() {
+        let Some(old) = m.row_data(k) else { continue };
+        if (old.x, old.y, old.w, old.h) != (row.x, row.y, row.w, row.h) || old.title != row.title {
+            m.set_row_data(k, row);
+            continue;
+        }
+        let (shapes, points, labels, boxes) = (sync(old.shapes.clone(), row.shapes.iter().collect(), |a, b| a == b), sync(old.points.clone(), row.points.iter().collect(), |a, b| a == b), sync(old.labels.clone(), row.labels.iter().collect(), |a, b| a == b), sync(old.boxes.clone(), row.boxes.iter().collect(), |a, b| a == b));
+        // A list whose length changed is a model of its own: the row takes it (and keeps the others in place).
+        if shapes.is_some() || points.is_some() || labels.is_some() || boxes.is_some() {
+            row.shapes = shapes.unwrap_or(old.shapes);
+            row.points = points.unwrap_or(old.points);
+            row.labels = labels.unwrap_or(old.labels);
+            row.boxes = boxes.unwrap_or(old.boxes);
+            m.set_row_data(k, row);
+        }
+    }
+    None
+}
+
 /// A page with more parameters than this has tabs.
 const TABBED_ABOVE: usize = 24;
 
@@ -179,6 +229,10 @@ pub struct Screen {
     texts_out: usize,
     backlog: VecDeque<Out>,
 }
+
+/// The most values a parameter has to be asked the text of all of them at once (a switch's or buttons'; a longer list's
+/// are asked when it opens): for an FM plugin this was over a thousand requests on opening the page.
+const BUTTONS_MOST: usize = 8;
 
 /// How many params.text requests a page has out at once.
 const TEXTS_AT_ONCE: usize = 32;
@@ -413,16 +467,24 @@ impl Screen {
             for i in members {
                 let p = self.params[i].clone();
                 ids.push(p.id);
-                if p.stepped && p.values() <= 64 && !p.readonly() {
-                    for k in 0..p.values() {
-                        self.ask_text(p.id, p.min + k as f64);
-                    }
+                // Only the ones a tile spells out all of (switch or buttons: few values); a list's are asked when it opens.
+                if p.stepped && p.values() <= BUTTONS_MOST && !p.readonly() {
+                    self.ask_labels(&p);
                 }
             }
         }
         if !ids.is_empty() {
             let values: Vec<Value> = ids.iter().map(|id| json!({"node": self.node, "param": id})).collect();
             self.out.push((Request::Values, "params.get", json!({"values": values})));
+        }
+    }
+
+    /// The texts of every value of a stepped parameter of up to 64.
+    fn ask_labels(&mut self, p: &Param) {
+        if p.stepped && p.values() <= 64 && !p.readonly() {
+            for k in 0..p.values() {
+                self.ask_text(p.id, p.min + k as f64);
+            }
         }
     }
 
@@ -482,6 +544,11 @@ impl Screen {
                     // Off and On told apart from two buttons only once the texts are in.
                     if self.params.iter().any(|q| q.id == p && q.values() == 2) {
                         self.relayout();
+                    }
+                    // A text nothing shows (a value no tile stands at) costs no update.
+                    let shown = self.values.get(&p).is_some_and(|v| v.to_bits() == bits) || self.params.iter().any(|q| q.id == p && q.values() <= BUTTONS_MOST) || matches!(self.edit, Edit::List(k) if self.laid.tiles.get(k).is_some_and(|t| self.params[t.param].id == p));
+                    if !shown {
+                        return false;
                     }
                 }
             }
@@ -739,24 +806,37 @@ impl Screen {
         let (page_names, tab_names): (Vec<String>, Vec<String>) = (self.model.pages.iter().map(|p| p.name.clone()).collect(), tabs.iter().map(|t| t.to_string()).collect());
         let (page_labels, page_heading) = labels(&page_names);
         let (tab_labels, tab_heading) = labels(&tab_names);
-        g.set_page_labels(ModelRc::new(VecModel::from(page_labels)));
+        // Each model is updated in place, row by row, where its length held: a row that is the same costs no repaint (a
+        // model set anew rebuilds its rows and repaints the whole page: #289).
+        macro_rules! put {
+            ($get:ident, $set:ident, $rows:expr) => {
+                if let Some(m) = sync(g.$get(), $rows, |a, b| a == b) {
+                    g.$set(m);
+                }
+            };
+        }
+        put!(get_page_labels, set_page_labels, page_labels);
         g.set_page_heading(page_heading.into());
-        g.set_tab_labels(ModelRc::new(VecModel::from(tab_labels)));
+        put!(get_tab_labels, set_tab_labels, tab_labels);
         g.set_tab_heading(tab_heading.into());
-        g.set_pages(ModelRc::new(VecModel::from(pages)));
+        put!(get_pages, set_pages, pages);
         g.set_page(if searching { -1 } else { page as i32 });
         g.set_search_shown(self.search_shown());
         g.set_search(self.search.as_str().into());
-        g.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        put!(get_tabs, set_tabs, tabs);
         g.set_tab(tab as i32);
         let tiles: Vec<GridTile> = (0..self.laid.tiles.len()).map(|k| self.tile_data(k)).collect();
-        g.set_tiles(Rc::new(VecModel::from(tiles)).into());
+        if let Some(m) = sync(g.get_tiles(), tiles, tile_same) {
+            g.set_tiles(m);
+        }
         let cards: Vec<GridCard> = self.laid.cards.iter().map(|c| GridCard { x: c.x, y: c.y, w: c.w, h: c.h }).collect();
-        g.set_cards(Rc::new(VecModel::from(cards)).into());
+        put!(get_cards, set_cards, cards);
         let headings: Vec<GridHeading> = self.laid.headings.iter().map(|(y, t)| GridHeading { y: *y, text: t.as_str().into() }).collect();
-        g.set_headings(Rc::new(VecModel::from(headings)).into());
+        put!(get_headings, set_headings, headings);
         let panels: Vec<GridPanel> = (0..self.laid.panels.len()).map(|k| self.panel_data(k)).collect();
-        g.set_panels(Rc::new(VecModel::from(panels)).into());
+        if let Some(m) = sync_panels(g.get_panels(), panels) {
+            g.set_panels(m);
+        }
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
         g.set_tiles_total(self.laid.tiles.len() as i32);
@@ -774,9 +854,9 @@ impl Screen {
                     self.list_first = self.list_cursor + 1 - per;
                 }
                 let labels = self.labels(p).0;
-                g.set_list_icons(ModelRc::new(VecModel::from(grid::icons_for(p, &labels))));
+                put!(get_list_icons, set_list_icons, grid::icons_for(p, &labels));
                 let list: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
-                g.set_list(ModelRc::new(VecModel::from(list)));
+                put!(get_list, set_list, list);
                 g.set_list_title(p.name.as_str().into());
                 g.set_list_cursor(self.list_cursor as i32);
                 g.set_list_first(self.list_first as i32);
@@ -859,6 +939,7 @@ impl Screen {
                 self.set_once(&p, to);
             }
             Control::List => {
+                self.ask_labels(&p);
                 self.edit = Edit::List(k);
                 self.list_cursor = (self.value(&p) - p.min).round().max(0.) as usize;
                 self.list_first = self.list_cursor;

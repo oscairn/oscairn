@@ -677,8 +677,8 @@ namespace oscairn
                 return R"({"accepted":true})";
             }
             if(method=="performance.save" || method=="performance.load") {
-                fields(p,{"directory"});const auto directory=std::string(string(member(p,"directory")));
-                try{if(method=="performance.save")c.savePerformance(directory);else c.loadPerformance(directory);}
+                if(method=="performance.save")fields(p,{"directory"});else fields(p,{"directory","fresh"});const auto directory=std::string(string(member(p,"directory")));
+                try{if(method=="performance.save")c.savePerformance(directory);else c.loadPerformance(directory,member(p,"fresh") && boolean(member(p,"fresh")));}
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
                 return method=="performance.save"?R"({"saved":true})":R"({"loaded":true})";
             }
@@ -732,7 +732,8 @@ namespace oscairn
                     ",\"nodes\":"+texts(i.nodes)+",\"parts\":"+texts(i.parts)+",\"worker\":"+quote(i.worker)+'}');
                 const auto& o=t.open;
                 const auto open="{\"name\":"+quote(o.name)+",\"reused\":"+std::to_string(o.reused)+",\"loaded\":"+std::to_string(o.loaded)+",\"kept\":"+std::to_string(o.kept)+",\"total\":"+encode(o.total)+",\"read\":"+encode(o.read)+
-                    ",\"load\":"+encode(o.load)+",\"restore\":"+encode(o.restore)+",\"reset\":"+encode(o.reset)+",\"save\":"+encode(o.save)+",\"beside\":"+encode(o.beside)+",\"publish\":"+encode(o.publish)+'}';
+                    ",\"load\":"+encode(o.load)+",\"restore\":"+encode(o.restore)+",\"reset\":"+encode(o.reset)+",\"save\":"+encode(o.save)+",\"beside\":"+encode(o.beside)+",\"publish\":"+encode(o.publish)+
+                    ",\"callbackMax\":{\"read\":"+encode(o.callbackRead)+",\"publish\":"+encode(o.callbackPublish)+",\"after\":"+encode(o.callbackAfter)+"}}";
                 return "{\"warmupBlocks\":"+std::to_string(BlockTiming::warmupBlocks)+",\"bucketBounds\":["+bounds+"],\"callback\":"+snapshot(t.callback)+
                     ",\"lateness\":"+snapshot(t.lateness)+",\"workers\":["+workers+"],\"instances\":"+join(instances)+",\"cores\":"+quote(t.cores)+",\"open\":"+open+"}";
             }
@@ -777,6 +778,35 @@ namespace oscairn
             if(method=="audition.get") {
                 fields(p,{});const auto a=c.audition();
                 return "{\"id\":"+quote(a.id)+",\"kind\":"+quote(a.kind)+",\"part\":"+std::to_string(a.part)+'}';
+            }
+            // RFC 0020's capture as a setting (issue #19): capture.policy gives the device's
+            // default and maximum; capture.buffer with `seconds` saves a choice (Off 0, 10, 15,
+            // 30, 60 or up to the maximum) and arms its rings, without one answers the choice
+            // saved in the engine's config and the memory each choice costs at this sample rate
+            // and channel count.
+            if(method=="capture.policy") {
+                fields(p,{"default","max"});
+                c.setCaptureBufferPolicy(number(member(p,"default")),number(member(p,"max")));
+                return R"({"accepted":true})";
+            }
+            if(method=="capture.buffer") {
+                if(member(p,"seconds")) {
+                    fields(p,{"seconds"});
+                    const double seconds=number(member(p,"seconds"));
+                    try{c.setCaptureBuffer(seconds);}
+                    catch(const std::length_error& e){throw Failure{-32007,e.what(),R"({"reason":"memory"})"};}
+                    catch(const std::invalid_argument& e){throw Failure{-32602,e.what(),R"({"reason":"invalid"})"};} // before logic_error: it derives from it
+                    catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
+                    return "{\"accepted\":true,\"seconds\":"+encode(seconds)+",\"memory\":"+std::to_string(c.captureBufferBytes(seconds))+'}';
+                }
+                fields(p,{});
+                std::string choices,memory;
+                for(const double s : c.captureBufferChoices()){
+                    if(!choices.empty()){choices+=',';memory+=',';}
+                    choices+="{\"seconds\":"+encode(s)+",\"memory\":"+std::to_string(c.captureBufferBytes(s))+'}';
+                    memory+="\""+encode(s)+"\":"+std::to_string(c.captureBufferBytes(s));
+                }
+                return "{\"seconds\":"+encode(c.captureBuffer())+",\"default\":"+encode(c.captureBufferDefault())+",\"max\":"+encode(c.captureBufferMax())+",\"choices\":["+choices+"],\"memory\":{"+memory+"}}";
             }
             // RFC 0020: recording.
             if(method=="record.start" || method=="record.retro") {
@@ -826,6 +856,10 @@ namespace oscairn
                     }
                 }
                 if(member(p,"keepGoing"))when.keepGoing=boolean(member(p,"keepGoing"));
+                // A capture from the past reads the retroactive rings; with the buffer Off (issue
+                // #19) there are none, so the capture is refused with the reason it is off.
+                if(when.from==When::From::SecondsAgo && c.recordRetroSeconds()==0)
+                    throw Failure{-32007,"the capture buffer is off; set capture.buffer to a length first",R"({"reason":"off"})"};
                 try{return "{\"take\":"+std::to_string(c.recordStart(taps,member(p,"name")?std::string(string(member(p,"name"))):std::string(),when))+'}';}
                 catch(const std::out_of_range& e){throw refused(e,"retro");}
                 catch(const std::invalid_argument& e){throw refused(e,"unknownTap");}
@@ -949,7 +983,7 @@ namespace oscairn
                     const auto type=itemType(i.kind);
                     std::string fields; // what its extractor read (RFC 0023 step 4)
                     for(const auto& [k,v]:i.fields)fields+=std::string(fields.empty()?"":",")+quote(k)+':'+quote(v);
-                    items.push_back("{\"id\":"+quote(i.id)+",\"kind\":"+quote(i.kind)+",\"type\":"+quote(type?type->id:i.kind)+",\"name\":"+quote(i.name)+",\"description\":"+quote(i.description)+",\"path\":"+quote(i.path)+",\"tags\":"+join(t)+",\"favorite\":"+(i.favorite?"true":"false")+",\"recent\":"+std::to_string(i.recent)+",\"color\":"+quote(i.color)+",\"revision\":"+quote(i.revision)+",\"hash\":"+quote(i.hash)+",\"library\":"+quote(i.library)+(i.unfit.empty()?std::string():",\"unfit\":"+quote(i.unfit))+(i.readOnly?",\"readOnly\":true":"")+(i.inPlace?",\"inPlace\":true":"")+(fields.empty()?std::string():",\"fields\":{"+fields+'}')+'}');}
+                    items.push_back("{\"id\":"+quote(i.id)+",\"kind\":"+quote(i.kind)+",\"type\":"+quote(type?type->id:i.kind)+",\"name\":"+quote(i.name)+",\"description\":"+quote(i.description)+",\"path\":"+quote(i.path)+",\"tags\":"+join(t)+",\"favorite\":"+(i.favorite?"true":"false")+",\"recent\":"+std::to_string(i.recent)+",\"color\":"+quote(i.color)+",\"revision\":"+quote(i.revision)+",\"hash\":"+quote(i.hash)+",\"library\":"+quote(i.library)+(i.unfit.empty()?std::string():",\"unfit\":"+quote(i.unfit))+(i.missing?",\"missing\":true":"")+(i.readOnly?",\"readOnly\":true":"")+(i.inPlace?",\"inPlace\":true":"")+(fields.empty()?std::string():",\"fields\":{"+fields+'}')+'}');}
                 for(const auto& [tag,n]:r.tags)counts.push_back("{\"tag\":"+quote(tag)+",\"count\":"+std::to_string(n)+'}');
                 std::vector<std::string> colors,hidden;
                 for(const auto& [tag,color]:r.tagColors)colors.push_back("{\"tag\":"+quote(tag)+",\"color\":"+quote(color)+'}');
@@ -1320,10 +1354,10 @@ namespace oscairn
                 try{return "{\"part\":"+std::to_string(c.partFromSound(std::string(string(member(p,"id")))))+'}';}catch(const std::exception& e){throw Failure{-32005,e.what()};}
             }
             if(method=="library.save" || method=="library.load") {
-                if(method=="library.save")fields(p,{"name","new"});else fields(p,{"id"});
+                if(method=="library.save")fields(p,{"name","new"});else fields(p,{"id","fresh"});
                 try{
                     if(method=="library.save")return "{\"id\":"+quote(c.savePerformanceToLibrary(member(p,"name")?std::string(string(member(p,"name"))):std::string(),member(p,"new")?boolean(member(p,"new")):false))+'}';
-                    c.loadPerformanceFromLibrary(std::string(string(member(p,"id"))));return R"({"loaded":true})";
+                    c.loadPerformanceFromLibrary(std::string(string(member(p,"id"))),member(p,"fresh") && boolean(member(p,"fresh")));return R"({"loaded":true})";
                 }catch(const std::exception& e){throw Failure{-32005,e.what()};}
             }
             if(method=="performance.reopen") {fields(p,{});return "{\"notice\":"+quote(c.reopenPerformance())+'}';}

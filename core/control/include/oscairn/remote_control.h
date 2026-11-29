@@ -66,7 +66,7 @@ namespace oscairn
         Estimate estimate(const std::string& directory = {}) override;
         void forgetMeasurements() override;
         std::vector<std::string> exportPerformance(const std::string& file, bool editedSounds = false, const ExportSigning& sign = {}) override;
-        void loadPerformance(const std::string& directory) override;
+        void loadPerformance(const std::string& directory, bool fresh = false) override;
         bool preparePerformance(const std::string& directory) override;
         PerformanceInfo performanceInfo() const override;
         void setPerformanceInfo(const PerformanceInfo& info) override;
@@ -75,7 +75,7 @@ namespace oscairn
         void libraryTag(const std::string& tag, bool hidden, const std::string& color) override;
         uint32_t libraryRescan() override;
         std::string savePerformanceToLibrary(const std::string& name, bool asNew = false) override;
-        void loadPerformanceFromLibrary(const std::string& id) override;
+        void loadPerformanceFromLibrary(const std::string& id, bool fresh = false) override;
         std::string reopenPerformance() override;
         Archive archiveContents(const std::string& file) override;
         Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false) override;
@@ -260,6 +260,13 @@ namespace oscairn
         std::vector<Take> recordTakes() const override;
         void recordRetro(double seconds,const std::vector<RecordTap>& taps={}) override;
         double recordRetroSeconds() const override;
+        void setCaptureBuffer(double seconds) override;
+        void setCaptureBufferPolicy(double defaultSeconds,double maxSeconds) override;
+        double captureBuffer() const override;
+        double captureBufferDefault() const override;
+        double captureBufferMax() const override;
+        std::vector<double> captureBufferChoices() const override;
+        uint64_t captureBufferBytes(double seconds) override;
         void recordDelete(uint32_t take) override;
         void recordRename(uint32_t take,const std::string& name) override;
         void recordPlay(uint32_t take) override;

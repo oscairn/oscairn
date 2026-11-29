@@ -335,7 +335,10 @@ namespace oscairn
             // plugin and its state), within it the loads (process start, plugin load and activation
             // together), the state loads (fresh and reused instances), the resets and the saves of
             // a taken-over instance's own state, and the publish at the cue.
-            struct Open { std::string name; uint64_t reused = 0, loaded = 0, kept = 0; double total = 0, read = 0, load = 0, restore = 0, reset = 0, save = 0, beside = 0, publish = 0; };
+            struct Open { std::string name; uint64_t reused = 0, loaded = 0, kept = 0; double total = 0, read = 0, load = 0, restore = 0, reset = 0, save = 0, beside = 0, publish = 0;
+                // Issue 340: the audio callback's longest block in microseconds while it was read (from the request to the publish), while it
+                // was published, and in the 512 blocks after; 0 where no block ran.
+                double callbackRead = 0, callbackPublish = 0, callbackAfter = 0; };
             Open open;
         };
         virtual Timing engineTiming(bool reset) = 0;
@@ -378,7 +381,9 @@ namespace oscairn
         struct SigningKey { std::string name, id, key; };
         virtual std::vector<SigningKey> signingKeys() = 0;
         virtual SigningKey makeSigningKey(const std::string& name) = 0;
-        virtual void loadPerformance(const std::string& directory) = 0;
+        // fresh (issue 333): keep nothing, every node loaded anew from the saved files (no instance kept as it is, taken over, claimed or
+        // kept warm reused), so a sound gone wrong in a plugin the host cannot see is rebuilt.
+        virtual void loadPerformance(const std::string& directory, bool fresh = false) = 0;
         // The next Performance, read and its plugins loaded off the audio thread while this one
         // plays (RFC 0021), so loading it then only publishes it. False: it would not fit beside
         // what plays now (RFC 0025), and loads when loaded, as a cut; with memory classes it is
@@ -407,7 +412,10 @@ namespace oscairn
         // place; inPlace: a file in a folder the user chose, listed where it is, never changed.
         // fields (step 4): its type's fields that its extractor read, by field ID, numbers as their text.
         struct LibraryItem { std::string id, kind = "performance", name, description, path; std::vector<std::string> tags; bool favorite = false; uint32_t recent = 0; std::string color, revision, hash, library; Origin origin; std::string unfit = {};
-                             bool readOnly = false, inPlace = false; std::vector<std::pair<std::string, std::string>> fields = {}; };
+                             bool readOnly = false, inPlace = false; bool missing = false;
+                             // missing: a plugin (or package) a version it needs is not installed,
+                             // so the item opens with a stand-in; absent (false) when all are here.
+                             std::vector<std::pair<std::string, std::string>> fields = {}; };
         // kind: one item type's kind ("performance", "sound"...); empty for every type. types: item
         // types by ID or kind (RFC 0023), any of them; empty for every type. source: "mine" for the
         // user's own items, an installed library's ID for its items, empty for all. id: that item
@@ -453,7 +461,7 @@ namespace oscairn
         // Save: over the open library Performance (renamed when name is given), else a new one.
         // asNew: always a new one, with its own ID. Returns its ID.
         virtual std::string savePerformanceToLibrary(const std::string& name, bool asNew = false) = 0;
-        virtual void loadPerformanceFromLibrary(const std::string& id) = 0;
+        virtual void loadPerformanceFromLibrary(const std::string& id, bool fresh = false) = 0; // fresh: as loadPerformance's
         // The app's start (RFC 0028): opens the Performance last opened or saved on this device (the
         // data folder's library/last.json), as any open, after the app has set the budget; from
         // then on each one opened or saved is remembered. An engine that has opened, saved or edited
@@ -1029,6 +1037,22 @@ namespace oscairn
         // Performance, std::logic_error while a take recording reads them.
         virtual void recordRetro( double seconds, const std::vector<RecordTap>& taps = {} ) = 0;
         virtual double recordRetroSeconds() const = 0;
+        // The capture buffer as a setting (issue #19): the retroactive buffer's length, one of the
+        // choices captureBufferChoices() allows (Off 0, 10, 15, 30, 60 or up to the device's
+        // maximum 120 seconds), saved in the engine's config so an engine restart keeps it.
+        // setCaptureBufferPolicy gives the device default and maximum (0: 120); the default only
+        // answers, it never arms the rings until setCaptureBuffer is called. setCaptureBuffer
+        // saves a choice and arms its rings: std::invalid_argument for a value that is not a
+        // choice or is past the maximum, std::length_error when they do not fit the memory
+        // budget, std::logic_error while a take recording reads them. captureBufferBytes(seconds)
+        // is what the rings cost at this sample rate and channel count; with Off it is 0.
+        virtual void setCaptureBuffer( double seconds ) = 0;
+        virtual void setCaptureBufferPolicy( double defaultSeconds, double maxSeconds ) = 0;
+        virtual double captureBuffer() const = 0;
+        virtual double captureBufferDefault() const = 0;
+        virtual double captureBufferMax() const = 0;
+        virtual std::vector<double> captureBufferChoices() const = 0;
+        virtual uint64_t captureBufferBytes( double seconds ) = 0;
         // A closed take: deleted with its folder; renamed (its folder, keeping the time it starts
         // with); played back into the outputs from its first audio file, after the taps, so no
         // take records it (0 stops). std::invalid_argument for no such take, std::logic_error

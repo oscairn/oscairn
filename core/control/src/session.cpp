@@ -50,6 +50,13 @@ namespace oscairn
         graph_.setListener( &recorder_ );
         controllers_ = std::make_unique<ControllerInput>( *this );
         transport_.setPlaying( false );
+        // The capture buffer setting the last engine chose, beside the other persistent settings
+        // (issue #19): the rings are not armed here, the host arms what it plays; this only says
+        // what capture.buffer answers and what a capture can read once set.
+        const auto saved = dataHome() / "capture-buffer";
+        double kept = 0; std::ifstream( saved ) >> kept;
+        const auto choices = captureBufferChoices();
+        if( std::find( choices.begin(), choices.end(), kept ) != choices.end() ) captureBuffer_ = kept;
         baseline_ = std::make_shared<const Model>( model() );
         // RFC 0043: a library move or undo a crash cut short is finished or rolled back before anything reads the library.
         try { recoverVersionMoves(); } catch( const std::exception& e ) { std::fprintf( stderr, "oscairn: kept moves not settled: %s\n", e.what() ); }
@@ -629,12 +636,20 @@ namespace oscairn
         for(const auto& w : warm_) instance(*w.host, false, std::chrono::duration<double>(now - w.idle).count());
         if(const char* cores = std::getenv("OSCAIRN_AUDIO_THREAD_CORES")) t.cores = cores;
         t.open = lastOpen_;
+        t.open.callbackRead = phaseMaxNs_[0].load(std::memory_order_relaxed) / 1e3; t.open.callbackPublish = phaseMaxNs_[1].load(std::memory_order_relaxed) / 1e3; t.open.callbackAfter = phaseMaxNs_[2].load(std::memory_order_relaxed) / 1e3;
         return t;
     }
 
     void Session::blockTimes(int64_t start, int64_t end, int64_t period) noexcept
     {
         callbackTiming_.record(end - start, start);
+        if(const auto phase = openPhase_.load(std::memory_order_acquire); phase >= 1 && phase <= 3)
+        {
+            auto& most = phaseMaxNs_[phase - 1];
+            if(end - start > most.load(std::memory_order_relaxed)) most.store(end - start, std::memory_order_relaxed);
+            if(phase == 3 && ++afterBlocks_ >= BlockTiming::warmupBlocks) { uint32_t was = 3; openPhase_.compare_exchange_strong(was, 0, std::memory_order_acq_rel); }
+            else if(phase != 3) afterBlocks_ = 0;
+        }
         if(audioStarted_.load(std::memory_order_acquire)) { audioStarted_.store(false, std::memory_order_relaxed); lastStart_ = 0; }
         if(lastStart_) latenessTiming_.record(start - (lastStart_ + period), start);
         lastStart_ = start;
@@ -1182,6 +1197,37 @@ namespace oscairn
         admitRecording( Recorder::retroBytes( seconds, compiled, sampleRate_, maxFrames_ ), recorder_.retroCommitted() );
         recorder_.setRetro( seconds, compiled );
         retroTaps_ = seconds > 0 ? taps : std::vector<RecordTap>{};
+    }
+
+    // The capture buffer as a setting (issue #19): the discrete choices, Off (0) or up to the
+    // device's maximum, and the rings' memory each costs at the current sample rate and channels.
+    // The engine's config (the data folder) keeps the chosen length across a restart.
+    std::vector<double> Session::captureBufferChoices() const
+    {
+        static constexpr double kChoices[] = {10, 15, 30, 60, 120}; // every one the UI may offer
+        std::vector<double> out{0};
+        for( const double s : kChoices ) if( !captureBufferMax_ || s <= captureBufferMax_ ) out.push_back( s );
+        return out;
+    }
+
+    uint64_t Session::captureBufferBytes( double seconds )
+    {
+        if( seconds <= 0 ) return 0;
+        const auto taps = defaultTaps();
+        return Recorder::retroBytes( seconds, compileTaps( taps, true ), sampleRate_, maxFrames_ );
+    }
+
+    void Session::setCaptureBuffer( double seconds )
+    {
+        const auto choices = captureBufferChoices();
+        if( !std::isfinite( seconds ) || std::find( choices.begin(), choices.end(), seconds ) == choices.end() )
+            throw std::invalid_argument( "capture is Off, 10, 15, 30 or 60 seconds" + (captureBufferMax_ && captureBufferMax_ < 120 ? " up to " + std::to_string(long(captureBufferMax_)) + " on this device" : "") );
+        if( captureBufferMax_ && seconds > captureBufferMax_ )
+            throw std::invalid_argument( "this device keeps at most " + std::to_string( long( captureBufferMax_ ) ) + " seconds of capture" );
+        recordRetro( seconds );     // arms the rings; may throw (memory) or wait (busy), and only fits are saved
+        captureBuffer_ = seconds;
+        const auto file = dataHome() / "capture-buffer";
+        writeAtomically( file, std::to_string( long( seconds ) ) + "\n" );
     }
 
     namespace

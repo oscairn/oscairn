@@ -81,9 +81,26 @@ fn every_built_in_theme_loads_with_its_file_values() {
     assert_eq!((k.wires.disabled, k.wires.draining), (c(0x6b7685), c(0xffa45b)));
 
     let l = find(&places, "oscairn-light").unwrap().data;
-    assert_eq!((l.colors[0], l.colors[1], l.colors[4], l.colors[6]), (c(0xeef1f5), c(0xffffff), c(0x10161e), c(0xb85a0a)));
+    assert_eq!((l.colors[0], l.colors[1], l.colors[4], l.colors[6]), (c(0xeef1f5), c(0xffffff), c(0x10161e), c(0xae5509)));
     assert_eq!((l.wires.audio, l.wires.notes), (c(0x2f6fd0), c(0x7b4bd6)));
     assert!(!dark(l.colors[0]) && dark(d.colors[0]), "darkTheme: the light theme is not, the dark one is");
+}
+
+// Issue #26 item 5: in every built-in theme the accent reads on the background (4.5:1, the same bar
+// the `/themes` scheme pins for the text) and the meters' warning fallback (the yellow a theme that
+// sets no `warning` uses, `#a78815`) reads on the background too at 3:1 — WCAG 1.4.11's least for a
+// UI component against its backdrop, so the yellow bar shows on the strip behind it.
+#[test]
+fn every_built_in_themes_accent_and_meter_warning_read_on_the_background() {
+    let places = built_in();
+    for dir in std::fs::read_dir(themes_dir()).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().is_dir()) {
+        let id = dir.file_name().to_string_lossy().into_owned();
+        let data = find(&places, &id).unwrap().data;
+        let (bg, accent) = (data.colors[0], data.colors[6]);
+        assert!(contrast(accent, bg) >= 4.5, "{id}: accent {accent:?} on {bg:?} must read (4.5:1)");
+        let warning = data.warning.unwrap_or(rgb(0xa78815));
+        assert!(contrast(warning, bg) >= 3., "{id}: the meter's warning {warning:?} on {bg:?} must read (3:1)");
+    }
 }
 
 // What the reference lets a file leave out has its default: `fontScale` 1, `spacing` 1, `radius` 6, no
@@ -92,12 +109,12 @@ fn every_built_in_theme_loads_with_its_file_values() {
 fn what_a_file_may_leave_out_has_the_references_default() {
     let mut doc = dark_doc();
     let o = doc.as_object_mut().unwrap();
-    for key in ["fontScale", "spacing", "radius"] {
+    for key in ["fontScale", "spacing", "radius", "scrollWidth"] {
         o.remove(key);
     }
     o["font"].as_object_mut().unwrap().remove("bold");
     let t = parse(&doc).unwrap();
-    assert_eq!((t.font_scale, t.spacing, t.radius, t.font.bold.as_str(), t.warning, t.focus, &t.splash), (1., 1., 6., "", None, None, &Splash::default()));
+    assert_eq!((t.font_scale, t.spacing, t.radius, t.scroll_width, t.font.bold.as_str(), t.warning, t.focus, &t.splash), (1., 1., 6., 32., "", None, None, &Splash::default()));
     // A bold font given as null reads as absent, as the reference's JSON reads it.
     doc["font"]["bold"] = Value::Null;
     assert_eq!(parse(&doc).unwrap().font.bold, "");
@@ -105,17 +122,18 @@ fn what_a_file_may_leave_out_has_the_references_default() {
     doc["fontScale"] = json!(1.2);
     doc["spacing"] = json!(0.75);
     doc["radius"] = json!(11.5);
+    doc["scrollWidth"] = json!(20);
     doc["colors"]["warning"] = json!("#112233");
     doc["colors"]["focus"] = json!("#AABBCC");
     doc["splash"] = json!({"image": "splash.png", "background": "#000000", "ink": "#FFFFFF"});
     let t = parse(&doc).unwrap();
-    assert_eq!((t.font_scale, t.spacing, t.radius, t.warning, t.focus), (1.2, 0.75, 11.5, Some(c(0x112233)), Some(c(0xaabbcc))));
+    assert_eq!((t.font_scale, t.spacing, t.radius, t.scroll_width, t.warning, t.focus), (1.2, 0.75, 11.5, 20., Some(c(0x112233)), Some(c(0xaabbcc))));
     assert_eq!((t.splash.image.as_str(), t.splash.background, t.splash.ink), ("splash.png", Some(c(0)), Some(c(0xffffff))));
     // The splash may give one of its colors; the other is the theme's (contrast checked with it).
     doc["splash"] = json!({"ink": "#FFFFFF"});
     assert_eq!(parse(&doc).unwrap().splash.ink, Some(c(0xffffff)));
     // The range ends are in the range (docs/theme.schema.json: minimum and maximum): radius 0 and 16, font scale 0.8 and 1.4, spacing 0.6 and 1.6.
-    for (key, ok, bad) in [("radius", [0., 16.], [-0.1, 16.1]), ("fontScale", [0.8, 1.4], [0.79, 1.41]), ("spacing", [0.6, 1.6], [0.59, 1.61])] {
+    for (key, ok, bad) in [("radius", [0., 16.], [-0.1, 16.1]), ("fontScale", [0.8, 1.4], [0.79, 1.41]), ("spacing", [0.6, 1.6], [0.59, 1.61]), ("scrollWidth", [8., 48.], [7.9, 48.1])] {
         let mut doc = dark_doc();
         for v in ok {
             doc[key] = json!(v);

@@ -41,7 +41,7 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=
 cmake --build "$build" --target oscairn_standalone oscairn_ui oscairn-sign ${OSCAIRN_BUILD_JOBS:+-j "$OSCAIRN_BUILD_JOBS"}
 
 # The build leaves the program with everything it looks for beside it (the engine, the worker and
-# scan helpers, oscairn-ui, plugins/, themes/, Apps/): that folder is bin/, and the app finds the rest from there.
+# scan helpers, oscairn-ui, plugins/, themes/): that folder is bin/, and the app finds the rest from there.
 stage=$build/stage
 root=$stage/$folder
 mkdir -p "$root/bin"

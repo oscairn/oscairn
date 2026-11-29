@@ -109,5 +109,6 @@ if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)
 endif()
 
 if(OSCAIRN_STANDALONE)
+    add_subdirectory(common)
     add_subdirectory(standalone)
 endif()

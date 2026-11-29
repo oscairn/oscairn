@@ -2,7 +2,7 @@
 //! The same screens in two themes side by side (the owner's, 2026-11-17): the current one (dark, orange accent, rounded) and a
 //! light one with a blue accent, square edges and the list's items joined with thin dividers and no gaps. The second is a
 //! theme as a file would define it (`theme_of`), selectable in Settings > Appearance once it is a folder with a theme.json
-//! (the built-in ones live in hosts/standalone/themes, outside this program). Pictures: theme-orange-library, theme-blue-library,
+//! (the built-in ones live in hosts/common/themes, outside this program). Pictures: theme-orange-library, theme-blue-library,
 //! theme-orange-play, theme-blue-play.
 
 use super::bar::play_on_the_shell;

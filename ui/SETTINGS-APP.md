@@ -8,7 +8,7 @@ theme for everything, no touch needed, reflow for any size, nothing at rest cost
 waits on the engine, one cursor at a time, tabs are the shared family). A row is ticked `[x]` in the commit that builds
 it, with its test.
 
-Sources: the JUCE Settings app, `hosts/standalone/apps/settings/` (`Pages.cpp` the one list of pages, `Frame.cpp`,
+Sources: the JUCE Settings app, `hosts/standalone/apps/settings/` (deleted in #285; see the tree before that change) (`Pages.cpp` the one list of pages, `Frame.cpp`,
 `AudioPage.cpp`, `MidiControllersPage.cpp`, `RepositoriesPage.cpp`, `SigningKeysPage.cpp`, `TopBarPage.cpp`,
 `AboutPage.cpp`, `SettingsApp.cpp`, `README.md`), what they use (`Theme.cpp` and `Theme.h`, `SigningKeys.h`,
 `Profile.h`, `PluginBrowser.cpp`'s theme chooser), RFCs 0024 (device profiles, the audio device and the controller
@@ -17,10 +17,9 @@ ports), 0031 (repositories), 0006 (signing), 0022 (the Settings app), 0036, 0037
 
 ## State
 
-Written 2026-11-16, branch `rust-settings` from `rust-library` (bca03b01). Nothing is switched: Home's Settings tile
-still hands the display to the JUCE app (`PORTED` in `ui/src/shell/settings_glue.rs`); the Rust app is reached with
-`OSCAIRN_UI_SETTINGS=1`, and the tests enter it directly. All 54 rows are built and ticked, and the rows of the new
-page P (Installed, P1 to P5) too; the tile flips when the whole app is judged working on the device, which no one has done.
+Written 2026-11-16, branch `rust-settings` from `rust-library` (bca03b01). Home's Settings tile opens the Rust app (the JUCE app and the
+`PORTED`/`OSCAIRN_UI_SETTINGS` switch were removed in #285). All 54 rows are built and ticked, and the rows of the new
+page P (Installed, P1 to P5) too; the tile flipped later.
 The Start page (St1, a boot choice the JUCE app has no page for) was added later on branch `ds/issue-Q273`.
 See the last section.
 

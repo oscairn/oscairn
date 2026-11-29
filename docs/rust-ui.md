@@ -35,11 +35,11 @@ How (a) works:
   Today the JUCE app starts and owns its engine; on the Rust path it only connects to it.
 - **The Rust shell** (`oscairn-ui`) draws on the display with Slint's `linuxkms` backend and is
   a trusted client of `/run/oscairn/engine.sock`.
-- **A screen not yet ported** (Library, Recordings and Settings, today; the Performance
+- **A screen not yet ported** (Recordings, today; the Performance
   tile opens Play and Play's Edit the Parts list, both in Rust):
-  confirming its tile shows "Opening Settings..." for one frame, writes the app's name to the
+  confirming its tile shows "Opening Recordings..." for one frame, writes the app's name to the
   handover file and ends the shell (exit status 3). The start script's UI keeper then starts the
-  bundle's Xorg and `Oscairn --connect /run/oscairn/engine.sock --app settings` with
+  bundle's Xorg and `Oscairn --connect /run/oscairn/engine.sock --app recordings` with
   `OSCAIRN_HOME_QUITS=1`, so that app's Home and Back end it. When it ends, for any reason, the
   keeper stops Xorg and starts the Rust shell again, which opens on Home.
 - **Time, estimated, not measured on a unit:** in, about 2 to 3 s (the shell ending, about
@@ -136,8 +136,8 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 
 | What (request) | From | Where it lives now |
 | --- | --- | --- |
-| The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `setUpSession` (hosts/standalone/SessionSetup.cpp), applied by the engine at start with `--device-profile` (hosts/audio/AudioEngine.cpp) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
-| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/standalone/AppManifest.cpp) or Oscairn's placeholder (`Profile::appMemory`) | the same |
+| The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `setUpSession` (hosts/common/SessionSetup.cpp), applied by the engine at start with `--device-profile` (hosts/audio/AudioEngine.cpp) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
+| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/AppManifest.cpp; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285) or Oscairn's placeholder (`Profile::appMemory`) | the same |
 | The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`readCaptureSeconds`, SessionSetup.cpp) | the engine at start (AudioEngine.cpp); the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
@@ -717,8 +717,7 @@ as proportions of the width, not fixed pixels.
 ## Library
 
 The Library app (`ui/src/library/`, `ui/slint/library.slint`, `ui/LIBRARY-APP.md` is the checklist, 45 rows) is ported
-whole and **Home's tile opens it** (`library_glue.rs` `PORTED`). **To fall back to the JUCE Library app from the device,
-set `OSCAIRN_UI_LIBRARY=0`** (any other non-empty value opens the Rust one whatever `PORTED` says). All 45 rows are built (43 ticked, 2 n/a). The first cut:
+whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIBRARY=0` fallback to it were removed, #285). All 45 rows are built (43 ticked, 2 n/a). The first cut:
 
 - **The screen** is the shared list screen (`browser.rs`, the Part screen's component) under one row below the top bar: the
   kinds (Performances, Sounds, Setlists) as the shared tab family in a strip, the search box (a tap or a press asks for the text on the
@@ -781,8 +780,7 @@ by `packages.job`, tabs, a package's details, install and update, trust question
 
 The Settings app (`ui/src/settings_app.rs` and `settings_*.rs`, `ui/slint/settings.slint`; `ui/SETTINGS-APP.md` is the
 checklist, 54 rows and 8 that are not in the app) is ported whole and **Home's tile opens it**
-(`shell/settings_glue.rs` `PORTED`); **`OSCAIRN_UI_SETTINGS=0` hands the tile back to the JUCE Settings app** (any other
-non-empty value opens the Rust one). Appearance writes `appearance.txt` and `themes/` in the configuration folder the JUCE
+(the JUCE Settings app and the `OSCAIRN_UI_SETTINGS=0` fallback to it were removed, #285). Appearance writes `appearance.txt` and `themes/` in the configuration folder the JUCE
 app reads (Theme.cpp's root: `OSCAIRN_CONFIG_HOME`, else the platform's place), so a theme chosen in either shows in the
 other within a second. It is the shared list
 screen under the shared tab family (a strip or a rail by the theme's `tabPlacement`), as the Library is, one page a tab, each
@@ -840,9 +838,8 @@ keyboard's text.
 The Performance app (Play, Part, the chain, the sound chooser, the parameter pages, Scene, Parts, Mixer, Controls, Routing),
 the Library app and the Settings app are in this shell, as is the Setlist: nothing in them hands the display over (the walk
 `tests/handover.rs` presses every stop and action of the three, from Home's tiles, with a handover file as on the device). The
-Recordings tile (where a profile offers it) still hands over to the JUCE app. Each ported tile can be given back
-to its JUCE app by an environment variable of the UI process, for a fault found on a unit: `OSCAIRN_UI_LIBRARY=0` and
-`OSCAIRN_UI_SETTINGS=0` (a value other than `0` forces the Rust app on). A rail label of one word too wide for the rail at 70% of
+Recordings tile (where a profile offers it) still hands over to the JUCE app; the Library and Settings tiles have no
+such fallback any more (`OSCAIRN_UI_LIBRARY` and `OSCAIRN_UI_SETTINGS` were removed, #285). A rail label of one word too wide for the rail at 70% of
 the type goes across two lines before it is cut; a list row keeps the theme's padding between its label and its value; the
 Catalog's rows are columns (name, version, publisher, state and summary) each shrunk and cut on its own.
 
@@ -874,12 +871,8 @@ The window structure first (the owner, 2026-11-25: "make sure the things that ar
 the todo list, including window structure"); none of this is built:
 
 1. **Separate windows where the JUCE app opens them**, each resizable and responsive, in place of
-   one Rust window and the JUCE one in turn: the Library app (`showLibraryApp`, an `AppWindow` of
-   900 by 700, Main.cpp); Plugins and appearance (`LibraryWindow`, Main.cpp, the Plugins menu);
-   Recordings (`showRecordings`, 760 by 600); the
-   Library's picker (`showPicker`, 760 by 620, for Import Performance and Load Sound); Settings
-   and the Setlist (app processes in windows of their own, AppProcesses.cpp, apps/settings and
-   apps/setlist); the Performance window's tabs detached into windows (`DesktopShell::detach`:
+   one Rust window and the JUCE one in turn: Plugins and appearance (`LibraryWindow`, Main.cpp, the Plugins menu);
+   Recordings (`showRecordings`, 760 by 600); the Performance window's tabs detached into windows (`DesktopShell::detach`:
    Part, Mixer, Routing, Controls); the on-screen keyboards (KeyboardWindow.cpp, `Keyboards`).
 2. **Plugin editor windows**: a plugin's own GUI (`Engine::openPluginWindow`, the control's
    `showPluginWindow`, opened from the JUCE Parts view, PartsView.cpp). The Rust UI cannot open
@@ -893,12 +886,12 @@ the todo list, including window structure"); none of this is built:
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least
    size (the JUCE main window's limits are 900 by 620 to 1800 by 1200).
 6. **Menus**: the JUCE menu bar (`getMenuBarNames`, Main.cpp): Performance (Save, Save As New,
-   Import, Export, Install Library, Color, Save to Folder, Open Folder), Edit (Undo, Redo), View
-   (layouts), Plugins, Appearance (themes, Manage themes), Apps, Part (Load Sound, Update from
+   Export, Color, Save to Folder, Open Folder), Edit (Undo, Redo), View
+   (layouts), Plugins, Appearance (themes, Manage themes), Apps, Part (Update from
    Library, Save Sound, Save Sound As New). The Rust UI has none; on Linux the JUCE menu is inside
    its hidden window, so only the handover reaches it.
 7. **File dialogs** for import and export: `juce::FileChooser` in Main.cpp (Save to Folder, Open
-   Folder, Export), LibraryPane.cpp, PluginBrowser.cpp and Setlist.cpp (Screen.cpp, its step display, was removed).
+   Folder, Export) and PluginBrowser.cpp (LibraryPane.cpp, Setlist.cpp and Screen.cpp were removed).
 8. **Drag and drop**: neither UI takes dropped files yet (no `FileDragAndDropTarget` in the JUCE
    app); decide what a drop does (a Performance, a Sound, a library, a sample).
 9. **Keyboard shortcuts**: Cmd-Z and Shift-Cmd-Z (`Window::keyPressed`, Main.cpp) and the menus'

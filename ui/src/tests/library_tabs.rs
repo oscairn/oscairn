@@ -55,7 +55,6 @@ fn the_librarys_tabs_are_the_search_boxs_height_and_line_up_with_it_and_the_side
         for scale in [1.55f32, 1.] {
             let mut s = Shelf::new(&format!("lt-{}-{scale}", theme.id));
             let ui = s.ui();
-            shell::library_in_rust(true);
             s.f.screen.resize(1280, 720);
             s.f.screen.set_scale(scale);
             theme::apply(&ui, &theme);

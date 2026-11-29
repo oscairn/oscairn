@@ -10,7 +10,7 @@ request or a redraw, the UI never waits on the engine, one cursor at a time, tab
 An item is ticked `[x]` in the commit that builds it, with its test.
 
 Sources: `hosts/standalone/LibraryPane.cpp` and `.h` (the pane, the install, export and import dialogs, Save and
-the ask-to-save question), `Catalog.cpp` and `.h` (the package Catalog the Library's Install opens),
+the ask-to-save question; deleted in #285, Save, Export and the ask-to-save question now in `SavePerformance.cpp`), `Catalog.cpp` and `.h` (the package Catalog the Library's Install opens; deleted in #285),
 `SigningKeys.h`, `PerformanceColors.h`, and what they use of `Engine.cpp`, `SoundPickerModel.cpp`
 (`applySoundAction`: what a job sends) and `Main.cpp` (`showLibraryApp`, `libraryPane`, `showPicker`, the Home
 line); RFCs 0021 (sounds, Performances and the library), 0006 (packages, signatures), 0009 (assets), 0023
@@ -201,7 +201,5 @@ What differs from the doc, or that the doc leaves out:
 
 2026-11-16: both cuts are built (45 rows: 43 ticked, 2 `n/a`: A10 compact/pills, B9 Pick mode), against a fake engine that
 answers as the handlers above do, and the real-engine harness (`real_engine/library.rs`, ignored by default, run only
-against an engine built in the worktree with its own data) has run both cuts. Home's Library tile still hands the display
-to the JUCE app (`library_glue.rs` `PORTED=false`): the owner's rule is that the tile flips when the whole app is judged
-working on the device, which no one has done. The Rust app is reached with `OSCAIRN_UI_LIBRARY=1`, and the tests enter it
-directly.
+against an engine built in the worktree with its own data) has run both cuts. Home's Library tile opens the Rust app (the JUCE app and
+the `PORTED`/`OSCAIRN_UI_LIBRARY` switch were removed in #285).

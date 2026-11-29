@@ -2,7 +2,7 @@ Oscairn for Linux
 =================
 
 This folder runs from wherever it is unpacked: the program, its engine, plugin worker, scan
-helper, bundled plugins, themes and the Setlist and Settings apps are found beside bin/Oscairn.
+helper, bundled plugins, and themes are found beside bin/Oscairn.
 Nothing is installed and no root is needed.
 
     bin/Oscairn

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the UI takes from the device profile (docs/profile.schema.json, RFC 0024). The JUCE app
-//! validates profiles in full (hosts/standalone/Profile.cpp); this reads the few fields the UI
+//! validates profiles in full (hosts/common/Profile.cpp); this reads the few fields the UI
 //! needs and takes anything missing or odd as its default.
 
 use crate::topbar::MeterSettings;
@@ -20,7 +20,7 @@ pub struct Profile {
     pub theme: String,
     /// screens[0].frameRate: the most frames a second the UI draws; None: the default.
     frame_rate: Option<u32>,
-    /// Pixels per design unit: the JUCE app's screen scale (hosts/standalone/Profile.h, RFC 0019), so
+    /// Pixels per design unit: the JUCE app's screen scale (hosts/common/Profile.h, RFC 0019), so
     /// the Rust UI's sizes match; 0 where the profile does not say the screen's size.
     pub scale: f64,
     /// screens[0].topBar: what the top bar's resource section shows.

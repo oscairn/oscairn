@@ -2,8 +2,8 @@
 #pragma once
 #include "Engine.h"
 #include "Icons.h"
-#include "Profile.h"
-#include "SessionSetup.h" // readCaptureSeconds, writeCaptureSeconds
+#include "../common/Profile.h"
+#include "../common/SessionSetup.h" // readCaptureSeconds, writeCaptureSeconds
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace oscairn::standalone

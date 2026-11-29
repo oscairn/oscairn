@@ -205,8 +205,8 @@ round-robin, run by exact name, with the check that the shards are the whole lis
 four-core runner) (every test renders headless through Slint's software renderer) and
 `cargo clippy --locked --all-targets -- -D warnings` (in shard 0), on Linux, in `ui/`, with crates from crates.io at `ui/Cargo.lock`
 and the vendored KMS backend by the patch in `ui/Cargo.toml`. The tests that need the real engine (`OSCAIRN_ENGINE`) or the
-JUCE app (`OSCAIRN_APP`) are not given them here, and skip themselves. It runs when `ui/`, `hosts/standalone/profiles`,
-`hosts/standalone/themes` and `hosts/standalone/icons` (which the UI embeds or reads) or `.github/` change (`tools/ci-skippable.sh --ui`), so a change
+JUCE app (`OSCAIRN_APP`) are not given them here, and skip themselves. It runs when `ui/`, `hosts/common/profiles`,
+`hosts/common/themes` and `hosts/standalone/icons` (which the UI embeds or reads) or `.github/` change (`tools/ci-skippable.sh --ui`), so a change
 to `ui/` alone runs it and skips the C++ builds, and a change to the C++ alone skips it. Cached: `~/.cargo/registry` and
 `ui/target`, keyed by the toolchain, `Cargo.lock`, `Cargo.toml` and `ui/vendor`. Not on macOS: its runners are the scarce ones.
 
@@ -334,8 +334,8 @@ and rebuilds `build-release/`, builds the app in Release for arm64 and macOS 13.
 anything but the system's libraries or has an rpath, signs it, and writes
 `build-release/Oscairn-<version>-macos-arm64.dmg`.
 
-codesign accepts only code in `Contents/MacOS`, where the app looks for its `themes/` and
-`Apps/`; the script moves them to `Contents/Resources` and leaves links in their place.
+codesign accepts only code in `Contents/MacOS`, where the app looks for its `themes/`;
+the script moves them to `Contents/Resources` and leaves a link in their place.
 
 `oscairn-ui` is the Rust UI, which the app starts as its interface ([Rust UI](rust-ui.md)); the script builds it
 (`-DOSCAIRN_UI=ON`), the build copies it to `Contents/MacOS` beside the app's program, where
@@ -366,7 +366,6 @@ is put:
 bin/Oscairn, oscairn-engine, oscairn-plugin-worker, oscairn-plugin-scan, oscairn-ui
 bin/plugins/       the bundled plugins (.clap)
 bin/themes/        the built-in themes
-bin/Apps/          the Setlist and Settings apps
 share/applications/oscairn.desktop, share/icons/hicolor/1024x1024/apps/oscairn.png
 Licenses/          as in the dmg
 LICENSE, README.txt  (README.txt names the packages it needs to run)

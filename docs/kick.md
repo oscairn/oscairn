@@ -7,7 +7,7 @@ it on an emulator or an EVK, and what to expect, as of November 8, 2026.
 ## What exists
 
 - **A device profile for the KICK** (`--profile kick`, [RFC 0024](rfcs/0024-device-profiles.md)):
-  [hosts/standalone/profiles/kick.json](../hosts/standalone/profiles/kick.json). Its values are
+  [hosts/common/profiles/kick.json](../hosts/common/profiles/kick.json). Its values are
   **estimates** (cores, memory, audio, controls, MIDI, network), not measured on a unit. It makes
   the app fill the display with no title or menu bar, show the KICK's screen layout
   (`kick-screen`, 1024 × 600), request 128-frame audio blocks, and offer the Library and Setlist

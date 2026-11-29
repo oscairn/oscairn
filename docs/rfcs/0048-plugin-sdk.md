@@ -256,14 +256,21 @@ The shell's top bar and its focus handling stay Oscairn's.
 ([below](#slint-licensing-for-plugin-uis)), the Oscairn elements (knob, slider, tile, tabs,
 switch, envelope and map views, meters, scope and spectrum views, their focus rules and sizes,
 and how each reads a token) are defined as a **toolkit-neutral specification** with reference
-renderings, plus **one implementation in Slint**. An author on another toolkit (Qt, GTK, SDL,
-their own drawing code) can draw the same elements from the spec.
+renderings, plus **one implementation in Slint**. Who may use what (decided 2026-11-29):
+
+- **The spec** (MIT): anyone, closed or open source. It is the path for closed-source UIs: draw
+  the elements in Qt, GTK, SDL or your own code.
+- **The Slint implementation** is offered through the SDK to encourage open source. A developer
+  may use it, and if they do, they must respect Slint's license for their UI module: GPLv3 for
+  an open plugin, or a Slint license of their own (royalty-free on desktop, commercial for
+  embedded devices).
 
 ### 4. The SDK
 
-**The SDK is MIT** (decided): the template, the libraries, the headers, the element spec and
-the Slint implementation of the elements, as far as Slint's own license allows (below). It adds
-no license obligation to a developer's plugin.
+**The SDK is MIT** (decided): the template, the libraries, the headers, the toolkit-neutral element spec. These MIT
+parts are usable by anyone, closed or open source, and add no license obligation to a developer's
+plugin. The Slint implementation of the elements is separate: it is offered to encourage open
+source, and its terms are in [Slint licensing](#slint-licensing-for-plugin-uis).
 
 Layers, each usable alone:
 
@@ -339,8 +346,12 @@ Slint license or another toolkit; on desktop alone it may use Slint under the fr
 Oscairn's own Slint use is covered by its open, noncommercial status ([rust-ui](../rust-ui.md));
 that does not relicense a third-party module's own Slint use.
 
-**What it means for the elements:** the Slint implementation of the elements can be MIT, but a
-binary that links Slint carries Slint's terms. That is why the elements are a toolkit-neutral
+**What it means for the elements (decided 2026-11-29):** the Slint implementation of the
+elements is offered to encourage open source, and a binary that links Slint carries Slint's
+terms, so a developer who uses it must respect them: GPLv3 for an open plugin, or their own
+Slint license (royalty-free on desktop, commercial for embedded). The SDK's MIT parts
+(template, library, headers and the toolkit-neutral spec) stay usable by anyone, closed or
+open. That is why the elements are a toolkit-neutral
 spec plus a Slint implementation (above): a closed-source author who cannot take the
 commercial terms for devices draws the elements in Qt, SDL or their own drawing code from the
 spec, or uses their own toolkit. Evaluated and rejected: Slint as the only implementation,
@@ -424,8 +435,9 @@ implementation of the spec is a possible later step, not planned here.
 Decided by the owner, 2026-11-29:
 
 1. A plugin UI may use Oscairn's elements, mix, or be completely custom; all three are first-class.
-2. The SDK (template, libraries, headers, element spec and its Slint implementation as far as
-   Slint's license allows) is MIT. Slint's terms for closed-source UI on devices are in
+2. The SDK's template, libraries, headers and toolkit-neutral element spec are MIT, usable by
+   anyone; the Slint implementation of the elements is offered to encourage open source, and
+   whoever uses it respects Slint's license. Slint's terms for closed-source UI on devices are in
    [Slint licensing](#slint-licensing-for-plugin-uis); the elements are a toolkit-neutral spec
    plus a Slint implementation.
 3. A UI-only change bumps the plugin version, and RFC 0043's `--opens-state-from` makes it seamless.

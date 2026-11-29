@@ -176,7 +176,7 @@ The required minimum for the device label "Works without touch": the UI declares
 map** through the UI channel, a list of targets with an ID, a kind (`value` with its parameter
 and step, `choice`, `button`, `region`) and a position hint. The shell sends `focus(target)`,
 `activate(target)` and `adjust(target, delta)`; the module draws the focus ring and highlights
-it. The UI kit (below) builds the map and rings automatically from its components; a module that
+it. The Oscairn elements (below) build the map and rings automatically; a module that
 draws everything itself implements the three calls.
 
 Touch-only UIs are **allowed** on devices (decided 2026-11-29). Supporting knobs, encoders and
@@ -224,7 +224,7 @@ its package say the same):
   every change. Modes are for UIs that are really different at different sizes (the full one and
   a compact one); a single responsive mode is enough for most.
 - **Use the generated editor below a size:** an author lists no mode that fits a small screen, so
-  that screen gets the generated one. The UI kit's components keep their sizes touchable and
+  that screen gets the generated one. The Oscairn elements keep their sizes touchable and
   readable at the device's density (RFC 0019's size classes), so reflowing is not the author's
   arithmetic.
 - **Not supported on small screens, said plainly.** Decision: the device does not try a scaled
@@ -382,7 +382,7 @@ implementation of the spec is a possible later step, not planned here.
     spelled out in the template. This departs from the request's wording ("using Oscairn's
     engine shell"), so it is an open question.
 - **What Oscairn ships vs what the developer builds.** Oscairn ships: the headers, the SDK
-  libraries (MIT), the template and its CI, the UI kit and runner, the wrapper
+  libraries (MIT), the template and its CI, the elements and runner, the wrapper
   configuration, `oscairn-plugin-check` and `oscairn-sign`. The developer builds and
   signs their own binaries per format and platform, supplies Apple and Microsoft signing,
   and (for VST3 and AU) the format trademarks' and licenses' obligations. Oscairn does not

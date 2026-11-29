@@ -128,12 +128,8 @@ namespace oscairn::standalone
         // play, in order, and how many such knobs the device has and on which edge of its
         // screen they sit (none on the desktop). Main thread.
         struct RowParam { std::string node; uint32_t param = 0; std::string name; uint32_t control = 0; }; // control: a control of the tree (RFC 0011) instead of a parameter
-        enum class Edge { Bottom, Top, Left, Right };
         void setRow(std::vector<RowParam> row) { row_ = std::move(row); }
         const std::vector<RowParam>& row() const { return row_; }
-        void setRowKnobs(int count, Edge edge) { rowKnobs_ = count; rowEdge_ = edge; }
-        int rowKnobs() const { return rowKnobs_; }
-        Edge rowEdge() const { return rowEdge_; }
         // The generated editor page on screen (RFC 0011's screen knobs, RFC 0019): its parameters
         // by priority, which a device's screen knobs play; none while Play shows, when they play
         // its knob row. An editor shows `page` in place of the one it showed last (`published`),
@@ -343,8 +339,6 @@ namespace oscairn::standalone
         GroupPositions positions_;
         uint64_t engineTouches_=0;
         uint32_t knobPart_=0;
-        int rowKnobs_=0;
-        Edge rowEdge_=Edge::Bottom;
         std::map<std::string,std::array<uint16_t,128>> padChannels_; // by input: each key's channels held
         PadMap padMap_;
         std::string editError_, pluginDir_;

@@ -57,7 +57,7 @@ namespace oscairn::standalone
         const juce::StringArray controlKinds{"keys", "pads", "encoders", "knobs", "faders", "buttons", "pedal", "footswitches", "expression", "jog", "touchstrip", "wheels", "aftertouch", "breath", "lever", "joystick", "ribbon"};
         const juce::StringArray controlRoles{"notes", "screen", "assign", "fixed"};
         const juce::StringArray banks{"assign", "filter", "ampEG", "eq", "levels", "effects"};
-        const juce::StringArray surfaces{"desktop", "panel", "compact"};
+        const juce::StringArray surfaces{"desktop", "panel"};
         const juce::StringArray reliabilities{"desktop", "instrument", "pass-through"};
         const juce::StringArray sections{"platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power"};
         const juce::StringArray standardControllers{"pitchBend", "modulation", "breath", "foot", "expression", "sustain", "portamento", "sostenuto", "soft", "aftertouch"};
@@ -299,7 +299,7 @@ namespace oscairn::standalone
                 if(o.hasProperty("textEntry")) { s.textEntry = text(o, "textEntry"); require(s.textEntry == "keyboard" || s.textEntry == "onScreen", "a screen's textEntry is keyboard or onScreen"); }
                 require(s.theme.empty() || juce::String(s.theme).containsOnly("abcdefghijklmnopqrstuvwxyz0123456789-"), "a screen's theme is a theme's ID");
                 require(s.width > 0 && s.height > 0, "a screen has a size");
-                require(surfaces.contains(juce::String(s.surface)), "surface is desktop, panel or compact");
+                require(surfaces.contains(juce::String(s.surface)), "surface is desktop or panel");
                 p.screens.push_back(s);
             }
         }

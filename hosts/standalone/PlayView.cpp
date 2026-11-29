@@ -610,7 +610,6 @@ namespace oscairn::standalone
         const bool editing = partsView_.isVisible();
         list.push_back({editing ? "Play" : "Edit", [safe = juce::Component::SafePointer<PerformanceApp>(this), editing] { if(safe) safe->edit(!editing); }, !editing});
         if(save_) list.push_back({"Save", save_});
-
         bar_->setActions(std::move(list));
     }
 

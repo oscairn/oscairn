@@ -435,6 +435,8 @@ Decided by the owner, 2026-11-29:
 6. Device UIs are Wayland clients of a small compositor in the shell; desktop keeps native windows.
 7. Rust and C++ both supported; Rust preferred for new Oscairn-native plugins.
 8. A UI may receive the part's performance input, read-only, on the message channel.
+9. The standalone app is clap-wrapper's (permissive) first; Oscairn's shell as a one-part
+   standalone (AGPL) comes later as a separate, optional target.
 
 Recommended in this RFC and not contradicted: the UI module process (not in the shell, not web);
 parameters and gestures through CLAP with rich data on a lossy rate-limited channel; modes with
@@ -443,8 +445,7 @@ clap-wrapper; the UI module signed with its build.
 
 ## Open questions for the owner
 
-- The standalone's engine: clap-wrapper's (permissive) first, or Oscairn's shell (AGPL) first?
-  Recommended: clap-wrapper's first.
+None.
 
 ## Steps
 

@@ -7,7 +7,7 @@ control-hostile-notes-workers 5
 control-install-memory 29
 control-libraries 4
 control-library-scale 20
-control-local-stream 22
+control-local-stream 32
 control-measure-lost-worker 6
 control-measured-costs 13
 control-multi-sampler-load 83

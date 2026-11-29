@@ -320,7 +320,7 @@ namespace oscairn
                 closeOnExec(fds[1]);
                 std::unique_ptr<Peer> peer;
                 try{peer=std::make_unique<Peer>(fds[0],s.control,s.nextPeer++);}catch(...){::close(fds[1]);throw;}
-                peer->app=app;peer->main=from.app.empty();peer->host=from.app.empty()?from.id:from.host;
+                peer->app=app;peer->rpc.app(app);peer->main=from.app.empty();peer->host=from.app.empty()?from.id:from.host;
                 // The other end in flight with no process holding it (sent, and the copy sent closed,
                 // before the host reads it) the kernel may take for garbage when any Unix socket
                 // closes meanwhile, and shut it: the app reads EOF at once. A copy is held here
@@ -572,6 +572,7 @@ namespace oscairn
                 }
             if(gateHeld)gate.unlock();
             gateHeld=gateTried=false;
+            advanceEndings();
             heartbeat(now);
             for(auto* list:{&peers,&joining})
                 for(auto& peer:*list)
@@ -605,9 +606,50 @@ namespace oscairn
                 }
             }
         }
-        explicit Impl(Control& c):control(c){helper=std::thread([this]{help();});}
+        // Issue 360: a Performance switch lets an app go and does not wait for it. In the background it is asked to save (apps.requested
+        // app.save, from nobody; saveWait), its host to close it (app.close, answered when the process has ended; closeWait), then to
+        // kill it (app.kill; killWait); each stage also ends when every connection of the app has closed. The stages are advanced from
+        // serve(), run by either thread, and the control thread tells Control (appClosed) in poll(). Under `transport`.
+        static constexpr auto saveWait=std::chrono::milliseconds(2000),closeWait=std::chrono::milliseconds(3000),killWait=std::chrono::milliseconds(2000);
+        struct Ending{std::string app;uint64_t appPeer,host;int stage=0;uint32_t request=0;Clock::time_point until;};
+        std::vector<Ending> endings;std::vector<std::string> ended;
+        void letGo(const std::string& app)
+        {
+            std::lock_guard lock(transport);
+            const auto* main=relay.find([&](const Peer& p){return p.main && p.app==app;});
+            if(!main){ended.push_back(app);return;} // nobody to tell: the host's memory.closed, or the connections' end, is all there is
+            endings.push_back({app,main->id,main->host});
+            advanceEndings();
+        }
+        void advanceEndings()
+        {
+            const auto now=Clock::now();
+            for(auto it=endings.begin();it!=endings.end();)
+            {
+                auto& e=*it;
+                const auto gone=!relay.find([&](const Peer& p){return p.app==e.app;});
+                const bool answered=e.request && !requests.count(e.request);
+                auto ask=[&](uint64_t who,const char* action,const std::string& argument,std::chrono::milliseconds wait){
+                    requests.erase(e.request);e.request=0;
+                    if(auto* peer=relay.find([&](const Peer& p){return p.id==who;}))
+                    {
+                        e.request=nextRequest++;requests[e.request]={0,who};
+                        peer->notice("apps.requested","{\"request\":"+std::to_string(e.request)+",\"app\":\"\",\"action\":"+quote(action)+",\"argument\":"+quote(argument)+'}');
+                    }
+                    e.until=now+wait;++e.stage;};
+                bool done=false;
+                if(gone)done=true;
+                else if(e.stage==0)ask(e.appPeer,"app.save","letGo",saveWait);
+                else if(e.stage==1){if(answered || !e.request || now>=e.until)ask(e.host,"app.close",e.app,closeWait);}
+                else if(e.stage==2){if(answered)done=true;else if(now>=e.until)ask(e.host,"app.kill",e.app,killWait);}
+                else done=answered || now>=e.until;
+                if(done){requests.erase(e.request);ended.push_back(e.app);it=endings.erase(it);}else ++it;
+            }
+        }
+        explicit Impl(Control& c):control(c){helper=std::thread([this]{help();});c.onAppLetGo([this](const std::string& app){letGo(app);});}
         ~Impl()
         {
+            control.onAppLetGo({});
             {std::lock_guard g(runMutex);stopping=true;}
             runStarted.notify_one();helper.join();
             watch.reset(); // before the sockets it watches close
@@ -709,6 +751,7 @@ namespace oscairn
                 if(!peer->keptSince)peer->keptSince=now;
                 else if(peer->spoke || now<peer->keptSince || now-peer->keptSince>=5000000000){::close(peer->kept);peer->kept=-1;}
             }
+        s.advanceEndings();
         s.heartbeat(s.clock()); // past a long request, poll()'s own time is stale
         // Then what changed, to every client: a request one client made reaches the others in this poll.
         bool more=false;
@@ -765,6 +808,8 @@ namespace oscairn
         };
         release(s.appsGone,false);
         release(s.launchesGone,true);
+        for(const auto& app:s.ended)s.control.appClosed(app); // shortcut: the same app started again meanwhile is closed in Control's books too
+        s.ended.clear();
         if(auto* w=s.watch.get())
         {
             // What the watcher looks at next: new requests, and room for replies held back.

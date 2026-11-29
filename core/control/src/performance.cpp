@@ -841,7 +841,7 @@ void Session::openPerformance(const std::string& directory) {
     bool seamless=true,fades=false;uint64_t incoming=0;std::string uncertain,cut;Sharing shares;shares.share=sharesParts();
     std::set<NodeId> released,faded; // issue 330: let go for it, and of those the ones sounding (faded out first)
     if(!staged_)record(); // an edit not yet a step (a control moved) is one before holding asks whether any was made
-    if(budget_.cpu>0){shares=sharing(root.string(),!keepInstances_);const auto& e=shares.estimate;const auto& steps=shares.steps;if(!e.fits)bad("this Performance "+tooMuch(e));
+    if(budget_.cpu>0){shares=sharing(root.string(),!keepInstances_);makeRoomFromApps(root.string(),shares);const auto& e=shares.estimate;const auto& steps=shares.steps;if(!e.fits)bad("this Performance "+tooMuch(e));
         // The owner's rule (2026-11-27): the new Performance loads; the last one's held notes ring on only as far as they let it.
         // So when the two together do not fit, the last is given up in steps (Steps): the instances it keeps as they are cost
         // nothing more, then the silent ones go, then the least missed of those sounding, faded; all of it only when none fits.
@@ -908,6 +908,7 @@ void Session::openPerformance(const std::string& directory) {
     unfading.on=false; // those it faded are gone with the plan they played in (fadeOut sets the gain again before it names it)
     if(!uncertain.empty()){notices_.push_back(uncertain);std::fprintf(stderr,"oscairn: %s\n",uncertain.c_str());}
     if(!cut.empty()){if(fades)++ringOut_.faded;else if(!seamless)++ringOut_.cut;tailNotice(cut);}
+    for(const auto& n:appNotices_)tailNotice(n);appNotices_.clear();
     if(seamless){ringOut_.releasedSilent+=released.size()-faded.size();ringOut_.releasedFaded+=faded.size();}
     ringOut_.kept+=keptSounding;
     // engine.timing: the change's first blocks count as startup, the callback's and each worker's.

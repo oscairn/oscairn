@@ -753,7 +753,7 @@ it is refused to apps whatever they were granted.
 
 | Permission | Methods and topics |
 | --- | --- |
-| any app | `session.hello`, `session.status`, `subscribe`, `unsubscribe`, `hardware.capabilities`, `audio.devices`, `apps.*`; the `status` topic |
+| any app | `session.hello`, `session.status`, `subscribe`, `unsubscribe`, `hardware.capabilities`, `audio.devices`, `apps.*`, `memory.reserve` and `memory.unreserve` (its own); the `status` topic |
 | `play` | `notes.*`, `transport.set`, `scenes.select`, `controls.set`, `pads.play`, `pads.pressure` |
 | `play` or `edit` | reading what plays: `transport.get`, `graph.get`, `params.list`, `params.get`, `params.text`, `pads.get`, `assignments.get`, `harmony.get`, `parts.meters`, `wires.meters`, `sounds.get`, `effects.resources`, `state.info`, `window.info`, `presets.list`, `properties.list`, `properties.get`; the `transport`, `params.changed`, `graph.changed` and `controls.changed` topics |
 | `edit` | the rest of `graph`, `parts`, `wires`, `params`, `scenes`, `controls`, `pads`, `edit`, `sounds`, `properties` and `assignments`; `master.set`, `effects.create`, `instruments.share`, `harmony.set`, `state.save`, `window.show` |
@@ -1351,8 +1351,8 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   While playing, `cpu` is also the shared voice budget's hard limit ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md#step-3-status)):
   past 85% of it the least audible notes fade out to make room for new ones, and `parts.meters` counts them.
   `budget.set` also takes optional memory classes in bytes ([RFC 0025](rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic)):
-  `device`, `system` (the OS, the engine's base and the shell), `floor` (the Performances' floor)
-  and `margin`; with `device` the memory ceiling is the committed share (device less `system`,
+  `device`, `system` (the OS, the engine's base and the shell), `floor` (the Performances' floor),
+  `margin` and `appCap` (the most apps' own reservations may hold in all); with `device` the memory ceiling is the committed share (device less `system`,
   the apps' reservations and the margin), and `budget.estimate`'s `budget.memory` reports it.
   With them, a Performance that cannot be prepared beside the open one is still prepared, as
   opportunistic data, when memory allows (`performance.prepare` still returns `{"prepared":false}`).
@@ -1366,6 +1366,36 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   go as if it had been sent; so has an app launched by a connection that closed without sending it
   (a shell killed with its Settings open), unless another open connection launched it too or it has
   a connection of its own.
+  **Apps kept in memory** ([RFC 0025](rfcs/0025-resource-budgets.md#apps-kept-in-memory-issue-360)):
+  `memory.reserve {reason}` (an app's own connection, for itself; a shell names it with `app`; any
+  app may call it, and one naming another app is refused, -32008) marks a running app reserved for
+  `reason` (1 to 64 characters: `playing`, `recording`); `memory.unreserve {}` ends it, and it ends
+  with the app. Refused (-32005) for an app not running, or past `budget.set`'s `appCap` (bytes in
+  all for apps' own reservations, 0 none; a device profile's `compute.reservedAppMemory` in MiB),
+  saying so. `memory.lock {app}` and `memory.unlock {app}` are the player's (`system`; refused to
+  apps) and end with the app too. `memory.state`'s `running` entries carry
+  `reason` (empty when not reserved) and `locked`. A reserved or locked app is never let go for a
+  Performance switch or launch. At a switch that does not fit, the order is: the outgoing
+  Performance's silent plugins (the #330 steps' first stage), then unreserved, unlocked running
+  apps, the oldest first (by when each started: the engine does not know when the player last used
+  one) and only as many as needed, then the steps that cut sounding notes. So a switch the silent
+  plugins make room for lets no app go. A switch that kept apps leave no room for even with the
+  outgoing Performance gone fails (`performance.load`, -32005) with a message naming them, the old
+  Performance staying. The whole sequence is planned first, memory and CPU both judged with the
+  planned let-gos counted: a switch refused all the same (the CPU) lets no app go. An app let go
+  is dealt with in the background; the switch does not wait for it and admits as if it were gone.
+  It is asked on `apps.requested {request, app:"", action, argument}`: `app.save` (argument
+  `letGo`) on its main connection, 2 seconds to answer with `apps.answer` (any result; silence is
+  a timeout, not a wait); then `app.close` to its host (argument the app), which closes the
+  process and answers when it has ended, 3 seconds; then, unanswered and the app's connections
+  still open, `app.kill`, 2 seconds. Each wait also ends when every connection of the app has
+  closed. Only the device's real memory can hold the load: with an app still ending, a budget
+  `available` floor and the system's available memory known (`systemAvailable`; 0 on macOS, never
+  waited for), a load whose own estimate would take it below that floor waits, up to 7 seconds,
+  until the memory is there, and says so in the notices. An app without a connection of its own
+  is neither told nor waited for. `memory.letGo {app, force?}` (`system`) answers at once and
+  does the same in the background: refused for a reserved or locked app unless `force`, the
+  player's override.
   `memory.shell` takes `{bytes}`: the UI's own resident memory, reserved beside `budget.set`'s
   `system` (which then holds the OS and the engine's base); each UI sends its own when it connects,
   replacing the last, and a budget set later keeps it; refused (-32005) when it does not fit beside

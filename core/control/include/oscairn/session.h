@@ -62,6 +62,10 @@ namespace oscairn
         void setAlwaysAvailable(const std::vector<AppMemory>& apps) override;
         Launch launchApp(const AppMemory& app, bool dropNext = false) override;
         void appClosed(const std::string& app) override;
+        void reserveApp(const std::string& app, const std::string& reason) override;
+        void lockApp(const std::string& app, bool locked) override;
+        void letGoApp(const std::string& app, bool force = false) override;
+        void onAppLetGo(std::function<void(const std::string& app)> notify) override { appLetGo_ = std::move(notify); }
         MemoryState memoryState() override;
         Released releaseResidents() override;
         Timing engineTiming(bool reset) override;
@@ -526,6 +530,14 @@ namespace oscairn
         uint64_t memoryRoom() const;                            // beside the open Performance
         // Memory classes (RFC 0025): the apps reserved, a next entry prepared only to cut, and the arithmetic.
         std::vector<AppMemory> alwaysAvailable_, running_;
+        std::function<void(const std::string&)> appLetGo_;
+        std::vector<std::string> appNotices_; // said once the Performance is open (opening replaces the notices)
+        std::vector<AppMemory> ending_; // let go, their processes maybe still alive (the transport ends them in the background); not counted in admission
+        // Real memory (issue 360): with an app still ending, waits, bounded, while the system's available memory is below the floor
+        // plus `need`, the incoming Performance's own.
+        void waitForAppExit(uint64_t need);
+        // Issue 360: running apps a switch may let go (not always available, reserved or locked), oldest first (running_ is in start order).
+        std::vector<AppMemory> evictable() const;
         bool preparedOpportunistic_ = false;
         bool memoryClasses() const { return budget_.cpu > 0 && budget_.device > 0; }
         uint64_t reservedMemory(bool closedAlwaysAvailable = true) const; // system and apps; with or without closed always-available ones
@@ -553,7 +565,7 @@ namespace oscairn
         // rest, the silent first, then the least missed of those sounding; cut: none fits beside it, all of them go. Only for
         // openPerformance; an estimate alone counts every node but the kept.
         // fits: it rings out beside what is left (released may be empty: short of CPU alone, the silent stay); memory: short of memory.
-        struct Steps { std::set<NodeId> kept, released; bool cut = false, fits = false, memory = false; };
+        struct Steps { std::set<NodeId> kept, released; bool cut = false, fits = false, memory = false, soundingCut = false; }; // soundingCut: fits (or cuts) only by giving up sounding nodes, not the silent ones alone
         struct Sharing { Estimate estimate; bool share = false; std::string notice; Steps steps; };
         Sharing sharing(const std::string& directory, bool steps = false);
         Estimate estimate(const std::string& directory, bool share, Steps* steps = nullptr);
@@ -567,6 +579,9 @@ namespace oscairn
         std::set<NodeId> edited_; // open nodes changed since the Performance opened, so not kept unseen at a reload (holding): a gesture in their plugin's own
                                   // editor, a sound prepared, selected or discarded or a property set, a scene recalled (issue 333: not edits of the Performance)
         bool memoryFits(const Estimate& e) const;
+        // A switch's room for the incoming Performance (issue 360): lets evictable apps go until it fits beside the outgoing one,
+        // or throws (naming the apps) when reserved or locked apps leave it no room even with the outgoing one gone.
+        void makeRoomFromApps(const std::string& root, Sharing& shares);
         // Whether a saved item names a plugin build this device does not have, so it opens with a
         // stand-in: true when any node's plugin (id and exact version) is neither in the store for
         // this platform nor bundled with the app (library.query's `missing`).

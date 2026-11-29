@@ -2085,9 +2085,11 @@ namespace
         check(s.preparePerformance(b), "B is prepared ahead, committed");
         check(!launch("third-party", 12).admitted && s.memoryState().nextCommitted, "a refused launch lets nothing committed go");
         // C no longer fits the share while those apps run: refused, naming what closing would free.
+        // The three apps the player locked stay (issue 360), so C is refused, naming them; unlocked, they would be let go for it.
+        for(const char* app : {"oscairn.groovebox", "sound-editor", "sequencer"}) s.lockApp(app, true);
         std::string why;
         try { s.loadPerformance(c); } catch(const std::exception& e) { why = e.what(); }
-        check(why.find("closing oscairn.groovebox (10 MiB) and sound-editor (9 MiB) and sequencer (8 MiB) would free enough") != std::string::npos, "a Performance past the share names the apps to close: " + why);
+        check(why.find("oscairn.groovebox (locked, 10 MiB), sound-editor (locked, 9 MiB), sequencer (locked, 8 MiB)") != std::string::npos, "a Performance past the share names the apps that keep the memory: " + why);
         s.loadPerformance(b); touch();
         check(s.leaving() == 2 && s.memoryState().committed == 27 * MiB, "the committed Performance loads, A rings out, both committed");
         // Offered: a launch refused only because of the committed next entry.

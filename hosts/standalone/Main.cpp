@@ -5,7 +5,7 @@
 //
 //   oscairn-standalone [--profile NAME|path.json] [--controller path.json]... [--layout NAME|path.json] [--plugins DIR]
 //                      [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]
-//                      [--app performance|library|setlist|recordings|settings|plugins]
+//                      [--app performance|library|recordings|plugins]
 //                      [--snapshot out.png [--size WxH] [--play SECONDS] [--view TAB]]
 //   oscairn-standalone --version
 //
@@ -37,7 +37,6 @@
 #include "PerformanceColors.h"
 #include "PlayView.h"
 #include "Recording.h"
-#include "AppProcesses.h"
 #include "Splash.h"
 #include "TextKeyboard.h"
 #include "../common/Executable.h"
@@ -187,28 +186,13 @@ namespace oscairn::standalone
             }
 
             // What the built-in apps offer each other (RFC 0022): the Library picks, an item of
-            // every type it indexes (RFC 0023: oscairn.pick.<kind>); Play hears the setlist's
-            // entry playing. Apps that are processes (the Setlist) offer theirs from their
-            // manifests, found in Apps/ beside this program.
+            // every type it indexes (RFC 0023: oscairn.pick.<kind>).
             // The engine's types, those packages installed there too (step 3), as it knows them at the start; Oscairn's own when it does not answer.
             std::vector<std::string> kinds;
             for(const auto& type:engine_.libraryTypes())if(type.storage=="managed" || type.storage=="in-place")kinds.push_back(type.kind);
             if(kinds.empty())for(const auto& type:itemTypes())if(type.indexed())kinds.push_back(type.kind());
             for(const auto& kind:kinds)
                 actions_.offer("oscairn.pick."+kind,"Library",[this,kind](const std::string&,Actions::Answer answer){showPicker(std::move(answer),kind);});
-            actions_.offer(sendSetlistEntry,"Performance",[this](const std::string& id,Actions::Answer answer){setlistEntry_=id;answer("shown");});
-            const auto binary=executableFile().getParentDirectory();
-            // Apps run as processes only against an engine on a socket (not --in-process).
-            appProcesses_=std::make_unique<AppProcesses>(engine_,actions_,engine_.canPrepareSounds()?findApps(appsFolder()):std::vector<AppManifest>{},std::vector<std::string>{"OSCAIRN_THEMES="+binary.getChildFile("themes").getFullPathName().toStdString(),"OSCAIRN_PROFILE="+profileArgument,"OSCAIRN_SCREEN_THEME="+(profile_.screen()?profile_.screen()->theme:std::string()),"OSCAIRN_TEXT_ENTRY="+(profile_.screen()&&profile_.screen()->textOnScreen()?std::string("onScreen"):std::string("keyboard"))});
-            appNotice_=std::make_unique<AppNotice>(*appProcesses_);
-            menuItemsChanged(); // the Apps menu again, now that it knows the Setlist app
-            Component::addChildComponent(*appNotice_);
-            appProcesses_->onNotice=[this](const AppProcesses::Notice& n){
-                setDesktopMode(*appNotice_,panel() || inputMode_==InputMode::Touch?2:1);appNotice_->show(n);resized();
-                if(n.text.isEmpty() || n.choice!=AppProcesses::Notice::Choice::None)return;
-                // A notice of what happened goes by itself; one asking for a choice stays.
-                juce::Timer::callAfterDelay(8000,[safe=juce::Component::SafePointer<Window>(this),text=n.text]{if(safe && safe->appNotice_->text()==text)safe->appNotice_->show({});});
-            };
             // Why a Performance did not open, the last one at start (RFC 0028) or any other (RFC 0025), until OK: one that goes by itself can be missed.
             engine_.onNotOpened=[this](const std::string& why){
                 auto notice=std::make_unique<LaunchNotice>("The Performance did not open",juce::String::fromUTF8(why.c_str()));
@@ -283,7 +267,6 @@ namespace oscairn::standalone
         {
             DocumentWindow::resized();
             if( notice_ ) notice_->setBounds( getLocalBounds() );
-            if( appNotice_ ) appNotice_->setBounds( getLocalBounds().reduced( 8 ).removeFromTop( desktopMode( *appNotice_ ) == 2 ? 56 : 40 ) );
             if( parts_ && parts_->getParentComponent() == this && getContentComponent() ) parts_->setBounds( getContentComponent()->getBounds() ); // a panel places its own
         }
 
@@ -330,16 +313,14 @@ namespace oscairn::standalone
             if( shell() ) engine_.appClosed( "oscairn.performance" ); // Home replaces it
             setContentOwned( home, false );
         }
-        // An app by name, as its tile opens it (--app): performance, library, setlist, recordings or settings; or plugins.
+        // An app by name, as its tile opens it (--app): performance, library or recordings; or plugins.
         void openApp( const juce::String& name )
         {
             if( name == "performance" ) openPerformance();
             else if( name == "library" ) showLibraryApp();
-            else if( name == "setlist" ) showSetlist();
             else if( name == "recordings" ) showRecordings();
-            else if( name == "settings" && settingsApp() ) showSettings();
             else if( name == "plugins" ) showLibrary(); // as the Plugins button opens it
-            else throw std::invalid_argument( "--app is performance, library, setlist, recordings, settings or plugins" );
+            else throw std::invalid_argument( "--app is performance, library, recordings or plugins" );
             // On the desktop those four open in windows of their own: --snapshot shows that window.
             if( !panel() )
                 snapshotView_ = name == "library" && libraryApp_ ? libraryApp_->getContentComponent()
@@ -352,7 +333,6 @@ namespace oscairn::standalone
             if( !admitted( "Performance", [this] { openPerformance(); } ) ) return;
             if( panel() ) { showPerformanceApp( false ); return; }
             auto* shell = new DesktopShell( engine_, scanner(), inputMode_ );
-            followSetlist( shell->play() );
             if( keyboards_ ) keyboards_->offerHint( shell->play() );
             shell->onHome = [this] { showHome(); };
             shell->onSave = [this] { saveToLibrary( false ); };
@@ -394,9 +374,7 @@ namespace oscairn::standalone
                 menu.addItem(8003,"Home");menu.addSeparator();
                 if(profile_.offers("oscairn.performance"))menu.addItem(8004,"Performance");
                 if(profile_.offers("oscairn.library"))menu.addItem(8001,"Library");
-                if(profile_.offers("oscairn.setlist") && appProcesses_ && appProcesses_->find("oscairn.setlist"))menu.addItem(8002,"Setlist"); // the menu is first built before the app processes
                 if(profile_.offers("oscairn.recordings"))menu.addItem(8005,"Recordings");
-                menu.addSeparator();menu.addItem(8006,"Settings...",settingsApp()); // the Settings app; nothing to open with --in-process
                 return menu;}
             if(index==4){themeItems_=theme_.installed();for(size_t i=0;i<themeItems_.size();++i)menu.addItem(3000+int(i),themeItems_[i].second,true,themeItems_[i].first==themeData().id);menu.addSeparator();menu.addItem(4000,"Manage themes...");return menu;}
             for( size_t i = 0; i < layouts_.size(); ++i )
@@ -442,11 +420,9 @@ namespace oscairn::standalone
                 return;}
             if(id==7100 && keyboards_){keyboards_->open({});return;}
             if(id==8001){showLibraryApp();return;}
-            if(id==8002){showSetlist();return;}
             if(id==8003){showHome();return;}
             if(id==8004){openPerformance();return;}
             if(id==8005){showRecordings();return;}
-            if(id==8006){if(settingsApp())showSettings();return;} // nothing to open with --in-process: the item is disabled
             if(id==5002 || id==5003){saveToLibrary(id==5003);return;}
             if(id==5004){importPerformance();return;}
             if(id==5005){exportPerformance();return;}
@@ -483,7 +459,7 @@ namespace oscairn::standalone
         bool admitted( const juce::String& name, std::function<void()> retry )
         {
             const auto id = appId( name );
-            const auto reserve = appProcesses_->find( id ) ? appProcesses_->reservation( id ) : uint64_t( Profile::appMemory( id ) ) << 20;
+            const auto reserve = uint64_t( Profile::appMemory( id ) ) << 20;
             return askToLaunch( engine_, { id, reserve }, name, std::move( retry ), [this]( std::unique_ptr<LaunchNotice> notice ) { showNotice( std::move( notice ) ); } );
         }
         // A notice over the screen until its OK (none: the last one goes).
@@ -546,7 +522,6 @@ namespace oscairn::standalone
                 [this]( int i ) {
                     if( size_t( i ) >= running_.size() ) return;
                     engine_.appClosed( appId( running_[size_t( i )].name ) );
-                    if( auto* place = dynamic_cast<AppPlace*>( running_[size_t( i )].app ) ) appProcesses_->stop( place->id() ); // a process: it quits
                     running_.erase( running_.begin() + i ); // not shown: the switcher is in front
                     showSwitcher(); },
                 barShell() );
@@ -570,19 +545,11 @@ namespace oscairn::standalone
                     if( !performances || !sounds ) return juce::String();
                     return libraryLine( installedPluginPackages( engine_ ), performances->total, sounds->total ); },
                     [this] { showLibraryApp(); } } );
-            if( profile_.offers( "oscairn.setlist" ) && appProcesses_->find( "oscairn.setlist" ) )
-                apps.push_back( { "Setlist", "list-music", [] { return juce::String( "Songs in order, for the stage" ); }, [this] { showSetlist(); } } );
             if( profile_.offers( "oscairn.recordings" ) )
                 apps.push_back( { "Recordings", "audio-lines", [this] {
                     const auto n = int( engine_.takes().size() );
                     return n ? juce::String( n ) + ( n == 1 ? " take" : " takes" ) : juce::String( "Takes and captures" ); },
                     [this] { showRecordings(); } } );
-            if( profile_.offers( "oscairn.settings" ) && settingsApp() ) // the same as the Setlist: a process, so not with --in-process
-                apps.push_back( { "Settings", "settings", [this] {
-                    const auto device = juce::String( engine_.sessionStatus().audioDevice );
-                    if( device == "null" ) return juce::String( "No audio device (--audio null)" ); // the null device's name
-                    return device.isNotEmpty() ? device : juce::String( "Audio, controllers, keys" ); },
-                    [this] { showSettings(); } } );
             return apps;
         }
         void showLibraryApp()
@@ -594,29 +561,6 @@ namespace oscairn::standalone
                 std::unique_ptr<juce::Component> pane( libraryPane( LibraryPane::Mode::Play ) ); auto& app = *pane; openOnScreen( "Library", "library-big", app, std::move( pane ) ); return;
             }
             showApp( libraryApp_, "Library", [this] { return libraryPane( LibraryPane::Mode::Play ); }, 900, 700 );
-        }
-        // The Settings app, its own process (RFC 0022), in a window of its own; only against an engine on a socket.
-        bool settingsApp() const { return appProcesses_ && appProcesses_->find( "oscairn.settings" ); }
-        void showSettings()
-        {
-            if( !admitted( "Settings", [this] { showSettings(); } ) ) return;
-            if( panel() ) // as the Setlist: its window over a frame under the top bar
-            {
-                if( bringForward( "Settings" ) ) return;
-                auto place = std::make_unique<AppPlace>( *appProcesses_, "oscairn.settings" ); auto& app = *place; openOnScreen( "Settings", "settings", app, std::move( place ) ); return;
-            }
-            appProcesses_->open( "oscairn.settings", {}, inputMode_ == InputMode::Touch ? 2 : 1 );
-        }
-        void showSetlist()
-        {
-            if( !admitted( "Setlist", [this] { showSetlist(); } ) ) return;
-            // Its own process (RFC 0022): on a panel, its window over a frame under the top bar.
-            if( panel() )
-            {
-                if( bringForward( "Setlist" ) ) return;
-                auto place = std::make_unique<AppPlace>( *appProcesses_, "oscairn.setlist" ); auto& app = *place; openOnScreen( "Setlist", "list-music", app, std::move( place ) ); return;
-            }
-            appProcesses_->open( "oscairn.setlist", {}, inputMode_ == InputMode::Touch ? 2 : 1 );
         }
         // An app's window, made the first time; it keeps its state while hidden.
         void showApp(std::unique_ptr<AppWindow>& window,const juce::String& name,std::function<juce::Component*()> make,int width,int height)
@@ -791,25 +735,11 @@ namespace oscairn::standalone
             if( !bringForward( "Performance" ) )
             {
                 auto view = std::make_unique<PerformanceApp>( engine_, scanner() );
-                followSetlist( view->play() );
                 if( keyboards_ ) keyboards_->offerHint( view->play() );
                 auto& app = *view; openOnScreen( "Performance", "piano", app, std::move( view ) );
                 app.attach( running_.back().frame->bar(), [this] { saveToLibrary( false ); } );
             }
             for( auto& r : running_ ) if( auto* app = r.name == "Performance" ? dynamic_cast<PerformanceApp*>( r.app ) : nullptr ) app->edit( editing );
-        }
-        // Play's Previous and Next, while the open Performance is the setlist's entry playing,
-        // which the Setlist app sends (sendSetlistEntry); they ask it to step (stepSetlist).
-        void followSetlist( PlayView& play )
-        {
-            // While the engine opens the next, which reads no Performance, the last answer holds.
-            play.inSetlist = [this, last = false]() mutable {
-                if( setlistEntry_.empty() ) return last = false;
-                const auto info = engine_.performanceInfo();
-                if( !info ) return last;
-                return last = info->id == setlistEntry_;
-            };
-            play.step = [this]( int by ) { actions_.request( stepSetlist, by < 0 ? "-1" : "1", []( const std::string& ) {} ); };
         }
         static juce::String title( const NamedLayout& l )
         {
@@ -844,9 +774,6 @@ namespace oscairn::standalone
         juce::File plugins_;
         std::unique_ptr<LibraryWindow> library_;
         Actions actions_;
-        std::string setlistEntry_; // the setlist's entry playing, as the Setlist app last said
-        std::unique_ptr<AppProcesses> appProcesses_; // before running_: it outlives the places apps draw in
-        std::unique_ptr<AppNotice> appNotice_;
         juce::Component* snapshotView_ = nullptr;  // see snapshotView
         std::unique_ptr<Launcher> launcher_;       // Home on a panel
         // A panel's running apps (RFC 0030), each kept with its state: its frame goes before the
@@ -891,7 +818,7 @@ namespace oscairn::standalone
             {
                 std::printf( "Oscairn [--profile NAME|FILE] [--controller FILE]... [--layout NAME|FILE] [--plugins DIR]\n"
                              "        [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]\n"
-                             "        [--app performance|library|setlist|recordings|settings|plugins]\n"
+                             "        [--app performance|library|recordings|plugins]\n"
                              "        [--snapshot OUT.png [--size WxH] [--play SECONDS] [--view TAB]]\n"
                              "        [the engine's audio options: oscairn-engine --help]\n"
                              "Oscairn --version\n" );

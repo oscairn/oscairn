@@ -637,9 +637,8 @@ fn home_walked_with_panel_moves_only() {
     let mut f = Fixture::new("home-walk");
     f.engine.answer(); // session.hello
     f.pump();
-    // The Rust tiles are Home's own here (the environment's OSCAIRN_UI_LIBRARY/SETTINGS are not in play).
+    // The Rust tiles are Home's own here (the environment's OSCAIRN_UI_LIBRARY is not in play).
     shell::library_in_rust(true);
-    shell::settings_in_rust(true);
     // A status, so the bar knows what Capture keeps (record.get's retro): 30 s, as on a device.
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": {"cpuLoad": 0.42, "audioDevice": "null"}})));
     f.pump();

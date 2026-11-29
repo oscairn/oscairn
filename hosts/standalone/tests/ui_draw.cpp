@@ -3,7 +3,7 @@
 // What the device's screens draw (RFC 0045: on the FANTOM-07 the app's drawing slows the audio
 // in other processes), counted by PaintCounter: the screens as the app shows them on that
 // profile's 1280 x 720 panel (its scale, the panel's layout under Home and the apps' frames; the
-// Setlist and Settings in windows of their own, as their processes have), against a real engine
+// Setlist in a window of its own, as its process had), against a real engine
 // session over the control socket without an audio device. Each screen is left untouched, when
 // it draws nothing; then the Library's list scrolls, and pages as a panel's buttons would page it.
 // Prints a line for each.
@@ -17,7 +17,6 @@
 #include "../PlayView.h"
 #include "../../common/Profile.h"
 #include "../Setlist.h"
-#include "../apps/settings/Frame.h"
 #include "oscairn/local_socket.h"
 #include "oscairn/session.h"
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -292,7 +291,7 @@ int main(int argc, char** argv)
             }
             window.removeFromDesktop();
 
-            // The Setlist and Settings: processes of their own, each with a window over the shell's frame.
+            // The Setlist: a window over the shell's frame.
             auto own = [&](juce::Component& view) {
                 standalone::setDense(view);
                 standalone::setDesktopMode(view, 2);
@@ -308,12 +307,6 @@ int main(int argc, char** argv)
                 own(setlist);
                 atRest("Setlist, at rest", setlist);
                 setlist.removeFromDesktop();
-            }
-            {
-                standalone::settings::Frame settings(engine, profile);
-                own(settings);
-                atRest("Settings, at rest", settings);
-                settings.removeFromDesktop();
             }
             // OSCAIRN_UI_PAINT_LOG's counter: a line a second on stderr for a window that drew.
             {

@@ -168,7 +168,7 @@ the alternate is embedded too, so switching to it is that name alone. The app bu
 
 ## Settings pages
 
-The Settings app ([README](../hosts/standalone/apps/settings/README.md)) lays out every page
+The Settings app (the Rust one, [checklist](../ui/SETTINGS-APP.md)) lays out every page
 the same way: a list of pages, a column at the left on a wide screen with a mouse, or the list
 alone and then the page with Back on a narrow or touch screen; the page's title over a
 scrolling area of rows. A row is a label (body, bold) in the left two fifths, at most 280

@@ -110,7 +110,6 @@ fn bar(r: &mut Real, label: &str) -> bool {
 /// Every page, as the dial and a tap do, against the engine; `profile` is the shell's, the engine runs its own.
 pub fn settings(r: &mut Real, config: &std::path::Path, profile: Option<&str>) {
     let ui = r.screen.ui.clone_strong();
-    shell::settings_in_rust(true);
     shell::set_text_on_screen(false);
     r.step("open the app");
     r.until(|ui| ui.global::<Bar>().get_cpu_known());

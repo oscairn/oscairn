@@ -51,7 +51,7 @@ mod wait_glue;
 
 pub use settings_glue::theme_followed;
 #[cfg(test)]
-pub use settings_glue::{settings_files_dir, settings_folders, settings_in_rust};
+pub use settings_glue::{settings_files_dir, settings_folders};
 
 /// What each request is for, so its answer goes where it belongs.
 pub enum Request {
@@ -230,8 +230,6 @@ pub struct App {
     library_in_rust: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
-    /// The Settings tile opens the Rust app (settings_glue.rs: not yet, until every page of it is built).
-    settings_in_rust: bool,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
     scan_started: bool,
     /// The on-screen keyboard, open for the screen that asked for text.
@@ -528,7 +526,6 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             question: None,
             library_in_rust: library_glue::in_rust(),
             memory_override: None,
-            settings_in_rust: settings_glue::in_rust(),
             scan_started: false,
             keyboard: None,
             piano: None,
@@ -2519,7 +2516,7 @@ impl App {
             "oscairn.setlist" => self.go(Screen::Setlist),
             "oscairn.performance" => self.go(Screen::Play),
             "oscairn.library" if self.library_in_rust => self.go(Screen::Library),
-            "oscairn.settings" if self.settings_in_rust => self.go(Screen::Settings),
+            "oscairn.settings" => self.go(Screen::Settings),
             _ => self.hand_over(app),
         }
     }

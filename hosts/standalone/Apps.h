@@ -39,9 +39,4 @@ namespace oscairn::standalone
     inline constexpr const char* pickPerformance = "oscairn.pick.performance"; // gives back a library ID
     inline constexpr const char* sendPerformance = "oscairn.send.performance"; // takes one; gives back what was done
     inline constexpr const char* pickSound = "oscairn.pick.sound";             // gives back a library ID
-    inline constexpr const char* stepSetlist = "oscairn.step.setlist";         // takes "-1" or "1"; gives back the library ID it opened
-    inline constexpr const char* sendSetlistEntry = "oscairn.send.setlist.entry"; // the setlist entry playing (a library ID, or empty): Play shows Previous and Next
-    // The shell's own request, which every app process answers (its client library): show the
-    // app, as its own window or where the shell says ({"visible", "mode", "bounds": [x, y, w, h]}).
-    inline constexpr const char* showApp = "oscairn.app.show";
 }

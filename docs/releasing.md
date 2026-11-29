@@ -334,8 +334,8 @@ and rebuilds `build-release/`, builds the app in Release for arm64 and macOS 13.
 anything but the system's libraries or has an rpath, signs it, and writes
 `build-release/Oscairn-<version>-macos-arm64.dmg`.
 
-codesign accepts only code in `Contents/MacOS`, where the app looks for its `themes/` and
-`Apps/`; the script moves them to `Contents/Resources` and leaves links in their place.
+codesign accepts only code in `Contents/MacOS`, where the app looks for its `themes/`;
+the script moves them to `Contents/Resources` and leaves a link in their place.
 
 `oscairn-ui` is the Rust UI, which the app starts as its interface ([Rust UI](rust-ui.md)); the script builds it
 (`-DOSCAIRN_UI=ON`), the build copies it to `Contents/MacOS` beside the app's program, where
@@ -366,7 +366,6 @@ is put:
 bin/Oscairn, oscairn-engine, oscairn-plugin-worker, oscairn-plugin-scan, oscairn-ui
 bin/plugins/       the bundled plugins (.clap)
 bin/themes/        the built-in themes
-bin/Apps/          the Setlist and Settings apps
 share/applications/oscairn.desktop, share/icons/hicolor/1024x1024/apps/oscairn.png
 Licenses/          as in the dmg
 LICENSE, README.txt  (README.txt names the packages it needs to run)

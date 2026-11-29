@@ -121,7 +121,6 @@ fn light_theme_renders_the_later_screens() {
         package("org.example.strings", "example strings", "2.1.0", "asset"),
     ];
     let mut s = super::settings_shell::Shelf::with("light-settings", e);
-    shell::settings_in_rust(true);
     let ui = s.ui();
     shell::goto(shell::Screen::Home);
     shell::goto(shell::Screen::Settings);

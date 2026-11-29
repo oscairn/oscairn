@@ -320,7 +320,6 @@ fn nothing_in_the_settings_app_hands_the_display_over() {
     f.engine.answer(); // session.hello
     f.pump();
     let ui = f.screen.ui.clone_strong();
-    shell::settings_in_rust(true);
     ui.global::<HomeState>().invoke_tapped(3); // the Settings tile
     settle(&mut f);
     assert_eq!(ui.get_screen(), 14, "the Settings tile opens the Rust Settings");

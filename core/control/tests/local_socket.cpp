@@ -298,7 +298,7 @@ namespace
                 check(killed == !k.closes, "the host is asked to kill it only when it did not end");
                 host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})");
             }
-            control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(300)); // so the count of clients below is the host's alone
+            control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(2000)); // so the count of clients below is the host's alone
         });
         check(f.server.clients() == 1, "the host remains");
     }

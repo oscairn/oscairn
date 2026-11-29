@@ -43,7 +43,8 @@ Checked when built and tested; the sections below say how.
       workflow's state check in oscairn/packages, then the repository's Loading check (#183)
       (`oscairn-plugin-check --state-from` built 2026-11-27: the defaults and the `--param` state,
       moved by the engine's own `versions.move`, so the check takes the path a device does; not
-      built: `--states <archive>`, the import workflow's `state-check` and `checked` in the index,
+      built: `--states <archive>` (its use is `--state-from` with `--state`, `--asset`, `--library` and `--sound`, built 2026-11-28, #183, as is the added-parameter
+      rule above), the import workflow's `state-check` and `checked` in the index,
       which are oscairn/packages', and the Loading check)
 - [ ] 6. Removing unused versions: retention roots for plugins, `plugins.list`'s `keptBy`,
       `plugins.removeUnused`, Settings' Installed content page (#185)
@@ -374,6 +375,20 @@ a parameter reads back differently, or, with no `soundChanges`, a render differs
 The index records that the claim was checked (`opensStateFrom` with `checked: true`), which the
 plan shows ("checked by Oscairn Packages against 0.4.0 to 0.4.5"). Third-party submissions get
 it with the Loading check.
+
+**Added parameters (decided by the coordinator, 2026-11-28, for the owner to confirm).** A
+parameter that only the new version has does not break the promise when, with the old state
+loaded, it sits at its default and the render (or, for a note effect, the notes) is unchanged
+within the same -60 dB bound. The check reports it as a note ("new parameter 45 at its default"),
+not a failure. A changed value of an existing parameter, a dropped parameter, an added one that
+does not sit at its default, or a different render still fails.
+
+**Content and versions.** `--state-from` honors `--state`, `--asset`, `--library` and `--sound`:
+the content is installed beside both builds and the old build plays it, so an instrument that is
+silent on its defaults (the Sampler) is checked on a sound that plays; a state that is silent
+still fails. For a package that bundles several plugins, the old version is the plugin's own, not
+the package's; the check reads the plugin's version from the old build and says so when the one
+given differs ("give the plugin's own version, not the package's: <id> is <v> in that archive").
 
 **What it proves:** for the versions the repository has, and the states it played, on each
 platform it ran on: the states open, keep their ports and parameters, and render the same notes

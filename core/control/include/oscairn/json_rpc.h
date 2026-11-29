@@ -64,11 +64,15 @@ namespace oscairn
         /// refused (-32008). A client never restricted is trusted, as the shell's is.
         void restrict( uint32_t permissions ) { permissions_ = permissions; }
         std::optional<uint32_t> permissions() const { return permissions_; }
+        /// The app this connection is, set by the transport (empty for any other client): memory.reserve is its own.
+        void app( std::string name ) { app_ = std::move( name ); }
+        const std::string& app() const { return app_; }
 
     private:
         Control& control_;
         AppRelay* apps_ = nullptr;
         std::optional<uint32_t> permissions_;
+        std::string app_;
         std::vector<std::string> launched_;
         bool params_ = false, transport_ = false, graph_ = false, allChanges_ = false;
         bool status_ = false, attached_ = false, released_ = false;

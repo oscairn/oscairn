@@ -13,6 +13,8 @@ unless it says otherwise.
 
 ## Start here
 
+Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md).
+
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
    platform, and keep everything the plugin needs inside its bundle.

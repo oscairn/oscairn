@@ -82,6 +82,7 @@ enum Act {
     Keys,
     Power(u64, bool),
     Remove(u64),
+    Window(u64),
     DisconnectLane(u64, u64),
     WireOn(u64),
     WireLevel(u64),
@@ -428,6 +429,8 @@ pub struct Screen {
     plugins: Vec<Plugin>,
     scanning: bool,
     keys_offered: bool,
+    /// A computer's profile: plugins' own windows are offered.
+    windows_offered: bool,
     choices: Vec<Choice>,
     ready_menu: Option<(String, Vec<Item>)>,
     /// The lane menu waits for the parameters of every plugin it lists.
@@ -487,6 +490,7 @@ impl Screen {
             plugins: vec![],
             scanning: true,
             keys_offered: false,
+            windows_offered: false,
             choices: vec![],
             ready_menu: None,
             waiting_lane: None,
@@ -528,6 +532,10 @@ impl Screen {
     }
 
     /// The profile offers the on-screen keyboard: the keys and MIDI's panel has a button for it.
+    pub fn offer_windows(&mut self, offered: bool) {
+        self.windows_offered = offered;
+    }
+
     pub fn offer_keyboard(&mut self, offered: bool) {
         self.keys_offered = offered;
     }
@@ -609,7 +617,7 @@ impl Screen {
         for t in targets {
             self.ask(t);
         }
-        if self.g.node(node).is_some_and(|n| !self.windows.contains_key(&n.id)) {
+        if self.windows_offered && self.g.node(node).is_some_and(|n| !self.windows.contains_key(&n.id)) {
             self.windows.insert(node, false);
             self.out.push((Request::Window(node), "window.info", json!({"node": node})));
         }
@@ -1012,8 +1020,8 @@ impl Screen {
             } else {
                 cells.push(Self::cell(Act::Remove(node), "Remove", 0.7));
             }
-            if self.windows.get(&node) == Some(&true) {
-                cells.push(PCell { enabled: false, ..Self::cell(Act::None, "Plugin view: not available in this shell yet", 2.2) });
+            if self.windows_offered && self.windows.get(&node) == Some(&true) {
+                cells.push(Self::cell(Act::Window(node), "Open plugin window", 1.4));
             }
         }
         rows.push(PRow { kind: 3, text: format!("{}{}", chosen.name, if chosen.part != 0 { format!("  ·  {}", chosen.part_name) } else { String::new() }), cells });
@@ -1355,6 +1363,10 @@ impl Screen {
                 self.routed = None;
                 self.stop = None;
                 self.edit("graph.remove", json!({"node": node, "userWires": "reconnect"}));
+            }
+            Act::Window(node) => {
+                let title = self.g.node(node).map(|n| n.name.clone()).unwrap_or_default();
+                self.out.push((Request::Edit, "window.show", json!({"node": node, "show": true, "title": title})));
             }
             Act::DisconnectLane(node, lane) => self.disconnect_lane(node, lane),
             Act::WireOn(w) => {

@@ -752,6 +752,31 @@ reason, which the shell shows. Freeing a prepared Performance destroys its
 plugins, or stops their worker processes, on the control thread; that is not timed here.
 Instances kept warm in workers are stopped on a thread of their own (above).
 
+### Apps kept in memory (issue 360)
+
+A running app is let go to make room only when nothing keeps it. Two things keep one: the app's
+own **reservation**, made while it does work that must not stop (a reason the engine shows:
+`playing`, `recording`), which it ends or which ends with the app; and the **player's lock**, set
+and cleared from the switcher. Both count as committed memory (an app's reservation already does);
+the always-available apps stay as ever. A device profile's `compute.reservedAppMemory` caps what
+apps' own reservations may hold in all; a reservation past it is refused with the reason. The
+player's override lets a kept app go all the same (`memory.letGo` with `force`).
+
+At a Performance switch that does not fit beside the outgoing one, the order is (the owner,
+2026-11-29): the outgoing Performance's silent plugins first (the first stage of the steps of
+[#330](https://github.com/oscairn/oscairn/issues/330)); then unreserved, unlocked apps, the
+oldest first (by when each started; the engine does not know when the player last used one), only
+as many as the room needs; then the steps that cut sounding notes, held notes last. A reserved or
+locked app never goes. If the incoming Performance cannot fit even with the outgoing one gone
+because kept apps hold the memory, the switch is refused, naming them, and the old Performance
+stays (2026-11-28: the one exception to "the new Performance always loads"). The whole sequence is
+planned first, memory and CPU, so a switch refused for the CPU or for the kept apps lets nothing
+go. An app let go is asked to save (`app.save`, 2 seconds), then its host to close it (3 seconds)
+and, if it has not ended, to kill it (2 more), all in the background: the switch does not wait
+and admits as if the app were gone. What keeps that safe is the device's real memory: with an
+app still ending and the system's available memory known, a load that would take it below the
+`available` floor waits for that alone, at most 7 seconds, and the notice says so.
+
 ### Locking
 
 At `instrument` and above (RFC 0027 already asks for locked memory), the engine and every worker

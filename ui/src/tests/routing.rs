@@ -1053,15 +1053,28 @@ fn routing_at_rest_costs_no_request_and_no_frame() {
     assert_eq!(f.screen.frame(), None);
 }
 
+// A device's profile never shows a plugin's own window: window.info is not asked and no cell is offered.
+#[test]
+fn a_device_profile_offers_no_plugin_window_in_routing() {
+    let mut s = Screen::sized(1280, 720);
+    let mut r = routing_screen(&mut s, &graph());
+    let ui = s.ui.clone_strong();
+    r.tap(1, at(&ui, "Master FX"));
+    assert!(!std::mem::take(&mut r.out).iter().any(|o| o.0 == Request::Window(8)));
+    r.reply(Request::Window(8), Ok(json!({"available": true})));
+    assert!(!panel(&ui).iter().any(|row| row.1.iter().any(|c| c == "Open plugin window")));
+}
+
 // The keys and MIDI have a button for the on-screen keyboard where the profile offers one; a plugin that has a
 // window of its own shows a disabled entry saying that view is not in this shell yet (the one item allowed to stay
 // unported), asked with window.info when the plugin is chosen; a plugin that failed is outlined and said.
 #[test]
-fn the_keys_open_the_keyboard_and_a_plugins_own_view_is_listed_disabled() {
+fn the_keys_open_the_keyboard_and_a_plugins_own_view_opens_on_a_computer() {
     let mut s = Screen::sized(1280, 720);
     let mut r = routing_screen(&mut s, &graph());
     let ui = s.ui.clone_strong();
     r.offer_keyboard(true);
+    r.offer_windows(true);
     r.tap(1, at(&ui, "Keys & MIDI"));
     assert_eq!(panel(&ui)[0].1, ["Connect notes to...", "Keyboard"]);
     assert_eq!(press_cell(&mut r, &ui, "Keys & MIDI", "Keyboard"), Outcome::Keys(String::new()));
@@ -1069,16 +1082,12 @@ fn the_keys_open_the_keyboard_and_a_plugins_own_view_is_listed_disabled() {
     assert!(std::mem::take(&mut r.out).iter().any(|o| o.0 == Request::Window(8)), "window.info is asked of the plugin chosen");
     r.reply(Request::Window(8), Ok(json!({"available": true})));
     let cells = ui.global::<RoutingState>().get_panel().row_data(0).unwrap().cells;
-    let view = cells.iter().find(|c| c.label.as_str().starts_with("Plugin view")).expect("the entry");
-    assert_eq!((view.label.as_str(), view.enabled), ("Plugin view: not available in this shell yet", false));
-    // A disabled cell is not a stop of the cursor.
-    r.act(Action::End(1));
-    for _ in 0..40 {
-        r.act(Action::Move { pane: Some(1), by: -1 });
-        let on_view = ui.global::<RoutingState>().get_panel().iter().any(|row| row.cells.iter().any(|c| c.cursor && c.label.as_str().starts_with("Plugin view")));
-        assert!(!on_view, "the cursor skips a cell that does nothing");
-    }
-    assert!(cursor(&ui).is_some_and(|c| c.starts_with("panel")), "the right knob put it on the panel");
+    let view = cells.iter().find(|c| c.label.as_str() == "Open plugin window").expect("the entry");
+    assert!(view.enabled);
+    std::mem::take(&mut r.out);
+    assert_eq!(press_cell(&mut r, &ui, "Master FX", "Open plugin window"), Outcome::Stay);
+    let out = std::mem::take(&mut r.out);
+    assert!(out.iter().any(|o| o.0 == Request::Edit && o.1 == "window.show" && o.2 == json!({"node": 8, "show": true, "title": "Master FX"})), "{out:?}");
     // A failed plugin.
     r.status(&json!({"failures": [{"node": 8, "name": "Master FX", "reason": "it crashed"}]}));
     assert!(ui.global::<RoutingState>().get_boxes().iter().find(|b| b.name == "Master FX").unwrap().failed);

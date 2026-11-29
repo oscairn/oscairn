@@ -67,8 +67,6 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     shell::act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None)); // Chorus, then its Parameters.
-    let r = next(&mut f, "window.info");
-    f.reply(&r, json!({"result": {"available": false}}));
     assert_eq!(rows(&ui)[0].0, "Parameters");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
@@ -359,8 +357,6 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
     shell::act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
-    let r = next(&mut f, "window.info");
-    f.reply(&r, json!({"result": {"available": false}}));
     assert_eq!(rows(&ui)[0].0, "Parameters");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));

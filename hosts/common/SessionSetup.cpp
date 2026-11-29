@@ -36,6 +36,7 @@ namespace oscairn::standalone
             budget.system = uint64_t( profile.compute.osMemory ) * MiB;
             budget.floor = uint64_t( profile.compute.performanceMemory ) * MiB;
             budget.margin = profile.memoryMargin();
+            budget.appCap = uint64_t( profile.compute.reservedAppMemory ) * MiB;
             // An app that is a process, at its manifest's reservation; Oscairn's in-process apps at their placeholders.
             const auto manifests = findApps( appsFolder() );
             for( const auto& a : profile.alwaysAvailable )
@@ -46,7 +47,7 @@ namespace oscairn::standalone
             if( budget.system + shell + budget.floor + budget.margin > budget.device )
             {
                 std::fprintf( stderr, "oscairn: memory classes off: the OS, the UI, the floor and the margin exceed the device's memory\n" );
-                budget.device = budget.system = budget.floor = budget.margin = 0; always.clear();
+                budget.device = budget.system = budget.floor = budget.margin = budget.appCap = 0; always.clear();
             }
         }
         c.setBudget( budget );

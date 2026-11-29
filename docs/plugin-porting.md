@@ -1155,7 +1155,15 @@ What changes for the plugin:
   not move (it does not open, or the ports changed), when a parameter reads back differently (named
   with both values), and, unless you pass `--sound-changes` because your release says what sounds
   different, when the new render differs by more than -60 dB below the old one; with it the
-  difference is printed for you to judge. A note effect (no audio out) is compared by the MIDI it sends instead of a render. The check needs `oscairn-plugin-worker` (beside it, or named by `OSCAIRN_PLUGIN_WORKER`), as a move opens plugins only in workers. Run it against every published version from your
+  difference is printed for you to judge. A parameter that only the new version has is reported as a
+  note ("new parameter 45 at its default") and does not fail, when with the old state loaded it sits at
+  its default and the render is unchanged within -60 dB; a changed value, a dropped parameter or a
+  different render fails. `--state FILE`, `--asset NAME=FILE`, `--library FILE` and `--sound ITEM` work
+  with `--state-from` as they do without it: the old build plays that content (`--param` edits it),
+  which a sampler needs, as its defaults are silent. Give the old version as the plugin's own, not the
+  package's: a package that bundles several plugins has a version of its own, and the check refuses a
+  version the old build does not have, naming the plugin's ("give the plugin's own version, not the
+  package's: ID is 0.2.10 in that archive"). A note effect (no audio out) is compared by the MIDI it sends instead of a render. The check needs `oscairn-plugin-worker` (beside it, or named by `OSCAIRN_PLUGIN_WORKER`), as a move opens plugins only in workers. Run it against every published version from your
   `--opens-state-from` version up to this one. It proves the states it played, not every sound a
   musician made. Give it edited states, not only your defaults: each `--param` setting a musician would change,
   as a default state can hide a parameter the new version reads differently. A state that is silent in

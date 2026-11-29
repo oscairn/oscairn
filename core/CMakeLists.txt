@@ -308,6 +308,10 @@ add_test(NAME sample-store COMMAND oscairn-sample-store-test "${SAMPLEPACK_CLI}"
 add_library(oscairn-sample-fixture MODULE engine/tests/sample_fixture.cpp)
 target_link_libraries(oscairn-sample-fixture PRIVATE oscairn_clap_headers samplepack::samplepack)
 set_target_properties(oscairn-sample-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+add_library(oscairn-sample-fixture-v2 MODULE engine/tests/sample_fixture.cpp)
+target_link_libraries(oscairn-sample-fixture-v2 PRIVATE oscairn_clap_headers samplepack::samplepack)
+target_compile_definitions(oscairn-sample-fixture-v2 PRIVATE SAMPLE_FIXTURE_VERSION="2")
+set_target_properties(oscairn-sample-fixture-v2 PROPERTIES PREFIX "" SUFFIX ".clap")
 # Samples and waveforms installed, resolved, decoded and exported across devices, the plugin in the
 # engine's process and in a worker.
 add_executable(oscairn-sample-packs-test control/tests/sample_packs.cpp)
@@ -322,8 +326,8 @@ set_tests_properties(control-sample-packs-worker PROPERTIES ENVIRONMENT "OSCAIRN
 add_executable(oscairn-plugin-check-content-test control/tests/plugin_check_content.cpp)
 target_link_libraries(oscairn-plugin-check-content-test PRIVATE oscairn_control)
 target_compile_definitions(oscairn-plugin-check-content-test PRIVATE OSCAIRN_SAMPLE_TYPES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control/types/org.oscairn.sample-types")
-add_dependencies(oscairn-plugin-check-content-test samplepack_cli oscairn-sample-fixture oscairn-plugin-check)
-add_test(NAME control-plugin-check-content COMMAND oscairn-plugin-check-content-test $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:oscairn-sample-fixture> "${SAMPLEPACK_CLI}")
+add_dependencies(oscairn-plugin-check-content-test samplepack_cli oscairn-sample-fixture oscairn-sample-fixture-v2 oscairn-plugin-check)
+add_test(NAME control-plugin-check-content COMMAND oscairn-plugin-check-content-test $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:oscairn-sample-fixture> "${SAMPLEPACK_CLI}" $<TARGET_FILE:oscairn-sample-fixture-v2>)
 set_tests_properties(control-plugin-check-content PROPERTIES TIMEOUT 180)
 # Several sampler parts on one pack: the Performance opens in workers and its estimate counts each copy and is not below what the workers hold.
 add_library(oscairn-pack-holder MODULE control/tests/pack_holder.cpp)

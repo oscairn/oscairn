@@ -24,11 +24,14 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifndef SAMPLE_FIXTURE_VERSION
+#define SAMPLE_FIXTURE_VERSION "1" // oscairn-sample-fixture-v2 is built as version 2 (--state-from with content)
+#endif
 
 namespace
 {
     const char* features[]{CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
-    const clap_plugin_descriptor_t descriptor{CLAP_VERSION, "org.oscairn.test.sample-fixture", "Sample fixture", "Oscairn", "", "", "", "1", "Resolves and decodes samples", features};
+    const clap_plugin_descriptor_t descriptor{CLAP_VERSION, "org.oscairn.test.sample-fixture", "Sample fixture", "Oscairn", "", "", "", SAMPLE_FIXTURE_VERSION, "Resolves and decodes samples", features};
 
     void report(const std::string& line)
     {

@@ -166,7 +166,7 @@ namespace oscairn
         case Assignment::Kind::Control: for(const auto& m : s.controls) if(m.id == a.id) return m.name; return {};
         case Assignment::Kind::PartLevel: if(const auto* p = partOf(s, a.id)) return p->name + " level"; return {};
         case Assignment::Kind::PartMute: if(const auto* p = partOf(s, a.id)) return p->name + " mute"; return {};
-        case Assignment::Kind::Scene: for(const auto& [id, name] : s.scenes) if(id == a.id) return name; return {};
+        case Assignment::Kind::Scene: if(!a.id) return "Scene by value"; for(const auto& [id, name] : s.scenes) if(id == a.id) return name; return {};
         case Assignment::Kind::Panic: return "Panic";
         }
         return {};
@@ -208,12 +208,15 @@ namespace oscairn
             for(const auto layer : {AssignmentLayer::Override, AssignmentLayer::Sound})
                 for(const auto& o : s.overrides)
                 {
+                    if(layer == AssignmentLayer::Sound && r.layer == AssignmentLayer::Override) return; // the Performance's replaces the Sounds'
                     if(o.control != r.control || (layer == AssignmentLayer::Override) != (o.part == 0) || (o.part && !partOf(s, o.part))) continue;
                     const auto name = assignmentName(s, o.target);
                     if(name.empty()) continue;
+                    if(layer == AssignmentLayer::Override && r.layer == AssignmentLayer::Override) { r.also.push_back(o.target); continue; } // stacked
                     if(layer == AssignmentLayer::Sound && !r.function.empty()) { r.parts.emplace_back(o.part, o.target); continue; }
                     if(layer == AssignmentLayer::Sound && o.part != part) continue;
-                    r.target = o.target; r.layer = layer; r.label = name; r.bank.clear(); r.passes = o.passes && layer == AssignmentLayer::Override; return;
+                    r.target = o.target; r.layer = layer; r.label = name; r.bank.clear(); r.passes = o.passes && layer == AssignmentLayer::Override;
+                    if(layer == AssignmentLayer::Sound) return;
                 }
         };
         std::map<std::string, uint32_t> numbers; // per identity, across groups
@@ -400,7 +403,10 @@ namespace oscairn
         return in;
     }
 
-    void Session::assign(const std::string& control, const Assignment& target, uint32_t part, bool passes)
+    void Session::assign(const std::string& control, const Assignment& target, uint32_t part, bool passes) { assignTo(control, target, part, passes, false); }
+    void Session::addAssignment(const std::string& control, const Assignment& target) { assignTo(control, target, 0, false, target.kind != Assignment::Kind::None); }
+
+    void Session::assignTo(const std::string& control, const Assignment& target, uint32_t part, bool passes, bool stack)
     {
         if(!validPhysicalControl(control)) throw std::invalid_argument("a physical control is knob:N, fader:N, button:N, wheel:N, strip:N, jog:N, pedal:N, footswitch:N, aftertouch:N or breath:N, lever:N, joystick:N or ribbon:N");
         if(part)
@@ -423,13 +429,77 @@ namespace oscairn
         }
         case Assignment::Kind::Control: findMacro(target.id); break;
         case Assignment::Kind::PartLevel: case Assignment::Kind::PartMute: findPart(target.id); break;
-        case Assignment::Kind::Scene: if(std::none_of(scenes_.begin(), scenes_.end(), [&](const Scene& s) { return s.id == target.id; })) throw std::invalid_argument("unknown scene"); break;
+        case Assignment::Kind::Scene: if(target.id && std::none_of(scenes_.begin(), scenes_.end(), [&](const Scene& s) { return s.id == target.id; })) throw std::invalid_argument("unknown scene"); break;
         case Assignment::Kind::Panic: if(!pressControl(control)) throw std::invalid_argument("panic is a button's or footswitch's"); break;
         }
         const auto before = part ? inputFor(findPart(part), assignments_) : PartInput{};
-        std::erase_if(assignments_, [&](const AssignmentOverride& o) { return o.control == control && o.part == part; });
+        std::erase_if(assignments_, [&](const AssignmentOverride& o) { return o.control == control && o.part == part && (!stack || o.target == target); });
         if(target.kind != Assignment::Kind::None) assignments_.push_back({control, target, part, passes});
         controllers_->invalidate();
         if(part && !(inputFor(findPart(part), assignments_) == before)) { buildParts(); syncWires(); } // the part's zones follow which controllers a Sound's assignment replaces
+    }
+
+    void Session::resetControl(const std::string& control)
+    {
+        if(!validPhysicalControl(control)) throw std::invalid_argument("not a physical control");
+        std::vector<std::pair<uint32_t, PartInput>> before;
+        for(const auto& o : assignments_) if(o.control == control && o.part && !o.passes) before.emplace_back(o.part, inputFor(findPart(o.part), assignments_));
+        std::erase_if(assignments_, [&](const AssignmentOverride& o) { return o.control == control; });
+        if(const auto at = std::find(unlinked_.begin(), unlinked_.end(), control); at != unlinked_.end()) { unlinked_.erase(at); syncUnlinked(); }
+        if(pressControl(control)) latch(control, true);
+        controllers_->invalidate();
+        const bool changed = std::any_of(before.begin(), before.end(), [&](const auto& b) { return !(inputFor(findPart(b.first), assignments_) == b.second); });
+        if(changed) { buildParts(); syncWires(); } // the part's zones follow which controllers a Sound's assignment replaces, as in assign()
+    }
+
+    namespace
+    {
+        const char* layerName(AssignmentLayer l)
+        {
+            switch(l)
+            {
+            case AssignmentLayer::Override: return "override";
+            case AssignmentLayer::Sound: return "sound";
+            case AssignmentLayer::Role: return "role";
+            case AssignmentLayer::Convention: return "convention";
+            case AssignmentLayer::Effects: return "effects";
+            case AssignmentLayer::Editor: return "editor";
+            case AssignmentLayer::None: break;
+            }
+            return "";
+        }
+    }
+
+    std::vector<Control::ControlState> Session::controlStates(uint32_t part)
+    {
+        const auto now = controllers_->resolved(part, false), built = controllers_->resolved(part, true);
+        const auto unlinked = controllers_->unlinked();
+        std::vector<ControlState> out;
+        for(size_t i = 0; i < now.size() && i < built.size(); ++i)
+        {
+            const auto& r = now[i]; const auto& d = built[i];
+            ControlState c;
+            c.control = r.control; c.function = r.function; c.follows = r.follows;
+            c.defaultTarget = d.target; c.defaultLabel = d.label; c.defaultLayer = layerName(d.layer);
+            c.target = r.target; c.label = r.label; c.layer = layerName(r.layer);
+            c.also = r.also; c.parts = r.parts; c.passes = r.passes; c.momentary = r.momentary; c.unlinked = unlinked.count(r.control) > 0;
+            c.status = r.layer != AssignmentLayer::Override ? "default" : d.target.kind == Assignment::Kind::None ? "custom" : "replaced";
+            out.push_back(std::move(c));
+        }
+        return out;
+    }
+
+    uint32_t Session::takeUp(uint32_t part)
+    {
+        const auto in = nodesOf(findPart(part));
+        uint32_t added = 0;
+        for(const auto& r : controllers_->resolved(part, true))
+        {
+            if(r.control.starts_with("screen:") || !r.function.empty() || r.target.kind != Assignment::Kind::Parameter || !in.count(r.target.node)) continue;
+            const auto have = std::any_of(assignments_.begin(), assignments_.end(), [&](const AssignmentOverride& o) { return o.control == r.control && !o.part && o.target == r.target; });
+            if(have) continue;
+            assignTo(r.control, r.target, 0, false, true); ++added;
+        }
+        return added;
     }
 }

@@ -38,6 +38,7 @@ fn sent(out: &mut Vec<(impl Sized, &'static str, serde_json::Value)>) -> Vec<(&'
 fn chain_screen(s: &Screen) -> crate::chain::Screen {
     tall(&s.ui);
     let mut c = crate::chain::Screen::new(&s.ui);
+    c.offer_windows(true);
     c.graph(&graph());
     c.open(10);
     c.shown();
@@ -84,8 +85,21 @@ fn a_plugins_actions_follow_it_when_the_chain_changes() {
     assert_eq!(labels(ui), ["+ Insert plugin here", "1. Rhodes", "+ Insert plugin here"], "its plugin gone: the chain again");
 }
 
+// A device's profile never shows a plugin's own window: no window.info is asked and no row is offered.
+#[test]
+fn a_device_profile_offers_no_plugin_window() {
+    let s = Screen::new();
+    let ui = &s.ui;
+    let mut c = chain_screen(&s);
+    c.offer_windows(false);
+    press(&mut c, 1);
+    assert!(sent(&mut c.out).is_empty(), "no window.info on a device");
+    c.reply(crate::chain::Request::Window(2), Ok(json!({"available": true})));
+    assert!(!labels(ui).iter().any(|l| l == "Open plugin window"), "{:?}", labels(ui));
+}
+
 // The chain lists its plugins with an insert row before each and after the last; a press on one opens
-// its actions (window.info is asked, a plugin view shown disabled when it has one); turn off or on,
+// its actions (window.info is asked, an Open plugin window row shown when it has one); turn off or on,
 // move, remove, each its requests and a commit; the parameters open its pages; Cancel goes back a layer.
 #[test]
 fn chain_actions_and_requests() {
@@ -103,9 +117,13 @@ fn chain_actions_and_requests() {
     assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move later", "Remove", "Routing...", "Scene controls..."], "the first of the chain cannot move earlier");
     c.reply(crate::chain::Request::Window(2), Ok(json!({"available": true})));
     let r = rows(ui);
-    assert_eq!((r[7].0.as_str(), r[7].1.as_str(), r[7].2), ("Plugin view", "not available in this shell yet", 4), "labeled, disabled");
+    assert_eq!((r[7].0.as_str(), r[7].1.as_str(), r[7].2), ("Open plugin window", "", 2), "offered on a computer");
+    c.act(Action::Move { pane: None, by: -10 });
+    c.act(Action::Move { pane: None, by: 7 });
+    c.act(Action::Confirm(None));
+    assert_eq!(sent(&mut c.out), [("window.show", json!({"node": 2, "show": true, "title": "Chorus"}))], "the window is asked for");
+    c.act(Action::Move { pane: None, by: -10 });
     // Turn on: off turns it on, as the JUCE button.
-    c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Confirm(None));
     assert_eq!(sent(&mut c.out), [("graph.enable", json!({"node": 2, "enabled": true})), ("graph.commit", json!({}))]);
@@ -116,7 +134,7 @@ fn chain_actions_and_requests() {
     let mut moved = graph();
     moved["parts"][0]["chain"] = json!([1, 2]);
     c.graph(&moved); // as the engine's graph.get then says
-    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Plugin view"], "now the last: it can move earlier");
+    assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Open plugin window"], "now the last: it can move earlier");
     // Routing... opens the plugin in Routing (D11); Scene controls... lists its parameters ticked where scenes touch them,
     // choosing one sets it aside (`scenes.untouched`, the others kept), again takes it back (D10).
     c.act(Action::Move { pane: None, by: -10 });

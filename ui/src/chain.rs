@@ -3,7 +3,7 @@
 //! PartsModel.cpp's insertPlugin, insertSplit, removeBox, removeSplitKeepingFirst, removeLaneAndBoxes, editLane):
 //! its plugins in order, with "+ Insert plugin here" before each and after the last; a press on a plugin opens
 //! what can be done to it (its parameters, turn it off or on, move it earlier or later, remove it, and where it
-//! has a window of its own a disabled entry saying that view is not available in this shell yet); a press on an
+//! has a window of its own, on a computer, "Open plugin window", which sends `window.show`); a press on an
 //! insert row lists what can go there: the four kinds of split (on the part's own chain only, as `insertMenu`)
 //! and the plugins the isolated scanner found (scan.rs, without Split and Join, which belong to splits), and
 //! choosing one adds it there.
@@ -217,6 +217,8 @@ pub struct Screen {
     scanning: bool,
     /// Which nodes have a window of their own, as window.info said.
     windows: HashMap<u64, bool>,
+    /// This is a computer, not a device: plugins' own windows are offered (a device profile never shows one).
+    windows_offered: bool,
     /// The scene controls menu of a node, ready for the shell to open, and what its choices are.
     ready_menu: Option<(String, Vec<Item>)>,
     picks: Vec<(u64, u64)>,
@@ -242,6 +244,11 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// The profile is a computer's: offer each plugin's own window.
+    pub fn offer_windows(&mut self, offered: bool) {
+        self.windows_offered = offered;
+    }
+
     pub fn new(ui: &Shell) -> Screen {
         Screen {
             b: Browser::new(ui),
@@ -252,6 +259,7 @@ impl Screen {
             plugins: vec![],
             scanning: true,
             windows: HashMap::new(),
+            windows_offered: false,
             ready_menu: None,
             picks: vec![],
             error: String::new(),
@@ -636,8 +644,8 @@ impl Screen {
                 rows.push((Row::Remove, row("Remove".into(), String::new(), 2)));
                 rows.push((Row::Routing, row("Routing...".into(), "›".into(), 2)));
                 rows.push((Row::SceneControls, row("Scene controls...".into(), "›".into(), 2)));
-                if self.windows.get(&n).copied().unwrap_or(false) {
-                    rows.push((Row::View, row("Plugin view".into(), "not available in this shell yet".into(), 4)));
+                if self.windows_offered && self.windows.get(&n).copied().unwrap_or(false) {
+                    rows.push((Row::View, row("Open plugin window".into(), String::new(), 2)));
                 }
                 rows
             }
@@ -1102,7 +1110,7 @@ impl Screen {
                 self.b.reset_cursor();
             }
             (Row::Node(i), _) => {
-                if let Some(Entry::Node(n)) = entries.get(i) {
+                if let Some(Entry::Node(n)) = entries.get(i).filter(|_| self.windows_offered) {
                     self.out.push((Request::Window(*n), "window.info", json!({"node": n})));
                 }
                 self.mode = Mode::Actions(place, i);
@@ -1200,6 +1208,13 @@ impl Screen {
             (Row::Routing, Mode::Actions(p, i)) => {
                 if let Some(Entry::Node(n)) = self.entries_at(p).get(i) {
                     return Outcome::Routing(*n);
+                }
+            }
+            (Row::View, Mode::Actions(p, i)) => {
+                if let Some(Entry::Node(n)) = self.entries_at(p).get(i).copied() {
+                    let title = self.name_of(n);
+                    self.say("");
+                    self.out.push((Request::Edit, "window.show", json!({"node": n, "show": true, "title": title})));
                 }
             }
             (Row::SceneControls, Mode::Actions(p, i)) => {

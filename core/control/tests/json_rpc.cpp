@@ -164,13 +164,57 @@ namespace
         Fixture f(path);
         f.call("budget.set", R"({"cpu":0,"device":8589934592,"system":1073741824,"floor":536870912,"margin":268435456})");
     }
+    // pads.get and pads.set (docs/control-protocol.md, RFC 0026's pads namespace): a map set over
+    // the wire is read back whole, a malformed map and a stray field are -32602 before any change,
+    // and a restricted app is refused each unless its grant holds what it needs (play or edit for
+    // pads.get, edit for pads.set).
+    void pads( const char* path )
+    {
+        Fixture f(path);
+        auto dispatch = [&]( oscairn::JsonRpc& r, const std::string& method, const std::string& params ) {
+            return r.dispatch("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + '}').value_or("");
+        };
+        auto error = []( const std::string& r, const char* token ) { return r.find(token) != std::string::npos; };
+        std::string banks;
+        for( int b = 0; b < 8; ++b )
+        {
+            std::string bank;
+            for( int i = 0; i < 16; ++i )
+                bank += ( i ? "," : "" ) + std::string("{\"note\":") + std::to_string(b * 16 + i) + ",\"channel\":-1,\"velocity\":0,\"pressure\":\"poly\"}";
+            banks += std::string( b ? "," : "" ) + '[' + bank + ']';
+        }
+        const std::string map = "{\"bank\":4,\"banks\":[" + banks + "]}";
+        oscairn::JsonRpc full{f.session}, play{f.session}, none{f.session};
+        full.restrict(3); play.restrict(1); none.restrict(4); // play|edit, play, library (bit i: docs/control-protocol.md's i-th permission, play first)
+        // A malformed map is a -32602 whatever the grant; a stray field too.
+        const bool malformed = error(dispatch(full, "pads.set", R"({"bank":0,"banks":[[]]})"), "-32602")
+                            && error(dispatch(full, "pads.set", R"({"bank":0})"), "-32602")
+                            && error(dispatch(full, "pads.set", R"({"bank":2,"banks":[[{"note":36,"channel":20,"velocity":0,"pressure":"poly"}]]})"), "-32602");
+        if( !malformed ) throw std::runtime_error("a malformed pad map was not refused -32602");
+        // Read it back whole over the wire.
+        f.rpc.dispatch("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pads.set\",\"params\":{\"map\":" + map + "}}");
+        const auto got = dispatch(f.rpc, "pads.get", "{}");
+        if( got.find(R"("bank":4)") == std::string::npos || got.find(R"("note":127)") == std::string::npos )
+            throw std::runtime_error("pads.get did not return the pad map that was set: " + got);
+        // The app grants: play|edit takes both, play only pads.get, library neither.
+        const auto setmap = "{\"map\":" + map + "}";
+        const auto fullset = dispatch(full, "pads.set", setmap);
+        if( !error(fullset, R"("accepted":true)") ) throw std::runtime_error("a play|edit app could not set the pad map: " + fullset);
+        if( error(dispatch(full, "pads.set", setmap), "-32008") ) throw std::runtime_error("pads.set misrefused to a play|edit app");
+        if( error(dispatch(play, "pads.get", "{}"), "-32008") ) throw std::runtime_error("pads.get misrefused to a play app");
+        if( !error(dispatch(play, "pads.set", setmap), "-32008") || dispatch(play,"pads.set",setmap).find("edit permission") == std::string::npos )
+            throw std::runtime_error("pads.set to a play-only app was not refused with the edit permission");
+        if( !error(dispatch(none, "pads.get", "{}"), "-32008") || !error(dispatch(none, "pads.set", setmap), "-32008") )
+            throw std::runtime_error("pads got/set were not refused to a library-only app");
+        std::cout << "ok: pads.get and pads.set, whole-map round-trip, malformed -32602 and grant refusals\n";
+    }
 }
 int main( int argc, char** argv )
 {
     if( argc < 2 ) return 2;
     try
     {
-        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); rolandNextBoot(argv[1]); return 0; }
+        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); rolandNextBoot(argv[1]); pads(argv[1]); return 0; }
         // Test-only line driver. Blank output represents no JSON-RPC response. After --stdio, a
         // repository snapshot preinstalled from as the engine does at start (preinstall.py), and
         // the address and root key of the repository the device ships it from, set first as an

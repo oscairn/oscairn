@@ -164,6 +164,9 @@ pub struct Screen {
     /// The first row of the detail's tiles in view, and the area's height it was laid out for.
     detail_row: usize,
     height: f32,
+    /// The page is taller than the view: the shared scroll bar shows, in the lane the tiles were laid out
+    /// narrower by (issue #269).
+    long: bool,
     /// What the master's indexes are called (the folded tabs' names).
     names: Vec<(u64, String)>,
     /// The detail tile the cursor left upward, which a step down from the overview comes back to.
@@ -225,6 +228,7 @@ impl Screen {
             baseline: vec![],
             detail_row: 0,
             height: 0.,
+            long: false,
             names: vec![],
             memory: None,
             positions: vec![],
@@ -287,7 +291,16 @@ impl Screen {
         });
         self.names = self.entries.get(self.entry).and_then(|e| self.model.pages[e.page].indexed.as_ref()).map(|i| i.names.clone()).unwrap_or_default();
         let master = grid::Master { height: if self.height > 0. { self.height } else { 405. }, selected: self.operator, row: self.detail_row, scale, spacing, names: &self.names };
+        // The page can be taller than the view: the shared scroll bar shows, in the lane the tiles leave by the
+        // theme's scroll gap (issue #269). Laid out first at the width given, to know; if it overflows, again
+        // narrower by the lane so the bar never draws over a tile.
         self.laid = grid::layout_with(&self.params, &groups, self.width, self.gap, &|i| self.control(i), &master);
+        let view = if self.height > 0. { self.height } else { 405. };
+        let lane = self.scroll_lane();
+        self.long = lane > 0. && self.laid.height > view;
+        if self.long {
+            self.laid = grid::layout_with(&self.params, &groups, (self.width - lane).max(0.), self.gap, &|i| self.control(i), &master);
+        }
         if let Some(d) = &self.laid.detail {
             self.detail_row = d.row;
         }
@@ -295,6 +308,24 @@ impl Screen {
             self.cursor = None;
         }
         self.publish();
+    }
+
+    /// The shared scroll bar's lane: its own width and the gap the tiles leave between them and it.
+    fn scroll_lane(&self) -> f32 {
+        let Some(ui) = self.ui.upgrade() else { return 0. };
+        let theme = ui.global::<crate::Theme>();
+        theme.get_scroll_lane() + theme.get_scroll_gap()
+    }
+
+    /// How many tiles the view holds at the top (the shared scroll bar's `per-view`).
+    fn tiles_per_view(&self) -> i32 {
+        let view = if self.height > 0. { self.height } else { 1. };
+        self.laid.tiles.iter().filter(|t| t.rect.y < view).count().max(1) as i32
+    }
+
+    /// The tile at the top of the view (the shared scroll bar's `first`).
+    fn tiles_first(&self) -> i32 {
+        self.laid.tiles.iter().position(|t| t.rect.y + t.rect.h > self.scroll).unwrap_or(0) as i32
     }
 
     /// The FM operator view of the page shown, if it has one.
@@ -728,6 +759,9 @@ impl Screen {
         g.set_panels(Rc::new(VecModel::from(panels)).into());
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
+        g.set_tiles_total(self.laid.tiles.len() as i32);
+        g.set_tiles_per_view(self.tiles_per_view());
+        g.set_tiles_first(self.tiles_first());
         let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() { "Reading the parameters...".to_string() } else { self.message.clone() };
         g.set_message(message.into());
         match self.edit {
@@ -1643,6 +1677,14 @@ impl Screen {
         let page = (first.max(0) as usize / per.max(1)) * per.max(1);
         self.list_first = page.min(total.saturating_sub(1));
         self.list_cursor = self.list_first.min(total.saturating_sub(1));
+        self.show();
+    }
+
+    /// The grid's shared scroll bar: the view starts at tile `first` (a touch only; the cursor stays on
+    /// a shown row).
+    pub fn scroll_tiles(&mut self, first: i32) {
+        let view = if self.height > 0. { self.height } else { 405. };
+        self.scroll = self.laid.tiles.get(first.max(0) as usize).map_or(0., |t| t.rect.y).clamp(0., (self.laid.height - view).max(0.));
         self.show();
     }
 

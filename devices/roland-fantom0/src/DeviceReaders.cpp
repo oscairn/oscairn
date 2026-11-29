@@ -83,12 +83,12 @@ namespace oscairn::host
         auto lamps = std::make_shared<BmcLamps>( [link]( const uint8_t* frame, size_t size ) { return link->reader.send( frame, size ); } );
         return [named = std::move( named ), lamps]( const std::vector<Control::Lamp>& set ) {
             Control::Lamps r{ true, 0, {} };
-            std::vector<std::pair<uint16_t, bool>> numbers;
+            std::vector<std::pair<uint16_t, uint8_t>> numbers;
             for( const auto& l : set )
             {
                 const auto at = l.number ? named.end() : named.find( l.control );
-                if( l.number ) numbers.emplace_back( *l.number, l.on );
-                else if( at != named.end() ) numbers.emplace_back( at->second, l.on );
+                if( l.number ) numbers.emplace_back( *l.number, uint8_t( l.on ? 150 : 0 ) );
+                else if( at != named.end() ) numbers.emplace_back( at->second, uint8_t( l.on ? 150 : 0 ) );
                 else r.unknown.push_back( l.control );
             }
             const int sent = lamps->set( numbers );

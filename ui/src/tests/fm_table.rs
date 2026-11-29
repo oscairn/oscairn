@@ -884,15 +884,17 @@ fn a_page_that_scrolls_has_a_mark_and_one_that_fits_has_none() {
     let themes = all_themes();
     let odd = themes.iter().find(|t| t.id == "odd").expect("the odd theme");
     let mark_in = |s: &Screen| -> bool {
-        let accent = s.ui.global::<crate::Theme>().get_accent();
-        let (r, g, b) = (accent.red(), accent.green(), accent.blue());
-        // Some column in the last 40 pixels has a vertical run of 8 or more pixels of the accent.
-        (s.w - 40..s.w).any(|x| {
+        // The shared scroll bar's lane is at the grid's right edge: a column there shows its track as
+        // tall as the view (a great deal more than a touch target, where a slider's track is shorter),
+        // with the thumb in it. The lane is in the right half of the window.
+        let track = s.ui.global::<crate::Theme>().get_track();
+        let (r, g, b) = (track.red(), track.green(), track.blue());
+        (s.w / 2..s.w).any(|x| {
             let mut run = 0;
             (0..s.h).any(|y| {
                 let p = s.pixels[y * s.w + x];
                 run = if (p.r, p.g, p.b) == (r, g, b) { run + 1 } else { 0 };
-                run >= 8
+                run >= 100
             })
         })
     };

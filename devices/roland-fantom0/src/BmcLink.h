@@ -216,29 +216,32 @@ namespace oscairn::host
     /// word of kind 5 in a short frame of kind 6 from 0x00 to 0x75. Byte 1 the lamp's number's low
     /// seven bits; byte 2 its top three bits, the mode from bit 3 (1 lit, 0 off) and the level's bit
     /// 7 in bit 6; byte 3 the level's low seven bits. Lit is level 150, the app's for a button.
-    inline std::array<uint8_t, 12> bmcLamp( uint16_t lamp, bool on )
+    inline std::array<uint8_t, 12> bmcLamp( uint16_t lamp, uint8_t level )
     {
-        const uint8_t level = on ? 150 : 0;
-        return { 0x0c, 0x00, 0x75, 0x00, 0x85, uint8_t( lamp & 0x7F ), uint8_t( ( lamp >> 7 & 7 ) | ( on ? 1 << 3 : 0 ) | ( level >> 7 ) << 6 ), uint8_t( level & 0x7F ), 0, 0, 0, 4 };
+        return { 0x0c, 0x00, 0x75, 0x00, 0x85, uint8_t( lamp & 0x7F ), uint8_t( ( lamp >> 7 & 7 ) | ( level ? 1 << 3 : 0 ) | ( level >> 7 ) << 6 ), uint8_t( level & 0x7F ), 0, 0, 0, 4 };
     }
+    /// The on/off form: lit is the app's level 150, off is 0.
+    inline std::array<uint8_t, 12> bmcLamp( uint16_t lamp, bool on ) { return bmcLamp( lamp, uint8_t( on ? 150 : 0 ) ); }
 
-    /// The panel's lamps as last sent, each set by one whole-frame write through `send`: a lamp set
-    /// to what it already is sends nothing. At most `perSecond` frames a second (a bucket as deep):
+    /// The panel's lamps as last set, one whole frame per level change through `send`: a lamp set to
+    /// the level it already has sends nothing. At most `perSecond` frames a second (a bucket as deep):
     /// a call that would need more is refused whole. A frame `send` did not write leaves its lamp
     /// unknown, so the next call sends it again. One thread (the engine's control thread).
     class BmcLamps
     {
     public:
         using Send = std::function<bool( const uint8_t*, size_t )>;
-        explicit BmcLamps( Send send, double perSecond = 200 ) : send_( std::move( send ) ), perSecond_( perSecond ), tokens_( perSecond ) { lit_.fill( -1 ); }
-        /// Frames written; -1: refused, nothing sent.
-        int set( const std::vector<std::pair<uint16_t, bool>>& lamps );
+        explicit BmcLamps( Send send, double perSecond = 200 ) : send_( std::move( send ) ), perSecond_( perSecond ), tokens_( perSecond ) { level_.fill( unknown_ ); }
+        /// The last level (0-255) that was sent, or `unknown_` for a lamp never set here or whose
+        /// last write `send` failed. Frames written; -1: refused, nothing sent.
+        int set( const std::vector<std::pair<uint16_t, uint8_t>>& lamps );
 
     private:
+        static constexpr uint16_t unknown_ = 0xFFFF;
         Send send_;
         double perSecond_, tokens_;
         std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
-        std::array<int8_t, 1024> lit_; // -1 unknown
+        std::array<uint16_t, 1024> level_; // the last level sent, unknown_ if none
     };
 
     /// The link's MIDI sources, by sender address, in the order their inputs are listed: the keys

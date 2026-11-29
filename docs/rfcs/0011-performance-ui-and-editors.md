@@ -1047,6 +1047,19 @@ For advanced users:
 
 Built, with the scope, as the status below says; the desktop's controls for it are next.
 
+**Three states per part (issue 14).** A part is silent, deaf or off in three different ways, and
+a scene stores each: **mute** (`mutes`) silences where the part plays and its sends, nothing else:
+its notes still reach the plugins, so a key held while muted sounds when unmuted mid-note; **input
+off** (its note input wires, `enabled`) takes no new notes, and notes already held end normally,
+with no fallback: the part stays silent; **plugin disabled** (`off`) takes no new notes, plays held
+notes on until released, lets the tail ring out, then stops running the plugin: its CPU is freed
+(the Performance's estimate drops once it has rung out), while its state and memory are kept, so
+switching it on again restores the same sound without a reload. Admission when a Performance is
+opened counts every plugin, enabled or not. Selecting a scene never changes the Performance
+switch's rules: a new Performance always loads and held notes are released last. The Part page
+has an Input row and a Plugin row beside Mute. Leaving some parameters alone in a scene is
+[issue 317](https://github.com/oscairn/oscairn/issues/317)'s, not this.
+
 ### Scenes status
 
 **Plugins and wires switched off and on** implemented 2026-11-01 (`setNodeEnabled`,

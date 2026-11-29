@@ -140,10 +140,10 @@ fn list_screens_lay_out_again_when_the_theme_changes() {
     ui.global::<PlayState>().invoke_part_tapped(0);
     assert_eq!(ui.get_screen(), 4);
     check(&mut f, "part", &|ui| list(ui));
-    // The chain: Insert effects is three rows up from the end of the Part screen's list.
+    // The chain: Insert effects is four rows up from the end of the Part screen's list.
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     shell::act(Action::Confirm(None));
     assert_eq!(ui.get_screen(), 5);
     check(&mut f, "chain", &|ui| list(ui));
@@ -152,7 +152,7 @@ fn list_screens_lay_out_again_when_the_theme_changes() {
     // The sound chooser, once the library has answered.
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -3 });
+    shell::act(Action::Move { pane: None, by: -4 });
     shell::act(Action::Confirm(None));
     assert_eq!(ui.get_screen(), 6);
     let r = loop {

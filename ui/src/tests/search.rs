@@ -184,7 +184,7 @@ fn the_search_on_the_shell_uses_the_keyboard() {
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     shell::act(Action::Confirm(None));
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Move { pane: None, by: 1 });

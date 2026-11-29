@@ -71,7 +71,9 @@ A plugin can offer, and the host can show:
    screen and the dial always reach it.
 2. **The plugin's own UI,** in one or more **modes** it declares, each with the screen sizes it
    works at ([Screen sizes](#screen-sizes-and-fallback)).
-3. **The legacy window:** a CLAP GUI window, desktop only, as today.
+3. **The legacy window:** a CLAP GUI window, **desktop only**, as today. Desktop-toolkit
+   editors (JUCE or any other) are not supported on devices (decided 2026-11-29): on a device a
+   plugin shows its Oscairn device UI (a Wayland client, below) or the generated editor.
 
 Rule: the generated editor is never removed. A plugin may prefer its own UI, and the device shows
 it first where it fits, but the person can always switch to the generated one with one action
@@ -117,8 +119,7 @@ supervision, sandbox and budgets are reused, not invented.
 - **Wayland on devices, native windows on desktop (decided 2026-11-29).** Consistent with the
   apps' display path ([RFC 0022](0022-apps-and-requests.md), #158): the shell gets a small
   Wayland compositor that gives each UI module a surface below the top bar (which is always
-  the shell's). Standard toolkits (Slint, Qt, GTK, SDL, and JUCE-on-X11 through the worker's own X
-  server as RFC 0019 describes) already speak Wayland, so plugin UIs need no custom
+  the shell's). Standard toolkits (Slint, Qt, GTK, SDL) already speak Wayland, so plugin UIs need no custom
   transport and an author is not tied to one toolkit. There is no Oscairn surface protocol.
   The compositor's cost (memory, CPU per frame, latency beyond the shell's own screens) is
   unmeasured and is measured on the FANTOM-0 at step 7 and recorded here; software (shm) buffers
@@ -300,7 +301,7 @@ Layers, each usable alone:
    helpers, the focus map, theming and the desktop window for free. A C++ plugin with a Rust UI
    crate in its repository is normal; the template does it. Other toolkits use the spec and
    Wayland.
-5. **JUCE:** three tiers.
+5. **JUCE:** two tiers.
    - **Day one, no change:** a JUCE plugin is a CLAP (through JUCE's CLAP support or
      clap-juce-extensions); it keeps its own window on desktop and gets a generated editor
      on devices, richer if it declares module paths and hints
@@ -310,9 +311,6 @@ Layers, each usable alone:
      texts, and fills `oscairn.ui` hints (an envelope's parameters by name, as the generated
      editors already recognize), so the generated editor is good without edits. It does not
      turn a JUCE editor into a device UI.
-   - **A fixed-size JUCE editor on a device** is possible once RFC 0022's display path
-     exists (an X11 surface); it would declare one non-responsive mode with a large `min`, so
-     it shows only where it fits. Unverified; not promised by this RFC.
 6. **Docs and examples:** new chapters of [the porting guide](../plugin-porting.md) (a plugin
    UI, the channel, modes, input, export), one example per layer, and the reference plugin of
    step 14, a fully custom UI. The existing porting guide is kept current with every step, as

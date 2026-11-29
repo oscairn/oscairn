@@ -544,7 +544,7 @@ namespace oscairn
                 {"apps.connect",Any},{"apps.request",Any},{"apps.answer",Any},{"apps.pong",Any},
                 {"notes.send",Play},{"notes.controller",Play},{"notes.panic",Play},{"transport.set",Play},{"scenes.select",Play},{"controls.set",Play},{"pads.play",Play},{"pads.pressure",Play},
                 {"transport.get",Play|Edit},{"graph.get",Play|Edit},{"params.list",Play|Edit},{"params.get",Play|Edit},{"params.text",Play|Edit},{"pads.get",Play|Edit},
-                {"assignments.get",Play|Edit},{"assignments.link",Edit},{"assignments.latch",Edit},{"input.get",Play|Edit},{"input.set",Edit},{"harmony.get",Play|Edit},{"parts.meters",Play|Edit},{"wires.meters",Play|Edit},{"sounds.get",Play|Edit},{"effects.resources",Play|Edit},
+                {"assignments.get",Play|Edit},{"assignments.link",Edit},{"assignments.latch",Edit},{"assignments.reset",Edit},{"assignments.takeUp",Edit},{"assignments.controls",Play|Edit},{"input.get",Play|Edit},{"input.set",Edit},{"harmony.get",Play|Edit},{"parts.meters",Play|Edit},{"wires.meters",Play|Edit},{"sounds.get",Play|Edit},{"effects.resources",Play|Edit},
                 {"state.info",Play|Edit},{"window.info",Play|Edit},{"presets.list",Play|Edit},{"properties.list",Play|Edit},{"properties.get",Play|Edit},
                 {"transport",Play|Edit},{"params.changed",Play|Edit},{"graph.changed",Play|Edit},{"controls.changed",Play|Edit},
                 {"graph.add",Edit},{"graph.remove",Edit},{"graph.replace",Edit},{"graph.connect",Edit},{"graph.disconnect",Edit},{"graph.map",Edit},{"graph.unmap",Edit},
@@ -622,7 +622,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -1718,6 +1718,40 @@ namespace oscairn
                 c.setPolyAftertouch( mode == "poly" );
                 return R"({"accepted":true})";
             }
+            if( method == "assignments.reset" )
+            {
+                fields(p,{"control"});
+                try { c.resetControl(std::string(string(member(p,"control")))); }
+                catch( const std::invalid_argument& e ) { throw Failure{-32003,e.what()}; }
+                return R"({"accepted":true})";
+            }
+            if( method == "assignments.takeUp" )
+            {
+                fields(p,{"part"});
+                try { return "{\"added\":" + std::to_string(c.takeUp(integer(member(p,"part")))) + '}'; }
+                catch( const std::invalid_argument& e ) { throw Failure{-32003,e.what()}; }
+            }
+            if( method == "assignments.controls" )
+            {
+                fields(p,{"part"});
+                auto target = [](const Assignment& a) { return "{\"kind\":\"" + std::string(assignmentKinds[size_t(a.kind)]) + "\",\"node\":" + std::to_string(a.node) + ",\"param\":" + std::to_string(a.param) + ",\"id\":" + std::to_string(a.id) + '}'; };
+                std::vector<std::string> out;
+                try
+                {
+                    for( const auto& s : c.controlStates(member(p,"part") ? integer(member(p,"part")) : 0) )
+                    {
+                        std::vector<std::string> also, parts;
+                        for( const auto& a : s.also ) also.push_back(target(a));
+                        for( const auto& [part,a] : s.parts ) parts.push_back("{\"part\":" + std::to_string(part) + ",\"target\":" + target(a) + '}');
+                        out.push_back("{\"control\":" + quote(s.control) + ",\"function\":" + quote(s.function) + ",\"follows\":" + quote(s.follows) + ",\"status\":" + quote(s.status) +
+                                      ",\"default\":{\"target\":" + target(s.defaultTarget) + ",\"label\":" + quote(s.defaultLabel) + ",\"layer\":" + quote(s.defaultLayer) + "},\"target\":" + target(s.target) +
+                                      ",\"label\":" + quote(s.label) + ",\"layer\":" + quote(s.layer) + ",\"also\":" + join(also) + ",\"parts\":" + join(parts) + ",\"passes\":" + ( s.passes ? "true" : "false" ) +
+                                      ",\"unlinked\":" + ( s.unlinked ? "true" : "false" ) + ",\"momentary\":" + ( s.momentary ? "true" : "false" ) + '}');
+                    }
+                }
+                catch( const std::invalid_argument& e ) { throw Failure{-32003,e.what()}; }
+                return "{\"controls\":" + join(out) + '}';
+            }
             if( method == "assignments.link" )
             {
                 fields(p,{"control","linked"});
@@ -1727,7 +1761,7 @@ namespace oscairn
             }
             if( method == "assignments.set" )
             {
-                fields(p,{"control","kind","node","param","id","part","passes"});
+                fields(p,{"control","kind","node","param","id","part","passes","stack"});
                 Assignment t;
                 const auto kind = string(member(p,"kind"));
                 const auto at = std::find_if(assignmentKinds.begin(), assignmentKinds.end(), [&](const char* k) { return kind == k; });
@@ -1735,7 +1769,13 @@ namespace oscairn
                 t.kind = Assignment::Kind(at - assignmentKinds.begin());
                 if( t.kind == Assignment::Kind::Parameter ) { t.node = node(c,member(p,"node")); t.param = integer(member(p,"param")); }
                 else if( t.kind != Assignment::Kind::None && t.kind != Assignment::Kind::Panic ) t.id = integer(member(p,"id"));
-                try { c.assign(std::string(string(member(p,"control"))),t,member(p,"part") ? integer(member(p,"part")) : 0,member(p,"passes") ? boolean(member(p,"passes")) : false); }
+                const bool stack = member(p,"stack") && boolean(member(p,"stack"));
+                if( stack && member(p,"part") && integer(member(p,"part")) ) invalid("stack adds to the Performance's assignments: part is 0");
+                try
+                {
+                    if( stack ) c.addAssignment(std::string(string(member(p,"control"))),t);
+                    else c.assign(std::string(string(member(p,"control"))),t,member(p,"part") ? integer(member(p,"part")) : 0,member(p,"passes") ? boolean(member(p,"passes")) : false);
+                }
                 catch( const std::invalid_argument& e ) { throw Failure{-32003,e.what()}; }
                 return R"({"accepted":true})";
             }

@@ -241,6 +241,11 @@ add_test(NAME control-plugin-check-note-effect-edit COMMAND oscairn-plugin-check
 add_executable(oscairn-admission-test tests/admission.cpp)
 target_link_libraries(oscairn-admission-test PRIVATE oscairn_control)
 add_test(NAME control-admission COMMAND oscairn-admission-test $<TARGET_FILE:kick-clap-fixture-normal>)
+# Issue 360: apps kept in memory (reserved, locked), let go before a Performance switch's steps, the refusal that names them.
+add_executable(oscairn-apps-kept-test tests/apps_kept.cpp)
+target_link_libraries(oscairn-apps-kept-test PRIVATE oscairn_control)
+add_test(NAME control-apps-kept COMMAND oscairn-apps-kept-test $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(control-apps-kept PROPERTIES TIMEOUT 60)
 add_executable(oscairn-estimates-test tests/estimates.cpp)
 target_link_libraries(oscairn-estimates-test PRIVATE oscairn_control_json oscairn_control)
 add_test(NAME control-estimates COMMAND oscairn-estimates-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-voice-fixture>)

@@ -157,6 +157,7 @@ namespace
             }
             return false;
         };
+        auto running_ = [&](LocalClient& c, const std::string& app) { return c.call("memory.state").find("\"app\":\"" + app + "\"") != std::string::npos; };
         auto number = [](const std::string& reply, const char* field) { const auto at = reply.find(std::string("\"") + field + "\":"); return at == std::string::npos ? 0 : std::stoi(reply.substr(at + std::strlen(field) + 3)); };
         clientWhileRendering(f, [&] {
             check(host.call("apps.connect", R"({"app":"com.example.setlist","permissions":["play"]})").find(R"("app":"com.example.setlist")") != std::string::npos, "apps.connect answers");
@@ -242,6 +243,39 @@ namespace
             released = false;
             for(int i = 0; i < 60 && !released; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); released = !settings(); }
             check(released, "a shell gone without memory.closed releases what it launched");
+            // Issue 360: an app reserves only itself, the player's lock and letting go are the host's; an app let go is asked to
+            // save first (apps.requested, app.save), has a bounded time to answer, and its host is then told to close it.
+            host.call("apps.connect", R"({"app":"com.example.saver","permissions":["play"]})");
+            LocalClient saver; saver.adopt(host.takeDescriptor());
+            host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})");
+            check(saver.call("memory.reserve", R"({"reason":"playing"})").find(R"("reserved":true)") != std::string::npos, "an app reserves itself");
+            check(saver.call("memory.reserve", R"({"app":"com.example.other","reason":"playing"})").find("only itself") != std::string::npos, "and no other app");
+            check(saver.call("memory.lock", R"({"app":"com.example.saver"})").find("system") != std::string::npos, "the lock is not an app's");
+            auto state = host.call("memory.state");
+            check(state.find(R"("reason":"playing","locked":false)") != std::string::npos, "memory.state reports the reason: " + state);
+            check(host.call("memory.lock", R"({"app":"com.example.saver"})").find(R"("locked":true)") != std::string::npos && host.call("memory.state").find(R"("locked":true)") != std::string::npos, "the host locks it");
+            check(host.call("memory.letGo", R"({"app":"com.example.saver"})").find("only the player's override") != std::string::npos && running_(host, "com.example.saver"), "a reserved, locked app is not let go");
+            for(const bool answers : {true, false})
+            {
+                std::atomic<bool> done{false};
+                std::thread appSide([&] {
+                    while(!done)
+                    {
+                        try { saver.poll(); } catch(const std::exception&) { return; }
+                        for(const auto& n : saver.takeNotifications())
+                            if(answers && n.find("app.save") != std::string::npos) saver.call("apps.answer", "{\"request\":" + std::to_string(number(n, "request")) + R"(,"result":"saved"})");
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                });
+                const auto began = std::chrono::steady_clock::now();
+                const auto reply = host.call("memory.letGo", R"({"app":"com.example.saver","force":true})", 6000);
+                const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+                done = true; appSide.join();
+                check(reply.find(R"("letGo":true)") != std::string::npos && !running_(host, "com.example.saver"), "a forced let-go frees the app: " + reply);
+                check(answers ? took < 1000 : took >= 1900 && took < 4000, std::string(answers ? "an app that saves is let go at once: " : "one that does not is let go after its time: ") + std::to_string(took) + " ms");
+                check(heard(host, "apps.letGo"), "the host is told to close it");
+                if(answers) { host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})"); }
+            }
         });
         check(f.server.clients() == 1, "the host remains");
     }

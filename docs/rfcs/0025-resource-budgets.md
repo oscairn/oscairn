@@ -752,6 +752,25 @@ reason, which the shell shows. Freeing a prepared Performance destroys its
 plugins, or stops their worker processes, on the control thread; that is not timed here.
 Instances kept warm in workers are stopped on a thread of their own (above).
 
+### Apps kept in memory (issue 360)
+
+A running app is let go to make room only when nothing keeps it. Two things keep one: the app's
+own **reservation**, made while it does work that must not stop (a reason the engine shows:
+`playing`, `recording`), which it ends or which ends with the app; and the **player's lock**, set
+and cleared from the switcher. Both count as committed memory (an app's reservation already does);
+the always-available apps stay as ever. A device profile's `compute.reservedAppMemory` caps what
+apps' own reservations may hold in all; a reservation past it is refused with the reason. The
+player's override lets a kept app go all the same (`memory.letGo` with `force`).
+
+At a Performance switch that does not fit beside the outgoing one, the order is: unreserved,
+unlocked apps, largest first, only as many as the room needs; then the outgoing Performance in its
+steps ([#330](https://github.com/oscairn/oscairn/issues/330)); a reserved or locked app never. If
+the incoming Performance cannot fit even with the outgoing one gone because kept apps hold the
+memory, the switch is refused, naming them, and the old Performance stays (the owner,
+2026-11-28: the one exception to "the new Performance always loads"); nothing is let go for a
+switch that cannot happen. An app let go is asked to save first (`app.save`), has two seconds to
+answer, and is then closed by its host.
+
 ### Locking
 
 At `instrument` and above (RFC 0027 already asks for locked memory), the engine and every worker

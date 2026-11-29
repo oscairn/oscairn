@@ -320,7 +320,7 @@ namespace oscairn
                 closeOnExec(fds[1]);
                 std::unique_ptr<Peer> peer;
                 try{peer=std::make_unique<Peer>(fds[0],s.control,s.nextPeer++);}catch(...){::close(fds[1]);throw;}
-                peer->app=app;peer->main=from.app.empty();peer->host=from.app.empty()?from.id:from.host;
+                peer->app=app;peer->rpc.app(app);peer->main=from.app.empty();peer->host=from.app.empty()?from.id:from.host;
                 // The other end in flight with no process holding it (sent, and the copy sent closed,
                 // before the host reads it) the kernel may take for garbage when any Unix socket
                 // closes meanwhile, and shut it: the app reads EOF at once. A copy is held here
@@ -605,9 +605,26 @@ namespace oscairn
                 }
             }
         }
-        explicit Impl(Control& c):control(c){helper=std::thread([this]{help();});}
+        // Issue 360: a Performance switch lets an app go. It is told first (apps.requested, action app.save, from nobody) and has
+        // saveWait to answer with anything; then its host is told to close it (apps.letGo). Runs on the control thread inside the
+        // request, where `transport` is let go, so the helper delivers the notice and takes the answer.
+        static constexpr auto saveWait=std::chrono::milliseconds(2000);
+        void letGo(const std::string& app)
+        {
+            std::unique_lock lock(transport);
+            auto* to=relay.find([&](const Peer& p){return p.main && p.app==app;});
+            if(!to)return;
+            const auto n=nextRequest++;const auto host=to->host;
+            requests[n]={0,to->id};
+            to->notice("apps.requested","{\"request\":"+std::to_string(n)+",\"app\":\"\",\"action\":\"app.save\",\"argument\":\"letGo\"}");
+            for(const auto until=Clock::now()+saveWait;requests.count(n) && Clock::now()<until;){lock.unlock();std::this_thread::sleep_for(std::chrono::milliseconds(5));lock.lock();}
+            requests.erase(n); // answered, or the time is up
+            if(auto* h=relay.find([&](const Peer& p){return p.id==host;}))h->notice("apps.letGo","{\"app\":"+quote(app)+'}');
+        }
+        explicit Impl(Control& c):control(c){helper=std::thread([this]{help();});c.onAppLetGo([this](const std::string& app){letGo(app);});}
         ~Impl()
         {
+            control.onAppLetGo({});
             {std::lock_guard g(runMutex);stopping=true;}
             runStarted.notify_one();helper.join();
             watch.reset(); // before the sockets it watches close

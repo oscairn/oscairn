@@ -10,6 +10,7 @@
 #include <oscairn-clap/ui.h>
 
 #include <array>
+#include <functional>
 #include <string>
 #include <map>
 #include <mutex>
@@ -244,14 +245,16 @@ namespace oscairn
         // the memory the system must keep available (Linux's MemAvailable); below it instances kept
         // warm are let go, oldest and largest first, and a Performance about to load lets go of those
         // it does not use until its estimate fits above it. 0: not watched.
-        struct Budget { double cpu = 0; uint64_t memory = 0; uint64_t device = 0, system = 0, floor = 0, margin = 0, available = 0; };
+        struct Budget { double cpu = 0; uint64_t memory = 0; uint64_t device = 0, system = 0, floor = 0, margin = 0, available = 0, appCap = 0; }; // appCap: most that apps' own reservations may hold in all (0: none set)
         virtual void setBudget(const Budget& budget) = 0;
         // The UI's own resident memory, reserved beside `system` (which holds the OS and the
         // engine's base): each UI sends its own when it starts, replacing the last; a budget set
         // later keeps it. std::invalid_argument when it does not fit beside the floor and margin.
         virtual void setShellMemory(uint64_t bytes) = 0;
         // An app's memory reservation (RFC 0025): what it needs to open and do its job.
-        struct AppMemory { std::string app; uint64_t reserve = 0; };
+        // reason: why the app reserves itself now ("playing", "recording"), empty when it does not; locked: the player's lock.
+        // Either keeps a running app from being let go (issue 360).
+        struct AppMemory { std::string app; uint64_t reserve = 0; std::string reason; bool locked = false; };
         // The always-available apps, reserved whether they run or not, so they always open.
         // Checked as a launch of the apps added; std::invalid_argument with the reason when they
         // do not fit beside the floor or what is committed.
@@ -265,6 +268,17 @@ namespace oscairn
         struct Launch { bool admitted = false, offerNext = false; std::string reason; };
         virtual Launch launchApp(const AppMemory& app, bool dropNext = false) = 0;
         virtual void appClosed(const std::string& app) = 0;
+        // Issue 360. An app reserves itself while it does work that must not be interrupted (reason: playing, recording)
+        // and ends it (an empty reason); the player locks and unlocks an app. A running app only; both end with it.
+        // std::invalid_argument with why it is refused: not running, or past budget.appCap in all.
+        virtual void reserveApp(const std::string& app, const std::string& reason) = 0;
+        virtual void lockApp(const std::string& app, bool locked) = 0;
+        // Lets a running app go: it is told first and has a short bounded time to save, then its host is told to close it and its
+        // memory is free. Refused (std::invalid_argument) for one reserved or locked unless `force`, the player's override.
+        virtual void letGoApp(const std::string& app, bool force = false) = 0;
+        // Called, on the control thread, for an app a Performance switch lets go, before it is: the app is told and given
+        // a short bounded time to save. The transport's; without one an app is let go at once.
+        virtual void onAppLetGo(std::function<void(const std::string& app)> notify) = 0;
         // The memory classes now: reserved, the committed share, committed in use (open, ringing
         // and a committed next entry), opportunistic held (a next entry prepared to cut); the
         // budget's `available` floor and what the system has available now (0: not known here).

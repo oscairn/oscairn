@@ -244,7 +244,7 @@ Catalog:
 ![Library](docs/images/desktop/library.png)
 
 Home was captured with `--snapshot`; the others by the `desktop-shell` test, with its own test
-Performance and library.
+Performance and library (the JUCE Library app they show is gone, #285; the Rust UI has the app now).
 
 ### Panel layouts
 

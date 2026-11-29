@@ -12,7 +12,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OSCAIRN_SOURCE_COMMIT");
     let mut code = String::new();
     // Each built-in by its id: a profile's file name, a theme's folder name.
-    for (name, dir, file) in [("PROFILES", "../hosts/standalone/profiles", ""), ("THEMES", "../hosts/standalone/themes", "theme.json")] {
+    for (name, dir, file) in [("PROFILES", "../hosts/common/profiles", ""), ("THEMES", "../hosts/common/themes", "theme.json")] {
         println!("cargo:rerun-if-changed={dir}");
         let mut found: Vec<(String, String)> = std::fs::read_dir(dir)
             .expect("the JUCE app's profiles and themes")
@@ -33,7 +33,7 @@ fn main() {
         writeln!(code, "];").unwrap();
     }
     // The theme a device shows when neither the user nor its profile chose one.
-    let default = std::fs::read_to_string("../hosts/standalone/themes/default").expect("themes/default");
+    let default = std::fs::read_to_string("../hosts/common/themes/default").expect("themes/default");
     writeln!(code, "pub const DEFAULT_THEME: &str = {:?};", default.trim()).unwrap();
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("built_in.rs"), code).unwrap();
 }

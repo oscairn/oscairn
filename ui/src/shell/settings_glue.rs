@@ -5,18 +5,6 @@
 
 use super::*;
 
-/// Whether Home's Settings tile opens the Rust app: it does (Settings is ported whole). `OSCAIRN_UI_SETTINGS=0` hands the tile over to the JUCE
-/// app again (a fault found on the device); `OSCAIRN_UI_SETTINGS=1` opens the Rust app whatever `PORTED` says.
-const PORTED: bool = true;
-
-pub(super) fn in_rust() -> bool {
-    match std::env::var_os("OSCAIRN_UI_SETTINGS") {
-        Some(v) if v == "0" => false,
-        Some(v) if !v.is_empty() => true,
-        _ => PORTED,
-    }
-}
-
 /// The theme the user's choice names was shown by the watcher of `appearance.txt` (another program chose it): the
 /// Appearance page marks it.
 pub fn theme_followed() {
@@ -77,12 +65,6 @@ impl App {
             settings_app::Outcome::Stay => {}
         }
     }
-}
-
-/// Tests: whether Home's Settings tile opens the Rust app (it does not, until the whole app is built).
-#[cfg(test)]
-pub fn settings_in_rust(on: bool) {
-    with_app(|a| a.settings_in_rust = on)
 }
 
 /// Tests: the folders the Settings app keeps the theme and the top bar's choice in, and the themes it lists.

@@ -7,7 +7,7 @@
 # runs the ui-rust job (--ui) and skips the C++ builds only if it touches nothing else.
 #   tools/ci-skippable.sh            names on stdin: build=true|false (the C++ builds)
 #   tools/ci-skippable.sh --ui       names on stdin: ui=true|false (the ui-rust job: ui/, what ui/build.rs embeds
-#                                    from hosts/standalone/profiles, themes and icons, and .github/, the workflow itself)
+#                                    from hosts/common/profiles and themes, hosts/standalone/icons, and .github/, the workflow itself)
 #   tools/ci-skippable.sh --self-test
 set -eu
 
@@ -24,7 +24,7 @@ decide_ui() {
   awk 'BEGIN { n = 0; ui = 0 }
     NF == 0 { next }
     { n++ }
-    $0 ~ /^ui\// || $0 ~ /^hosts\/standalone\/(profiles|themes|icons)\// || $0 ~ /^\.github\// { ui = 1 }
+    $0 ~ /^ui\// || $0 ~ /^hosts\/(common\/(profiles|themes)|standalone\/icons)\// || $0 ~ /^\.github\// { ui = 1 }
     END { print (n == 0 || ui) ? "ui=true" : "ui=false" }'
 }
 
@@ -33,7 +33,7 @@ if [ "${1:-}" = "--ui" ]; then decide_ui; exit; fi
 if [ "${1:-}" = "--self-test" ]; then
   checkui() { [ "$(printf '%s\n' "$2" | decide_ui)" = "ui=$1" ] || { echo "self-test failed (ui): $2 gave the wrong answer" >&2; exit 1; }; }
   checkui true 'ui/src/main.rs'
-  checkui true 'hosts/standalone/themes/default/theme.json'
+  checkui true 'hosts/common/themes/default/theme.json'
   checkui true '.github/workflows/ci.yml'
   checkui false 'core/control/src/setlist.cpp'
   checkui true 'hosts/standalone/icons/undo-2.svg'

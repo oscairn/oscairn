@@ -97,18 +97,11 @@ impl Shelf {
     }
 }
 
-// Home's tile hands over to the JUCE app until the whole app is built; with the switch on it is the Rust one, with the
-// bar's title, Back and the tabs (S1).
+// Home's tile opens the Rust app, with the bar's title, Back and the tabs (S1).
 #[test]
-fn the_tile_opens_the_rust_app_only_when_it_is_switched_on() {
+fn the_tile_opens_the_rust_app() {
     let mut s = Shelf::new("settings-tile");
     let ui = s.ui();
-    shell::settings_in_rust(false);
-    ui.global::<crate::HomeState>().invoke_tapped(3);
-    assert_eq!((ui.get_screen(), ui.get_opening().as_str(), shell::handover()), (2, "Settings", Some("settings")), "the JUCE app, as before");
-    shell::goto(shell::Screen::Home);
-    s.serve();
-    shell::settings_in_rust(true);
     ui.global::<crate::HomeState>().invoke_tapped(3);
     s.serve();
     assert_eq!(ui.get_screen(), 14);

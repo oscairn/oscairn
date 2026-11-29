@@ -2,22 +2,17 @@
 //
 // What the device's screens draw (RFC 0045: on the FANTOM-07 the app's drawing slows the audio
 // in other processes), counted by PaintCounter: the screens as the app shows them on that
-// profile's 1280 x 720 panel (its scale, the panel's layout under Home and the apps' frames; the
-// Setlist and Settings in windows of their own, as their processes have), against a real engine
-// session over the control socket without an audio device. Each screen is left untouched, when
-// it draws nothing; then the Library's list scrolls, and pages as a panel's buttons would page it.
-// Prints a line for each.
+// profile's 1280 x 720 panel (its scale, the panel's layout under Home and the apps' frames),
+// against a real engine session over the control socket without an audio device. Each screen
+// is left untouched, when it draws nothing. Prints a line for each.
 //   oscairn_ui_draw_test PLUGIN_DIR SCANNER THEMES LAYOUT PROFILE
 #include "../DeviceScreen.h"
 #include "../Launcher.h"
-#include "../LibraryPane.h"
 #include "../PaintCounter.h"
 #include "../Panel.h"
 #include "../PartsModel.h"
 #include "../PlayView.h"
-#include "../Profile.h"
-#include "../Setlist.h"
-#include "../apps/settings/Frame.h"
+#include "../../common/Profile.h"
 #include "oscairn/local_socket.h"
 #include "oscairn/session.h"
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -183,92 +178,6 @@ int main(int argc, char** argv)
                 panel.overlay(nullptr);
             }
 
-            // The Library, at rest, then its list scrolled a little at a time at 60 Hz, as a finger drags it.
-            {
-                standalone::Actions actions;
-                standalone::LibraryPane library(engine, actions, standalone::LibraryPane::Mode::Play);
-                standalone::AppFrame frame(engine, "Library", library, shell);
-                standalone::setDesktopMode(frame, 2);
-                panel.overlay(&frame);
-                check(wait([&] { return library.items().size() == 120; }), "the Library lists the test's Performances");
-                atRest("Library, at rest", window);
-                // Its whole view drawn again ten times, as a change of what it lists draws it: the time a frame.
-                {
-                    start();
-                    for(int i = 0; i < 10; ++i) { library.repaint(); pump(60); }
-                    const auto c = counter.counts(window);
-                    std::printf("%-26s %6d frames %10lld pixels %7.2f ms a frame\n", "Library, its view redrawn", c.frames, (long long) c.pixels, c.frames ? c.ms / c.frames : 0.0);
-                }
-                auto* box = [&]() -> juce::ListBox* { for(auto* c : library.getChildren()) if(auto* b = dynamic_cast<juce::ListBox*>(c)) return b; return nullptr; }();
-                check(box != nullptr && box->getViewport() != nullptr, "the Library's list");
-                if(box)
-                {
-                    start();
-                    const auto began = juce::Time::getMillisecondCounterHiRes();
-                    for(int step = 1; step <= 120; ++step)
-                    {
-                        box->getViewport()->setViewPosition(0, step * 6);
-                        while(juce::Time::getMillisecondCounterHiRes() < began + step * 1000.0 / 60) juce::MessageManager::getInstance()->runDispatchLoopUntil(1);
-                    }
-                    const auto seconds = (juce::Time::getMillisecondCounterHiRes() - began) / 1000.0;
-                    const auto c = counter.counts(window);
-                    const auto scrolling = rate(c, seconds);
-                    report("Library, scrolling", scrolling);
-#if JUCE_LINUX
-                    check(scrolling.frames <= standalone::deviceFrameRate + 1, "scrolling draws at most the device's frame rate"); // elsewhere the system paces painting
-#endif
-                    const auto view = box->getViewport()->getScreenBounds();
-                    const auto area = view.getWidth() * double(view.getHeight()) * screen.scale() * screen.scale();
-                    std::printf("%-26s %6.0f pixels and %.2f ms a frame; the list's view is %.0f\n", "", c.frames ? double(c.pixels) / c.frames : 0.0, c.frames ? c.ms / c.frames : 0.0, area);
-                    check(c.frames > 0 && double(c.pixels) / c.frames <= area * 1.1, "scrolling draws the list's view and little else");
-                }
-                // Paging, for a panel without touch scrolling: a page is the rows shown less one, held at the ends.
-                if(box)
-                {
-                    auto* view = box->getViewport();
-                    const int row = box->getRowHeight(), rows = view->getViewHeight() / row - 1, end = view->getViewedComponent()->getHeight() - view->getViewHeight();
-                    view->setViewPosition(0, 0);
-                    const auto selected = box->getSelectedRows();
-                    library.scrollPage(1);
-                    check(view->getViewPositionY() == rows * row, "a page down moves the rows shown less one");
-                    library.scrollPage(2);
-                    check(view->getViewPositionY() == std::min(end, 3 * rows * row), "two more pages");
-                    library.scrollPage(1000);
-                    check(view->getViewPositionY() == end, "and no further than the end");
-                    library.scrollPage(-1000);
-                    check(view->getViewPositionY() == 0, "nor back past the top");
-                    check(box->getSelectedRows() == selected, "and the selection stays");
-                }
-                // The cursor, as a panel's dial moves it (a ListAction, as the engine's navigation arrives): a move within the rows shown
-                // draws the row it left and the one it entered, so ten moves are ten times two rows, not ten lists; and nothing at rest.
-                if(box)
-                {
-                    box->getViewport()->setViewPosition(0, 0);
-                    standalone::ListAction one; one.steps = 1;
-                    standalone::ListCursor::act(one); // the cursor appears at the first row
-                    pump(200);
-                    const double row = box->getRowHeight() * double(box->getVisibleRowWidth()) * screen.scale() * screen.scale();
-                    const auto view = box->getViewport()->getScreenBounds();
-                    const double list = view.getWidth() * double(view.getHeight()) * screen.scale() * screen.scale();
-                    const int inView = int(box->getViewport()->getViewHeight() / box->getRowHeight()), moves = std::max(1, inView - 2); // ten, where the screen shows as many rows
-                    start();
-                    for(int i = 0; i < moves; ++i) { standalone::ListCursor::act(one); pump(60); }
-                    auto c = counter.counts(window);
-                    std::printf("%-26s %6d frames %10lld pixels for %d moves: a row is %.0f, the list's view %.0f\n", "Library, cursor moves", c.frames, (long long) c.pixels, moves, row, list);
-                    check(c.frames >= 1 && double(c.pixels) <= moves * 2 * row * 1.2, "cursor moves in sight draw two rows each, not the list");
-                    // Past the last row shown the view turns a page: once, the view drawn once, not a row at a time.
-                    start();
-                    standalone::ListCursor::act(one); standalone::ListCursor::act(one); standalone::ListCursor::act(one); pump(200);
-                    c = counter.counts(window);
-                    std::printf("%-26s %6d frames %10lld pixels for moves over a page's end\n", "Library, cursor pages", c.frames, (long long) c.pixels);
-                    check(box->getViewport()->getViewPositionY() > 0 && double(c.pixels) <= list * 1.1 + 2 * 3 * row, "a move past the rows shown turns a page: the view drawn again once");
-                    atRest("Library, cursor shown", window);
-                    standalone::ListCursor::act(standalone::ListAction{standalone::ListAction::Kind::Cancel, -1, 0});
-                    box->getViewport()->setViewPosition(0, 0);
-                }
-                panel.overlay(nullptr);
-            }
-
             // The Performance app: Play.
             {
                 standalone::PerformanceApp app(engine, argv[2]);
@@ -292,29 +201,6 @@ int main(int argc, char** argv)
             }
             window.removeFromDesktop();
 
-            // The Setlist and Settings: processes of their own, each with a window over the shell's frame.
-            auto own = [&](juce::Component& view) {
-                standalone::setDense(view);
-                standalone::setDesktopMode(view, 2);
-                view.setBounds(0, 0, width, height - standalone::TopBar::heightFor(window));
-                view.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-                view.setVisible(true);
-                counter.watch(); // now: on macOS the change of renderer paints it all again
-            };
-            {
-                standalone::Actions actions;
-                standalone::SetlistPane setlist(engine, actions);
-                setlist.create("Saturday");
-                own(setlist);
-                atRest("Setlist, at rest", setlist);
-                setlist.removeFromDesktop();
-            }
-            {
-                standalone::settings::Frame settings(engine, profile);
-                own(settings);
-                atRest("Settings, at rest", settings);
-                settings.removeFromDesktop();
-            }
             // OSCAIRN_UI_PAINT_LOG's counter: a line a second on stderr for a window that drew.
             {
                 counting.reset();

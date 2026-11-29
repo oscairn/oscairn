@@ -495,7 +495,7 @@ mod tests {
 
     /// A real font file from the built-in dark theme, so `load_folder`'s font check passes.
     fn font() -> Vec<u8> {
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/standalone/themes/oscairn-dark/fonts/Inter-Regular.ttf")).unwrap()
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/common/themes/oscairn-dark/fonts/Inter-Regular.ttf")).unwrap()
     }
 
     /// A theme.json a folder of that id and name would hold, with its font files in `fonts/`.

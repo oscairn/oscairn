@@ -362,7 +362,6 @@ pub(super) fn one_library(name: &str, display: &str, count: usize) -> Shelf {
     fit_to_window();
     let mut s = Shelf::new(name);
     let ui = s.ui();
-    shell::library_in_rust(true);
     s.f.screen.resize(1280, 720);
     s.f.screen.set_scale(1.55);
     theme::apply(&ui, &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));

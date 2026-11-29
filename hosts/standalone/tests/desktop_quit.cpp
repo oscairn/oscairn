@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Unsaved changes asked about before quitting, and before the Library opens another, against a
+// Unsaved changes asked about before quitting, against a
 // real engine session over the control socket, without an audio device: Save, Don't Save and
 // Cancel; a save that fails stays; nothing asked when nothing is unsaved.
 //   oscairn_desktop_quit_test PLUGIN_DIR
-#include "../LibraryPane.h"
+#include "../SavePerformance.h"
 #include "../PartsModel.h"
 #include "oscairn/local_socket.h"
 #include "oscairn/session.h"
@@ -114,24 +114,12 @@ int main(int argc, char** argv)
             check(quit() && modal() && modal()->getName() == "Save changes to Kept before quitting?", "asked about Kept");
             answer(1);
             check(wait([&] { return quits == 1; }) && !modal() && !unsaved(), "Save saved over it and quit, with no name asked");
-            // Opening another from the Library asks the same; Cancel keeps the open one, Don't Save opens it.
-            standalone::Actions actions;
-            standalone::LibraryPane pane(engine, actions, standalone::LibraryPane::Mode::Play);
-            pane.search("Kept");
-            check(wait([&] { pane.refresh(); return pane.items().size() == 1; }), "the Library lists Kept");
-            check(edit("Pads"), "an edit before opening another");
-            pane.choose(0);
-            check(modal() && modal()->getName() == "Save changes to Kept before opening Kept?", "opening one from the Library asks first");
-            answer(0);
-            check(!modal() && !engine.jobRunning() && unsaved(), "Cancel opens nothing");
-            pane.choose(0); answer(2);
-            check(wait([&] { return !engine.jobRunning() && !unsaved(); }), "Don't Save opens it, its changes gone");
         }
         running = false;
         control.join();
     }
     std::filesystem::remove(socket);
     data.deleteRecursively();
-    if(!failures) std::puts("ok: unsaved changes are asked about before quitting and before opening another");
+    if(!failures) std::puts("ok: unsaved changes are asked about before quitting");
     return failures ? 1 : 0;
 }

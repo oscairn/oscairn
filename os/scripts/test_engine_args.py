@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests engine-args.py: a headless session gives the engine the options the app would (the same
-lists desktop-profile checks for the app), and a profile without a screen is headless."""
+lists common-profile checks for the app), and a profile without a screen is headless."""
 import importlib.util
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ here = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("engine_args", here / "engine-args.py")
 engine = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(engine)
-profiles = here.parents[1] / "hosts/standalone/profiles"
+profiles = here.parents[1] / "hosts/common/profiles"
 load = lambda name: json.load(open(profiles / f"{name}.json"))
 
 fantom = load("fantom-07")

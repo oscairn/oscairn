@@ -9,7 +9,7 @@ from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 
 here = Path(__file__).resolve().parent
-fonts = here.parent / "hosts/standalone/themes/oscairn-classic/fonts"
+fonts = here.parent / "hosts/common/themes/oscairn-classic/fonts"
 dark, light, muted, accent = "#15171c", "#f3efe8", "#9a9ca4", "#f29a3f"
 
 def text(string, font, size, x, baseline, fill, tracking=0.0):

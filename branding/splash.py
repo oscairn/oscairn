@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 here = Path(__file__).resolve().parent
-font = here.parent / "hosts/standalone/themes/oscairn-classic/fonts/Inter-Bold.ttf"
+font = here.parent / "hosts/common/themes/oscairn-classic/fonts/Inter-Bold.ttf"
 background, light = "#15181D", "#f3efe8"  # the classic theme's background; the mark's light
 width, height, ss = 1280, 720, 4  # drawn 4 times larger, then scaled down for smooth edges
 mark_size, gap, text_size = 220, 36, 84

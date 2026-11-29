@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Settings app (RFC 0022; hosts/standalone/apps/settings/ is the reference, ui/SETTINGS-APP.md the checklist):
+//! The Settings app (RFC 0022; hosts/standalone/apps/settings/ (deleted in #285) was the reference, ui/SETTINGS-APP.md the checklist):
 //! the pages a player sets the instrument with, each of a kind (universal, per desktop OS, per hardware target) and
 //! shown only where the device profile says it applies: Appearance (the theme), Top bar, MIDI controllers, Audio,
 //! Package repositories, Signing keys and About.

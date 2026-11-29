@@ -1374,8 +1374,8 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   `reason` (empty when not reserved) and `locked`. A reserved or locked app is never let go for a
   Performance switch or launch. At a switch that does not fit, the order is: the outgoing
   Performance's silent plugins (the #330 steps' first stage), then unreserved, unlocked running
-  apps, the oldest first (by when each started: the engine does not know when the player last used
-  one) and only as many as needed, then the steps that cut sounding notes. So a switch the silent
+  apps, the least recently used first (by when each was last in front, `apps.front`, or started)
+  and only as many as needed, then the steps that cut sounding notes. So a switch the silent
   plugins make room for lets no app go. A switch that kept apps leave no room for even with the
   outgoing Performance gone fails (`performance.load`, -32005) with a message naming them, the old
   Performance staying. The whole sequence is planned first, memory and CPU both judged with the
@@ -1393,6 +1393,9 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   is neither told nor waited for. `memory.letGo {app, force?}` (`system`) answers at once and
   does the same in the background: refused for a reserved or locked app unless `force`, the
   player's override.
+  `apps.front {app}` (`system`; the shell's, the Rust UI sends it whenever the app shown changes)
+  says which app the player has in front: a running app's last-used time is now (a running order
+  count; started is its first). Answers `{front:true}`; an app not running is ignored.
   `memory.shell` takes `{bytes}`: the UI's own resident memory, reserved beside `budget.set`'s
   `system` (which then holds the OS and the engine's base); each UI sends its own when it connects,
   replacing the last, and a budget set later keeps it; refused (-32005) when it does not fit beside

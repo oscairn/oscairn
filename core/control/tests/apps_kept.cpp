@@ -125,7 +125,9 @@ namespace
             check(ring.cut == 0 && ring.faded == 0, "and no sounding note is cut or faded for it");
         }
 
-        // Oldest first, and only as many as needed: the older app (10) goes, not the larger, later one (30).
+        // Least recently used first, and only as many as needed: with nothing fronted, the one started first (10) goes, not the larger,
+        // later one (30); an app started first but fronted last is kept over one started later and not used since.
+        for(const bool fronted : {false, true})
         {
             Session s(48000, frames, {}, stereoIn); std::vector<std::string> told; bool still = false;
             start(s, {{"old", 10}, {"big", 30}, {"keep", 5}}, told, still, 25 * MiB, a2);
@@ -133,8 +135,11 @@ namespace
             const float* ip[2]{in.data(), in.data()}; float* op[2]{l.data(), r.data()};
             for(int i = 0; i < 8; ++i) { s.service(); s.process(ip, 2, op, 2, frames); }
             s.reserveApp("keep", "playing");
+            s.appFront("nobody"); // not running: ignored
+            if(fronted) s.appFront("old");
             s.loadPerformance(m);
-            check(told == std::vector<std::string>{"old"} && running(s, "big"), "the oldest app goes first, only as many as needed");
+            // old (10 MiB) alone makes room (50 of 48.8 needed); big (30) would too.
+            check(told == std::vector<std::string>{fronted ? "big" : "old"} && running(s, fronted ? "old" : "big"), fronted ? "the app used last is kept over one started later and not used since" : "with none used, the one started first goes first, only as many as needed");
         }
 
         // The device's real memory (issue 360): the load does not wait for a let-go app to exit, except that, with the system's

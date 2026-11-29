@@ -64,6 +64,8 @@ namespace oscairn
         void appClosed(const std::string& app) override;
         void reserveApp(const std::string& app, const std::string& reason) override;
         void lockApp(const std::string& app, bool locked) override;
+        void appFront(const std::string& app) override;
+        void appEnded(const std::string& app) override;
         void letGoApp(const std::string& app, bool force = false) override;
         void onAppLetGo(std::function<void(const std::string& app)> notify) override { appLetGo_ = std::move(notify); }
         MemoryState memoryState() override;
@@ -527,11 +529,12 @@ namespace oscairn
         std::vector<AppMemory> alwaysAvailable_, running_;
         std::function<void(const std::string&)> appLetGo_;
         std::vector<std::string> appNotices_; // said once the Performance is open (opening replaces the notices)
+        uint64_t useClock_ = 0; // counts starts and fronts of apps
         std::vector<AppMemory> ending_; // let go, their processes maybe still alive (the transport ends them in the background); not counted in admission
         // Real memory (issue 360): with an app still ending, waits, bounded, while the system's available memory is below the floor
         // plus `need`, the incoming Performance's own.
         void waitForAppExit(uint64_t need);
-        // Issue 360: running apps a switch may let go (not always available, reserved or locked), oldest first (running_ is in start order).
+        // Issue 360: running apps a switch may let go (not always available, reserved or locked), least recently used first (AppMemory::used).
         std::vector<AppMemory> evictable() const;
         bool preparedOpportunistic_ = false;
         bool memoryClasses() const { return budget_.cpu > 0 && budget_.device > 0; }

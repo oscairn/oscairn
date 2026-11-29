@@ -765,7 +765,8 @@ player's override lets a kept app go all the same (`memory.letGo` with `force`).
 At a Performance switch that does not fit beside the outgoing one, the order is (the owner,
 2026-11-29): the outgoing Performance's silent plugins first (the first stage of the steps of
 [#330](https://github.com/oscairn/oscairn/issues/330)); then unreserved, unlocked apps, the
-oldest first (by when each started; the engine does not know when the player last used one), only
+the least recently used first (by when each was last in front, which the shell says with
+`apps.front`, or started), only
 as many as the room needs; then the steps that cut sounding notes, held notes last. A reserved or
 locked app never goes. If the incoming Performance cannot fit even with the outgoing one gone
 because kept apps hold the memory, the switch is refused, naming them, and the old Performance

@@ -538,8 +538,8 @@ namespace oscairn
         if(!memoryClasses() || always)
         {
             // Reserved already: it always opens; opportunistic data in its share goes.
-            if(always) running_.push_back(*std::find_if(alwaysAvailable_.begin(), alwaysAvailable_.end(), same));
-            else running_.push_back(app);
+            if(always) { running_.push_back(*std::find_if(alwaysAvailable_.begin(), alwaysAvailable_.end(), same)); running_.back().used = ++useClock_; }
+            else { running_.push_back(app); running_.back().used = ++useClock_; }
             evictOpportunistic();
             result.admitted = true; return result;
         }
@@ -574,7 +574,7 @@ namespace oscairn
                 return result;
             }
         }
-        running_.push_back(app);
+        running_.push_back(app); running_.back().used = ++useClock_;
         evictOpportunistic();
         result.admitted = true;
         return result;
@@ -587,12 +587,13 @@ namespace oscairn
     }
 
     // Issue 360 (RFC 0025): apps that are reserved by themselves or locked by the player are never let go; always-available ones
-    // (the shell's) neither. The rest go first at a Performance switch, the oldest first.
+    // (the shell's) neither. The rest go first at a Performance switch, the least recently used first.
     std::vector<Control::AppMemory> Session::evictable() const
     {
         std::vector<AppMemory> out;
         for(const auto& a : running_)
             if(a.reason.empty() && !a.locked && std::none_of(alwaysAvailable_.begin(), alwaysAvailable_.end(), [&](const AppMemory& x) { return x.app == a.app; })) out.push_back(a);
+        std::stable_sort(out.begin(), out.end(), [](const AppMemory& a, const AppMemory& b) { return a.used < b.used; }); // least recently used first
         return out;
     }
 
@@ -607,6 +608,17 @@ namespace oscairn
         if(budget_.appCap && held > budget_.appCap)
             throw std::invalid_argument(app + " cannot reserve itself for " + reason + ": apps' own reservations would hold " + std::to_string(held >> 20) + " MiB where this device allows " + std::to_string(budget_.appCap >> 20) + " MiB");
         it->reason = reason; // ended by an empty reason, or with the app
+    }
+
+    void Session::appFront(const std::string& app)
+    {
+        for(auto& a : running_) if(a.app == app) a.used = ++useClock_;
+    }
+
+    void Session::appEnded(const std::string& app)
+    {
+        const auto it = std::find_if(ending_.begin(), ending_.end(), [&](const AppMemory& a) { return a.app == app; });
+        if(it != ending_.end()) ending_.erase(it);
     }
 
     void Session::lockApp(const std::string& app, bool locked)

@@ -254,7 +254,7 @@ namespace oscairn
         // An app's memory reservation (RFC 0025): what it needs to open and do its job.
         // reason: why the app reserves itself now ("playing", "recording"), empty when it does not; locked: the player's lock.
         // Either keeps a running app from being let go (issue 360).
-        struct AppMemory { std::string app; uint64_t reserve = 0; std::string reason; bool locked = false; };
+        struct AppMemory { std::string app; uint64_t reserve = 0; std::string reason; bool locked = false; uint64_t used = 0; }; // used: when it started or was last in front, a count, for letting go the least recently used first
         // The always-available apps, reserved whether they run or not, so they always open.
         // Checked as a launch of the apps added; std::invalid_argument with the reason when they
         // do not fit beside the floor or what is committed.
@@ -273,6 +273,10 @@ namespace oscairn
         // std::invalid_argument with why it is refused: not running, or past budget.appCap in all.
         virtual void reserveApp(const std::string& app, const std::string& reason) = 0;
         virtual void lockApp(const std::string& app, bool locked) = 0;
+        // The shell says which app the player has in front (its screen shown or switched to): its last-used time is now. A running app only; ignored otherwise.
+        virtual void appFront(const std::string& app) = 0;
+        // The process of an app let go has ended (the transport saw it, or its host said so): what was held for it is free. Not appClosed, which would also close a same-named app started again.
+        virtual void appEnded(const std::string& app) = 0;
         // Lets a running app go: it is told first and has a short bounded time to save, then its host is told to close it and its
         // memory is free. Refused (std::invalid_argument) for one reserved or locked unless `force`, the player's override.
         virtual void letGoApp(const std::string& app, bool force = false) = 0;

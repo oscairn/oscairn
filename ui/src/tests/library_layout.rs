@@ -55,15 +55,17 @@ fn no_dead_band_between_the_last_row_and_the_count_line() {
             let s = band_rig(&name, w, h, scale, compact);
             let ui = s.ui();
             let t = ui.global::<Theme>();
-            let per = ui.global::<crate::PartState>().get_rows_per_view() as f32;
+            // The view in rows, a partial one at its foot too: the rows scroll through the whole room, so the view's foot is
+            // where the last row ends when the list is scrolled to its end.
+            let per = ui.global::<crate::PartState>().get_rows_view() as f32 / 1000.0;
             let (m, touch) = (t.get_margin(), t.get_touch());
             let gap = t.invoke_dense(t.get_list_gap(), compact); // the rows' gap, closed up in Compact
-            // The last visible row's bottom and the count line's top, in the window's logical pixels.
+            // The view's foot and the count line's top, in the window's logical pixels.
             let last_bottom = ui.get_list_y() + m + (per - 1.0) * (touch + gap) + touch;
             let count_top = ui.get_list_y() + ui.get_count_y();
             let band = count_top - last_bottom;
             eprintln!("F1 {mode} {} {per} rows: the count line is {band} px below the last row (the gap is {gap})", if compact { "Compact" } else { "Normal" });
-            assert!(band <= gap + 1.0, "{mode}, {}: {per} rows then a band of {band} px to the count line, taller than the {gap} px row gap", if compact { "Compact" } else { "Normal" });
+            assert!((band - gap).abs() <= 1.0, "{mode}, {}: {per} rows then {band} px to the count line, not the {gap} px row gap", if compact { "Compact" } else { "Normal" });
             lib_png(&s, &name);
         }
     }
@@ -199,7 +201,7 @@ fn the_layout_at_tight_spacing_and_in_the_light_theme() {
         s.f.screen.frame();
         s.f.screen.frame();
         let lib = ui.global::<LibraryState>();
-        assert!(lib.get_side_per_view() >= 6, "{name}: the sidebar holds {} lines", lib.get_side_per_view());
+        assert!(lib.get_side_rows().row_count() >= 6, "{name}: the sidebar holds {} lines", lib.get_side_rows().row_count());
         lib_png(&s, name);
     }
 }

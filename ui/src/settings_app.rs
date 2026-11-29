@@ -117,6 +117,8 @@ pub struct Ctx {
     pub theme: Option<crate::theme::Loaded>,
     /// The top bar's meters now, to show.
     pub meters: Option<MeterSettings>,
+    /// The last status the shell saw, so a page opened after it (the status does not repeat) still reads the MIDI outputs.
+    pub status: Value,
 }
 
 impl Ctx {
@@ -596,8 +598,14 @@ impl Screen {
         self.show();
     }
 
+    /// A status seen while another screen is shown, kept for the page opened later.
+    pub fn remember(&mut self, status: &Value) {
+        self.ctx.status = status.clone();
+    }
+
     /// A status (a reply or the notification): what a page lists again when it says that list changed.
     pub fn status(&mut self, status: &Value) {
+        self.remember(status);
         self.with_page(|p, c| p.status(status, c));
         self.show();
     }

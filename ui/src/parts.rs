@@ -368,8 +368,10 @@ pub struct Screen {
     stop: Option<Stop>,
     /// The dial changes the level or send under the cursor.
     editing: bool,
-    /// The first entry of the view shown.
+    /// The first entry the view shows (in part, when `off` is inside it), and how far the list is scrolled, in pixels:
+    /// continuous, any value from 0 to the content less the view.
     first: usize,
+    off: f32,
     /// The refusal of the last edit, or what a button that goes nowhere yet says.
     said: String,
     /// The slider a finger is on: the part and the cell. The engine's own values for it wait.
@@ -397,6 +399,7 @@ impl Screen {
             stop: None,
             editing: false,
             first: 0,
+            off: 0.,
             said: String::new(),
             held: None,
             rows: Rc::new(VecModel::default()),
@@ -565,21 +568,26 @@ impl Screen {
         self.failures.first().map(|(_, name, reason)| format!("{name} is silent: {reason}")).unwrap_or_default()
     }
 
-    /// The starts of the views the entries are cut into, filling `area` with rows `pitch` apart (the
-    /// first bus has its heading above it), at least one to a view.
-    fn views(&self, area: f32, pitch: f32, heading: f32, slack: f32) -> Vec<usize> {
+    /// Where each entry starts, in pixels from the list's top, and where the content ends (the last has no gap after
+    /// it): `pitch` a row, the first bus with its `heading` above it.
+    fn tops(&self, pitch: f32, heading: f32, slack: f32) -> Vec<f32> {
         let first_bus = self.entries.iter().position(|e| matches!(e, Entry::Row(r) if r.bus));
-        let mut starts = vec![0];
-        let mut used = 0.;
+        let mut tops = vec![0.];
         for i in 0..self.entries.len() {
-            let cost = pitch + if Some(i) == first_bus { heading } else { 0. };
-            if used > 0. && used + cost > area + slack {
-                starts.push(i);
-                used = 0.;
-            }
-            used += cost;
+            tops.push(tops[i] + pitch + if Some(i) == first_bus { heading } else { 0. });
         }
-        starts
+        if let Some(end) = tops.last_mut().filter(|_| !self.entries.is_empty()) {
+            *end -= slack;
+        }
+        tops
+    }
+
+    /// The entries at least partly in a view `area` tall at `off`: the first and one past the last.
+    fn window(tops: &[f32], off: f32, area: f32) -> (usize, usize) {
+        let n = tops.len() - 1;
+        let first = (0..n).find(|&i| tops[i + 1] > off + 0.01).unwrap_or(n.saturating_sub(1));
+        let end = (first..n).find(|&i| tops[i] >= off + area - 0.01).unwrap_or(n);
+        (first, end.max((first + 1).min(n)))
     }
 
     fn geometry(&self) -> (f32, f32, f32, f32) {
@@ -593,18 +601,25 @@ impl Screen {
     pub fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (area, pitch, heading, slack) = self.geometry();
-        let views = self.views(area, pitch, heading, slack);
-        let view_of = |at: usize| views.iter().rposition(|s| *s <= at).unwrap_or(0);
+        let tops = self.tops(pitch, heading, slack);
         if self.stop.is_some_and(|s| matches!(s, Stop::Cell(r, _) if r >= self.entries.len())) {
             self.stop = None;
             self.editing = false;
         }
-        let view = match self.stop {
-            Some(Stop::Cell(row, _)) => view_of(row),
-            _ => view_of(self.first),
-        };
-        self.first = views[view];
-        let end = views.get(view + 1).copied().unwrap_or(self.entries.len());
+        // The view moves the least that keeps the cursor's row wholly in it, and stays inside the content.
+        if let Some(Stop::Cell(row, _)) = self.stop {
+            let (top, foot) = (tops[row], tops[row + 1] - if row + 1 < self.entries.len() { slack } else { 0. });
+            if top < self.off {
+                self.off = top;
+            } else if foot > self.off + area {
+                self.off = foot - area;
+            }
+        }
+        let content = *tops.last().unwrap_or(&0.);
+        self.off = self.off.clamp(0., (content - area).max(0.));
+        let (first, end) = Screen::window(&tops, self.off, area);
+        self.first = first;
+        let shift = self.off - tops[first];
         let first_bus = self.entries.iter().position(|e| matches!(e, Entry::Row(r) if r.bus));
         let mut rows = Vec::new();
         let mut chips = Vec::new();
@@ -700,11 +715,17 @@ impl Screen {
         state.set_title(if self.title.is_empty() { "Parts".into() } else { self.title.as_str().into() });
         state.set_empty(self.entries.is_empty());
         state.set_message(self.message().into());
-        state.set_view(if self.entries.is_empty() { String::new() } else { format!("Parts {}–{} of {}", self.first + 1, end, self.entries.len()) }.into());
-        // The list's size and the view's first row, for its scroll bar: a drag or a tap on the bar asks for a view.
-        state.set_total(self.entries.len() as i32);
-        state.set_first(self.first as i32);
-        state.set_per_view((end - self.first) as i32);
+        // The count line names the entries wholly in view (the one cut at an edge is not counted), else those in it at all.
+        let from = if shift > 0.01 { first + 1 } else { first };
+        let foot = |i: usize| tops[i + 1] - if i + 1 < self.entries.len() { slack } else { 0. };
+        let to = (from..end).take_while(|i| foot(*i) <= self.off + area + 0.01).count() + from;
+        let (from, to) = if to > from { (from, to) } else { (first, end) };
+        state.set_view(if self.entries.is_empty() { String::new() } else { format!("Parts {}–{} of {}", from + 1, to, self.entries.len()) }.into());
+        // The list's height in pixels and how far it is scrolled (thousandths of a pixel), for its scroll bar: a drag or a
+        // tap on the bar asks for the view at an offset; `shift` is how far the first entry shown is above the view's top.
+        state.set_total(content.ceil() as i32);
+        state.set_offset((self.off * 1000.) as i32);
+        state.set_shift(shift);
     }
 
     /// The cursor's next place along the dial: cell by cell, row by row, then the buttons.
@@ -723,7 +744,9 @@ impl Screen {
 
     /// The first stop of the view shown, where the first move puts the cursor.
     fn first_row_stop(&self, stops: &[Stop]) -> usize {
-        stops.iter().position(|s| matches!(s, Stop::Cell(r, 0) if *r >= self.first)).unwrap_or(0)
+        let (_, pitch, heading, slack) = self.geometry();
+        let tops = self.tops(pitch, heading, slack);
+        stops.iter().position(|s| matches!(s, Stop::Cell(r, 0) if tops[*r] >= self.off - 0.01)).unwrap_or(0)
     }
 
     /// Along the cells of the cursor's row (or the buttons) by `by`.
@@ -919,36 +942,40 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// A view towards the start (-1) or the end (1): the cursor, if there is one, on its first row.
-    fn turn(&mut self, by: i32) {
+    /// The cursor, if there is one, onto the first row wholly in the view (else the first partly in it), after the view moved by
+    /// a page or a touch: a scroll is not a cursor stop, and the view must not be pulled back to the old row.
+    fn settle(&mut self) {
         let (area, pitch, heading, slack) = self.geometry();
-        let views = self.views(area, pitch, heading, slack);
-        let now = views.iter().rposition(|s| *s <= self.first).unwrap_or(0) as i64;
-        let to = (now + i64::from(by)).clamp(0, views.len() as i64 - 1) as usize;
-        self.first = views[to];
-        if let Some(Stop::Cell(_, c)) = self.stop {
-            if self.first < self.entries.len() {
-                self.stop = Some(Stop::Cell(self.first, c.min(self.cells(self.first) - 1)));
-            }
-        }
+        let tops = self.tops(pitch, heading, slack);
+        let Some(Stop::Cell(_, c)) = self.stop else { return };
+        let n = self.entries.len();
+        let whole = (0..n).find(|&i| tops[i] >= self.off - 0.01 && tops[i + 1] - slack <= self.off + area + 0.01);
+        let row = whole.unwrap_or_else(|| Screen::window(&tops, self.off, area).0);
+        self.stop = Some(Stop::Cell(row, c.min(self.cells(row) - 1)));
     }
 
-    /// The scroll bar's or a finger drag's view starts at row `first` (a touch only): the view turns to
-    /// the whole view that holds it, and the cursor, if there is one, drops to that view's first row so it
-    /// sits on a shown one (a scroll is not a cursor stop).
-    pub fn scroll_to(&mut self, first: i32) {
+    /// A view towards the start (-1) or the end (1): the cursor, if there is one, on its first row.
+    fn turn(&mut self, by: i32) {
+        let (area, ..) = self.geometry();
+        self.off = (self.off + by as f32 * area).max(0.);
+        self.clamp();
+        self.settle();
+    }
+
+    /// The offset held inside the content.
+    fn clamp(&mut self) {
         let (area, pitch, heading, slack) = self.geometry();
-        let views = self.views(area, pitch, heading, slack);
-        let to = views.iter().rposition(|s| *s <= first.max(0) as usize).unwrap_or(0);
-        if self.first != views[to] {
-            self.first = views[to];
-            if let Some(Stop::Cell(_, c)) = self.stop {
-                if self.first < self.entries.len() {
-                    self.stop = Some(Stop::Cell(self.first, c.min(self.cells(self.first) - 1)));
-                }
-            }
-            self.show();
-        }
+        let content = *self.tops(pitch, heading, slack).last().unwrap_or(&0.);
+        self.off = self.off.clamp(0., (content - area).max(0.));
+    }
+
+    /// The scroll bar's or a finger drag's view is `offset` thousandths of a pixel from the top (a touch only): exactly there,
+    /// and the cursor, if there is one, drops to a row in view (a scroll is not a cursor stop).
+    pub fn scroll_to(&mut self, offset: i32) {
+        self.off = offset.max(0) as f32 / 1000.;
+        self.clamp();
+        self.settle();
+        self.show();
     }
 
     /// The entry of the view's row `row`.

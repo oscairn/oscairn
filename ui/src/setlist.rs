@@ -9,7 +9,7 @@
 //! hosts/standalone/Setlist.cpp does it: slots numbered across pages, empty slots passed over,
 //! a placeholder or a Performance not in the library stopped at. A slot asked for while another
 //! opens opens next, the last one chosen winning (as the JUCE Engine queues library loads).
-//! Slots show a view at a time: the cursor leaving it turns a whole view, never scrolling.
+//! Slots scroll by the row, continuously: the cursor leaving the view scrolls it the least that shows its row whole.
 
 mod manage;
 
@@ -170,7 +170,9 @@ pub struct Screen {
     performances: HashMap<String, Performance>,
     whole: bool, // every Performance listed: one not among them is missing
     page: usize,
-    slots: Cursor, // pane 1, over the page's slots, a view at a time
+    slots: Cursor, // pane 1, over the page's slots
+    /// The view over the page's rows of slots, continuous (see `Cursor`); `slots.first` is its first row's first slot.
+    scroll: Cursor,
     /// The pane the dial moves: the one the cursor is in (0 the setlist bar, 1 the slots).
     touched: u8,
     /// A list for the shell to open as the menu, and what it is for.
@@ -248,16 +250,19 @@ pub(crate) fn placeholder_ink(fill: Color, muted: Color) -> Color {
     }
 }
 
-/// Sets a model's rows to `want`, each row only if it changed: a cursor move sets two.
+/// Sets a model's rows to `want`, each row only if it changed (a cursor move sets two), rows added or dropped at the end:
+/// a row's element lives on while the list scrolls, so a finger holding one keeps its grab as the view moves.
 pub fn update<T: Clone + PartialEq + 'static>(model: &VecModel<T>, want: Vec<T>) {
-    if model.row_count() != want.len() {
-        model.set_vec(want);
-        return;
-    }
+    let keep = want.len();
     for (i, row) in want.into_iter().enumerate() {
-        if model.row_data(i).as_ref() != Some(&row) {
+        if i >= model.row_count() {
+            model.push(row);
+        } else if model.row_data(i).as_ref() != Some(&row) {
             model.set_row_data(i, row);
         }
+    }
+    while model.row_count() > keep {
+        model.remove(model.row_count() - 1);
     }
 }
 
@@ -278,6 +283,7 @@ impl Screen {
             whole: false,
             page: 0,
             slots: Cursor::new(0, 1),
+            scroll: Cursor::default(),
             touched: 1,
             menu: None,
             menu_for: manage::MenuFor::Setlists,
@@ -440,6 +446,7 @@ impl Screen {
                     if other {
                         self.current = restored;
                         self.slots = Cursor::new(0, 1);
+                        self.scroll = Cursor::default();
                     }
                     self.page = self.page.min(s.pages.len() - 1);
                     self.setlist = Some(s);
@@ -597,17 +604,23 @@ impl Screen {
         state.set_columns(s.columns as i32);
         state.set_rows(s.rows as i32);
         let per_view = state.get_slots_per_view().max(1) as usize;
-        self.slots = Cursor { count: page.slots.len(), per_page: per_view, ..self.slots };
+        // The view scrolls by the row (a grid's row is `columns` slots): continuously, the least that shows the cursor's row.
+        let across = if s.grid { s.columns.max(1) as usize } else { 1 };
+        let rows = page.slots.len().div_ceil(across);
+        let down = (per_view / across).max(1);
+        self.scroll = Cursor { at: self.slots.at.map(|a| a / across), ..self.scroll }.fitted(rows, down, state.get_rows_view().max(1) as usize);
+        self.slots = Cursor { count: page.slots.len(), per_page: per_view, first: self.scroll.first * across, ..self.slots };
         if let Some(at) = self.slots.at {
-            self.slots = self.slots.to(at); // the view follows the cursor
             self.picked = Some(s.first(self.page) + at);
         }
-        let start = s.first(self.page) + self.slots.first;
-        let end = s.first(self.page) + page.slots.len().min(self.slots.first + per_view);
+        let shown_rows = self.scroll.range();
+        let start = s.first(self.page) + shown_rows.start * across;
+        let end = s.first(self.page) + page.slots.len().min(shown_rows.end * across);
         let rows: Vec<SlotData> = (start..end).map(|i| self.row(i, self.slots.at.map(|a| s.first(self.page) + a) == Some(i))).collect();
         update(&self.rows, rows);
         state.set_count(page.slots.len() as i32);
-        state.set_view(format!("{}–{} of {}", self.slots.first + 1, self.slots.first + (end - start), page.slots.len()).into());
+        state.set_offset(self.scroll.offset() as i32);
+        state.set_view(format!("{}–{} of {}", self.scroll.whole().start * across + 1, page.slots.len().min(self.scroll.whole().end * across), page.slots.len()).into());
     }
 
     fn keep(&self) {
@@ -629,6 +642,7 @@ impl Screen {
         if page != self.page {
             self.page = page;
             self.slots = Cursor::new(0, 1);
+            self.scroll = Cursor::default();
         }
         if !self.opens(index) {
             let why = if slot.id.is_empty() { "is a placeholder: it has no Performance" } else { "is not in the library" };
@@ -713,7 +727,16 @@ impl Screen {
         if page != self.page && self.setlist.as_ref().is_some_and(|s| page < s.pages.len()) {
             self.page = page;
             self.slots = Cursor::new(0, 1);
+            self.scroll = Cursor::default();
         }
+    }
+
+    /// A finger drag or the scroll bar puts the view `offset` thousandths of a row from the top (issue #269); the cursor drops,
+    /// as a finger scroll does.
+    pub fn scroll_slots(&mut self, offset: usize) {
+        self.scroll = self.scroll.scrolled(offset);
+        self.slots = Cursor { at: None, ..self.slots };
+        self.show();
     }
 
     /// DEC (-) and INC (+): the bank `by` before or after, as the bar's Previous and Next; stops at the ends, no wrap.

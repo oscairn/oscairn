@@ -667,9 +667,9 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
     let mut r = Rig::new("ctl-clock", None, e);
     r.page(Id::Controllers);
     r.status(); // the outputs come in a status, as the engine pushes them
-    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Volca Drum", "Controller"]);
-    assert_eq!(value_of(r.ui(), "Volca Drum"), "On", "the engine's clock output");
-    assert_eq!(value_of(r.ui(), "Controller"), "Off");
+    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Clock out: Volca Drum", "Clock out: Controller"]);
+    assert_eq!(value_of(r.ui(), "Clock out: Volca Drum"), "On", "the engine's clock output");
+    assert_eq!(value_of(r.ui(), "Clock out: Controller"), "Off");
     r.act(Action::Move { pane: None, by: 1 }); // the first move shows the list
     r.act(Action::Move { pane: None, by: 2 }); // onto the Volca Drum
     assert_eq!(info(r.ui()).join(" "), "Volca Drum Volca Drum sends the tempo, Start, Stop and Song Position when the transport plays.");
@@ -679,11 +679,11 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
         {"kind": "port", "port": 1, "pattern": "", "match": "contains"},
         {"kind": "port", "port": 2, "pattern": "", "match": "contains"}
     ]}));
-    assert_eq!(value_of(r.ui(), "Controller"), "On");
+    assert_eq!(value_of(r.ui(), "Clock out: Controller"), "On");
     // Turn the Volca Drum off: it leaves the set.
     r.press_index(2);
     assert_eq!(r.e.called("transport.set").last().unwrap(), &json!({"clockOutputs": [{"kind": "port", "port": 2, "pattern": "", "match": "contains"}]}));
-    assert_eq!(value_of(r.ui(), "Volca Drum"), "Off");
+    assert_eq!(value_of(r.ui(), "Clock out: Volca Drum"), "Off");
 }
 
 // ---- D: Audio ----

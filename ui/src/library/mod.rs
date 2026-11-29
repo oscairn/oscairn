@@ -244,6 +244,8 @@ pub struct Screen {
     tab_at: Option<usize>,
     /// The sidebar's cursor and view, whether the cursor is on it, and the lines it shows.
     side_cursor: Cursor,
+    /// How far the sidebar is scrolled, in pixels: continuous, any value from 0 to its content less its view.
+    side_off: f32,
     side_focus: bool,
     side_rows: Rc<VecModel<SettingData>>,
     side_geo: Rc<VecModel<SideGeo>>,
@@ -322,6 +324,7 @@ impl Screen {
             setup: String::new(),
             tab_at: None,
             side_cursor: Cursor::new(0, 1),
+            side_off: 0.,
             side_focus: false,
             side_rows: Rc::new(VecModel::default()),
             side_geo: Rc::new(VecModel::default()),
@@ -662,7 +665,7 @@ impl Screen {
     pub fn toggle_compact(&mut self) {
         self.compact = !self.compact;
         let _ = crate::settings::keep_library_view(self.compact, self.bubbles);
-        self.side_cursor.first = 0;
+        self.side_off = 0.;
         self.show();
     }
 
@@ -670,7 +673,7 @@ impl Screen {
     pub fn toggle_bubbles(&mut self) {
         self.bubbles = !self.bubbles;
         let _ = crate::settings::keep_library_view(self.compact, self.bubbles);
-        self.side_cursor.first = 0;
+        self.side_off = 0.;
         self.show();
     }
 
@@ -756,8 +759,8 @@ impl Screen {
         // The footer counts the items (LibraryPane.cpp: "N Performances"): row k is item k.
         if items_view {
             if let Some(ui) = self.ui.upgrade() {
-                let per = ui.global::<crate::PartState>().get_rows_per_view().max(1) as usize;
-                let (from, to) = (self.b.cursor.first + 1, self.items.len().min(self.b.cursor.first + per));
+                let shown = self.b.cursor.whole();
+                let (from, to) = (shown.start + 1, shown.end);
                 let text = if to >= from { format!("{} {from}–{to} of {}", self.kind.plural(), self.items.len()) } else { String::new() };
                 let text = if self.total > self.items.len() as u64 { format!("{text}, {} in all", self.total) } else { text };
                 // With the panel hidden, what it would say that nothing else does follows the line while the cursor is on the row.

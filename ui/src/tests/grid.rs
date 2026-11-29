@@ -344,15 +344,23 @@ fn the_dropdown_list_scrolls_when_longer_than_a_view() {
     let g = ui.global::<crate::GridState>();
     assert!(g.get_list_open(), "the list is open");
     let total = g.get_list().row_count();
-    assert!(total > (g.get_list_per_view() as usize), "a longer list shows its scroll bar: {total} values, {} in view", g.get_list_per_view());
-    // The bar or a drag asked for a deep value: the view turns, page-aligned, the cursor on a shown row.
-    p.list_scroll_to(total as i32);
-    let per = (g.get_list_per_view().max(1)) as usize;
-    assert!((g.get_list_first() as usize) >= total - per, "the view turned near the end: first {} of {total}", g.get_list_first());
-    assert!((g.get_list_cursor() as usize) < (g.get_list_first() as usize) + per, "the cursor is on a shown row after the scroll");
-    // A dial move past the last shown value keeps the cursor on a shown row.
+    let view = || g.get_list_view() as usize;
+    assert!(total * 1000 > view(), "a longer list shows its scroll bar: {total} values, a view of {} thousandths", view());
+    // The cursor's value is wholly in the view, the view's offset any thousandths.
+    let shown = || {
+        let (c, off) = (g.get_list_cursor() as usize, g.get_list_offset() as usize);
+        c * 1000 + 1 >= off && (c + 1) * 1000 <= off + view() + 1
+    };
+    // The bar or a drag asked for the very end: the view goes exactly there (the last value's foot at the view's), not a page.
+    p.list_scroll_to(total as i32 * 1000);
+    assert_eq!(g.get_list_offset() as usize, total * 1000 - view(), "the view ends exactly at the last value");
+    assert!(shown(), "the cursor is on a shown value after the scroll: {} at {}", g.get_list_cursor(), g.get_list_offset());
+    // A touch asks for a place between two values and gets it.
+    p.list_scroll_to(1500);
+    assert_eq!(g.get_list_offset(), 1500, "a place inside a value is kept");
+    // A dial move past the last shown value keeps the cursor on a shown value.
     p.act(Action::Move { pane: None, by: 100 });
-    assert!((g.get_list_cursor() as usize) >= (g.get_list_first() as usize) && (g.get_list_cursor() as usize) < (g.get_list_first() as usize) + per, "a move keeps the cursor on a shown row: cursor {}, first {}", g.get_list_cursor(), g.get_list_first());
+    assert!(shown(), "a move keeps the cursor on a shown value: cursor {}, offset {}", g.get_list_cursor(), g.get_list_offset());
     // Cancel still closes it.
     p.act(Action::Cancel(None));
     assert!(!g.get_list_open());
@@ -377,7 +385,6 @@ fn the_page_keeps_the_cursor_in_view_and_shows_the_bar_when_taller() {
     g.set_view_height(220.);
     p.shown();
     assert!(g.get_content() > g.get_view_height(), "a taller page shows its scroll bar ({} in {})", g.get_content(), g.get_view_height());
-    assert!(g.get_tiles_total() > g.get_tiles_per_view(), "the bar's view holds fewer tiles ({}) than the page ({})", g.get_tiles_per_view(), g.get_tiles_total());
     // The last tile is out of the small view: the dial reaches it and the view follows.
     p.act(Action::Move { pane: None, by: 1 });
     assert_eq!(cursor(ui).as_deref(), Some("Cutoff"));

@@ -117,7 +117,7 @@ fn a_picture_of_a_long_list() {
 }
 
 /// A press, a drag in `steps` moves and a release, on the Library's scroll bar from `from` to `to` (fractions of its track).
-fn drag_bar(s: &mut Shelf, from: f32, to: f32, steps: usize) {
+pub(super) fn drag_bar(s: &mut Shelf, from: f32, to: f32, steps: usize) {
     use slint::platform::{PointerEventButton, WindowEvent};
     let ui = s.ui();
     let t = ui.global::<crate::Theme>();
@@ -144,12 +144,12 @@ fn the_scroll_bar_shows_where_the_view_is_in_the_list() {
         let ui = s.ui();
         let (touch, track) = (ui.global::<crate::Theme>().get_touch(), ui.get_track_h());
         let (y, h) = (ui.get_thumb_y(), ui.get_thumb_h());
-        let per = ui.global::<crate::PartState>().get_rows_per_view() as f32;
+        let per = ui.global::<crate::PartState>().get_rows_view() as f32 / 1000.; // the view in rows, a partial one too
         assert!(long && h >= touch - 0.01 && y.abs() < 0.01, "{n}: thumb {y} {h}");
         let want = (track * per / n as f32).max(touch).min(track);
         assert!((h - want).abs() < 0.01, "{n}: the thumb is {h}, the view's share {want} of {track}");
         if n == 10 {
-            assert!(h > track / 2., "6 of 11 is over half");
+            assert!(h > track / 2., "6.5 of 10 is over half");
         } else {
             assert_eq!(h, touch, "300 rows: the least length");
         }
@@ -158,14 +158,17 @@ fn the_scroll_bar_shows_where_the_view_is_in_the_list() {
         shell::act(Action::Move { pane: None, by: 100_000 });
         s.f.screen.frame();
         assert!((ui.get_thumb_y() + ui.get_thumb_h() - track).abs() < 0.01, "{n}: at the foot {} {}", ui.get_thumb_y(), ui.get_thumb_h());
+        // The thumb follows the offset exactly, not the view's page: its place is the offset's share of what can scroll.
+        let st = ui.global::<crate::PartState>();
+        let (off, room) = ((st.get_first() * 1000 + st.get_shift()) as f32, n as f32 * 1000. - st.get_rows_view() as f32);
+        assert!((ui.get_thumb_y() - (track - ui.get_thumb_h()) * off / room).abs() < 0.01, "{n}: the thumb is at the offset's share");
     }
 }
 
-// The main list's scroll track is as tall as the rows its view shows (per-view touch rows and the gaps between them), measured
-// against the rows' own places, not against the formula that sizes the track: the room leftover below the last row is not track.
-// Normal and Compact.
+// The main list's scroll track is the view's height: the whole room the rows have, a partial row at its edges, measured against
+// the view as the rows are placed (the view in rows times the pitch, less the last gap). Normal and Compact.
 #[test]
-fn the_main_list_s_track_ends_at_the_last_row_of_its_view() {
+fn the_main_list_s_track_is_the_whole_view() {
     for compact in [false, true] {
         let mut s = scene("owner-track", 300);
         let ui = s.ui();
@@ -176,40 +179,46 @@ fn the_main_list_s_track_ends_at_the_last_row_of_its_view() {
         assert_eq!(ui.global::<crate::LibraryState>().get_compact(), compact);
         assert!(st.get_rows_per_view() > 1, "a list long enough for a track");
         let gap = t.invoke_dense(t.get_list_gap(), compact);
-        let per = st.get_rows_per_view() as f32;
-        // The view's rows: each a touch target with the gap between them, the last row's bottom is where the track ends.
-        let drawn = per * (t.get_touch() + gap) - gap;
+        let view = st.get_rows_view() as f32 / 1000.;
+        let drawn = view * (t.get_touch() + gap) - gap;
         let track = ui.get_track_h();
-        eprintln!("compact {compact}: rows {per} end at {drawn}, track {track}");
-        assert!((track - drawn).abs() < 0.5, "compact {compact}: the track is {track}, the rows the view shows end at {drawn}");
+        assert!((track - drawn).abs() < 0.5, "compact {compact}: the track is {track}, the view is {drawn}");
     }
 }
 
-// A tap on the track jumps there; a drag across 300 rows follows the finger, the footer ("Performances 151-156 of 300")
-// follows the view, and the drag asks the engine for nothing (the list is held whole: 0 requests, at most 0 allowed).
+// A tap on the track above or below the thumb moves the view by one view; a drag of the thumb follows the finger across 300 rows
+// to the thousandth, the footer ("Performances 151-156 of 300") follows the view, and none of it asks the engine for anything
+// (the list is held whole: 0 requests, at most 0 allowed).
 #[test]
 fn the_scroll_bar_is_tapped_and_dragged() {
     let mut s = scene("owner-drag", 300);
     let ui = s.ui();
+    let offset = |ui: &Shell| ui.global::<crate::PartState>().get_first() * 1000 + ui.global::<crate::PartState>().get_shift();
     let first_shown = |s: &Shelf| -> usize {
         let text = super::library::footer(&s.ui()).1;
         text.split_whitespace().nth(1).and_then(|r| r.split('–').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("a footer with a range: {text:?}"))
     };
+    let view = ui.global::<crate::PartState>().get_rows_view();
     assert_eq!(first_shown(&s), 1);
     s.e.calls.clear();
-    // A tap at the middle of the track.
+    // A tap on the track below the thumb: one view on, not a jump to the tap and not a whole page of rows.
     drag_bar(&mut s, 0.5, 0.5, 0);
-    let mid = first_shown(&s);
-    assert!((100..=200).contains(&mid), "a tap in the middle of 300 rows jumps to about row 150, not a page: {mid}");
+    assert_eq!(offset(&ui), view, "a tap below the thumb moves the view by one view");
+    assert!(first_shown(&s) > 1, "the footer follows: {}", first_shown(&s));
     assert!(rows(&ui).iter().all(|r| !r.cursor), "scrolling selects nothing");
-    // A drag from the top to the foot, in a hundred moves.
-    drag_bar(&mut s, 0.02, 0.98, 100);
-    let last = first_shown(&s);
-    assert!(last > 280, "the foot of the list: {last}");
+    drag_bar(&mut s, 0.5, 0.5, 0);
+    assert_eq!(offset(&ui), 2 * view, "and another");
+    // A drag of the thumb from its middle to the foot, in a hundred moves, then back to the top.
+    let mid = |ui: &Shell| (ui.get_thumb_y() + ui.get_thumb_h() / 2.) / ui.get_track_h();
+    let from = mid(&ui);
+    drag_bar(&mut s, from, 1.0, 100);
+    assert_eq!(offset(&ui), 300 * 1000 - view, "the foot of the list: the last row whole at the view's foot");
+    assert_eq!(first_shown(&s), 300 - ui.global::<crate::PartState>().get_rows_per_view() as usize + 1, "the footer's rows are the whole ones");
     assert!((ui.get_thumb_y() + ui.get_thumb_h() - ui.get_track_h()).abs() < 1., "the thumb is at the foot");
     assert!(s.e.calls.is_empty(), "a drag asks the engine for nothing: {:?}", s.e.methods());
-    // And back to the top, the footer in step.
-    drag_bar(&mut s, 0.98, 0.0, 20);
+    let from = mid(&ui);
+    drag_bar(&mut s, from, 0.0, 20);
+    assert_eq!(offset(&ui), 0);
     assert_eq!(first_shown(&s), 1);
 }
 
@@ -346,19 +355,23 @@ fn a_finger_drag_scrolls_from_a_row_with_an_icon() {
     let ui = s.ui();
     let t = ui.global::<crate::Theme>();
     let pitch = t.get_touch() + t.get_list_gap();
+    // The view's offset in thousandths of a row: continuous, so a drag of three rows less the threshold (the first move beyond it
+    // anchors the drag) goes that far, to within a step of the finger's thirty.
+    let off = || (ui.global::<crate::PartState>().get_first() * 1000 + ui.global::<crate::PartState>().get_shift()) as f32;
     let first = || ui.global::<crate::PartState>().get_first();
+    let went = 3000. - t.get_scroll_drag_threshold() / pitch * 1000.;
     for (row, from_right) in [(2, 20.), (1, 20.), (0, 20.), (3, 300.)] {
-        let before = (first(), s.e.calls.len());
+        let before = (off(), s.e.calls.len());
         let p = row_point(&s, row, from_right);
         finger(&s, p, (p.0, p.1 - 3. * pitch), 30);
         s.serve();
-        assert_eq!(first(), before.0 + 3, "row {row} at {from_right}: the list followed three rows");
+        assert!((off() - before.0 - went).abs() <= 150., "row {row} at {from_right}: the list followed the finger, {} then {} (want +{went})", before.0, off());
         assert!(rows(&ui).iter().all(|r| !r.cursor), "row {row}: a drag opens nothing");
         assert_eq!(s.e.calls.len(), before.1, "row {row}: the drag asked the engine for {:?}", &s.e.calls[before.1.min(s.e.calls.len())..]);
-        let back = (first(), s.e.calls.len());
+        let back = (off(), s.e.calls.len());
         finger(&s, p, (p.0, p.1 + 3. * pitch), 30);
         s.serve();
-        assert_eq!(first(), back.0.saturating_sub(3), "dragging down goes back");
+        assert!((off() - back.0 + went).abs() <= 150., "dragging down goes back: {} then {}", back.0, off());
         assert_eq!(s.e.calls.len(), back.1);
     }
     // A flick: two big moves, then the release.

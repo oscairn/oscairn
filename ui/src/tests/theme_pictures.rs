@@ -53,7 +53,8 @@ fn the_list_tokens_follow_the_theme_and_the_default_is_unchanged() {
     let corner = |s: &Shelf| {
         let ui = s.ui();
         let t = ui.global::<crate::Theme>();
-        let (x, y) = (((ui.get_list_x() + t.get_margin()) * 1.55) as usize, ((ui.get_list_y() + t.get_margin() + t.get_touch() + t.get_list_gap()) * 1.55) as usize);
+        // One pixel in from the row's corner (the rows are cut at their view's edge, which the corner pixel sits on).
+        let (x, y) = (((ui.get_list_x() + t.get_margin()) * 1.55) as usize + 1, ((ui.get_list_y() + t.get_margin() + t.get_touch() + t.get_list_gap()) * 1.55) as usize + 1);
         let p = s.f.screen.pixels[y * s.f.screen.w + x];
         ((i32::from(p.r), i32::from(p.g), i32::from(p.b)), t.get_background())
     };

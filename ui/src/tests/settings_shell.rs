@@ -66,7 +66,10 @@ impl Shelf {
                 "performance.reopen" => json!({"notice": ""}),
                 "library.query" => json!({"items": [], "total": 0}),
                 "packages.installed" => json!({"packages": self.e.installed_packages}),
-                "record.takes" | "memory.state" | "transport.get" => json!({}), // the shell's own polls after a status
+                // The shell's own polls after a status; the clock the MIDI page reads is the engine's (`transport.get`
+                // answers the rules the settings fake keeps, read without recording as the polls are).
+                "record.takes" | "memory.state" => json!({}),
+                "transport.get" => json!({"playing": false, "tempo": 120.0, "beat": 0, "clockSource": "internal", "clockOutputs": self.e.clock_outputs}),
                 _ => match self.e.handle(&method, &request["params"]) {
                     Ok(r) => r,
                     Err(e) => {
@@ -126,6 +129,7 @@ fn a_choice_is_a_menu_over_the_screen() {
     s.serve();
     assert_eq!(title(&ui), "Settings › Top bar");
     ui.global::<MenuState>().set_rows_per_view(20);
+    ui.global::<MenuState>().set_rows_view(20000);
     ui.global::<PartState>().invoke_tapped(0);
     assert!(ui.global::<MenuState>().get_open());
     let items: Vec<String> = ui.global::<MenuState>().get_rows().iter().map(|r| r.label.to_string()).collect();
@@ -431,6 +435,89 @@ fn midi_controllers_reachable_from_home_by_panel_moves() {
             s.serve();
         }
     }
+}
+
+// C7: the MIDI page's Clock out switch per output is reached from Home by the panel's moves alone (no touch): the dial
+// walks to the Settings tile, a press opens the app, up to the rail and along to the MIDI controllers tab, a press shows
+// the page, and the status brings the outputs' switches in as the engine keeps them. A press turns one on: one
+// `transport.set` with the clock's rules, and the row shows it on at once. Left and reopened, the page asks
+// `transport.get` again and shows what the engine now holds, not the last screen's flip (the clock moved while away).
+#[test]
+fn a_clock_out_switch_works_from_home_by_panel_moves() {
+    let rule = |port: i64| json!({"kind": "port", "port": port, "pattern": "", "match": "contains"});
+    let mut e = Fake::new();
+    e.midi_outputs = vec![
+        json!({"source": 1, "name": "Volca Drum", "kind": "port", "port": 1}),
+        json!({"source": 2, "name": "Controller", "kind": "port", "port": 2}),
+    ];
+    e.clock_outputs = vec![]; // the clock goes out none of them yet
+    let mut s = Shelf::with("c7-clock-walk", e);
+    let ui = s.ui();
+    tall(&ui);
+    let mut total = std::collections::BTreeMap::<String, i64>::new();
+    let mut nav = |s: &mut Shelf, key: &str, by: i64| {
+        *total.entry(key.to_string()).or_default() += by;
+        s.f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"navigation": json!(total.clone())}})));
+        s.f.pump();
+        s.serve();
+    };
+    // The page `want` (found in the screen's own get_pages by name), entered on the list: up to the rail (the dial
+    // walks the rows, then one stop up reaches the tabs), along it to the page, a press shows it, and down past the
+    // last tab leaves the cursor on the list's first row.
+    let to_page = |s: &mut Shelf, nav: &mut dyn FnMut(&mut Shelf, &str, i64), want: &str| {
+        while ui.global::<crate::SettingsState>().get_page_cursor() < 0 {
+            nav(s, "move", -1);
+        }
+        let pages: Vec<String> = ui.global::<crate::SettingsState>().get_pages().iter().map(|p| p.to_string()).collect();
+        let want = pages.iter().position(|p| p == want).expect("the rail names the page") as i32;
+        let mut tries = 0;
+        while ui.global::<crate::SettingsState>().get_page_cursor() != want {
+            // The rail enters on the page shown; a page before it needs a step back, then forward onto it.
+            let step = if ui.global::<crate::SettingsState>().get_page_cursor() > want { -1 } else { 1 };
+            nav(s, "move", step);
+            tries += 1;
+            assert!(tries <= 20, "the rail reaches the page");
+        }
+        nav(s, "confirm", 1);
+        s.serve();
+        assert_eq!(ui.global::<crate::SettingsState>().get_page(), want, "a press shows the page");
+        while ui.global::<crate::SettingsState>().get_page_cursor() >= 0 {
+            nav(s, "move", 1);
+        }
+    };
+    // The status that names the outputs comes first and does not repeat (the keyboard's report: no Clock out on the page).
+    s.push_status();
+    // Home → the Settings tile → the Rust app, then the rail to the MIDI controllers page.
+    nav(&mut s, "move", 0); // the first read is only a baseline
+    for _ in 0..5 {
+        nav(&mut s, "move", 1); // onto the Settings tile
+    }
+    nav(&mut s, "confirm", 1);
+    s.serve();
+    assert_eq!(ui.get_screen(), 14, "the Settings tile opens the Rust app");
+    to_page(&mut s, &mut nav, "MIDI controllers");
+    assert_eq!(title(&ui), "Settings › MIDI controllers");
+    s.e.calls.clear();
+    assert_eq!(labels(&ui), ["Clock out: Volca Drum", "Clock out: Controller"], "a Clock out switch per MIDI output, after the inputs");
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "Off", "the clock goes out neither yet");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "Off");
+    // Onto the Volca Drum's switch: a press turns it on — one transport.set with the clock's rules, the row shows it.
+    assert_eq!(rows(&ui).iter().position(|r| r.cursor), Some(0), "the dial is on the first Clock out switch");
+    nav(&mut s, "confirm", 1);
+    s.serve();
+    assert_eq!(s.e.called("transport.set").last().unwrap(), &json!({"clockOutputs": [rule(1)]}), "the Volca Drum joined the clock's outputs");
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "On");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "Off");
+    // Left and reopened, the page reads what the clock's outputs are (`transport.get`) again and shows what the engine
+    // now holds, not the last screen's flip: while away the engine moved the clock to the Controller, so the reopened
+    // page shows the Volca Drum Off and the Controller On — a state no press ever set, so it was read on the reopen.
+    to_page(&mut s, &mut nav, "Appearance"); // leave the MIDI page
+    assert_eq!(title(&ui), "Settings › Appearance", "the walk left the MIDI page");
+    s.e.clock_outputs = vec![rule(2)]; // the engine's clock now goes out the Controller, while the page is away
+    to_page(&mut s, &mut nav, "MIDI controllers"); // reopen reads the clock again
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "Off", "reopened, the page shows what the engine holds, not the last flip");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "On");
+    assert_eq!(s.e.called("transport.set").len(), 1, "the clock changed only by the one press");
 }
 
 // W20: the Settings Installed and Available pages are reached from Home by the panel's moves alone, and every action

@@ -73,10 +73,12 @@ export global PartsState {
     in-out property <length> heading-pitch: 0px;
     in-out property <length> slack: 0px; // the gap that a view's last row needs no room for
     // The list's size and the first row shown, for its scroll bar (0: no bar); how many rows the view holds.
+    // The list's height in pixels and how far it is scrolled in thousandths of a pixel (scrolling is continuous), and how far
+    // the first row shown is above the view's top.
     in property <int> total;
-    in property <int> first;
-    in-out property <int> per-view: 1;
-    callback scrolled(int); // a drag or a tap on the scroll bar asks for a view's first row
+    in property <int> offset;
+    in property <length> shift;
+    callback scrolled(int); // a drag or a tap on the scroll bar asks for the view at an offset, in thousandths of a pixel
     callback resized();
     callback open(int); // a row's part
     callback level(int, float); // a row, the slider's new place
@@ -200,7 +202,7 @@ component PartRow inherits Section {
         width: cells.info-x + cells.info-w + Theme.gap;
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.mouse-y;
+                root.press-y = self.absolute-position.y + self.mouse-y;
                 root.armed = true;
                 root.dragging = false;
             } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -214,13 +216,13 @@ component PartRow inherits Section {
         }
         moved => {
             if (root.armed && !root.dragging) {
-                let dy = self.mouse-y - root.press-y;
+                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
                 if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                     root.dragging = true;
                 }
             }
             if (root.dragging) {
-                root.drag-move(self.mouse-y - root.press-y);
+                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
             }
         }
     }
@@ -460,18 +462,17 @@ export component Parts inherits Rectangle {
     property <length> list-height: max(0px, tools-y - Theme.gap - list-y);
     property <int> buses: PartsState.bus-names.length;
     // The scroll bar, when the list is longer than the view: its own lane at the list's right edge, the rows narrower by it.
-    property <bool> long: PartsState.total > PartsState.per-view;
+    property <int> view: round(root.list-height / 1px * 1000);
+    property <bool> long: PartsState.total * 1000 > root.view;
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     // A finger drag on a row scrolls the list: the anchor (the view the drag began at) and the row pitch it follows.
     property <bool> dz-on: false;
-    property <int> dz-first0: 0;
+    property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
-    property <length> dz-pitch: PartsState.row-pitch;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-first0 = PartsState.first; root.dz-y0 = dy; }
-        let up = round((root.dz-y0 - dy) / root.dz-pitch);
-        let target = max(0, min(root.dz-first0 + up, PartsState.total - 1));
-        if (target != PartsState.first) { PartsState.scrolled(target); }
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = PartsState.offset; root.dz-y0 = dy; }
+        let target = max(0, min(PartsState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / 1px * 1000)));
+        if (target != PartsState.offset) { PartsState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
     changed list-height => { PartsState.area-height = list-height; PartsState.resized(); }
@@ -492,37 +493,42 @@ export component Parts inherits Rectangle {
         height: root.titles-height;
         buses: root.buses;
     }
-    VerticalLayout {
+    // The rows near the view, from the first shown, raised by how far it is above the view's top and cut at the view's edges.
+    Rectangle {
         x: Theme.margin;
         y: root.list-y;
         width: root.width - 2 * Theme.margin - root.lane;
         height: root.list-height;
-        spacing: root.gap;
-        alignment: start;
-        for row[i] in PartsState.rows: VerticalLayout {
+        clip: true;
+        VerticalLayout {
+            y: -PartsState.shift;
             spacing: root.gap;
-            if row.heading: Text {
-                height: root.heading-height;
-                text: "Shared buses";
-                color: Theme.muted;
-                font-size: Theme.small;
-                font-weight: 700;
-                vertical-alignment: bottom;
-            }
-            PartRow {
-                height: root.row-height;
-                data: row;
-                index: i;
-                buses: root.buses;
-                chips: PartsState.chips;
-                sends: PartsState.sends;
-                open => { PartsState.open(i); }
-                level(f) => { PartsState.level(i, f); }
-                send(k, f) => { PartsState.send(i, k, f); }
-                held(cell, down) => { PartsState.held(i, cell, down); }
-                mute => { PartsState.mute(i); }
-                drag-move(dy) => { root.dz-move(dy); }
-                drag-end() => { root.dz-end(); }
+            alignment: start;
+            for row[i] in PartsState.rows: VerticalLayout {
+                spacing: root.gap;
+                if row.heading: Text {
+                    height: root.heading-height;
+                    text: "Shared buses";
+                    color: Theme.muted;
+                    font-size: Theme.small;
+                    font-weight: 700;
+                    vertical-alignment: bottom;
+                }
+                PartRow {
+                    height: root.row-height;
+                    data: row;
+                    index: i;
+                    buses: root.buses;
+                    chips: PartsState.chips;
+                    sends: PartsState.sends;
+                    open => { PartsState.open(i); }
+                    level(f) => { PartsState.level(i, f); }
+                    send(k, f) => { PartsState.send(i, k, f); }
+                    held(cell, down) => { PartsState.held(i, cell, down); }
+                    mute => { PartsState.mute(i); }
+                    drag-move(dy) => { root.dz-move(dy); }
+                    drag-end() => { root.dz-end(); }
+                }
             }
         }
     }
@@ -533,9 +539,9 @@ export component Parts inherits Rectangle {
         width: Theme.scroll-lane;
         height: root.list-height;
         total: PartsState.total;
-        first: PartsState.first;
-        per-view: PartsState.per-view;
-        scrolled(page) => { PartsState.scrolled(page); }
+        offset: PartsState.offset;
+        view: root.view;
+        scrolled(to) => { PartsState.scrolled(to); }
     }
     if PartsState.empty: Text {
         x: Theme.margin;

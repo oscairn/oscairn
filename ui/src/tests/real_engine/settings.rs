@@ -70,6 +70,7 @@ fn choose(r: &mut Real, label: &str) -> bool {
     r.screen.frame();
     let ui = r.screen.ui.clone_strong();
     ui.global::<MenuState>().set_rows_per_view(30);
+    ui.global::<MenuState>().set_rows_view(30000);
     r.run(100);
     let menu: Vec<String> = ui.global::<MenuState>().get_rows().iter().map(|x| x.label.to_string()).collect();
     let Some(at) = menu.iter().position(|l| l == label) else {

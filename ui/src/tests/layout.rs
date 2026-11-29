@@ -13,7 +13,8 @@ fn strips(ui: &Shell) -> (usize, usize) {
 }
 
 fn list(ui: &Shell) -> (usize, usize) {
-    (ui.global::<PartState>().get_rows().row_count(), ui.global::<PartState>().get_rows_per_view() as usize)
+    // the rows made (those at least partly in view) and the rows the view's height needs
+    (ui.global::<PartState>().get_rows().row_count(), (ui.global::<PartState>().get_rows_view() as usize).div_ceil(1000))
 }
 
 fn parts(ui: &Shell) -> (usize, i32) {

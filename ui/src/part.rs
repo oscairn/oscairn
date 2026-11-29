@@ -74,6 +74,10 @@ enum Item {
     Pan,
     Mute,
     Solo,
+    /// The part's note input (its input wires): off, it takes no new notes and held ones end.
+    InputOn,
+    /// The part's instrument plugin: off, it rings out and is not run.
+    PluginOn,
     Output,
     Key,
     Scale,
@@ -353,7 +357,15 @@ impl Screen {
         if self.keys && self.part["input"]["kind"] != "bus" {
             items.push(Item::Keyboard);
         }
-        items.extend([Item::Sound, Item::Effects, Item::Name, Item::Remove]);
+        // The three states a scene stores, with mute above: input off and the plugin off.
+        if !self.input_wires().is_empty() {
+            items.push(Item::InputOn);
+        }
+        items.extend([Item::Sound, Item::Effects]);
+        if self.instrument().is_some() {
+            items.push(Item::PluginOn);
+        }
+        items.extend([Item::Name, Item::Remove]);
         items
     }
 
@@ -513,6 +525,8 @@ impl Screen {
             Item::Pan => ("Pan".into(), pan_text(self.part["pan"].as_f64().unwrap_or(0.)), 0, false),
             Item::Mute => ("Mute".into(), if flag("mute") { "On" } else { "Off" }.into(), 1, flag("mute")),
             Item::Solo => ("Solo".into(), if flag("solo") { "On" } else { "Off" }.into(), 1, flag("solo")),
+            Item::InputOn => ("Input".into(), if self.input_on() { "On" } else { "Off" }.into(), 1, !self.input_on()),
+            Item::PluginOn => ("Plugin".into(), if self.plugin_on() { "On" } else { "Off" }.into(), 1, !self.plugin_on()),
             Item::Output => ("Plays to".into(), choice(item), 0, false),
             Item::Key => ("Key".into(), choice(item), 0, false),
             Item::Scale => ("Scale".into(), choice(item), 0, false),
@@ -562,6 +576,30 @@ impl Screen {
         let name = devices_name(&Value::Array(rules.clone()));
         let found = self.options(Menu::MidiOut).iter().any(|(label, o)| o.as_ref().is_some_and(|r| rules.contains(r)) && !label.ends_with("(not connected)"));
         if found { name } else { format!("{name} (not connected)") }
+    }
+
+    /// The wires that bring the part its notes: owned by it, from the graph's input (0xFFFFFFFE).
+    fn input_wires(&self) -> Vec<u64> {
+        let wires = self.graph["wires"].as_array().into_iter().flatten();
+        wires.filter(|w| w["owner"] == "part" && w["part"].as_u64() == Some(self.id) && w["kind"] == "notes" && w["from"].as_u64() == Some(0xFFFF_FFFE)).filter_map(|w| w["id"].as_u64()).collect()
+    }
+
+    fn input_on(&self) -> bool {
+        let ids = self.input_wires();
+        self.graph["wires"].as_array().into_iter().flatten().any(|w| w["enabled"] != false && ids.contains(&w["id"].as_u64().unwrap_or(u64::MAX)))
+    }
+
+    /// The part's first instrument, as the info panel names it.
+    fn instrument(&self) -> Option<u64> {
+        let mut flat = Vec::new();
+        chain_nodes(&self.part["chain"], &self.part["splits"], 0, &mut flat);
+        let nodes = self.graph["nodes"].as_array()?;
+        flat.into_iter().find(|n| nodes.iter().any(|x| x["id"].as_u64() == Some(*n) && is_instrument(x)))
+    }
+
+    fn plugin_on(&self) -> bool {
+        let node = self.instrument();
+        self.graph["nodes"].as_array().into_iter().flatten().any(|n| n["id"].as_u64() == node && n["enabled"] != false)
     }
 
     /// What the part is made of, read only: its sound and engine, where it plays, its sends and effects.
@@ -799,7 +837,7 @@ impl Screen {
                     self.edit("parts.send", params);
                 }
             }
-            Item::Mute | Item::Solo | Item::Devices | Item::MidiOut | Item::Name | Item::Remove | Item::Sound | Item::Effects | Item::Keyboard => {}
+            Item::Mute | Item::Solo | Item::InputOn | Item::PluginOn | Item::Devices | Item::MidiOut | Item::Name | Item::Remove | Item::Sound | Item::Effects | Item::Keyboard => {}
         }
     }
 
@@ -916,6 +954,24 @@ impl Screen {
                 self.part["solo"] = json!(on);
                 let params = json!({"part": self.id, "solo": on});
                 self.edit("parts.solo", params);
+            }
+            Item::InputOn => {
+                let on = !self.input_on();
+                for w in self.input_wires() {
+                    self.out.push((Request::Edit, "wires.enable", json!({"wire": w, "enabled": on})));
+                    if let Some(wire) = self.graph["wires"].as_array_mut().and_then(|ws| ws.iter_mut().find(|x| x["id"].as_u64() == Some(w))) {
+                        wire["enabled"] = json!(on);
+                    }
+                }
+                self.out.push((Request::Edit, "graph.commit", json!({})));
+                self.say(String::new());
+            }
+            Item::PluginOn => {
+                let (Some(node), on) = (self.instrument(), !self.plugin_on()) else { return Outcome::Stay };
+                if let Some(n) = self.graph["nodes"].as_array_mut().and_then(|ns| ns.iter_mut().find(|x| x["id"].as_u64() == Some(node))) {
+                    n["enabled"] = json!(on);
+                }
+                self.edit("graph.enable", json!({"node": node, "enabled": on}));
             }
             Item::Devices => self.menu = Some((Menu::Devices, Cursor::new(0, 1))),
             Item::MidiOut => self.menu = Some((Menu::MidiOut, Cursor::new(0, 1))),

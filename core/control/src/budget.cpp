@@ -958,6 +958,7 @@ namespace oscairn
             open.push_back(nodeCost(graph_, node, name, noteLimit(node)));
             playing.push_back(ringingCost(graph_, node, name)); playingNodes.push_back(node);
             for(const auto& p : parts_) if(nodesOf(p).count(node)) { open.back().part = playing.back().part = "part " + std::to_string(p.id); break; }
+            if(rungOut_.count(node)) open.back().cpu = playing.back().cpu = 0; // switched off and done sounding: not run, so it costs no CPU; its memory stays, it is loaded
         }
         for(const auto node : leaving_) if(graph_.contains(node)) { ringing.push_back(ringingCost(graph_, node)); playing.push_back(ringing.back()); playingNodes.push_back(node); }
         Feeds feeds; // each part's buses: the one it plays through, and those it sends to

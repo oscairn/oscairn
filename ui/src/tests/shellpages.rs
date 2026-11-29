@@ -58,7 +58,7 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     // The last view of the Part list: Name, Remove part (twelve rows a view; Sound and Insert effects end the one before).
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     assert_eq!(rows(&ui)[11].0, "Insert effects");
     shell::act(Action::Confirm(None));
     assert_eq!((ui.get_screen(), title(&ui)), (5, "Keys › Insert effects".to_string()));
@@ -94,10 +94,10 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     shell::act(Action::Cancel(None));
     shell::act(Action::Cancel(None));
     assert_eq!(ui.get_screen(), 4);
-    // Sound: three rows up from the last, which turns the view back.
+    // Sound: four rows up from the last, which turns the view back.
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -3 });
+    shell::act(Action::Move { pane: None, by: -4 });
     assert!(rows(&ui).iter().any(|r| r.0 == "Sound"));
     shell::act(Action::Confirm(None));
     assert_eq!((ui.get_screen(), title(&ui)), (6, "Keys › Sound".to_string()));
@@ -156,7 +156,7 @@ fn the_fm_page_opened_from_the_shell_keeps_the_connection() {
     settle(&mut f, "");
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     shell::act(Action::Confirm(None)); // the chain
     settle(&mut f, "");
     shell::act(Action::Move { pane: None, by: 1 });
@@ -239,7 +239,7 @@ fn a_session_resync_reads_the_page_values_again() {
     // The last view of the Part list: Name, Remove part (twelve rows a view; Sound and Insert effects end the one before).
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     assert_eq!(rows(&ui)[11].0, "Insert effects");
     shell::act(Action::Confirm(None)); // the chain opens
     settle(&mut f);
@@ -350,7 +350,7 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
     assert_eq!(ui.get_screen(), 4);
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    shell::act(Action::Move { pane: None, by: -2 });
+    shell::act(Action::Move { pane: None, by: -3 });
     assert_eq!(rows(&ui)[11].0, "Insert effects");
     shell::act(Action::Confirm(None));
     assert_eq!(ui.get_screen(), 5);

@@ -79,7 +79,7 @@ fn part_cursor_edits_and_requests() {
     let list: Vec<(&str, &str)> = list.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     assert_eq!(
         list,
-        [("Level", "−6.0 dB"), ("Pan", "R 25"), ("Mute", "Off"), ("Solo", "Off"), ("Plays from", "Any device ›"), ("Lowest key", "C2"), ("Highest key", "C7"), ("Transpose", "−12"), ("Sustain pedal", "None"), ("Sostenuto pedal", "Every pedal"), ("Soft pedal", "Every pedal"), ("Input channel", "Any channel"), ("Lowest velocity", "0"), ("Highest velocity", "127"), ("Notes at once", "Any"), ("Reserved notes", "None"), ("Priority", "0 (gives way first)"), ("Plays to", "Main"), ("Key", "Performance's"), ("MIDI out", "Off ›"), ("MIDI out channel", "Own channels"), ("Send to Reverb", "−6.0 dB"), ("Keyboard", "plays this part ›"), ("Sound", "Rhodes ›"), ("Insert effects", "›"), ("Name", "Keys ›"), ("Remove part", "Press twice")]
+        [("Level", "−6.0 dB"), ("Pan", "R 25"), ("Mute", "Off"), ("Solo", "Off"), ("Plays from", "Any device ›"), ("Lowest key", "C2"), ("Highest key", "C7"), ("Transpose", "−12"), ("Sustain pedal", "None"), ("Sostenuto pedal", "Every pedal"), ("Soft pedal", "Every pedal"), ("Input channel", "Any channel"), ("Lowest velocity", "0"), ("Highest velocity", "127"), ("Notes at once", "Any"), ("Reserved notes", "None"), ("Priority", "0 (gives way first)"), ("Plays to", "Main"), ("Key", "Performance's"), ("MIDI out", "Off ›"), ("MIDI out channel", "Own channels"), ("Send to Reverb", "−6.0 dB"), ("Keyboard", "plays this part ›"), ("Sound", "Rhodes ›"), ("Insert effects", "›"), ("Plugin", "On"), ("Name", "Keys ›"), ("Remove part", "Press twice")]
     );
     assert_eq!(
         info_lines(ui),
@@ -97,7 +97,7 @@ fn part_cursor_edits_and_requests() {
     part.act(Action::Arrow { dx: 0, dy: -1 });
     assert_eq!(cursor_at(ui), Some(1));
     part.act(Action::End(1));
-    assert_eq!(cursor_at(ui), Some(26), "End: the last");
+    assert_eq!(cursor_at(ui), Some(27), "End: the last");
     part.act(Action::End(-1));
     assert_eq!(cursor_at(ui), Some(0));
     assert!(edits(&mut part).is_empty(), "moving the cursor sends nothing");
@@ -218,10 +218,10 @@ fn part_cursor_edits_and_requests() {
     part.not_entered();
     part.act(Action::Move { pane: None, by: 1 });
     assert_eq!(part.act(Action::Confirm(None)), Stay);
-    assert_eq!(rows(ui)[26].1, "Press again to remove");
+    assert_eq!(rows(ui)[27].1, "Press again to remove");
     part.act(Action::Move { pane: None, by: -1 });
     part.act(Action::Move { pane: None, by: 1 });
-    assert_eq!(rows(ui)[26].1, "Press twice", "moving away undoes the first press");
+    assert_eq!(rows(ui)[27].1, "Press twice", "moving away undoes the first press");
     assert!(requests(&mut part).is_empty());
     // A bus has the fader's settings and where it plays to; an audio part no keys.
     let _bus = part_screen(&s, &part_graph(), 12);
@@ -230,7 +230,7 @@ fn part_cursor_edits_and_requests() {
     let mut audio = part_graph();
     audio["parts"][1]["input"] = json!({"kind": "audio", "port": 0});
     let _audio = part_screen(&s, &audio, 11);
-    assert_eq!(rows(ui).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Level", "Pan", "Mute", "Solo", "Plays to", "Key", "MIDI out", "MIDI out channel", "Send to Reverb", "Keyboard", "Sound", "Insert effects", "Name", "Remove part"]);
+    assert_eq!(rows(ui).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Level", "Pan", "Mute", "Solo", "Plays to", "Key", "MIDI out", "MIDI out channel", "Send to Reverb", "Keyboard", "Sound", "Insert effects", "Plugin", "Name", "Remove part"]);
     assert_eq!(info_lines(ui)[5], "Reverb", "plays through a bus");
 }
 
@@ -385,7 +385,7 @@ fn part_on_the_shell() {
     assert_eq!(rows(&ui).len(), 12);
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    assert_eq!(rows(&ui).iter().map(|r| (r.0.as_str(), r.2)).collect::<Vec<_>>(), [("Name", false), ("Remove part", true)], "the cursor turned the view");
+    assert_eq!(rows(&ui).iter().map(|r| (r.0.as_str(), r.2)).collect::<Vec<_>>(), [("Plugin", false), ("Name", false), ("Remove part", true)], "the cursor turned the view");
     // Rename from the shell: a press on Name opens the keyboard over the list; typing goes to it
     // alone (End finds Done), Done sends parts.name and the commit; Cancel closes it with nothing sent.
     shell::act(Action::Move { pane: None, by: -1 });
@@ -786,6 +786,10 @@ fn part_reachable_from_home_by_panel_moves() {
                         settle(&mut f);
                         assert_eq!(ui.get_screen(), 4, "Name: closed, the walk still on the Part screen");
                     }
+                    "Plugin" => {
+                        nav(&mut f, "confirm", 1); // switches the instrument off (graph.enable)
+                        settle(&mut f);
+                    }
                     "Sound" | "Insert effects" => {
                         assert_ne!(ui.get_screen(), 4, "{label}: the press opens its screen");
                         nav(&mut f, "cancel", 1);
@@ -881,4 +885,37 @@ fn part_key_follows_the_performance_or_has_its_own_root_and_scale() {
     assert_eq!(edits(&mut back), [("harmony.set", json!({"part": 10, "key": null}))]);
     assert_eq!(key_row(ui).as_deref(), Some("Performance's (D Minor)"));
     assert!(!rows(ui).iter().any(|r| r.0 == "Scale"));
+}
+
+// A scene stores a part's mute, input and plugin on or off: the Part page's rows for the last two
+// (the input only for a part with input wires), each a press away, sent as the request the engine
+// takes and shown at once.
+#[test]
+fn part_input_and_plugin_rows_switch_on_a_press() {
+    let s = Screen::new();
+    let ui = &s.ui;
+    let mut graph = part_graph();
+    graph["wires"] = json!([{"id": 7, "kind": "notes", "owner": "part", "part": 10, "from": 0xFFFF_FFFEu32, "to": 1, "enabled": true}]);
+    let mut part = part_screen(&s, &graph, 10);
+    let labels = |ui: &Shell| rows(ui).into_iter().map(|r| r.0).collect::<Vec<_>>();
+    let at = |ui: &Shell, label: &str| labels(ui).iter().position(|l| l == label).unwrap();
+    let go = |part: &mut crate::part::Screen, ui: &Shell, label: &str| {
+        part.act(Action::End(-1));
+        part.act(Action::End(-1)); // the first shows the cursor, the second goes to the first row
+        for _ in 0..at(ui, label) {
+            mv(part, 1);
+        }
+        press(part);
+    };
+    assert_eq!((rows(ui)[at(ui, "Input")].1.as_str(), rows(ui)[at(ui, "Plugin")].1.as_str()), ("On", "On"));
+    go(&mut part, ui, "Input");
+    assert_eq!(edits(&mut part), [("wires.enable", json!({"wire": 7, "enabled": false}))]);
+    assert_eq!(rows(ui)[at(ui, "Input")].1, "Off");
+    go(&mut part, ui, "Plugin");
+    assert_eq!(edits(&mut part), [("graph.enable", json!({"node": 1, "enabled": false}))]);
+    assert_eq!(rows(ui)[at(ui, "Plugin")].1, "Off");
+    go(&mut part, ui, "Plugin");
+    assert_eq!(edits(&mut part), [("graph.enable", json!({"node": 1, "enabled": true}))]);
+    let _low = part_screen(&s, &graph, 11);
+    assert!(!labels(ui).iter().any(|l| l == "Input"), "a part with no input wires has no Input row");
 }

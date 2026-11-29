@@ -1,6 +1,6 @@
 # RFC 0048: Plugin SDK: plugins with their own UI on every device, and export beyond Oscairn
 
-Status: proposed, 2026-11-29, from the owner's request of that day; not built. Tracker: #388.
+Status: proposed, 2026-11-29, from the owner's request of that day; decided by the owner's answers the same day (see [Decisions](#decisions-and-recommendations)); not built. Tracker: #388.
 Builds on the plugin windows of [RFC 0019](0019-adaptive-ui.md#plugin-windows) and the generated
 editors of [RFC 0011](0011-performance-ui-and-editors.md), the apps of
 [RFC 0022](0022-apps-and-requests.md), the workers of [RFC 0010](0010-plugin-worker-isolation.md),
@@ -20,9 +20,10 @@ owner's review.
 - [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one
 - [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio
-- [ ] 5. UI kit and runner: theme tokens, Slint components, a plugin UI as its own process on the desktop
+- [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop
 - [ ] 6. Input contract: focus targets, encoder, dial and button events, the way out to the generated editor
-- [ ] 7. The device-side host: surface protocol, sandbox, supervision, budgets
+- [ ] 7. The device-side host: the shell's small Wayland compositor, sandbox, supervision, budgets
+- [ ] 7a. Performance input for the UI: notes, pedals, wheels, assigned controls and transport, read-only on the message channel
 - [ ] 8. Packaging, signing and checks for a UI module
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI)
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format
@@ -107,36 +108,34 @@ device with limited RAM, and its text, scrolling and animation sit outside Oscai
 Not shipped in the image. A developer who wants one can still run it inside (b), carrying
 their own renderer and paying its declared memory.
 
-**Recommendation: (b).** A plugin's UI is a **UI module**: a native executable in the plugin's
-package (`ui/<platform>/<name>`), started by the shell for one plugin instance, speaking two
-small protocols: the **surface protocol** (pixels out, input and theme in) and the **UI
-channel** (parameters and messages, below). It is a restricted app in RFC 0022's terms, bound
-to an instance, so manifest, supervision, sandbox and budgets are reused, not invented.
+**Recommendation: (b), decided.** A plugin's UI is a **UI module**: a native executable in the
+plugin's package (`ui/<platform>/<name>`), started by the shell for one plugin instance. It
+speaks Wayland to the shell for pixels and input, and the **UI channel** (below) for parameters
+and messages. It is a restricted app in RFC 0022's terms, bound to an instance, so manifest,
+supervision, sandbox and budgets are reused, not invented.
 
-Details:
-
-- **Surface protocol (`oscairn.surface`, a Unix socket plus shared memory):** the shell sends
-  the surface size, scale, theme file and input; the module returns double-buffered frames in
-  shared memory with damage rectangles, and the shell composites them as an image in a screen
-  of its own (below the top bar, which is always the shell's). It is deliberately simple, since
-  the shell is Slint on KMS ([rust-ui](../rust-ui.md)), not a Wayland compositor. RFC 0022
-  step 6 plans a Wayland display path for apps; when built, a module may use that instead
-  (which is also how a JUCE or X11 editor could show, unverified), and the surface protocol
-  stays for modules made with the SDK. The shell paints nothing at rest and only damage when
-  something changes, as it does today.
+- **Wayland on devices, native windows on desktop (decided 2026-11-29).** Consistent with the
+  apps' display path ([RFC 0022](0022-apps-and-requests.md), #158): the shell gets a small
+  Wayland compositor that gives each UI module a surface below the top bar (which is always
+  the shell's). Standard toolkits (Slint, Qt, GTK, SDL, and JUCE-on-X11 through the worker's own X
+  server as RFC 0019 describes) already speak Wayland, so plugin UIs need no custom
+  transport and an author is not tied to one toolkit. There is no Oscairn surface protocol.
+  The compositor's cost (memory, CPU per frame, latency beyond the shell's own screens) is
+  unmeasured and is measured on the FANTOM-0 at step 7 and recorded here; software (shm) buffers
+  first, dmabuf later if the numbers ask for it. On the desktop the module is an ordinary window of
+  its own, titled like a plugin window.
 - **Lifetime:** a module runs only while its UI is shown (and a few seconds after, for quick
   switching). All state lives in the plugin (parameters, state extension), never in the UI, so
   killing and restarting it loses at most view state (a selected tab).
 - **Never in the audio path:** the module is a process apart from the worker and the engine.
   If it floods, hangs or crashes, audio does not notice. The shell may lower its CPU weight and
   cores as RFC 0039 plans for apps.
-- **On desktop:** the same executable runs as an ordinary window of its own (winit), titled
-  like a plugin window, so one UI works in the desktop app and on the device. No surface
-  protocol is needed there.
-- **Cost on the keyboard:** one Slint software-rendered process per open UI, with its memory
+- **On desktop:** the same executable runs as an ordinary window of its own, so one UI works in
+  the desktop app and on the device.
+- **Cost on the keyboard:** one process per open UI (with the SDK's toolkit, Slint software-rendered), with its memory
   declared in the manifest (`oscairn.memory`-style) and counted by the budgets. Unmeasured;
   step 7's gate measures it on the FANTOM-0 and records the numbers here.
-- **Latency:** a touch or an encoder reaches the module in one socket hop from the shell, and a
+- **Latency:** a touch or an encoder reaches the module in one Wayland event from the shell, and a
   parameter change from the module reaches the engine over the same path screen edits use now
   ([live gains](0011-performance-ui-and-editors.md#instant-controls)). One more frame of display
   latency than the shell's own screens; stated, to be measured.
@@ -180,13 +179,27 @@ and step, `choice`, `button`, `region`) and a position hint. The shell sends `fo
 it. The UI kit (below) builds the map and rings automatically from its components; a module that
 draws everything itself implements the three calls.
 
-If a module declares no focus map, the device shows its UI as touch-only, says so plainly in the
-top bar, and the encoders and screen knobs still work by role; **the Back button's long press
-(or the screen's view toggle) always goes to the generated editor**. We choose this over an
-overlay of Oscairn's navigation on top of a UI, because an overlay hides the author's pixels and
-cannot know what is focusable. The per-device rule stays the owner's: no touch required for any
-action, so a touch-only UI is allowed only where the generated editor beside it covers every
-action.
+Touch-only UIs are **allowed** on devices (decided 2026-11-29). Supporting knobs, encoders and
+buttons is **encouraged**: laptops have no touch, and a MIDI controller's knobs are more
+intuitive than a mouse. A module that declares no focus map is shown touch-only, with a plain
+note in the top bar, and the screen knobs keep driving parameters by role meanwhile. **The Back
+button's long press (or the view toggle) always goes to the generated editor**, so every action
+stays reachable without touch there. We chose this over an overlay of Oscairn's navigation on
+top of a UI, which hides the author's pixels and cannot know what is focusable. The device's
+navigation keys go to the shell's focus handling, never to the module, unless it has declared a
+focus map.
+
+### Performance input for the UI
+
+A plugin's UI may receive, if its author asks for it in the manifest (`"inputs": [...]`), the
+performance input its part sees: notes and velocity, pedals, the wheels, the knobs and buttons
+assigned to it, and the transport, so the UI can respond (light up keys, animate a mouth to the
+mod wheel). It is **read-only**, delivered to the UI process as a channel of the UI channel
+(`oscairn.performance`), rate-limited per kind (notes as events, wheels and knobs as latest
+value, transport as changes), built from the engine's copy of the events on its own thread,
+never through the audio path, and never blocking it; a UI that falls behind loses old
+values, never delays the sound. It carries no way back: the UI changes a plugin only through
+parameters. Navigation keys are not part of it ([above](#3-input-on-devices)).
 
 ### Screen sizes and fallback
 
@@ -230,17 +243,27 @@ its package say the same):
 
 ### Theming
 
-**Recommendation: use Oscairn's theme by default, and allow fully custom drawing.** The shell
-sends the theme as a file of the tokens the Rust UI already has ([design
-language](../design-language.md): colors, button styles, rounding, spacing, type sizes), on launch
-and on change. The SDK's UI kit components consume them, so a UI built with the kit looks native
-and follows the person's theme and a device's density without work. A manifest field
-(`"theme": "inherit" | "custom"`) states the choice and is shown in the Catalog. A vocal synth
-with an entirely custom look is supported, because the owner's requirement is that its own UI
-can be the only UI; the shell's top bar and focus rings in the chrome remain Oscairn's. Custom
-UIs are not rejected for ignoring the theme, but get no help with it.
+**Decided: three first-class ways.** A plugin UI may use **Oscairn's elements**, **mix** custom
+elements with Oscairn's, or be **completely custom**. The shell sends the theme as a file of the
+tokens the Rust UI already has ([design language](../design-language.md): colors, button styles,
+rounding, spacing, type sizes), on launch and on change. Oscairn elements consume them, so a
+UI built from them looks native and follows the person's theme and a device's density without
+work; custom elements get the tokens to use or ignore. A manifest field (`"elements":
+"oscairn" | "mixed" | "custom"`) states the choice and the Catalog shows it; none ranks higher.
+The shell's top bar and its focus handling stay Oscairn's.
+
+**The elements are a spec first.** Because of Slint's license on devices
+([below](#slint-licensing-for-plugin-uis)), the Oscairn elements (knob, slider, tile, tabs,
+switch, envelope and map views, meters, scope and spectrum views, their focus rules and sizes,
+and how each reads a token) are defined as a **toolkit-neutral specification** with reference
+renderings, plus **one implementation in Slint**. An author on another toolkit (Qt, GTK, SDL,
+their own drawing code) can draw the same elements from the spec.
 
 ### 4. The SDK
+
+**The SDK is MIT** (decided): the template, the libraries, the headers, the element spec and
+the Slint implementation of the elements, as far as Slint's own license allows (below). It adds
+no license obligation to a developer's plugin.
 
 Layers, each usable alone:
 
@@ -257,17 +280,19 @@ Layers, each usable alone:
    builds on the permissively licensed clap-helpers where that saves code (to verify).
    The template builds, runs `oscairn-plugin-check` and signs, and its CI file covers every
    platform ([RFC 0035's CI template](0035-system-base.md#the-sdk)).
-3. **`oscairn-sdk` for Rust:** the same table as a derive macro, on a Rust CLAP binding
-   (clack or similar, to be chosen in step 12 after reading their licenses and maintenance).
-   The whole host is moving to Rust, so an author in Rust should have the same path. Both
-   languages are recommended, C++ first because most plugins and all of JUCE are C++, and
-   the headers are C, so any other language can call them.
-4. **UI kit (Rust, Slint):** components bound to parameters: knob, slider, tile, tabs, switch,
-   envelope and map views, meters, scope and spectrum views fed by channels, and a theme
-   global. A UI module is `fn main() { oscairn_ui::run(App) }`. A kit-built UI gets
-   responsive layout helpers, the focus map, theming and the desktop window for free. A C++
-   plugin with a Rust UI crate in its repository is normal; the template does it. UI in
-   another toolkit is allowed through the same two protocols.
+3. **`oscairn-sdk` for Rust:** the same table as a derive macro, on a Rust CLAP binding.
+   **Both languages are supported for porting; Rust is preferred for new Oscairn-native plugins**
+   (decided): memory safety for third-party code that runs on a stage instrument, and it matches
+   the host and Slint. C++ stays the path for JUCE and existing DSP code. Binding: recommend
+   [clack](https://github.com/prokopyl/clack) (safe Rust wrappers over the CLAP C API, host and
+   plugin sides) over writing our own, with nih-plug as the alternative whose VST3 export
+   carries its own license terms; **unverified**: clack's current license, maintenance and
+   extension support are read at step 12 before it is chosen.
+4. **Elements and runner (Rust, Slint implementation):** components bound to parameters. A UI
+   module is `fn main() { oscairn_ui::run(App) }`. Elements built with it get responsive layout
+   helpers, the focus map, theming and the desktop window for free. A C++ plugin with a Rust UI
+   crate in its repository is normal; the template does it. Other toolkits use the spec and
+   Wayland.
 5. **JUCE:** three tiers.
    - **Day one, no change:** a JUCE plugin is a CLAP (through JUCE's CLAP support or
      clap-juce-extensions); it keeps its own window on desktop and gets a generated editor
@@ -286,6 +311,42 @@ Layers, each usable alone:
    step 14, a fully custom UI. The existing porting guide is kept current with every step, as
    with every host feature.
 
+### Slint licensing for plugin UIs
+
+From [Slint's terms](https://slint.dev/terms-and-conditions) (read 2026-11-29; the terms are
+Slint's to change, and a lawyer's reading is **unverified**: confirm specifics with Slint).
+Slint offers three licenses:
+
+- **GPLv3:** copyleft, usable anywhere (desktop and embedded); a program that links Slint
+  under it is distributed under GPL terms with its source.
+- **Royalty-free (Desktop, Mobile and Web Applications, v2.0):** no fee; requires showing the
+  AboutSlint widget or the attribution badge; "The License does not permit the use of the
+  Software within Embedded Systems." The page does not require source disclosure under it,
+  so a closed-source desktop app may use it.
+- **Commercial (paid plans):** covers embedded too, with a royalty per Embedded System and a
+  seat per developer; royalties are not owed for "non-commercial projects, personal projects,
+  and open source projects."
+
+What that means for a plugin author:
+
+| | Closed source | Open source (GPL-compatible) |
+| --- | --- | --- |
+| **Desktop** (Oscairn's app, an exported plugin or standalone) | royalty-free license with attribution, or commercial | GPLv3 |
+| **A keyboard or other device** | counts as an embedded system, so the royalty-free license does not apply: a commercial license, with the per-system royalty (who owes it, the device maker or the author, is unclear: unverified) | GPLv3, or the open-source exemption where it applies |
+
+So a closed-source plugin whose UI module uses Slint and runs on a keyboard needs a commercial
+Slint license or another toolkit; on desktop alone it may use Slint under the free license.
+Oscairn's own Slint use is covered by its open, noncommercial status ([rust-ui](../rust-ui.md));
+that does not relicense a third-party module's own Slint use.
+
+**What it means for the elements:** the Slint implementation of the elements can be MIT, but a
+binary that links Slint carries Slint's terms. That is why the elements are a toolkit-neutral
+spec plus a Slint implementation (above): a closed-source author who cannot take the
+commercial terms for devices draws the elements in Qt, SDL or their own drawing code from the
+spec, or uses their own toolkit. Evaluated and rejected: Slint as the only implementation,
+for exactly this reason. A permissively licensed software renderer in the SDK as a Slint-free
+implementation of the spec is a possible later step, not planned here.
+
 ### 5. Export beyond Oscairn
 
 - **CLAP:** native. The template builds it with the UI embedded (step 9): the SDK implements
@@ -293,13 +354,19 @@ Layers, each usable alone:
   parent window on macOS, Windows and X11 is **unverified**; step 9 starts with a spike and
   falls back to the plugin's own floating window if it fails.
 - **VST3 and AU:** through [clap-wrapper](https://github.com/free-audio/clap-wrapper), the
-  open (MIT) wrapper, in the template's build, not by Oscairn's own converter. VST3: its SDK
-  was GPLv3 (as [RFC 0047](0047-daw-plugin.md) notes) and Steinberg has since moved it to
-  the MIT license: to verify at step 10, since a developer shipping a proprietary plugin needs
-  the answer. AU: built on macOS only, with Apple's toolchain and the developer's own
-  signing and notarization. Parameters, state and the UI come through the wrapper; the
-  wrapper's limits (a fixed parameter list, no rescans on VST3) are why the SDK declares
-  its parameters in one table.
+  open wrapper, in the template's build, not by Oscairn's own converter. **VST3 license, fact
+  (read 2026-11-29):** the VST 3 SDK was dual-licensed, GPLv3 or Steinberg's free proprietary
+  license (which allowed closed-source plugins). Steinberg's SDK repository
+  ([github.com/steinbergmedia/vst3sdk](https://github.com/steinbergmedia/vst3sdk)) now says the
+  SDK (3.8.x) "is under MIT license" and that "Licensing under GPLv3 and the Steinberg
+  proprietary license is no longer available." So a closed-source plugin may export VST3 under
+  MIT's terms (keep the notice), with no GPL or AGPL on the plugin, and Oscairn adds none
+  ([RFC 0001](0001-license.md#the-plugin-boundary)). Not read, so **unverified**: Steinberg's
+  current terms for the VST name and logo, and clap-wrapper's own license. An author who pins
+  a pre-3.8 SDK is under the old dual license.
+  AU: built on macOS only, with Apple's toolchain and the developer's own signing and
+  notarization. Parameters, state and the UI come through the wrapper; the wrapper's limits
+  (a fixed parameter list, no rescans on VST3) are why the SDK declares its parameters in one table.
 - **Standalone app:** two options.
   - *clap-wrapper's standalone* (MIT, audio and MIDI settings, a window), carrying the
     plugin and its UI. Permissive: no Oscairn code is in it, so the developer's license
@@ -334,13 +401,12 @@ Layers, each usable alone:
   ([the same rules as plugins](../plugin-porting.md#packages-and-signing)), starts, reports
   its modes, draws a first frame at each mode's `min`, answers `focus` and `adjust` and
   exits on request.
-- **Versioning with RFC 0043:** the UI does not hold saved state, so a change to it never
-  affects a Performance. Proposal: the audio build and the UI module carry separate digests.
-  A Performance's `lock` covers the audio build only. A release that changes only the UI is a
-  new package revision with the same plugin version and the same `opensStateFrom`, and
-  installs without a move or any stale lock. A release that changes the sound changes the
-  plugin version as today. (The rule that plugin versions bump with every binary change
-  would then apply to the audio build; to confirm.)
+- **Versioning with RFC 0043 (decided):** the UI holds no saved state, so a UI change never
+  affects a Performance, and the rule stays that every binary change bumps the plugin's
+  version. A UI-only release is a new version published with `--opens-state-from` the previous
+  version and no `--sound-changes` ([RFC 0043](0043-moving-sounds-to-newer-plugin-versions.md#progress)),
+  so saved sounds move to it without a difference. No separate UI digest: the UI module is
+  signed with the build and covered by the same digest.
 - **Review and sandbox of third-party UI code on devices:** a module runs as RFC 0022's apps
   do: an unprivileged user outside the `audio` and `input` groups, `no_new_privs`, Landlock
   granting its package folder read-only and a scratch folder, a seccomp filter without
@@ -355,31 +421,30 @@ Layers, each usable alone:
 
 ## Decisions and recommendations
 
-1. UI runs as a UI module process composited by the shell (option b); not in the shell (a), not
-   web (c).
-2. Parameters and gestures through CLAP; rich data through `oscairn.ui-channel`, lossy,
-   rate-limited, never in state.
-3. Focus map plus navigation vocabulary is the minimum for "works without touch"; otherwise
-   touch-only with one button to the generated editor; no overlay.
-4. Modes with minimum sizes; below them the generated editor, with one calm line; the person
-   can switch at any size, remembered per device.
-5. Theme tokens by default, custom allowed.
-6. SDK in C++ first and Rust, a UI kit in Slint, JUCE tiered (day-one CLAP, then the adapter).
-7. CLAP native; VST3 and AU through clap-wrapper; a clap-wrapper standalone first, Oscairn-shell
-   standalone later.
-8. UI module in the package, signed with the plugin; separate digest from the audio build.
+Decided by the owner, 2026-11-29:
+
+1. A plugin UI may use Oscairn's elements, mix, or be completely custom; all three are first-class.
+2. The SDK (template, libraries, headers, element spec and its Slint implementation as far as
+   Slint's license allows) is MIT. Slint's terms for closed-source UI on devices are in
+   [Slint licensing](#slint-licensing-for-plugin-uis); the elements are a toolkit-neutral spec
+   plus a Slint implementation.
+3. A UI-only change bumps the plugin version, and RFC 0043's `--opens-state-from` makes it seamless.
+4. Touch-only UIs are allowed on devices; knobs and encoders are encouraged; screen knobs keep
+   working by role.
+5. A plugin cannot hide the generated editor.
+6. Device UIs are Wayland clients of a small compositor in the shell; desktop keeps native windows.
+7. Rust and C++ both supported; Rust preferred for new Oscairn-native plugins.
+8. A UI may receive the part's performance input, read-only, on the message channel.
+
+Recommended in this RFC and not contradicted: the UI module process (not in the shell, not web);
+parameters and gestures through CLAP with rich data on a lossy rate-limited channel; modes with
+minimum sizes and the calm fallback line; theme tokens as a file; CLAP native, VST3 and AU through
+clap-wrapper; the UI module signed with its build.
 
 ## Open questions for the owner
 
 - The standalone's engine: clap-wrapper's (permissive) first, or Oscairn's shell (AGPL) first?
-- Separate UI digest and "package revision" for UI-only releases: acceptable against the rule
-  that plugin versions bump with every binary change?
-- Is touch-only (no focus map) allowed on a device at all, or must the UI declare one to show?
-- Should a plugin be able to hide its generated editor (we say no; the author's preference only
-  orders them)?
-- Is the surface protocol acceptable instead of waiting for a Wayland path, with Wayland as a
-  second transport later?
-- Which Rust CLAP binding, and is Rust-first for new Oscairn-native plugins desired?
+  Recommended: clap-wrapper's first.
 
 ## Steps
 
@@ -391,9 +456,10 @@ Each step stands alone and is useful when built; the first three unblock the mos
 | 2. SDK template, C++ | The parameter table, hints, state, presets, voice budget, generated editors, `oscairn new`, CI for every platform | A new plugin builds, passes the check, loads in Oscairn with a generated editor and the porting guide's quick start matches it |
 | 3. UI modes and the choice | The manifest block, the check, the host's pick, the view toggle, the calm fallback line | A plugin with a mode too large for the Compact test layout falls back with the line and switches by button |
 | 4. The UI channel | The extension, the worker and engine paths, rate limits and counters, a test plugin | A plugin floods its channel while audio runs: no late block attributable to it, drops counted |
-| 5. UI kit and runner | Theme file, Slint components bound to parameters, the module as a desktop window of its own | A kit-built UI edits parameters on desktop in its own process and follows a theme change |
-| 6. Input contract | The focus map, `focus`, `activate`, `adjust`, kit components, the view toggle on Back's long press | The kit UI is fully operated by a test script of encoder and button events with no pointer |
-| 7. Device host | The surface protocol, compositing in the shell, sandbox, supervision, budgets, the numbers measured here | The FANTOM-0 shows the reference UI at its profile's size, the module killed mid-play leaves audio untouched and the generated editor opens |
+| 5. Oscairn elements | The toolkit-neutral spec, the Slint implementation bound to parameters, the theme file, the module as a desktop window of its own | A UI built from the elements edits parameters on desktop in its own process and follows a theme change; one element is also drawn from the spec in a second toolkit |
+| 6. Input contract | The focus map, `focus`, `activate`, `adjust`, kit components, the view toggle on Back's long press | The UI built from the elements is fully operated by a test script of encoder and button events with no pointer |
+| 7. Device host | The shell's small Wayland compositor, sandbox, supervision, budgets, the compositor's cost measured here | The FANTOM-0 shows the reference UI at its profile's size, the module killed mid-play leaves audio untouched and the generated editor opens |
+| 7a. Performance input | `oscairn.performance` channel, manifest `inputs`, rate limits | A test UI lights keys from played notes, wheels and transport; flooding it adds no late block |
 | 8. Packaging and checks | `ui/` in packages, signing, `oscairn-plugin-check`, the Catalog's labels | A package with a UI module installs, verifies and shows its mode labels |
 | 9. UI in the exported CLAP | CLAP GUI over the same UI code, spike first | The UI opens in a DAW's window on macOS and Linux, or the fallback is recorded |
 | 10. VST3 and AU | clap-wrapper in the template, license check, CI | Each format loads in a host and keeps automation and state |

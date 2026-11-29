@@ -104,39 +104,92 @@ impl Totals {
     }
 }
 
+/// One row, in the thousandths a scroll offset is counted in.
+pub const UNIT: usize = 1000;
+
 /// A list's cursor, apart from any selection: none until the first move, which shows it on the
-/// first item shown; it stops at either end; the page shown follows it by whole pages, never
-/// scrolling, so a move redraws the two items it leaves and reaches, or one page.
+/// first row fully shown; it stops at either end. The view scrolls continuously, never by page: its offset is any
+/// value from 0 to the content less the view (so the last row is always reachable and a partial row shows at an
+/// edge), and a move of the cursor scrolls by the least that brings its row wholly into view.
+/// Offsets and sizes count thousandths of a row's pitch (the row and the gap after it).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cursor {
     pub at: Option<usize>,
     pub count: usize,
+    /// The rows a page key moves (and the view's height in whole rows when `view` is not known).
     pub per_page: usize,
-    /// The first item of the page shown.
+    /// The row at the view's top (partly hidden when `shift` is not 0).
     pub first: usize,
+    /// How far the view is past `first`, in thousandths of a row.
+    pub shift: usize,
+    /// The view's height in thousandths of a row's pitch, the gap after the last row counted; 0: `per_page` rows.
+    pub view: usize,
 }
 
 impl Cursor {
     pub fn new(count: usize, per_page: usize) -> Cursor {
-        Cursor { at: None, count, per_page: per_page.max(1), first: 0 }
+        Cursor { at: None, count, per_page: per_page.max(1), first: 0, shift: 0, view: 0 }
+    }
+    /// The view's height.
+    pub fn view_h(&self) -> usize {
+        if self.view == 0 { self.per_page.max(1).saturating_mul(UNIT) } else { self.view }
+    }
+    /// The offset of the view's top from the list's.
+    pub fn offset(&self) -> usize {
+        self.first.saturating_mul(UNIT).saturating_add(self.shift)
+    }
+    /// The greatest offset: the last row's end at the view's.
+    pub fn limit(&self) -> usize {
+        self.count.saturating_mul(UNIT).saturating_sub(self.view_h())
+    }
+    /// The view at `offset` (held between 0 and the limit).
+    pub fn scrolled(self, offset: usize) -> Cursor {
+        let o = offset.min(self.limit());
+        Cursor { first: o / UNIT, shift: o % UNIT, ..self }
+    }
+    /// The rows at least partly in view.
+    pub fn range(&self) -> std::ops::Range<usize> {
+        self.first.min(self.count)..self.count.min(self.first.saturating_add(self.shift.saturating_add(self.view_h()).div_ceil(UNIT)))
+    }
+    /// The rows wholly in view (the ones a count line says are shown), else those at least partly.
+    pub fn whole(&self) -> std::ops::Range<usize> {
+        let from = self.first.saturating_add(usize::from(self.shift > 0));
+        let to = self.count.min(self.offset().saturating_add(self.view_h()) / UNIT);
+        if from < to { from..to } else { self.range() }
+    }
+    /// The cursor and view fitted to `count` rows, `per_page` a page and a view of `view` thousandths (0: whole pages),
+    /// the view moved the least that keeps the cursor's row in it.
+    pub fn fitted(self, count: usize, per_page: usize, view: usize) -> Cursor {
+        let c = Cursor { count, per_page: per_page.max(1), view, at: self.at.map(|a| a.min(count.saturating_sub(1))), ..self };
+        match c.at {
+            _ if count == 0 => Cursor { at: None, first: 0, shift: 0, ..c },
+            Some(at) => c.to(at),
+            None => c.scrolled(c.offset()),
+        }
     }
     pub fn moved(self, by: i64) -> Cursor {
         if self.count == 0 {
             return self;
         }
         let at = match self.at {
-            None => self.first.min(self.count - 1), // the first move shows it
+            None => (self.first + usize::from(self.shift > 0)).min(self.count - 1), // the first move shows it
             Some(at) => (at as i64).saturating_add(by).clamp(0, self.count as i64 - 1) as usize,
         };
         self.to(at)
     }
-    /// The cursor on `at` (a tap's item), the page following it.
+    /// The cursor on `at` (a tap's item), the view scrolled the least that shows its row whole.
     pub fn to(self, at: usize) -> Cursor {
         if self.count == 0 {
             return self;
         }
         let at = at.min(self.count - 1);
-        Cursor { at: Some(at), first: at / self.per_page * self.per_page, ..self }
+        let off = self.offset();
+        let off = if at * UNIT < off {
+            at * UNIT
+        } else {
+            off.max((at + 1) * UNIT - self.view_h().min((at + 1) * UNIT))
+        };
+        Cursor { at: Some(at), ..self.scrolled(off) }
     }
     pub fn clear(self) -> Cursor {
         Cursor { at: None, ..self }
@@ -223,13 +276,36 @@ mod tests {
     }
 
     #[test]
+    fn the_view_scrolls_continuously_and_always_reaches_the_last_row() {
+        // 23 rows in a view of 6.4 rows: the offset is any value to the content less the view.
+        let c = Cursor { view: 6400, ..Cursor::new(23, 6) };
+        assert_eq!(c.limit(), 23_000 - 6_400);
+        let end = c.scrolled(usize::MAX);
+        assert_eq!((end.first, end.shift, end.offset()), (16, 600, 16_600), "the last row's foot is the view's foot");
+        assert_eq!(end.range(), 16..23, "the rows at least partly in view");
+        assert_eq!(end.whole(), 17..23, "the rows wholly in view: the first is cut at the top");
+        assert_eq!(c.scrolled(2_500).range(), 2..9, "a partial row at each edge");
+        // The cursor one row past the foot scrolls by exactly that row's overflow, not a page.
+        let at_foot = c.moved(1).moved(5); // row 5 is the last whole one
+        assert_eq!((at_foot.at, at_foot.offset()), (Some(5), 0));
+        let next = at_foot.moved(1);
+        assert_eq!((next.at, next.offset()), (Some(6), 6_000 + 1_000 - 6_400), "row 6 ends at 7000, the view at 6400");
+        // And back up: the least that shows the row's top.
+        let mid = c.scrolled(10_300).to(12);
+        assert_eq!(mid.offset(), 10_300 - 0, "a row already whole stays");
+        assert_eq!(mid.moved(-1).moved(-1).offset(), 10_000, "row 10's top at the view's");
+        // A list shorter than its view never scrolls.
+        assert_eq!(Cursor { view: 6400, ..Cursor::new(5, 6) }.scrolled(1_000).offset(), 0);
+    }
+
+    #[test]
     fn cursor_shows_on_the_first_move_pages_and_stops_at_the_ends() {
         let c = Cursor::new(25, 10);
         assert_eq!(c.moved(5).at, Some(0), "the first move shows it where the page starts");
         let c = c.moved(1).moved(9);
         assert_eq!((c.at, c.first), (Some(9), 0));
         let c = c.moved(1);
-        assert_eq!((c.at, c.first), (Some(10), 10), "past the page: the next page");
+        assert_eq!((c.at, c.first, c.shift), (Some(10), 1, 0), "past the view: it scrolls by that one row, not a page");
         assert_eq!(c.moved(99).at, Some(24));
         assert_eq!(c.clear().at, None);
         let empty = Cursor::new(0, 10);
@@ -244,8 +320,10 @@ mod tests {
         assert_eq!(c.moved(i64::MAX).at, Some(24), "the widest step still reaches the last");
         assert_eq!(c.moved(i64::MIN).at, Some(0), "the smallest step still reaches the first");
         assert_eq!(Cursor::new(10, 0).per_page, 1, "a page is never of width zero");
-        // The first move after a clear shows it where the page shown starts.
+        // The first move after a clear shows it on the first row wholly in view.
         let cur = Cursor::new(25, 10).to(12).clear().moved(1);
-        assert_eq!((cur.at, cur.first), (Some(10), 10));
+        assert_eq!((cur.at, cur.first), (Some(3), 3));
+        let part = Cursor { shift: 400, ..Cursor::new(25, 10).to(12).clear() }.moved(1);
+        assert_eq!(part.at, Some(4), "a row cut at the top is not the one shown");
     }
 }

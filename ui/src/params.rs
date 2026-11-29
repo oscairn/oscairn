@@ -21,7 +21,7 @@
 
 use crate::fm;
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
-use crate::nav::Action;
+use crate::nav::{Action, Cursor};
 use crate::tabs::{self, Entry, Model};
 use crate::views;
 use crate::{GridBox, GridCard, GridHeading, GridLabel, GridPanel, GridPoint, GridShape, GridState, GridTile, Shell};
@@ -143,7 +143,10 @@ pub struct Screen {
     edit: Edit,
     scroll: f32,
     list_cursor: usize,
-    list_first: usize,
+    /// The dropdown's view over its values, continuous (see `Cursor`).
+    list_scroll: Cursor,
+    /// Whether the view follows the cursor's value: a move of the cursor does, a touch's scroll does not.
+    list_follow: bool,
     /// The search text (a name or module on any page); its button is on the top bar.
     search: String,
     /// The parameters whose gestures are open.
@@ -216,7 +219,8 @@ impl Screen {
             edit: Edit::None,
             scroll: 0.,
             list_cursor: 0,
-            list_first: 0,
+            list_scroll: Cursor::default(),
+            list_follow: true,
             search: String::new(),
             gestures: vec![],
             view_held: None,
@@ -315,17 +319,6 @@ impl Screen {
         let Some(ui) = self.ui.upgrade() else { return 0. };
         let theme = ui.global::<crate::Theme>();
         theme.get_scroll_lane() + theme.get_scroll_gap()
-    }
-
-    /// How many tiles the view holds at the top (the shared scroll bar's `per-view`).
-    fn tiles_per_view(&self) -> i32 {
-        let view = if self.height > 0. { self.height } else { 1. };
-        self.laid.tiles.iter().filter(|t| t.rect.y < view).count().max(1) as i32
-    }
-
-    /// The tile at the top of the view (the shared scroll bar's `first`).
-    fn tiles_first(&self) -> i32 {
-        self.laid.tiles.iter().position(|t| t.rect.y + t.rect.h > self.scroll).unwrap_or(0) as i32
     }
 
     /// The FM operator view of the page shown, if it has one.
@@ -759,27 +752,20 @@ impl Screen {
         g.set_panels(Rc::new(VecModel::from(panels)).into());
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
-        g.set_tiles_total(self.laid.tiles.len() as i32);
-        g.set_tiles_per_view(self.tiles_per_view());
-        g.set_tiles_first(self.tiles_first());
         let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() { "Reading the parameters...".to_string() } else { self.message.clone() };
         g.set_message(message.into());
         match self.edit {
             Edit::List(k) => {
                 let p = &self.params[self.laid.tiles[k].param];
-                let per = (g.get_list_per_view().max(1)) as usize;
-                if self.list_cursor < self.list_first {
-                    self.list_first = self.list_cursor;
-                } else if self.list_cursor >= self.list_first + per {
-                    self.list_first = self.list_cursor + 1 - per;
-                }
                 let labels = self.labels(p).0;
+                // The view moves the least that keeps the cursor's value wholly in it.
+                self.list_scroll = Cursor { at: Some(self.list_cursor).filter(|_| self.list_follow), ..self.list_scroll }.fitted(labels.len(), g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
                 g.set_list_icons(ModelRc::new(VecModel::from(grid::icons_for(p, &labels))));
                 let list: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
                 g.set_list(ModelRc::new(VecModel::from(list)));
                 g.set_list_title(p.name.as_str().into());
                 g.set_list_cursor(self.list_cursor as i32);
-                g.set_list_first(self.list_first as i32);
+                g.set_list_offset(self.list_scroll.offset() as i32);
                 g.set_list_open(true);
             }
             _ => g.set_list_open(false),
@@ -861,7 +847,8 @@ impl Screen {
             Control::List => {
                 self.edit = Edit::List(k);
                 self.list_cursor = (self.value(&p) - p.min).round().max(0.) as usize;
-                self.list_first = self.list_cursor;
+                self.list_scroll = Cursor { first: self.list_cursor, ..Cursor::default() };
+                self.list_follow = true;
             }
             _ => {
                 self.edit = Edit::Value(k, 0);
@@ -1349,6 +1336,7 @@ impl Screen {
             (Edit::List(k), Action::Move { by, .. } | Action::Arrow { dy: by, dx: 0 }) => {
                 let n = self.params[self.laid.tiles[k].param].values().min(64) as i32;
                 self.list_cursor = (self.list_cursor as i32 + by).clamp(0, (n - 1).max(0)) as usize;
+                self.list_follow = true;
             }
             (Edit::List(k), Action::Confirm(_)) => {
                 let p = self.params[self.laid.tiles[k].param].clone();
@@ -1667,24 +1655,24 @@ impl Screen {
         self.show();
     }
 
-    /// The dropdown's scroll bar or a finger drag: the view starts at value `first` (a touch only, it
-    /// selects nothing yet, so the cursor drops to the new view's first row to stay on a shown one).
-    pub fn list_scroll_to(&mut self, first: i32) {
+    /// The dropdown's scroll bar or a finger drag: the view is `offset` thousandths of a value from the top (a touch only, it
+    /// selects nothing yet, so the cursor drops to the first value wholly in view to stay on a shown one).
+    pub fn list_scroll_to(&mut self, offset: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
         let g = ui.global::<GridState>();
-        let per = (g.get_list_per_view().max(1)) as usize;
         let total = g.get_list().row_count();
-        let page = (first.max(0) as usize / per.max(1)) * per.max(1);
-        self.list_first = page.min(total.saturating_sub(1));
-        self.list_cursor = self.list_first.min(total.saturating_sub(1));
+        let c = Cursor { at: None, ..self.list_scroll }.fitted(total, g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
+        self.list_scroll = c.scrolled(offset.max(0) as usize);
+        self.list_cursor = (self.list_scroll.first + usize::from(self.list_scroll.shift > 0)).min(total.saturating_sub(1));
+        self.list_follow = false;
         self.show();
     }
 
-    /// The grid's shared scroll bar: the view starts at tile `first` (a touch only; the cursor stays on
-    /// a shown row).
-    pub fn scroll_tiles(&mut self, first: i32) {
+    /// The grid's shared scroll bar: the view is `offset` thousandths of a pixel from the top (a touch only; the cursor
+    /// stays where it is).
+    pub fn scroll_tiles(&mut self, offset: i32) {
         let view = if self.height > 0. { self.height } else { 405. };
-        self.scroll = self.laid.tiles.get(first.max(0) as usize).map_or(0., |t| t.rect.y).clamp(0., (self.laid.height - view).max(0.));
+        self.scroll = (offset.max(0) as f32 / 1000.).clamp(0., (self.laid.height - view).max(0.));
         self.show();
     }
 

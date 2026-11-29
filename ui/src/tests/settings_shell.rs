@@ -129,6 +129,7 @@ fn a_choice_is_a_menu_over_the_screen() {
     s.serve();
     assert_eq!(title(&ui), "Settings › Top bar");
     ui.global::<MenuState>().set_rows_per_view(20);
+    ui.global::<MenuState>().set_rows_view(20000);
     ui.global::<PartState>().invoke_tapped(0);
     assert!(ui.global::<MenuState>().get_open());
     let items: Vec<String> = ui.global::<MenuState>().get_rows().iter().map(|r| r.label.to_string()).collect();

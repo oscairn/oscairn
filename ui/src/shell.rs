@@ -362,6 +362,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
     lists.on_tapped_slot(|i| with_app(|a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(|i| with_app(|a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
     lists.on_resized(|| with_app(|a| a.on_setlist(setlist::Screen::shown)));
+    lists.on_scrolled(|offset| with_app(|a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
     play.on_scene_tapped(|i| with_app(|a| a.on_play(|p| p.tap_scene(i))));
     play.on_mute_tapped(|i| with_app(|a| a.on_play(|p| p.tap_mute(i))));
@@ -1189,8 +1190,9 @@ impl App {
             if fit != self.home.per_view {
                 self.home.per_view = fit;
             }
-            self.home.keep_in_view();
-            ui.global::<HomeState>().set_first(self.home.first());
+            self.home.view = ui.global::<HomeState>().get_rows_view().max(1) as usize;
+            self.home.clamp_view();
+            ui.global::<HomeState>().set_offset(self.home.offset());
             ui.global::<HomeState>().set_total(self.home.tiles.len() as i32);
         }
     }

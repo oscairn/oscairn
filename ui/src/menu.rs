@@ -8,7 +8,7 @@
 //! what fills the height (the component says), so it follows the window, the spacing and the type;
 //! the view is cut from the first row and follows the cursor, Page turns it.
 
-use crate::nav::Action;
+use crate::nav::{Action, Cursor, UNIT};
 use crate::{MenuRow, MenuState, Shell};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
@@ -69,7 +69,10 @@ struct Level {
     title: String,
     items: Vec<Item>,
     at: usize,
-    first: usize,
+    /// The view's place (its `first` and `shift`) and size, continuous: see `Cursor`.
+    scroll: Cursor,
+    /// Whether the view follows the cursor's row: a move of the cursor does, a touch's scroll does not (it goes where it is put).
+    follow: bool,
 }
 
 pub struct Menu {
@@ -94,18 +97,23 @@ impl Menu {
     pub fn start(&mut self, at: usize) {
         if let Some(level) = self.levels.last_mut().filter(|l| l.items.get(at).is_some_and(Item::selectable)) {
             level.at = at;
+            level.follow = true;
         }
         self.show();
     }
 
     fn push(&mut self, title: String, items: Vec<Item>) {
         let at = items.iter().position(Item::selectable).unwrap_or(0);
-        self.levels.push(Level { title, items, at, first: 0 });
+        self.levels.push(Level { title, items, at, scroll: Cursor::default(), follow: true });
         self.show();
     }
 
     fn per_view(&self) -> usize {
         self.ui.upgrade().map_or(1, |ui| ui.global::<MenuState>().get_rows_per_view().max(1) as usize)
+    }
+
+    fn view(&self) -> usize {
+        self.ui.upgrade().map_or(1000, |ui| ui.global::<MenuState>().get_rows_view().max(1) as usize)
     }
 
     /// The path to the list shown: the titles of the levels, joined.
@@ -116,13 +124,16 @@ impl Menu {
     /// The window's view of the list: the view the cursor is in, each row set only when it changed.
     pub fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let per = self.per_view();
+        let (per, view) = (self.per_view(), self.view());
         let path = self.path();
         let Some(level) = self.levels.last_mut() else { return };
         level.at = level.at.min(level.items.len().saturating_sub(1));
-        level.first = level.at / per * per;
-        let end = level.items.len().min(level.first + per);
-        let rows: Vec<MenuRow> = level.items[level.first..end]
+        // The view moves the least that keeps the cursor's row wholly in it.
+        level.scroll = Cursor { at: Some(level.at).filter(|_| level.follow), ..level.scroll }.fitted(level.items.len(), per, view);
+        let shown = level.scroll.range();
+        let (first, end) = (shown.start, shown.end);
+        let whole = level.scroll.whole();
+        let rows: Vec<MenuRow> = level.items[first..end]
             .iter()
             .enumerate()
             .map(|(i, it)| MenuRow {
@@ -131,7 +142,7 @@ impl Menu {
                 enabled: it.enabled,
                 sub: matches!(it.kind, Kind::Sub(_)),
                 head: it.kind == Kind::Head,
-                cursor: level.first + i == level.at && it.selectable(),
+                cursor: first + i == level.at && it.selectable(),
             })
             .collect();
         crate::setlist::update(&self.rows, rows);
@@ -141,9 +152,10 @@ impl Menu {
         let level = self.levels.last().unwrap();
         // The list's size and the view's first row, for its scroll bar: a drag or a tap on the bar asks for a view.
         state.set_total(level.items.len() as i32);
-        state.set_first(level.first as i32);
-        state.set_more(level.items.len() > per);
-        state.set_view(if level.items.is_empty() { "Nothing here".to_string() } else { format!("{}–{} of {}", level.first + 1, end, level.items.len()) }.into());
+        state.set_first(level.scroll.first as i32);
+        state.set_shift(level.scroll.shift as i32);
+        state.set_more(level.items.len() * UNIT > level.scroll.view_h());
+        state.set_view(if level.items.is_empty() { "Nothing here".to_string() } else { format!("{}–{} of {}", whole.start + 1, whole.end, level.items.len()) }.into());
     }
 
     /// The cursor `by` rows that can be chosen along, held at the ends.
@@ -156,6 +168,7 @@ impl Menu {
         let at = ok.iter().position(|i| *i >= level.at).unwrap_or(ok.len() - 1) as i64;
         let to = (at + by).clamp(0, ok.len() as i64 - 1) as usize;
         level.at = ok[to];
+        level.follow = true;
     }
 
     /// A press on the row `at` of the list shown.
@@ -191,27 +204,40 @@ impl Menu {
         }
     }
 
+    /// The cursor onto the first row that can be chosen among those wholly in view (else the first partly in it), after the
+    /// view moved by a touch or a page: a scroll is not a choice, and the view must not be pulled back to the old row.
+    fn settle(level: &mut Level) {
+        let c = level.scroll;
+        let (from, to) = (c.first + usize::from(c.shift > 0), ((c.offset() + c.view_h()) / UNIT).min(level.items.len()));
+        let whole = (from..to).find(|i| level.items[*i].selectable());
+        let partly = c.range().find(|i| level.items[*i].selectable());
+        if let Some(at) = whole.or(partly) {
+            level.at = at;
+        }
+    }
+
     /// A view of rows towards the start (-1) or the end (1), the cursor on its first row that can be chosen.
     pub fn turn(&mut self, by: i32) {
-        let per = self.per_view();
+        let (per, view) = (self.per_view(), self.view());
         if let Some(level) = self.levels.last_mut() {
-            let views = level.items.len().div_ceil(per).max(1);
-            let to = ((level.first / per) as i64 + i64::from(by)).clamp(0, views as i64 - 1) as usize;
-            level.at = (to * per..level.items.len().min((to + 1) * per)).find(|i| level.items[*i].selectable()).unwrap_or(to * per);
+            let c = Cursor { at: None, ..level.scroll }.fitted(level.items.len(), per, view);
+            let off = (c.offset() as i64 + i64::from(by) * c.view_h() as i64).max(0) as usize;
+            level.scroll = c.scrolled(off);
+            level.follow = false;
+            Menu::settle(level);
         }
         self.show();
     }
 
-    /// The scroll bar's or a finger drag's view starts at row `first` (a touch only): the view turns to that page
-    /// and the cursor sits on a row of it that can be chosen (a scroll is not a choice). A whole view at a time.
-    pub fn scroll_to(&mut self, first: i32) {
-        let per = self.per_view();
+    /// The scroll bar's or a finger drag's view is `offset` thousandths of a row from the top (a touch only): the view goes
+    /// exactly there and the cursor sits on a row in it that can be chosen (a scroll is not a choice).
+    pub fn scroll_to(&mut self, offset: i32) {
+        let (per, view) = (self.per_view(), self.view());
         if let Some(level) = self.levels.last_mut() {
-            let page = (first.max(0) as usize / per) * per;
-            let last = level.items.len().saturating_sub(1);
-            level.first = page.min(last);
-            let want = (page..level.items.len().min(page + per)).find(|i| level.items[*i].selectable());
-            level.at = want.unwrap_or(level.first);
+            let c = Cursor { at: None, ..level.scroll }.fitted(level.items.len(), per, view);
+            level.scroll = c.scrolled(offset.max(0) as usize);
+            level.follow = false;
+            Menu::settle(level);
         }
         self.show();
     }
@@ -249,7 +275,7 @@ impl Menu {
 
     /// A tap on the row `row` of the view.
     pub fn tap(&mut self, row: i32) -> Outcome {
-        let first = self.levels.last().map_or(0, |l| l.first);
+        let first = self.levels.last().map_or(0, |l| l.scroll.first);
         let outcome = self.press(first + row.max(0) as usize);
         if outcome == Outcome::Stay {
             self.show();

@@ -4,7 +4,7 @@
 //! cursor (none until the first move, as in a list), a press chooses, Cancel closes with nothing chosen. A tap
 //! outside the panel closes it too.
 
-use crate::nav::Action;
+use crate::nav::{Action, Cursor};
 use crate::{NoticeState, Shell};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -20,9 +20,11 @@ pub enum Outcome {
 pub struct Notice {
     ui: slint::Weak<Shell>,
     choices: usize,
-    /// The first choice the window shows, for its scroll bar (0: no bar); a drag or a tap on the bar asks for one.
-    first: i32,
+    /// The view's place over the choices, continuous (see `Cursor`), for its scroll bar; a drag or a tap on the bar asks for an offset.
+    scroll: Cursor,
     at: Option<usize>,
+    /// Whether the view follows the cursor's choice: a move does, a touch's scroll does not.
+    follow: bool,
 }
 
 impl Notice {
@@ -33,9 +35,10 @@ impl Notice {
         state.set_choices(ModelRc::new(VecModel::from(choices.iter().map(|c| SharedString::from(*c)).collect::<Vec<_>>())));
         state.set_total(choices.len() as i32);
         state.set_first(0);
+        state.set_shift(0);
         state.set_cursor(-1);
         state.set_open(true);
-        Notice { ui: ui.as_weak(), choices: choices.len(), first: 0, at: None }
+        Notice { ui: ui.as_weak(), choices: choices.len(), scroll: Cursor::new(choices.len(), 1), at: None, follow: true }
     }
 
     /// How many choices the window holds: the panel's, from how the notice fits the window. 0 if unset.
@@ -43,20 +46,19 @@ impl Notice {
         self.ui.upgrade().map(|ui| ui.global::<NoticeState>().get_per_view().max(1) as usize).unwrap_or(usize::MAX)
     }
 
-    /// The window's first choice: the cursor sits on a shown one (the view that holds it), so the dial and
-    /// the knobs never move it out of view. How many fit comes from the panel (the window's height).
+    /// The view's height in thousandths of a choice: the panel's, from how the notice fits the window.
+    fn view(&self) -> usize {
+        self.ui.upgrade().map_or(usize::MAX / 4, |ui| ui.global::<NoticeState>().get_rows_view().max(1) as usize)
+    }
+
+    /// The view moves the least that keeps the cursor's choice wholly in it, so the dial and the knobs never move it
+    /// out of view. How many fit comes from the panel (the window's height).
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let state = ui.global::<NoticeState>();
-        let per = self.per_view();
-        let last = self.choices.saturating_sub(1);
-        let first = (self.first as usize).clamp(0, last);
-        if let Some(at) = self.at {
-            if at < first || at >= first + per {
-                self.first = (at / per.max(1)) as i32 * per.max(1) as i32;
-            }
-        }
-        state.set_first(self.first);
+        self.scroll = Cursor { at: self.at.filter(|_| self.follow), ..self.scroll }.fitted(self.choices, self.per_view(), self.view());
+        state.set_first(self.scroll.first as i32);
+        state.set_shift(self.scroll.shift as i32);
         state.set_cursor(self.at.map_or(-1, |a| a as i32));
     }
 
@@ -75,6 +77,7 @@ impl Notice {
             Some(at) => (at as i64 + by).clamp(0, self.choices as i64 - 1) as usize,
         };
         self.at = Some(at);
+        self.follow = true;
     }
 
     pub fn act(&mut self, action: Action) -> Outcome {
@@ -102,14 +105,13 @@ impl Notice {
         self.show();
     }
 
-    /// The scroll bar's or a finger drag's window starts at choice `first` (a touch only): a whole window,
-    /// and the cursor, if there is one, drops to the window's first choice so it sits on a shown one.
-    pub fn scroll_to(&mut self, first: i32) {
-        let per = self.per_view().max(1);
-        let last = self.choices.saturating_sub(1);
-        self.first = ((first.max(0) as usize / per) * per).min(last) as i32;
+    /// The scroll bar's or a finger drag's view is `offset` thousandths of a choice from the top (a touch only): exactly
+    /// there, and the cursor, if there is one, drops to the first choice wholly in view so it sits on a shown one.
+    pub fn scroll_to(&mut self, offset: i32) {
+        self.scroll = Cursor { at: None, ..self.scroll }.fitted(self.choices, self.per_view(), self.view()).scrolled(offset.max(0) as usize);
+        self.follow = false;
         if self.at.is_some() {
-            self.at = Some(self.first as usize);
+            self.at = Some((self.scroll.first + usize::from(self.scroll.shift > 0)).min(self.choices.saturating_sub(1)));
         }
         self.show();
     }
@@ -132,7 +134,7 @@ mod tests {
     /// A notice with no window: `show` and `close` upgrade an unset weak and are no-ops, so the
     /// cursor and the decisions are what is tested.
     fn notice(choices: usize) -> Notice {
-        Notice { ui: slint::Weak::default(), choices, first: 0, at: None }
+        Notice { ui: slint::Weak::default(), choices, scroll: Cursor::new(choices, 1), at: None, follow: true }
     }
 
     #[test]

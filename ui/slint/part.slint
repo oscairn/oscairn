@@ -53,9 +53,13 @@ export global PartState {
     // The list's size and the first row shown, for its scroll bar (0: no bar); a drag or a tap on the bar asks for a row.
     in property <int> total;
     in property <int> first;
+    // How far the view is past `first`, in thousandths of a row: scrolling is continuous, a row may show in part at an edge.
+    in property <int> shift;
+    // A drag or a tap on the bar, or a finger drag, asks for the view at an offset in thousandths of a row.
     callback scrolled(int);
-    // How many rows the screen holds: set by the screen.
+    // How many whole rows the screen holds, and the view's height in thousandths of a row (the gap after it counted): set by the screen.
     in-out property <int> rows-per-view: 1;
+    in-out property <int> rows-view: 1000;
     // The Library's rows closer: set by the Library (its choice, kept).
     in property <bool> compact;
     // How many lines of the read-only panel fit, and whether more are out of view: set by the screen.
@@ -78,6 +82,7 @@ export component Row inherits Section {
     // a press and a release within the threshold are a tap. The parent's `scrolled` is its own.
     callback drag-move(length);
     callback drag-end();
+    // The finger's place in the window, not in the row: a scroll moves the row under it.
     property <length> press-y: 0px;
     property <bool> armed: false;
     property <bool> dragging: false;
@@ -95,7 +100,7 @@ export component Row inherits Section {
     TouchArea {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.mouse-y;
+                root.press-y = self.absolute-position.y + self.mouse-y;
                 root.armed = true;
                 root.dragging = false;
             } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -109,13 +114,13 @@ export component Row inherits Section {
         }
         moved => {
             if (root.armed && !root.dragging) {
-                let dy = self.mouse-y - root.press-y;
+                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
                 if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                     root.dragging = true;
                 }
             }
             if (root.dragging) {
-                root.drag-move(self.mouse-y - root.press-y);
+                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
             }
         }
     }
@@ -255,24 +260,28 @@ export component Row inherits Section {
 }
 
 // A list's scroll bar, a touch aid: the whole bar fills exactly the width given to it and carries no spacing on any side (the
-// container spaces it), its thumb the view's share of the list (never shorter than `Theme.scroll-thumb-min`) at the view's
-// place. A tap on the track or a drag asks for the view at that place (`scrolled`, a whole view's first row); it is not a cursor
-// stop and draws nothing while the list fits.
+// container spaces it). Scrolling is continuous, never by page: the thumb is the view's share of the content (never shorter
+// than `Theme.scroll-thumb-min`) at the view's exact place, a drag of the thumb moves the view as far as the finger (`scrolled`),
+// and a tap on the track above or below the thumb moves it by one view. Offsets and sizes are thousandths of a row (`total` rows
+// of 1000, a view of `view`); the bar is not a cursor stop and draws nothing while the list fits.
 export component ScrollBar inherits Rectangle {
     in property <int> total;
-    in property <int> first;
-    in property <int> per-view;
+    in property <int> offset;
+    in property <int> view;
     callback scrolled(int);
     out property <length> thumb-w: root.width;
-    out property <length> thumb-h: min(root.height, max(Theme.scroll-thumb-min, root.height * root.per-view / max(1, root.total)));
-    out property <length> thumb-y: (root.height - root.thumb-h) * min(1.0, root.first / max(1, root.total - root.per-view));
+    property <int> room: max(1, root.total * 1000 - root.view);
+    out property <length> thumb-h: min(root.height, max(Theme.scroll-thumb-min, root.height * root.view / max(1, root.total * 1000)));
+    out property <length> thumb-y: (root.height - root.thumb-h) * min(1.0, root.offset / root.room);
     // The default width is the theme's.
     width: Theme.scroll-lane;
+    property <length> grab: 0px;
+    property <bool> dragging: false;
     function seek(y: length) {
-        let f = min(1.0, max(0.0, (y - root.thumb-h / 2) / max(1px, root.height - root.thumb-h)));
-        let page = floor(round(f * (root.total - root.per-view)) / root.per-view) * root.per-view;
-        if (page != root.first) {
-            root.scrolled(page);
+        let f = min(1.0, max(0.0, (y - root.grab) / max(1px, root.height - root.thumb-h)));
+        let to = round(f * root.room);
+        if (to != root.offset) {
+            root.scrolled(to);
         }
     }
     Rectangle {
@@ -290,11 +299,20 @@ export component ScrollBar inherits Rectangle {
     TouchArea {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.seek(self.mouse-y);
+                if (self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h) {
+                    root.grab = self.mouse-y - root.thumb-y;
+                    root.dragging = true;
+                } else {
+                    // The track: one view towards the tap.
+                    root.dragging = false;
+                    root.scrolled(max(0, min(root.room, root.offset + (self.mouse-y < root.thumb-y ? -1 : 1) * root.view)));
+                }
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                root.dragging = false;
             }
         }
         moved => {
-            if (self.pressed) {
+            if (root.dragging) {
                 root.seek(self.mouse-y);
             }
         }
@@ -314,30 +332,25 @@ export component Part inherits Rectangle {
     out property <length> list-height: self.height - list-y - footer - Theme.margin - Theme.gap;
     // The count line's own top (the box the text sits in), read by a test that holds it directly under the last row.
     out property <length> count-y: count.y;
-    // The height of the lines the list's view shows (per-view touch rows and the gaps between them): the scroll bar's track.
-    property <length> list-view-h: max(0px, root.per-view * (Theme.touch + root.gap) - root.gap);
-    // The rows that fit, one a touch target and a gap apart (as the library's sidebar fits its entries): `fitted` the
-    // whole ones the room holds, and a further one when a whole row fits in the spare (per-view). The count line under
-    // the list sits directly under the last row, so nothing but the theme's gap is between them (no dead band).
-    property <int> fitted: max(1, floor((list-height + gap) / (Theme.touch + gap)));
-    property <length> fill: list-height - root.fitted * Theme.touch - (root.fitted - 1) * Theme.gap;
-    property <int> per-view: max(1, root.fitted + (root.fill >= Theme.touch ? 1 : 0));
-    // A finger drag on a row scrolls the list: the anchor (the state the drag began at) and the row pitch it follows.
+    // The rows' pitch, and the view: the whole list area, rows scrolled continuously through it (a row may show in part at the
+    // top and the bottom), the count line directly under it. `per-view` the whole rows it holds, `view` its height in thousandths of a pitch.
+    property <length> pitch: Theme.touch + root.gap;
+    property <int> per-view: max(1, floor((root.list-height + root.gap) / root.pitch));
+    property <int> view: round((root.list-height + root.gap) / root.pitch * 1000);
+    // A finger drag on a row scrolls the list as far as the finger goes: the anchor (the offset the drag began at).
     property <bool> dz-on: false;
-    property <int> dz-first0: 0;
+    property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
-    property <length> dz-pitch: Theme.touch + root.gap;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-first0 = PartState.first; root.dz-y0 = dy; }
-        let up = round((root.dz-y0 - dy) / root.dz-pitch);
-        let target = max(0, min(root.dz-first0 + up, PartState.total - 1));
-        if (target != PartState.first) { PartState.scrolled(target); }
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = PartState.first * 1000 + PartState.shift; root.dz-y0 = dy; }
+        let target = max(0, min(PartState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
+        if (target != PartState.first * 1000 + PartState.shift) { PartState.scrolled(target); }
     }
     function dz-end() {
         root.dz-on = false;
     }
     // The scroll bar, when the list is longer than the view: its own lane at the list's right edge, the rows narrower by it.
-    property <bool> long: PartState.total > root.per-view;
+    property <bool> long: PartState.total * 1000 > root.view;
     // The lane and the gap the list leaves between its rows and the bar.
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     out property <length> thumb-h: bar.thumb-h;
@@ -350,33 +363,42 @@ export component Part inherits Rectangle {
     property <length> strip-height: StripState.shown ? Theme.body + Theme.pad-narrow + Theme.touch + Theme.pad : 0px;
     property <int> info-lines: max(1, floor((list-height - root.strip-height - 2 * Theme.pad-narrow) / line));
     changed per-view => { PartState.rows-per-view = per-view; PartState.resized(); }
+    changed view => { PartState.rows-view = view; PartState.resized(); }
     changed info-lines => { PartState.info-per-view = info-lines; PartState.resized(); }
     init => {
         PartState.rows-per-view = per-view;
+        PartState.rows-view = view;
         PartState.info-per-view = info-lines;
     }
 
-    for row[i] in PartState.rows: Row {
+    // The rows: only those near the view are made (the screen sets the model from `first`), each placed by the pixel offset.
+    Rectangle {
         x: Theme.margin;
-        y: root.list-y + i * (Theme.touch + root.gap);
+        y: root.list-y;
         width: root.list-width - root.lane;
-        height: Theme.touch;
-        data: row;
-        tapped => { PartState.tapped(i); }
-        step(by) => { PartState.step(i, by); }
-        drag-move(dy) => { root.dz-move(dy); }
-        drag-end() => { root.dz-end(); }
+        height: root.list-height;
+        clip: true;
+        for row[i] in PartState.rows: Row {
+            y: i * root.pitch - PartState.shift * root.pitch / 1000;
+            width: parent.width;
+            height: Theme.touch;
+            data: row;
+            tapped => { PartState.tapped(i); }
+            step(by) => { PartState.step(i, by); }
+            drag-move(dy) => { root.dz-move(dy); }
+            drag-end() => { root.dz-end(); }
+        }
     }
     bar := ScrollBar {
         visible: root.long;
         x: root.lane-x;
         y: root.list-y;
         width: Theme.scroll-lane;
-        height: min(root.list-height, root.list-view-h);
+        height: root.list-height;
         total: PartState.total;
-        first: PartState.first;
-        per-view: root.per-view;
-        scrolled(page) => { PartState.scrolled(page); }
+        offset: PartState.first * 1000 + PartState.shift;
+        view: root.view;
+        scrolled(to) => { PartState.scrolled(to); }
     }
     Section {
         visible: !root.list-only;
@@ -435,7 +457,7 @@ export component Part inherits Rectangle {
         x: Theme.margin;
         // Directly under the last row (the theme's gap below it), not pinned to the window's bottom: the rows and the
         // count use the room together, with no dead band between them.
-        y: root.list-y + (root.per-view - 1) * (Theme.touch + root.gap) + Theme.touch + root.gap;
+        y: root.list-y + root.list-height + root.gap;
         width: root.width - 2 * Theme.margin;
         height: root.footer;
         vertical-alignment: center;

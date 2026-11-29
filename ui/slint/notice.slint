@@ -15,8 +15,11 @@ export global NoticeState {
     // The list's size and the first choice shown, for its scroll bar (0: no bar); how many fit: the panel's.
     in property <int> total;
     in property <int> first;
+    // How far the view is past `first` in thousandths of a choice (scrolling is continuous), and the view's height in the same.
+    in property <int> shift;
     in-out property <int> per-view: 1;
-    callback scrolled(int); // a drag or a tap on the scroll bar asks for a choice
+    in-out property <int> rows-view: 1000;
+    callback scrolled(int); // a drag or a tap on the scroll bar asks for the view's offset, in thousandths of a choice
     callback resized(); // the window's size changed: the view reshown
     callback tapped(int);
     callback close();
@@ -27,24 +30,28 @@ export component Notice inherits Rectangle {
     property <length> panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
     // How many choices fit under the head (the measured title and message): the scroll bar's per-view.
     property <int> per: max(1, floor((root.height - 2 * Theme.margin - head-measure.preferred-height - 2 * Theme.gap) / (Theme.touch + root.gap)));
-    property <bool> long: NoticeState.total > root.per;
+    property <length> pitch: Theme.touch + root.gap;
+    property <length> room: root.height - 2 * Theme.margin - head-measure.preferred-height - 2 * Theme.gap;
+    // The view of the choices: all of them while they fit, else all the room, scrolled continuously through it.
+    property <length> view-h: max(Theme.touch, min(root.room, NoticeState.total * root.pitch - root.gap));
+    property <int> view: round((root.view-h + root.gap) / root.pitch * 1000);
+    property <bool> long: NoticeState.total * 1000 > root.view;
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     // The bar's width as shown (the theme's lane, nothing around it), read by a test.
     out property <length> bar-w: root.long ? Theme.scroll-lane : 0px;
     // A finger drag on a choice scrolls the notice: the anchor (the choice the drag began at) and the row pitch.
     property <bool> dz-on: false;
-    property <int> dz-first0: 0;
+    property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
-    property <length> dz-pitch: Theme.touch + root.gap;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-first0 = NoticeState.first; root.dz-y0 = dy; }
-        let up = round((root.dz-y0 - dy) / root.dz-pitch);
-        let target = max(0, min(root.dz-first0 + up, NoticeState.total - 1));
-        if (target != NoticeState.first) { NoticeState.scrolled(target); }
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = NoticeState.first * 1000 + NoticeState.shift; root.dz-y0 = dy; }
+        let target = max(0, min(NoticeState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
+        if (target != NoticeState.first * 1000 + NoticeState.shift) { NoticeState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
     changed per => { NoticeState.per-view = per; NoticeState.resized(); }
-    init => { NoticeState.per-view = per; NoticeState.resized(); }
+    changed view => { NoticeState.rows-view = view; NoticeState.resized(); }
+    init => { NoticeState.per-view = per; NoticeState.rows-view = view; NoticeState.resized(); }
     background: Theme.scrim;
     // A tap outside the panel closes it; one inside is the panel's own.
     TouchArea {
@@ -63,11 +70,11 @@ export component Notice inherits Rectangle {
             x: parent.width - Theme.scroll-lane - Theme.pad;
             y: head-measure.preferred-height + Theme.gap;
             width: Theme.scroll-lane;
-            height: parent.height - head-measure.preferred-height - Theme.pad - Theme.gap;
+            height: root.view-h;
             total: NoticeState.total;
-            first: NoticeState.first;
-            per-view: NoticeState.per-view;
-            scrolled(page) => { NoticeState.scrolled(page); }
+            offset: NoticeState.first * 1000 + NoticeState.shift;
+            view: root.view;
+            scrolled(to) => { NoticeState.scrolled(to); }
         }
         layout := VerticalLayout {
             padding: Theme.pad;
@@ -86,14 +93,13 @@ export component Notice inherits Rectangle {
                 wrap: word-wrap;
             }
             Rectangle {
-                property <int> shown: max(1, min(NoticeState.total, NoticeState.per-view));
-                height: self.shown * Theme.touch + (self.shown - 1) * root.gap;
+                height: root.view-h;
+                clip: true;
                 for choice[i] in NoticeState.choices: Rectangle {
-                    // Placed by its place in the window: a hidden row in the layout would still take its room.
-                    y: (i - NoticeState.first) * (Theme.touch + root.gap);
+                    // Placed by the pixel offset, cut at the view's edges.
+                    y: (i - NoticeState.first) * root.pitch - NoticeState.shift * root.pitch / 1000;
                     height: Theme.touch;
                     width: parent.width - root.lane;
-                    visible: i >= NoticeState.first && i < NoticeState.first + NoticeState.per-view;
                     property <length> press-y: 0px;
                     property <bool> armed: false;
                     property <bool> dragging: false;
@@ -104,7 +110,7 @@ export component Notice inherits Rectangle {
                     TouchArea {
                         pointer-event(e) => {
                             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                parent.press-y = self.mouse-y;
+                                parent.press-y = self.absolute-position.y + self.mouse-y;
                                 parent.armed = true;
                                 parent.dragging = false;
                             } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -118,13 +124,13 @@ export component Notice inherits Rectangle {
                         }
                         moved => {
                             if (parent.armed && !parent.dragging) {
-                                let dy = self.mouse-y - parent.press-y;
+                                let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
                                 if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                                     parent.dragging = true;
                                 }
                             }
                             if (parent.dragging) {
-                                root.dz-move(self.mouse-y - parent.press-y);
+                                root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
                             }
                         }
                     }

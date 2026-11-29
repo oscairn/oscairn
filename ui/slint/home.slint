@@ -18,9 +18,11 @@ export global HomeState {
     // How many tiles there are, and where the view starts (the shared scroll bar; 0: no bar), how many fit (set
     // by Home's height, this screen's `rows-fit`). A tap or a finger drag on the bar asks for the view at `first`.
     in property <int> total;
-    in property <int> first;
+    // The view's offset in thousandths of a row of tiles (scrolling is continuous), and its height in the same: set by this screen.
+    in property <int> offset;
+    in-out property <int> rows-view: 1000;
     in-out property <int> per-view: 65536;
-    callback scrolled(int);
+    callback scrolled(int); // the view's offset, in thousandths of a row
     callback tapped(int);
 }
 
@@ -30,9 +32,11 @@ export component Home inherits Rectangle {
     // The grid is taller than the view when more tiles fit than the window: the shared scroll bar shows, and the
     // tiles leave its lane clear (a touch only; the dial and cursor keep the cursor's row on a shown one).
     property <int> rows-fit: max(1, floor((self.height - 2 * Theme.margin + root.gap) / (root.tile-height + root.gap)));
-    property <bool> long: HomeState.total > HomeState.per-view;
+    property <int> total-rows: ceil(HomeState.total / root.columns);
+    property <length> view-h: max(0px, self.height - 2 * Theme.margin);
+    property <int> view: round((root.view-h + root.gap) / (root.tile-height + root.gap) * 1000);
+    property <bool> long: root.total-rows * 1000 > root.view;
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
-    property <int> first-row: HomeState.first / root.columns;
     // The tiles a view holds (rows that fit, times the columns), for the shared scroll bar, set by this height.
     property <length> tile-width: (self.width - 2 * Theme.margin - root.lane - (columns - 1) * gap) / columns;
     // Launcher.cpp's tile: about 200 wide, 120 tall, an icon chip 48 square with its 24 glyph, a 18 line under the name.
@@ -44,19 +48,19 @@ export component Home inherits Rectangle {
     property <length> gap: Theme.gap-between(Theme.gap);
     // A finger drag on a tile scrolls the grid: the anchor (the first tile the drag began at) and the row pitch it follows.
     property <bool> dz-on: false;
-    property <int> dz-first0: 0;
+    property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
     property <length> dz-pitch: root.tile-height + root.gap;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-first0 = HomeState.first; root.dz-y0 = dy; }
-        let up = round((root.dz-y0 - dy) / root.dz-pitch);
-        let target = max(0, min(root.dz-first0 + up * root.columns, HomeState.total - 1));
-        if (target != HomeState.first) { HomeState.scrolled(target); }
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = HomeState.offset; root.dz-y0 = dy; }
+        let target = max(0, min(root.total-rows * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.dz-pitch * 1000)));
+        if (target != HomeState.offset) { HomeState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
     // The view's size, for the shared scroll bar: how many tiles fit, from how this screen fits the window.
     changed rows-fit => { HomeState.per-view = root.rows-fit * root.columns; }
-    init => { HomeState.per-view = root.rows-fit * root.columns; }
+    changed view => { HomeState.rows-view = root.view; }
+    init => { HomeState.per-view = root.rows-fit * root.columns; HomeState.rows-view = root.view; }
     // As home.rs's APPS: Performance, Library, Setlist, Recordings, Settings.
     property <[image]> icons: [
         @image-url("../../hosts/standalone/icons/piano.svg"),
@@ -65,77 +69,83 @@ export component Home inherits Rectangle {
         @image-url("../../hosts/standalone/icons/audio-lines.svg"),
         @image-url("../../hosts/standalone/icons/settings.svg"),
     ];
-    for tile[i] in HomeState.tiles: Section {
-        visible: floor(i / root.columns) >= root.first-row; // a row scrolled off is not drawn in the margin above the view
-        x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);
-        y: Theme.margin + (floor(i / root.columns) - root.first-row) * (root.tile-height + gap);
-        width: root.tile-width;
-        height: root.tile-height;
-        property <length> press-y: 0px;
-        property <bool> armed: false;
-        property <bool> dragging: false;
-        Rectangle {
-            x: Theme.pad-wide;
-            y: Theme.pad-wide;
-            width: root.icon-chip;
-            height: root.icon-chip;
-            background: Theme.raised;
-            border-radius: Theme.button-radius(self.height);
-            Image {
-                width: root.icon;
-                height: root.icon;
-                source: root.icons[tile.icon];
-                colorize: Theme.text;
-            }
-        }
-        Text {
-            x: Theme.pad-wide;
-            y: parent.height - Theme.pad-wide - root.line - self.height;
-            width: parent.width - 2 * Theme.pad-wide;
-            overflow: elide;
-            font-size: Theme.title;
-            font-weight: 700;
-            color: Theme.text;
-            text: tile.name;
-        }
-        Text {
-            x: Theme.pad-wide;
-            y: parent.height - Theme.pad-wide - self.height;
-            width: parent.width - 2 * Theme.pad-wide;
-            overflow: elide;
-            font-size: Theme.small;
-            color: Theme.muted;
-            text: tile.line;
-        }
-        TouchArea {
-            pointer-event(e) => {
-                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                    parent.press-y = self.mouse-y;
-                    parent.armed = true;
-                    parent.dragging = false;
-                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                    if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
-                        HomeState.tapped(i);
-                    }
-                    parent.armed = false;
-                    parent.dragging = false;
-                    root.dz-end();
+    // The tiles, scrolled continuously by the pixel offset through the view (the room inside the margins), cut at its edges.
+    Rectangle {
+        y: Theme.margin;
+        width: root.width;
+        height: root.view-h;
+        clip: true;
+        for tile[i] in HomeState.tiles: Section {
+                x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);
+            y: floor(i / root.columns) * (root.tile-height + gap) - HomeState.offset * (root.tile-height + gap) / 1000;
+            width: root.tile-width;
+            height: root.tile-height;
+            property <length> press-y: 0px;
+            property <bool> armed: false;
+            property <bool> dragging: false;
+            Rectangle {
+                x: Theme.pad-wide;
+                y: Theme.pad-wide;
+                width: root.icon-chip;
+                height: root.icon-chip;
+                background: Theme.raised;
+                border-radius: Theme.button-radius(self.height);
+                Image {
+                    width: root.icon;
+                    height: root.icon;
+                    source: root.icons[tile.icon];
+                    colorize: Theme.text;
                 }
             }
-            moved => {
-                if (parent.armed && !parent.dragging) {
-                    let dy = self.mouse-y - parent.press-y;
-                    if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                        parent.dragging = true;
+            Text {
+                x: Theme.pad-wide;
+                y: parent.height - Theme.pad-wide - root.line - self.height;
+                width: parent.width - 2 * Theme.pad-wide;
+                overflow: elide;
+                font-size: Theme.title;
+                font-weight: 700;
+                color: Theme.text;
+                text: tile.name;
+            }
+            Text {
+                x: Theme.pad-wide;
+                y: parent.height - Theme.pad-wide - self.height;
+                width: parent.width - 2 * Theme.pad-wide;
+                overflow: elide;
+                font-size: Theme.small;
+                color: Theme.muted;
+                text: tile.line;
+            }
+            TouchArea {
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        parent.press-y = self.absolute-position.y + self.mouse-y;
+                        parent.armed = true;
+                        parent.dragging = false;
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
+                            HomeState.tapped(i);
+                        }
+                        parent.armed = false;
+                        parent.dragging = false;
+                        root.dz-end();
                     }
                 }
-                if (parent.dragging) {
-                    root.dz-move(self.mouse-y - parent.press-y);
+                moved => {
+                    if (parent.armed && !parent.dragging) {
+                        let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
+                        if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
+                            parent.dragging = true;
+                        }
+                    }
+                    if (parent.dragging) {
+                        root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
+                    }
                 }
             }
-        }
-        Cursor {
-            shown: tile.cursor;
+            Cursor {
+                shown: tile.cursor;
+            }
         }
     }
     bar := ScrollBar {
@@ -144,9 +154,9 @@ export component Home inherits Rectangle {
         y: 0px;
         width: Theme.scroll-lane;
         height: parent.height;
-        total: HomeState.total;
-        first: HomeState.first;
-        per-view: HomeState.per-view;
-        scrolled(page) => { HomeState.scrolled(page); }
+        total: root.total-rows;
+        offset: HomeState.offset;
+        view: root.view;
+        scrolled(to) => { HomeState.scrolled(to); }
     }
 }

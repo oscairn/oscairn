@@ -1130,6 +1130,36 @@ What changes for the plugin:
   on that platform: a device that has not measured your plugin itself counts it at this,
   not at the default of 2% of the audio time and its memory guess, when it checks what fits. Installing
   a Performance or Sound that will not fit says so, and the library marks it.
+  A release that opens the sounds saved with your earlier versions says so with
+  `--opens-state-from <id> <oldest-version>`, and what may sound different with
+  `--sound-changes <id> "<text>"` (plain American English, at most 1,000 bytes, such as
+  "Notes no longer stick when a chord is released during the glide."; leave it out when nothing
+  sounds different) ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)).
+  This is a promise, for a state saved by any version from `<oldest-version>` up to this one:
+  it loads, the audio and note ports are the same, every parameter keeps its ID, value and
+  meaning, nothing the state holds is dropped, and it sounds the same except as
+  `--sound-changes` says. Only make it when all of that holds; a fix that changes a parameter's
+  range or meaning, or drops a port, starts a new `<oldest-version>` at this release. Both
+  versions must be dotted numbers (`0.4.6`, at most four parts). The claim is signed by the
+  archive's signature only, so pack with `--key`, the same key that signed the builds: a device
+  keeps it from no other archive (`plugins.list` shows it as `opensStateFrom`). Nothing moves
+  on its own: the claim lets a musician move their sounds to the new version on purpose.
+  A move loads each saved state into your new version (in a worker of its own, offline), reads
+  your parameters back to compare them with what the old version reads from the same state, and
+  saves the state again with your new version's state save; so your state load must take every
+  older state the claim covers, and your parameter values must be readable right after it.
+  Check the claim before publishing: `oscairn-plugin-check NEW.clap <id> synth|effect
+  --state-from OLD.clap <old-version> [--param ID=VALUE]... [--sound-changes]` plays your
+  defaults (and, with `--param`, a state with those settings) in the old build, saves them, moves
+  them to the new build as a musician's move does and plays them again. It fails when a state does
+  not move (it does not open, or the ports changed), when a parameter reads back differently (named
+  with both values), and, unless you pass `--sound-changes` because your release says what sounds
+  different, when the new render differs by more than -60 dB below the old one; with it the
+  difference is printed for you to judge. A note effect (no audio out) is compared by the MIDI it sends instead of a render. The check needs `oscairn-plugin-worker` (beside it, or named by `OSCAIRN_PLUGIN_WORKER`), as a move opens plugins only in workers. Run it against every published version from your
+  `--opens-state-from` version up to this one. It proves the states it played, not every sound a
+  musician made. Give it edited states, not only your defaults: each `--param` setting a musician would change,
+  as a default state can hide a parameter the new version reads differently. A state that is silent in
+  the old build fails the check, as it would prove nothing.
   Samples or patches your plugin reads ship as an asset package (`oscairn-sign asset-package`),
   named by your plugin package with `--asset-dependency <library-id> <least-version>`: the
   Catalog lists it under Content, and one installed only because your package needed it says

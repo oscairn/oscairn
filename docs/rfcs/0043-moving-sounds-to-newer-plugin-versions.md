@@ -1,7 +1,6 @@
 # RFC 0043: Moving sounds to newer plugin versions, and removing unused ones
 
-Status: proposed, 2026-11-11, from the owner's request of that day. Design only: nothing here is
-built. Builds on packages, locks and installed content ([RFC 0006](0006-packages-and-portability.md)),
+Status: proposed, 2026-11-11, from the owner's request of that day; being built (Progress below). Builds on packages, locks and installed content ([RFC 0006](0006-packages-and-portability.md)),
 sound assets' retention roots ([RFC 0009](0009-sound-assets-and-dependencies.md)), plugin workers
 ([RFC 0010](0010-plugin-worker-isolation.md)), the library and audition
 ([RFC 0021](0021-sounds-performances-and-library.md)), resource budgets
@@ -20,16 +19,44 @@ index, the offer at a stand-in) and points here.
 
 Checked when built and tested; the sections below say how.
 
-- [ ] 1. The publisher's claim, `opensStateFrom` and `soundChanges`: written by `oscairn-sign`,
+- [x] 1. The publisher's claim, `opensStateFrom` and `soundChanges`: written by `oscairn-sign`,
       read from archives, carried into the index, kept in the plugin store, shown by `plugins.list` (#177)
-- [ ] 2. Moving library items: `versions.plan`, `versions.move`, `versions.job`, undo and
-      `stateSavedBy` (#179)
+      (built 2026-11-27: the manifest fields and their checks in `readPackage`, `oscairn-sign
+      plugin-package --opens-state-from` and `--sound-changes`, the index builder's per-version
+      `plugins` with `opensStateFrom`, `plugin.json`'s `opensStateFrom`, `soundChanges` and
+      `claimKey`, kept only from an archive signed whole by a key that signed the plugin's builds,
+      and `plugins.list`'s three fields; `newest` and `keptBy` are step 6's. The fork's
+      `oscairn-release.json` schema in oscairn/packages is not changed here)
+- [x] 2. Moving library items: `versions.plan`, `versions.move`, `versions.job`, undo and
+      `stateSavedBy` (#179) (built 2026-11-27, `core/control/src/versions.cpp`, with `versions.moves`
+      and `versions.forget`: the state is saved again by the new version and the whole item kept
+      under `Moves/` for undo, so `stateSavedBy` is not written, as the owner decided 2026-11-28,
+      [below](#what-it-does-to-a-document); `checked` is always false until the repository's check
+      is read; the claim's same-publisher route through a repository's index is not built, so the
+      old version's build must be here for the claim to count)
 - [ ] 3. Moving the open Performance's parts (`parts.useVersion`) and the mixed-versions line (#179)
+      (`parts.useVersion` and `session.status`'s `mixedVersions` built 2026-11-27; the Parts view's
+      line is not, nor the line for a part loaded from a locked Sound; a node sharing an instance
+      is refused rather than moved)
 - [ ] 4. Comparing the two versions by audition (`audition.start`'s `versions`, `audition.switch`) (#181)
 - [ ] 5. Checking the claim by machine: `oscairn-plugin-check --state-from`, the import
       workflow's state check in oscairn/packages, then the repository's Loading check (#183)
+      (`oscairn-plugin-check --state-from` built 2026-11-27: the defaults and the `--param` state,
+      moved by the engine's own `versions.move`, so the check takes the path a device does; not
+      built: `--states <archive>`, the import workflow's `state-check` and `checked` in the index,
+      which are oscairn/packages', and the Loading check)
 - [ ] 6. Removing unused versions: retention roots for plugins, `plugins.list`'s `keptBy`,
       `plugins.removeUnused`, Settings' Installed content page (#185)
+      (the engine's part built 2026-11-27: `keptBy` from library items, the open Performance,
+      Performances saved outside the library while their folder is there, kept moves and keep
+      marks; `newest`; `plugins.keep`; `plugins.removeUnused`, reading what keeps each version again
+      before each one goes and refused while a version job runs; a source that cannot be read (an
+      item document, a saved Performance's folder on a drive that is away, a kept move's journal)
+      keeps every version, after the independent review, as do a library folder the user added that
+      is away and a document whose nodes cannot be read; only Performances and Sounds pin plugin
+      versions, so other item types are not read for them. Not built: plugin roots recorded when `performance.save` writes outside the
+      library, so a drive that is away keeps its pins; the undo history and an audition as roots;
+      the Installed content page)
 - [ ] 7. The offers: the Library, the Catalog's **Update sounds using this**, the Setlist's scope (#185)
 
 ## Problem
@@ -142,6 +169,14 @@ the new version reads them when the item next opens, and writes its own state at
 So the move never loses anything the old version saved, and undoing it is restoring one JSON
 file. The content `hash` changes, as the document changes.
 
+**Changed by the owner, 2026-11-28** (found on the keyboard, issue #259): after a move the saved
+state must be in the new version's format, or the kept-warm take never matches a state against
+its file. So the move does rewrite it: the job that opens each node with the new version (below)
+saves its state again as the new version writes it, into a copy of the item, and the copy takes
+the item's place whole. Nothing is lost all the same: the item as it was, state included, is kept
+under `Moves/<move>/<id>/` until the musician forgets the move, and undo puts that folder back.
+`stateSavedBy` is not needed and not written.
+
 **Before writing, each node is opened by the new version:** a job, off the control thread, loads
 the new build (in a worker where workers are used, [RFC 0010](0010-plugin-worker-isolation.md),
 with a time limit and memory limit, its stderr captured, the worker recycled after each item),
@@ -174,9 +209,12 @@ Performance, moves at a time, after **Compare** or **Move without comparing**
 
 ### Undo
 
-Each move keeps, per item, the document as it was before (`performance.json` or `sound.json`
-only, as nothing else changed) in the data folder under `Moves/<move>/`, with the revision the
-move wrote. **Undo** puts back each item whose revision is still the one the move wrote; an item
+Each move keeps, per item, the item as it was before (its whole folder, as the state is rewritten
+too, [above](#what-it-does-to-a-document)) in the data folder under `Moves/<move>/`, with the revision the
+move wrote. The swap runs under a journal, `Moves/<move>/move.json`, written durably before the first
+rename and settled from the disk at the next start after a crash, so the library always shows every
+item, old or new. Because the item as it was is kept by a rename into `Moves/`, an item whose folder
+is outside the data folder or on another drive cannot move; the plan says so for that item. **Undo** puts back each item whose revision is still the one the move wrote; an item
 saved since is not touched and is listed ("Warm Pad was saved since; open it to move it back by
 hand"). Kept moves are listed in Installed content and are a retention root for the old version
 ([below](#what-keeps-a-version)) until the musician chooses **Forget** on them; nothing forgets
@@ -291,7 +329,11 @@ builds in the same archive. **And it honors it only for the same publisher:** a 
 the old version moves under the claim only when the old version's build in the store carries a
 signature by that same key (its `<bundle>.sig`), or, with the old build not installed, when a
 repository's index lists the old version under the same publisher key. Otherwise the move is
-offered as without a claim.
+offered as without a claim. **Decided by the coordinator, 2026-11-28 (for the owner to confirm):**
+the claim also counts only while its key is, at the time of the move, a key the trust store trusts
+for plugins and has not revoked; an untrusted or revoked claim key means no claim (one item at a
+time, with `withoutClaim`). This also closes the case of an old build that is not installed whose
+public bytes someone else signs.
 
 `oscairn-sign plugin-package` gains `--opens-state-from <id> <version>` and
 `--sound-changes <id> <text>`.
@@ -425,7 +467,7 @@ path.
 | Method | Takes | Returns | Permission |
 | --- | --- | --- | --- |
 | `versions.plan` (new) | `plugin` `{format,id,version}` (the version saved), `to` (installed), `scope`: `{items}`, `{library}`, `{setlist}` or `{all:true}` | `{job}`; one job at a time (`busy`) | `library` |
-| `versions.move` (new) | As `versions.plan`, with `items` (the IDs to move, from the plan) and optional `withoutClaim` (one item only) | `{job}`; refused `playing` at `instrument` and above while the transport runs | `library` |
+| `versions.move` (new) | `plugin`, `to`, `items` (the IDs to move, from the plan) and optional `withoutClaim` (one item only) | `{job}`; refused `playing` at `instrument` and above while the transport runs | `library` |
 | `versions.job` (new) | `job` | `{state, items}`: per item `{id,name,kind,status,locked,nodes,changes,reason}`; `status` one of `movable`, `changed` (settings read differently, `changes` each `{node,param,name,before,after}`, `after` null when gone), `locked`, `noClaim`, `refused` (`reason`: no build here, the state did not open, ports changed, a time or memory limit), `moved`; and `claim` `{opensStateFrom,soundChanges,key,checked}` or null | `library` |
 | `versions.moves` (new) | none | Kept moves: `{move,date,plugin,to,items,undoable}` | `library` |
 | `versions.undo` (new) | `move` | Per item: put back, or `savedSince` | `library` |
@@ -489,7 +531,9 @@ All before the first public release, so they break freely (the
 2. **Moving keeps the old state bytes** and changes only the version, the lock and
    `stateSavedBy`, until the next save. Recommended: lossless, cheap, exact undo. The alternative,
    re-saving every item's state through the new version during the move, proves more up front
-   but loses the old bytes and costs a plugin save per item.
+   but loses the old bytes and costs a plugin save per item. **Decided otherwise by the owner
+   2026-11-28:** the state is saved again by the new version, the old bytes kept with the whole
+   item under `Moves/` ([what it does to a document](#what-it-does-to-a-document)).
 3. **Without a claim:** one item or the open Performance at a time, after a warning, never in bulk.
    Recommended. Stricter: never without a claim; that leaves third-party plugins' fixes out of
    reach.

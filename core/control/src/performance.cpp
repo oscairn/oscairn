@@ -189,6 +189,14 @@ std::map<std::string,fs::path> storedBuilds(const std::string& format,const std:
     }
     return out;
 }
+// Whether `key` signed a build of this version that is in the store: its <bundle>.sig there, which an install fills only
+// with signatures it verified over that build (RFC 0043: a claim counts only under a key that signed what is installed).
+bool storedSignedBy(const std::string& format,const std::string& id,const std::string& version,const std::string& key){
+    if(key.empty())return false;
+    for(const auto& [forPlatform,build]:storedBuilds(format,id,version))
+        try{for(const auto& s:signing::readSignatures(build.string()+".sig"))if(s.key==key)return true;}catch(const std::exception&){}
+    return false;
+}
 fs::path storedPlugin(const std::string& format,const std::string& id,const std::string& version){
     const auto builds=storedBuilds(format,id,version);const auto here=builds.find(platform());
     return here==builds.end()?fs::path():here->second;
@@ -203,7 +211,9 @@ fs::path bundledPlugin(const fs::path& folder,const std::string& format,const st
     return {};
 }
 // A store entry's plugin.json: the plugin's format, ID, version and name, as the folder's name
-// cannot say them exactly, and its plugin package's license. Empty ID when it cannot be read.
+// cannot say them exactly, its plugin package's license, and its publisher's claim (RFC 0043:
+// opensStateFrom, soundChanges and the key that signed them, claimKey), kept from a verified
+// archive. Empty ID when it cannot be read.
 Control::InstalledPlugin storedIdentity(const fs::path& folder){
     Control::InstalledPlugin p;
     try{
@@ -211,12 +221,22 @@ Control::InstalledPlugin storedIdentity(const fs::path& folder){
         const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
         if(!doc)return p;
         p.format=text(field(doc.get(),"format"));p.id=text(field(doc.get(),"id"));p.version=text(field(doc.get(),"version"));p.name=text(field(doc.get(),"name"));p.license=text(field(doc.get(),"license"));
+        if(const V from=member(doc.get(),"opensStateFrom");from && from->type==json_type_string){
+            p.opensStateFrom=text(from);p.claimKey=text(field(doc.get(),"claimKey"));
+            if(const V changes=member(doc.get(),"soundChanges");changes && changes->type==json_type_string)p.soundChanges=text(changes);}
+        if(const V kept=member(doc.get(),"kept");kept && kept->type==json_type_true)p.kept=true;
     }catch(const std::exception&){p.id.clear();}
     return p;
 }
 std::string storedName(const std::string& format,const std::string& id,const std::string& version){
     const auto p=storedIdentity(storeFolder(format,id,version));
     return p.id==id && !p.name.empty()?p.name:id;
+}
+// plugin.json, as storedIdentity reads it.
+void writeIdentity(const fs::path& folder,const Control::InstalledPlugin& p){
+    const auto claim=p.opensStateFrom.empty()?std::string():",\"opensStateFrom\":"+quote(p.opensStateFrom)+(p.soundChanges.empty()?"":",\"soundChanges\":"+quote(p.soundChanges))+",\"claimKey\":"+quote(p.claimKey);
+    const auto identity="{\"format\":"+quote(p.format)+",\"id\":"+quote(p.id)+",\"version\":"+quote(p.version)+",\"name\":"+quote(p.name)+",\"license\":"+quote(p.license)+claim+(p.kept?",\"kept\":true":"")+"}\n";
+    state_files::write(folder/"plugin.json",identity.data(),identity.size());
 }
 // A file or folder moved by a rename where it can be, else copied: an install's unpacked folder is
 // in the data folder, so its items and builds normally move without a second copy.
@@ -231,9 +251,11 @@ void moveInto(const fs::path& from,const fs::path& to){
 void storeBuild(const std::string& format,const std::string& id,const std::string& version,const std::string& name,const std::string& forPlatform,const fs::path& build,const std::vector<signing::Signature>& signatures={},bool move=false,std::string license={},double cpu=0,uint64_t memory=0){
     const auto folder=storeFolder(format,id,version);
     fs::create_directories(folder);
-    if(license.empty())license=storedIdentity(folder).license;
-    const auto identity="{\"format\":"+quote(format)+",\"id\":"+quote(id)+",\"version\":"+quote(version)+",\"name\":"+quote(name)+",\"license\":"+quote(license)+"}\n";
-    state_files::write(folder/"plugin.json",identity.data(),identity.size());
+    auto identity=storedIdentity(folder); // its license and claim, recorded before, stay
+    if(identity.id!=id || identity.version!=version || identity.format!=format)identity=Control::InstalledPlugin{};
+    identity.format=format;identity.id=id;identity.version=version;identity.name=name;
+    if(!license.empty())identity.license=license;
+    writeIdentity(folder,identity);
     const auto partial=folder/("."+forPlatform+".partial");
     std::error_code e;fs::remove_all(partial,e);fs::create_directories(partial);
     if(move)moveInto(build,partial/build.filename());else fs::copy(build,partial/build.filename(),fs::copy_options::recursive);
@@ -2663,9 +2685,22 @@ Control::Installed Session::installUnpacked(const Package& p,const fs::path& int
                 const bool later=std::any_of(p.plugins.begin(),p.plugins.end(),[&](const auto& q){return &q>&plugin && std::any_of(q.builds.begin(),q.builds.end(),[&](const auto& b){return b.path==build.path;});});
                 storeBuild(plugin.format,plugin.id,plugin.version,plugin.name,build.platform,into/build.path,build.signatures,!later,pluginPackage?p.license:std::string(),build.cpu,build.memory);
             }
+            // The publisher's claim (RFC 0043), kept only from an archive signed whole by a key that
+            // also signed this plugin's builds in it and a build that is in the store now (one already
+            // there from another signer is kept, so its claim may not be); it replaces one recorded
+            // before only under the same key.
+            std::error_code e;
+            const bool claimed=!plugin.opensStateFrom.empty() && !p.signature.key.empty() &&
+                std::any_of(plugin.builds.begin(),plugin.builds.end(),[&](const auto& b){return std::any_of(b.signatures.begin(),b.signatures.end(),[&](const auto& s){return s.key==p.signature.key;});}) &&
+                storedSignedBy(plugin.format,plugin.id,plugin.version,p.signature.key);
+            if(claimed && fs::is_directory(storeFolder(plugin.format,plugin.id,plugin.version),e)){
+                auto identity=storedIdentity(storeFolder(plugin.format,plugin.id,plugin.version));
+                if(!identity.claimKey.empty() && identity.claimKey!=p.signature.key)out.notes.push_back(plugin.name+" "+plugin.version+" has a claim recorded under another key; this archive's was not kept");
+                else{identity.opensStateFrom=plugin.opensStateFrom;identity.soundChanges=plugin.soundChanges;identity.claimKey=p.signature.key;
+                     writeIdentity(storeFolder(plugin.format,plugin.id,plugin.version),identity);}
+            }
             // A plugin package's license texts and notices stay beside its plugins' builds, and the
             // asset libraries it needs in assets.tsv ("id<TAB>version"): a root they stay installed for.
-            std::error_code e;
             if(pluginPackage && fs::is_directory(storeFolder(plugin.format,plugin.id,plugin.version),e)){
                 std::string needs;for(const auto& d:p.assetDependencies)needs+=d.id+'\t'+d.version+'\n';
                 const auto list=storeFolder(plugin.format,plugin.id,plugin.version)/"assets.tsv";
@@ -3015,14 +3050,63 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
     // What each library item uses. shortcut: reads every item's document on each call; keep it in
     // the library's index when libraries reach thousands of items.
     std::vector<std::pair<std::string,std::set<std::tuple<std::string,std::string,std::string>>>> uses;
-    for(const auto& item:library().items())try{
-        const auto bytes=state_files::read(fs::path(item.path)/documentOf(item.kind),4*1024*1024);
-        const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
-        if(!doc)continue;
+    // RFC 0043: a source that cannot be read keeps every version, as nothing says which it needs; never counted as unused.
+    std::vector<std::string> unreadable;
+    // A library folder the user added whose drive is away, or that cannot be listed, lists none of its items: it keeps them all.
+    for(const auto& folder:libraryFolders()){
+        std::error_code e;
+        fs::directory_iterator listed(folder,e);
+        if(e || !fs::is_directory(folder,e))unreadable.push_back(folder);
+    }
+    // Only Performances and Sounds pin plugin versions (their nodes); other item types hold none.
+    // A document whose nodes cannot be read as the format says keeps every version too.
+    auto pinsOf=[](V doc){
+        const V nodes=member(doc,"nodes");
+        if(!nodes || nodes->type!=json_type_array)bad("no nodes list");
         std::set<std::tuple<std::string,std::string,std::string>> plugins;
-        for(auto node:nodeList(doc.get())){const V plugin=field(node,"plugin");plugins.insert({text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))});}
-        uses.push_back({item.name.empty()?"Untitled":item.name,std::move(plugins)});
-    }catch(const std::exception&){}
+        for(auto node:nodeList(doc)){
+            const V plugin=member(node,"plugin");
+            const auto format=text(field(plugin,"format")),id=text(field(plugin,"id")),version=text(field(plugin,"version"));
+            if(format.empty() || id.empty() || version.empty())bad("a node names no plugin");
+            plugins.insert({format,id,version});
+        }
+        return plugins;
+    };
+    for(const auto& item:library().items()){
+        const auto type=itemType(item.kind);
+        if(!type || (type->format!="oscairn.performance" && type->format!="oscairn.sound"))continue; // a type whose documents hold no plugins
+        try{
+            const auto bytes=state_files::read(fs::path(item.path)/type->document,4*1024*1024);
+            const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+            if(!doc)bad("not JSON");
+            uses.push_back({item.name.empty()?"Untitled":item.name,pinsOf(doc.get())});
+        }catch(const std::exception&){unreadable.push_back(item.name.empty()?"Untitled":item.name);}
+    }
+    // Performances saved outside the library (performance.save's folders), as they are while their folder is here.
+    std::vector<std::pair<std::string,std::set<std::tuple<std::string,std::string,std::string>>>> outside;
+    for(const auto& [folder,saved]:assets_.roots()){
+        std::error_code e;
+        if(!fs::exists(folder,e) && fs::exists(folder.parent_path(),e))continue; // deleted from a folder that is here: gone
+        try{
+            const auto bytes=state_files::read(folder/"performance.json",4*1024*1024);
+            const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+            if(!doc)bad("not JSON");
+            outside.push_back({folder.string(),pinsOf(doc.get())});
+        }catch(const std::exception&){unreadable.push_back(folder.string());} // away (a drive not here) or unreadable: it keeps them
+    }
+    // Kept moves (Moves/<move>/move.json): the version they moved from, which undoing them needs.
+    std::vector<std::pair<std::string,std::tuple<std::string,std::string,std::string>>> moved;
+    // A move still settling counts as kept too; one whose journal cannot be read keeps every version.
+    {std::error_code e;for(const auto& m:fs::directory_iterator(dataHome()/"Moves",e)){
+        if(!m.is_directory() || m.path().filename().string().front()=='.')continue;
+        try{
+            const auto bytes=state_files::read(m.path()/"move.json",1024*1024);
+            const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+            if(!doc)bad("not JSON");
+            const V plugin=field(doc.get(),"plugin");
+            moved.push_back({text(field(doc.get(),"date")),{text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))}});
+        }catch(const std::exception&){unreadable.push_back("kept move "+m.path().filename().string());}
+    }}
     std::vector<InstalledPlugin> out;
     std::error_code e;
     for(const auto* format:{"clap","lv2"})
@@ -3032,6 +3116,7 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             if(!entry.is_directory() || leaf.front()=='.')continue;
             auto p=storedIdentity(entry.path());
             if(p.id.empty() || p.format!=format || storeFolder(p.format,p.id,p.version)!=entry.path())continue;
+            if(!p.claimKey.empty() && !storedSignedBy(p.format,p.id,p.version,p.claimKey)){p.opensStateFrom.clear();p.soundChanges.clear();p.claimKey.clear();} // a claim no stored build's signer made is shown as none
             for(const auto& [forPlatform,build]:storedBuilds(p.format,p.id,p.version)){
                 p.platforms.push_back(forPlatform);
                 if(fs::is_regular_file(build,e))p.bytes+=fs::file_size(build,e);
@@ -3040,13 +3125,48 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             for(const auto& [name,plugins]:uses)if(plugins.count({p.format,p.id,p.version}))p.usedBy.push_back(name);
             const auto here=(entry.path()/platform()).string()+"/";
             for(const auto& n:nodes_)if(graph_.host(n.first).descriptor().path.rfind(here,0)==0 && graph_.host(n.first).failure().empty())p.open=true; // a stand-in plays nothing
+            // What keeps it (RFC 0043): the items using it, the open Performance, Performances saved outside the library, kept moves, a keep mark.
+            for(const auto& name:p.usedBy)p.keptBy.push_back({"item",name});
+            if(p.open)p.keptBy.push_back({"open","the open Performance"});
+            for(const auto& [folder,plugins]:outside)if(plugins.count({p.format,p.id,p.version}))p.keptBy.push_back({"outside",folder});
+            for(const auto& [date,plugin]:moved)if(plugin==std::make_tuple(p.format,p.id,p.version))p.keptBy.push_back({"move",date});
+            if(p.kept)p.keptBy.push_back({"kept",""});
+            for(const auto& what:unreadable)p.keptBy.push_back({"unreadable",what});
             out.push_back(std::move(p));
         }
+    // The newest installed version of each plugin is never offered for removal, so new sounds have one.
+    for(auto& p:out)p.newest=std::none_of(out.begin(),out.end(),[&](const auto& q){return q.format==p.format && q.id==p.id && assets::older(p.version,q.version);});
     std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return std::tie(a.name,a.version)<std::tie(b.name,b.version);});
     return out;
 }
 
 void Session::removePlugin(const std::string& format,const std::string& id,const std::string& version,const std::string& forPlatform) { removePlugin(format,id,version,forPlatform,false); }
+
+void Session::keepPlugin(const PluginVersion& plugin,bool keep) {
+    const auto folder=storeFolder(plugin.format,plugin.id,plugin.version);
+    auto p=storedIdentity(folder);
+    if(p.id!=plugin.id || p.version!=plugin.version || p.format!=plugin.format)bad("that plugin is not installed");
+    p.kept=keep;
+    writeIdentity(folder,p);
+}
+
+// RFC 0043: never on its own; what keeps each version is read again just before it goes.
+std::vector<Control::UnusedPlugin> Session::removeUnusedPlugins(const std::vector<PluginVersion>& remove) {
+    if(versionJobRunning())bad("a version job is running; wait for it to finish");
+    std::vector<UnusedPlugin> out;
+    auto unused=[](const InstalledPlugin& p){return p.keptBy.empty() && !p.newest;};
+    if(remove.empty()){for(const auto& p:installedPlugins())if(unused(p))out.push_back({p.format,p.id,p.version,p.name,p.bytes});return out;}
+    for(const auto& r:remove){
+        const auto all=installedPlugins(); // read again just before each removal
+        const auto p=std::find_if(all.begin(),all.end(),[&](const auto& q){return q.format==r.format && q.id==r.id && q.version==r.version;});
+        if(p==all.end())bad(r.id+" "+r.version+" is not installed");
+        UnusedPlugin u{p->format,p->id,p->version,p->name,p->bytes,false,p->keptBy};
+        if(p->newest)u.keptBy.push_back({"newest",""});
+        if(unused(*p))try{removePlugin(p->format,p->id,p->version,{},false);u.removed=true;}catch(const std::exception& e){u.keptBy.push_back({"refused",e.what()});}
+        out.push_back(std::move(u));
+    }
+    return out;
+}
 void Session::removePlugin(const std::string& format,const std::string& id,const std::string& version,const std::string& forPlatform,bool evenIfUsed) {
     if(!forPlatform.empty() && !knownPlatform(forPlatform))bad("unknown platform "+forPlatform);
     const auto folder=storeFolder(format,id,version);

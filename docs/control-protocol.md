@@ -421,6 +421,8 @@ Several on one parameter add up into one amount. On a parameter that does not ta
 and on part levels and mutes, a relative target moves the value by the summing rule. Assignments
 that would loop are refused. Scenes store control values (`controls` in each scene).
 
+**A part's three states** (RFC 0011): `parts.level`'s `mute` silences where it plays and its sends, and notes still reach its plugins (unmuted mid-note, a held note is heard); `wires.enable` on the part's note input wires (`graph.get` `wires`, `owner` `part`, `kind` `notes`, `from` the graph input, 4294967294) is its input off: no new notes, held ones end normally; `graph.enable` on its plugin is the plugin disabled: held notes play on until released, the tail rings out (`ringing`), then it is not run, and `budget.estimate` (of the open Performance) leaves its CPU out (its memory stays counted: it is still loaded; switching it on again restores its state with no reload). All three are stored by scenes (`mutes`, `enabled`) and `wires.enable` and `graph.enable` are edits, committed as any.
+
 **Scenes** are states of the Performance for sections of a song (RFC 0011's full model).
 `graph.get` lists them (`scenes`), `sceneUntouched` (the parameters scenes never touch) and
 `scene` (the one last selected or stored, or 0). A scene holds its `scope` (the kinds selecting

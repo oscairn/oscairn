@@ -908,6 +908,7 @@ void Session::openPerformance(const std::string& directory) {
     unfading.on=false; // those it faded are gone with the plan they played in (fadeOut sets the gain again before it names it)
     if(!uncertain.empty()){notices_.push_back(uncertain);std::fprintf(stderr,"oscairn: %s\n",uncertain.c_str());}
     if(!cut.empty()){if(fades)++ringOut_.faded;else if(!seamless)++ringOut_.cut;tailNotice(cut);}
+    for(const auto& n:appNotices_)tailNotice(n);appNotices_.clear();
     if(seamless){ringOut_.releasedSilent+=released.size()-faded.size();ringOut_.releasedFaded+=faded.size();}
     ringOut_.kept+=keptSounding;
     // engine.timing: the change's first blocks count as startup, the callback's and each worker's.

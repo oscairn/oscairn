@@ -4,18 +4,6 @@
 
 use super::*;
 
-/// Whether Home's Library tile opens the Rust app: it does (Library is ported whole). `OSCAIRN_UI_LIBRARY=0` hands the tile over to the JUCE
-/// app again (a fault found on the device); `OSCAIRN_UI_LIBRARY=1` opens the Rust app whatever `PORTED` says.
-const PORTED: bool = true;
-
-pub(super) fn in_rust() -> bool {
-    match std::env::var_os("OSCAIRN_UI_LIBRARY") {
-        Some(v) if v == "0" => false,
-        Some(v) if !v.is_empty() => true,
-        _ => PORTED,
-    }
-}
-
 impl App {
     /// Something for the Library, then what it asks the engine sent, and the menu or question it has ready opened.
     pub(super) fn on_library<R>(&mut self, f: impl FnOnce(&mut library::Screen) -> R) -> R {

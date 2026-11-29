@@ -5,7 +5,7 @@
 //
 //   oscairn-standalone [--profile NAME|path.json] [--controller path.json]... [--layout NAME|path.json] [--plugins DIR]
 //                      [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]
-//                      [--app performance|library|recordings|plugins]
+//                      [--app performance|recordings|plugins]
 //                      [--snapshot out.png [--size WxH] [--play SECONDS] [--view TAB]]
 //   oscairn-standalone --version
 //
@@ -27,7 +27,7 @@
 #include "Engine.h"
 #include "Layout.h"
 #include "oscairn/item_types.h"
-#include "LibraryPane.h"
+#include "SavePerformance.h"
 #include "Launcher.h"
 #include "KeyboardWindow.h"
 #include "Panel.h"
@@ -185,14 +185,6 @@ namespace oscairn::standalone
                 engine_.onNotesOff = [this] { keyboards_->releaseAll(); };
             }
 
-            // What the built-in apps offer each other (RFC 0022): the Library picks, an item of
-            // every type it indexes (RFC 0023: oscairn.pick.<kind>).
-            // The engine's types, those packages installed there too (step 3), as it knows them at the start; Oscairn's own when it does not answer.
-            std::vector<std::string> kinds;
-            for(const auto& type:engine_.libraryTypes())if(type.storage=="managed" || type.storage=="in-place")kinds.push_back(type.kind);
-            if(kinds.empty())for(const auto& type:itemTypes())if(type.indexed())kinds.push_back(type.kind());
-            for(const auto& kind:kinds)
-                actions_.offer("oscairn.pick."+kind,"Library",[this,kind](const std::string&,Actions::Answer answer){showPicker(std::move(answer),kind);});
             // Why a Performance did not open, the last one at start (RFC 0028) or any other (RFC 0025), until OK: one that goes by itself can be missed.
             engine_.onNotOpened=[this](const std::string& why){
                 auto notice=std::make_unique<LaunchNotice>("The Performance did not open",juce::String::fromUTF8(why.c_str()));
@@ -313,18 +305,16 @@ namespace oscairn::standalone
             if( shell() ) engine_.appClosed( "oscairn.performance" ); // Home replaces it
             setContentOwned( home, false );
         }
-        // An app by name, as its tile opens it (--app): performance, library or recordings; or plugins.
+        // An app by name, as its tile opens it (--app): performance or recordings; or plugins.
         void openApp( const juce::String& name )
         {
             if( name == "performance" ) openPerformance();
-            else if( name == "library" ) showLibraryApp();
             else if( name == "recordings" ) showRecordings();
             else if( name == "plugins" ) showLibrary(); // as the Plugins button opens it
-            else throw std::invalid_argument( "--app is performance, library, recordings or plugins" );
+            else throw std::invalid_argument( "--app is performance, recordings or plugins" );
             // On the desktop those four open in windows of their own: --snapshot shows that window.
             if( !panel() )
-                snapshotView_ = name == "library" && libraryApp_ ? libraryApp_->getContentComponent()
-                              : name == "plugins" && library_ ? library_->getContentComponent()
+                snapshotView_ = name == "plugins" && library_ ? library_->getContentComponent()
                               : name == "recordings" && recordings_ ? recordings_->getContentComponent() : nullptr;
         }
         // The Performance app: playing the open Performance (Play, first) and editing it.
@@ -346,9 +336,7 @@ namespace oscairn::standalone
         {
             juce::PopupMenu menu;
             if(index==0){const bool free=engine_.connected() && !engine_.soundBusy();menu.addItem(5002,"Save",free);menu.addItem(5003,"Save As New...",free);
-                menu.addItem(5004,"Import Performance...",free && actions_.offered(pickPerformance));
                 menu.addItem(5005,"Export Performance...",free);
-                menu.addItem(5006,"Install Library...",free);
                 // The color lists and setlists show it in; saved with the Performance.
                 if(const auto info=engine_.performanceInfo()){juce::PopupMenu colors;addColors(colors,info->color,5100,"None");menu.addSubMenu("Color",colors,free);}
                 menu.addSeparator();menu.addItem(5000,"Save to Folder...",free);menu.addItem(5001,"Open Folder...",free);return menu;}
@@ -363,7 +351,6 @@ namespace oscairn::standalone
                 PartSource from;if(part)for(const auto& p:engine_.graph().parts)if(p.id==shell()->selectedPart())from=p.from;
                 bool newer=false;
                 if(part && !from.sound.empty())if(const auto item=engine_.libraryItem(from.sound))newer=!item->id.empty() && item->revision!=from.revision;
-                menu.addItem(8100,"Load Sound into Part...",part && actions_.offered(pickSound));
                 menu.addItem(8104,"Update from Library",newer);
                 menu.addSeparator();
                 menu.addItem(8101,from.sound.empty()?juce::String("Save Sound..."):"Save Sound",part);
@@ -373,7 +360,6 @@ namespace oscairn::standalone
             if(index==5){
                 menu.addItem(8003,"Home");menu.addSeparator();
                 if(profile_.offers("oscairn.performance"))menu.addItem(8004,"Performance");
-                if(profile_.offers("oscairn.library"))menu.addItem(8001,"Library");
                 if(profile_.offers("oscairn.recordings"))menu.addItem(8005,"Recordings");
                 return menu;}
             if(index==4){themeItems_=theme_.installed();for(size_t i=0;i<themeItems_.size();++i)menu.addItem(3000+int(i),themeItems_[i].second,true,themeItems_[i].first==themeData().id);menu.addSeparator();menu.addItem(4000,"Manage themes...");return menu;}
@@ -415,20 +401,15 @@ namespace oscairn::standalone
             if(id>=7000 && id<=7002){
                 inputMode_=InputMode(id-7000);writeInputMode(theme_.configuration(),inputMode_);if(auto* s=shell())s->setInputMode(inputMode_);
                 // Open app windows take the new sizes now, not when next resized.
-                for(auto* w:{libraryApp_.get(),picker_.get()})
+                for(auto* w:{recordings_.get()})
                     if(auto* content=w?w->getContentComponent():nullptr){setDesktopMode(*content,inputMode_==InputMode::Touch?2:1);content->resized();}
                 return;}
             if(id==7100 && keyboards_){keyboards_->open({});return;}
-            if(id==8001){showLibraryApp();return;}
             if(id==8003){showHome();return;}
             if(id==8004){openPerformance();return;}
             if(id==8005){showRecordings();return;}
             if(id==5002 || id==5003){saveToLibrary(id==5003);return;}
-            if(id==5004){importPerformance();return;}
             if(id==5005){exportPerformance();return;}
-            if(id==5006){showApp(libraryApp_,"Library",[this]{return libraryPane(LibraryPane::Mode::Play);},900,700);
-                if(auto* pane=dynamic_cast<LibraryPane*>(libraryApp_->getContentComponent()))pane->install();return;}
-            if(id==8100){loadSound();return;}
             if(id==8101 || id==8102){saveSound(id==8102);return;}
             if(id==8104){updateSound();return;}
             if(std::string color;colorChosen(id,5100,color)){engine_.edit([color](Control& c){auto info=c.performanceInfo();info.color=color;c.setPerformanceInfo(info);});return;}
@@ -538,13 +519,6 @@ namespace oscairn::standalone
                 const auto info = engine_.performanceInfo();
                 return info ? juce::String::fromUTF8( info->name.empty() ? "Untitled" : info->name.c_str() ) + ": play or edit it" : juce::String(); },
                 [this] { openPerformance(); } } );
-            if( profile_.offers( "oscairn.library" ) )
-                apps.push_back( { "Library", "library-big", [this] {
-                    Control::LibraryQuery q; q.limit = 1; q.kind = "performance";
-                    const auto performances = engine_.library( q ); q.kind = "sound"; const auto sounds = engine_.library( q );
-                    if( !performances || !sounds ) return juce::String();
-                    return libraryLine( installedPluginPackages( engine_ ), performances->total, sounds->total ); },
-                    [this] { showLibraryApp(); } } );
             if( profile_.offers( "oscairn.recordings" ) )
                 apps.push_back( { "Recordings", "audio-lines", [this] {
                     const auto n = int( engine_.takes().size() );
@@ -552,97 +526,12 @@ namespace oscairn::standalone
                     [this] { showRecordings(); } } );
             return apps;
         }
-        void showLibraryApp()
-        {
-            if( !admitted( "Library", [this] { showLibraryApp(); } ) ) return;
-            if( panel() )
-            {
-                if( bringForward( "Library" ) ) return;
-                std::unique_ptr<juce::Component> pane( libraryPane( LibraryPane::Mode::Play ) ); auto& app = *pane; openOnScreen( "Library", "library-big", app, std::move( pane ) ); return;
-            }
-            showApp( libraryApp_, "Library", [this] { return libraryPane( LibraryPane::Mode::Play ); }, 900, 700 );
-        }
         // An app's window, made the first time; it keeps its state while hidden.
         void showApp(std::unique_ptr<AppWindow>& window,const juce::String& name,std::function<juce::Component*()> make,int width,int height)
         {
             if(!window)window=std::make_unique<AppWindow>(name,make(),width,height);
             if(auto* content=window->getContentComponent()){setDesktopMode(*content,inputMode_==InputMode::Touch?2:1);content->resized();}
             window->setVisible(true);window->toFront(true);
-        }
-        // A Library pane auditioning Sounds in the part the Part view shows.
-        LibraryPane* libraryPane(LibraryPane::Mode mode,const std::string& kind="performance")
-        {
-            auto* pane=new LibraryPane(engine_,actions_,mode,kind);
-            pane->auditionPart=[this]{auto* s=shell();return s?s->selectedPart():0u;};
-            return pane;
-        }
-        // The Library's pick, in a window over the asking app; a second pick cancels the first.
-        void showPicker(Actions::Answer answer,const std::string& kind)
-        {
-            if(pickerAnswer_){auto old=std::move(pickerAnswer_);pickerAnswer_={};old({});}
-            pickerAnswer_=std::move(answer);
-            auto* pane=libraryPane(LibraryPane::Mode::Pick,kind);
-            pane->onPicked=[this](const std::string& id){
-                auto pending=std::move(pickerAnswer_);pickerAnswer_={};
-                // The window goes after this click has finished with it.
-                juce::MessageManager::callAsync([safe=juce::Component::SafePointer<Window>(this)]{if(safe && !safe->pickerAnswer_)safe->closePicker();});
-                if(pending)pending(id);
-            };
-            closePicker();
-            const auto type=itemType(kind);
-            const juce::String title="Choose a "+juce::String::fromUTF8((type?type->name:kind).c_str());
-            if(auto* p=panel()){
-                // Over the screen, in a frame whose Back cancels; what was over it comes back after.
-                auto cancel=barShell();cancel.home=cancel.back=[pane]{pane->onPicked({});};cancel.apps={};
-                pickerPane_.reset(pane);pickerFrame_=std::make_unique<AppFrame>(engine_,title,*pane,cancel);
-                setDesktopMode(*pickerFrame_,2);setDesktopMode(*pane,2);
-                pickerUnder_=p->overlaid();p->overlay(pickerFrame_.get());
-                return;
-            }
-            picker_=std::make_unique<AppWindow>(title,pane,760,620);
-            picker_->onClose=[pane]{pane->onPicked({});};
-            setDesktopMode(*pane,inputMode_==InputMode::Touch?2:1);
-            picker_->setVisible(true);picker_->toFront(true);
-        }
-        void closePicker()
-        {
-            picker_.reset();
-            if(!pickerFrame_)return;
-            if(auto* p=panel())p->overlay(pickerUnder_.getComponent());
-            pickerFrame_.reset();pickerPane_.reset();
-        }
-        // Another Performance's parts and scenes into this one (RFC 0021): the Library picks it,
-        // then its parts and scenes are listed, all ticked; the chosen ones come, parts with what
-        // they need. Everything ticked is all of it.
-        void importPerformance()
-        {
-            actions_.request(pickPerformance,{},[safe=juce::Component::SafePointer<Window>(this)](const std::string& id){
-                if(!safe || id.empty())return;
-                const auto item=safe->engine_.libraryItem(id);
-                if(!item || item->id.empty())return;
-                const auto held=safe->engine_.performanceContents(item->path);
-                if(!held)return;
-                // No taller than the screen it opens on, less its title bar; the list scrolls past that.
-                const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(safe->getScreenBounds());
-                auto* content=new ImportChoices(*held,(display?int(display->userBounds.getHeight()):630)-60);
-                juce::DialogWindow::LaunchOptions options;
-                options.dialogTitle="Import from "+juce::String::fromUTF8(item->name.c_str());
-                options.content.setOwned(content);options.componentToCentreAround=safe.getComponent();options.useNativeTitleBar=true;options.resizable=false;
-                options.dialogBackgroundColour=ink(Ink::Background); // JUCE's default is light gray, under the theme's text
-                auto* dialog=launchDialog(options);
-                content->cancel.onClick=[dialog]{dialog->exitModalState(0);};
-                content->import.onClick=[safe,dialog,content,path=item->path]{
-                    auto parts=ImportChoices::ticked(content->parts,content->partIds),scenes=ImportChoices::ticked(content->scenes,content->sceneIds);
-                    const bool all=parts.size()==content->partIds.size() && scenes.size()==content->sceneIds.size();
-                    // A partial import takes a part and, when there are any, a scene.
-                    if(!all && (parts.empty() || (scenes.empty() && !content->sceneIds.empty()))){
-                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Import","Choose at least one part, and one scene: the scene sets how the parts come.");return;}
-                    dialog->exitModalState(0);
-                    if(!safe)return;
-                    if(all){parts.clear();scenes.clear();} // all of it, loose plugins included
-                    SoundAction import;import.kind=SoundAction::ImportPerformance;import.directory=path;import.parts=parts;import.scenes=scenes;safe->engine_.soundAction(std::move(import));
-                };
-            });
         }
         // The open Performance as one archive file to take to another device (RFC 0021): its
         // samples and its unedited parts' Sounds always go; edited parts' Sounds when asked.
@@ -670,16 +559,6 @@ namespace oscairn::standalone
             const auto part=shell()?shell()->selectedPart():0;
             for(const auto& p:engine_.graph().parts)if(p.id==part && !p.from.sound.empty()){
                 SoundAction load;load.kind=SoundAction::LoadSound;load.part=part;load.libraryId=p.from.sound;engine_.soundAction(std::move(load));}
-        }
-        // The Library picks a Sound; it replaces the selected part's chain, keeping the part's seat.
-        void loadSound()
-        {
-            const auto part=shell()?shell()->selectedPart():0;
-            if(!part)return;
-            actions_.request(pickSound,{},[safe=juce::Component::SafePointer<Window>(this),part](const std::string& id){
-                if(!safe || id.empty())return;
-                SoundAction load;load.kind=SoundAction::LoadSound;load.part=part;load.libraryId=id;safe->engine_.soundAction(std::move(load));
-            });
         }
         // Save writes the next revision of the Sound the part came from, asking for a name only
         // when it came from none; Save As New always asks, and makes another Sound.
@@ -773,7 +652,6 @@ namespace oscairn::standalone
         Theme& theme_;
         juce::File plugins_;
         std::unique_ptr<LibraryWindow> library_;
-        Actions actions_;
         juce::Component* snapshotView_ = nullptr;  // see snapshotView
         std::unique_ptr<Launcher> launcher_;       // Home on a panel
         // A panel's running apps (RFC 0030), each kept with its state: its frame goes before the
@@ -781,13 +659,8 @@ namespace oscairn::standalone
         struct RunningApp { juce::String name; const char* icon; std::unique_ptr<juce::Component> owned; juce::Component* app; std::unique_ptr<AppFrame> frame; };
         std::vector<RunningApp> running_;
         std::unique_ptr<AppSwitcher> switcher_;
-        std::unique_ptr<AppWindow> libraryApp_, picker_, recordings_;
-        // The Library's pick over a panel's screen (the pane before the frame that shows it), and what it covers.
-        std::unique_ptr<juce::Component> pickerPane_;
-        std::unique_ptr<AppFrame> pickerFrame_;
-        juce::Component::SafePointer<juce::Component> pickerUnder_;
+        std::unique_ptr<AppWindow> recordings_;
         std::unique_ptr<LaunchNotice> notice_; // why an app did not open (RFC 0025)
-        Actions::Answer pickerAnswer_;
         std::unique_ptr<PartsView> parts_;
         std::unique_ptr<Keyboards> keyboards_; // none where the profile offers no on-screen keyboard
         std::vector<std::pair<juce::String,juce::String>> themeItems_;
@@ -818,7 +691,7 @@ namespace oscairn::standalone
             {
                 std::printf( "Oscairn [--profile NAME|FILE] [--controller FILE]... [--layout NAME|FILE] [--plugins DIR]\n"
                              "        [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]\n"
-                             "        [--app performance|library|recordings|plugins]\n"
+                             "        [--app performance|recordings|plugins]\n"
                              "        [--snapshot OUT.png [--size WxH] [--play SECONDS] [--view TAB]]\n"
                              "        [the engine's audio options: oscairn-engine --help]\n"
                              "Oscairn --version\n" );

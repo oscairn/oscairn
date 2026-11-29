@@ -226,8 +226,6 @@ pub struct App {
     settings: settings_app::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
-    /// The Library tile opens the Rust app (library_glue.rs: not yet, until every screen of it is built).
-    library_in_rust: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
@@ -524,7 +522,6 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             library: library::Screen::new(ui),
             settings: settings_app::Screen::new(ui, profile),
             question: None,
-            library_in_rust: library_glue::in_rust(),
             memory_override: None,
             scan_started: false,
             keyboard: None,
@@ -584,12 +581,6 @@ pub fn key(text: &str) -> bool {
 #[cfg(test)]
 pub fn goto(screen: Screen) {
     with_app(|a| a.go(screen))
-}
-
-/// Tests: whether Home's Library tile opens the Rust app (it does not, until the whole app is built).
-#[cfg(test)]
-pub fn library_in_rust(on: bool) {
-    with_app(|a| a.library_in_rust = on)
 }
 
 /// Tests: how long a wait lasts before the banner says it is far past its usual, and how long a request nothing explains
@@ -2515,7 +2506,7 @@ impl App {
         match app.id {
             "oscairn.setlist" => self.go(Screen::Setlist),
             "oscairn.performance" => self.go(Screen::Play),
-            "oscairn.library" if self.library_in_rust => self.go(Screen::Library),
+            "oscairn.library" => self.go(Screen::Library),
             "oscairn.settings" => self.go(Screen::Settings),
             _ => self.hand_over(app),
         }

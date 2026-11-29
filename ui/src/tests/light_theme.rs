@@ -96,7 +96,6 @@ fn light_theme_renders_the_later_screens() {
     }
 
     // The Library, as lines and as bubbles: the cursor on a row.
-    shell::library_in_rust(true);
     shell::set_text_on_screen(false);
     let mut s = super::library_shell::Shelf::new("light-library");
     let ui = s.ui();

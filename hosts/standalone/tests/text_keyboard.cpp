@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // On-screen text entry (RFC 0019): on the FANTOM-07's screen, in design units, a text field's focus
-// brings up a keyboard that types through the editor, in the Library and in an alert over the Setlist
-// app's pane (modal); on a desktop profile it does not. Keys are pressed by mouse events sent to
+// brings up a keyboard that types through the editor, in a search field and in a modal alert over the
+// screen; on a desktop profile it does not. Keys are pressed by mouse events sent to
 // them. With SNAPSHOTS (or OSCAIRN_TEST_SNAPSHOTS in the environment), the screen with the keyboard up
 // is written to SNAPSHOTS-<name>.png.
 //   oscairn_text_keyboard_test PLUGIN_DIR THEMES [SNAPSHOTS]
-#include "../Apps.h"
-#include "../LibraryPane.h"
 #include "../../common/Profile.h"
-#include "../Setlist.h"
+#include "../Engine.h"
 #include "../TextKeyboard.h"
 #include "../Theme.h"
 #include "oscairn/local_socket.h"
@@ -97,15 +95,18 @@ int main(int argc, char** argv)
             const int screenWidth = juce::roundToInt(s->width / s->scale()), screenHeight = juce::roundToInt(s->height / s->scale()); // 1280 x 720 pixels at the device's scale, in design units
             standalone::setDeviceScreen(&screen, touch);
             standalone::setDense(screen);
-            standalone::Actions actions;
-            standalone::LibraryPane library(engine, actions, standalone::LibraryPane::Mode::Play);
+            // A field in a screen of its own (the Library's search field was the host of this test).
+            struct Host : juce::Component
+            {
+                juce::TextEditor search;
+                Host() { addAndMakeVisible(search); }
+                void resized() override { search.setBounds(getLocalBounds().removeFromTop(48).reduced(8)); }
+            } library;
             standalone::setDesktopMode(library, 2);
             screen.setContentNonOwned(&library, false); screen.setSize(screenWidth, screenHeight);
             screen.setVisible(true); screen.toFront(true);
-            library.showKind("sound");
-            check(wait([&] { return library.empty.isVisible(); }), "an empty Library to filter");
             auto* search = editorIn(editorIn, library);
-            check(search != nullptr, "the Library has a search field");
+            check(search != nullptr, "the screen has a field");
             if(!search) return 1;
 
             // Off, as on the desktop: focusing the field shows nothing.
@@ -130,9 +131,9 @@ int main(int argc, char** argv)
             check(key("Done") && key("Cancel") && key("Clear") && key("Backspace") && key("Shift") && key("Caps lock") && key("Space") && key("Cursor left") && key("Cursor right") && key("Numbers and symbols"), "Done, Cancel, Clear, Backspace, Shift, Caps, Space, the cursor keys and the symbols layer");
             snapshot(screen, "device-letters");
 
-            // Taps type through the editor: the Library's list filters as for real typing.
+            // Taps type through the editor.
             tap(key("t"));
-            check(search->getText() == "t" && !library.empty.isVisible(), "a tap types into the editor, which filters the list: '" + search->getText().toStdString() + "'");
+            check(search->getText() == "t", "a tap types into the editor: '" + search->getText().toStdString() + "'");
             tap(key("Shift")); tap(key("A")); tap(key("b")); // the keys are named as they read
             check(search->getText() == "tAb", "Shift capitalizes one letter: '" + search->getText().toStdString() + "'");
             tap(key("Caps lock")); tap(key("C")); tap(key("D")); tap(key("Caps lock"));
@@ -149,7 +150,7 @@ int main(int argc, char** argv)
             tap(key("Letters"));
             check(key("q") != nullptr, "back to letters");
             tap(key("Clear"));
-            check(search->getText().isEmpty() && library.empty.isVisible(), "Clear empties the field and the filter");
+            check(search->getText().isEmpty(), "Clear empties the field");
 
             // Done keeps the text and hides; focusing again shows it again; Cancel restores.
             tap(key("h")); tap(key("i"));
@@ -165,35 +166,30 @@ int main(int argc, char** argv)
             check(wait([&] { return standalone::textKeyboard() != nullptr; }), "and it can come up again");
             search->giveAwayKeyboardFocus();
             check(wait([&] { return standalone::textKeyboard() == nullptr; }), "focus leaving the field hides it");
-            library.search("");
+            search->setText("");
 
-            // The Setlist app: an alert over its pane (modal) asks for a name; the keyboard works over it.
+            // A modal alert over the screen asks for a name (as the Setlist's New did); the keyboard works over it.
             {
-                standalone::SetlistPane pane(engine, actions);
-                standalone::setDesktopMode(pane, 2);
-                screen.setContentNonOwned(&pane, false); screen.setSize(screenWidth, screenHeight);
-                settle();
-                juce::TextButton* add = nullptr;
-                for(auto* c : pane.getChildren()) if(auto* b = dynamic_cast<juce::TextButton*>(c); b && b->getButtonText() == "New") add = b;
-                check(add != nullptr, "the Setlist pane has New");
-                if(add)
+                std::string made;
+                auto* alert = new juce::AlertWindow("New setlist", {}, juce::MessageBoxIconType::NoIcon, &screen);
+                alert->addTextEditor("name", {}, "Name");
+                alert->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey)); alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+                standalone::keepInScreen(*alert);
+                alert->enterModalState(true, juce::ModalCallbackFunction::create([&made, alert](int result) {
+                    if(result == 1) made = alert->getTextEditorContents("name").trim().toStdString();
+                }), true);
+                auto* name = alert->getTextEditor("name");
+                if(name && !name->hasKeyboardFocus(false)) name->grabKeyboardFocus();
+                check(wait([&] { return standalone::textKeyboard() != nullptr; }), "the alert's field brings up the keyboard");
+                if(name && standalone::textKeyboard())
                 {
-                    add->triggerClick();
-                    juce::AlertWindow* alert = nullptr;
-                    check(wait([&] { for(auto* c : screen.getChildren()) if(auto* a = dynamic_cast<juce::AlertWindow*>(c)) alert = a; return alert != nullptr; }), "New asks for a name in an alert inside the screen");
-                    auto* name = alert ? alert->getTextEditor("name") : nullptr;
-                    if(name && !name->hasKeyboardFocus(false)) name->grabKeyboardFocus();
-                    check(wait([&] { return standalone::textKeyboard() != nullptr; }), "the alert's field brings up the keyboard");
-                    if(alert && name && standalone::textKeyboard())
-                    {
-                        check(alert->getBottom() <= standalone::textKeyboard()->getY(), "the alert is above the keys: " + alert->getBounds().toString().toStdString());
-                        snapshot(screen, "device-alert");
-                        tap(key("Shift")); tap(key("M")); tap(key("y"));
-                        check(name->getText() == "My", "the keys type into the alert's field, over the modal alert: '" + name->getText().toStdString() + "'");
-                        tap(key("Done"));
-                        check(wait([&] { return pane.setlist().info.name == "My"; }), "Done is Return: the alert's default button made the setlist: '" + pane.setlist().info.name + "'");
-                        check(wait([&] { return standalone::textKeyboard() == nullptr; }), "and the keyboard is gone");
-                    }
+                    check(alert->getBottom() <= standalone::textKeyboard()->getY(), "the alert is above the keys: " + alert->getBounds().toString().toStdString());
+                    snapshot(screen, "device-alert");
+                    tap(key("Shift")); tap(key("M")); tap(key("y"));
+                    check(name->getText() == "My", "the keys type into the alert's field, over the modal alert: '" + name->getText().toStdString() + "'");
+                    tap(key("Done"));
+                    check(wait([&] { return made == "My"; }), "Done is Return: the alert's default button took the name: '" + made + "'");
+                    check(wait([&] { return standalone::textKeyboard() == nullptr; }), "and the keyboard is gone");
                 }
                 settle();
                 screen.clearContentComponent();

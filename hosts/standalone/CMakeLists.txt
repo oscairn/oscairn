@@ -49,7 +49,7 @@ juce_add_binary_data(oscairn_standalone_icons HEADER_NAME IconData.h NAMESPACE I
     ../../branding/mark-hills-on-light.svg
     ../../branding/mark-hills-mono.svg)
 
-target_sources(oscairn_standalone PRIVATE Main.cpp DeviceScreen.cpp PaintCounter.cpp DesktopShell.cpp ParameterGrid.cpp ZoneEditor.cpp Engine.cpp Layout.cpp Panel.cpp SoundPickerModel.cpp Theme.cpp PluginBrowser.cpp PartsView.cpp PartsModel.cpp LibraryPane.cpp Catalog.cpp Setlist.cpp DesktopProfile.cpp Launcher.cpp PlayView.cpp KeyboardWindow.cpp Controllers.cpp Splash.cpp Recording.cpp TextKeyboard.cpp)
+target_sources(oscairn_standalone PRIVATE Main.cpp DeviceScreen.cpp PaintCounter.cpp DesktopShell.cpp ParameterGrid.cpp ZoneEditor.cpp Engine.cpp Layout.cpp Panel.cpp SoundPickerModel.cpp Theme.cpp PluginBrowser.cpp PartsView.cpp PartsModel.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp PlayView.cpp KeyboardWindow.cpp Controllers.cpp Splash.cpp Recording.cpp TextKeyboard.cpp)
 target_compile_definitions(oscairn_standalone PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:oscairn_standalone,JUCE_PRODUCT_NAME>"
@@ -117,7 +117,7 @@ target_link_libraries(oscairn_pad_editor_test PRIVATE oscairn_standalone_icons o
 target_compile_definitions(oscairn_pad_editor_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_dependencies(oscairn_pad_editor_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn_splitters oscairn-plugin-scan oscairn-plugin-worker)
 juce_add_console_app(oscairn_desktop_shell_test PRODUCT_NAME "Oscairn Desktop Shell Test")
-target_sources(oscairn_desktop_shell_test PRIVATE tests/desktop_shell.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_desktop_shell_test PRIVATE tests/desktop_shell.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_desktop_shell_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_desktop_shell_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_dependencies(oscairn_desktop_shell_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn_transpose oscairn_splitters oscairn-plugin-scan kick-clap-fixture-normal oscairn-plugin-worker)
@@ -137,7 +137,7 @@ endif()
 set_tests_properties(desktop-shell PROPERTIES ENVIRONMENT "${shell_environment}")
 # Desktop controls for features the control API had first, against a socket session; no MIDI device is opened.
 juce_add_console_app(oscairn_desktop_gaps_test PRODUCT_NAME "Oscairn Desktop Gaps Test")
-target_sources(oscairn_desktop_gaps_test PRIVATE tests/desktop_gaps.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_desktop_gaps_test PRIVATE tests/desktop_gaps.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_desktop_gaps_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_desktop_gaps_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 target_compile_definitions(oscairn_desktop_gaps_test PRIVATE OSCAIRN_LAYOUTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/layouts")
@@ -148,23 +148,18 @@ set_target_properties(oscairn_views_test_plugin PROPERTIES PREFIX "" SUFFIX ".cl
 add_dependencies(oscairn_desktop_gaps_test oscairn_basic_synth oscairn-plugin-scan oscairn-plugin-worker oscairn_views_test_plugin)
 add_test(NAME desktop-gaps COMMAND oscairn_desktop_gaps_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>" $<TARGET_FILE:oscairn-plugin-scan> "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")
 set(gaps_environment "${worker_environment};OSCAIRN_TEST_VIEWS=$<TARGET_FILE:oscairn_views_test_plugin>")
-# The Catalog's test reads a signed repository in a folder, made by the package repository template's index builder.
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
-    add_dependencies(oscairn_desktop_gaps_test oscairn-sign kick-clap-fixture-normal)
-    list(APPEND gaps_environment "OSCAIRN_TEST_MAKE_REPOSITORY=${Python3_EXECUTABLE}|${CMAKE_CURRENT_SOURCE_DIR}/tests/make_repository.py|$<TARGET_FILE:oscairn-sign>|$<TARGET_FILE:kick-clap-fixture-normal>|${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py")
-endif()
 set_tests_properties(desktop-gaps PROPERTIES TIMEOUT 400 ENVIRONMENT "${gaps_environment}")
 # The on-screen keyboards, a window per MIDI input, against a socket session with a described (not opened) MIDI input.
 juce_add_console_app(oscairn_keyboard_window_test PRODUCT_NAME "Oscairn Keyboard Window Test")
-target_sources(oscairn_keyboard_window_test PRIVATE tests/keyboard_window.cpp KeyboardWindow.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_keyboard_window_test PRIVATE tests/keyboard_window.cpp KeyboardWindow.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_keyboard_window_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_keyboard_window_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_dependencies(oscairn_keyboard_window_test oscairn_step_sequencer oscairn_basic_synth oscairn-plugin-scan oscairn-plugin-worker)
 add_test(NAME keyboard-window COMMAND oscairn_keyboard_window_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>" $<TARGET_FILE:oscairn-plugin-scan> "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")
 # On-screen text entry (RFC 0019): the keyboard that comes up over a text field on a screen with no typing keyboard.
 juce_add_console_app(oscairn_text_keyboard_test PRODUCT_NAME "Oscairn Text Keyboard Test")
-target_sources(oscairn_text_keyboard_test PRIVATE tests/text_keyboard.cpp TextKeyboard.cpp LibraryPane.cpp Catalog.cpp Setlist.cpp DesktopProfile.cpp Launcher.cpp Recording.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_text_keyboard_test PRIVATE tests/text_keyboard.cpp TextKeyboard.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp Recording.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_text_keyboard_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_text_keyboard_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_test(NAME text-keyboard COMMAND oscairn_text_keyboard_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>" "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")
@@ -184,7 +179,7 @@ add_test(NAME desktop-list-cursor COMMAND oscairn_list_cursor_test "$<TARGET_FIL
 set_tests_properties(desktop-list-cursor PROPERTIES TIMEOUT 120 ENVIRONMENT "${worker_environment}" RUN_SERIAL TRUE) # counts frames against the clock: alone
 # Unsaved changes asked about before quitting and before the Library opens another, against a socket session.
 juce_add_console_app(oscairn_desktop_quit_test PRODUCT_NAME "Oscairn Desktop Quit Test")
-target_sources(oscairn_desktop_quit_test PRIVATE tests/desktop_quit.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_desktop_quit_test PRIVATE tests/desktop_quit.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_desktop_quit_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_desktop_quit_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_test(NAME desktop-quit COMMAND oscairn_desktop_quit_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>")
@@ -192,7 +187,7 @@ set_tests_properties(desktop-quit PROPERTIES TIMEOUT 60)
 # Phase 3b's "done when" end to end on the Panel layout, every plugin in a worker: with the in-repo
 # plugins, and with the real engines from the folder OSCAIRN_PHASE3B_ENGINES names (skipped when unset).
 juce_add_console_app(oscairn_phase3b_test PRODUCT_NAME "Oscairn Phase 3b Test")
-target_sources(oscairn_phase3b_test PRIVATE tests/phase3b.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_phase3b_test PRIVATE tests/phase3b.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_link_libraries(oscairn_phase3b_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_phase3b_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 add_dependencies(oscairn_phase3b_test oscairn_basic_synth oscairn_delay oscairn_lfo oscairn-plugin-scan oscairn-plugin-worker oscairn_views_test_plugin)
@@ -238,7 +233,7 @@ add_test(NAME desktop-plugin-crash COMMAND oscairn_plugin_crash_test "$<TARGET_F
 set_tests_properties(desktop-pad-editor desktop-plugin-crash PROPERTIES TIMEOUT 60 ENVIRONMENT "${worker_environment}")
 # What the device's screens draw (RFC 0045), counted: none at rest; scrolling the Library, its list.
 juce_add_console_app(oscairn_ui_draw_test PRODUCT_NAME "Oscairn UI Draw Test")
-target_sources(oscairn_ui_draw_test PRIVATE tests/ui_draw.cpp PaintCounter.cpp DeviceScreen.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp LibraryPane.cpp Catalog.cpp Launcher.cpp Recording.cpp Setlist.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
+target_sources(oscairn_ui_draw_test PRIVATE tests/ui_draw.cpp PaintCounter.cpp DeviceScreen.cpp DesktopShell.cpp PlayView.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp ParameterGrid.cpp ZoneEditor.cpp Panel.cpp Layout.cpp PartsView.cpp PartsModel.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
 target_include_directories(oscairn_ui_draw_test SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/core/control/third_party)
 target_link_libraries(oscairn_ui_draw_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
 target_compile_definitions(oscairn_ui_draw_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)

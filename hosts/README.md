@@ -160,7 +160,7 @@ layout for a run (on the desktop, `--profile kick` shows the KICK's screen, full
 Settings is the Rust UI's app (the JUCE Settings app process is gone, #285). Its
 Signing keys page lists the
 signing keys ([RFC 0006](../docs/rfcs/0006-packages-and-portability.md#signatures)) by name and
-fingerprint, never a private key, and makes one. **Export Performance...** (and the Library's Export) asks
+fingerprint, never a private key, and makes one. **Export Performance...** asks
 whether to sign: Not signed unless a key is chosen, or **Make a key...**; the item and the
 whole archive are then signed. Installing names the archive's signer, and whether this device
 trusts the key.

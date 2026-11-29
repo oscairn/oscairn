@@ -235,7 +235,7 @@ namespace oscairn
             auto channels=[](const auto& list){std::vector<std::string> result;for(const auto& ch:list)result.push_back("{\"deviceChannel\":"+std::to_string(ch.deviceChannel)+",\"name\":"+quote(ch.name)+",\"available\":"+(ch.available?"true":"false")+'}');return join(result);};
             return "{\"audioReady\":"+std::string(s.audioReady?"true":"false")+",\"audioInputs\":"+channels(s.audioInputs)+",\"audioOutputs\":"+channels(s.audioOutputs)+",\"audioDevice\":" + quote(s.audioDevice) + ",\"midiInputs\":" + endpoints(s.midiInputs) + ",\"midiOutputs\":" + endpoints(s.midiOutputs) +
                 ",\"sampleRate\":" + encode(s.sampleRate) + ",\"bufferSize\":" + std::to_string(s.bufferSize) +
-                ",\"cpuLoad\":" + encode(s.cpuLoad) + ",\"deadlineMisses\":" + std::to_string(s.deadlineMisses) + ",\"lateBlocks\":" + std::to_string(s.lateBlocks) + ",\"silentBlocks\":" + std::to_string(s.silentBlocks) + ",\"badOutputBlocks\":" + std::to_string(s.badOutputBlocks) + ",\"audioUnderruns\":" + std::to_string(s.audioUnderruns) + ",\"audioDeviceList\":" + std::to_string(s.audioDeviceList) + ",\"midiPortList\":" + std::to_string(s.midiPortList) + ",\"refusedLoads\":" + std::to_string(s.refusedLoads) + ",\"refusal\":" + quote(s.refusal) + ",\"ringOut\":{\"cut\":" + std::to_string(s.ringOut.cut) + ",\"faded\":" + std::to_string(s.ringOut.faded) + ",\"chokedOlder\":" + std::to_string(s.ringOut.chokedOlder) + ",\"partial\":" + std::to_string(s.ringOut.partial) + ",\"panicEnded\":" + std::to_string(s.ringOut.panicEnded) + ",\"limitEnded\":" + std::to_string(s.ringOut.limitEnded) + ",\"fadeEnded\":" + std::to_string(s.ringOut.fadeEnded) + ",\"kept\":" + std::to_string(s.ringOut.kept) + ",\"releasedSilent\":" + std::to_string(s.ringOut.releasedSilent) + ",\"releasedFaded\":" + std::to_string(s.ringOut.releasedFaded) + "}" + ",\"graphEventDrops\":" + std::to_string(s.graphEventDrops) + ",\"midiEventDrops\":" + std::to_string(s.midiEventDrops) +
+                ",\"cpuLoad\":" + encode(s.cpuLoad) + ",\"deadlineMisses\":" + std::to_string(s.deadlineMisses) + ",\"lateBlocks\":" + std::to_string(s.lateBlocks) + ",\"silentBlocks\":" + std::to_string(s.silentBlocks) + ",\"badOutputBlocks\":" + std::to_string(s.badOutputBlocks) + ",\"audioUnderruns\":" + std::to_string(s.audioUnderruns) + ",\"audioDeviceList\":" + std::to_string(s.audioDeviceList) + ",\"midiPortList\":" + std::to_string(s.midiPortList) + ",\"refusedLoads\":" + std::to_string(s.refusedLoads) + ",\"refusal\":" + quote(s.refusal) + ",\"mixedVersions\":" + [&] { std::vector<std::string> m; for(const auto& x : s.mixedVersions) { std::vector<std::string> v; for(const auto& y : x.versions) v.push_back(quote(y)); m.push_back("{\"format\":" + quote(x.format) + ",\"id\":" + quote(x.id) + ",\"versions\":" + join(v) + '}'); } return join(m); }() + ",\"ringOut\":{\"cut\":" + std::to_string(s.ringOut.cut) + ",\"faded\":" + std::to_string(s.ringOut.faded) + ",\"chokedOlder\":" + std::to_string(s.ringOut.chokedOlder) + ",\"partial\":" + std::to_string(s.ringOut.partial) + ",\"panicEnded\":" + std::to_string(s.ringOut.panicEnded) + ",\"limitEnded\":" + std::to_string(s.ringOut.limitEnded) + ",\"fadeEnded\":" + std::to_string(s.ringOut.fadeEnded) + ",\"kept\":" + std::to_string(s.ringOut.kept) + ",\"releasedSilent\":" + std::to_string(s.ringOut.releasedSilent) + ",\"releasedFaded\":" + std::to_string(s.ringOut.releasedFaded) + "}" + ",\"graphEventDrops\":" + std::to_string(s.graphEventDrops) + ",\"midiEventDrops\":" + std::to_string(s.midiEventDrops) +
                 ",\"failures\":" + [&]{ std::vector<std::string> f; for(const auto& x : s.failures) f.push_back("{\"node\":" + std::to_string(x.node) + ",\"name\":" + quote(x.name) + ",\"reason\":" + quote(x.reason) + '}'); return join(f); }() +
                 ",\"notices\":" + [&]{ std::vector<std::string> n; for(const auto& x : s.notices) n.push_back(quote(x)); return join(n); }() +
                 ",\"workers\":" + [&]{ std::vector<std::string> w; for(const auto& x : s.workers) w.push_back("{\"node\":" + std::to_string(x.node) + ",\"name\":" + quote(x.name) + ",\"cpu\":" + encode(x.cpu) + ",\"memory\":" + std::to_string(x.memory) + ",\"block\":" + encode(x.block) + ",\"blockMax\":" + encode(x.blockMax) + ",\"allowance\":" + encode(x.allowance) + ",\"late\":" + std::to_string(x.late) + ",\"silent\":" + std::to_string(x.silent) + '}'); return join(w); }() +
@@ -554,13 +554,14 @@ namespace oscairn
                 {"edit.undo",Edit},{"edit.redo",Edit},{"edit.history",Edit},
                 {"parts.add",Edit},{"parts.remove",Edit},{"parts.insert",Edit},{"parts.removeNode",Edit},{"parts.move",Edit},{"parts.addSplit",Edit},{"parts.removeSplit",Edit},
                 {"parts.addLane",Edit},{"parts.removeLane",Edit},{"parts.lane",Edit},{"parts.input",Edit},{"parts.output",Edit},{"parts.send",Edit},{"parts.level",Edit},
-                {"parts.name",Edit},{"parts.solo",Edit},{"parts.pan",Edit},{"parts.midiOut",Edit},{"parts.saveSound",Edit},{"parts.loadSound",Edit},{"parts.fromSound",Edit},
+                {"parts.name",Edit},{"parts.useVersion",Edit},{"parts.solo",Edit},{"parts.pan",Edit},{"parts.midiOut",Edit},{"parts.saveSound",Edit},{"parts.loadSound",Edit},{"parts.fromSound",Edit},
                 {"wires.connect",Edit},{"wires.disconnect",Edit},{"wires.enable",Edit},{"wires.mix",Edit},{"wires.zones",Edit},
                 {"scenes.add",Edit},{"scenes.store",Edit},{"scenes.remove",Edit},{"scenes.name",Edit},{"scenes.scope",Edit},{"scenes.transition",Edit},{"scenes.untouched",Edit},
                 {"controls.add",Edit},{"controls.remove",Edit},{"controls.name",Edit},{"controls.targets",Edit},{"controls.source",Edit},
                 {"library.query",Library},{"library.favorite",Library},{"library.tag",Library},{"library.edit",Library},{"library.copy",Library},{"library.export",Library},{"library.exportLibrary",Library},{"setlists.get",Library},{"library.types",Library},{"library.folders",Library},{"library.addFolder",Library},{"library.removeFolder",Library},{"setlists.save",Library},
                 {"library.rescan",Library},{"library.contents",Library},{"library.install",Library},{"library.libraries",Library},{"library.uninstall",Library},
                 {"library.delete",Library},{"library.save",Library},{"library.load",Library},
+                {"versions.plan",Library},{"versions.move",Library},{"versions.job",Library},{"versions.moves",Library},{"versions.undo",Library},{"versions.forget",Library},
                 {"performance.save",Library},{"performance.load",Library},{"performance.prepare",Library},{"performance.export",Library},{"performance.info",Library},
                 {"performance.setInfo",Library},{"performance.contents",Library},{"performance.import",Library},{"budget.estimate",Library},
                 {"audition.start",Library},{"audition.stop",Library},{"audition.get",Library},
@@ -570,7 +571,7 @@ namespace oscairn
                 {"packages.list",System},{"packages.install",System},{"packages.job",System},{"packages.installed",System},{"packages.removal",System},{"packages.uninstall",System},{"packages.preinstalled",System},{"packages.repositories",System},{"packages.addRepository",System},
                 {"packages.removeRepository",System},{"packages.enableRepository",System},{"packages.setDeviceRepositories",System},
                 {"trust.list",System},{"trust.set",System},{"trust.remove",System},{"keys.list",System},{"keys.make",System},
-                {"plugins.list",System},{"plugins.remove",System},{"plugins.addBuild",System},
+                {"plugins.list",System},{"plugins.remove",System},{"plugins.addBuild",System},{"plugins.keep",System},{"plugins.removeUnused",System},
                 {"controllers.get",Play|Edit|System},{"controllers",Play|Edit|System},{"controllers.set",System},{"controllers.view",System},{"panel.lamps",System},{"system.rolandNextBoot",System},{"midi.ignore",System},
                 {"controllers.inputs",System},{"controllers.choose",System},{"controllers.ignore",System},
                 {"engine.attach",System},{"engine.release",System},{"budget.set",System},{"budget.forget",System},{"performance.reopen",System},{"audio.set",System},
@@ -1029,12 +1030,16 @@ namespace oscairn
             // The plugin store (RFC 0006).
             if(method=="plugins.list") {
                 fields(p,{});std::vector<std::string> out;
+                auto orNull=[](const std::string& s){return s.empty()?std::string("null"):quote(s);};
+                auto keptBy=[](const std::vector<Control::KeptBy>& list){std::vector<std::string> out;for(const auto& k:list)out.push_back("{\"kind\":"+quote(k.kind)+",\"name\":"+quote(k.name)+'}');return join(out);};
                 for(const auto& x:c.installedPlugins()){
                     std::vector<std::string> platforms,used;
                     for(const auto& s:x.platforms)platforms.push_back(quote(s));
                     for(const auto& s:x.usedBy)used.push_back(quote(s));
                     out.push_back("{\"format\":"+quote(x.format)+",\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"name\":"+quote(x.name)+",\"platforms\":"+join(platforms)+
-                                  ",\"bytes\":"+std::to_string(x.bytes)+",\"usedBy\":"+join(used)+",\"open\":"+(x.open?"true":"false")+",\"license\":"+quote(x.license)+'}');
+                                  ",\"bytes\":"+std::to_string(x.bytes)+",\"usedBy\":"+join(used)+",\"open\":"+(x.open?"true":"false")+",\"license\":"+quote(x.license)+
+                                  ",\"opensStateFrom\":"+orNull(x.opensStateFrom)+",\"soundChanges\":"+orNull(x.soundChanges)+",\"claimKey\":"+orNull(x.claimKey)+
+                                  ",\"kept\":"+(x.kept?"true":"false")+",\"newest\":"+(x.newest?"true":"false")+",\"keptBy\":"+keptBy(x.keptBy)+'}');
                 }
                 return "{\"plugins\":"+join(out)+'}';
             }
@@ -1047,6 +1052,104 @@ namespace oscairn
                 catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
                 return R"({"accepted":true})";
+            }
+            // Removing unused plugin versions (RFC 0043), only when asked.
+            if(method=="plugins.keep") {
+                fields(p,{"format","id","version","keep"});
+                try{c.keepPlugin({std::string(string(member(p,"format"))),std::string(string(member(p,"id"))),std::string(string(member(p,"version")))},boolean(member(p,"keep")));}
+                catch(const std::exception& e){throw Failure{-32005,e.what()};}
+                return R"({"accepted":true})";
+            }
+            if(method=="plugins.removeUnused") {
+                fields(p,{"remove"});
+                std::vector<Control::PluginVersion> remove;
+                if(member(p,"remove"))for(auto v:array(member(p,"remove"),4096,0)){fields(v,{"format","id","version"});remove.push_back({std::string(string(member(v,"format"))),std::string(string(member(v,"id"))),std::string(string(member(v,"version")))});}
+                std::vector<Control::UnusedPlugin> done;
+                try{done=c.removeUnusedPlugins(remove);}catch(const std::exception& e){throw Failure{-32005,e.what()};}
+                std::vector<std::string> out;
+                for(const auto& u:done){
+                    std::vector<std::string> kept;for(const auto& k:u.keptBy)kept.push_back("{\"kind\":"+quote(k.kind)+",\"name\":"+quote(k.name)+'}');
+                    out.push_back("{\"format\":"+quote(u.format)+",\"id\":"+quote(u.id)+",\"version\":"+quote(u.version)+",\"name\":"+quote(u.name)+",\"bytes\":"+std::to_string(u.bytes)+
+                                  (remove.empty()?std::string():",\"removed\":"+std::string(u.removed?"true":"false")+",\"keptBy\":"+join(kept))+'}');
+                }
+                return "{\"plugins\":"+join(out)+'}';
+            }
+            // Moving library items to a newer plugin version (RFC 0043).
+            if(method=="versions.plan" || method=="versions.move") {
+                const bool move=method=="versions.move";
+                if(move)fields(p,{"plugin","to","items","withoutClaim"});else fields(p,{"plugin","to","scope"});
+                const auto plugin=member(p,"plugin");fields(plugin,{"format","id","version"});
+                const Control::PluginVersion from{std::string(string(member(plugin,"format"))),std::string(string(member(plugin,"id"))),std::string(string(member(plugin,"version")))};
+                const auto to=std::string(string(member(p,"to")));
+                auto ids=[&](Value list){std::vector<std::string> out;for(auto v:array(list,10000,0))out.push_back(std::string(string(v)));return out;};
+                try{
+                    uint64_t job=0;
+                    if(move)job=c.moveVersions(from,to,ids(member(p,"items")),member(p,"withoutClaim") && boolean(member(p,"withoutClaim")));
+                    else{
+                        const auto s=member(p,"scope");fields(s,{"items","library","setlist","all"});
+                        Control::VersionScope scope;
+                        if(member(s,"items"))scope.items=ids(member(s,"items"));
+                        if(member(s,"library"))scope.library=std::string(string(member(s,"library")));
+                        if(member(s,"setlist"))scope.setlist=std::string(string(member(s,"setlist")));
+                        scope.all=member(s,"all") && boolean(member(s,"all"));
+                        job=c.planVersionMove(from,to,scope);
+                    }
+                    return "{\"job\":"+std::to_string(job)+'}';
+                }catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
+                catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
+                catch(const std::exception& e){throw Failure{-32005,e.what(),move && std::string(e.what()).rfind("Stop the transport",0)==0?R"({"reason":"playing"})":"null"};}
+            }
+            if(method=="parts.useVersion") {
+                fields(p,{"plugin","to","nodes","withoutClaim"});
+                const auto plugin=member(p,"plugin");fields(plugin,{"format","id","version"});
+                const Control::PluginVersion from{std::string(string(member(plugin,"format"))),std::string(string(member(plugin,"id"))),std::string(string(member(plugin,"version")))};
+                std::vector<NodeId> nodes;
+                if(member(p,"nodes"))for(auto v:array(member(p,"nodes"),256,0))nodes.push_back(node(c,v));
+                Control::VersionUsed used;
+                try{used=c.useVersion(from,std::string(string(member(p,"to"))),nodes,member(p,"withoutClaim") && boolean(member(p,"withoutClaim")));}
+                catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
+                catch(const std::exception& e){throw Failure{-32005,e.what()};}
+                auto value=[](const std::optional<double>& v){return v?encode(*v):std::string("null");};
+                std::vector<std::string> changes;
+                for(const auto& x:used.changes)changes.push_back("{\"node\":"+quote(x.node)+",\"param\":"+std::to_string(x.param)+",\"name\":"+quote(x.name)+",\"before\":"+value(x.before)+",\"after\":"+value(x.after)+'}');
+                return "{\"revision\":"+std::to_string(used.revision)+",\"changes\":"+join(changes)+'}';
+            }
+            if(method=="versions.job") {
+                fields(p,{"job"});
+                Control::VersionJob j;
+                try{j=c.versionJob(integer(member(p,"job")));}catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
+                auto value=[](const std::optional<double>& v){return v?encode(*v):std::string("null");};
+                std::vector<std::string> items;
+                for(const auto& i:j.items){
+                    std::vector<std::string> changes;
+                    for(const auto& x:i.changes)changes.push_back("{\"node\":"+quote(x.node)+",\"param\":"+std::to_string(x.param)+",\"name\":"+quote(x.name)+",\"before\":"+value(x.before)+",\"after\":"+value(x.after)+'}');
+                    items.push_back("{\"id\":"+quote(i.id)+",\"name\":"+quote(i.name)+",\"kind\":"+quote(i.kind)+",\"status\":"+quote(i.status)+",\"locked\":"+(i.locked?"true":"false")+
+                                    ",\"nodes\":"+std::to_string(i.nodes)+",\"changes\":"+join(changes)+",\"reason\":"+quote(i.reason)+'}');
+                }
+                const auto claim=j.claim?"{\"opensStateFrom\":"+quote(j.claim->opensStateFrom)+",\"soundChanges\":"+(j.claim->soundChanges.empty()?std::string("null"):quote(j.claim->soundChanges))+",\"key\":"+quote(j.claim->key)+",\"checked\":"+(j.claim->checked?"true":"false")+'}':std::string("null");
+                return "{\"state\":"+quote(j.state)+",\"error\":"+quote(j.error)+",\"checked\":"+std::to_string(j.checked)+",\"total\":"+std::to_string(j.total)+",\"items\":"+join(items)+",\"claim\":"+claim+
+                       ",\"move\":"+(j.move.empty()?std::string("null"):quote(j.move))+'}';
+            }
+            if(method=="versions.moves") {
+                fields(p,{});std::vector<std::string> out;
+                for(const auto& m:c.versionMoves()){
+                    std::vector<std::string> ids;for(const auto& i:m.items)ids.push_back(quote(i));
+                    out.push_back("{\"move\":"+quote(m.move)+",\"date\":"+quote(m.date)+",\"plugin\":{\"format\":"+quote(m.plugin.format)+",\"id\":"+quote(m.plugin.id)+",\"version\":"+quote(m.plugin.version)+"},\"to\":"+quote(m.to)+
+                                  ",\"items\":"+join(ids)+",\"undoable\":"+(m.undoable?"true":"false")+'}');
+                }
+                return "{\"moves\":"+join(out)+'}';
+            }
+            if(method=="versions.undo" || method=="versions.forget") {
+                fields(p,{"move"});
+                const auto move=std::string(string(member(p,"move")));
+                try{
+                    if(method=="versions.forget"){c.forgetVersionMove(move);return R"({"accepted":true})";}
+                    std::vector<std::string> out;
+                    for(const auto& u:c.undoVersionMove(move))out.push_back("{\"id\":"+quote(u.id)+",\"savedSince\":"+(u.savedSince?"true":"false")+'}');
+                    return "{\"items\":"+join(out)+'}';
+                }catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
+                catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
+                catch(const std::exception& e){throw Failure{-32005,e.what()};}
             }
             // The trust store (RFC 0006).
             if(method=="trust.list") {

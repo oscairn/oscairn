@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -57,6 +58,8 @@ namespace oscairn
         const auto choices = captureBufferChoices();
         if( std::find( choices.begin(), choices.end(), kept ) != choices.end() ) captureBuffer_ = kept;
         baseline_ = std::make_shared<const Model>( model() );
+        // RFC 0043: a library move or undo a crash cut short is finished or rolled back before anything reads the library.
+        try { recoverVersionMoves(); } catch( const std::exception& e ) { std::fprintf( stderr, "oscairn: kept moves not settled: %s\n", e.what() ); }
     }
 
     Session::~Session()
@@ -529,6 +532,15 @@ namespace oscairn
         }
         result.notices.insert(result.notices.end(), notices_.begin(), notices_.end()); // the host's (the audio device's) first
         result.refusedLoads = refusedLoads_; result.refusal = refusal_; result.ringOut = ringOut_;
+        // RFC 0043: a plugin played at two or more versions at once, each a library of its own (a stand-in plays nothing).
+        {
+            std::map<std::pair<std::string, std::string>, std::set<std::string, decltype(&assets::older)>> played;
+            for(const auto& [node, name] : nodes_)
+                if(const auto& h = graph_.host(node); h.failure().empty())
+                    played.try_emplace({std::filesystem::path(h.descriptor().path).extension() == ".lv2" ? "lv2" : "clap", h.descriptor().id}, &assets::older).first->second.insert(h.descriptor().version);
+            for(const auto& [plugin, versions] : played)
+                if(versions.size() > 1) result.mixedVersions.push_back({plugin.first, plugin.second, {versions.begin(), versions.end()}});
+        }
         for( size_t source = 0; source < maxSources; ++source )
         {
             Control::SessionStatus::HeldNotes held{ uint8_t( source ), {} };

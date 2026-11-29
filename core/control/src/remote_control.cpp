@@ -213,7 +213,7 @@ namespace oscairn
             status.audioInputs=channels(field(v,"audioInputs"));status.audioOutputs=channels(field(v,"audioOutputs"));
             status.audioReady=boolean(field(v,"audioReady"));
             status.graphEventDrops=integer(field(v,"graphEventDrops"));status.midiEventDrops=integer(field(v,"midiEventDrops"));
-            status.deadlineMisses=integer(field(v,"deadlineMisses"));status.lateBlocks=integer(field(v,"lateBlocks"));status.silentBlocks=integer(field(v,"silentBlocks"));status.badOutputBlocks=integer(field(v,"badOutputBlocks"));status.audioUnderruns=integer(field(v,"audioUnderruns"));status.audioDeviceList=integer(field(v,"audioDeviceList"));status.midiPortList=integer(field(v,"midiPortList"));status.refusedLoads=uint64_t(integer(field(v,"refusedLoads")));status.refusal=string(field(v,"refusal"));if(V r=detail::member(v,"ringOut")){status.ringOut={uint64_t(integer(field(r,"cut"))),uint64_t(integer(field(r,"faded"))),uint64_t(integer(field(r,"chokedOlder"))),uint64_t(integer(field(r,"partial"))),uint64_t(integer(field(r,"panicEnded"))),uint64_t(integer(field(r,"limitEnded"))),uint64_t(integer(field(r,"fadeEnded")))};if(detail::member(r,"kept")){status.ringOut.kept=uint64_t(integer(field(r,"kept")));status.ringOut.releasedSilent=uint64_t(integer(field(r,"releasedSilent")));status.ringOut.releasedFaded=uint64_t(integer(field(r,"releasedFaded")));}}status.midiInputs.clear();status.midiOutputs.clear();status.failures.clear();status.workers.clear();
+            status.deadlineMisses=integer(field(v,"deadlineMisses"));status.lateBlocks=integer(field(v,"lateBlocks"));status.silentBlocks=integer(field(v,"silentBlocks"));status.badOutputBlocks=integer(field(v,"badOutputBlocks"));status.audioUnderruns=integer(field(v,"audioUnderruns"));status.audioDeviceList=integer(field(v,"audioDeviceList"));status.midiPortList=integer(field(v,"midiPortList"));status.refusedLoads=uint64_t(integer(field(v,"refusedLoads")));status.refusal=string(field(v,"refusal"));status.mixedVersions.clear();if(V m=detail::member(v,"mixedVersions"))for(auto x:array(m)){std::vector<std::string> versions;for(auto y:array(field(x,"versions")))versions.push_back(string(y));status.mixedVersions.push_back({string(field(x,"format")),string(field(x,"id")),versions});}if(V r=detail::member(v,"ringOut")){status.ringOut={uint64_t(integer(field(r,"cut"))),uint64_t(integer(field(r,"faded"))),uint64_t(integer(field(r,"chokedOlder"))),uint64_t(integer(field(r,"partial"))),uint64_t(integer(field(r,"panicEnded"))),uint64_t(integer(field(r,"limitEnded"))),uint64_t(integer(field(r,"fadeEnded")))};if(detail::member(r,"kept")){status.ringOut.kept=uint64_t(integer(field(r,"kept")));status.ringOut.releasedSilent=uint64_t(integer(field(r,"releasedSilent")));status.ringOut.releasedFaded=uint64_t(integer(field(r,"releasedFaded")));}}status.midiInputs.clear();status.midiOutputs.clear();status.failures.clear();status.workers.clear();
             for(auto f:array(field(v,"failures")))status.failures.push_back({static_cast<NodeId>(integer(field(f,"node"))),string(field(f,"name")),string(field(f,"reason"))});
             status.notices.clear();for(auto n:array(field(v,"notices")))status.notices.push_back(string(n));
             for(auto w:array(field(v,"workers")))status.workers.push_back({static_cast<NodeId>(integer(field(w,"node"))),string(field(w,"name")),number(field(w,"cpu")),uint64_t(integer(field(w,"memory"))),number(field(w,"block")),number(field(w,"blockMax")),number(field(w,"allowance")),uint64_t(integer(field(w,"late"))),uint64_t(integer(field(w,"silent")))});
@@ -662,8 +662,67 @@ namespace oscairn
     }
     std::vector<Control::InstalledPlugin> RemoteControl::installedPlugins() {
         auto d=impl_->call("plugins.list","{}",30000);std::vector<InstalledPlugin> out;
+        auto orEmpty=[](V v){return v->type==json_type_null?std::string():string(v);};
+        auto keptBy=[](V v){std::vector<KeptBy> out;for(auto k:array(v))out.push_back({string(field(k,"kind")),string(field(k,"name"))});return out;};
         for(auto x:array(field(field(d.get(),"result"),"plugins")))
-            out.push_back({string(field(x,"format")),string(field(x,"id")),string(field(x,"version")),string(field(x,"name")),strings(field(x,"platforms")),uint64_t(integer(field(x,"bytes"))),strings(field(x,"usedBy")),boolean(field(x,"open")),string(field(x,"license"))});
+            out.push_back({string(field(x,"format")),string(field(x,"id")),string(field(x,"version")),string(field(x,"name")),strings(field(x,"platforms")),uint64_t(integer(field(x,"bytes"))),strings(field(x,"usedBy")),boolean(field(x,"open")),string(field(x,"license")),
+                           orEmpty(field(x,"opensStateFrom")),orEmpty(field(x,"soundChanges")),orEmpty(field(x,"claimKey")),boolean(field(x,"kept")),boolean(field(x,"newest")),keptBy(field(x,"keptBy"))});
+        return out;
+    }
+    uint64_t RemoteControl::planVersionMove(const PluginVersion& plugin,const std::string& to,const VersionScope& scope) {
+        const auto from="{\"format\":"+quote(plugin.format)+",\"id\":"+quote(plugin.id)+",\"version\":"+quote(plugin.version)+'}';
+        std::string s="\"items\":"+quoted(scope.items)+(scope.library.empty()?std::string():",\"library\":"+quote(scope.library))+(scope.setlist.empty()?std::string():",\"setlist\":"+quote(scope.setlist))+",\"all\":"+(scope.all?"true":"false");
+        auto d=impl_->call("versions.plan","{\"plugin\":"+from+",\"to\":"+quote(to)+",\"scope\":{"+s+"}}");return uint64_t(integer(field(field(d.get(),"result"),"job")));
+    }
+    uint64_t RemoteControl::moveVersions(const PluginVersion& plugin,const std::string& to,const std::vector<std::string>& items,bool withoutClaim) {
+        const auto from="{\"format\":"+quote(plugin.format)+",\"id\":"+quote(plugin.id)+",\"version\":"+quote(plugin.version)+'}';
+        auto d=impl_->call("versions.move","{\"plugin\":"+from+",\"to\":"+quote(to)+",\"items\":"+quoted(items)+",\"withoutClaim\":"+(withoutClaim?"true":"false")+'}');return uint64_t(integer(field(field(d.get(),"result"),"job")));
+    }
+    Control::VersionJob RemoteControl::versionJob(uint64_t id) {
+        auto d=impl_->call("versions.job","{\"job\":"+std::to_string(id)+'}',120000);auto r=field(d.get(),"result");
+        auto value=[](V v){return v->type==json_type_null?std::optional<double>():std::optional<double>(number(v));};
+        VersionJob j;j.id=id;j.state=string(field(r,"state"));j.error=string(field(r,"error"));j.checked=uint32_t(integer(field(r,"checked")));j.total=uint32_t(integer(field(r,"total")));
+        if(const auto m=field(r,"move");m->type!=json_type_null)j.move=string(m);
+        for(auto i:array(field(r,"items"))){
+            VersionItem item{string(field(i,"id")),string(field(i,"name")),string(field(i,"kind")),string(field(i,"status")),string(field(i,"reason")),boolean(field(i,"locked")),uint32_t(integer(field(i,"nodes"))),{}};
+            for(auto x:array(field(i,"changes")))item.changes.push_back({string(field(x,"node")),string(field(x,"name")),uint32_t(integer(field(x,"param"))),value(field(x,"before")),value(field(x,"after"))});
+            j.items.push_back(std::move(item));
+        }
+        if(const auto c=field(r,"claim");c->type!=json_type_null)j.claim=VersionClaim{string(field(c,"opensStateFrom")),field(c,"soundChanges")->type==json_type_null?std::string():string(field(c,"soundChanges")),string(field(c,"key")),boolean(field(c,"checked"))};
+        return j;
+    }
+    std::vector<Control::VersionMove> RemoteControl::versionMoves() {
+        auto d=impl_->call("versions.moves","{}");std::vector<VersionMove> out;
+        for(auto m:array(field(field(d.get(),"result"),"moves"))){const auto p=field(m,"plugin");
+            out.push_back({string(field(m,"move")),string(field(m,"date")),{string(field(p,"format")),string(field(p,"id")),string(field(p,"version"))},string(field(m,"to")),strings(field(m,"items")),boolean(field(m,"undoable"))});}
+        return out;
+    }
+    std::vector<Control::VersionUndone> RemoteControl::undoVersionMove(const std::string& move) {
+        auto d=impl_->call("versions.undo","{\"move\":"+quote(move)+'}',120000);std::vector<VersionUndone> out;
+        for(auto i:array(field(field(d.get(),"result"),"items")))out.push_back({string(field(i,"id")),boolean(field(i,"savedSince"))});
+        return out;
+    }
+    void RemoteControl::keepPlugin(const PluginVersion& plugin,bool keep) {
+        impl_->call("plugins.keep","{\"format\":"+quote(plugin.format)+",\"id\":"+quote(plugin.id)+",\"version\":"+quote(plugin.version)+",\"keep\":"+(keep?"true":"false")+'}');
+    }
+    std::vector<Control::UnusedPlugin> RemoteControl::removeUnusedPlugins(const std::vector<PluginVersion>& remove) {
+        std::string list;for(const auto& r:remove)list+=(list.empty()?"":",")+std::string("{\"format\":")+quote(r.format)+",\"id\":"+quote(r.id)+",\"version\":"+quote(r.version)+'}';
+        auto d=impl_->call("plugins.removeUnused",remove.empty()?std::string("{}"):"{\"remove\":["+list+"]}",120000);std::vector<UnusedPlugin> out;
+        for(auto x:array(field(field(d.get(),"result"),"plugins"))){
+            UnusedPlugin u{string(field(x,"format")),string(field(x,"id")),string(field(x,"version")),string(field(x,"name")),uint64_t(integer(field(x,"bytes")))};
+            if(const V removed=detail::member(x,"removed"))u.removed=boolean(removed);
+            if(const V kept=detail::member(x,"keptBy"))for(auto k:array(kept))u.keptBy.push_back({string(field(k,"kind")),string(field(k,"name"))});
+            out.push_back(std::move(u));
+        }
+        return out;
+    }
+    void RemoteControl::forgetVersionMove(const std::string& move) { impl_->call("versions.forget","{\"move\":"+quote(move)+'}'); }
+    Control::VersionUsed RemoteControl::useVersion(const PluginVersion& plugin,const std::string& to,const std::vector<NodeId>& nodes,bool withoutClaim) {
+        std::string list;for(const auto n:nodes)list+=(list.empty()?"":",")+std::to_string(n);
+        auto d=impl_->call("parts.useVersion","{\"plugin\":{\"format\":"+quote(plugin.format)+",\"id\":"+quote(plugin.id)+",\"version\":"+quote(plugin.version)+"},\"to\":"+quote(to)+",\"nodes\":["+list+"],\"withoutClaim\":"+(withoutClaim?"true":"false")+'}',120000);
+        auto r=field(d.get(),"result");auto value=[](V v){return v->type==json_type_null?std::optional<double>():std::optional<double>(number(v));};
+        VersionUsed out;out.revision=uint64_t(integer(field(r,"revision")));
+        for(auto x:array(field(r,"changes")))out.changes.push_back({string(field(x,"node")),string(field(x,"name")),uint32_t(integer(field(x,"param"))),value(field(x,"before")),value(field(x,"after"))});
         return out;
     }
     void RemoteControl::removePlugin(const std::string& format,const std::string& id,const std::string& version,const std::string& platform) {

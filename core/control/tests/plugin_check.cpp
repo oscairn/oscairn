@@ -16,6 +16,11 @@
 // or a parameter reads back differently (named), or, without --sound-changes, when the render
 // differs by more than -60 dB below the old render's level; with --sound-changes (the release says
 // what sounds different) the difference is reported. Both builds install unsigned into a fresh store.
+// OLD-VERSION is the plugin's own version in OLD-BUILD, not a package's that bundles several plugins.
+// A parameter only PLUGIN has is a note, not a failure, while it sits at its default with the old state
+// loaded and the render (or the notes) is the same; a dropped parameter or a changed value fails.
+// --state, --asset, --library and --sound make the test state with --state-from too: the content goes into
+// the store beside both builds, and OLD-BUILD plays it (--param edits it), so a sampler can be checked on a sound that plays.
 // --add-build adds another platform's build before the export; --keep-archive keeps the export,
 // for --install on that platform: installed fresh there, it must open from the store and play.
 // --juce-state sets an attribute in a JUCE plugin's saved state (its binary XML), as choosing a
@@ -221,16 +226,19 @@ std::vector<float> installAndOpen(const fs::path& archive, const fs::path& home,
 
 // --state-from (RFC 0043): each test state played and saved with the old build, moved to the new one, played again.
 void stateFrom(const std::string& plugin, const std::string& id, bool synth, const std::string& oldBuild, const std::string& oldVersion,
-               const std::vector<std::pair<uint32_t, double>>& params, bool soundChanges)
+               const std::vector<std::pair<uint32_t, double>>& params, bool soundChanges, const fs::path& stateFile,
+               const std::vector<std::pair<std::string, std::string>>& assets, const std::vector<fs::path>& libraries, const std::string& sound)
 {
     state_files::TemporaryDirectory temp;
-    std::string version;
-    {
+    const auto versionOf = [&](const std::string& build) {
         device(temp.path / "probe");
         Session probe(rate, block, {}, stereoIn);
-        probe.add("plugin", plugin, id);
-        version = probe.graphState().topology.nodes.at(0).plugin.version;
-    }
+        probe.add("plugin", build, id);
+        return probe.graphState().topology.nodes.at(0).plugin.version;
+    };
+    const auto version = versionOf(plugin), own = versionOf(oldBuild);
+    // A package that bundles several plugins has its own version, which is not each plugin's: the check goes by the plugin's.
+    if(own != oldVersion) { check(false, "give the plugin's own version, not the package's: " + id + " is " + own + " in that archive, not " + oldVersion); return; }
     device(temp.path / "s");
     // Both builds into the store, as plugin packages install them: a move takes builds from there.
     pluginPackage(temp.path / "old.olib", oldBuild, id, oldVersion, temp.path / "old.stage");
@@ -239,22 +247,56 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
         Session store(rate, block, {}, stereoIn);
         check(store.installArchive((temp.path / "old.olib").string(), false, {}, true).notes.empty() && store.installArchive((temp.path / "new.olib").string(), false, {}, true).notes.empty(),
               "both builds install");
+        // What a device would have beside both builds: the samples, the libraries (locked, their items keeping their IDs), as --asset and --library give them.
+        if(!assets.empty())
+        {
+            sampleArchive(temp.path / "content.olib", assets, temp.path / "content.stage");
+            check(store.installArchive((temp.path / "content.olib").string(), false, {}, true).notes.empty(), "the assets install as a sample package does: " + std::to_string(assets.size()) + " files");
+        }
+        for(const auto& library : libraries)
+        {
+            const auto done = store.installArchive(library.string(), true, {}, true);
+            check(done.notes.empty(), "the library installs: " + library.filename().string() + (done.notes.empty() ? std::string() : " " + done.notes[0]));
+        }
     }
     check(assets::older(oldVersion, version), "version " + version + " is newer than " + oldVersion);
     const auto stored = temp.path / "s" / "Plugins" / "clap" / pluginFolderName(id, oldVersion) / platform() / fs::path(oldBuild).filename();
-    std::vector<std::pair<std::string, std::vector<std::pair<uint32_t, double>>>> states{{"the defaults", {}}};
-    if(!params.empty()) states.push_back({"with every --param", params});
+    // With --state, --asset, --library or --sound the test state is that content (the defaults of a sampler are silent); --param edits it.
+    const bool given = !stateFile.empty() || !assets.empty() || !libraries.empty() || !sound.empty();
+    std::vector<std::pair<std::string, std::vector<std::pair<uint32_t, double>>>> states{{given ? "the given state" : "the defaults", {}}};
+    if(!params.empty()) states.push_back({given ? "the given state with every --param" : "with every --param", params});
     for(const auto& [what, set] : states)
     {
         Session s(rate, block, {}, stereoIn); // a Performance of its own for each state
         midiOutput(s);
-        const auto node = s.add("plugin", stored.string(), id);
+        // --sound: the part the library makes from that Sound, with the plugin version it names (both are in the store).
+        NodeId node = sound.empty() ? s.add("plugin", stored.string(), id) : 0;
+        uint32_t part = sound.empty() ? 0 : s.partFromSound(sound);
+        if(!sound.empty()) node = s.graphState().topology.nodes.at(0).id;
         // A note effect makes no sound: the notes it sends are compared instead, through its part's MIDI out.
         const bool noteEffect = isNoteEffect(s), notes = synth || noteEffect;
-        const auto part = s.addPart("Part", notes ? PartInput{} : PartInput{PartInput::Kind::Audio, 0});
-        s.insertIntoPart(part, 0, node);
+        if(sound.empty())
+        {
+            part = s.addPart("Part", notes ? PartInput{} : PartInput{PartInput::Kind::Audio, 0});
+            s.insertIntoPart(part, 0, node);
+        }
         if(noteEffect) s.setPartMidiOut(part, {{{DeviceRule::Kind::All}}, 0});
         s.commit();
+        if(!stateFile.empty())
+        {
+            // The state put in the saved Performance's snapshot and opened, the path a saved sound's state takes to the plugin.
+            const auto stateItem = s.savePerformanceToLibrary(what + " state", true);
+            int replaced = 0;
+            for(const auto& entry : s.libraryQuery({}).items)
+                if(entry.id == stateItem)
+                    for(const auto& f : fs::recursive_directory_iterator(fs::path(entry.path) / "nodes"))
+                        if(f.is_regular_file() && f.path().filename() == "state.clap") { write(f.path(), read(stateFile)); ++replaced; }
+            check(replaced > 0, what + ": the plugin saves a state, replaced by " + stateFile.filename().string());
+            s.libraryRescan();
+            s.loadPerformanceFromLibrary(stateItem);
+            opened(s, what + ": opens with that state");
+            node = s.graphState().topology.nodes.at(0).id;
+        }
         for(const auto& [param, value] : set) check(s.setParameter(node, param, value), what + ": parameter " + std::to_string(param) + " set");
         render(s, synth); // edits reach the plugin at service(), which a render does
         const auto item = s.savePerformanceToLibrary(what, true);
@@ -274,12 +316,21 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
         s.libraryRescan();
         const auto moved = std::find_if(done.items.begin(), done.items.end(), [&](const auto& i) { return i.id == item; });
         if(moved == done.items.end() || moved->status != "moved") { check(false, what + ": moves to " + version + ": " + (moved == done.items.end() ? done.state : moved->status + " " + moved->reason)); continue; }
-        for(const auto& c : moved->changes)
-            check(false, what + ": parameter " + std::to_string(c.param) + " (" + c.name + ") reads " + (c.after ? std::to_string(*c.after) : "nothing (gone)") + " in " + version +
-                             ", " + (c.before ? std::to_string(*c.before) : "nothing (new)") + " in " + oldVersion);
-        if(moved->changes.empty()) check(true, what + ": opens in " + version + " with every parameter as " + oldVersion + " reads it");
         s.loadPerformanceFromLibrary(item);
         opened(s, what + ": the moved Performance opens with " + version);
+        // A parameter only the new version has is not a change the promise forbids while it sits at its default here and the render
+        // (or the notes) is the same, which is checked below: it is a note. A dropped one, or a value that moved, fails.
+        bool addedOnly = true;
+        for(const auto& c : moved->changes)
+        {
+            const auto info = c.after && !c.before ? s.parameters(s.graphState().topology.nodes.at(0).id) : std::vector<Control::ParamInfo>{};
+            const auto at = std::find_if(info.begin(), info.end(), [&](const auto& p) { return p.id == c.param; });
+            if(at != info.end() && std::abs(*c.after - at->defaultValue) < 1e-9) { std::printf("note: %s: new parameter %u (%s) at its default (%g)\n", what.c_str(), c.param, c.name.c_str(), at->defaultValue); continue; }
+            addedOnly = false;
+            check(false, what + ": parameter " + std::to_string(c.param) + " (" + c.name + ") reads " + (c.after ? std::to_string(*c.after) : "nothing (gone)") + " in " + version +
+                             ", " + (c.before ? std::to_string(*c.before) : "nothing (new)") + " in " + oldVersion + (c.after && !c.before ? " (new, and not at its default)" : ""));
+        }
+        if(addedOnly) check(true, what + ": opens in " + version + " with every parameter as " + oldVersion + " reads it");
         const auto after = render(s, notes);
         if(noteEffect)
         {
@@ -339,7 +390,7 @@ int main(int argc, char** argv)
     }
     if(!oldBuild.empty())
     {
-        try { stateFrom(plugin, id, synth, oldBuild, oldVersion, params, soundChanges); }
+        try { stateFrom(plugin, id, synth, oldBuild, oldVersion, params, soundChanges, stateFile, assets, libraries, sound); }
         catch(const std::exception& e) { check(false, e.what()); }
         std::printf("%s\n", failures ? "FAILED" : "PASSED");
         return failures ? 1 : 0;

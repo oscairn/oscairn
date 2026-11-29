@@ -8,7 +8,9 @@
 // --library and --sound: a Sound of the fixture, exported with its sample and the types, installed as a
 // library; the check installs the plugin as a package, opens the Sound in a part and plays it through
 // the save, the export and the fresh device.
-//   oscairn-plugin-check-content-test CHECK_TOOL FIXTURE.clap SAMPLEPACK_CLI
+// --state-from with the same content (RFC 0043): the fixture at version 2 checked against version 1 on a state that
+// plays only with its sample (--state and --asset), and on the Sound (--library and --sound).
+//   oscairn-plugin-check-content-test CHECK_TOOL FIXTURE.clap SAMPLEPACK_CLI FIXTURE-V2.clap
 #include "oscairn/session.h"
 #include "oscairn/package.h"
 #include "../../engine/tests/sample_source.h"
@@ -34,7 +36,7 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if(argc != 4) { std::fprintf(stderr, "usage: %s CHECK_TOOL FIXTURE SAMPLEPACK_CLI\n", argv[0]); return 2; }
+    if(argc != 5) { std::fprintf(stderr, "usage: %s CHECK_TOOL FIXTURE SAMPLEPACK_CLI FIXTURE-V2\n", argv[0]); return 2; }
     const std::string tool = "\"" + std::string(argv[1]) + "\"", fixture = "\"" + std::string(argv[2]) + "\" org.oscairn.test.sample-fixture synth";
     oscairn::state_files::TemporaryDirectory temp;
     const auto sample = ss::pack(argv[3], temp.path / "in", 1, 6000);
@@ -88,6 +90,13 @@ int main(int argc, char** argv)
           && out.find("ok: plays: rms") != std::string::npos && out.find("ok: plays as saved: rms") != std::string::npos && out.find("ok: plays there: rms") != std::string::npos,
           "--library and --sound: the Sound plays, as saved and from a fresh store\n" + out);
     check(run(tool + " " + fixture + " --library \"" + soundArchive.string() + "\" --sound 0000000000000000", out, log) != 0 && out.find("no such Sound") != std::string::npos, "a Sound the library lacks is refused\n" + out);
+    // --state-from: version 2 against version 1, on content that plays.
+    const std::string next = "\"" + std::string(argv[4]) + "\" org.oscairn.test.sample-fixture synth --state-from \"" + argv[2] + "\" 1";
+    check(run(tool + " " + next, out, log) != 0 && out.find("the test state is silent in 1") != std::string::npos, "--state-from on the silent defaults fails, saying so\n" + out);
+    check(run(tool + " " + next + " --state \"" + state.string() + "\"" + asset, out, log) == 0 && out.find("PASSED") != std::string::npos
+          && out.find("ok: the given state: opens in 2") != std::string::npos, "--state-from with --state and --asset: the sample plays in both versions\n" + out);
+    check(run(tool + " " + next + " --library \"" + soundArchive.string() + "\" --sound " + soundId, out, log) == 0 && out.find("PASSED") != std::string::npos
+          && out.find("ok: the library installs") != std::string::npos, "--state-from with --library and --sound: the Sound plays in both versions\n" + out);
     if(failures) return 1;
     std::puts("plugin check content: ok");
     return 0;

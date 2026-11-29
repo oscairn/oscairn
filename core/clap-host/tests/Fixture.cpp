@@ -42,6 +42,16 @@ std::atomic<double> activatedRate{0}; // the rate the last instance activated at
 // The effect's window (CLAP gui), floating only, so a host shows it without drawing anything:
 // the instance whose window exists, whether it shows, and its suggested title. Main thread.
 struct Plugin;
+#if defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud)
+#define FIXTURE_ADDED 1
+#ifdef FIXTURE_v2_added_loud
+#define FIXTURE_ADDED_DEFAULT .5
+#else
+#define FIXTURE_ADDED_DEFAULT 0.
+#endif
+#else
+#define FIXTURE_ADDED 0
+#endif
 Plugin* guiOwner = nullptr;
 bool guiShown = false;
 std::string guiTitle;
@@ -58,8 +68,11 @@ const char* effect[]{CLAP_PLUGIN_FEATURE_AUDIO_EFFECT, nullptr};
 // The kick-clap-fixture-v2* builds are version 2 of the same plugins (RFC 0043's moves): v2 reads version 1's
 // state as it is, v2_changed reads its gain at half, v2_ports has a stereo output where version 1 has mono,
 // v2_sound plays 10% quieter with every setting the same (a sound change, oscairn-plugin-check --state-from).
+// v2_added adds a parameter (45) that sits at 0 and changes nothing there, v2_added_loud one that sits at .5 and halves the
+// level there (oscairn-plugin-check --state-from: an added parameter is a note at its default with the same render, a failure otherwise).
+// KICK_FIXTURE_SILENT_DEFAULT starts the gain at 0, silent until a state sets it (a sampler without its sound).
 // v2_hang never returns from a state load (two minutes), v2_hog takes 1 GiB in one (a version move's worker limits).
-#if defined(FIXTURE_v2) || defined(FIXTURE_v2_changed) || defined(FIXTURE_v2_ports) || defined(FIXTURE_v2_sound) || defined(FIXTURE_v2_hang) || defined(FIXTURE_v2_hog)
+#if defined(FIXTURE_v2) || defined(FIXTURE_v2_changed) || defined(FIXTURE_v2_ports) || defined(FIXTURE_v2_sound) || defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud) || defined(FIXTURE_v2_hang) || defined(FIXTURE_v2_hog)
 #define FIXTURE_VERSION "2"
 #else
 #define FIXTURE_VERSION "1"
@@ -88,7 +101,14 @@ struct Plugin {
     bool active = false, processing = false, gate = false, held = false, sustain = false;
     // Atomic: CLAP lets the main thread (state save, get_value) read these while
     // the audio thread writes them in process().
-    std::atomic<double> gain{.5}, toggle{0}, mode{0};
+    std::atomic<double> gain{std::getenv("KICK_FIXTURE_SILENT_DEFAULT") ? 0. : .5}, toggle{0}, mode{0};
+    std::atomic<double> added{
+#ifdef FIXTURE_ADDED_DEFAULT
+        FIXTURE_ADDED_DEFAULT
+#else
+        0.
+#endif
+    }; // parameter 45 (v2_added, v2_added_loud): v2_added's does nothing, v2_added_loud's is the output's level
     std::atomic<bool> selfWoken{false}; // KICK_FIXTURE_SELF_WAKE: asked for a block by itself (request_process), sounded on it
     int bend = 8192, wheel = 0; // audio thread: the last pitch bend and CC 1 heard (KICK_FIXTURE_WHEELS plays them: the MIDI instrument's left channel is bend/16383, its right wheel/127)
     double modulation = 0; // audio thread: the gain's CLAP modulation, added to it in the output
@@ -196,6 +216,7 @@ struct Plugin {
         if (e->type == CLAP_EVENT_PARAM_VALUE) {
             const auto* value = reinterpret_cast<const clap_event_param_value_t*>(e);
             if (value->param_id == 8) toggle = value->value;
+            if (value->param_id == 45) added = value->value;
             if (value->param_id == 9) { mode = value->value; if (kind == 8) host->request_callback(host); } // the toggle shows or hides with it
             if (value->param_id == 7) {
                 gain = value->value; if (value->cookie != this) ++threadErrors;
@@ -260,6 +281,9 @@ struct Plugin {
 #ifdef FIXTURE_v2_sound
                 value *= .9f;
 #endif
+#ifdef FIXTURE_v2_added_loud
+                value *= static_cast<float>(s.added);
+#endif
                 b->audio_outputs[0].data32[c][i] = value;
             }
             if(s.tailFrames && !--s.tailFrames){s.tailNote.header.type=CLAP_EVENT_NOTE_END;s.tailNote.header.time=i;b->out_events->try_push(b->out_events,&s.tailNote.header);}
@@ -306,7 +330,7 @@ struct Plugin {
                 return true;
             }};
         static const clap_plugin_params_t params{
-            [](const clap_plugin_t* p) -> uint32_t { return get(p).kind == 8 ? 4 : 2; },
+            [](const clap_plugin_t* p) -> uint32_t { return get(p).kind == 8 ? 4 : 2 + FIXTURE_ADDED; },
             [](const clap_plugin_t* p, uint32_t index, clap_param_info_t* out) {
                 get(p).main();
                 if (get(p).kind == 8 && (index == 2 || index == 3)) {
@@ -317,6 +341,12 @@ struct Plugin {
                     if (index == 3) out->flags |= CLAP_PARAM_IS_ENUM;
                     out->min_value = 0; out->max_value = index == 2 ? 1 : 4; return true;
                 }
+#if defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud)
+                if (index == 2 && get(p).kind != 8) {
+                    *out = {}; out->id = 45; out->cookie = &get(p); std::strcpy(out->name, "Added");
+                    out->min_value = 0; out->max_value = 1; out->default_value = FIXTURE_ADDED_DEFAULT; out->flags = CLAP_PARAM_IS_AUTOMATABLE; return true;
+                }
+#endif
                 if (index > 1) return false;
                 *out = {}; out->id = index ? 99 : 7; out->cookie = &get(p);
                 std::strcpy(out->name, index ? "Read only" : "Gain");
@@ -326,7 +356,7 @@ struct Plugin {
                 out->flags = index ? CLAP_PARAM_IS_READONLY : CLAP_PARAM_IS_AUTOMATABLE | (get(p).kind == 1 ? 0 : CLAP_PARAM_IS_MODULATABLE);
                 return true;
             },
-            [](const clap_plugin_t* p, clap_id id, double* value) { get(p).main(); if (id == 8) *value = get(p).toggle; else if (id == 9) *value = get(p).mode; else if (id == 7 || id == 99) *value = get(p).gain; else return false; return true; },
+            [](const clap_plugin_t* p, clap_id id, double* value) { get(p).main(); if (id == 8) *value = get(p).toggle; else if (id == 9) *value = get(p).mode; else if (id == 7 || id == 99) *value = get(p).gain; else if (id == 45 && FIXTURE_ADDED) *value = get(p).added; else return false; return true; },
             [](const clap_plugin_t* p, clap_id id, double value, char* out, uint32_t size) {
                 if (id == 8 && get(p).kind == 8) std::snprintf(out, size, "%s", value > .5 ? "1.5 s" : "250 ms"); // its stage's time, with units
                 else std::snprintf(out, size, "%.2f", value);

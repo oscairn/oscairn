@@ -270,6 +270,24 @@ add_test(NAME control-plugin-check-state-from-ports COMMAND oscairn-plugin-check
 # A silent test state proves nothing: the fixture's gain at 0 is silence, so that state fails instead of passing.
 add_test(NAME control-plugin-check-state-from-silent COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0)
+# An added parameter: neutral at its default (45, sits at 0, the render the same) passes with a note; one that sits at .5 and halves the level fails on the render.
+add_test(NAME control-plugin-check-state-from-added COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_added> org.kick.test.synth synth
+    --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
+add_test(NAME control-plugin-check-state-from-added-loud COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_added_loud> org.kick.test.synth synth
+    --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
+set_tests_properties(control-plugin-check-state-from-added PROPERTIES PASS_REGULAR_EXPRESSION "note: the defaults: new parameter 45 \\(Added\\) at its default.*PASSED")
+set_tests_properties(control-plugin-check-state-from-added-loud PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: renders the same as 1 within -60 dB")
+# The version is the plugin's own, not a package's: a version it does not have in that build is refused, naming the right one.
+add_test(NAME control-plugin-check-state-from-package-version COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+    --state-from $<TARGET_FILE:kick-clap-fixture-normal> 0.3.8)
+set_tests_properties(control-plugin-check-state-from-package-version PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: give the plugin's own version, not the package's: org.kick.test.synth is 1 in that archive, not 0.3.8")
+set_tests_properties(control-plugin-check-state-from-added control-plugin-check-state-from-added-loud control-plugin-check-state-from-package-version PROPERTIES TIMEOUT 120)
+if(Python3_Interpreter_FOUND)
+    # --state with --state-from: a fixture silent by default fails on its defaults and passes on a state that sounds.
+    add_test(NAME control-plugin-check-state-from-state COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_check_state.py"
+        $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:kick-clap-fixture-v2>)
+    set_tests_properties(control-plugin-check-state-from-state PROPERTIES TIMEOUT 300)
+endif()
 set_tests_properties(control-plugin-check-state-from-silent PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: with every --param: the test state is silent in 1" TIMEOUT 120)
 set_tests_properties(control-plugin-check-state-from-ports PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: moves to 2: refused .*ports are not the same in 2")
 set_tests_properties(control-plugin-check-state-from-changed PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: with every --param: parameter 7 \\(Gain\\) reads 0.400000 in 2, 0.800000 in 1")

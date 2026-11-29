@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "Theme.h"
-#include "Executable.h"
+#include "../common/Executable.h"
 #include "Icons.h"
 #include <cmath>
 #include <stdexcept>

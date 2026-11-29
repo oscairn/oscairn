@@ -9,7 +9,7 @@
 #include "../PartsModel.h"
 #include "../PartsView.h"
 #include "../PlayView.h"
-#include "../Profile.h"
+#include "../../common/Profile.h"
 #include "../Theme.h"
 #include "../Icons.h"
 #include "oscairn/local_socket.h"

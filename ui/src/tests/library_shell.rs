@@ -65,18 +65,11 @@ impl Shelf {
     }
 }
 
-// Home's tile hands over to the JUCE app until the whole app is built; with the switch on it is the Rust one, with
-// the bar's title, Back and the actions of the screen.
+// Home's tile opens the Rust app, with the bar's title, Back and the actions of the screen.
 #[test]
-fn the_tile_opens_the_rust_app_only_when_it_is_switched_on() {
+fn the_tile_opens_the_rust_app() {
     let mut s = Shelf::new("library-tile");
     let ui = s.ui();
-    shell::library_in_rust(false);
-    ui.global::<crate::HomeState>().invoke_tapped(1);
-    assert_eq!((ui.get_screen(), ui.get_opening().as_str(), shell::handover()), (2, "Library", Some("library")), "the JUCE app, as before");
-    shell::goto(shell::Screen::Home);
-    s.serve();
-    shell::library_in_rust(true);
     ui.global::<crate::HomeState>().invoke_tapped(1);
     s.serve();
     assert_eq!(ui.get_screen(), 13);
@@ -202,7 +195,6 @@ fn at_rest_it_costs_no_request_and_no_frame() {
 #[test]
 fn the_catalog_is_read_on_the_shell() {
     let mut s = Shelf::new("library-catalog");
-    shell::library_in_rust(true);
     shell::goto(shell::Screen::Library);
     s.serve();
     s.e.repos = vec![("https://repo.example".into(), "Example".into(), true)];

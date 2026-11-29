@@ -634,7 +634,7 @@ fn a_larger_spacing_grows_the_gaps_between_tiles() {
 #[test]
 fn tile_density_follows_the_references_rules_and_has_more_room() {
     fit_to_window();
-    // The devices' screens (hosts/standalone/profiles) at the scale Screen::scale gives them.
+    // The devices' screens (hosts/common/profiles) at the scale Screen::scale gives them.
     for (name, w, h, scale) in [("FANTOM-07", 1280usize, 720usize, 1.55f32), ("MODX-M", 800, 480, 1.), ("Kick", 1024, 600, 1.)] {
         for (what, widget, pages, knobs) in [("knobs, two pages", "knob", true, true), ("knobs, one page", "knob", false, true), ("sliders, one page", "slider", false, false)] {
             let mut list = Vec::new();

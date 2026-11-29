@@ -71,7 +71,7 @@ endif
 ifeq ($(BR2_PACKAGE_OSCAIRN_STANDALONE),y)
 # The built-in themes carry the Inter font.
 OSCAIRN_LICENSE += , OFL-1.1
-OSCAIRN_LICENSE_FILES += hosts/standalone/themes/oscairn-dark/fonts/OFL.txt
+OSCAIRN_LICENSE_FILES += hosts/common/themes/oscairn-dark/fonts/OFL.txt
 OSCAIRN_DEPENDENCIES += freetype fontconfig \
 	xlib_libX11 xlib_libXext xlib_libXinerama xlib_libXrandr \
 	xlib_libXcursor xlib_libXrender

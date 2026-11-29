@@ -256,7 +256,7 @@ sidebar, and each follows the sections' style, so a theme looks as it did; makin
 keys in the JUCE parser (hosts/standalone/Theme.cpp). The Library's sidebar width is `Theme.sidebar-share`, the scroll bar's width
 `scroll-lane` (a theme key, `scrollWidth`). Pictures of the same screens in two themes, one light with a blue accent, square and joined
 (tests/theme_pictures.rs, `blue_square_theme`: a theme as a file would define it; it becomes selectable in Settings > Appearance as
-a folder with that theme.json in the themes folder, and a built-in once it is added to hosts/standalone/themes).
+a folder with that theme.json in the themes folder, and a built-in once it is added to hosts/common/themes).
 
 What stays round in a square theme because it is round by design: the knobs and slider thumbs, a switch's pill, the recording dot,
 the meters' bars and the sliders' thin tracks, a progress line, and a round-marks style's marks.

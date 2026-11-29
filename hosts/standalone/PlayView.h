@@ -5,7 +5,7 @@
 #include "Launcher.h"
 #include "PartsModel.h"
 #include "PartsView.h"
-#include "Profile.h"
+#include "../common/Profile.h"
 #include "oscairn/physical_controls.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>

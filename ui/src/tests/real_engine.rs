@@ -1535,7 +1535,6 @@ fn real_library() {
         eprintln!("real_library: OSCAIRN_REAL_ENGINE is not set");
         return;
     };
-    shell::library_in_rust(true);
     library::library(&mut r);
     library::library_second(&mut r);
     eprintln!("\nFINDINGS ({}):\n{}", r.findings.len(), r.findings.join("\n"));

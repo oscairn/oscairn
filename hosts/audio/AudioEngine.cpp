@@ -3,8 +3,8 @@
 #include "NullDevice.h"
 #include "PreinstalledFolder.h"
 #include "WebTransport.h"
-#include "../standalone/Profile.h"
-#include "../standalone/SessionSetup.h"
+#include "../common/Profile.h"
+#include "../common/SessionSetup.h"
 
 #include "oscairn/midi_input.h"
 #include "oscairn/realtime.h"

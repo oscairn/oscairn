@@ -45,10 +45,10 @@ stage=$build/dmg
 app=$stage/Oscairn.app
 mkdir -p "$stage"
 ditto "$build/hosts/standalone/oscairn_standalone_artefacts/Release/Oscairn.app" "$app"
-# codesign takes only code in Contents/MacOS: the themes and the apps' manifests go to Resources,
+# codesign takes only code in Contents/MacOS: the themes go to Resources,
 # found where the app looks for them through a link.
 # shortcut: links, until the app looks in Contents/Resources itself.
-for folder in themes Apps; do
+for folder in themes; do
 	mv "$app/Contents/MacOS/$folder" "$app/Contents/Resources/$folder"
 	ln -s "../Resources/$folder" "$app/Contents/MacOS/$folder"
 done
@@ -86,7 +86,7 @@ find "$app" -type f | while read -r file; do
 	[ -z "$foreign$rpaths" ] || fail "$file links outside the system: $foreign $rpaths"
 done
 
-# Inside out: every program and plugin, then the apps in Apps/, then Oscairn.app.
+# Inside out: every program and plugin, then Oscairn.app.
 sign() {
 	if [ "$identity" = - ]; then codesign --force --sign - "$@"
 	else codesign --force --sign "$identity" --options runtime --timestamp --entitlements "$here/release-macos.entitlements" "$@"
@@ -95,7 +95,6 @@ sign() {
 find "$app/Contents/MacOS" -type f -perm -u+x | while read -r file; do
 	if file -b "$file" | grep -q '^Mach-O'; then sign "$file"; fi
 done
-find "$app/Contents/Resources/Apps" -type d -name '*.app' | while read -r nested; do sign "$nested"; done
 sign "$app"
 codesign --verify --deep --strict "$app"
 

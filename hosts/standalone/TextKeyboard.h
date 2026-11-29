@@ -13,7 +13,7 @@ namespace oscairn::standalone
     // the editor had when the keyboard came up. A line above the keys shows the editor's text and
     // caret, since the keyboard may cover the field. A dialog it covers is moved up while it shows.
     // US QWERTY only. Off until a process turns it on: every process that has text fields (the
-    // shell, the Settings and Setlist apps) does so from its profile.
+    // shell) does so from its profile.
     void setTextEntryOnScreen(bool on);
     bool textEntryOnScreen();
     // The keyboard while it shows; null otherwise. Its keys are buttons named as they are said.

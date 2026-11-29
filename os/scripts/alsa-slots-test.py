@@ -4,7 +4,7 @@ honors a profile's audio device (RFC 0024's audio.device). Nothing reaches a spe
 an ALSA PCM that writes what it is given to a file.
 
 - A 16-channel device: an ALSA `file` PCM over `null`, named by its ALSA name. The engine runs
-  with the options a profile gives (desktop-profile checks that) for
+  with the options a profile gives (common-profile checks that) for
   { "name": "oscairn_tdm16", "channels": 16, "rate": 48000, "outputs": { "main": [6, 7] } }
   and the QEMU profile's block, plays its startup pattern for a few seconds, and the file must hold 16 channels with sound on 6 and 7 and exact silence on
   the other 14. The engine must report the device by its ALSA description, at 48 kHz.

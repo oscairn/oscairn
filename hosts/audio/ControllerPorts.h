@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-#include "../standalone/Profile.h"
+#include "../common/Profile.h"
 #include "oscairn/control.h"
 #include <cstdint>
 #include <mutex>

@@ -72,7 +72,6 @@ fn pictures_of_the_settings_app() {
             for (theme_name, theme) in [("dark", theme::chosen(&theme::Places::default(), "oscairn-dark", "")), ("odd", odd_theme()), ("joined", joined_theme())] {
                 let mut s = Shelf::on(&format!("sp-{kind}-{}-{theme_name}", &window[..3]), profile, busy_engine());
                 let ui = s.ui();
-                shell::settings_in_rust(true);
                 shell::set_text_on_screen(false);
                 s.f.screen.resize(w, h);
                 s.f.screen.set_scale(scale);
@@ -136,7 +135,6 @@ fn the_audio_and_controllers_pages_draw_light() {
     fit_to_window();
     let mut s = Shelf::on("light-settings", None, Fake::new()); // a computer: it has the Audio page
     let ui = s.ui();
-    shell::settings_in_rust(true);
     shell::set_text_on_screen(false);
     s.f.screen.resize(1280, 720);
     s.f.screen.set_scale(1.);
@@ -183,7 +181,6 @@ fn pictures_of_the_installed_page() {
     fit_to_window();
     let mut s = Shelf::on("sp-installed", Some("fantom-07"), busy_engine());
     let ui = s.ui();
-    shell::settings_in_rust(true);
     shell::set_text_on_screen(false);
     s.f.screen.resize(1280, 720);
     s.f.screen.set_scale(1.55);
@@ -233,7 +230,6 @@ fn pictures_of_the_available_page() {
         e.installs = vec![("https://packages.oscairn.org".into(), "org.example.reverb".into(), "1.2.0".into(), json!({"added": 1, "skipped": 0, "notes": [], "code": [], "dependencies": []}), json!({"id": "org.example.reverb", "version": "1.2.0", "kind": "plugin", "repository": "https://packages.oscairn.org", "sha256": "", "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "name": "Example Reverb"}))];
         let mut s = Shelf::on(&format!("sp-available-{theme_name}"), Some("fantom-07"), e);
         let ui = s.ui();
-        shell::settings_in_rust(true);
         shell::set_text_on_screen(false);
         s.f.screen.resize(1280, 720);
         s.f.screen.set_scale(1.55);
@@ -277,7 +273,6 @@ fn the_repositories_and_keys_pages_in_the_light_theme() {
     let bg = light.data.ink("background");
     let mut s = Shelf::on("sp-light", Some("fantom-07"), busy_engine());
     let ui = s.ui();
-    shell::settings_in_rust(true);
     s.f.screen.resize(1280, 720);
     s.f.screen.set_scale(1.);
     theme::apply(&ui, &light);
@@ -334,7 +329,6 @@ fn the_settings_look_pages_render_in_the_light_theme() {
     let light = theme::chosen(&theme::Places::default(), "oscairn-light", "");
     let bg = light.data.ink("background");
     let mut s = Shelf::new("settings-light");
-    shell::settings_in_rust(true);
     shell::set_text_on_screen(false);
     s.f.screen.resize(W, H);
     s.f.screen.set_scale(1.55);

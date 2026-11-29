@@ -51,7 +51,7 @@ mod wait_glue;
 
 pub use settings_glue::theme_followed;
 #[cfg(test)]
-pub use settings_glue::{settings_files_dir, settings_folders, settings_in_rust};
+pub use settings_glue::{settings_files_dir, settings_folders};
 
 /// What each request is for, so its answer goes where it belongs.
 pub enum Request {
@@ -226,12 +226,8 @@ pub struct App {
     settings: settings_app::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
-    /// The Library tile opens the Rust app (library_glue.rs: not yet, until every screen of it is built).
-    library_in_rust: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
-    /// The Settings tile opens the Rust app (settings_glue.rs: not yet, until every page of it is built).
-    settings_in_rust: bool,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
     scan_started: bool,
     /// The on-screen keyboard, open for the screen that asked for text.
@@ -526,9 +522,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             library: library::Screen::new(ui),
             settings: settings_app::Screen::new(ui, profile),
             question: None,
-            library_in_rust: library_glue::in_rust(),
             memory_override: None,
-            settings_in_rust: settings_glue::in_rust(),
             scan_started: false,
             keyboard: None,
             piano: None,
@@ -587,12 +581,6 @@ pub fn key(text: &str) -> bool {
 #[cfg(test)]
 pub fn goto(screen: Screen) {
     with_app(|a| a.go(screen))
-}
-
-/// Tests: whether Home's Library tile opens the Rust app (it does not, until the whole app is built).
-#[cfg(test)]
-pub fn library_in_rust(on: bool) {
-    with_app(|a| a.library_in_rust = on)
 }
 
 /// Tests: how long a wait lasts before the banner says it is far past its usual, and how long a request nothing explains
@@ -2518,8 +2506,8 @@ impl App {
         match app.id {
             "oscairn.setlist" => self.go(Screen::Setlist),
             "oscairn.performance" => self.go(Screen::Play),
-            "oscairn.library" if self.library_in_rust => self.go(Screen::Library),
-            "oscairn.settings" if self.settings_in_rust => self.go(Screen::Settings),
+            "oscairn.library" => self.go(Screen::Library),
+            "oscairn.settings" => self.go(Screen::Settings),
             _ => self.hand_over(app),
         }
     }

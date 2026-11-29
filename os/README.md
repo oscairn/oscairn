@@ -309,7 +309,7 @@ there is no EVK here, and QEMU has no i.MX8M Mini model.
 - **Userspace:** the QEMU image's, unchanged: the same packages, the `board/common` session
   overlay and post-build script. `board/imx8mm-evk/overlay` replaces only
   `/etc/default/oscairn`, to pass `--profile imx8mm-evk --play` (the
-  [profile](../hosts/standalone/profiles/imx8mm-evk.json): every guessed section listed in
+  [profile](../hosts/common/profiles/imx8mm-evk.json): every guessed section listed in
   `estimated`). Built for the Cortex-A53 (`BR2_cortex_a53`; the compiler gets
   `-mcpu=cortex-a53`), so ARMv8.0, the [RFC 0035](../docs/rfcs/0035-system-base.md) SDK baseline.
 - **Display:** mainline's device tree routes the EVK's MIPI-DSI output to HDMI through an

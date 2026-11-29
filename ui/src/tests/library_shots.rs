@@ -69,7 +69,6 @@ fn pictures_of_the_library() {
         for (theme_name, theme) in [("dark", theme::chosen(&theme::Places::default(), "oscairn-dark", "")), ("odd", odd_theme()), ("joined", joined_theme())] {
             let mut s = Shelf::new(&format!("lp-{}-{theme_name}", &window[..3]));
             let ui = s.ui();
-            shell::library_in_rust(true);
             shell::set_text_on_screen(false); // a typing keyboard: the keys typed go to the keyboard's field
             s.f.screen.resize(w, h);
             s.f.screen.set_scale(scale);
@@ -220,7 +219,6 @@ fn pictures_of_the_second_cut() {
             };
             let mut s = Shelf::new(&format!("l2-{}-{theme_name}", &window[..3]));
             let ui = s.ui();
-            shell::library_in_rust(true);
             shell::set_text_on_screen(false);
             s.f.screen.resize(w, h);
             s.f.screen.set_scale(scale);

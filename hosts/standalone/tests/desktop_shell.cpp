@@ -296,19 +296,6 @@ int main(int argc, char** argv)
                           play.knobSlots()[0].bank == "Filter" && play.knobSlots()[1].target.kind == Assignment::Kind::None,
                           "a part with no controls: its instrument's role banks, past its Transpose: Filter, the cutoff and blanks: " + play.knobSlots()[0].label);
                     play.showPartControls(false); play.select(piano);
-                    // Learn, on a device with knobs: move one, then touch a target.
-                    engine.setRowKnobs(4, standalone::Engine::Edge::Right);
-                    const auto verse = engine.graph().scenes.front().id;
-                    play.learn(true); engine.touched("knob:3"); settle();
-                    snapshot(frame, "play-learn");
-                    Assignment scene; scene.kind = Assignment::Kind::Scene; scene.id = verse;
-                    play.learnTarget(scene); // the engine's assignments are read at most four times a second
-                    check(wait([&] { return !play.learning() && engine.assignments().size() == 1 && engine.assignments()[0].control == "knob:3"; }), "learn assigns the knob moved to what is touched");
-                    check(wait([&] { return names() == "Brightness,Swell,Verse,"; }) && play.knobSlots()[2].layer == AssignmentLayer::Override, "and the knob plays it: " + names());
-                    settle();
-                    snapshot(frame, "play-panel");
-                    engine.setRowKnobs(0, standalone::Engine::Edge::Bottom);
-                    engine.edit([](Control& c) { c.assign("knob:3", {}); });
                     // A device with six screen knobs (the MODX M's): six tiles, banks six wide.
                     ControlGroup screenKnobs; screenKnobs.role = ControlGroup::Role::Screen; screenKnobs.kind = "knobs"; screenKnobs.count = 6;
                     ControlGroup rowKnobs; rowKnobs.kind = "knobs"; rowKnobs.count = 4; rowKnobs.rows = {{"Assign 1", BankKind::Assign}};

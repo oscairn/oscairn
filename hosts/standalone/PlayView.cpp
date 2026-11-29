@@ -38,7 +38,7 @@ namespace oscairn::standalone
     class PlayView::Knob : public juce::Component
     {
     public:
-        Knob(PlayView& view, int index) : view_(view), index_(index)
+        Knob(PlayView& view) : view_(view)
         {
             slider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
             slider_.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
@@ -85,7 +85,7 @@ namespace oscairn::standalone
             auto block = r.withSizeKeepingCentre(r.getWidth(), line * (value ? 3 : 2));
             // Its bank, or Override, after the physical knob it follows on a device.
             const auto where = slot_.layer == AssignmentLayer::Override ? juce::String("Override") : text(slot_.bank);
-            g.setColour(ink(Ink::Accent)); drawInked(g, view_.engine_.rowKnobs() > 0 ? juce::String(index_ + 1) + juce::String::fromUTF8(" · ") + where : where, block.removeFromTop(line), small.boldened(), just);
+            g.setColour(ink(Ink::Accent)); drawInked(g, where, block.removeFromTop(line), small.boldened(), just);
             g.setColour(ink(Ink::Text)); drawInked(g, stacked() ? text(slot_.label).fromLastOccurrenceOf(": ", false, false) : text(slot_.label), block.removeFromTop(line), body, just); // narrow: the parameter, not its plugin
             if(value) { g.setColour(ink(Ink::Muted)); drawInked(g, view_.describe(slot_.target, slider_.getValue()), block.removeFromTop(line), small, just); }
         }
@@ -100,7 +100,6 @@ namespace oscairn::standalone
         void mouseUp(const juce::MouseEvent& e) override { if(!e.mouseWasDraggedSinceMouseDown()) view_.learnTarget(slot_.target); }
     private:
         PlayView& view_;
-        int index_;
         ResolvedControl slot_;
         juce::Slider slider_;
     };
@@ -263,7 +262,7 @@ namespace oscairn::standalone
     {
         const auto& groups = engine_.controlGroups();
         if(const auto i = knobGroupIndex(groups); i < groups.size()) return groups[i];
-        ControlGroup g; g.kind = "knobs"; g.count = uint32_t(engine_.rowKnobs() > 0 ? engine_.rowKnobs() : 4);
+        ControlGroup g; g.kind = "knobs"; g.count = 4;
         return g;
     }
 
@@ -348,29 +347,12 @@ namespace oscairn::standalone
         performanceControls_.setToggleState(!owner, juce::dontSendNotification);
         partControlsButton_.setToggleState(owner != 0, juce::dontSendNotification);
         pageButton_.setButtonText(group.rows.empty() ? "Bank " + juce::String(page_ + 1) + "/" + juce::String(banks) : text(group.rows[size_t(page_)].name)); // a row by its name
-        publishRow();
         showHint();
         // Its own drawing (the scenes) again only when it changed, or what it holds rebuilt: the
         // strips and knobs repaint themselves, so a refresh does not redraw the whole screen.
         std::string drawn = shape_ + "/" + std::to_string(graph_.scene);
         for(const auto& scene : graph_.scenes) drawn += "," + std::to_string(scene.id) + ":" + scene.name;
         if(drawn != drawn_) { drawn_ = std::move(drawn); repaint(); }
-    }
-
-    // The device's knobs bound "row:N" play the bank shown.
-    void PlayView::publishRow()
-    {
-        if(!showing(*this) || engine_.rowKnobs() <= 0) return;
-        std::vector<Engine::RowParam> row;
-        for(const auto& slot : knobSlots_)
-        {
-            const auto& t = slot.target;
-            // shortcut: a device's knob plays a parameter or a control; levels, mutes and scenes on a knob show here only.
-            if(t.kind == Assignment::Kind::Parameter) row.push_back({nodeName(t.node), t.param, slot.label, 0});
-            else if(t.kind == Assignment::Kind::Control) row.push_back({{}, 0, slot.label, t.id});
-            else row.push_back({});
-        }
-        engine_.setRow(std::move(row));
     }
 
     std::vector<Control::ParamInfo> PlayView::parametersOf(NodeId node)
@@ -468,7 +450,7 @@ namespace oscairn::standalone
     void PlayView::rebuild()
     {
         knobs_.clear();
-        for(int i = 0; i < knobs(); ++i) { knobs_.push_back(std::make_unique<Knob>(*this, i)); addAndMakeVisible(*knobs_.back()); }
+        for(int i = 0; i < knobs(); ++i) { knobs_.push_back(std::make_unique<Knob>(*this)); addAndMakeVisible(*knobs_.back()); }
         strips_.clear();
         for(const auto* list : {&state_.parts, &state_.buses})
             for(const auto& p : *list) { strips_.push_back(std::make_unique<Strip>(*this, p.id)); stripRow_.addAndMakeVisible(*strips_.back()); }
@@ -628,7 +610,6 @@ namespace oscairn::standalone
         const bool editing = partsView_.isVisible();
         list.push_back({editing ? "Play" : "Edit", [safe = juce::Component::SafePointer<PerformanceApp>(this), editing] { if(safe) safe->edit(!editing); }, !editing});
         if(save_) list.push_back({"Save", save_});
-        if(!editing && play_.canLearn()) list.push_back({"Learn", [safe = juce::Component::SafePointer<PerformanceApp>(this)] { if(safe) safe->play_.learn(!safe->play_.learning()); }});
         bar_->setActions(std::move(list));
     }
 

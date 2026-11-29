@@ -1559,14 +1559,14 @@ impl Screen {
     /// An arrow across the canvas: the nearest place in the column to the left (-1) or right (1).
     fn across(&mut self, dx: i64) {
         let Some(Stop::Canvas(i)) = self.stop else { return self.along_canvas(0) };
-        let centre = |p: &Pick| match p {
+        let center = |p: &Pick| match p {
             Pick::Frame(i) | Pick::Box(i) => self.layout.boxes.get(*i).map(|b| (f64::from(b.bounds.x) + f64::from(b.bounds.w) / 2., f64::from(b.bounds.y) + f64::from(b.bounds.h) / 2.)),
             Pick::Control(i) => self.layout.controls.get(*i).map(|c| (f64::from(c.bounds.x) + f64::from(c.bounds.w) / 2., f64::from(c.bounds.y) + f64::from(c.bounds.h) / 2.)),
         };
-        let Some(here) = self.order.get(i).and_then(centre) else { return };
+        let Some(here) = self.order.get(i).and_then(center) else { return };
         let mut best: Option<(f64, usize)> = None;
         for (k, p) in self.order.iter().enumerate() {
-            let Some(c) = centre(p) else { continue };
+            let Some(c) = center(p) else { continue };
             if (dx > 0 && c.0 <= here.0 + 1.) || (dx < 0 && c.0 >= here.0 - 1.) {
                 continue;
             }

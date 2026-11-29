@@ -652,8 +652,7 @@
           "surface": {
             "enum": [
               "desktop",
-              "panel",
-              "compact"
+              "panel"
             ]
           },
           "layout": {

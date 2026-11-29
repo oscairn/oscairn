@@ -26,7 +26,9 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 - [ ] 8. Packaging, signing and checks for a UI module (#399)
 - [ ] 9. The same UI inside the exported plugin (CLAP GUI) (#400)
 - [ ] 10. VST3 and AU through clap-wrapper in the template, CI for each format (#401)
-- [ ] 11. Standalone app from the same project (#402)
+- [ ] 10a. Sound export and import between homes: Save/Open Sound, Export this Sound, preset discovery, the MIT Sound-file library (#406)
+- [ ] 11. Oscairn-shell standalone: one plugin, its UI, Sounds and the Library (#402)
+- [ ] 11a. clap-wrapper standalone, the permissive one, later (#407)
 - [ ] 12. Rust SDK crate (#403)
 - [ ] 13. JUCE adapter (#404)
 - [ ] 14. A reference plugin with a fully custom UI, and the porting guide's new chapters (#405)
@@ -384,11 +386,10 @@ implementation of the spec is a possible later step, not planned here.
     contexts, the control API, presets). The core is AGPL, so the app is a combined
     work to be distributed with Oscairn's source and notices; the plugin inside stays a separate
     work ([RFC 0001](0001-license.md#the-plugin-boundary)) when loaded as a plugin.
-  - **Recommendation:** ship the clap-wrapper standalone first, in the template (step 11), as
-    it needs no license discussion; offer the Oscairn-shell standalone later as a
-    separate target for authors who want Oscairn's services, with the license and source offer
-    spelled out in the template. This departs from the request's wording ("using Oscairn's
-    engine shell"), so it is an open question.
+  - **Decided (2026-11-29, reordered):** the **Oscairn-shell standalone comes first** (step 11):
+    it gets Sounds, the Library and import for free ([Moving a plugin's Sound](#moving-a-plugins-sound-between-a-performance-a-standalone-plugin-and-a-daw)),
+    and its license and source offer are spelled out in the template. clap-wrapper's standalone
+    stays, for VST3 and AU's sake and later as the permissive standalone (step 11a).
 - **What Oscairn ships vs what the developer builds.** Oscairn ships: the headers, the SDK
   libraries (MIT), the template and its CI, the elements and runner, the wrapper
   configuration, `oscairn-plugin-check` and `oscairn-sign`. The developer builds and
@@ -396,6 +397,7 @@ implementation of the spec is a possible later step, not planned here.
   and (for VST3 and AU) the format trademarks' and licenses' obligations. Oscairn does not
   host builds of other formats and does not require its store: a CLAP, VST3, AU or standalone
   made with the SDK runs without Oscairn.
+- **Sounds move between homes** ([below](#moving-a-plugins-sound-between-a-performance-a-standalone-plugin-and-a-daw)).
 - **Open and no DRM:** the manifest and signature identify who built a package; they never limit
   what a user may do with it. A UI module may be proprietary, as a plugin may.
 
@@ -427,6 +429,66 @@ implementation of the spec is a possible later step, not planned here.
   Catalog says so, as the apps' install prompt does. The official repository's review
   of a package covers its UI module like its audio build.
 
+### Moving a plugin's Sound between a Performance, a standalone plugin and a DAW
+
+Decided by the owner, 2026-11-29. A plugin lives in three homes: a part of a Performance, the
+Oscairn-shell standalone, and a DAW. A sound made in one should open in the others.
+
+- **The unit that travels is a plain Sound:** one plugin's state, its version, the assets it
+  needs, a name and tags, the existing `oscairn.sound` item. A single exported Sound is an
+  `.olib` ([archive format](../library-archive.md)) of `kind` `sound` holding one Sound item,
+  imported through the one shared import flow (#55). There are no "part presets" (an
+  instrument plus its chain) for now.
+- **Standalone plugins are needed and live outside Performances.** Their presets are Sounds:
+  **Save Sound** and **Open Sound**. Open accepts a Sound file, a Sound from the Library, or a
+  Performance; from a Performance it lists the parts and nodes that use **this** plugin and
+  imports the chosen one's configuration as a Sound, so a chain with several instrument plugins
+  is handled by choosing. A Sound from an older version of the plugin opens through RFC 0043's
+  claims (`opensStateFrom`), the same as in a Performance.
+- **Into a Performance:** an imported Sound lands in the Library and goes into a part like any
+  other. The Part page gets **Export this Sound**: the node's state as a one-Sound `.olib`.
+- **In a DAW:** the DAW stores the plugin's state with its project as usual. The plugin's own
+  browser offers Save and Open Sound too, and Sound files are listed through CLAP's
+  preset-discovery extension where the DAW supports it. Effects work the same way, in the
+  DAW's own chain.
+- **The standalone that comes first** is the Oscairn-shell one, which gets Sounds, the Library
+  and import for free. For plugins built without the Oscairn shell (clap-wrapper's
+  standalone, VST3, AU, a DAW), **an MIT library in the SDK reads and writes Sound files**,
+  with the same manifest, the same state bytes and the same asset hashes, so a Sound saved
+  there imports in Oscairn and the reverse.
+
+**Samples in an exported Sound: include them, or reference them?**
+
+| | Include the samples by default | Reference library packages by id, fetch what is missing |
+| --- | --- | --- |
+| Size | A big sample set travels in every exported Sound | A small file |
+| Sharing | One file works offline and anywhere | Needs the package repository, a network, and the package still existing |
+| Duplication | Stored once on import by content hash (an export already names each file `Assets/<hash>/`), so a second Sound with the same samples adds nothing | None |
+| Licenses | The asset library's license texts go with the files (`Licenses/<library ID>/`), so a CC BY set carries its attribution | The license stays with the package; the Sound carries a name only |
+| Device storage | Hash storage keeps one copy; a one-off import of a large set uses space until removed | Smaller until the packages are fetched |
+
+**Recommendation: include by default** (the owner leans that way, and so do the facts): a
+Sound that fails to open for want of a download defeats the point of a file you can hand to
+anyone. Content hashes make duplicates free on import; the size cost is the person's to see
+before exporting (the export dialog shows the Sound's size and which libraries are in it).
+Override: **Export without samples** writes the manifest's `dependencies` ([package
+dependencies](../library-archive.md#package-dependencies), which no reader takes yet) and
+asks for the packages by id on import; an import that finds a sample missing says which
+package to install, and the Sound stays unloaded until then, never silent.
+
+**Sample licenses and who knows.** The exporter knows a library's license only as the
+package declares it (an SPDX expression and its texts, [RFC 0009](0009-sound-assets-and-dependencies.md)).
+**This conflicts with the owner's wish that a pack whose license forbids redistribution must
+not be bundled:** the existing rule, decided in RFC 0009 and kept in the archive format, is
+that exports carry the library's files whatever its license, with its texts; an earlier
+`assets.redistribute` mark that kept files out was removed (no sharing restrictions, no
+DRM). This RFC keeps that rule: an exporter cannot know a pack's real terms beyond what
+its package says, and it does not police them. It carries every declared license text and
+attribution, which satisfies CC BY, and for a pack the author wants kept private, the
+author does not publish it as a package and the person uses **Export without samples**. If
+the owner wants a warning, a quiet line in the export dialog ("this Sound includes
+samples under <license>") is the lightest form; not decided here.
+
 ## Decisions and recommendations
 
 Decided by the owner, 2026-11-29:
@@ -444,8 +506,9 @@ Decided by the owner, 2026-11-29:
 6. Device UIs are Wayland clients of a small compositor in the shell; desktop keeps native windows.
 7. Rust and C++ both supported; Rust preferred for new Oscairn-native plugins.
 8. A UI may receive the part's performance input, read-only, on the message channel.
-9. The standalone app is clap-wrapper's (permissive) first; Oscairn's shell as a one-part
-   standalone (AGPL) comes later as a separate, optional target.
+9. The standalone app is Oscairn's shell as a one-part standalone first (it gets Sounds, the
+   Library and import for free); clap-wrapper's permissive standalone comes later.
+10. The unit that travels between homes is a plain Sound; samples travel inside it by default.
 
 Recommended in this RFC and not contradicted: the UI module process (not in the shell, not web);
 parameters and gestures through CLAP with rich data on a lossy rate-limited channel; modes with
@@ -473,7 +536,9 @@ Each step stands alone and is useful when built; the first three unblock the mos
 | 8. Packaging and checks | `ui/` in packages, signing, `oscairn-plugin-check`, the Catalog's labels | A package with a UI module installs, verifies and shows its mode labels |
 | 9. UI in the exported CLAP | CLAP GUI over the same UI code, spike first | The UI opens in a DAW's window on macOS and Linux, or the fallback is recorded |
 | 10. VST3 and AU | clap-wrapper in the template, license check, CI | Each format loads in a host and keeps automation and state |
-| 11. Standalone | The clap-wrapper standalone, from the template | A plugin runs standalone with audio, MIDI and its UI |
+| 10a. Sound export and import | Save Sound and Open Sound in the standalone and the plugin's browser, Open from a Performance's parts, Export this Sound on the Part page, preset discovery, the MIT Sound-file library, include-or-reference samples | A Sound saved in a standalone imports in a Performance and in a DAW's plugin and back, with its samples stored once and a missing package named |
+| 11. Oscairn-shell standalone | RFC 0047's wrapper core with one plugin pinned, its UI module, Sounds, the Library and import | A plugin runs standalone with audio, MIDI, its UI and Open/Save Sound |
+| 11a. clap-wrapper standalone | clap-wrapper's standalone from the template, permissive | A plugin runs standalone through it with audio, MIDI and its UI |
 | 12. Rust SDK | The derive macro, a binding chosen, an example | The same plugin in Rust passes the same checks |
 | 13. JUCE adapter | `oscairn-juce` | A JUCE plugin gets hints from its parameters without code changes |
 | 14. Reference plugin and docs | A fully custom UI instrument and the porting guide's chapters | It runs on desktop, on the FANTOM-0 and exported to CLAP, VST3 and standalone |

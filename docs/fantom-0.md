@@ -560,7 +560,7 @@ Oscairn. Checked on the unit where it says so.
   level's low seven bits.
 - **The numbers** (the test tool): 0 the WHEEL1 and WHEEL2 lights (both wheels share this one
   light); 1 and 2 TEMPO (green, and its other color); 3
-  to 18 the tone category buttons; 19 PLAY, 20 REC, 21 PAD MODE, 22 SAMPLING, 23 CLIP BOARD, 24
+  to 18 the tone category buttons; 19 PLAY, 20 REC, 21 SAMPLING, 22 PAD MODE, 23 CLIP BOARD, 24
   BANK, 25 HOLD; 26 OSC, 27 AMP, 28 FX, 29 LFO; 30 PATTERN, 31 GROUP, 32 SONG, 33 TR-REC, 34
   RHYTHM PTN; 35 PARAM, 36 FILTER TYPE and 37 LPF, 38 HPF, 39 BPF and 40 PKG, the four type
   lamps above FILTER TYPE; 41 WRITE and 45 MENU; 42 MASTER

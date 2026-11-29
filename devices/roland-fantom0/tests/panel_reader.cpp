@@ -134,6 +134,7 @@ namespace
               lamp("button:105") == 70 && lamp("button:106") == 71 && lamp("button:107") == 72 && lamp("button:108") == 73 &&
               lamp("pad:1") == 84 && lamp("pad:8") == 91 && lamp("pad:16") == 99 && !lamp("wheel:1") && !lamp("tempo"),
             "the lamps found on 2026-11-28, by their control's name: S1 S2, the ZONE buttons in green, the pads in red");
+        check(lamp("sampling") == 21 && lamp("padMode") == 22, "lamp 21 is SAMPLING and 22 PAD MODE (the 2026-11-28 session)");
         // A control's lamps by color (`lamps`, for the buttons with more than one): a pad's three and the ZONE
         // buttons' two resolve from the map, beside the single `lamp` that stays for them.
         auto lampCol = [&](const char* name, const char* color) {

@@ -862,6 +862,8 @@ impl App {
             self.on_routing(|r| r.status(status));
             if self.screen == Screen::Settings {
                 self.on_settings(|s| s.status(status));
+            } else {
+                self.on_settings(|s| s.remember(status));
             }
             if self.on_piano(|p| !p.status(status)) == Some(true) {
                 self.close_piano(); // its input was unplugged

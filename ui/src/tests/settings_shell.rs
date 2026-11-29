@@ -484,6 +484,8 @@ fn a_clock_out_switch_works_from_home_by_panel_moves() {
             nav(s, "move", 1);
         }
     };
+    // The status that names the outputs comes first and does not repeat (the keyboard's report: no Clock out on the page).
+    s.push_status();
     // Home → the Settings tile → the Rust app, then the rail to the MIDI controllers page.
     nav(&mut s, "move", 0); // the first read is only a baseline
     for _ in 0..5 {
@@ -494,18 +496,17 @@ fn a_clock_out_switch_works_from_home_by_panel_moves() {
     assert_eq!(ui.get_screen(), 14, "the Settings tile opens the Rust app");
     to_page(&mut s, &mut nav, "MIDI controllers");
     assert_eq!(title(&ui), "Settings › MIDI controllers");
-    s.push_status(); // the outputs come in a status, as the engine pushes them
     s.e.calls.clear();
-    assert_eq!(labels(&ui), ["Volca Drum", "Controller"], "a Clock out switch per MIDI output, after the inputs");
-    assert_eq!(value_of(&ui, "Volca Drum"), "Off", "the clock goes out neither yet");
-    assert_eq!(value_of(&ui, "Controller"), "Off");
+    assert_eq!(labels(&ui), ["Clock out: Volca Drum", "Clock out: Controller"], "a Clock out switch per MIDI output, after the inputs");
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "Off", "the clock goes out neither yet");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "Off");
     // Onto the Volca Drum's switch: a press turns it on — one transport.set with the clock's rules, the row shows it.
     assert_eq!(rows(&ui).iter().position(|r| r.cursor), Some(0), "the dial is on the first Clock out switch");
     nav(&mut s, "confirm", 1);
     s.serve();
     assert_eq!(s.e.called("transport.set").last().unwrap(), &json!({"clockOutputs": [rule(1)]}), "the Volca Drum joined the clock's outputs");
-    assert_eq!(value_of(&ui, "Volca Drum"), "On");
-    assert_eq!(value_of(&ui, "Controller"), "Off");
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "On");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "Off");
     // Left and reopened, the page reads what the clock's outputs are (`transport.get`) again and shows what the engine
     // now holds, not the last screen's flip: while away the engine moved the clock to the Controller, so the reopened
     // page shows the Volca Drum Off and the Controller On — a state no press ever set, so it was read on the reopen.
@@ -513,8 +514,8 @@ fn a_clock_out_switch_works_from_home_by_panel_moves() {
     assert_eq!(title(&ui), "Settings › Appearance", "the walk left the MIDI page");
     s.e.clock_outputs = vec![rule(2)]; // the engine's clock now goes out the Controller, while the page is away
     to_page(&mut s, &mut nav, "MIDI controllers"); // reopen reads the clock again
-    assert_eq!(value_of(&ui, "Volca Drum"), "Off", "reopened, the page shows what the engine holds, not the last flip");
-    assert_eq!(value_of(&ui, "Controller"), "On");
+    assert_eq!(value_of(&ui, "Clock out: Volca Drum"), "Off", "reopened, the page shows what the engine holds, not the last flip");
+    assert_eq!(value_of(&ui, "Clock out: Controller"), "On");
     assert_eq!(s.e.called("transport.set").len(), 1, "the clock changed only by the one press");
 }
 

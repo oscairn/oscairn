@@ -25,7 +25,7 @@ control-json-protocol 4
 control-libraries 6
 control-library 4
 control-library-scale 41
-control-local-stream 22
+control-local-stream 32
 control-measured-costs 25
 control-multi-sampler-load 39
 control-not-blocked 8

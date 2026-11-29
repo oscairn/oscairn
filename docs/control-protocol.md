@@ -735,7 +735,7 @@ capabilities.
   has not answered (0 when none).
 
 Arguments and results are strings of at most 16 KiB. Notifications addressed to a connection
-(`apps.requested`, `apps.answered`, `apps.ping`, `apps.status`, `apps.letGo`) need no subscription.
+(`apps.requested`, `apps.answered`, `apps.ping`, `apps.status`) need no subscription.
 
 #### Permissions
 
@@ -1368,16 +1368,22 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   with the app. Refused (-32005) for an app not running, or past `budget.set`'s `appCap` (bytes in
   all for apps' own reservations, 0 none; a device profile's `compute.reservedAppMemory` in MiB),
   saying so. `memory.lock {app}` and `memory.unlock {app}` are the player's (`system`; refused to
-  apps) and end with the app too. `memory.state`'s `running` (and `alwaysAvailable`) entries carry
+  apps) and end with the app too. `memory.state`'s `running` entries carry
   `reason` (empty when not reserved) and `locked`. A reserved or locked app is never let go for a
   Performance switch or launch; unreserved, unlocked running apps are, before the outgoing
   Performance's steps, and a switch that kept apps leave no room for even with the outgoing
   Performance gone fails (`performance.load`, -32005) with a message naming them, the old
-  Performance staying. An app let go gets `apps.requested {request, app:"", action:"app.save",
-  argument:"letGo"}` on its main connection, and has 2 seconds to answer it with `apps.answer`
-  (any result; silence is a timeout, not a wait); then its host gets `apps.letGo {app}` and
-  closes it. `memory.letGo {app, force?}` (`system`) does that on request: refused for a reserved
-  or locked app unless `force`, the player's override.
+  Performance staying. The whole switch is decided first, memory and CPU both judged with the
+  planned let-gos counted: a switch refused all the same (the CPU) lets no app go. An app let go is
+  asked, one after another, on `apps.requested {request, app:"", action, argument}`: `app.save`
+  (argument `letGo`) on its main connection, 2 seconds to answer with `apps.answer` (any result;
+  silence is a timeout, not a wait); then `app.close` to its host (argument the app), which closes
+  the process and answers when it has ended, 3 seconds; then, unanswered and the app's connections
+  still open, `app.kill`, 2 seconds. Each wait also ends when every connection of the app has
+  closed. The app's memory stays counted, in `memory.state` and in admission, until then; the
+  switch waits for it, at most 7 seconds an app, and then the memory is freed. An app without a
+  connection of its own is neither told nor waited for. `memory.letGo {app, force?}` (`system`)
+  does that on request: refused for a reserved or locked app unless `force`, the player's override.
   `memory.shell` takes `{bytes}`: the UI's own resident memory, reserved beside `budget.set`'s
   `system` (which then holds the OS and the engine's base); each UI sends its own when it connects,
   replacing the last, and a budget set later keeps it; refused (-32005) when it does not fit beside

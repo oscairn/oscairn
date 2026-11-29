@@ -769,7 +769,9 @@ the incoming Performance cannot fit even with the outgoing one gone because kept
 memory, the switch is refused, naming them, and the old Performance stays (the owner,
 2026-11-28: the one exception to "the new Performance always loads"); nothing is let go for a
 switch that cannot happen. An app let go is asked to save first (`app.save`), has two seconds to
-answer, and is then closed by its host.
+answer, then its host is asked to close it and, if it has not ended in 3 seconds, to kill it (2
+more); its memory counts until the process has ended, the switch waiting at most 7 seconds an app.
+The switch is decided whole first, memory and CPU, so one refused for the CPU lets no app go.
 
 ### Locking
 

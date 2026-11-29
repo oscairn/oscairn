@@ -628,12 +628,13 @@ namespace oscairn
     // A switch that does not fit beside the outgoing Performance lets unreserved, unlocked apps go first, before the outgoing one
     // gives up anything in steps. If it could not fit with the outgoing one gone either, because apps kept hold the memory, it is
     // refused whole, naming them, before anything is let go (the owner, 2026-11-28).
-    // shortcut: apps go before the CPU is judged, so a switch the CPU then refuses has let them go; they were told to save.
+    // The whole switch is decided first: the apps are taken out of running_ in a plan only, memory and CPU judged again with them
+    // gone, and they are told and let go only when the switch then fits; one the CPU still refuses leaves every app running.
     void Session::makeRoomFromApps(const std::string& root, Sharing& shares)
     {
         if(!memoryClasses()) return;
-        auto tight = [&] { const auto& e = shares.estimate; return !memoryFits(e) || (e.fits && !e.seamless && !e.fades); };
-        if(!tight()) return;
+        auto tight = [&](const Sharing& s) { const auto& e = s.estimate; return !memoryFits(e) || (e.fits && !e.seamless && !e.fades); };
+        if(!tight(shares)) return;
         auto drop = evictable();
         uint64_t room = memoryCeiling();
         for(const auto& a : drop) room += a.reserve;
@@ -648,15 +649,22 @@ namespace oscairn
                     " hold what it would need, with the last Performance gone too");
             return; // nothing kept to name: the usual refusal says what does not fit
         }
-        std::string let;
+        const auto before = running_;
+        auto planned = shares;
+        std::vector<std::string> go;
         for(const auto& a : drop)
         {
-            if(!tight()) break;
-            letGoApp(a.app);
-            let += (let.empty() ? "" : ", ") + a.app;
-            shares = sharing(root, !keepInstances_);
+            if(!tight(planned)) break;
+            std::erase_if(running_, [&](const AppMemory& r) { return r.app == a.app; });
+            go.push_back(a.app);
+            planned = sharing(root, !keepInstances_);
         }
-        if(!let.empty()) tailNotice(let + " let go to make room for this Performance");
+        running_ = before;
+        if(go.empty() || !planned.estimate.fits) return; // refused all the same (the CPU): every app stays, the usual refusal says why
+        std::string let;
+        for(const auto& app : go) { letGoApp(app); let += (let.empty() ? "" : ", ") + app; } // each ended before the next: its memory counted until then
+        shares = std::move(planned);
+        tailNotice(let + " let go to make room for this Performance");
     }
 
     Control::MemoryState Session::memoryState()

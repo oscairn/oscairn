@@ -53,7 +53,9 @@ namespace
             s.setBudget(b);
             s.loadPerformance(a);
             for(const auto& [app, mib] : apps) check(s.launchApp({app, mib * MiB}).admitted, app + " launches");
-            s.onAppLetGo([&](const std::string& app) { told.push_back(app); stillRunning = running(s, app); }); // the transport's notice, before it goes
+            const auto held = s.memoryState().reserved;
+            // The transport's notice and wait, before it goes: the app still runs and its memory is still counted while it ends.
+            s.onAppLetGo([&, held](const std::string& app) { told.push_back(app); stillRunning = running(s, app) && s.memoryState().reserved == held; });
         };
 
         // C (61.6 MiB) beside 40 MiB of apps has 45 MiB: it needs the 30 MiB of the unreserved app. That one goes, told first, and
@@ -65,7 +67,7 @@ namespace
             if(lock) s.lockApp("keep", true); else s.reserveApp("keep", "playing");
             s.loadPerformance(c);
             const std::string how = lock ? "a locked app" : "a reserved app";
-            check(told == std::vector<std::string>{"free"} && still, "the unreserved app is told before it is let go: " + std::to_string(told.size()));
+            check(told == std::vector<std::string>{"free"} && still, "the unreserved app is told before it is let go, and its memory counted until then: " + std::to_string(told.size()));
             check(!running(s, "free") && running(s, "keep"), how + " stays through a switch that lets an unreserved one go");
             check(s.graphState().names.size() == 4, "and the new Performance loads");
         }
@@ -81,6 +83,17 @@ namespace
             check(why.find(kept) != std::string::npos && why.find("the last one stays") != std::string::npos, "the refusal names the apps: " + why);
             check(told.empty() && running(s, "small") && running(s, "keep"), "nothing was let go for a switch that cannot happen");
             check(s.graphState().names.size() == 2, "the old Performance stays");
+        }
+
+        // A switch the CPU refuses after apps would have been let go for its memory lets nothing go.
+        {
+            Session s(48000, frames); std::vector<std::string> told; bool still = false;
+            start(s, {{"free", 30}, {"keep", 10}}, told, still);
+            Control::Budget b; b.cpu = .0001; b.device = 110 * MiB; b.system = 20 * MiB; b.margin = 5 * MiB; b.appCap = 25 * MiB;
+            s.setBudget(b);
+            const auto why = refusal([&] { s.loadPerformance(c); });
+            check(why.find("audio time") != std::string::npos, "the switch is refused for the CPU: " + why);
+            check(told.empty() && running(s, "free") && running(s, "keep") && s.graphState().names.size() == 2, "and no app was let go, the old Performance stays");
         }
 
         // The device's cap on what apps reserve in all.

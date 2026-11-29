@@ -605,21 +605,34 @@ namespace oscairn
                 }
             }
         }
-        // Issue 360: a Performance switch lets an app go. It is told first (apps.requested, action app.save, from nobody) and has
-        // saveWait to answer with anything; then its host is told to close it (apps.letGo). Runs on the control thread inside the
-        // request, where `transport` is let go, so the helper delivers the notice and takes the answer.
-        static constexpr auto saveWait=std::chrono::milliseconds(2000);
+        // Issue 360: a Performance switch lets an app go, and its memory stays counted until the process has ended, so this waits,
+        // bounded: the app is asked to save (apps.requested app.save, from nobody; saveWait), then its host to close it (app.close,
+        // answered when the process has ended; closeWait), then to kill it (app.kill; killWait), each also ending when every
+        // connection of the app has closed. At most 7 s in all, then the memory is freed. It runs on the control thread inside the
+        // request, where `transport` is let go, so the helper delivers the requests and takes the answers.
+        static constexpr auto saveWait=std::chrono::milliseconds(2000),closeWait=std::chrono::milliseconds(3000),killWait=std::chrono::milliseconds(2000);
         void letGo(const std::string& app)
         {
             std::unique_lock lock(transport);
-            auto* to=relay.find([&](const Peer& p){return p.main && p.app==app;});
-            if(!to)return;
-            const auto n=nextRequest++;const auto host=to->host;
-            requests[n]={0,to->id};
-            to->notice("apps.requested","{\"request\":"+std::to_string(n)+",\"app\":\"\",\"action\":\"app.save\",\"argument\":\"letGo\"}");
-            for(const auto until=Clock::now()+saveWait;requests.count(n) && Clock::now()<until;){lock.unlock();std::this_thread::sleep_for(std::chrono::milliseconds(5));lock.lock();}
-            requests.erase(n); // answered, or the time is up
-            if(auto* h=relay.find([&](const Peer& p){return p.id==host;}))h->notice("apps.letGo","{\"app\":"+quote(app)+'}');
+            const auto* main=relay.find([&](const Peer& p){return p.main && p.app==app;});
+            if(!main)return;
+            const auto appPeer=main->id,host=main->host;
+            const auto gone=[&]{return !relay.find([&](const Peer& p){return p.app==app;});};
+            // Asks `who` (when connected) and waits for its answer or the app's end, at most `wait`.
+            const auto ask=[&](uint64_t who,const char* action,const std::string& argument,std::chrono::milliseconds wait){
+                uint32_t n=0;
+                if(auto* peer=relay.find([&](const Peer& p){return p.id==who;}))
+                {
+                    n=nextRequest++;requests[n]={0,who};
+                    peer->notice("apps.requested","{\"request\":"+std::to_string(n)+",\"app\":\"\",\"action\":"+quote(action)+",\"argument\":"+quote(argument)+'}');
+                }
+                for(const auto until=Clock::now()+wait;(!n || requests.count(n)) && !gone() && Clock::now()<until;){lock.unlock();std::this_thread::sleep_for(std::chrono::milliseconds(5));lock.lock();}
+                const bool answered=n && !requests.count(n);
+                requests.erase(n);
+                return answered;
+            };
+            ask(appPeer,"app.save","letGo",saveWait);
+            if(!ask(host,"app.close",app,closeWait) && !gone()) ask(host,"app.kill",app,killWait);
         }
         explicit Impl(Control& c):control(c){helper=std::thread([this]{help();});c.onAppLetGo([this](const std::string& app){letGo(app);});}
         ~Impl()

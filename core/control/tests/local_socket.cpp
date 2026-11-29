@@ -255,27 +255,50 @@ namespace
             check(state.find(R"("reason":"playing","locked":false)") != std::string::npos, "memory.state reports the reason: " + state);
             check(host.call("memory.lock", R"({"app":"com.example.saver"})").find(R"("locked":true)") != std::string::npos && host.call("memory.state").find(R"("locked":true)") != std::string::npos, "the host locks it");
             check(host.call("memory.letGo", R"({"app":"com.example.saver"})").find("only the player's override") != std::string::npos && running_(host, "com.example.saver"), "a reserved, locked app is not let go");
-            for(const bool answers : {true, false})
+            // Cases: the app saves and its host reports it ended; the app is silent and the host ends it after a while; neither
+            // answers (the kill is asked, and the let-go ends within 7 s all the same). The host's and the app's sides answer on threads
+            // of their own, the let-go asked on a third connection.
+            auto fd3 = pair(); f.adoptFromClient(fd3[0]);
+            LocalClient control; control.adopt(fd3[1]);
+            struct Case { bool saves, closes; int minMs, maxMs; };
+            for(const Case k : {Case{true, true, 400, 1500}, Case{false, true, 1900, 3500}, Case{false, false, 6500, 9500}})
             {
-                std::atomic<bool> done{false};
+                std::atomic<bool> done{false}; std::atomic<bool> killed{false};
                 std::thread appSide([&] {
                     while(!done)
                     {
                         try { saver.poll(); } catch(const std::exception&) { return; }
                         for(const auto& n : saver.takeNotifications())
-                            if(answers && n.find("app.save") != std::string::npos) saver.call("apps.answer", "{\"request\":" + std::to_string(number(n, "request")) + R"(,"result":"saved"})");
+                            if(k.saves && n.find("app.save") != std::string::npos) saver.call("apps.answer", "{\"request\":" + std::to_string(number(n, "request")) + R"(,"result":"saved"})");
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                });
+                std::thread hostSide([&] {
+                    while(!done)
+                    {
+                        try { host.poll(); } catch(const std::exception&) { return; }
+                        for(const auto& n : host.takeNotifications())
+                        {
+                            if(n.find("app.kill") != std::string::npos) killed = true;
+                            if(k.closes && n.find("app.close") != std::string::npos)
+                            {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(400)); // the process takes this long to end
+                                host.call("apps.answer", "{\"request\":" + std::to_string(number(n, "request")) + R"(,"result":"ended"})");
+                            }
+                        }
                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
                     }
                 });
                 const auto began = std::chrono::steady_clock::now();
-                const auto reply = host.call("memory.letGo", R"({"app":"com.example.saver","force":true})", 6000);
+                const auto reply = control.call("memory.letGo", R"({"app":"com.example.saver","force":true})", 12000);
                 const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
-                done = true; appSide.join();
+                done = true; appSide.join(); hostSide.join();
                 check(reply.find(R"("letGo":true)") != std::string::npos && !running_(host, "com.example.saver"), "a forced let-go frees the app: " + reply);
-                check(answers ? took < 1000 : took >= 1900 && took < 4000, std::string(answers ? "an app that saves is let go at once: " : "one that does not is let go after its time: ") + std::to_string(took) + " ms");
-                check(heard(host, "apps.letGo"), "the host is told to close it");
-                if(answers) { host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})"); }
+                check(took >= k.minMs && took < k.maxMs, "it waits for the app's end, bounded: " + std::to_string(took) + " ms (saves " + std::to_string(k.saves) + ", closes " + std::to_string(k.closes) + ")");
+                check(killed == !k.closes, "the host is asked to kill it only when it did not end");
+                host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})");
             }
+            control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(300)); // so the count of clients below is the host's alone
         });
         check(f.server.clients() == 1, "the host remains");
     }

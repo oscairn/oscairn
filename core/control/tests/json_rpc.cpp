@@ -208,13 +208,45 @@ namespace
             throw std::runtime_error("pads got/set were not refused to a library-only app");
         std::cout << "ok: pads.get and pads.set, whole-map round-trip, malformed -32602 and grant refusals\n";
     }
+    // assignments.set's `stack`, assignments.controls, assignments.reset and assignments.takeUp (docs/control-protocol.md, issues #287 and #15).
+    void assignmentControls( const char* path )
+    {
+        Fixture f(path);
+        using Role = oscairn::ControlGroup::Role;
+        f.session.setControllers({{Role::Assign,"knobs",2}},{});
+        const auto part = f.session.addPart("Keys");
+        f.session.insertIntoPart(part,0,f.synth);
+        f.session.commit();
+        f.render();
+        const auto params = f.session.parameters(f.synth);
+        if( params.size() < 2 ) throw std::runtime_error("the fixture has too few parameters");
+        auto dispatch = [&]( const std::string& method, const std::string& p ) {
+            return f.rpc.dispatch("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + p + '}').value_or("");
+        };
+        auto set = [&]( const std::string& extra, uint32_t id ) {
+            return dispatch("assignments.set","{\"control\":\"knob:1\",\"kind\":\"parameter\",\"node\":" + std::to_string(f.synth) + ",\"param\":" + std::to_string(id) + extra + '}');
+        };
+        auto has = []( const std::string& r, const std::string& token ) { return r.find(token) != std::string::npos; };
+        set(",\"stack\":true",params[0].id); set(",\"stack\":true",params[1].id);
+        const auto got = dispatch("assignments.get","{}");
+        if( !has(got,"\"param\":" + std::to_string(params[0].id) + ",") || !has(got,"\"param\":" + std::to_string(params[1].id) + ",") ) throw std::runtime_error("stacked assignments were not both kept: " + got);
+        if( !has(set(",\"stack\":true,\"part\":" + std::to_string(part),params[0].id),"-32602") ) throw std::runtime_error("stack with a part was not refused");
+        const auto controls = dispatch("assignments.controls","{}");
+        if( !has(controls,"\"control\":\"knob:1\"") || !has(controls,"\"status\":\"custom\"") || !has(controls,"\"also\":[{") || !has(controls,"\"default\":{") ) throw std::runtime_error("assignments.controls did not show the stack: " + controls);
+        if( !has(dispatch("assignments.reset","{\"control\":\"knob:1\"}"),"\"accepted\":true") || !has(dispatch("assignments.get","{}"),"\"assignments\":[]") ) throw std::runtime_error("assignments.reset did not clear the control");
+        if( !has(dispatch("assignments.reset","{\"control\":\"slider:1\"}"),"-32003") ) throw std::runtime_error("assignments.reset of no control was not refused");
+        const auto up = dispatch("assignments.takeUp","{\"part\":" + std::to_string(part) + '}');
+        if( !has(up,"\"added\":") || has(up,"\"added\":0") ) throw std::runtime_error("assignments.takeUp added nothing: " + up);
+        if( !has(dispatch("assignments.takeUp","{\"part\":999}"),"-32003") ) throw std::runtime_error("assignments.takeUp of no part was not refused");
+        std::cout << "ok: assignments stack, controls, reset and takeUp over the wire\n";
+    }
 }
 int main( int argc, char** argv )
 {
     if( argc < 2 ) return 2;
     try
     {
-        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); rolandNextBoot(argv[1]); pads(argv[1]); return 0; }
+        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); rolandNextBoot(argv[1]); pads(argv[1]); assignmentControls(argv[1]); return 0; }
         // Test-only line driver. Blank output represents no JSON-RPC response. After --stdio, a
         // repository snapshot preinstalled from as the engine does at start (preinstall.py), and
         // the address and root key of the repository the device ships it from, set first as an

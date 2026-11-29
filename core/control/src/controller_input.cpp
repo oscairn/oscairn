@@ -56,6 +56,17 @@ namespace oscairn
         return out;
     }
 
+    std::vector<ResolvedControl> ControllerInput::resolved(uint32_t part, bool defaults) const
+    {
+        std::vector<ControlGroup> groups; GroupPositions positions;
+        { std::lock_guard lock(lock_); groups = groups_; positions = positions_; }
+        auto source = assignmentSource(session_.graphState(), session_.assignments_, [&](NodeId n) { return session_.parameters(n); });
+        if(defaults) std::erase_if(source.overrides, [](const AssignmentOverride& o) { return o.part == 0; });
+        else { std::lock_guard lock(lock_); source.screen = screen_; }
+        source.momentary = session_.momentary_;
+        return resolveControls(source, groups, part, positions);
+    }
+
     void ControllerInput::view(const Control::ControlView& view)
     {
         std::lock_guard lock(lock_);

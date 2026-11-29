@@ -359,6 +359,10 @@ namespace oscairn
         void setControllerWake( std::function<void()> wake );
         void serviceControllers(); // the control thread, woken: the moves to the model and the parameters to their plugins, and no more of service()
         void assign( const std::string& control, const Assignment& target, uint32_t part = 0, bool passes = false ) override;
+        void addAssignment( const std::string& control, const Assignment& target ) override;
+        void resetControl( const std::string& control ) override;
+        std::vector<ControlState> controlStates( uint32_t part = 0 ) override;
+        uint32_t takeUp( uint32_t part ) override;
         std::vector<std::string> unlinked() const override { return unlinked_; }
         void link( const std::string& control, bool linked ) override;
         void syncUnlinked(); // the controllers' copy of unlinked_
@@ -451,6 +455,7 @@ namespace oscairn
         std::set<std::pair<uint32_t, uint32_t>> staticSends_;
         bool staticMaster_ = true, liveEdit_ = false, liveMute_ = false; // liveMute_: a live edit changed a mute (the views' wires show it)
         void assignSlots();
+        void assignTo( const std::string& control, const Assignment& target, uint32_t part, bool passes, bool stack ); // assign(); stack: keep the control's other Performance targets
         void writeLiveGains();                   // the slots from the parts' levels and mutes and the master
         bool liveFader(uint32_t part) const { return faderSlots_.count(part) && !staticFaders_.count(part); }
         bool livePan(uint32_t part) const { return panSlots_.count(part) && !staticPans_.count(part); }

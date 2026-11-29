@@ -84,6 +84,7 @@ fn chain_press(ui: &Shell, plugin_row: usize, label: &str, mover: &mut impl FnMu
 pub(super) fn open(s: &super::Screen, graph: &serde_json::Value) -> Chain {
     tall(&s.ui);
     let mut c = Chain::new(&s.ui);
+    c.offer_windows(true);
     c.graph(graph);
     c.open(10);
     c.shown();
@@ -221,7 +222,7 @@ fn the_marks_are_drawn() {
 // navigation totals drive the shell as a device's would.
 #[test]
 fn the_chain_walked_from_home_by_panel_moves_only() {
-    let mut f = Fixture::new("chain-walk");
+    let mut f = Fixture::on("chain-walk", None, true); // a computer's profile: plugin windows are offered
     f.engine.answer(); // session.hello
     f.pump();
     let graph = std::cell::RefCell::new(part::part_graph());
@@ -317,14 +318,14 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
     };
     // Before any action, press the plugin to learn exactly what its action menu offers: the walk below
     // must press every row of it, so an action added later, or one left unhandled, fails. window.info
-    // answers available for this node, so "Plugin view" is offered too.
+    // answers available for this node, so "Open plugin window" is offered too.
     let offered = {
         chain_to_list(&ui, &mut mover, 8);
         chain_mv(&ui, 1, &mut mover, 40);
         mover("confirm", 1);
         chain_labels(&ui)
     };
-    assert!(offered.iter().any(|l| l == "Plugin view"), "window.info available should offer Plugin view: {offered:?}");
+    assert!(offered.iter().any(|l| l == "Open plugin window"), "window.info available should offer Open plugin window: {offered:?}");
     let mut handled: std::collections::BTreeSet<String> = Default::default();
     // "Turn on": Chorus is off, so the power control turns it on and commits.
     chain_press(&ui, 1, "Turn on", &mut mover);
@@ -382,11 +383,12 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
     mover("cancel", 1); // the scene-controls menu closes
     chain_to_list(&ui, &mut mover, 8);
     handled.insert("Scene controls...".into());
-    // "Plugin view": window.info said this node has a window, so the menu offers the row; in this
-    // shell the window has not been implemented yet, so a press is a no-op (it stays on the chain).
-    chain_press(&ui, 1, "Plugin view", &mut mover);
-    assert_eq!(ui.get_screen(), 5, "Plugin view stays on the chain (no window in this shell yet)");
-    handled.insert("Plugin view".into());
+    // "Open plugin window": window.info said this node has a window, so the menu offers the row; it
+    // asks the engine to show the window and stays on the chain.
+    chain_press(&ui, 1, "Open plugin window", &mut mover);
+    assert_eq!(ui.get_screen(), 5, "Open plugin window stays on the chain");
+    assert!(saw.borrow().iter().any(|(m, p)| m == "window.show" && p["node"] == 2 && p["show"] == true && p["title"] == "Chorus"), "window.show asked for node 2: {saw:?}");
+    handled.insert("Open plugin window".into());
     // The inserts: an insert row opens the choices — the four sorts of split first, then the plugins
     // the scanner found — and choosing one adds the node (graph.add) and inserts it (parts.insert).
     shell::plugins_found(vec![crate::scan::Plugin { id: "org.chorus".into(), name: "Chorus".into(), path: "/p/Chorus.clap".into(), vendor: String::new(), features: vec!["audio-effect".into()] }]);

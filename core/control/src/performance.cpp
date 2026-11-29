@@ -790,7 +790,7 @@ Control::PerformanceInfo Session::writeDocument(const std::string& directory,Per
             const auto part=",\"part\":"+std::to_string(o.part);
             if(t.kind==Assignment::Kind::Parameter){if(keys.count(t.node))assigned.push_back("{\"control\":"+quote(o.control)+",\"kind\":\"parameter\",\"node\":"+quote(keys.at(t.node))+",\"param\":"+std::to_string(t.param)+part+(o.passes?",\"passes\":true":"")+'}');continue;}
             const bool here=t.kind==Assignment::Kind::Control?std::any_of(macros_.begin(),macros_.end(),[&](const Macro& m){return m.id==t.id;})
-                           :t.kind==Assignment::Kind::Scene?std::any_of(scenes_.begin(),scenes_.end(),[&](const Scene& x){return x.id==t.id;})
+                           :t.kind==Assignment::Kind::Scene?(!t.id || std::any_of(scenes_.begin(),scenes_.end(),[&](const Scene& x){return x.id==t.id;}))
                            :t.kind==Assignment::Kind::Panic?true
                            :std::any_of(parts_.begin(),parts_.end(),[&](const Part& p){return p.id==t.id;});
             if(here)assigned.push_back("{\"control\":"+quote(o.control)+",\"kind\":"+quote(assignmentKinds[size_t(t.kind)])+",\"id\":"+std::to_string(t.id)+part+(o.passes?",\"passes\":true":"")+'}');}
@@ -1708,7 +1708,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     std::vector<AssignmentOverride> assignments;
     for(auto a:array(field(d,"assignments"),4096)){
         AssignmentOverride o;o.control=text(field(a,"control"));const auto kind=text(field(a,"kind"));o.part=integer(field(a,"part"));if(const V f=member(a,"passes"))o.passes=boolean(f);
-        if(!validPhysicalControl(o.control) || std::any_of(assignments.begin(),assignments.end(),[&](const AssignmentOverride& x){return x.control==o.control && x.part==o.part;}))bad("invalid or duplicate physical control");
+        if(!validPhysicalControl(o.control))bad("invalid physical control");
         if(o.part && (std::none_of(parts.begin(),parts.end(),[&](const Part& p){return p.id==o.part;}) || (kind!="parameter" && kind!="control")))bad("a part's assignment plays its own plugins and controls");
         if(kind=="parameter"){fields(a,{"control","kind","node","param","part","passes"});o.target.kind=Assignment::Kind::Parameter;o.target.node=node(field(a,"node"));o.target.param=integer(field(a,"param"));
             if(o.target.node==graphInput || o.target.node==graphOutput)bad("invalid assignment");const auto& all=next->host(o.target.node).parameters();
@@ -1716,9 +1716,11 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         else{fields(a,{"control","kind","id","part","passes"});o.target.id=integer(field(a,"id"));
             if(kind=="control"){o.target.kind=Assignment::Kind::Control;if(std::none_of(macros.begin(),macros.end(),[&](const Macro& m){return m.id==o.target.id;}))bad("an assignment to an unknown control");}
             else if(kind=="partLevel" || kind=="partMute"){o.target.kind=kind=="partLevel"?Assignment::Kind::PartLevel:Assignment::Kind::PartMute;if(std::none_of(parts.begin(),parts.end(),[&](const Part& p){return p.id==o.target.id;}))bad("an assignment to an unknown part");}
-            else if(kind=="scene"){o.target.kind=Assignment::Kind::Scene;if(!sceneIds.count(o.target.id))bad("an assignment to an unknown scene");}
+            else if(kind=="scene"){o.target.kind=Assignment::Kind::Scene;if(o.target.id && !sceneIds.count(o.target.id))bad("an assignment to an unknown scene");}
             else if(kind=="panic"){o.target.kind=Assignment::Kind::Panic;if(o.target.id || !pressControl(o.control))bad("panic is a button's or footswitch's, with id 0");}
             else bad("invalid assignment kind");}
+        // One assignment per control for a part's Sound; the Performance's may stack, each target once.
+        if(std::any_of(assignments.begin(),assignments.end(),[&](const AssignmentOverride& x){return x.control==o.control && x.part==o.part && (o.part || x.target==o.target);}))bad("duplicate physical control");
         assignments.push_back(std::move(o));
     }
     std::vector<std::string> unlinked; // extra inputs the Performance unlinks: kept whether or not this device has them

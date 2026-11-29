@@ -73,12 +73,9 @@ through `RemoteControl` to a method of the table. What is not an engine call at 
   the engine to do it instead, that is a new request (`plugins.scan`) and a decision for core/control.
 - **The on-screen keyboards** (`Engine::openKeyboard`): the playing keyboard sends notes with
   `notes.send` (K2); the text keyboard sends nothing (K1).
-- **A plugin's own window** (`openPluginWindow`, request `window.show`): exists as a request, but
-  the owner decided that on the keyboard a plugin's own view is drawn into a surface the shell
-  hands it (a separate project, not built). **This is the only item allowed to stay unported**
-  (F9): the Rust screen shows the host-drawn parameter pages for every plugin and, where a plugin
-  offers its own view (`window.info` `available`), a disabled entry labeled "Plugin view: not
-  available in this shell yet".
+- **A plugin's own window** (`openPluginWindow`, request `window.show`): on a computer the Rust screens
+  (the chain's plugin actions, Routing's panel) offer "Open plugin window" where `window.info` says
+  `available`, sending `window.show` (the worker shows the window); a device profile asks and offers nothing.
 
 - **What a device's knobs play now** (A9): no request returns the resolved slots of a control group.
   The JUCE app resolves them in-process with the library (`resolveControls`, `knobBanks`,
@@ -138,6 +135,7 @@ Items needing a new request: **0** (so no change in core/control or docs/control
 | B8 | Page switches: Parts, Controls, Mixer, Routing; Done | - | - | list of pages; Cancel | [x] src/parts.rs: the buttons Mixer, Controls and Routing open their pages (the shell's `Outcome::Page`); Done is Back, Cancel, and the top bar's Play (the bar's Play and Cancel on each page go back as well) |
 | B9 | Failed plugins marked (plugin that failed and is silent) | `session.status` (`failures`) | - | - | [x] src/parts.rs: the chain box of a plugin named in `failures` is outlined in the danger color and the line under the list says "X is silent: reason" (unless an edit was refused), as PartsView::refresh |
 | B10 | Notes given up by the shared budget shown on the row | `graph.get` (`givenUp`) / `parts.meters` | - | - | [x] src/parts.rs: `parts.meters` every 200 ms while the list shows (the JUCE timer): the second line gets "· N stolen, M cut" from `stolen` and `hardChokes` |
+| B11 | Panel controls: every control with what it plays, default, custom or replaced; reset to the default; take a part's panel mapping up (#287, #15) | `assignments.controls`, `assignments.reset`, `assignments.takeUp` | - | list; first row steps the part followed | [x] src/panel.rs: the Parts list's Panel button; a row per control (its name, what it plays, `Default` / `Custom` / `Replaced: was ...` with stacked targets, a Sound's own mapping, unlinked and momentary noted; custom and replaced values in the accent); a press on a control resets it; the bar's Take up copies the followed part's default mapping to the Performance (stacked with other parts'). Not built: scene select as a system-wide setting with a Performance override, a Performance-level receive switch (whole-Performance off), per-part off/replace/both in this list |
 
 ## C. Part page (PartsView page = part id)
 
@@ -206,7 +204,7 @@ Items needing a new request: **0** (so no change in core/control or docs/control
 | F6 | The selected row/column of tiles is what the device's knobs play ("row:N" knobs); on the page, the screen knobs play the page by priority | `controllers.view` (screen page), `params.set` | - | the knob row (A9). The screen page is published by priority (`controllers.view` `screen`, as `publishScreen`: the page, its tab or a search's matches, again whenever they change, withdrawn when the page hides, tested in tests/grid.rs and tests/search.rs) and the device's screen knobs play its first N, engine side. The other half, the selected line of tiles played by `row:N` knobs (`selectLine`, `publishRow`, `Engine::row()`), is **n/a on this shell**: `row:N` is a bind of the JUCE Panel's desktop layouts (keys49.json and kick.json, deleted) played in the JUCE process, and the reference itself draws and publishes the line only when `Engine::rowKnobs() > 0`, which no device profile gives; no engine request binds a group of knobs to a published line (see Items without a request) | [x] |
 | F7 | Rich views by field roles: envelopes (ADSR by name, DX7 rates/levels, FM-X), key and velocity maps, FM operator views and algorithm diagrams, LFOs, filters (response drawn) | `params.*` | - | the same tiles are always reachable; the rich view is drawn above them, and the node or handle a tile sets is marked where the cursor is on it. Every view of the reference is built on rust-app-grid (src/views.rs, ui/GRID.md has the list with file:line): the envelope (fields and, as the reference, ADSR, DX7 and FM-X names) with its nodes dragged by touch (e05bff23), the LFO (02ffdb0c) and filter (967cd464) previews, the key and velocity map (2fdad232) and the FM operator view (ec760a14), each dragged by touch where the reference drags it. The FM operator view was then redesigned on the owner's request (2026-11-15) and no longer matches the reference (ParameterGrid.cpp ~731), by his decision: the algorithm horizontal (carriers at the right, an output line), next to one graph with a line per operator in its own color scaled by its level, over a strip of operator cells; ui/GRID.md "The FM operator view" says how. Lines are drawn unscaled from one set of points and measured in the rendered pixels (tests/views.rs). Unverified on a unit | [x] |
 | F8 | Values follow the engine as they change (`params.changed`/`controls.changed`) | notifications | - | - | [x] |
-| F9 | The plugin's own view | `window.info`, `window.show` | window | **disabled entry: not available in this shell yet (the only item allowed to stay unported)** | [x] |
+| F9 | The plugin's own view | `window.info`, `window.show` | window | "Open plugin window" in the chain actions and Routing panel on a computer; nothing on a device | [x] |
 
 ## G. Controls (macros) and scene mapping (PartsView controlsPage)
 

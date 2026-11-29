@@ -515,6 +515,91 @@ namespace
     }
 }
 
+namespace
+{
+    // Issues #287 and #15: a control's Performance assignments stack (one slider drives the same
+    // parameter in two plugin instances), go back to the defaults in one step, show what they
+    // replaced, take a part's panel mapping up, and a control can select a scene by its value.
+    void stacking(const char* fixture, const fs::path& root)
+    {
+        Session s(48000, frames, {}, stereoIn);
+        const auto a = s.add("a", fixture, "org.kick.test.synth"), b = s.add("b", fixture, "org.kick.test.synth");
+        const auto one = s.addPart("One"), two = s.addPart("Two");
+        s.insertIntoPart(one, 0, a); s.insertIntoPart(two, 0, b); s.commit();
+        const auto verse = s.addScene("Verse"), chorus = s.addScene("Chorus");
+        using Role = ControlGroup::Role;
+        ControlGroup wheels{Role::Assign, "wheels", 2}; wheels.functions = {"pitchBend", "modulation"};
+        ControlGroup switches{Role::Assign, "buttons", 2}; switches.switches = true;
+        const std::vector<ControlGroup> groups{{Role::Assign, "knobs", 4}, {Role::Assign, "faders", 2}, switches, wheels};
+        s.setControllers(groups, {}); run(s);
+        auto source = [&] { return assignmentSource(s.graphState(), s.assignments(), [&](NodeId n) { return s.parameters(n); }); };
+        auto state = [&](uint32_t part, const std::string& control) {
+            for(const auto& c : s.controlStates(part)) if(c.control == control) return c;
+            throw std::runtime_error("no state for " + control);
+        };
+        const std::function<double(const Assignment&)> half = [](const Assignment&) { return .5; };
+
+        // Stacked: each target once, played together; assign() still replaces them all.
+        s.addAssignment("fader:1", parameter(a, 7)); s.addAssignment("fader:1", parameter(b, 7)); s.addAssignment("fader:1", parameter(b, 7)); run(s);
+        const auto r = find(resolveControls(source(), groups, 0, {}), "fader:1");
+        check(s.assignments().size() == 2 && r.target == parameter(a, 7) && r.also == std::vector<Assignment>{parameter(b, 7)}, "a control's targets stack, each once");
+        ControllerMapping m; GroupPositions at;
+        const auto out = m.handle(source(), groups, 0, at, "fader:1", {ControlInput::Kind::Absolute, .5}, half);
+        check(out.size() == 2 && out[0].target == parameter(a, 7) && out[1].target == parameter(b, 7), "one fader moves the parameter of both instances");
+        check(state(0, "fader:1").also == std::vector<Assignment>{parameter(b, 7)} && state(0, "fader:1").status == "replaced", "the Controls screen shows the stack");
+        s.savePerformance((root / "stacking").string());
+        Session t(48000, frames, {}, stereoIn); t.loadPerformance((root / "stacking").string());
+        check(t.assignments().size() == 2, "a stack round-trips with the Performance");
+        s.assign("fader:1", parameter(a, 7)); run(s);
+        check(s.assignments().size() == 1, "assign replaces the stack");
+
+        // Defaults and custom: what a control played before the Performance changed it.
+        s.resetControl("fader:1"); run(s);
+        auto st = state(two, "knob:1");
+        check(st.status == "default" && st.layer != "override" && st.target.kind == Assignment::Kind::Parameter && st.defaultTarget == st.target, "a control with no override is the default");
+        s.assign("knob:1", target(Assignment::Kind::PartMute, one)); s.assign("button:1", target(Assignment::Kind::Scene, verse)); run(s);
+        st = state(two, "knob:1");
+        check(st.status == "replaced" && st.layer == "override" && st.target == target(Assignment::Kind::PartMute, one) && st.defaultTarget.kind == Assignment::Kind::Parameter && !st.defaultLabel.empty(),
+              "an override of a default shows what it replaced");
+        check(state(two, "button:1").status == "custom" && state(two, "button:1").defaultTarget.kind == Assignment::Kind::None, "an override where nothing was by default is custom");
+        s.assign("wheel:2", parameter(b, 7), two); run(s);
+        check(state(0, "wheel:2").function == "modulation" && state(0, "wheel:2").status == "default" && state(0, "wheel:2").parts.size() == 1 && state(0, "wheel:2").parts[0].first == two,
+              "a function keeps its default and shows the Sound's own mapping that applies in a part");
+
+        // Reset: the control's Performance and Sound assignments gone, a switch latching and an extra input linked again.
+        s.assign("wheel:2", parameter(a, 7)); s.latch("button:1", false); s.link("lever:1", false); run(s);
+        s.resetControl("knob:1"); s.resetControl("wheel:2"); s.resetControl("lever:1"); run(s);
+        check(s.assignments().size() == 1 && s.assignments()[0].control == "button:1" && s.momentary().size() == 1 && s.unlinked().empty(), "reset takes a control back to the default and leaves the others");
+        check(state(two, "knob:1").status == "default" && state(0, "wheel:2").parts.empty() && refused([&] { s.resetControl("slider:1"); }), "reset restores the default and refuses what is no control");
+        s.resetControl("button:1");
+        check(s.assignments().empty() && s.momentary().empty(), "a switch is latching again with its assignment");
+
+        // A plugin's panel mapping taken up: its parts' parameters, stacked with the other part's.
+        const auto first = s.takeUp(two), again = s.takeUp(two);
+        check(first > 0 && s.assignments().size() == first && again == 0, "the knobs' default parameters of a part are taken up once (" + std::to_string(first) + ", " + std::to_string(again) + ", " + std::to_string(s.assignments().size()) + ")");
+        const auto other = s.takeUp(one);
+        check(other == first && state(0, "knob:1").also.size() == 1 && state(0, "knob:1").target.node == b && state(0, "knob:1").also[0].node == a, "another part's mapping stacks on the same controls (" + std::to_string(other) + ")");
+        const auto both = m.handle(source(), groups, 0, at, "knob:1", {ControlInput::Kind::Absolute, .5}, half);
+        check(both.size() == 2 && both[0].target.node != both[1].target.node, "a knob drives both instances");
+        for(const auto& c : s.controlStates(two)) s.resetControl(c.control);
+
+        // Scene select by value: scene 0 on a continuous control picks the scene at its position, once per change.
+        s.assign("fader:2", target(Assignment::Kind::Scene, 0)); run(s);
+        check(state(0, "fader:2").label == "Scene by value", "a control can be given scene select");
+        ControllerMapping v;
+        auto pick = [&](double x) { return v.handle(source(), groups, 0, at, "fader:2", {ControlInput::Kind::Absolute, x}, half); };
+        auto o = pick(0);
+        check(o.size() == 1 && o[0].target == target(Assignment::Kind::Scene, verse) && o[0].value == 1, "the bottom selects the first scene");
+        check(pick(.2).empty(), "the same scene is not selected again");
+        o = pick(.9);
+        check(o.size() == 1 && o[0].target == target(Assignment::Kind::Scene, chorus), "the top selects the last");
+        check(v.handle(source(), groups, 0, at, "fader:2", {ControlInput::Kind::Switch, 1}, half).empty(), "a switch plays nothing for it");
+        s.commit(); s.savePerformance((root / "byvalue").string());
+        Session u(48000, frames, {}, stereoIn); u.loadPerformance((root / "byvalue").string());
+        check(u.assignments().size() == 1 && u.assignments()[0].target == target(Assignment::Kind::Scene, 0), "scene select by value is saved");
+    }
+}
+
 int main(int argc, char** argv)
 {
     if(argc < 4) { std::fprintf(stderr, "usage: %s FIXTURE DELAY BASIC_SYNTH\n", argv[0]); return 2; }
@@ -526,6 +611,7 @@ int main(int argc, char** argv)
         roles(argv[1], argv[2], argv[3]);
         screen(argv[1], argv[2]);
         coalesced();
+        stacking(argv[1], temp.path);
     }
     catch(const std::exception& e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); return 1; }
     if(!failures) std::puts("ok: physical controls resolve in layers and groups, by page, row and mode, and save");

@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 namespace oscairn
@@ -996,6 +997,27 @@ namespace oscairn
         virtual bool polyAftertouch() const = 0;
         virtual void setPolyAftertouch( bool poly ) = 0;
         virtual void assign( const std::string& control, const Assignment& target, uint32_t part = 0, bool passes = false ) = 0; // part: that part's Sound's own assignment, which replaces the control's function (pitch bend, CC 1...) for that part's instruments unless passes
+        // The Performance's assignment of a control added to the ones it has (not replacing them): the control plays every target, so one slider can drive the same parameter
+        // of two plugin instances; a target already assigned stays once. Refused as assign() refuses; assign() still replaces all. Not for a Sound's own assignment.
+        virtual void addAssignment( const std::string& control, const Assignment& target ) { ( void )control; ( void )target; throw std::invalid_argument( "not supported here" ); }
+        // Back to the built-in default: the Performance's and every Sound's assignments of the control removed, and a switch latching again and an extra input linked again. An edit, undone by edit.undo.
+        virtual void resetControl( const std::string& control ) { ( void )control; throw std::invalid_argument( "not supported here" ); }
+        // What a Controls screen needs for each control of the device, for the part the knobs follow (0: the Performance's controls) with each group at the page, row or mode it is at:
+        // what it plays with no Performance override (the built-in defaults and the Sounds' own mappings) and what it plays now. Layers are named: override (the Performance's), sound,
+        // role, convention, effects, editor; empty: nothing. status: default (no override), custom (an override where the default plays nothing), replaced (an override of what the default plays).
+        struct ControlState
+        {
+            std::string control, function, follows;                    // "knob:1"; the standard controller it passes to every part ("modulation"); the logical control an extra input follows
+            Assignment defaultTarget; std::string defaultLabel, defaultLayer;
+            Assignment target; std::string label, layer, status;
+            std::vector<Assignment> also;                              // stacked on target
+            std::vector<std::pair<uint32_t, Assignment>> parts;        // a control with a function: each part's Sound's own assignment
+            bool passes = false, unlinked = false, momentary = false;
+        };
+        virtual std::vector<ControlState> controlStates( uint32_t part = 0 ) { ( void )part; throw std::invalid_argument( "not supported here" ); }
+        // A plugin's panel mapping taken up: what the controls play for this part's plugins' parameters by default (the plugin's roles and the Sound's own mapping; screen knobs and functions like the
+        // wheels are left) added as the Performance's assignments, so they go on working with the editor closed and stack with another part's. Returns how many it added.
+        virtual uint32_t takeUp( uint32_t part ) { ( void )part; throw std::invalid_argument( "not supported here" ); }
 
         // Physical controls played by the engine (RFC 0011's instant controls): the joined control
         // groups and which MIDI input (by name, as the session status lists it) is which

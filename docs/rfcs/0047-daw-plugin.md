@@ -104,7 +104,9 @@ Plugins that draw their own editors open them in their own windows, as in the ho
 CLAP, VST3, AU, then AAX.
 
 - CLAP is MIT and AU needs no license beyond Apple's tools.
-- The VST3 SDK is GPLv3, compatible with the AGPL ([RFC 0001](0001-license.md)).
+- The VST 3 SDK was dual-licensed (GPLv3 or Steinberg's proprietary license); Steinberg's SDK
+  repository now states version 3.8.x is under the MIT license and that the other two are no
+  longer available (read 2026-11-29, [RFC 0048](0048-plugin-sdk.md#5-export-beyond-oscairn)).
 - AAX needs an Avid developer account, the AAX SDK (believed to be offered under GPLv3 now;
   verify in step 5) and PACE/iLok signing for release builds to load in Pro Tools.
 

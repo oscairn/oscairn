@@ -136,12 +136,10 @@ fn the_cursor_moves_along_cells_and_down_rows() {
     mv(&mut p, None, -1);
     assert_eq!(cursor(ui), Some((0, 4)), "and back");
     p.act(Action::End(1));
-    assert_eq!(tools(ui).iter().position(|t| t.2), Some(4), "End: the last button");
-    mv(&mut p, None, -1);
-    mv(&mut p, None, -1);
-    mv(&mut p, None, -1);
-    mv(&mut p, None, -1);
-    mv(&mut p, None, -1);
+    assert_eq!(tools(ui).iter().position(|t| t.2), Some(5), "End: the last button");
+    for _ in 0..6 {
+        mv(&mut p, None, -1);
+    }
     assert_eq!(cursor(ui), Some((6, 0)), "up past the first button: the last row");
     assert!(tools(ui).iter().all(|t| !t.2));
     // Arrow keys: left and right along the row, up and down the rows.
@@ -221,9 +219,10 @@ fn the_buttons_add_parts_and_buses_and_go_to_the_pages() {
     let mut s = Screen::new();
     let mut p = parts_screen(&mut s, &parts_graph());
     let ui = &s.ui;
-    assert_eq!(tools(ui).iter().map(|t| (t.0.as_str(), t.1)).collect::<Vec<_>>(), [("Mixer", true), ("Controls", true), ("Routing", true), ("+ Part", true), ("+ Bus", true)]);
+    assert_eq!(tools(ui).iter().map(|t| (t.0.as_str(), t.1)).collect::<Vec<_>>(), [("Mixer", true), ("Controls", true), ("Routing", true), ("+ Part", true), ("+ Bus", true), ("Panel", true)]);
     p.act(Action::End(1));
-    p.act(Action::Confirm(None)); // + Bus, the last
+    mv(&mut p, None, -1);
+    p.act(Action::Confirm(None)); // + Bus, the one before the last
     let sent = std::mem::take(&mut p.out);
     assert_eq!(sent.iter().map(|o| o.1).collect::<Vec<_>>(), ["parts.add", "graph.commit"]);
     assert_eq!(sent[0].2["name"], json!("Bus C"), "two buses: the third");
@@ -238,6 +237,7 @@ fn the_buttons_add_parts_and_buses_and_go_to_the_pages() {
     assert_eq!(p.tap_tool(0), Outcome::Page(crate::parts::Page::Mixer));
     assert_eq!(p.tap_tool(1), Outcome::Page(crate::parts::Page::Controls));
     assert_eq!(p.tap_tool(2), Outcome::Page(crate::parts::Page::Routing));
+    assert_eq!(p.tap_tool(5), Outcome::Page(crate::parts::Page::Panel));
     assert!(edits(&mut p).is_empty());
     p.act(Action::End(1));
     mv(&mut p, Some(0), -1);
@@ -390,10 +390,11 @@ fn an_empty_performance_says_so_and_still_adds() {
     graph["parts"] = json!([]);
     let mut p = parts_screen(&mut s, &graph);
     assert!(s.ui.global::<PartsState>().get_empty());
-    assert_eq!(tools(&s.ui).len(), 5);
+    assert_eq!(tools(&s.ui).len(), 6);
     s.frame();
     png(&s, "parts-empty");
     p.act(Action::End(1));
+    mv(&mut p, None, -1);
     p.act(Action::Confirm(None));
     assert_eq!(edits(&mut p)[0].1["name"], json!("Bus A"));
     assert_eq!(p.act(Action::Cancel(None)), Outcome::Stay);
@@ -758,6 +759,14 @@ fn the_parts_list_walks_from_home_without_touch() {
                     let sent = seen.iter().find(|(m, _)| m == "parts.add").expect("add reaches the engine");
                     assert_eq!(sent.1["name"], json!(add_bus_name), "+ Bus adds {}", add_bus_name);
                     assert!(seen.iter().any(|(m, _)| m == "graph.commit"));
+                }
+                "Panel" => {
+                    shell::act(Action::Confirm(None));
+                    assert_eq!(ui.get_screen(), crate::shell::Screen::Panel as i32, "the Panel tool goes to its page");
+                    settle(&mut f);
+                    shell::act(Action::Cancel(None));
+                    assert_eq!(ui.get_screen(), 9);
+                    settle(&mut f);
                 }
                 other => panic!("an unexpected Parts-list tool: {}", other),
             }

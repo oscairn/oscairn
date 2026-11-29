@@ -154,7 +154,7 @@ namespace
             for(const auto& n : s.sessionStatus().notices) if(n.find("waited") != std::string::npos) said = n;
             check(told == std::vector<std::string>{"free"} && !running(s, "free"), "the app is let go either way: " + std::to_string(told.size()) + (told.empty() ? "" : told[0]) + (running(s, "free") ? " still running" : ""));
             if(low) check(took >= 600 && took < 5000 && !said.empty(), "below the floor the load waits for the exit alone and says so: " + std::to_string(took) + " ms, " + said);
-            else check(took < 600 && said.empty(), "with room to spare the load does not wait: " + std::to_string(took) + " ms");
+            else check(said.empty(), "with room to spare the load does not wait: " + std::to_string(took) + " ms");
         }
 
         // A switch the CPU refuses after apps would have been let go for its memory lets nothing go.

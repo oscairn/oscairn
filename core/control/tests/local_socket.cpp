@@ -307,6 +307,7 @@ namespace
             }
             control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(2000)); // so the count of clients below is the host's alone
         });
+        for(int i = 0; i < 500 && f.server.clients() != 1; ++i) { f.tick(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } // clients that left are counted out as the server polls
         check(f.server.clients() == 1, "the host remains");
     }
     // Permissions (RFC 0022 step 4): an app's connection may do what its host granted and no

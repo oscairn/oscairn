@@ -1964,16 +1964,12 @@ fn the_engine_is_told_which_app_is_in_front() {
     let mut f = Fixture::new("front");
     f.engine.answer(); // session.hello
     f.pump();
-    let mut fronts = Vec::new();
     for screen in [Screen::Library, Screen::Settings, Screen::Setlist, Screen::Setlist, Screen::Play, Screen::Part] {
         shell::goto(screen);
         f.drain();
         while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
-            if r["method"] == "apps.front" {
-                fronts.push(r["params"]["app"].as_str().unwrap().to_string());
-            }
             f.reply(&r, json!({"result": {}}));
         }
     }
-    assert_eq!(fronts, ["oscairn.library", "oscairn.settings", "oscairn.setlist", "oscairn.performance"]);
+    assert_eq!(f.engine.fronts, ["oscairn.library", "oscairn.settings", "oscairn.setlist", "oscairn.performance"]);
 }

@@ -45,22 +45,22 @@ namespace oscairn::host
         return fd_ >= 0 && ::write( fd_, frame, size ) == ssize_t( size );
     }
 
-    int BmcLamps::set( const std::vector<std::pair<uint16_t, bool>>& lamps )
+    int BmcLamps::set( const std::vector<std::pair<uint16_t, uint8_t>>& lamps )
     {
-        std::vector<std::pair<uint16_t, bool>> changed;
-        for( const auto& [lamp, on] : lamps )
-            if( lamp < lit_.size() && lit_[lamp] != int8_t( on ) && std::find( changed.begin(), changed.end(), std::pair{ lamp, on } ) == changed.end() ) changed.emplace_back( lamp, on );
+        std::vector<std::pair<uint16_t, uint8_t>> changed;
+        for( const auto& [lamp, level] : lamps )
+            if( lamp < level_.size() && level_[lamp] != uint16_t( level ) && std::find( changed.begin(), changed.end(), std::pair{ lamp, level } ) == changed.end() ) changed.emplace_back( lamp, level );
         const auto now = std::chrono::steady_clock::now();
         tokens_ = std::min( perSecond_, tokens_ + std::chrono::duration<double>( now - last_ ).count() * perSecond_ );
         last_ = now;
         if( double( changed.size() ) > tokens_ ) return -1;
         tokens_ -= double( changed.size() );
         int sent = 0;
-        for( const auto& [lamp, on] : changed )
+        for( const auto& [lamp, level] : changed )
         {
-            const auto frame = bmcLamp( lamp, on );
+            const auto frame = bmcLamp( lamp, level );
             const bool ok = send_( frame.data(), frame.size() );
-            lit_[lamp] = ok ? int8_t( on ) : int8_t( -1 );
+            level_[lamp] = ok ? uint16_t( level ) : unknown_;
             sent += ok;
         }
         return sent;

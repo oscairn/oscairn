@@ -13,6 +13,7 @@
 
 mod manage;
 
+use crate::library::files;
 use crate::menu::Item;
 use crate::nav::{Action, Cursor};
 use crate::{BarStop, SetlistState, Shell, SlotData};
@@ -137,6 +138,8 @@ pub enum Request {
     Copy,
     /// library.delete of the setlist open, with its name.
     Delete(String),
+    /// library.export of the setlist open, to a file the file chooser chose.
+    Export,
     /// A slot opened, by its index in the setlist.
     Load(usize),
     Prepare,
@@ -191,6 +194,10 @@ pub struct Screen {
     current: Option<usize>,
     /// The slot `current` pointed at when the document was last saved (a Manage edit), to follow it through the change.
     slot_was: Option<String>,
+    /// The file chooser, open over the screen (a setlist being exported as a library item).
+    files: Option<files::Files>,
+    /// The folder the file chooser starts in (the user's Documents; tests set a folder).
+    files_dir: Option<PathBuf>,
     /// The engine's open Performance (`performance.info`'s library `id`; empty: none from the library), once reported.
     open: Option<String>,
     opening: bool,
@@ -284,6 +291,8 @@ impl Screen {
             offered: vec![],
             current: None,
             slot_was: None,
+            files: None,
+            files_dir: None,
             open: None,
             opening: false,
             opening_index: None,
@@ -462,6 +471,7 @@ impl Screen {
                 self.say(format!("{name} deleted."));
                 self.ask_setlists();
             }
+            Request::Export => self.say("Exported."),
             Request::Load(_) => {
                 self.opening = false;
                 self.show();
@@ -746,8 +756,59 @@ impl Screen {
             manage::MenuFor::Setlists => self.open_setlist(id),
             manage::MenuFor::Manage => self.manage(id),
             manage::MenuFor::Offered => self.add_performance(id),
+            manage::MenuFor::Files => self.files_press(id),
         }
         self.show();
+    }
+
+    /// Tests: the folder the file chooser starts in.
+    #[cfg(test)]
+    pub fn set_files_dir(&mut self, dir: PathBuf) {
+        self.files_dir = Some(dir);
+    }
+
+    /// Export the setlist open: the file chooser (library/files.rs, as the Library's) asks where, then `library.export`
+    /// writes it with every Performance its slots name.
+    fn open_export(&mut self) {
+        let Some(s) = self.setlist.as_ref() else { return };
+        let (id, name) = (s.id.clone(), if s.name.is_empty() { "Untitled".to_string() } else { s.name.clone() });
+        let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(false));
+        let after = files::After::ExportItem(id);
+        let title = if name == "Untitled" { "Export setlist".to_string() } else { format!("Export {name}") };
+        self.files = Some(files::Files::new(dir, files::Want::Save, "olib", &name, after, &title));
+        self.choose_files();
+    }
+
+    /// The file chooser over the screen as a menu (its "Up", "Name" and "Save here" rows, then the folder's folders and files).
+    fn choose_files(&mut self) {
+        let Some(f) = self.files.as_ref() else { return };
+        let items: Vec<Item> = f.rows().into_iter().enumerate().map(|(i, r)| Item::choice(r.label, i)).collect();
+        self.menu_for = manage::MenuFor::Files;
+        self.menu = Some((f.title.clone(), items, 0));
+    }
+
+    /// A row of the file chooser: a folder enters it, "Name" asks for it on the keyboard, "Save here" or a file chose the
+    /// path and the setlist is exported to it.
+    fn files_press(&mut self, row: usize) {
+        let Some(mut f) = self.files.take() else { return };
+        match f.press(row) {
+            // A folder entered or a file's name taken: the chooser shows the folder's rows again.
+            files::Pressed::Moved | files::Pressed::Named => {
+                self.files = Some(f);
+                self.choose_files();
+            }
+            files::Pressed::AskName => {
+                let name = f.name.clone();
+                self.files = Some(f);
+                self.ask(manage::Ask::FileName, "The file's name", &name);
+            }
+            files::Pressed::Chosen(path) => {
+                let files::After::ExportItem(id) = &f.after else { return };
+                let id = id.clone();
+                self.out.push((Request::Export, "library.export", json!({"id": id, "file": path.display().to_string()})));
+            }
+            files::Pressed::Nothing => {}
+        }
     }
 
     /// Whether a bank lies before the one shown, and one after: the DEC and INC lamps.

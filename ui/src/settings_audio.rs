@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Settings app's Audio page (ui/SETTINGS-APP.md D; AudioPage.cpp is the reference, RFC 0024's user choice): the
 //! output device, the input device where the engine opens inputs, the sample rate and the buffer size, as
-//! `audio.devices` offers them, each changed with `audio.set`. Where the device came from and anything passed over are
-//! said beside them; a device the profile fixes is shown so and cannot be changed. Listed again when the status says
-//! the devices, the device or its rate or size changed. A change refused says why, and the last device plays on: the
-//! engine opens that one again if a new one does not open, which is all the protection the reference has (no question,
-//! no timed revert), and so all there is here. Only on a profile that does not fix the device (`Id::applies`).
+//! `audio.devices` offers them, each changed with `audio.set`, and the capture buffer's length (`capture.buffer`,
+//! issue #19). Where the device came from and anything passed over are said beside them; a device the profile fixes is
+//! shown so and cannot be changed. Listed again when the status says the devices, the device or its rate or size
+//! changed. A change refused says why, and the last device plays on: the engine opens that one again if a new one does
+//! not open, which is all the protection the reference has (no question, no timed revert), and so all there is here.
+//! Only on a profile that does not fix the device (`Id::applies`).
 
 use crate::client::Error;
 use crate::menu;
@@ -19,6 +20,10 @@ pub enum Step {
     List,
     /// audio.set, of one choice.
     Set(Which),
+    /// capture.buffer {} — the saved capture length and the choices.
+    Buffer,
+    /// capture.buffer {seconds} — a capture length chosen.
+    SetBuffer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +32,7 @@ pub enum Which {
     Input,
     Rate,
     Size,
+    Capture,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -83,6 +89,28 @@ impl Devices {
     }
 }
 
+/// What `capture.buffer` answers (json_rpc.cpp:785-807, issue #19): the saved length (0: Off) and the discrete choices
+/// — Off (0), 10, 15, 30, 60 and 120, only those up to the device's `max`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Capture {
+    pub seconds: f64,
+    pub default: f64,
+    pub max: f64,
+    pub choices: Vec<f64>,
+}
+
+impl Capture {
+    pub fn from_json(v: &Value) -> Capture {
+        let choices = v["choices"].as_array().into_iter().flatten().filter_map(|c| c["seconds"].as_f64()).collect();
+        Capture {
+            seconds: v["seconds"].as_f64().unwrap_or(0.),
+            default: v["default"].as_f64().unwrap_or(0.),
+            max: v["max"].as_f64().unwrap_or(0.),
+            choices,
+        }
+    }
+}
+
 /// What the status says of the devices, which makes the page list them again when it changes.
 #[derive(Clone, Debug, PartialEq)]
 struct Seen {
@@ -95,6 +123,8 @@ struct Seen {
 #[derive(Default)]
 pub struct Audio {
     devices: Option<Devices>,
+    /// The capture buffer as the engine keeps it (issue #19).
+    capture: Option<Capture>,
     busy: bool,
     /// What is said while a change is out ("Opening it...").
     saying: String,
@@ -115,40 +145,62 @@ pub fn samples(frames: u32, rate: f64) -> String {
     format!("{frames} samples{}", if rate > 0. { format!(" ({:.1} ms)", f64::from(frames) * 1000. / rate) } else { String::new() })
 }
 
+/// "Off" or "30 seconds" — a capture buffer length as a row shows and offers it (0: Off).
+pub fn length(seconds: f64) -> String {
+    if seconds <= 0. { "Off".into() } else { format!("{} seconds", seconds.round() as i64) }
+}
+
 impl Audio {
     fn list(&mut self, c: &mut Ctx) {
         self.busy = true;
         c.ask(Any::Audio(Step::List), "audio.devices", json!({}));
     }
 
-    /// The rows that show, in order: the input's only where the engine lists inputs.
+    /// capture.buffer {} — the saved capture length and the choices.
+    fn buffer(&mut self, c: &mut Ctx) {
+        self.busy = true;
+        c.ask(Any::Audio(Step::Buffer), "capture.buffer", json!({}));
+    }
+
+    /// The rows that show, in order: the input's only where the engine lists inputs, the capture buffer last.
     fn shown(&self) -> Vec<Which> {
         let mut shown = vec![Which::Output];
         if self.devices.as_ref().is_some_and(|d| !d.inputs.is_empty()) {
             shown.push(Which::Input);
         }
-        shown.extend([Which::Rate, Which::Size]);
+        shown.extend([Which::Rate, Which::Size, Which::Capture]);
         shown
     }
 
-    /// The choices a row offers, by their labels.
+    /// The choices a row offers, by their labels. The capture buffer offers exactly the engine's choices, which are
+    /// already only those up to the device's maximum.
     fn options(&self, which: Which) -> Vec<String> {
-        let Some(d) = &self.devices else { return vec![] };
         match which {
-            Which::Output => d.outputs.iter().map(|o| o.name.clone()).collect(),
-            Which::Input => d.inputs.iter().map(|o| o.name.clone()).collect(),
-            Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
-            Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
+            Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|s| length(*s)).collect()).unwrap_or_default(),
+            _ => {
+                let Some(d) = &self.devices else { return vec![] };
+                match which {
+                    Which::Output => d.outputs.iter().map(|o| o.name.clone()).collect(),
+                    Which::Input => d.inputs.iter().map(|o| o.name.clone()).collect(),
+                    Which::Rate => d.open().map(|o| o.rates.iter().map(|r| hertz(*r)).collect()).unwrap_or_default(),
+                    Which::Size => d.open().map(|o| o.sizes.iter().map(|s| samples(*s, d.rate)).collect()).unwrap_or_default(),
+                    Which::Capture => unreachable!(),
+                }
+            }
         }
     }
 
     fn current(&self, which: Which) -> String {
+        if which == Which::Capture {
+            return self.capture.as_ref().map(|c| length(c.seconds)).unwrap_or_else(|| "Reading...".into());
+        }
         let Some(d) = &self.devices else { return "Reading...".into() };
         let text = match which {
             Which::Output => d.output.clone(),
             Which::Input => d.input.clone(),
             Which::Rate => hertz(d.rate),
             Which::Size => samples(d.size, d.rate),
+            Which::Capture => unreachable!(),
         };
         if self.options(which).contains(&text) {
             text
@@ -175,12 +227,25 @@ impl Audio {
             // The handler reads the rate as an integer (json_rpc.cpp:1316).
             Which::Rate => d.open().and_then(|o| o.rates.get(i)).map(|r| json!({"sampleRate": r.round() as i64})),
             Which::Size => d.open().and_then(|o| o.sizes.get(i)).map(|s| json!({"bufferSize": s})),
+            Which::Capture => None,
         };
         let Some(params) = params else { return };
         self.busy = true;
         self.refusal = None;
         self.saying = if matches!(which, Which::Output | Which::Input) { "Opening it..." } else { "Restarting the audio device..." }.into();
         c.ask(Any::Audio(Step::Set(which)), "audio.set", params);
+    }
+
+    /// A capture buffer length chosen: capture.buffer {seconds}. Its answer `{accepted}` holds no choices, so the
+    /// saved choice is read back after.
+    fn set_buffer(&mut self, seconds: f64, c: &mut Ctx) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.refusal = None;
+        self.saying = "Rearming the capture buffer...".into();
+        c.ask(Any::Audio(Step::SetBuffer), "capture.buffer", json!({"seconds": seconds}));
     }
 
     pub fn reply(&mut self, step: Step, result: Result<Value, Error>, c: &mut Ctx) {
@@ -204,6 +269,26 @@ impl Audio {
                 self.saying.clear();
                 self.refusal = Some((which, e.message));
                 self.list(c);
+            }
+            (Step::Buffer, Ok(r)) => {
+                self.busy = false;
+                self.capture = Some(Capture::from_json(&r));
+            }
+            (Step::Buffer, Err(e)) => {
+                self.busy = false;
+                self.refusal = Some((Which::Capture, e.message));
+            }
+            (Step::SetBuffer, Ok(_)) => {
+                self.busy = false;
+                self.saying.clear();
+                // The answer holds no choices; the saved length is read back.
+                self.buffer(c);
+            }
+            // Refused (a length not offered, or no memory): said under the row, and the saved length read back.
+            (Step::SetBuffer, Err(e)) => {
+                self.saying.clear();
+                self.refusal = Some((Which::Capture, e.message));
+                self.buffer(c);
             }
         }
     }
@@ -240,6 +325,7 @@ impl Page for Audio {
         self.refusal = None;
         self.saying.clear();
         self.list(c);
+        self.buffer(c);
     }
 
     fn noun(&self) -> &'static str {
@@ -255,6 +341,7 @@ impl Page for Audio {
                     Which::Input => "Input",
                     Which::Rate => "Sample rate",
                     Which::Size => "Buffer size",
+                    Which::Capture => "Capture buffer",
                 };
                 let r = choice(label, self.current(w));
                 if self.enabled(w) {
@@ -274,6 +361,7 @@ impl Page for Audio {
             Which::Input => "Input",
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
+            Which::Capture => "Capture buffer",
         })];
         lines.extend(match which {
             Which::Output => self.device_lines(),
@@ -283,6 +371,11 @@ impl Page for Audio {
                 said(if one { "Fixed by the device profile." } else { "Samples a second. A new rate restarts every plugin at it, keeping its sound." })
             }
             Which::Size => said("Smaller answers your playing sooner; larger is safer from dropouts."),
+            Which::Capture => {
+                let here = self.capture.as_ref();
+                let fixed = here.is_some_and(|c| c.choices.len() == 1);
+                said(if fixed { "Fixed by the device profile." } else { "How much of the last recording the device keeps in memory to capture from, Off or 10 to 120 seconds." })
+            }
         });
         if let Some((w, why)) = &self.refusal {
             if *w == which {
@@ -313,6 +406,7 @@ impl Page for Audio {
             Which::Input => "Input",
             Which::Rate => "Sample rate",
             Which::Size => "Buffer size",
+            Which::Capture => "Capture buffer",
         };
         c.menu = Some((title.into(), self.options(which).into_iter().enumerate().map(|(i, o)| menu::Item::ticked(o.as_str(), i, o == current)).collect()));
     }
@@ -323,7 +417,12 @@ impl Page for Audio {
             if self.options(which).get(id).is_some_and(|o| *o == self.current(which)) {
                 return;
             }
-            self.apply(which, id, c);
+            if which == Which::Capture {
+                let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).copied() else { return };
+                self.set_buffer(seconds, c);
+            } else {
+                self.apply(which, id, c);
+            }
         }
     }
 
@@ -442,11 +541,11 @@ mod tests {
 
     #[test]
     fn shown_lists_the_input_row_only_where_inputs_came_back() {
-        assert_eq!(audio(None).shown(), vec![Which::Output, Which::Rate, Which::Size]);
+        assert_eq!(audio(None).shown(), vec![Which::Output, Which::Rate, Which::Size, Which::Capture]);
         let no_inputs = audio(Some(Devices { outputs: vec![device("A", vec![], vec![])], ..Default::default() }));
-        assert_eq!(no_inputs.shown(), vec![Which::Output, Which::Rate, Which::Size]);
+        assert_eq!(no_inputs.shown(), vec![Which::Output, Which::Rate, Which::Size, Which::Capture]);
         let with_inputs = audio(Some(Devices { inputs: vec![device("Mic", vec![], vec![])], ..Default::default() }));
-        assert_eq!(with_inputs.shown(), vec![Which::Output, Which::Input, Which::Rate, Which::Size]);
+        assert_eq!(with_inputs.shown(), vec![Which::Output, Which::Input, Which::Rate, Which::Size, Which::Capture]);
     }
 
     #[test]

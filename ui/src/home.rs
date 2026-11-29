@@ -27,13 +27,19 @@ pub struct Home {
     pub tiles: Vec<usize>,
     pub cursor: Cursor,
     pub columns: usize,
+    /// The tiles a view holds (how many rows fit the window, times the columns): the shared scroll bar's
+    /// `per-view`. Unset (fits them all): nothing scrolls and no bar shows.
+    pub per_view: usize,
+    /// The first tile in view, always a whole row: the shared scroll bar's `first`. A touch scrolls it; the
+    /// dial and cursor keep the cursor's row on a shown one.
+    first: usize,
 }
 
 impl Home {
     /// The apps `offered` names (the profile's; none: a computer's, every one), `columns` across.
     pub fn new(offered: &[String], columns: usize) -> Home {
         let tiles: Vec<usize> = (0..APPS.len()).filter(|&i| offered.is_empty() || offered.iter().any(|o| o == APPS[i].id)).collect();
-        Home { cursor: Cursor::new(tiles.len(), tiles.len().max(1)), tiles, columns: columns.max(1) }
+        Home { cursor: Cursor::new(tiles.len(), tiles.len().max(1)), tiles, columns: columns.max(1), per_view: usize::MAX, first: 0 }
     }
 
     /// Moves or drops the cursor; the app to open on a confirm.
@@ -46,7 +52,46 @@ impl Home {
             Action::Cancel(_) => c.clear(),
             Action::Confirm(_) => return c.at.and_then(|at| self.tiles.get(at)).map(|&i| &APPS[i]),
         };
+        self.keep_in_view();
         None
+    }
+
+    /// Whether the grid is taller than the view: the shared scroll bar shows. (A test: the slint derives it as
+    /// `HomeState.total > HomeState.per-view`.)
+    #[cfg(test)]
+    pub fn long(&self) -> bool {
+        self.tiles.len() > self.per_view.max(self.columns.max(1))
+    }
+
+    /// The first tile in view, for the shared scroll bar: 0 when nothing scrolls.
+    pub fn first(&self) -> i32 {
+        self.first as i32
+    }
+
+    /// The cursor's row kept on a shown one, and the window kept inside the grid: when a dial or cursor move
+    /// takes the cursor off the view, the view jumps a whole window (from the tile that left it) so the row it
+    /// is on is never cut off. It all fits, or the cursor stays on a shown row: the view does not move.
+    pub(crate) fn keep_in_view(&mut self) {
+        let cols = self.columns.max(1);
+        let Some(at) = self.cursor.at else { return };
+        let rows = self.per_view.max(cols) / cols;
+        let rows_total = self.tiles.len().div_ceil(cols);
+        let first_row = self.first / cols;
+        let at_row = at / cols;
+        if at_row < first_row || at_row >= first_row + rows {
+            let target = if at_row < first_row { at_row } else { at_row - rows + 1 };
+            self.first = target.min(rows_total.saturating_sub(rows)) * cols;
+        }
+    }
+
+    /// A tap on the scroll bar or a finger drag starts the view at tile `first` (a touch only: the cursor stays
+    /// where it is). The view jumps a whole row, and stays inside the grid.
+    pub fn scroll_to(&mut self, first: i32) {
+        let cols = self.columns.max(1);
+        let rows = self.per_view.max(cols) / cols;
+        let rows_total = self.tiles.len().div_ceil(cols);
+        let at_row = (first.max(0) as usize / cols).min(rows_total.saturating_sub(rows));
+        self.first = at_row * cols;
     }
 
     /// A tap opens that app; the cursor goes, as a tap drops it in the JUCE lists.
@@ -146,6 +191,49 @@ mod tests {
         assert_eq!(h.cursor.at, Some(2));
         assert_eq!(h.tap(2).unwrap().name, "Setlist");
         assert!(h.cursor.at.is_none(), "a tap drops the cursor, as it does in the JUCE lists");
+    }
+
+    /// A short view (two rows of two fit) with the five apps: the grid is taller than the view, so reaching the
+    /// last app brings its row into view and the scroll bar shows; the first move does not move anything.
+    #[test]
+    fn the_cursor_keeps_the_last_row_in_view() {
+        let mut h = Home::new(&[], 2);
+        h.per_view = 4; // two rows of two fit; the five apps do not
+        assert!(h.long(), "more apps than fit: the bar shows");
+        assert!(h.act(Action::Move { pane: None, by: 1 }).is_none());
+        assert!(h.act(Action::Arrow { dx: 0, dy: 9 }).is_none()); // to the last app (index 4)
+        assert_eq!(h.cursor.at, Some(4));
+        assert!(h.cursor.at.unwrap() >= h.first() as usize, "the cursor's tile is in view");
+        assert!(h.cursor.at.unwrap() < h.first() as usize + 4, "the cursor's tile is in view");
+        assert_eq!(h.first(), 2, "the view jumps to the row that holds the last app");
+    }
+
+    /// The five apps in a view that fits them: nothing scrolls, no bar shows, and the first move does not change it.
+    #[test]
+    fn the_five_apps_show_no_bar_and_do_not_scroll() {
+        let mut h = Home::new(&[], 3);
+        assert!(!h.long(), "the five apps fit: no bar shows");
+        assert_eq!(h.first(), 0);
+        assert!(h.act(Action::Move { pane: None, by: 1 }).is_none());
+        assert!(h.act(Action::Arrow { dx: 0, dy: 9 }).is_none());
+        assert_eq!(h.cursor.at, Some(h.tiles.len() - 1));
+        assert_eq!(h.first(), 0, "it all fits: the view never moves");
+        assert!(!h.long(), "the five apps fit: no bar shows");
+    }
+
+    /// A finger drag or a tap on the bar starts the view at a whole row, inside the grid, and does not move the cursor.
+    #[test]
+    fn touch_scrolls_a_whole_row_without_the_cursor() {
+        let mut h = Home::new(&[], 2);
+        h.per_view = 4;
+        assert!(h.act(Action::End(1)).is_none());
+        assert!(h.act(Action::End(1)).is_none()); // the first move shows the first app
+        assert_eq!(h.cursor.at, Some(4));
+        h.scroll_to(1); // a tap on the bar mid-grid
+        assert_eq!(h.first(), 0, "a whole row: the first two tiles are off the view, the last shown");
+        assert_eq!(h.cursor.at, Some(4), "a touch scroll does not move the cursor");
+        h.scroll_to(9); // past the end: stays at the last whole-row window
+        assert_eq!(h.first(), 2);
     }
 
     #[test]

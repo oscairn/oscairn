@@ -18,6 +18,8 @@ pub enum MenuFor {
     Manage,
     /// The Performances offered to add.
     Offered,
+    /// The file chooser, open to export the setlist (the Library's, setlist.rs `choose_files`).
+    Files,
 }
 
 /// What the keyboard is asked for.
@@ -28,6 +30,8 @@ pub enum Ask {
     Tags,
     Description,
     RenameBank,
+    /// A file's name, in the file chooser.
+    FileName,
 }
 
 /// What a question is about.
@@ -44,6 +48,7 @@ mod entry {
     pub const TAGS: usize = 3;
     pub const DESCRIPTION: usize = 6;
     pub const DUPLICATE: usize = 4;
+    pub const EXPORT: usize = 7;
     pub const DELETE: usize = 5;
     pub const BANK_NEW: usize = 10;
     pub const BANK_RENAME: usize = 11;
@@ -90,6 +95,7 @@ impl Screen {
             on(Item::choice("Description...", entry::DESCRIPTION), open),
             on(Item::sub("Color", colors), open),
             on(Item::choice("Duplicate", entry::DUPLICATE), open),
+            on(Item::choice("Export...", entry::EXPORT), open),
             on(Item::choice("Delete...", entry::DELETE), open),
         ];
         let bank = vec![
@@ -179,6 +185,7 @@ impl Screen {
                 let id = s.id.clone();
                 self.out.push((Request::Copy, "library.copy", json!({"id": id})));
             }
+            entry::EXPORT => self.open_export(),
             entry::DELETE => {
                 let name = if s.name.is_empty() { "Untitled".to_string() } else { s.name.clone() };
                 self.notice = Some((format!("Delete {name}?"), "The setlist is removed. Its Performances stay in the library.".into(), vec!["Delete".into(), "Cancel".into()]));
@@ -288,7 +295,7 @@ impl Screen {
         });
     }
 
-    fn ask(&mut self, what: Ask, title: &str, text: &str) {
+    pub(super) fn ask(&mut self, what: Ask, title: &str, text: &str) {
         self.asked = Some(what);
         self.prompt = Some((title.into(), text.into()));
     }
@@ -324,6 +331,15 @@ impl Screen {
                     Some((page, 0))
                 });
             }
+            Some(Ask::FileName) => {
+                // The file's name to save as: the chooser shows it so "Save here" writes it.
+                if let Some(name) = (!text.is_empty()).then(|| text.to_string()) {
+                    if let Some(f) = self.files.as_mut() {
+                        f.name = name;
+                    }
+                }
+                self.choose_files();
+            }
             None => {}
         }
     }
@@ -331,6 +347,7 @@ impl Screen {
     /// The keyboard closed with nothing typed.
     pub fn not_entered(&mut self) {
         self.asked = None;
+        self.choose_files(); // the file chooser shows as it was
     }
 
     /// A question for the shell to open (taken).

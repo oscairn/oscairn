@@ -330,6 +330,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
     let tiles = Rc::new(VecModel::<TileData>::default());
     ui.global::<HomeState>().set_tiles(tiles.clone().into());
     ui.global::<HomeState>().on_tapped(|i| with_app(|a| a.tap(i)));
+    ui.global::<HomeState>().on_scrolled(|first| with_app(|a| a.scroll_home(first)));
     ui.global::<Bar>().on_home(|| with_app(|a| a.go(Screen::Home)));
     let bar_rows = Rc::new(VecModel::<BarAction>::default());
     ui.global::<Bar>().set_actions(bar_rows.clone().into());
@@ -460,6 +461,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
     grid.on_show_tab(|k| with_app(|a| a.on_params(|p| p.show_tab(k))));
     grid.on_scrolled(|by| with_app(|a| a.on_params(|p| p.scrolled(by))));
     grid.on_list_scrolled(|first| with_app(|a| a.on_params(|p| p.list_scroll_to(first))));
+    grid.on_scroll_tiles(|first| with_app(|a| a.on_params(|p| p.scroll_tiles(first))));
     grid.on_view_down(|v, x, y| {
         let mut taken = false;
         with_app(|a| taken = a.on_params(|p| p.view_down(v, x, y)));
@@ -610,6 +612,12 @@ pub fn memory_override(bytes: Option<u64>) {
 #[cfg(test)]
 pub fn library_files_dir(dir: PathBuf) {
     with_app(|a| a.library.set_files_dir(dir))
+}
+
+/// Tests: the folder the Setlist's file chooser starts in (a setlist exported).
+#[cfg(test)]
+pub fn setlist_files_dir(dir: PathBuf) {
+    with_app(|a| a.setlist.set_files_dir(dir))
 }
 
 /// A navigation action from any source, on the UI thread.
@@ -1162,7 +1170,9 @@ impl App {
         }
     }
 
-    /// Home's tiles, each set only when it changed: a cursor move redraws the two tiles.
+    /// Home's tiles, each set only when it changed: a cursor move redraws the two tiles. The shared scroll bar's
+    /// numbers follow: how many tiles fit the window, where the view starts (the dial and cursor keep the cursor's
+    /// row on a shown one), how many there are in all.
     fn show_home(&mut self) {
         for (n, &i) in self.home.tiles.iter().enumerate() {
             let app = &home::APPS[i];
@@ -1172,6 +1182,15 @@ impl App {
                 Some(_) => self.tiles.set_row_data(n, tile),
                 None => self.tiles.push(tile),
             }
+        }
+        if let Some(ui) = self.ui() {
+            let fit = ui.global::<HomeState>().get_per_view().max(self.home.columns.max(1) as i32) as usize;
+            if fit != self.home.per_view {
+                self.home.per_view = fit;
+            }
+            self.home.keep_in_view();
+            ui.global::<HomeState>().set_first(self.home.first());
+            ui.global::<HomeState>().set_total(self.home.tiles.len() as i32);
         }
     }
 
@@ -1647,6 +1666,16 @@ impl App {
         if let Some(app) = open {
             self.open(app);
         }
+    }
+
+    /// The shared scroll bar or a finger drag asks Home to start its view at tile `first` (a touch only: the cursor
+    /// stays where it is).
+    fn scroll_home(&mut self, first: i32) {
+        if self.screen != Screen::Home {
+            return;
+        }
+        self.home.scroll_to(first);
+        self.show_home();
     }
 
     /// Whether `screen` shows lists, so a device's navigate controls navigate: Home's tiles and the Setlist's

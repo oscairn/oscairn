@@ -713,10 +713,11 @@ fn signing_keys_page_is_a_no_touch_walk() {
 }
 
 // A no-touch walk of the Audio page: from Home by the panel's moves alone, up to the page rail and along it to
-// the Audio tab, a press shows it, then every row the page shows (Output, Input, Sample rate, Buffer size) is
-// walked by the dial and pressed, each choice laid down and held against the `audio.set` the fake engine got with
-// its parameters, the count the page's own rows give (never a hard-coded one) and no row twice. Only a profile
-// that does not fix its audio device has the Audio page, so the walk runs on a computer.
+// the Audio tab, a press shows it, then every row the page shows (Output, Input, Sample rate, Buffer size and
+// Capture buffer) is walked by the dial and pressed, each choice laid down and held against the `audio.set` (or
+// `capture.buffer` for the capture length) the fake engine got with its parameters, the count the page's own rows
+// give (never a hard-coded one) and no row twice. Only a profile that does not fix its audio device has the Audio
+// page, so the walk runs on a computer.
 #[test]
 fn audio_page_is_a_no_touch_walk() {
     let mut e = Fake::new();
@@ -782,7 +783,7 @@ fn audio_page_is_a_no_touch_walk() {
     // Every row the page shows, walked and pressed: each choice laid down is one `audio.set` of that choice alone,
     // its parameters held. The walk visits as many rows as the page shows, none twice.
     let n = rows(&ui).len();
-    assert!(n >= 4, "Output, Input, Sample rate and Buffer size all show (the fake has inputs): {n} rows");
+    assert!(n >= 5, "Output, Input, Sample rate, Buffer size and Capture buffer all show (the fake has inputs): {n} rows");
     for step in 0..n {
         assert_eq!(rows(&ui).iter().position(|r| r.cursor), Some(step), "the dial reached row {step}");
         let label = rows(&ui)[step].label.to_string();
@@ -805,7 +806,13 @@ fn audio_page_is_a_no_touch_walk() {
         nav(&mut s, "confirm", 1);
         s.serve();
         assert!(!ui.global::<crate::MenuState>().get_open(), "{label}: the choice closed the menu");
-        let called = s.e.called("audio.set").last().cloned().expect("{label}: a laid-down choice is one audio.set");
+        let called = if label == "Capture buffer" {
+            // The length chosen is one `capture.buffer {seconds}`; the answer reads the saved length back, so the
+            // last `capture.buffer` is the read-back, and the set one is found among them.
+            s.e.called("capture.buffer").iter().rev().find(|p| p.get("seconds").is_some()).cloned().expect("{label}: a laid-down length is one `capture.buffer {seconds}`")
+        } else {
+            s.e.called("audio.set").last().cloned().expect("{label}: a laid-down choice is one audio.set")
+        };
         match label.as_str() {
             "Output" => assert_eq!(called, json!({"output": chose}), "{label}: the choice sets that output"),
             "Input" => assert_eq!(called, json!({"input": chose}), "{label}: the choice sets that input"),
@@ -816,6 +823,10 @@ fn audio_page_is_a_no_touch_walk() {
             "Buffer size" => {
                 let size: u32 = chose.split_whitespace().next().unwrap().parse().unwrap();
                 assert_eq!(called, json!({"bufferSize": size}), "{label}: the choice sets that size");
+            }
+            "Capture buffer" => {
+                let seconds: f64 = chose.split_whitespace().next().unwrap().parse().unwrap_or(0.);
+                assert_eq!(called, json!({"seconds": seconds}), "{label}: the choice sets that length");
             }
             other => panic!("a row the walk did not expect: {other}"),
         }

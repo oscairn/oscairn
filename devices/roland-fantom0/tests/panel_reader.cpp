@@ -125,17 +125,48 @@ namespace
         auto lamp = [&](const char* name) { for(const auto& c : fantom.controls) if(c.control == name) return c.lamp; return std::optional<uint16_t>{}; };
         check(lamp("play") == 19 && lamp("panLevel") == 53 && lamp("tone16") == 18 && !lamp("dec") && !lamp("stop"), "the FANTOM's lamps by the test tool's numbers, DEC and STOP without one");
         // The lamps found on 2026-11-28 and put in the map, each by its control's name (docs/fantom-0.md #lamps):
-        // the two wheels' one light covers both (0, not in the map: they are analog); TEMPO (1 and 2), the
-        // four FILTER TYPE lamps (37 to 40) and the red ZONE 1 to 8 (74 to 81) have no single control and stay
-        // in the docs; S1 and S2 (82 and 83) are button:1 and button:2, the ZONE buttons 1 to 8 the green 66 to
-        // 73, and each pad the red 84 to 99 (green 100 to 115 and blue 116 to 131 stay in the docs).
+        // the two wheels' one light covers both (0, not in the map: they are analog); TEMPO (1 and 2) and the
+        // four FILTER TYPE lamps (37 to 40) have no single control and stay in the docs; S1 and S2 (82 and 83)
+        // are button:1 and button:2, the ZONE buttons 1 to 8 the green 66 to 73 (their red 74 to 81 and a pad's
+        // green 100 to 115 and blue 116 to 131 are the same buttons' other colors, in `lamps`).
         check(lamp("button:1") == 82 && lamp("button:2") == 83 &&
               lamp("button:101") == 66 && lamp("button:102") == 67 && lamp("button:103") == 68 && lamp("button:104") == 69 &&
               lamp("button:105") == 70 && lamp("button:106") == 71 && lamp("button:107") == 72 && lamp("button:108") == 73 &&
               lamp("pad:1") == 84 && lamp("pad:8") == 91 && lamp("pad:16") == 99 && !lamp("wheel:1") && !lamp("tempo"),
             "the lamps found on 2026-11-28, by their control's name: S1 S2, the ZONE buttons in green, the pads in red");
+        check(lamp("sampling") == 21 && lamp("padMode") == 22, "lamp 21 is SAMPLING and 22 PAD MODE (the 2026-11-28 session)");
+        // A control's lamps by color (`lamps`, for the buttons with more than one): a pad's three and the ZONE
+        // buttons' two resolve from the map, beside the single `lamp` that stays for them.
+        auto lampCol = [&](const char* name, const char* color) {
+            for(const auto& c : fantom.controls) if(c.control == name) { auto it = c.lamps.find(color); return it == c.lamps.end() ? std::optional<uint16_t>{} : std::optional<uint16_t>{it->second}; }
+            return std::optional<uint16_t>{};
+        };
+        check(lampCol("pad:1", "red") == 84 && lampCol("pad:1", "green") == 100 && lampCol("pad:1", "blue") == 116 && lampCol("pad:16", "red") == 99 && lampCol("pad:16", "green") == 115 && lampCol("pad:16", "blue") == 131,
+              "each pad's three lamps by color from the map");
+        check(lampCol("button:101", "green") == 66 && lampCol("button:101", "red") == 74 && lampCol("button:108", "green") == 73 && lampCol("button:108", "red") == 81,
+              "the ZONE buttons' green and red lamps by color from the map");
+        check(lampCol("pad:4", "green") == 103 && !lampCol("pad:1", "yellow") && !lampCol("play", "green") && !lampCol("button:1", "green"),
+              "a control written with only `lamp` has no colored lamps, and an unknown color is absent");
+        // The confirmed mapping (docs/fantom-0.md #lamps): 41 is WRITE and 45 MENU, and neither it, LPF, HPF,
+        // BPF (37-39), PKG (40) nor TEMPO (1) has a control in the map yet, so no control carries their lamp.
+        std::vector<uint16_t> used;
+        for(const auto& c : fantom.controls) if(c.lamp) used.push_back(*c.lamp);
+        for(uint16_t gratis : {1u, 37u, 38u, 39u, 40u, 41u, 45u})
+            check(std::find(used.begin(), used.end(), gratis) == used.end(),
+                  "WRITE, MENU, LPF, HPF, BPF, PKG and TEMPO are no control in the map yet (lamp " + std::to_string(gratis) + " unused)");
         check(PanelMap::parse(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "lamp": 1023})")).controls[0].lamp == 1023, "a switch's lamp");
         check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "lamp": 1024})")) && refused(mapJson(R"({"kind": "encoder", "id": 1, "control": "jog", "lamp": 3})")), "a lamp past 1023, or on an encoder");
+        // `lamps`, a switch's lamps by color: a single `lamp` parses as before (that field is unchanged), a
+        // switch's three colors resolve, two colors resolve, and an unknown color, a past-1023 one, a color
+        // given twice, `lamps` on a non-switch and an empty `lamps` are all refused.
+        check(PanelMap::parse(mapJson(R"({"kind": "switch", "id": 1, "control": "pad:1", "lamp": 84, "lamps": {"red": 84, "green": 100, "blue": 116}})")).controls[0].lamps.at("red") == 84, "a switch's three lamps by color");
+        check(PanelMap::parse(mapJson(R"({"kind": "switch", "id": 1, "control": "button:101", "lamp": 66, "lamps": {"green": 66, "red": 74}})")).controls[0].lamps.size() == 2, "two lamps by color on a switch");
+        check(PanelMap::parse(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "lamp": 3})")).controls[0].lamp == 3, "a control with one lamp parses as before");
+        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "pad:1", "lamps": {"red": 84, "purple": 5}})")), "an unknown lamp color is refused");
+        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "pad:1", "lamps": {"red": 1024}})")), "a lamp past 1023 in colors");
+        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "pad:1", "lamps": {"red": 84, "red": 5}})")), "a color given twice");
+        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "pad:1", "lamps": {}})")), "lamps with no color");
+        check(refused(mapJson(R"({"kind": "encoder", "id": 1, "control": "jog", "lamps": {"red": 3}})")), "lamps on an encoder");
         {
             // A normally-closed pedal: `invert` reads an analog position or a switch's press the other way round.
             const auto inv = PanelMap::parse(mapJson(R"({"kind": "analog", "id": 3, "control": "footswitch:1", "invert": true}, {"kind": "switch", "id": 5, "control": "footswitch:2", "invert": true},

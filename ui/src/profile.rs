@@ -100,7 +100,7 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::topbar::Show;
+    use crate::topbar::{MeterSettings, Show};
     use serde_json::json;
 
     #[test]
@@ -153,6 +153,7 @@ mod tests {
         assert!(!p.on_device && !p.text_on_screen && !p.audio_fixed);
         assert!(p.on_screen_keyboard, "no keys or notes group: the on-screen keyboard is offered");
         assert_eq!((p.memory, p.frame_rate()), (0, 0));
+        assert_eq!(p.top_bar, MeterSettings { cpu: Show::Both, ram: Show::Both }, "no topBar field: today's look, both");
         assert!(p.apps.is_empty() && p.controls.is_empty());
     }
 

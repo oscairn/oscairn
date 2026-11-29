@@ -344,6 +344,10 @@ target_link_libraries(oscairn-install-memory-test PRIVATE oscairn_control)
 add_dependencies(oscairn-install-memory-test samplepack_cli)
 add_test(NAME control-install-memory COMMAND oscairn-install-memory-test "${SAMPLEPACK_CLI}" "${CMAKE_CURRENT_SOURCE_DIR}/control/types/org.oscairn.sample-types")
 set_tests_properties(control-install-memory PROPERTIES TIMEOUT 120)
+# The list of packages a release ships is well-formed, and ships the Sample's types package with the
+# included Sampler.
+add_executable(oscairn-preinstall-list-test control/tests/preinstalled_list.cpp)
+add_test(NAME control-preinstalled-list COMMAND oscairn-preinstall-list-test "${CMAKE_CURRENT_SOURCE_DIR}/../tools/preinstalled.txt")
 
 add_executable(oscairn-note-end-legato-test engine/tests/note_end_legato.cpp)
 target_link_libraries(oscairn-note-end-legato-test PRIVATE oscairn_engine)

@@ -473,3 +473,29 @@ fn manage_by_touch() {
     let sent = saved(&mut f, "manage-touch-1");
     assert!(!names_of(&sent, 0).contains(&first[1]) && names_of(&sent, 0).len() == first.len() - 1, "the tapped slot is the one removed: {:?}", names_of(&sent, 0));
 }
+
+// Export is the engine's library.export of the setlist open: Manage > Setlist > Export... opens the file chooser over the
+// screen (the folder it starts in set for the test), a name is typed on the keyboard, and "Save here" asks the engine for the
+// archive to that file, as the Library's chooser does.
+#[test]
+fn a_setlist_is_exported_from_the_file_chooser() {
+    let dir = std::env::temp_dir().join(format!("oscairn-ui-setlist-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut f = fixture("manage-export", 2);
+    crate::shell::setlist_files_dir(dir.clone());
+    manage(&mut f, "Setlist", "Export..."); // the file chooser: Up, then what a save asks for
+    assert_eq!(offered(&f).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["‹ Up", "Name", "Save here"]);
+    // A name, on the keyboard; the chooser shows it is a name to save as.
+    choose(&mut f, "Name");
+    assert_eq!(f.screen.ui.global::<KeyboardState>().get_title(), "The file's name");
+    type_text(&f, "Stage Pack");
+    assert!(offered(&f).iter().map(|r| r.0.as_str()).collect::<Vec<_>>().contains(&"Save here"), "the chooser is back after a name");
+    // Save here: the archive is the setlist, to the file.
+    choose(&mut f, "Save here");
+    let export = f.engine.request();
+    assert_eq!((export["method"].as_str(), export["params"]["id"].as_str()), (Some("library.export"), Some("manage-export-1")), "{export}");
+    assert_eq!(export["params"]["file"], dir.join("Stage Pack.olib").display().to_string());
+    f.reply(&export, json!({"result": {"exported": true, "notes": []}}));
+    assert!(stops(&f)[0].text == "Night 1", "the setlist is still the one shown");
+}

@@ -279,7 +279,7 @@ fn pictures_of_every_screen_with_the_chrome() {
             shoot(&mut f, "part");
             shell::act(Action::End(1));
             shell::act(Action::End(1));
-            shell::act(Action::Move { pane: None, by: -2 });
+            shell::act(Action::Move { pane: None, by: -3 });
             shell::act(Action::Confirm(None));
             shoot(&mut f, "chain");
             shell::act(Action::Move { pane: None, by: 1 });

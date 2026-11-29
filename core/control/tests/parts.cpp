@@ -2195,6 +2195,68 @@ namespace
         check(near(y.l[0], 0), "nothing on plays: " + std::to_string(y.l[0]));
     }
 
+    // Issue 14: a part has three states a scene stores. Mute silences audio only, the notes still
+    // reach the engine; input off takes no new notes and lets held ones end; a plugin off is not
+    // run once rung out, costs no CPU then, keeps its memory and its state.
+    void partStates(const char* fixture, const fs::path& root)
+    {
+        Session s(48000, frames);
+        const auto a = s.add("a", fixture, "org.kick.test.synth"), b = s.add("b", fixture, "org.kick.test.synth"), c = s.add("c", fixture, "org.kick.test.synth");
+        s.setParameter(a, 7, .25); s.setParameter(b, 7, .5); s.setParameter(c, 7, .125);
+        const auto pa = s.addPart("A"), pb = s.addPart("B"), pc = s.addPart("C");
+        s.insertIntoPart(pa, 0, a); s.insertIntoPart(pb, 0, b); s.insertIntoPart(pc, 0, c); s.commit();
+        Audio x;
+        const auto input = [&](uint32_t part) { for(const auto& w : s.wires()) if(w.part == part && w.kind == WireKind::Notes && w.from == graphInput) return w.id; return 0u; };
+
+        // Muted, a held note still reaches the engine: unmuted mid-note, its sound is heard.
+        s.setPartLevel(pa, 1, true); s.setPartLevel(pb, 0, false); s.setPartLevel(pc, 0, false);
+        s.note(true, 60, 1); x.run(s); x.run(s);
+        check(near(x.l[0], 0), "muted: silent: " + std::to_string(x.l[0]));
+        s.setPartLevel(pa, 1, false); x.run(s); x.run(s);
+        check(near(x.l[0], .25), "unmuted mid-note: the note is heard: " + std::to_string(x.l[0]));
+        s.note(false, 60, 0); x.run(s);
+        s.setPartLevel(pb, 1, false); s.setPartLevel(pc, 1, false);
+
+        // A scene stores all three, and recalling it applies each.
+        const auto base = s.addScene("Base");
+        s.setPartLevel(pa, 1, true); s.setWireEnabled(input(pb), false); s.setNodeEnabled(c, false); s.commit();
+        const auto states = s.addScene("States");
+        s.selectScene(base); x.run(s);
+        s.note(true, 60, 1); x.run(s); x.run(s);
+        check(near(x.l[0], .875), "the base: all three sound: " + std::to_string(x.l[0]));
+        s.selectScene(states); x.run(s); x.run(s);
+        check(near(x.l[0], .625), "the states with a note held: A muted, B and C's held notes play on: " + std::to_string(x.l[0]));
+        s.note(false, 60, 0); x.run(s); s.note(true, 62, 1); x.run(s); x.run(s);
+        const auto g = s.graphState();
+        bool inputOff = false;
+        for(const auto& w : g.wires) if(w.part == pb && w.kind == WireKind::Notes && w.from == graphInput && !w.enabled) inputOff = true;
+        bool muted = false; for(const auto& p : g.parts) if(p.id == pa) muted = p.mute;
+        check(near(x.l[0], 0) && muted && inputOff && g.disabled.count(c), "the states with a new note: muted, input off and plugin off all take it: " + std::to_string(x.l[0]));
+        s.note(false, 62, 0);
+        for(int i = 0; i < int(48000 * 3.2 / frames) && s.graphState().ringing.count(c); ++i) x.run(s);
+        check(!s.graphState().ringing.count(c), "the plugin off has rung out");
+
+        // Rung out, it is not run: no CPU, its memory kept, its state kept.
+        const auto off = s.estimate();
+        s.selectScene(base); x.run(s);
+        const auto on = s.estimate();
+        check(off.cpu < on.cpu && off.memory == on.memory, "off and rung out: less CPU, the same memory: " + std::to_string(off.cpu) + " " + std::to_string(on.cpu));
+        s.note(true, 64, 1); x.run(s); x.run(s);
+        check(near(x.l[0], .875) && near(s.parameter(c, 7), .125), "on again: the same sound, no reload: " + std::to_string(x.l[0]));
+        s.note(false, 64, 0); x.run(s);
+
+        // Saved and loaded, the scene brings the same three.
+        s.savePerformance((root / "part-states").string());
+        Session t(48000, frames);
+        t.loadPerformance((root / "part-states").string());
+        t.selectScene(states); Audio y; y.run(t);
+        const auto h = t.graphState();
+        bool loadedMute = false; for(const auto& p : h.parts) if(p.id == pa) loadedMute = p.mute;
+        check(loadedMute && h.disabled.count(c), "the loaded scene recalls the mute and the plugin off");
+        t.note(true, 60, 1); y.run(t); y.run(t);
+        check(near(y.l[0], 0), "and the input off: nothing sounds: " + std::to_string(y.l[0]));
+    }
+
     // The control tree: a Super control drives an Assign control, which drives a gain and (reversed)
     // a part's level; the Super also moves another gain around where it was. Values, loops,
     // last-moved-wins, scenes and saving.
@@ -2920,6 +2982,7 @@ int main(int argc, char** argv)
         sceneZones(argv[1], temp.path);
         sceneSwitching(argv[1], temp.path);
         onOff(argv[1], temp.path);
+        partStates(argv[1], temp.path);
         performanceChange(argv[1], temp.path);
         stuckRingOut(temp.path);
         hardwarePanic(argv[1], temp.path);

@@ -553,6 +553,8 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
         };
         app.part.keys = profile.on_screen_keyboard;
         app.routing.offer_keyboard(profile.on_screen_keyboard);
+        app.routing.offer_windows(!profile.on_device);
+        app.chain.offer_windows(!profile.on_device);
         app.routing.set_collapsed(crate::settings::routing_collapsed());
         app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());

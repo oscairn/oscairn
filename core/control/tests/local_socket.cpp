@@ -305,7 +305,7 @@ namespace
                 check(at >= k.minMs && at < k.maxMs, std::string(k.closes ? "the host is asked to close it" : "the host is asked to kill it") + " at " + std::to_string(at) + " ms (saves " + std::to_string(k.saves) + ")");
                 check((killAt >= 0) == !k.closes, "the kill is asked only when it did not end");
             }
-            control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(2000)); // so the count of clients below is the host's alone
+            control.disconnect(); saver.disconnect(); // so the count of connections below is the host's alone
         });
         for(int i = 0; i < 500 && f.server.clients() != 1; ++i) { f.tick(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } // clients that left are counted out as the server polls
         check(f.server.clients() == 1, "the host remains");

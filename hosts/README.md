@@ -23,6 +23,9 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   launcher attaches to a running engine or starts the bundled helper. Its destruction
   leaves that helper alive. Concurrent launches share one engine per plugin directory and audio configuration.
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
+- `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
+  session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
+  which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). These still use `juce_core` (JSON, files, strings), no JUCE UI module; removing that is the non-UI JUCE batch (#281, #283).
 - `standalone/`: `Oscairn`, the desktop UI and panel layouts. It starts at Home
   ([launching](#launching)). It starts or reconnects to a helper by default through
   cached `RemoteControl`. `--in-process` runs audio in the UI process; `--connect SOCKET`
@@ -130,7 +133,7 @@ The control API's `audio.devices` and `audio.set` ([control protocol](../docs/co
 list the devices and choose the device, sample rate and buffer size while the engine runs; the
 choice is saved in the data folder (`audio.json`) and wins over the profile, `--buffer-frames`
 and the CMake setting at the next start (a profile's device with its channel map stays fixed).
-The Settings app's **Audio** page uses them (below). When the device restarts at another sample
+The Rust Settings app's **Audio** page uses them ([Rust UI](../docs/rust-ui.md)). When the device restarts at another sample
 rate (its rate changed from outside, for example in macOS's Audio MIDI Setup), playback is
 silent while the engine activates every plugin again at the new rate on its control thread,
 keeping their state, and then goes on (`Session::setSampleRate`); the log says
@@ -148,17 +151,16 @@ The offline renderer is independent: it defaults to 512 frames at 48 kHz and acc
 ### Launching
 
 `--profile NAME|FILE` names the device the app runs on ([RFC 0024](../docs/rfcs/0024-device-profiles.md)):
-`qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `standalone/profiles/`), or a profile file
+`qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `common/profiles/`), or a profile file
 ([schema](../docs/profile.schema.json)). Without it the app makes a profile of the computer.
 A panel profile fills the display with no title or menu bar and shows its screen's layout; its
 `apps` decide Home's tiles and the Apps menu; its block is the audio request. `--layout` still overrides the
 layout for a run (on the desktop, `--profile kick` shows the KICK's screen, full screen).
 
-**Apps → Settings...** opens the Settings app (below) where it runs (against an engine on a
-socket); with `--in-process` it is disabled, there being no app to open. The Settings app's
+Settings is the Rust UI's app (the JUCE Settings app process is gone, #285). Its
 Signing keys page lists the
 signing keys ([RFC 0006](../docs/rfcs/0006-packages-and-portability.md#signatures)) by name and
-fingerprint, never a private key, and makes one. **Export Performance...** (and the Library's Export) asks
+fingerprint, never a private key, and makes one. **Export Performance...** asks
 whether to sign: Not signed unless a key is chosen, or **Make a key...**; the item and the
 whole archive are then signed. Installing names the archive's signer, and whether this device
 trusts the key.
@@ -168,7 +170,7 @@ External MIDI controllers have profiles of their own ([RFC 0024](../docs/rfcs/00
 its buttons not described yet) and `modx-m-usb` (estimated) are built in, and `--controller FILE`, given as
 often as wanted, adds one or replaces the built-in of its id; the app passes those files to the
 engine it starts (`oscairn-engine --controller FILE`), which reads the profiles itself. Where
-two profiles match an input, the Settings app's **MIDI controllers** page chooses between them
+two profiles match an input, the Settings app's (the Rust UI's) **MIDI controllers** page chooses between them
 (or none, or each by MIDI channel), and ignores a port; the engine keeps both per port name in
 its data folder and plays them at once. Until a choice is made the first by id takes it.
 A port the profile marks `ignore` (a duplicate, like the SMK37's `-Private`) is left out by
@@ -200,9 +202,9 @@ went with the Groovebox, #358);
 it is the device's cabling, not saved with the Performance.
 
 The app starts at **Home** ([RFC 0030](../docs/rfcs/0030-system-shell-launcher-and-navigation.md)):
-a top bar and the apps as tiles, each with a line of its state: Performance, Library, Setlist
-and Settings, those the profile offers (the computer's and the KICK's offer all four;
-Settings' tile is there where the app runs as a process). In the desktop layout, Home is the window's content: Performance opens in its place (its
+a top bar and the apps as tiles, each with a line of its state: Performance, Library and
+Recordings, those the profile offers (this JUCE Home; the Rust UI's Home, which is the product's,
+also has Setlist and Settings). In the desktop layout, Home is the window's content: Performance opens in its place (its
 toolbar has a Home button), and the other apps open in their own windows; **Apps → Home** goes
 back. In a panel layout, Home covers the screen, and each app opens on the screen in a frame whose top
 bar has its name and a Home icon. Back goes Home for now. The Performance app opens in **Play**, for the stage: the scenes, a row of knobs
@@ -238,74 +240,11 @@ app opens there.
 
 ### Apps as processes
 
-The Setlist is a program of its own, `Oscairn Setlist` ([RFC 0022](../docs/rfcs/0022-apps-and-requests.md)
-step 2), in `standalone/apps/setlist/` with its manifest (`app.json`). The build puts each app's
-folder (the manifest and its build) in `Apps/` beside the app (inside the macOS bundle; on
-Linux installed as `share/oscairn/apps`), and the shell reads the manifests there at start.
-`AppProcesses` (`standalone/AppProcesses.h`) supervises them:
-
-- **Started** when opened, or when another app sends it something (the Library's **Add to
-  setlist**), with a connection the engine makes for it (`apps.connect`, [control
-  protocol](../docs/control-protocol.md#apps)), held to its manifest's `permissions`
-  ([permissions](../docs/control-protocol.md#permissions)), as its descriptor 3 (`OSCAIRN_CONTROL_FD`), its
-  data folder (`OSCAIRN_APP_DATA`, `AppData/<id>/` in the data folder) and the actions the shell
-  answers (`OSCAIRN_ACTIONS`). It never sees the control socket. Its stdout and stderr are
-  appended to `Logs/apps/<id>.log` in the data folder, started afresh past 1 MB when it starts.
-- **Shown** on the desktop as its own window, brought forward when its tile or Apps menu item is
-  chosen (the shell's `oscairn.app.show` request, which every app answers). On macOS the shell
-  then makes the app the active app (`AppProcesses_mac.mm`), as macOS brings another process's
-  window in front of the active app's only then; when it quits, macOS hands back. On a panel the
-  shell keeps a frame under its top bar and the app's window, without a title bar, is put over
-  it; nothing from the app is drawn by the shell. A separate window above the shell's is
-  step 2's stand-in for the device's display path (RFC 0022 step 6).
-- **Crashed** (or over its manifest's `memory.max`, read every 100 ms): a notice across the top
-  says so, with **Details** (its log); the app in front is started again at once and comes back
-  where it was (the Setlist keeps the entry playing in its data folder). Past 3 restarts a
-  minute it stays closed, with **Open again**. An app behind is started when next opened. On
-  macOS apps start with `-ApplePersistenceIgnoreState YES`: else AppKit meets an app stopped
-  soon after it started with a modal offer to reopen its windows, which holds it, quit included.
-- **Hung:** the engine pings each app every second. Silent 5 seconds in front: "not
-  responding", with **Wait** and **Close** (which stops it and starts it again); 10 seconds
-  behind: stopped.
-- **Closed** by the musician (its window's close): it quits, which is not a crash. Quitting the
-  shell stops its apps.
-
-The Setlist asks for picks (Add) and Play's Previous and Next through the shell, and takes
-Performances sent to it, all through the engine (`oscairn.send.performance`,
-`oscairn.step.setlist`, `oscairn.send.setlist.entry`). Apps run as processes only against an
-engine on a socket: with `--in-process` the Setlist is not offered. `desktop-apps` checks all of
-this offline against a socket session.
-
-Settings is one too, `Oscairn Settings` in `standalone/apps/settings/` (its
-[README](standalone/apps/settings/README.md) says how to add a page), granted `system` alone.
-The shell hands it the device's profile (`OSCAIRN_PROFILE`, from `--profile`), and it shows the
-pages that apply there: each page in `Pages.cpp` says where (the OS, a device or the desktop, the
-profile's hardware), and a page a build leaves out is left out of the list. Wide with a mouse,
-the list is a column beside the page; narrow or with touch, the list, then the page with Back.
-Built so far: **Audio**, the output device, the input device where the engine opens inputs, the
-sample rate and the buffer size from `audio.devices`, each applied with `audio.set` off the
-message thread; where the device came from and any device passed over are said under it, a
-device the profile fixes is shown so and cannot be chosen, a refused change says why under it,
-and it is listed again when the status's `audioDevice`, `sampleRate`, `bufferSize` or
-`audioDeviceList` change. **MIDI controllers**, everywhere: a row per MIDI input with its
-controller profile (Automatic, None, each that fits, or each of them by MIDI channel) and an
-Ignore switch, what the port is under it, changed with `controllers.choose` and
-`controllers.ignore` and listed again when the status's `midiPortList` changes. **Package
-repositories**, everywhere: each repository by name, address and root key fingerprint, with an on/off
-switch and Remove for the user's own (the official and the device's can be turned off, never
-removed), and **Add a repository...** for an https:// address alone, listed first with
-`packages.list`, its root key's fingerprint and the name that key signed asked about before it
-is trusted, a non-https address refused before the engine is asked (a file goes through the
-Library's Install... > File).
-`desktop-settings` checks the pages per profile, the Audio page on an
-app connection granted `system` against a socket session whose audio host is a stand-in (no
-device opened), the MIDI controllers page against the engine's own controllers on input names,
-the Package repositories page against the same session with the web a stand-in transport serving
-a signed folder,
-the connection allowed `audio.set` and refused `graph.add`, and the app started
-as a process. Not yet: permissions per app connection (step 4),
-packaging (step 5), sandboxing (step 6), and handing an app a fresh connection after an engine
-restart (it quits and the shell starts it again instead).
+RFC 0022's apps that run as programs of their own have no built-in instance any more: the JUCE Setlist
+and Settings app processes, their supervisor (`AppProcesses`) and their manifests are gone (#285), the Rust
+UI having both screens. The engine still reads app manifests (`common/AppManifest.h`: `Apps/` beside the
+program, else `share/oscairn/apps`) for the memory an always-available app reserves
+(`SessionSetup.cpp`); none ships.
 
 `-DOSCAIRN_STANDALONE=ON` builds both the desktop and helper. To build only the live
 engine, use `-DOSCAIRN_ENGINE=ON`. Both options default to OFF. JUCE is downloaded for
@@ -487,22 +426,6 @@ in bounded intervals, keeping JUCE timers and native device events active withou
 GUI application. Screenshots also check that reopened tempo controls display the engine's
 current tempo. The smoke test is silent; it does not establish perceptual audio quality
 or test physical MIDI inputs.
-
-## Window order test (opt-in, macOS)
-
-`desktop-window-order` starts the real app with `--audio null --app settings` in fresh folders
-and reads the window server: Settings, its own process, must be the active app with its window
-over the shell's (the shell hands activation over when an app it shows answers). It puts the
-app's windows on screen and takes the active app and keyboard focus for a few seconds, so a
-plain `ctest` skips it; set `OSCAIRN_WINDOW_TESTS=1` to run it, when nobody is using the Mac:
-
-```sh
-OSCAIRN_WINDOW_TESTS=1 ctest --test-dir build -R '^desktop-window-order$' --output-on-failure
-```
-
-It is skipped too when the shell never became the active app (another app was in use as it
-started), since then it had nothing to hand over.
-
 
 ## Managed desktop lifecycle
 

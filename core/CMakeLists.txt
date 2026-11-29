@@ -63,7 +63,7 @@ add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
 add_executable(oscairn-hardware-service-test hardware/tests/service.cpp)
 target_link_libraries(oscairn-hardware-service-test PRIVATE oscairn_hardware_sim)
 add_test(NAME hardware-service COMMAND oscairn-hardware-service-test "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json"
-    "${PROJECT_SOURCE_DIR}/hosts/standalone/profiles")
+    "${PROJECT_SOURCE_DIR}/hosts/common/profiles")
 add_executable(oscairn-hardware-plugin-test hardware/tests/plugin.cpp)
 target_link_libraries(oscairn-hardware-plugin-test PRIVATE oscairn_hardware_sim)
 add_dependencies(oscairn-hardware-plugin-test oscairn-hardware-fixture)

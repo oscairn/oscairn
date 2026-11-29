@@ -9,16 +9,14 @@
 // - The rich views a plugin describes, on the Panel and the Desktop (RFC 0019).
 // - Installing from a repository by its https:// address, or its folder (RFC 0031).
 //   oscairn_desktop_gaps_test PLUGIN_DIR SCANNER THEMES [SNAPSHOTS]
-#include "../Catalog.h"
 #include "../DesktopShell.h"
+#include "../SavePerformance.h"
 #include "../Launcher.h"
 #include "../PlayView.h"
-#include "../Profile.h"
-#include "../LibraryPane.h"
+#include "../../common/Profile.h"
 #include "../Panel.h"
 #include "../ParameterGrid.h"
 #include "../PartsView.h"
-#include "../Setlist.h"
 #include "../SigningKeys.h"
 #include "EngineProcess.h"
 #include "oscairn/local_socket.h"
@@ -398,7 +396,7 @@ int main(int argc, char** argv)
                 engine.setClockOutputs({});
             }
             // Signing on export (RFC 0006): off by default; a key made from the export's choices,
-            // chosen, signs the archive, whose signer the install dialog then names.
+            // chosen, signs the archive.
             {
                 standalone::ExportChoices choices(engine, true);
                 standalone::setDesktopMode(choices, 1);
@@ -418,133 +416,9 @@ int main(int argc, char** argv)
                     return archive;
                 };
                 const auto plain = exportTo("Plain.olib", {}), signedArchive = exportTo("Signed.olib", choices.key());
-                check(plain.signer.status == "unsigned" && standalone::describeSigner(plain.signer) == "Not signed", "unsigned unless a key is chosen");
+                check(plain.signer.status == "unsigned", "unsigned unless a key is chosen");
                 check(signedArchive.signer.status == "unknown" && signedArchive.signer.key == made.id && engine.soundMessage().find("Signed with stage") != std::string::npos,
                       "signed with the key chosen: " + signedArchive.signer.status + " " + engine.soundMessage());
-                const auto said = standalone::describeSigner(signedArchive.signer);
-                check(said.contains(standalone::fingerprint(made.id)) && said.contains("not a key you trust"), "the install dialog names its signer by fingerprint: " + said.toStdString());
-                // A large archive's install dialog: the theme's background, the items scrolling in a
-                // viewport between the options and the buttons, every row full height.
-                {
-                    Control::Archive big = signedArchive;
-                    big.items.clear();
-                    for(int i = 0; i < 40; ++i) { Control::LibraryItem item; item.id = "item-" + std::to_string(i); item.kind = "sound"; item.name = "Sound " + std::to_string(i); big.items.push_back(item); }
-                    Control::Signer build; build.name = "Synth"; build.version = "1.0"; build.platform = "macos-arm64"; build.status = "unsigned";
-                    big.code = {build};
-                    standalone::InstallChoices install(big);
-                    standalone::setDesktopMode(install, 1); install.resized();
-                    const auto view = install.view.getBoundsInParent(), go = install.go.getBoundsInParent(), cancel = install.cancel.getBoundsInParent(), code = install.code.getBoundsInParent();
-                    bool inList = install.items.size() == 40, fullRows = true;
-                    for(auto* b : install.items) { inList = inList && b->getParentComponent() == &install.list; fullRows = fullRows && b->getHeight() == 30; }
-                    check(install.getHeight() <= 630 && install.view.getViewedComponent() == &install.list && inList && fullRows && install.list.getHeight() == 26 + 40 * 30 + 4 + 26 + 30 && view.getHeight() < install.list.getHeight(),
-                          "the items scroll in a viewport, every row full height");
-                    check(install.headings.size() == 2 && install.headings[1]->getText() == "Plugins" && install.plugins.size() == 1 && install.plugins[0]->getParentComponent() == &install.list &&
-                              install.plugins[0]->getText() == "Synth 1.0 (macos-arm64): Not signed" && install.plugins[0]->getBounds().getY() == 26 + 40 * 30 + 4 + 26,
-                          "under Plugins, after the items, each build with who signed it: " + install.plugins[0]->getText().toStdString());
-                    check(install.getLocalBounds().contains(go) && install.getLocalBounds().contains(cancel) && view.getBottom() <= code.getY() && code.getBottom() <= go.getY() && install.go.getButtonText() == "Install anyway",
-                          "the warning and the buttons stay in view below the items");
-                    const auto image = install.createComponentSnapshot(install.getLocalBounds());
-                    check(image.getPixelAt(2, 2) == standalone::ink(standalone::Ink::Background), "the dialog paints the theme's background");
-                    snapshot(install, "install-many");
-                }
-                // A plugin package: its builds under Plugins, each with its signer, and no choice of
-                // how to install, since it has no items.
-                {
-                    Control::Archive plugin = signedArchive;
-                    plugin.kind = "plugin"; plugin.items.clear();
-                    Control::Signer trusted; trusted.name = "Synth"; trusted.version = "2.0"; trusted.platform = "macos-arm64"; trusted.status = "trusted"; trusted.key = made.id; trusted.keyName = "Maker";
-                    Control::Signer revoked = trusted; revoked.platform = "linux-arm64"; revoked.status = "revoked";
-                    plugin.code = {trusted, revoked};
-                    standalone::InstallChoices install(plugin);
-                    standalone::setDesktopMode(install, 1); install.resized();
-                    std::vector<std::string> shown;
-                    for(auto* c : install.list.getChildren()) if(auto* l = dynamic_cast<juce::Label*>(c)) shown.push_back(l->getText().toStdString());
-                    const auto print = standalone::fingerprint(made.id).toStdString();
-                    const std::vector<std::string> want{"Plugins", "Synth 2.0 (macos-arm64): Signed by Maker (" + print + "), a key you trust",
-                                                        "Synth 2.0 (linux-arm64): Signed by Maker (" + print + "), which is revoked, not installed"};
-                    check(shown == want && install.pluginPackage && install.items.isEmpty() && !install.own.isVisible() && !install.locked.isVisible() && install.go.getButtonText() == "Install",
-                          "a plugin package lists its plugins under Plugins with their signers, without a choice of how: " + (shown.size() > 1 ? shown[1] : std::string()));
-                    snapshot(install, "install-plugin");
-                    // Under the GPL: its license, and a link to its source at the commit it names.
-                    plugin.license = "GPL-3.0-or-later"; plugin.sourceUrl = "https://github.com/oscairn/setbfree"; plugin.sourceRevision = "v0.8.13-oscairn.1";
-                    standalone::InstallChoices licensed(plugin);
-                    standalone::setDesktopMode(licensed, 1); licensed.resized();
-                    std::vector<std::string> labels;
-                    for(auto* c : licensed.list.getChildren()) if(auto* l = dynamic_cast<juce::Label*>(c)) labels.push_back(l->getText().toStdString());
-                    check(labels.size() == 5 && labels[3] == "License" && labels[4] == "GPL-3.0-or-later" && licensed.source.isVisible() &&
-                          licensed.source.getURL().toString(false) == "https://github.com/oscairn/setbfree" &&
-                          licensed.source.getButtonText() == "Source: https://github.com/oscairn/setbfree at v0.8.13-oscairn.1" && licensed.source.getBottom() <= licensed.list.getHeight(),
-                          "a plugin package under the GPL shows its license and a link to its source: " + licensed.source.getButtonText().toStdString());
-                    snapshot(licensed, "install-plugin-license");
-                }
-                // An archive of both kinds, mixed: its Performances under one heading, then its
-                // Sounds under another, in the archive's order, no kind after a name; still all ticked.
-                {
-                    Control::Archive mixed = signedArchive;
-                    mixed.items.clear(); mixed.code.clear();
-                    for(const auto& [kind, name] : std::vector<std::pair<std::string, std::string>>{{"sound", "Bass"}, {"performance", "Set A"}, {"sound", "Keys"}, {"performance", "Set B"}, {"sound", "Pad"}})
-                    {
-                        Control::LibraryItem item; item.id = name; item.kind = kind; item.name = name; mixed.items.push_back(item);
-                    }
-                    standalone::InstallChoices install(mixed);
-                    standalone::setDesktopMode(install, 1); install.resized();
-                    std::vector<std::string> shown, focus;
-                    bool ticked = true, idsInOrder = true;
-                    for(auto* c : install.list.getChildren())
-                    {
-                        if(auto* l = dynamic_cast<juce::Label*>(c)) shown.push_back("# " + l->getText().toStdString());
-                        if(auto* b = dynamic_cast<juce::ToggleButton*>(c)) { shown.push_back(b->getButtonText().toStdString()); ticked = ticked && b->getToggleState(); }
-                    }
-                    for(auto* c : install.createFocusTraverser()->getAllComponents(&install))
-                        if(c->getParentComponent() == &install.list) focus.push_back(dynamic_cast<juce::Label*>(c) ? "# " + dynamic_cast<juce::Label*>(c)->getText().toStdString() : dynamic_cast<juce::Button*>(c)->getButtonText().toStdString());
-                    const std::vector<std::string> want{"# Performances", "Set A", "Set B", "# Sounds", "Bass", "Keys", "Pad"};
-                    for(size_t i = 0; i < install.ids.size() && i < 5; ++i) idsInOrder = idsInOrder && install.ids[i] == std::vector<std::string>{"Set A", "Set B", "Bass", "Keys", "Pad"}[i];
-                    check(shown == want && ticked && install.ids.size() == 5 && idsInOrder, "the install items under a heading for each kind, Performances first, no suffixes");
-                    std::vector<juce::Component*> keys, toggles(install.items.begin(), install.items.end());
-                    for(auto* c : juce::KeyboardFocusTraverser().getAllComponents(&install)) if(c->getParentComponent() == &install.list) keys.push_back(c);
-                    check(focus == want && keys == toggles, "Tab goes down the items in order, and a screen reader reads each heading before its items");
-                    snapshot(install, "install-mixed");
-                }
-                // A Performance with many parts and scenes to import from: the dialog no taller than
-                // the screen, the headings and toggles scrolling in a viewport, the buttons below it.
-                {
-                    Control::PerformanceContents held;
-                    for(uint32_t i = 1; i <= 30; ++i) held.parts.push_back({i, "Part " + std::to_string(i), i == 30});
-                    for(uint32_t i = 1; i <= 20; ++i) held.scenes.push_back({i, "Scene " + std::to_string(i)});
-                    standalone::ImportChoices choose(held, 600);
-                    standalone::setDesktopMode(choose, 1); choose.resized();
-                    const auto view = choose.view.getBoundsInParent(), import = choose.import.getBoundsInParent(), cancel = choose.cancel.getBoundsInParent();
-                    bool inList = choose.partsHeading.getParentComponent() == &choose.list && choose.scenesHeading.getParentComponent() == &choose.list;
-                    for(auto* b : choose.parts) inList = inList && b->getParentComponent() == &choose.list;
-                    for(auto* b : choose.scenes) inList = inList && b->getParentComponent() == &choose.list;
-                    check(choose.getHeight() <= 600 && choose.view.getViewedComponent() == &choose.list && inList && choose.list.getHeight() == 26 + 30 * 30 + 30 + 20 * 30 && view.getHeight() < choose.list.getHeight(),
-                          "the import list scrolls in a viewport, the dialog within the screen: " + std::to_string(choose.getHeight()));
-                    check(choose.getLocalBounds().contains(import) && choose.getLocalBounds().contains(cancel) && import.getBottom() <= 600 && !view.isEmpty() && view.getBottom() <= import.getY() && choose.import.isVisible() && choose.cancel.isVisible(),
-                          "the import buttons stay on the screen, below the list");
-                    // Tab goes down the toggles in order, then Cancel and Import; a screen reader
-                    // reads each heading before its toggles.
-                    std::vector<juce::Component*> keys, read{&choose.partsHeading};
-                    for(auto* b : choose.parts) { keys.push_back(b); read.push_back(b); }
-                    read.push_back(&choose.scenesHeading);
-                    for(auto* b : choose.scenes) { keys.push_back(b); read.push_back(b); }
-                    for(auto* b : {&choose.cancel, &choose.import}) { keys.push_back(b); read.push_back(b); }
-                    auto mine = [&](std::vector<juce::Component*> all) { std::erase_if(all, [&](auto* c) { return std::find(read.begin(), read.end(), c) == read.end(); }); return all; };
-                    check(mine(juce::KeyboardFocusTraverser().getAllComponents(&choose)) == keys && mine(choose.createFocusTraverser()->getAllComponents(&choose)) == read,
-                          "the import toggles and buttons take focus in order, each heading read before its toggles");
-                    Control::PerformanceContents few; few.parts = {{1, "Lead", false}, {2, "Pad", false}};
-                    standalone::ImportChoices small(few, 600);
-                    check(small.getHeight() == 2 * 30 + 100 && !small.scenesHeading.isVisible(), "a short import list is as tall as it needs");
-                    for(const auto* name : {"import-many", "import-many-scrolled"})
-                    {
-                        if(argc < 5) break;
-                        juce::Image image(juce::Image::ARGB, choose.getWidth(), choose.getHeight(), true);
-                        juce::Graphics g(image); g.fillAll(standalone::ink(standalone::Ink::Background)); // the dialog's background
-                        choose.paintEntireComponent(g, true);
-                        const juce::File out{juce::String(argv[4]) + "-" + name + ".png"};
-                        out.deleteFile(); juce::FileOutputStream stream(out); juce::PNGImageFormat().writeImageToStream(image, stream);
-                        choose.view.setViewPosition(0, choose.scenesHeading.getY() - 120); // the last parts and the Scenes heading
-                    }
-                }
             }
             // Asking before an app opens (RFC 0025): with memory classes, a launch past what is
             // free is refused with the reason; the prepared next entry in the way can go.
@@ -736,26 +610,8 @@ int main(int argc, char** argv)
                 }
                 settle();
             }
-            // The Library reads the library again after a job that may change it, not after the
-            // periodic refresh, which changes nothing.
-            {
-                standalone::Actions actions;
-                tap.reset();
-                standalone::LibraryPane pane(engine, actions, standalone::LibraryPane::Mode::Play);
-                check(wait([&] { return tap.count("library.query") > 0 && !engine.jobRunning(); }), "the Library read once");
-                holdRequests = true;
-                standalone::SoundAction tick; tick.kind = standalone::SoundAction::Refresh;
-                engine.soundAction(std::move(tick));
-                check(wait([&] { return jobHeld.load(); }), "a refresh in flight");
-                juce::MessageManager::getInstance()->runDispatchLoopUntil(400); // the pane looks at least once meanwhile
-                holdRequests = false;
-                check(wait([&] { return !engine.jobRunning() && !jobHeld.load(); }), "the refresh finished");
-                tap.reset();
-                juce::MessageManager::getInstance()->runDispatchLoopUntil(700);
-                check(tap.count("library.query") == 0, "the Library is not read again after a refresh: " + std::to_string(tap.count("library.query")));
-            }
             // Adding a repository at the engine (RFC 0031): the Settings page asks for https://
-            // alone (checked in desktop-settings); the engine itself takes a folder too, for the
+            // alone (the Rust Settings page); the engine itself takes a folder too, for the
             // image's own and the tests' stand-ins. The web here is a stand-in transport serving a
             // folder, so nothing touches the network: a root whose index key does not verify fails
             // for that before its key's trust is asked about, so the page never offers it, nor a
@@ -807,528 +663,6 @@ int main(int argc, char** argv)
                 check(state.state == "failed" && state.error.find("index key is not signed") != std::string::npos && fetches() == before, "a folder's path is read from the folder");
                 repository::setTransport({});
             }
-            // The question when an install is refused for code not trusted here, by the three cases
-            // the refusal tells apart: signed by the key the repository lists as the publisher's,
-            // by a key no one vouches for, and unsigned. Only the last two offer Install anyway.
-            {
-                const std::string listed(64, 'a'), other(64, 'b'), listedId = signing::keyId(listed), otherId = signing::keyId(other);
-                auto refused = [](std::vector<Control::Signer> code) { Control::PackageJob j; j.state = "failed"; j.name = "Oscairn"; j.installed.code = std::move(code); return j; };
-                const Control::Signer byListed{"plugin", "Oscairn Arpeggiator", "0.1.4", "macos-arm64", "unknown", listedId, "", listed}, byOther{"plugin", "Arp", "1.0", "macos-arm64", "unknown", otherId, "", other},
-                    bare{"plugin", "Bare", "2.0", "macos-arm64", "unsigned", "", "", ""}, trusted{"plugin", "Synth", "1.0", "macos-arm64", "trusted", otherId, "Mine", other};
-                const auto vouched = standalone::codeQuestion(refused({byListed, trusted}), "Oscairn", listedId);
-                check(vouched.title == "Trust Oscairn to install plugins?" && vouched.buttons == juce::StringArray{"Trust and install", "Cancel"} && vouched.trust == 1 && vouched.anyway == -1 &&
-                          vouched.keys == std::vector<std::string>{listed} && vouched.message.contains("(Oscairn Arpeggiator 0.1.4) is signed by Oscairn") &&
-                          vouched.message.contains("The repository Oscairn lists this key as Oscairn's") && vouched.message.contains("Key fingerprint: " + standalone::fingerprint(listedId)) &&
-                          !vouched.message.contains(listed) && !vouched.message.contains("Synth 1.0"),
-                      "signed by the key the repository lists: trust the publisher and install, by its fingerprint: " + vouched.message.toStdString());
-                const auto stranger = standalone::codeQuestion(refused({byOther}), "Oscairn", listedId);
-                check(stranger.title == "Install code from an unknown key?" && stranger.buttons == juce::StringArray{"Trust this key", "Install anyway", "Cancel"} && stranger.trust == 1 && stranger.anyway == 2 &&
-                          stranger.keys == std::vector<std::string>{other} && stranger.message.contains("signed by key " + standalone::fingerprint(otherId) + ", which Oscairn does not list as Oscairn's") &&
-                          stranger.message.contains("Anyone could have made it") && stranger.message.contains("runs as a program on this device"),
-                      "signed by a key no one vouches for: trust that key, install anyway, or not, saying the risk: " + stranger.message.toStdString());
-                check(standalone::codeQuestion(refused({byListed}), "Oscairn", {}).title == "Install code from an unknown key?", "with no publisher key listed, no key is vouched for");
-                const auto unsignedCode = standalone::codeQuestion(refused({byListed, bare}), "Oscairn", listedId);
-                check(unsignedCode.title == "Install unsigned code?" && unsignedCode.buttons == juce::StringArray{"Install anyway", "Cancel"} && unsignedCode.anyway == 1 && unsignedCode.trust == -1 &&
-                          unsignedCode.message.startsWith("Bare 2.0 in this package is not signed: nothing says who made it") && unsignedCode.message.contains("runs as a program on this device"),
-                      "unsigned: install anyway or not, saying the risk: " + unsignedCode.message.toStdString());
-            }
-            // Built in: a plugin package not installed whose plugins all come with the app says so,
-            // with nothing to install, unless the repository has a newer version, offered as an update.
-            {
-                auto package = [](const std::string& id, const std::string& version) {
-                    Control::RepositoryPackage p; p.id = p.name = id; p.publisher = "Oscairn";
-                    p.versions.push_back({version, "stable", "", "", "", 0, 0, {{"clap", 1}}, {}});
-                    return p;
-                };
-                Control::PackageJob listing; listing.name = "Oscairn";
-                listing.packages = {package("org.oscairn.delay", "0.1.0"), package("org.oscairn.step-sequencer", "0.3.0"), package("org.oscairn.splitters", "0.1.0"), package("org.oscairn.fm", "0.4.8")};
-                std::map<std::string, std::string> bundled{{"org.oscairn.delay", "0.1.0"}, {"org.oscairn.step-sequencer", "0.2.0"}, {"org.oscairn.split", "0.1.0"}, {"org.oscairn.join", "0.1.0"}};
-                auto offer = [&](const std::vector<standalone::Offer>& all, const std::string& id) {
-                    const auto at = std::find_if(all.begin(), all.end(), [&](const auto& o) { return o.package.id == id; });
-                    return at == all.end() ? standalone::Offer{} : *at;
-                };
-                const auto all = standalone::offers({{"https://packages.oscairn.org", listing}}, {}, bundled);
-                const auto delay = offer(all, "org.oscairn.delay"), sequencer = offer(all, "org.oscairn.step-sequencer"), splitters = offer(all, "org.oscairn.splitters"), fm = offer(all, "org.oscairn.fm");
-                check(delay.builtIn && delay.installed == std::optional<std::string>("0.1.0") && !delay.update && !delay.offered() && standalone::describe(delay).startsWith("Built in  ") && standalone::describe(delay).endsWith("Oscairn"),
-                      "a package that comes with the app, at the repository's version: Built in, nothing to install: " + standalone::describe(delay).toStdString());
-                check(splitters.builtIn && !splitters.offered(), "one of several plugins, each with the app: Built in");
-                check(sequencer.builtIn && sequencer.installed == std::optional<std::string>("0.2.0") && sequencer.update && sequencer.offered() && standalone::describe(sequencer).startsWith("Update to 0.3.0"),
-                      "a newer version in the repository is offered as an update, never installed on its own: " + standalone::describe(sequencer).toStdString());
-                check(!fm.builtIn && !fm.installed && fm.offered(), "one not with the app is offered to install");
-                bundled.erase("org.oscairn.join");
-                check(!offer(standalone::offers({{"https://packages.oscairn.org", listing}}, {}, bundled), "org.oscairn.splitters").builtIn, "not built in unless all its plugins come with the app");
-                Control::InstalledPackage record; record.id = "org.oscairn.step-sequencer"; record.version = "0.3.0"; record.kind = "plugin";
-                const auto installed = offer(standalone::offers({{"https://packages.oscairn.org", listing}}, {{record.id, record}}, bundled), "org.oscairn.step-sequencer");
-                check(!installed.builtIn && installed.installed == std::optional<std::string>("0.3.0") && standalone::describe(installed).startsWith("Installed  "),
-                      "installed from the repository, it is Installed, as any other: " + standalone::describe(installed).toStdString());
-                // Withdrawn by a revocation list (RFC 0031): never the version offered; what is
-                // installed and withdrawn says who withdrew it and why, offering the update, nothing more.
-                auto withdrawnListing = listing;
-                for(auto& p : withdrawnListing.packages)
-                    if(p.id == "org.oscairn.fm") { p.versions.push_back({"0.4.9", "stable", "", "", "", 0, 0, {{"clap", 1}}, {}, {"Oscairn", "a test withdrawal", "2026-11-11"}}); }
-                const auto newer = offer(standalone::offers({{"https://packages.oscairn.org", withdrawnListing}}, {}, bundled), "org.oscairn.fm");
-                check(newer.version.version == "0.4.8" && newer.offered(), "a withdrawn version is never the one offered, a newer one included: " + newer.version.version);
-                Control::InstalledPackage gone; gone.id = "org.oscairn.fm"; gone.version = "0.4.7"; gone.kind = "plugin"; gone.withdrawn = {"Oscairn", "a test withdrawal", "2026-11-11"};
-                const auto stays = offer(standalone::offers({{"https://packages.oscairn.org", listing}}, {{gone.id, gone}}, bundled), "org.oscairn.fm");
-                check(standalone::describe(stays) == "Withdrawn by Oscairn: a test withdrawal  " + juce::String::fromUTF8("·") + "  Update to 0.4.8" &&
-                          standalone::withdrawnSaying(stays) == "org.oscairn.fm 0.4.7 was withdrawn by Oscairn: a test withdrawal" && stays.offered(),
-                      "an installed version withdrawn since says so, by whom and why, offering the update: " + standalone::describe(stays).toStdString());
-                // Content (asset libraries, RFC 0009): no plugin, Performance or Sound, on a tab of
-                // its own, in every state a package has; one installed only because a package
-                // needed it names that package.
-                Control::RepositoryPackage carts; carts.id = "org.oscairn.sampler.init"; carts.name = "Sampler Init"; carts.publisher = "Oscairn";
-                carts.versions.push_back({"1.0.0", "stable", "", "", std::string(64, 'a'), 0, 0, {{"oscairn.asset", 1}}, {}});
-                carts.versions.push_back({"1.1.0", "stable", "", "", std::string(64, 'c'), 0, 0, {{"oscairn.asset", 1}}, {}});
-                auto fmPackage = package("org.oscairn.fm", "0.4.8"); fmPackage.name = "Oscairn FM"; fmPackage.versions[0].dependencies = {{carts.id, "1.0.0"}};
-                Control::PackageJob withContent; withContent.name = "Oscairn"; withContent.packages = {fmPackage, carts};
-                Control::InstalledPackage fmRecord; fmRecord.id = "org.oscairn.fm"; fmRecord.version = "0.4.8"; fmRecord.kind = "plugin";
-                auto asset = [&](const std::string& version, char sha, bool dependency, bool fmToo, Control::Withdrawal withdrawn = {}) {
-                    Control::InstalledPackage r; r.id = carts.id; r.version = version; r.kind = "asset"; r.sha256 = std::string(64, sha); r.dependency = dependency; r.withdrawn = withdrawn;
-                    std::map<std::string, Control::InstalledPackage> installed{{r.id, r}};
-                    if(fmToo) installed[fmRecord.id] = fmRecord;
-                    return offer(standalone::offers({{"https://packages.oscairn.org", withContent}}, installed, bundled), carts.id);
-                };
-                const auto dot = juce::String::fromUTF8("  ·  ");
-                const auto fresh = offer(standalone::offers({{"https://packages.oscairn.org", withContent}}, {}, bundled), carts.id);
-                check(fresh.holds("asset") && !fresh.holds("plugin") && !fresh.holds("performance") && !fresh.holds("sound") && fresh.offered() && standalone::describe(fresh) == "Oscairn",
-                      "an asset library is content, offered to install: " + standalone::describe(fresh).toStdString());
-                check(standalone::describe(asset("1.1.0", 'c', false, false)) == "Installed" + dot + "Oscairn", "installed: " + standalone::describe(asset("1.1.0", 'c', false, false)).toStdString());
-                check(standalone::describe(asset("1.0.0", 'a', false, false)) == "Update to 1.1.0" + dot + "Oscairn", "an update: " + standalone::describe(asset("1.0.0", 'a', false, false)).toStdString());
-                check(standalone::describe(asset("1.1.0", 'e', false, false)) == "Installed (a different build)" + dot + "Oscairn",
-                      "a different build: " + standalone::describe(asset("1.1.0", 'e', false, false)).toStdString());
-                const auto pulled = asset("1.0.0", 'a', false, false, {"Oscairn", "a test withdrawal", "2026-11-12"});
-                check(standalone::describe(pulled) == "Withdrawn by Oscairn: a test withdrawal" + dot + "Update to 1.1.0", "withdrawn: " + standalone::describe(pulled).toStdString());
-                check(standalone::describe(asset("1.1.0", 'c', true, true)) == "Installed with Oscairn FM" + dot + "Oscairn",
-                      "installed only as a dependency, it names the package needing it: " + standalone::describe(asset("1.1.0", 'c', true, true)).toStdString());
-                check(standalone::describe(asset("1.1.0", 'c', true, false)) == "Installed with a package that needs it" + dot + "Oscairn",
-                      "the package needing it not listed: " + standalone::describe(asset("1.1.0", 'c', true, false)).toStdString());
-            }
-            // Install... (RFC 0031): exactly the Catalog and a File. The Catalog lists the enabled
-            // repositories' packages of a kind, grayed with the reason where this device cannot
-            // install them; a package's details; Install, and for a publisher not trusted for
-            // plugins, trusting it by its name and fingerprint, then trying again; what
-            // is installed, marked so with its version, and Update to a newer version. The repository is a signed folder made by the index builder; the
-            // official one is turned off and the web is a stand-in, so nothing touches the network.
-            if(const char* maker = std::getenv("OSCAIRN_TEST_MAKE_REPOSITORY"))
-            {
-                std::vector<std::string> options;
-                const auto menu = standalone::LibraryPane::installOptions();
-                for(juce::PopupMenu::MenuItemIterator i(menu); i.next();) options.push_back(i.getItem().text.toStdString());
-                check(options == std::vector<std::string>{"Catalog", "File"}, "Install... offers exactly Catalog and File");
-                const auto tools = juce::StringArray::fromTokens(maker, "|", "");
-                const auto made = data.getChildFile("catalog-repository");
-                juce::ChildProcess process;
-                const bool started = tools.size() == 5 && process.start(juce::StringArray{tools[0], "-I", tools[1], made.getFullPathName(), tools[2], tools[3], tools[4], data.getChildFile("Plain.olib").getFullPathName()});
-                const auto said = started ? process.readAllProcessOutput() : juce::String("not started");
-                check(started && process.getExitCode() == 0 && made.getChildFile("keys.json").existsAsFile(), "a signed repository made: " + said.toStdString());
-                const auto made_keys = juce::JSON::parse(made.getChildFile("keys.json"));
-                const auto rootKey = made_keys["root"].toString().toStdString(), publisherKey = made_keys["publisher"].toString().toStdString();
-                const auto site = made.getChildFile("site").getFullPathName().toStdString();
-                std::atomic<int> fetched = 0;
-                repository::setTransport([&](const std::string&, uint64_t, const std::function<bool(int, const char*, size_t)>&) { ++fetched; return 404; });
-                auto modalAlert = [] { return dynamic_cast<juce::AlertWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0)); };
-                auto answer = [&](juce::AlertWindow* w, int chosen) {
-                    if(!w) return;
-                    juce::Component::SafePointer<juce::Component> gone(w);
-                    w->exitModalState(chosen);
-                    wait([&] { return modalAlert() != gone.getComponent() || !gone; });
-                };
-                // The official repository turned off, and the test repository added by its folder
-                // once its root key is trusted (what the Settings page's switches and Add do, at
-                // the engine; the page itself is checked in desktop-settings).
-                engine.packages([&](Control& c) { c.addRepository({site, "Test repository", rootKey, {}}); }); // its name, as the page has it from listing it
-                std::vector<Control::Repository> known;
-                check(wait([&] { engine.packages([&](Control& c) { known = c.repositories(); });
-                               return known.size() == 2 && known[1].address == site && known[1].name == "Test repository" && known[1].origin == "user" && known[1].enabled; }),
-                      "the test repository added as the user's, on, by its name");
-                engine.packages([&](Control& c) { c.setRepositoryEnabled("https://packages.oscairn.org", false); });
-                engine.packages([&](Control& c) { known = c.repositories(); });
-                check(known.size() == 2 && !known[0].enabled && known[1].enabled, "and the official one turned off");
-                standalone::Actions actions;
-                standalone::LibraryPane pane(engine, actions, standalone::LibraryPane::Mode::Play);
-                standalone::setDesktopMode(pane, 2); pane.setSize(1024, 600);
-                wait([&] { return !engine.jobRunning(); });
-                auto alertText = [](juce::AlertWindow* w) { juce::String out; for(auto* c : w->getChildren()) if(auto* l = dynamic_cast<juce::Label*>(c)) out << l->getText(); if(auto* t = w->getTextEditor({})) out << t->getText(); return out; };
-                // Over the Library at 1024 x 600, centered as it shows.
-                auto over = [&](juce::Component& c, const juce::String& name) {
-                    if(argc < 5) return;
-                    juce::Image screen = pane.createComponentSnapshot(pane.getLocalBounds());
-                    const auto shown = c.createComponentSnapshot(c.getLocalBounds());
-                    juce::Graphics(screen).drawImageAt(shown, (screen.getWidth() - shown.getWidth()) / 2, (screen.getHeight() - shown.getHeight()) / 2);
-                    const juce::File out{juce::String(argv[4]) + "-" + name + ".png"};
-                    out.deleteFile(); juce::FileOutputStream stream(out); juce::PNGImageFormat().writeImageToStream(screen, stream);
-                };
-                // The Library's empty state: no Sounds, and nothing narrowing the list, says so in
-                // one line, with a button straight to the Catalog; a search that finds nothing does not.
-                // Home's Library tile, and the empty Library, by what is installed (a starter
-                // library of Performances counted as installed, and again when removed).
-                const auto dot = juce::String::fromUTF8(" · ");
-                check(standalone::libraryLine(0, 0, 0) == "0 Performances" && standalone::libraryLine(5, 0, 0) == "5 instruments and effects" + dot + "0 Performances" &&
-                          standalone::libraryLine(1, 12, 3) == "1 instrument or effect" + dot + "12 Performances" + dot + "3 Sounds",
-                      "the Library tile's line: " + standalone::libraryLine(5, 0, 0).toStdString());
-                check(standalone::libraryEmpty(false, 0) == "No Performances yet." &&
-                          standalone::libraryEmpty(false, 5) == "No Performances yet. 5 instruments and effects are installed, to start one with." &&
-                          standalone::libraryEmpty(true, 5) == "No Sounds yet. The presets of the 5 instruments and effects installed are in the sound picker, not here.",
-                      "the empty Library's lines: " + standalone::libraryEmpty(false, 5).toStdString());
-                check(standalone::installedPluginPackages(engine) == 0, "no plugin package installed yet");
-                pane.showKind("sound");
-                check(wait([&] { return pane.empty.isVisible(); }) && pane.items().empty() && pane.empty.getText() == "No Sounds yet. An instrument's own presets are in the sound picker, not here." && pane.browse.isVisible() &&
-                          !pane.empty.getBounds().isEmpty() && pane.empty.getBottom() <= pane.browse.getY(),
-                      "an empty Library says so, over its list, with a way to the Catalog: " + pane.empty.getText().toStdString());
-                settle();
-                snapshot(pane, "library-empty");
-                pane.search("tonewheel");
-                check(wait([&] { return !pane.empty.isVisible(); }) && !pane.browse.isVisible(), "a search that finds nothing is not the empty state");
-                pane.search("");
-                check(wait([&] { return pane.empty.isVisible(); }), "cleared, it is again");
-                pane.browse.triggerClick();
-                // No repository on has a Sound package: it opens on the first tab with something, the rest still a click away.
-                check(wait([&] { return pane.catalog() && !pane.catalog()->reading(); }) && pane.catalog()->performances.getToggleState() && !pane.catalog()->shown().empty() &&
-                          pane.catalog()->sounds.isVisible(),
-                      "the button opens the Catalog on the first tab with something, Performances, not an empty Sounds");
-                if(auto* catalog = pane.catalog())
-                {
-                    catalog->sounds.triggerClick(); settle();
-                    check(catalog->shown().empty() && catalog->emptySaying() == "No Sound packages in the repositories you have on. Look under Performances, Plugins or Content.",
-                          "an empty tab says what it is, pointing to the tabs that have something: " + catalog->emptySaying().toStdString());
-                    over(*catalog, "catalog-empty-tab");
-                    catalog->search.setText("tonewheel organ", true); settle();
-                    check(catalog->emptySaying() == "Nothing here matches the search.", "a search that finds nothing says so: " + catalog->emptySaying().toStdString());
-                    catalog->search.setText("", true);
-                }
-                if(auto* dialog = pane.catalog() ? pane.catalog()->findParentComponentOfClass<juce::DialogWindow>() : nullptr) dialog->exitModalState(0);
-                settle();
-                // A device's screen (RFC 0019): one window, and nothing opens as a window of its
-                // own. The Library in its frame at the FANTOM-07's size: Back touch-size, on the
-                // screen; the Catalog, an alert and a menu open inside the window, with touch-size
-                // close and buttons. The window is never on the desktop, nor is anything else.
-                {
-                    const auto fantom = standalone::loadProfile("fantom-07");
-                    const auto* s = fantom.screen();
-                    const int touch = standalone::Profile::Screen::touchTarget;
-                    juce::Component screen; // as the app's window shows it, at the screen's size in design units
-                    screen.setSize(juce::roundToInt(s->width / s->scale()), juce::roundToInt(s->height / s->scale()));
-                    standalone::setDeviceScreen(&screen, touch);
-                    const int desktop = juce::Desktop::getInstance().getNumComponents(), windows = juce::TopLevelWindow::getNumTopLevelWindows();
-                    auto named = [](auto&& self, juce::Component& in, const juce::String& name) -> juce::Component* {
-                        if(in.getName() == name) return &in;
-                        for(auto* c : in.getChildren()) if(auto* found = self(self, *c, name)) return found;
-                        return nullptr; };
-                    auto onScreen = [&](juce::Component& c) { return screen.getLocalBounds().contains(screen.getLocalArea(&c, c.getLocalBounds())); };
-                    auto touchSize = [&](juce::Component* c) { return c && c->getWidth() >= touch && c->getHeight() >= touch && onScreen(*c); };
-                    standalone::LibraryPane library(engine, actions, standalone::LibraryPane::Mode::Play);
-                    standalone::TopBar::Shell shell; shell.home = [] {}; shell.back = [] {};
-                    standalone::AppFrame frame(engine, "Library", library, shell);
-                    standalone::setDesktopMode(frame, 2); standalone::setDesktopMode(library, 2);
-                    screen.addAndMakeVisible(frame); frame.setBounds(screen.getLocalBounds());
-                    settle();
-                    check(touchSize(named(named, frame, "Back")), "the Library on the device's screen, its Back touch-size on it");
-                    library.showCatalog("performance");
-                    auto* catalog = library.catalog();
-                    auto* dialog = catalog ? catalog->findParentComponentOfClass<juce::DialogWindow>() : nullptr;
-                    check(dialog && dialog->getParentComponent() == &screen && !dialog->isOnDesktop() && onScreen(*dialog) && touchSize(dialog->getCloseButton()),
-                          "the Catalog opens inside the screen, its close touch-size on it");
-                    if(dialog) dialog->exitModalState(0);
-                    settle();
-                    juce::AlertWindow::showAsync(juce::MessageBoxOptions().withTitle("Remove").withMessage("Remove it?").withButton("Remove").withButton("Keep"), [](int) {});
-                    settle(); // shown from the message loop
-                    juce::AlertWindow* alert = nullptr;
-                    for(auto* c : screen.getChildren()) if(auto* a = dynamic_cast<juce::AlertWindow*>(c)) alert = a;
-                    bool buttons = alert != nullptr;
-                    if(alert) for(auto* c : alert->getChildren()) if(auto* b = dynamic_cast<juce::TextButton*>(c)) buttons = buttons && touchSize(b);
-                    juce::String sizes; if(alert) { sizes << alert->getBounds().toString() << " in " << screen.getLocalBounds().toString(); for(auto* c : alert->getChildren()) if(auto* t = dynamic_cast<juce::TextButton*>(c)) sizes << "; " << t->getBounds().toString(); }
-                    check(alert && !alert->isOnDesktop() && onScreen(*alert) && buttons, "an alert opens inside the screen, its buttons touch-size: " + sizes.toStdString());
-                    if(alert) alert->exitModalState(0);
-                    settle();
-                    check(theme.getParentComponentForMenuOptions(juce::PopupMenu::Options()) == &screen, "a menu opens inside the screen");
-                    check(juce::Desktop::getInstance().getNumComponents() == desktop && juce::TopLevelWindow::getNumTopLevelWindows() == windows,
-                          "no window of its own: " + std::to_string(juce::Desktop::getInstance().getNumComponents() - desktop) + " on the desktop, " + std::to_string(juce::TopLevelWindow::getNumTopLevelWindows() - windows) + " more top-level");
-                    snapshot(screen, "device-library");
-                    screen.removeChildComponent(&frame);
-                    standalone::setDeviceScreen(nullptr);
-                }
-                pane.showKind("performance");
-                {
-                    // The app's plugins, found by the scanner with their versions as the repositories are read.
-                    standalone::Catalog scanned(engine, "plugin", {}, argv[2]);
-                    scanned.read();
-                    const auto& found = scanned.bundled();
-                    check(wait([&] { return !scanned.reading(); }) && found.count("org.oscairn.step-sequencer") && !found.at("org.oscairn.step-sequencer").empty() &&
-                              found.count("org.oscairn.split") && scanned.shown().size() == 2,
-                          "the plugins that come with the app are found, with their versions: " + std::to_string(found.size()));
-                }
-                pane.showCatalog("plugin");
-                auto* catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }), "the Catalog opens and reads the repositories that are on");
-                if(catalog)
-                {
-                    std::vector<std::string> names;
-                    for(const auto& o : catalog->shown()) names.push_back(o.package.name + (o.installable ? "" : " (" + o.version.incompatible + ")"));
-                    check(names.size() == 2 && names[0].rfind("Other Synth (it has no build for this device", 0) == 0 && names[1] == "Test Synth" && catalog->plugins.getToggleState(),
-                          "under Plugins, each not installed; one for another device grayed with why: " + (names.empty() ? std::string() : names[0]));
-                    check(catalog->status() == "From Test repository." && fetched == 0, "it says where they are from, and the official one, off, is not fetched: " + catalog->status().toStdString());
-                    catalog->search.setText("tonewheel organ", true); settle();
-                    check(catalog->shown().empty(), "searched like the rest: nothing matches");
-                    catalog->search.setText("other", true); settle();
-                    check(catalog->shown().size() == 1 && catalog->shown()[0].package.id == "org.kick.other", "a word of its name finds it");
-                    catalog->search.setText("", true);
-                    settle();
-                    over(*catalog, "catalog-panel");
-                    catalog->performances.triggerClick(); settle();
-                    check(catalog->shown().size() == 1 && catalog->shown()[0].package.name == "Test Set" && catalog->shown()[0].installable, "under Performances, the Performance package");
-                    catalog->plugins.triggerClick(); settle();
-                    catalog->open(1);
-                    const auto facts = catalog->facts();
-                    std::map<juce::String, juce::String> fact(facts.begin(), facts.end());
-                    check(catalog->opened() && fact["Publisher"] == "KICK, key " + standalone::fingerprint(signing::keyId(publisherKey)) && fact["License"] == "MIT" && fact["Version"] == "1.0.0" &&
-                              fact["Summary"] == "A test synth" && fact["Repository"] == "Test repository" && fact["Needs"] == "Nothing else" && fact["Size"].contains("installed") && catalog->install.isEnabled(),
-                          "its details: summary, version, license, publisher and key fingerprint, repository, size and what it needs: " + fact["Publisher"].toStdString());
-                    // Ready-made archives (RFC 0031): a folder repository has no web address to link them at.
-                    check(catalog->downloadLinks.empty() && !fact.count("Download for another device"), "from a folder, no download links");
-                    standalone::Offer linked;
-                    linked.version.exports = {{"linux-arm64", "https://packages.example.test/exports/org.kick.x/1.0.0/org.kick.x-1.0.0-linux-arm64.olib"}, {"", "https://packages.example.test/exports/org.kick.y/1.0.0/org.kick.y-1.0.0.olib"}};
-                    const auto links = standalone::downloads(linked);
-                    check(links.size() == 2 && links[0].first == "linux-arm64" && links[0].second == juce::String(linked.version.exports[0].second) && links[1].first == "All platforms",
-                          "each ready-made archive a version lists is a download link by its platform");
-                    linked.version.withdrawn.reason = "a test withdrawal";
-                    check(standalone::downloads(linked).empty(), "and a withdrawn version offers none");
-                    settle();
-                    over(*catalog, "catalog-details");
-                    catalog->install.triggerClick();
-                }
-                // Code signed by the key the repository lists as its publisher's, not yet trusted
-                // for plugins here: one question, to trust that publisher, by its fingerprint.
-                const juce::String trustKick = "Trust KICK to install plugins?";
-                check(wait([&] { auto* w = modalAlert(); return w && w->getName() == trustKick; }), "an install of code by a publisher not trusted here asks first");
-                if(auto* w = modalAlert(); w && w->getName() == trustKick)
-                {
-                    const auto text = alertText(w);
-                    check(w->getNumButtons() == 2 && w->getButton(0)->getButtonText() == "Trust and install" && w->getButton(1)->getButtonText() == "Cancel",
-                          "it offers to trust the publisher and install, or not; no Install anyway");
-                    check(text.contains("signed by KICK") && text.contains("The repository Test repository lists this key as KICK's") &&
-                              text.contains("Key fingerprint: " + standalone::fingerprint(signing::keyId(publisherKey))) && !text.contains(publisherKey),
-                          "naming the publisher, that the repository lists the key as theirs, and its fingerprint, not the full key: " + text.toStdString());
-                    std::vector<Control::TrustedKey> keys;
-                    engine.packages([&](Control& c) { keys = c.trustedKeys(); });
-                    check(std::none_of(keys.begin(), keys.end(), [&](const auto& k) { return k.key == publisherKey; }), "nothing is trusted before the user says so");
-                    over(*w, "catalog-trust-publisher");
-                    w->getButton(0)->triggerClick();
-                }
-                check(wait([&] { return pane.message().contains("installed."); }), "trusted, it is installed: " + pane.message().toStdString());
-                std::vector<Control::TrustedKey> keys;
-                engine.packages([&](Control& c) { keys = c.trustedKeys(); });
-                check(std::any_of(keys.begin(), keys.end(), [&](const auto& k) { return k.key == publisherKey && k.name == "KICK" && k.scope == std::vector<std::string>{"plugins"}; }),
-                      "the publisher's key trusted for plugins, by its name");
-                const auto plugins = engine.installedPlugins();
-                check(std::any_of(plugins.begin(), plugins.end(), [](const auto& p) { return p.id == "org.kick.test.synth"; }), "its plugin in the store");
-                // With a plugin package installed, the empty Library says what the user has.
-                check(standalone::installedPluginPackages(engine) == 1, "one plugin package installed: " + std::to_string(standalone::installedPluginPackages(engine)));
-                pane.showKind("sound");
-                check(wait([&] { return pane.empty.isVisible() && pane.empty.getText() == "No Sounds yet. The presets of the 1 instrument or effect installed are in the sound picker, not here."; }),
-                      "the empty Sounds name what is installed: " + pane.empty.getText().toStdString());
-                settle();
-                snapshot(pane, "library-empty-installed");
-                pane.showKind("performance");
-                // Installed, it is listed as installed with its version, and its details offer
-                // nothing to install; the Desktop's Catalog, the same.
-                auto synthRow = [&] {
-                    const auto& shown = catalog->shown();
-                    const auto at = std::find_if(shown.begin(), shown.end(), [](const auto& o) { return o.package.id == "org.kick.test.synth"; });
-                    return at == shown.end() ? -1 : int(at - shown.begin());
-                };
-                auto closeCatalog = [&] { if(auto* dialog = catalog->findParentComponentOfClass<juce::DialogWindow>()) dialog->exitModalState(0); };
-                pane.showCatalog("plugin");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && catalog->shown().size() == 2 && synthRow() >= 0, "what is installed is still listed");
-                if(catalog && synthRow() >= 0)
-                {
-                    const auto& synth = catalog->shown()[size_t(synthRow())];
-                    check(synth.installed == std::optional<std::string>("1.0.0") && !synth.update && !synth.offered(), "as installed, at its version, and not offered again");
-                    catalog->open(synthRow());
-                    const auto facts = catalog->facts();
-                    std::map<juce::String, juce::String> fact(facts.begin(), facts.end());
-                    check(fact["Installed"] == "1.0.0" && !catalog->install.isVisible(), "its details say what is installed, with no Install: " + fact["Installed"].toStdString());
-                    catalog->back();
-                    standalone::setDesktopMode(*catalog, 1); catalog->setSize(820, 560); settle();
-                    snapshot(*catalog, "catalog-desktop");
-                    closeCatalog();
-                }
-                // An older version installed: Update to the newer one installs it, and it is then current.
-                // (The record says 0.9.0, as an older version's install would have written it.)
-                {
-                    const auto recorded = data.getChildFile("packages.json");
-                    const auto was = recorded.loadFileAsString();
-                    const auto older = was.replace("\"id\":\"org.kick.test.synth\",\"version\":\"1.0.0\",\"kind\"", "\"id\":\"org.kick.test.synth\",\"version\":\"0.9.0\",\"kind\"");
-                    check(older != was && recorded.replaceWithText(older), "the install was recorded in packages.json: " + was.toStdString());
-                }
-                pane.showCatalog("plugin");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && synthRow() >= 0, "the Catalog lists it again");
-                if(catalog && synthRow() >= 0)
-                {
-                    const auto& synth = catalog->shown()[size_t(synthRow())];
-                    check(synth.installed == std::optional<std::string>("0.9.0") && synth.update && synth.offered() && synth.version.version == "1.0.0",
-                          "an older one installed is offered as an update: " + synth.installed.value_or("none") + " -> " + synth.version.version);
-                    standalone::setDesktopMode(*catalog, 1); catalog->setSize(820, 560); settle();
-                    snapshot(*catalog, "catalog-update");
-                    catalog->open(synthRow());
-                    check(catalog->install.isVisible() && catalog->install.isEnabled() && catalog->install.getButtonText() == "Update to 1.0.0", "its details offer Update to the newer version: " + catalog->install.getButtonText().toStdString());
-                    settle();
-                    snapshot(*catalog, "catalog-update-details");
-                    catalog->install.triggerClick();
-                    check(wait([&] { return pane.message().startsWith("Installing"); }) && wait([&] { return pane.message().contains("installed."); }), "Update installs it: " + pane.message().toStdString());
-                }
-                pane.showCatalog("plugin");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && synthRow() >= 0 && catalog->shown()[size_t(synthRow())].installed == std::optional<std::string>("1.0.0") &&
-                          !catalog->shown()[size_t(synthRow())].update,
-                      "updated, it is installed and current");
-                // The same version installed as another build (its archive is not the repository's,
-                // by the SHA-256 recorded at install): never shown as Installed, offering the
-                // repository's build, which replaces it only once the user says so, having seen both.
-                std::string listedSha;
-                if(catalog && synthRow() >= 0)
-                {
-                    const auto& synth = catalog->shown()[size_t(synthRow())];
-                    listedSha = synth.version.sha256;
-                    check(listedSha.size() == 64 && synth.record.sha256 == listedSha && !synth.otherBuild && standalone::describe(synth).startsWith("Installed  "),
-                          "the repository's own build, by its archive's hash, is Installed: " + standalone::describe(synth).toStdString());
-                    closeCatalog();
-                }
-                const auto recorded = data.getChildFile("packages.json");
-                const auto was = recorded.loadFileAsString();
-                const auto other = was.replace(juce::String(listedSha), juce::String(std::string(64, 'e')));
-                check(!listedSha.empty() && other != was && recorded.replaceWithText(other), "an install recorded with another archive's hash: " + was.toStdString());
-                const auto written = recorded.loadFileAsString(); // as written, its line ends JUCE's
-                pane.showCatalog("plugin");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && synthRow() >= 0, "the Catalog lists it again");
-                for(const bool confirm : {false, true})
-                    if(catalog && synthRow() >= 0)
-                    {
-                        const auto& synth = catalog->shown()[size_t(synthRow())];
-                        check(synth.otherBuild && synth.installed == std::optional<std::string>("1.0.0") && !synth.update && synth.offered() &&
-                                  standalone::describe(synth).startsWith("Installed (a different build)"),
-                              "another build at the listed version is not shown as Installed: " + standalone::describe(synth).toStdString());
-                        if(!confirm)
-                        {
-                            standalone::setDesktopMode(*catalog, 1); catalog->setSize(820, 560); settle();
-                            snapshot(*catalog, "catalog-other-build");
-                        }
-                        catalog->open(synthRow());
-                        const auto facts = catalog->facts();
-                        std::map<juce::String, juce::String> fact(facts.begin(), facts.end());
-                        check(fact["Installed"] == "1.0.0, a different build: it does not match this repository's" && catalog->install.isVisible() && catalog->install.isEnabled() &&
-                                  catalog->install.getButtonText() == "Install the repository's build",
-                              "its details say so, offering the repository's build: " + fact["Installed"].toStdString() + " / " + catalog->install.getButtonText().toStdString());
-                        if(!confirm) { settle(); snapshot(*catalog, "catalog-other-build-details"); }
-                        catalog->install.triggerClick();
-                        check(wait([&] { auto* w = modalAlert(); return w && w->getName() == "Install the repository's build?"; }), "it asks first");
-                        if(auto* w = modalAlert(); w && w->getName() == "Install the repository's build?")
-                        {
-                            const auto said = alertText(w);
-                            check(w->getNumButtons() == 2 && w->getButton(0)->getButtonText() == "Install the repository's build" && w->getButton(1)->getButtonText() == "Cancel" &&
-                                      said.contains("Installed: archive " + juce::String(std::string(16, 'e'))) && said.contains("Test repository's: archive " + juce::String(listedSha.substr(0, 16))) &&
-                                      said.contains(standalone::fingerprint(signing::keyId(publisherKey))),
-                                  "naming both builds by their archives and signers: " + said.toStdString());
-                            if(!confirm) over(*w, "catalog-other-build-confirm");
-                            answer(w, confirm ? 1 : 0);
-                        }
-                        if(!confirm)
-                        {
-                            settle();
-                            check(!pane.message().startsWith("Installing") && recorded.loadFileAsString() == written, "Cancel installs nothing: " + pane.message().toStdString());
-                            pane.showCatalog("plugin");
-                            catalog = pane.catalog();
-                            check(catalog && wait([&] { return !catalog->reading(); }) && synthRow() >= 0, "the Catalog lists it again");
-                        }
-                    }
-                check(wait([&] { return pane.message().startsWith("Installing"); }) && wait([&] { return pane.message().contains("installed."); }), "confirmed, the repository's build installs: " + pane.message().toStdString());
-                std::vector<Control::InstalledPackage> packages;
-                engine.packages([&](Control& c) { packages = c.installedPackages(); });
-                check(std::any_of(packages.begin(), packages.end(), [&](const auto& p) { return p.id == "org.kick.test.synth" && p.version == "1.0.0" && p.sha256 == listedSha && !p.otherBuild; }),
-                      "and is recorded as the repository's build");
-                pane.showCatalog("plugin");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && synthRow() >= 0 && !catalog->shown()[size_t(synthRow())].otherBuild &&
-                          !catalog->shown()[size_t(synthRow())].offered(),
-                      "then it is Installed, with nothing to install");
-                if(catalog) closeCatalog();
-                // Content: the repository's asset library on a tab of its own, installed from there,
-                // then Installed.
-                pane.showCatalog("asset");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && catalog->content.getToggleState() && catalog->shown().size() == 1 &&
-                          catalog->shown()[0].package.id == "org.kick.test.samples" && catalog->shown()[0].offered(),
-                      "under Content, the asset library, offered: " + std::to_string(catalog ? catalog->shown().size() : 0));
-                if(catalog && catalog->shown().size() == 1)
-                {
-                    standalone::setDesktopMode(*catalog, 1); catalog->setSize(820, 560); settle();
-                    snapshot(*catalog, "catalog-content");
-                    catalog->open(0);
-                    catalog->install.triggerClick();
-                    check(wait([&] { return pane.message().startsWith("Installing"); }) && wait([&] { return pane.message().contains("installed."); }), "it installs: " + pane.message().toStdString());
-                }
-                pane.showCatalog("asset");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && catalog->shown().size() == 1 && !catalog->shown()[0].offered() && !catalog->shown()[0].record.dependency &&
-                          standalone::describe(catalog->shown()[0]).startsWith("Installed  "),
-                      "then it is Installed, installed by hand: " + (catalog && !catalog->shown().empty() ? standalone::describe(catalog->shown()[0]).toStdString() : std::string()));
-                if(catalog) closeCatalog();
-                // A library of Performances installed (as the starter library is), then removed:
-                // counted while it is there, and the count as it was once it is gone (this run's
-                // library holds Performances already, so the empty line is checked on Sounds).
-                pane.showKind("performance");
-                settle();
-                const auto before = pane.items().size();
-                pane.showCatalog("performance");
-                catalog = pane.catalog();
-                check(catalog && wait([&] { return !catalog->reading(); }) && catalog->shown().size() == 1, "the Performance package listed");
-                if(catalog && catalog->shown().size() == 1)
-                {
-                    catalog->open(0);
-                    catalog->install.triggerClick();
-                    check(wait([&] { return pane.message().contains("installed."); }), "it installs: " + pane.message().toStdString());
-                }
-                pane.refresh();
-                check(wait([&] { return pane.items().size() == before + 1; }) && !pane.empty.isVisible(), "with a library of Performances, its Performance counted: " + std::to_string(pane.items().size()));
-                check(engine.uninstallLibrary("org.kick.test.set").empty(), "the library removed");
-                pane.refresh();
-                check(wait([&] { return pane.items().size() == before; }), "removed, the count is as it was: " + std::to_string(pane.items().size()));
-                // Every tab empty: no repository on, or none read (the official one's web here a
-                // stand-in that finds nothing). Each says so, and where repositories are managed.
-                engine.packages([&](Control& c) { c.setRepositoryEnabled(site, false); });
-                {
-                    standalone::Catalog none(engine, "performance", {});
-                    none.read();
-                    check(wait([&] { return !none.reading(); }) && none.shown().empty() &&
-                              none.emptySaying() == "No package repository is on. Repositories are turned on and added in the Settings app, on its Package repositories page.",
-                          "with no repository on, it says so, and where they are: " + none.emptySaying().toStdString());
-                    standalone::setDesktopMode(none, 1); settle();
-                    snapshot(none, "catalog-none-on");
-                }
-                engine.packages([&](Control& c) { c.setRepositoryEnabled("https://packages.oscairn.org", true); });
-                {
-                    standalone::Catalog offline(engine, "performance", {});
-                    offline.read();
-                    check(wait([&] { return !offline.reading(); }) && offline.shown().empty() && offline.status().startsWith("Not read: ") &&
-                              offline.emptySaying() == "No repository could be read: check the connection. Repositories are turned on and added in the Settings app, on its Package repositories page.",
-                          "with none read, it says so: " + offline.emptySaying().toStdString());
-                    standalone::setDesktopMode(offline, 1); settle();
-                    snapshot(offline, "catalog-offline");
-                }
-                // Removed (the page asks first; the engine's Remove takes its root key's trust
-                // with it), and the official one turned back on for the rest of the run.
-                engine.packages([&](Control& c) { c.removeRepository(site); c.setRepositoryEnabled("https://packages.oscairn.org", true); });
-                std::vector<Control::TrustedKey> trusted;
-                std::vector<Control::Repository> rest;
-                engine.packages([&](Control& c) { trusted = c.trustedKeys(); rest = c.repositories(); });
-                check(rest.size() == 1 && rest[0].origin == "official" && rest[0].enabled &&
-                          std::none_of(trusted.begin(), trusted.end(), [&](const auto& k) { return k.key == rootKey; }),
-                      "removed with its root key's trust, the official one on again");
-                repository::setTransport({});
-            }
-            else std::printf("OSCAIRN_TEST_MAKE_REPOSITORY not set; the Catalog not checked\n");
             // A Parts view not on screen (the one under Play, a background app's) polls nothing:
             // on the Mixer, shown, it would read the meters twenty times a second.
             {
@@ -1492,38 +826,6 @@ int main(int argc, char** argv)
                 engine.paramText(node, 4, 0);
                 check(wait([&] { return tap.count("params.text") >= 1; }) && tap.count("params.text") == 1, "a parameter's texts are capped, the oldest asked for again: " + std::to_string(tap.count("params.text")));
             }
-            // A setlist marks entries "not in the library" once the mixed Sound+Performance read
-            // of 1000 items passes them: entries are Performances, and the read asks for that
-            // kind alone.
-            {
-                std::string lastId;
-                engine.edit([&](Control& c) { lastId = c.savePerformanceToLibrary("Z last", true); });
-                check(wait([&] { return !engine.soundBusy() && !lastId.empty(); }), "a Performance saved as the library's Z last");
-                const auto lib = juce::File(::getenv("OSCAIRN_DATA_HOME"));
-                const auto writeItem = [&](const std::string& kind, const std::string& folder, const std::string& id, const std::string& name) {
-                    const auto at = lib.getChildFile(kind).getChildFile(folder);
-                    at.createDirectory();
-                    at.getChildFile(std::string(kind == "Sounds" ? "sound" : "performance") + ".json").replaceWithText(
-                        "{\"format\":\"oscairn." + std::string(kind == "Sounds" ? "sound" : "performance") + "\",\"version\":" + std::string(kind == "Sounds" ? "8" : "13") +
-                        ",\"info\":{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"description\":\"\",\"tags\":[],\"color\":\"\",\"revision\":\"r\",\"parent\":\"\",\"hash\":\"h\",\"origin\":null}}");
-                };
-                for(int i = 0; i < 999; ++i) writeItem("Sounds", "Sound " + std::to_string(i), "sound-" + std::to_string(i), "Sound " + std::to_string(i));
-                writeItem("Performances", "Z dummy.oscairn", "perf-dummy", "Z dummy"); // sorted just before Z last: past the 1000-item mixed read
-                engine.edit([](Control& c) { c.libraryRescan(); });
-                check(wait([&] { const auto all = engine.library({}); return all && all->total >= 1003; }), "the library read holds 1001 staged items");
-                standalone::Actions actions;
-                standalone::SetlistPane pane(engine, actions);
-                Control::Setlist staged; staged.info.name = "Staged"; staged.pages = {{"Page 1", {{lastId, "Z last", {}, {}}, {"perf-gone", "Gone", {}, {}}}}};
-                std::string stagedId;
-                check(engine.saveSetlist(staged, stagedId).empty(), "the staged setlist saved in the library");
-                pane.open(stagedId);
-                pane.go(0);
-                check(pane.current() == 0 && !pane.message().contains("not in the library"), "the last Performance opens: " + pane.message().toStdString());
-                check(wait([&] { return !engine.soundBusy(); }), "it finished opening");
-                pane.go(1);
-                check(pane.current() == 0 && pane.message().contains("not in the library"), "a gone entry is still marked: " + pane.message().toStdString());
-                check(wait([&] { return !engine.soundBusy(); }), "the staged setlist is done opening");
-            }
             // A reconnect to an engine still running (a timeout, another window) keeps its Capture
             // buffer: Capture's length goes again only to an engine without it, a fresh one.
             {
@@ -1551,10 +853,6 @@ int main(int argc, char** argv)
                 // Stall the server from this thread: the engine's next periodic refresh cannot
                 // finish its handshake, and its timeout marks the engine disconnected.
                 engine.edit([](Control& c) { c.addMacro("Drop probe"); }); // an undo name to read
-                // The Setlist app reads its setlist through the engine: opened while it answers.
-                standalone::Actions actions;
-                standalone::SetlistPane pane(engine, actions);
-                check(standalone::slotsOf(pane.setlist()).size() == 2 && pane.current() == -1, "the staged setlist is open with nothing playing");
                 check(wait([&] { return !engine.meters().empty() && !engine.history().undo.empty() && engine.performanceInfo(); }), "the meters, undo names and Performance read before the drop: " + std::to_string(engine.meters().size()) + " " + engine.history().undo);
                 forcedHold = true;
                 check(wait([&] { return engine.jobRunning(); }), "the next refresh starts against the stalled server");
@@ -1564,10 +862,6 @@ int main(int argc, char** argv)
                 check(engine.refusal() == "The engine is not running." && engine.soundMessage() == engine.refusal(), "a Save while disconnected says the engine is not running: " + engine.soundMessage());
                 check(engine.meters().empty() && engine.wireMeters().empty() && engine.history().undo.empty() && !engine.performanceInfo() && engine.takes().empty(),
                       "nothing read before the drop shows while disconnected");
-                pane.go(0);
-                check(pane.current() == -1 && pane.message().contains("not answering"), "a setlist entry says it did not open: " + pane.message().toStdString());
-                pane.step(1);
-                check(pane.current() == -1, "and stepping does not move on from an entry that never opened");
                 standalone::Launcher launcher(engine, {}, {});
                 standalone::setDesktopMode(launcher, 1); launcher.setSize(900, 600); launcher.resized();
                 launcher.recovery().update();
@@ -1956,7 +1250,7 @@ int main(int argc, char** argv)
     }
     // RFC 0019: every built-in device profile's screen, and a Korg Kronos's (800 x 600 at 8"), at
     // its size and density, over the Panel of its layout: Home, Play, the Parts view, an editor
-    // with rich views (each of its pages), the Library, the Catalog and Settings. The layout fills
+    // with rich views (each of its pages). The layout fills
     // the screen (no bars), no control falls outside it, none is smaller across than the minimum
     // touch target at that density, and no two overlap. Then the Desktop window at two sizes,
     // every tab. With SNAPSHOTS, each screen size's views go to SNAPSHOTS-screen-<size>-<view>.png.
@@ -2042,7 +1336,7 @@ int main(int argc, char** argv)
             std::set<std::string> saved;
             for(const auto& [id, screen] : screens)
             {
-                const auto layout = standalone::Layout::parse(juce::File(argv[3]).getSiblingFile("layouts").getChildFile(screen.layout + ".json").loadFileAsString());
+                const auto layout = standalone::Layout::parse(juce::File(OSCAIRN_LAYOUTS_DIR).getChildFile(screen.layout + ".json").loadFileAsString());
                 const auto scale = screen.scale(), density = float(screen.density());
                 // A screen of unknown size is taken as the KICK's density, which the UI is drawn for.
                 const float minimum = float(standalone::Profile::Screen::minimumTouchMm) * (density > 0 ? density : 1024 / 151.f);
@@ -2204,30 +1498,6 @@ int main(int argc, char** argv)
                         std::replace(name.begin(), name.end(), ' ', '-');
                         show(frame, name);
                     }
-                    panel.overlay(nullptr);
-                }
-                {
-                    standalone::Actions actions;
-                    standalone::LibraryPane library(engine, actions, standalone::LibraryPane::Mode::Play);
-                    standalone::AppFrame frame(engine, "Library", library, shell);
-                    standalone::setDesktopMode(frame, 2); standalone::setDesktopMode(library, 2);
-                    show(frame, "library");
-                    const int libraryRows = rows(library);
-                    std::printf("%s: the Library shows %d rows\n", where.c_str(), libraryRows);
-                    if(id == "fantom-07") check(libraryRows >= 6, where + ": the Library shows at least 6 rows: " + std::to_string(libraryRows));
-                    // The Catalog over it, as LibraryPane::showCatalog sizes it on a panel (its dialog's
-                    // title bar aside); not read, so no repository is asked.
-                    standalone::Catalog catalog(engine, "plugin", {});
-                    standalone::setDesktopMode(catalog, 2);
-                    const auto logical = frame.getLocalArea(&library, library.getLocalBounds());
-                    catalog.setSize(logical.getWidth(), logical.getHeight() - 44); // a dense screen's: all of the Library under its dialog's title bar
-                    catalog.setCentrePosition(logical.getCentre().translated(0, 22));
-                    frame.addAndMakeVisible(catalog);
-                    show(frame, "catalog", &catalog); // a dialog of its own over the Library
-                    const int catalogRows = rows(catalog);
-                    std::printf("%s: the Catalog shows %d rows\n", where.c_str(), catalogRows);
-                    if(id == "fantom-07") check(catalogRows >= 6, where + ": the Catalog shows at least 6 rows: " + std::to_string(catalogRows));
-                    frame.removeChildComponent(&catalog);
                     panel.overlay(nullptr);
                 }
             }

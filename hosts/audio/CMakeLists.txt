@@ -8,16 +8,16 @@ endif()
 
 # Device and controller profiles (RFC 0024): the app reads them, and the engine its controllers'.
 juce_add_binary_data(oscairn_standalone_profiles HEADER_NAME ProfileData.h NAMESPACE ProfileData SOURCES
-    ../standalone/profiles/qemu-aarch64.json
-    ../standalone/profiles/kick.json
-    ../standalone/profiles/imx8mm-evk.json
-    ../standalone/profiles/fantom-07.json
-    ../standalone/profiles/modx-m.json
-    ../standalone/profiles/ignite.json
-    ../standalone/profiles/smk37-elite.json
-    ../standalone/profiles/modx-m-usb.json)
+    ../common/profiles/qemu-aarch64.json
+    ../common/profiles/kick.json
+    ../common/profiles/imx8mm-evk.json
+    ../common/profiles/fantom-07.json
+    ../common/profiles/modx-m.json
+    ../common/profiles/ignite.json
+    ../common/profiles/smk37-elite.json
+    ../common/profiles/modx-m-usb.json)
 
-add_library(oscairn_audio_host STATIC AudioEngine.cpp ControllerPorts.cpp ../standalone/Profile.cpp ../standalone/SessionSetup.cpp ../standalone/AppManifest.cpp)
+add_library(oscairn_audio_host STATIC AudioEngine.cpp ControllerPorts.cpp ../common/Profile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
 # HTTPS: JUCE's URL streams, except on macOS an ephemeral NSURLSession of its own, which keeps no cache on disk.
 if(APPLE)
     target_sources(oscairn_audio_host PRIVATE WebTransport_mac.mm)

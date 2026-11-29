@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "TextKeyboard.h"
-#include "Profile.h"
+#include "../common/Profile.h"
 #include "Theme.h"
 
 #include <algorithm>

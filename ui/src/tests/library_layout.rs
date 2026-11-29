@@ -24,7 +24,6 @@ fn side_labels(ui: &Shell) -> Vec<String> {
 fn band_rig(name: &str, w: usize, h: usize, scale: f32, compact: bool) -> Shelf {
     fit_to_window();
     let mut s = Shelf::new(name);
-    shell::library_in_rust(true);
     s.f.screen.resize(w, h);
     s.f.screen.set_scale(scale);
     theme::apply(&s.ui(), &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));

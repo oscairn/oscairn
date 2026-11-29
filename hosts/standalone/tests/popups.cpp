@@ -10,7 +10,7 @@
 // OSCAIRN_TEST_SNAPSHOTS in the environment) each is written, as drawn at 1280 x 720, to
 // SNAPSHOTS-<name>.png.
 //   oscairn_popups_test THEMES [SNAPSHOTS]
-#include "../Profile.h"
+#include "../../common/Profile.h"
 #include "../Theme.h"
 #include <cstdio>
 

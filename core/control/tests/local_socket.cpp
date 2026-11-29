@@ -298,8 +298,9 @@ namespace
                 check(killed == !k.closes, "the host is asked to kill it only when it did not end");
                 host.call("memory.launch", R"({"app":"com.example.saver","reserve":1048576})");
             }
-            control.disconnect(); std::this_thread::sleep_for(std::chrono::milliseconds(2000)); // so the count of clients below is the host's alone
+            control.disconnect(); saver.disconnect(); // so the count of connections below is the host's alone
         });
+        for(int i = 0; i < 500 && f.server.clients() != 1; ++i) { f.tick(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } // those that left are counted out as the server polls
         check(f.server.clients() == 1, "the host remains");
     }
     // Permissions (RFC 0022 step 4): an app's connection may do what its host granted and no

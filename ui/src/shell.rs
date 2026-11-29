@@ -277,7 +277,7 @@ pub struct App {
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
 
-fn with_app(f: impl FnOnce(&mut App)) {
+pub(crate) fn with_app(f: impl FnOnce(&mut App)) {
     APP.with(|a| {
         if let Some(app) = a.borrow_mut().as_mut() {
             f(app)
@@ -522,7 +522,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             menu: None,
             chain: chain::Screen::new(ui),
             sounds: sounds::Screen::new(ui),
-            params: params::Screen::new(ui),
+            params: params::Screen::new(ui).coalescing(),
             scene: scene::Screen::new(ui),
             panel: panel::Screen::new(ui),
             library: library::Screen::new(ui),
@@ -2056,7 +2056,7 @@ impl App {
         r
     }
 
-    fn on_params<R>(&mut self, f: impl FnOnce(&mut params::Screen) -> R) -> R {
+    pub(crate) fn on_params<R>(&mut self, f: impl FnOnce(&mut params::Screen) -> R) -> R {
         let r = f(&mut self.params);
         for (request, method, params) in std::mem::take(&mut self.params.out) {
             self.send(Request::Params(request), method, params);

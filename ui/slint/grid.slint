@@ -56,6 +56,12 @@ export struct GridPoint {
 
 // A path in the panel's own pixels, drawn unscaled: `ink` is a theme color (see `ViewPanel.ink`), `width` a hairline (0), thin (1) or the cursor's (2).
 export struct GridShape {
+    // The box the commands lie in (src/params.rs `localize`), in the panel's pixels: the path repaints that box, not the panel.
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    local: string, // the commands again in that box's pixels, which are what is drawn
     ink: int,
     fill: bool,
     width: int,
@@ -553,15 +559,15 @@ component ViewPanel inherits Section {
         font-weight: 700;
     }
     for s in data.shapes: Path {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
+        x: s.x;
+        y: s.y;
+        width: s.w;
+        height: s.h;
         fit: preserve; // the commands are in pixels of this panel: no scaling, no stroke inset
         fill: s.fill ? root.ink(s.ink) : transparent;
         stroke: s.fill ? transparent : root.ink(s.ink); // a fill keeps the stroke width of a line, so both are placed alike
         stroke-width: root.stroke(s.width);
-        commands: s.commands;
+        commands: s.local;
     }
     for b in data.boxes: Rectangle {
         x: b.x;

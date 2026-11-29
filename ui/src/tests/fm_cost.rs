@@ -7,7 +7,7 @@ use super::fm_table::{self, ENGINE};
 use super::shots::*;
 use super::*;
 use crate::params::Request;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) struct Cost {
     pub s: Screen,
@@ -95,13 +95,15 @@ fn fm_page_costs() {
     c.p.reply(Request::Text(hundred, 77f64.to_bits()), Ok(json!({"text": "77"})));
     assert_eq!(c.s.frame(), None, "a text nothing shows draws no frame");
     // One knob, 60 values.
-    let tile = g.get_tiles().iter().position(|t| t.kind == 1).expect("a knob");
+    for want in ["", "Level"] {
+    let tile = g.get_tiles().iter().position(|t| (t.kind == 1 || t.kind == 0) && t.name.starts_with(want)).expect("a knob");
+    println!("tile {:?}", g.get_tiles().row_data(tile).map(|t| t.name));
     c.p.grab(tile as i32, 0);
     c.s.frame();
     sent(&mut c.p.out);
     let models = (at(&g.get_tiles()), at(&g.get_panels()), at(&g.get_tabs()), at(&g.get_pages()), at(&g.get_cards()));
     let (mut sets, mut asks, mut other) = (0, 0, 0);
-    let (mut rust, mut frames) = (0., 0.);
+    let (mut rust, mut frames, mut painted) = (0., 0., 0);
     for k in 1..=60 {
         let t = Instant::now();
         c.p.drag(tile as i32, 0, 0.01 + 0.0161 * k as f32);
@@ -109,6 +111,7 @@ fn fm_page_costs() {
         let t = Instant::now();
         c.s.frame();
         frames += t.elapsed().as_secs_f64();
+        painted += c.s.painted;
         for (m, _) in sent(&mut c.p.out) {
             match m {
                 "params.set" => sets += 1,
@@ -118,8 +121,108 @@ fn fm_page_costs() {
         }
     }
     c.p.release(tile as i32);
-    println!("60 changes: {sets} params.set, {asks} params.text, {other} other; page update {:.2} ms, frame {:.2} ms each", rust / 60. * 1e3, frames / 60. * 1e3);
+    println!("60 changes: {sets} params.set, {asks} params.text, {other} other; page update {:.2} ms, frame {:.2} ms each, {} px repainted each (window {})", rust / 60. * 1e3, frames / 60. * 1e3, painted / 60, 1280 * 720);
     assert_eq!((sets, other), (60, 0));
+    // A path repaints its own box, not its panel: one value moving repaints under half the window (two thirds before).
+    assert!(painted / 60 < 1280 * 720 / 2, "{} px repainted per change", painted / 60);
     assert!(asks <= 60, "{asks} texts for 60 changes");
     assert_eq!(models, (at(&g.get_tiles()), at(&g.get_panels()), at(&g.get_tabs()), at(&g.get_pages()), at(&g.get_cards())), "a change set a model anew");
+    }
+}
+
+/// The FM page on the shell through the fake engine, answered to the end: params.list, the values (`fm_n_values`), the texts.
+fn page_on_the_shell() -> Fixture {
+    use super::fm::{fm_n, fm_n_values, parallel};
+    let mut f = Fixture::new("fm-cost");
+    f.engine.answer(); // session.hello
+    f.pump();
+    f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
+    let graph = super::part::part_graph();
+    let list = fm_n(&[parallel()]);
+    let values = fm_n_values(0., false);
+    let read = |r: &serde_json::Value| {
+        let of = |v: &serde_json::Value| values.iter().find(|x| Some(x.0 as u64) == v["param"].as_u64()).map_or(0., |x| x.1);
+        json!({"values": r["params"]["values"].as_array().unwrap().iter().map(|v| json!({"node": v["node"], "param": v["param"], "value": of(v)})).collect::<Vec<_>>()})
+    };
+    let settle = |f: &mut Fixture| {
+        let mut quiet = 0;
+        while quiet < 2 {
+            let Some(r) = f.engine.try_request(Duration::from_millis(200)) else { quiet += 1; continue };
+            quiet = 0;
+            let result = match r["method"].as_str().unwrap_or_default() {
+                "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
+                "graph.get" => graph.clone(),
+                "session.status" => json!({"midiInputs": []}),
+                "harmony.get" => json!({"key": {"root": 0, "scale": [0, 2, 4, 5, 7, 9, 11], "name": "Major"}, "parts": [], "scales": ["Major", "Minor"]}),
+                "window.info" => json!({"available": false}),
+                "params.list" => list.clone(),
+                "params.get" => read(&r),
+                "params.text" => json!({"text": "t"}),
+                _ => json!({}),
+            };
+            f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "id": r["id"], "result": result})));
+            for _ in 0..25 {
+                std::thread::sleep(Duration::from_millis(2));
+                f.drain();
+            }
+        }
+    };
+    settle(&mut f);
+    f.screen.ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    settle(&mut f);
+    shell::act(Action::End(1));
+    shell::act(Action::End(1));
+    shell::act(Action::Move { pane: None, by: -3 });
+    shell::act(Action::Confirm(None)); // the chain
+    settle(&mut f);
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Confirm(None)); // the plugin's actions
+    settle(&mut f);
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Confirm(None)); // Parameters
+    settle(&mut f);
+    f.screen.frame();
+    f.screen.frame();
+    f
+}
+
+// A drag delivering a value at every event of a hundred milliseconds (sixty of them, as a finger or a knob does) is shown
+// and sent once a frame, the latest place winning: not one update, one frame and one params.set per event.
+#[test]
+fn a_burst_of_drag_events_is_one_update_a_frame() {
+    let mut f = page_on_the_shell();
+    let ui = f.screen.ui.clone_strong();
+    let g = ui.global::<crate::GridState>();
+    let tile = g.get_tiles().iter().position(|t| t.kind == 1).expect("a knob");
+    g.invoke_grab(tile as i32, 0);
+    f.screen.frame();
+    f.drain();
+    while f.engine.try_request(Duration::from_millis(100)).is_some() {}
+    let (mut frames, mut painted) = (0, 0);
+    let start = Instant::now();
+    for k in 1..=60 {
+        g.invoke_drag(tile as i32, 0, 0.01 + 0.0161 * k as f32);
+        std::thread::sleep(Duration::from_micros(1600));
+        if f.screen.frame().is_some() {
+            frames += 1;
+            painted += f.screen.painted;
+        }
+    }
+    let burst = start.elapsed();
+    std::thread::sleep(Duration::from_millis(40));
+    if f.screen.frame().is_some() {
+        frames += 1;
+        painted += f.screen.painted;
+    }
+    g.invoke_release(tile as i32);
+    f.screen.frame();
+    let mut sets = 0;
+    while let Some(r) = f.engine.try_request(Duration::from_millis(200)) {
+        sets += usize::from(r["method"] == "params.set");
+    }
+    println!("burst of 60 drag events over {} ms: {frames} frames drawn, {sets} params.set, {painted} px repainted in all", burst.as_millis());
+    assert!(frames <= 12, "{frames} frames for a burst of 60 events");
+    assert!(sets <= 12, "{sets} params.set for a burst of 60 events");
+    assert!(sets >= 1);
 }

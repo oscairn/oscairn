@@ -61,6 +61,8 @@ pub struct Screen {
     pub h: usize,
     /// The scale set on the window (1.0 unless a test raised it).
     pub scale: f32,
+    /// The pixels the last frame repainted (the sum of the renderer's rectangles, not their bounding box).
+    pub painted: usize,
 }
 
 impl Screen {
@@ -88,7 +90,7 @@ impl Screen {
         let window = WINDOW.with(|w| w.borrow_mut().take()).unwrap();
         window.set_size(PhysicalSize::new(w as u32, h as u32));
         ui.show().unwrap();
-        Screen { ui, window, pixels: vec![Rgb8Pixel::default(); w * h], w, h, scale: 1.0 }
+        Screen { ui, window, pixels: vec![Rgb8Pixel::default(); w * h], w, h, scale: 1.0, painted: 0 }
     }
 
     /// Renders what changed since the last frame: the bounding box of what was repainted, None for nothing.
@@ -97,6 +99,7 @@ impl Screen {
         let mut repainted = None;
         self.window.draw_if_needed(|renderer| {
             let region = renderer.render(&mut self.pixels, self.w);
+            self.painted = region.iter().map(|(_, size)| size.width as usize * size.height as usize).sum();
             let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
             repainted = (s.width > 0 && s.height > 0).then_some((o.x, o.y, s.width as i32, s.height as i32));
         });

@@ -83,6 +83,8 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     // A change from the engine shows (the shell subscribed to params.changed on opening).
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "params.changed", "params": {"changes": [{"node": 2, "param": 1, "kind": "value", "value": 0.5}]}})));
     f.pump();
+    std::thread::sleep(Duration::from_millis(30)); // shown a frame later (changes within a frame are one update)
+    f.screen.frame();
     assert_eq!(tiles(&ui)[2], ("Resonance".to_string(), "0.5".to_string()));
     // Cancel: back to the chain, and params.changed let go.
     shell::act(Action::Cancel(None)); // the cursor was never put on a tile: back at once

@@ -30,6 +30,44 @@ use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// A path's commands (M, L, A and Z, in the panel's pixels) as the box they lie in, and the same commands in that box's own
+/// pixels: a path that is as large as its panel repaints the whole panel when it changes, one in its own box only that
+/// (#289). Commands of another kind keep the whole panel (`whole`).
+fn localize(commands: &str, whole: (f32, f32)) -> (f32, f32, f32, f32, String) {
+    const PAD: f32 = 4.; // the stroke's half width and the antialiasing, with room
+    let tokens: Vec<&str> = commands.split_whitespace().collect();
+    let mut points: Vec<(usize, f32, f32, f32)> = Vec::new(); // the token of an x, then x, y and the radius it may reach
+    let mut k = 0;
+    while k < tokens.len() {
+        let (take, at, reach) = match tokens[k] {
+            "M" | "L" => (2, 0, 0.),
+            "A" => (7, 5, tokens.get(k + 1).and_then(|r| r.parse().ok()).unwrap_or(0.)),
+            "Z" => (0, 0, 0.),
+            _ => return (0., 0., whole.0, whole.1, commands.to_string()),
+        };
+        if take > 0 {
+            let (Some(x), Some(y)) = (tokens.get(k + 1 + at).and_then(|t| t.parse::<f32>().ok()), tokens.get(k + 2 + at).and_then(|t| t.parse::<f32>().ok())) else {
+                return (0., 0., whole.0, whole.1, commands.to_string());
+            };
+            points.push((k + 1 + at, x, y, reach));
+        }
+        k += 1 + take;
+    }
+    if points.is_empty() {
+        return (0., 0., whole.0, whole.1, commands.to_string());
+    }
+    let left = points.iter().map(|p| p.1 - p.3).fold(f32::MAX, f32::min).floor() - PAD;
+    let top = points.iter().map(|p| p.2 - p.3).fold(f32::MAX, f32::min).floor() - PAD;
+    let right = points.iter().map(|p| p.1 + p.3).fold(f32::MIN, f32::max).ceil() + PAD;
+    let bottom = points.iter().map(|p| p.2 + p.3).fold(f32::MIN, f32::max).ceil() + PAD;
+    let mut out: Vec<String> = tokens.iter().map(|t| t.to_string()).collect();
+    for (at, x, y, _) in points {
+        out[at] = format!("{:.2}", x - left);
+        out[at + 1] = format!("{:.2}", y - top);
+    }
+    (left, top, right - left, bottom - top, out.join(" "))
+}
+
 /// `new` as the rows of `current`: written into its rows where it is a model of as many (only the rows that differ, so only
 /// those are repainted), else a model of its own, which the caller sets.
 fn sync<T: Clone + 'static>(current: ModelRc<T>, new: Vec<T>, same: impl Fn(&T, &T) -> bool) -> Option<ModelRc<T>> {
@@ -228,6 +266,12 @@ pub struct Screen {
     /// every value of every stepped parameter (hundreds for an FM plugin), paced so no burst is out at once (#341).
     texts_out: usize,
     backlog: VecDeque<Out>,
+    /// Changes within one frame make one update (the shell sets it: a drag or a burst of `params.changed` is many a frame):
+    /// the screen is shown by `settle` a frame later, and a drag is applied then at its latest place.
+    coalesce: bool,
+    due: bool,
+    drag_at: Option<(i32, i32, f32)>,
+    settle_timer: slint::Timer,
 }
 
 /// The most values a parameter has to be asked the text of all of them at once (a switch's or buttons'; a longer list's
@@ -244,7 +288,7 @@ impl Screen {
 
     pub fn open(&mut self, node: u64, name: &str) {
         let ui = self.ui.clone();
-        *self = Screen { ui, node, name: name.into(), shared: false, ..Screen::new_detached() };
+        *self = Screen { ui, node, name: name.into(), shared: false, coalesce: self.coalesce, ..Screen::new_detached() };
         self.out.push((Request::List, "params.list", json!({"node": node})));
         self.show();
     }
@@ -289,6 +333,10 @@ impl Screen {
             out: vec![],
             texts_out: 0,
             backlog: VecDeque::new(),
+            coalesce: false,
+            due: false,
+            drag_at: None,
+            settle_timer: slint::Timer::default(),
         }
     }
 
@@ -602,7 +650,7 @@ impl Screen {
             }
         }
         if moved {
-            self.show();
+            self.show_soon();
         }
     }
 
@@ -749,7 +797,15 @@ impl Screen {
         let held = self.view_held.as_ref().filter(|h| h.0 == k).map(|h| &h.1);
         let drawn = self.with_view(panel, |c| (views::draw(&panel.view, c), held.map(|h| views::touched(&panel.view, c, h)).unwrap_or_default(), c.focus));
         let (d, taken, focus) = drawn;
-        let shapes: Vec<GridShape> = d.shapes.into_iter().map(|s| GridShape { ink: s.ink.0, fill: s.fill, width: s.width, commands: s.commands.into() }).collect();
+        let whole = (panel.rect.w, panel.rect.h);
+        let shapes: Vec<GridShape> = d
+            .shapes
+            .into_iter()
+            .map(|s| {
+                let (x, y, w, h, local) = localize(&s.commands, whole);
+                GridShape { x, y, w, h, local: local.into(), ink: s.ink.0, fill: s.fill, width: s.width, commands: s.commands.into() }
+            })
+            .collect();
         let points: Vec<GridPoint> = d.handles.iter().map(|h| GridPoint { x: h.at.0, y: h.at.1, lit: focus.is_some_and(|f| h.params.contains(&f)), held: !taken.is_empty() && h.params == taken }).collect();
         let labels: Vec<GridLabel> = d.labels.into_iter().map(|l| GridLabel { x: l.x, y: l.y, w: l.w, h: l.h, text: l.text.into(), ink: l.ink.0, bold: l.bold, align: l.align }).collect();
         let boxes: Vec<GridBox> = d.boxes.into_iter().map(|b| GridBox { x: b.x, y: b.y, w: b.w, h: b.h, fill: b.fill.0, edge: b.edge.map_or(-1, |e| e.0), text: b.text.into(), text_ink: b.text_ink.0, bold: b.bold, mark: b.mark }).collect();
@@ -780,6 +836,7 @@ impl Screen {
 
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        self.due = false;
         let g = ui.global::<GridState>();
         let width = g.get_view_width();
         // Laid out again when the area's width changed, or the theme's gap between sections (a theme
@@ -874,6 +931,7 @@ impl Screen {
     }
 
     fn end_gestures(&mut self) {
+        self.apply_drag();
         for id in std::mem::take(&mut self.gestures) {
             self.out.push((Request::Gesture, "params.gesture", json!({"node": self.node, "param": id, "begin": false})));
         }
@@ -1579,6 +1637,15 @@ impl Screen {
     }
 
     pub fn drag(&mut self, tile: i32, part: i32, norm: f32) {
+        if self.coalesce {
+            self.drag_at = Some((tile, part, norm));
+            self.settle_later();
+        } else {
+            self.drag_now(tile, part, norm);
+        }
+    }
+
+    fn drag_now(&mut self, tile: i32, part: i32, norm: f32) {
         let Some(p) = self.param_of(tile as usize, part as usize) else { return };
         let to = p.denorm(norm as f64);
         if to != self.value(&p) {
@@ -1775,6 +1842,41 @@ impl Screen {
         // The screen knobs go back to what they play without a page.
         self.published = Value::Null;
         self.out.push((Request::View, "controllers.view", json!({"screen": {"name": "", "params": []}})));
+    }
+
+    /// Changes that came within one frame are shown once, the drag at its latest place (`coalesce`).
+    pub fn settle(&mut self) {
+        self.apply_drag();
+        if self.due {
+            self.show();
+        }
+    }
+
+    fn settle_later(&mut self) {
+        if !self.settle_timer.running() {
+            self.settle_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(16), || crate::shell::with_app(|a| a.on_params(|p| p.settle())));
+        }
+    }
+
+    fn show_soon(&mut self) {
+        if self.coalesce {
+            self.due = true;
+            self.settle_later();
+        } else {
+            self.show();
+        }
+    }
+
+    fn apply_drag(&mut self) {
+        if let Some((tile, part, norm)) = self.drag_at.take() {
+            self.drag_now(tile, part, norm);
+        }
+    }
+
+    /// Value changes and drags are shown a frame later, together (the shell's).
+    pub fn coalescing(mut self) -> Screen {
+        self.coalesce = true;
+        self
     }
 
     pub fn shown(&mut self) {

@@ -48,8 +48,8 @@ mod entry {
     pub const TAGS: usize = 3;
     pub const DESCRIPTION: usize = 6;
     pub const DUPLICATE: usize = 4;
-    pub const EXPORT: usize = 5;
-    pub const DELETE: usize = 6;
+    pub const EXPORT: usize = 7;
+    pub const DELETE: usize = 5;
     pub const BANK_NEW: usize = 10;
     pub const BANK_RENAME: usize = 11;
     pub const BANK_EARLIER: usize = 12;

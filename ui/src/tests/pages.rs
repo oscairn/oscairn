@@ -125,7 +125,6 @@ fn chain_actions_and_requests() {
     c.act(Action::Move { pane: None, by: -10 });
     // Turn on: off turns it on, as the JUCE button.
     c.act(Action::Move { pane: None, by: 1 });
-    c.act(Action::Move { pane: None, by: 1 });
     c.act(Action::Confirm(None));
     assert_eq!(sent(&mut c.out), [("graph.enable", json!({"node": 2, "enabled": true})), ("graph.commit", json!({}))]);
     // Move later: parts.move and the commit; the actions follow the plugin to its new place.

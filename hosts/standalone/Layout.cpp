@@ -30,7 +30,7 @@ namespace oscairn::standalone
             const auto words = juce::StringArray::fromTokens( v.toString(), false );
             auto edge = [&]( const juce::String& word, bool horizontal ) {
                 if( word == "stretch" ) return Layout::Anchor::Stretch;
-                if( word == "center" || word == "center" ) return Layout::Anchor::Centre;
+                if( word == "center" || word == "center" ) return Layout::Anchor::Center;
                 if( word == ( horizontal ? "left" : "top" ) ) return Layout::Anchor::Start;
                 if( word == ( horizontal ? "right" : "bottom" ) ) return Layout::Anchor::End;
                 invalid( where + ": anchor \"" + v.toString() + "\" should be \"left|right|center|stretch top|bottom|center|stretch\"" );
@@ -54,7 +54,7 @@ namespace oscairn::standalone
     juce::Rectangle<int> Layout::Anchor::place( juce::Rectangle<int> r, int dx, int dy ) const
     {
         auto along = []( Edge edge, int start, int size, int extra, int& newStart, int& newSize ) {
-            newStart = start + ( edge == End ? extra : edge == Centre ? extra / 2 : 0 );
+            newStart = start + ( edge == End ? extra : edge == Center ? extra / 2 : 0 );
             newSize  = size + ( edge == Stretch ? extra : 0 );
         };
         int newX, newWidth, newY, newHeight;

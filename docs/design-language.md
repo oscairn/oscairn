@@ -213,7 +213,7 @@ fonts, so text never depends on what a device has installed.
 Choices, not code: the host draws every combination, so styles can be mixed (a soft style with
 round marks). Which control is used (a pan knob or a slider) is the surface's, not the theme's.
 
-| Colour | Meaning |
+| Color | Meaning |
 | --- | --- |
 | `background` | Window/panel background |
 | `surface` | Lists, editors, display surfaces |

@@ -121,7 +121,7 @@ namespace
         check(refused(mapJson(controls + R"(, {"kind": "analog", "id": 3, "control": "fader:9"})")), "two analog controls on one id");
         check(refused(mapJson(R"({"kind": "lever", "id": 1, "control": "wheel:1"})")), "an unknown kind");
         check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "max": 3})")), "a max on a switch");
-        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "colour": 3})")), "an unknown field");
+        check(refused(mapJson(R"({"kind": "switch", "id": 1, "control": "button:1", "color": 3})")), "an unknown field");
         auto lamp = [&](const char* name) { for(const auto& c : fantom.controls) if(c.control == name) return c.lamp; return std::optional<uint16_t>{}; };
         check(lamp("play") == 19 && lamp("panLevel") == 53 && lamp("tone16") == 18 && !lamp("dec") && !lamp("stop"), "the FANTOM's lamps by the test tool's numbers, DEC and STOP without one");
         // The lamps found on 2026-11-28 and put in the map, each by its control's name (docs/fantom-0.md #lamps):

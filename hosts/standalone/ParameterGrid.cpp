@@ -1563,7 +1563,7 @@ namespace oscairn::standalone
                         auto s = std::make_unique<juce::Slider>(juce::Slider::LinearHorizontal, juce::Slider::NoTextBox);
                         s->setRange(p.minimum, p.maximum, p.stepped ? 1.0 : 0.0);
                         s->setDoubleClickReturnValue(true, p.defaultValue);
-                        // Centred on zero (pan, detune): a symmetric range whose default is zero.
+                        // Centered on zero (pan, detune): a symmetric range whose default is zero.
                         if(p.minimum < 0 && p.maximum > 0 && std::abs(p.minimum + p.maximum) < 1e-9 * (p.maximum - p.minimum) && p.defaultValue == 0) s->getProperties().set("bipolar", true);
                         s->onValueChange = [this, raw = s.get(), node, id] { engine_.setParam(node, id, raw->getValue()); };
                         s->onDragStart = [this, node, id] { engine_.paramGesture(node, id, true); };

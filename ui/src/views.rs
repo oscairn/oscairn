@@ -930,11 +930,11 @@ fn draw_lfo(l: &LfoShape, c: &Ctx) -> Drawn {
     let run = LfoRun { cycles: 1. + 4. * value(l.speed), phase: value(l.phase), delay: 0.25 * value(l.delay), fade: 0.25 * value(l.fade) };
     let step = |k: usize| (c.norm)(c.members[l.steps[k]]);
     let n = (right - left) as usize;
-    let centre = (top + bottom) / 2.;
+    let center = (top + bottom) / 2.;
     let points: Vec<(f32, f32)> = (0..=n)
         .map(|i| {
             let y = lfo_at(kind, i as f64 / n as f64, run, &step, l.steps.len());
-            (left + i as f32, centre - y as f32 * (bottom - top) / 2.)
+            (left + i as f32, center - y as f32 * (bottom - top) / 2.)
         })
         .collect();
     d.shapes.push(Shape { ink: Ink::Accent, fill: false, width: 2, commands: poly(&points) });

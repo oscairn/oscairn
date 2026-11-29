@@ -57,5 +57,5 @@ Others can be opened with View > Open Layout File... or `--layout path.json`.
 
   An unknown type stops the layout loading, with the reason.
 
-Colours, fonts and control styling come from the system [theme](../../../docs/design-language.md).
+Colors, fonts and control styling come from the system [theme](../../../docs/design-language.md).
 Layouts define geometry; they do not override the selected theme.

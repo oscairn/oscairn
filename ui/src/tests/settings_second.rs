@@ -405,7 +405,7 @@ fn a_removal_is_followed_until_the_package_is_gone() {
 
 // Cancel at either question leaves everything: nothing is asked but what removing it means, the rows stay.
 #[test]
-fn cancelling_a_remove_removes_nothing() {
+fn canceling_a_remove_removes_nothing() {
     let mut r = installed();
     r.act(Action::Move { pane: None, by: 1 }); // Example Reverb
     r.e.calls.clear();
@@ -463,7 +463,7 @@ fn the_remove_question_opens_before_the_engine_answers() {
     let (_, message, choices) = r.notice.take().unwrap();
     assert!(message.starts_with("Used by: Wicked Synths") && choices == ["Cancel", "Remove anyway"], "the answer fills it in: {message} {choices:?}");
     r.c.noticed(Some(0));
-    // Cancelled while checking: the answer that comes after asks nothing and the rows are back.
+    // Canceled while checking: the answer that comes after asks nothing and the rows are back.
     r.c.tool(at);
     assert!(r.c.take_notice().is_some());
     r.c.noticed(Some(0));
@@ -556,7 +556,7 @@ fn a_key_is_made_from_a_name() {
     r.press_row("Make a signing key");
     r.type_text("Stage");
     assert_eq!(r.notice.take().unwrap().1, "there is a key named Stage already");
-    // Cancelling the keyboard asks nothing.
+    // Canceling the keyboard asks nothing.
     let n = r.e.calls.len();
     r.press_row("Make a signing key");
     r.c.not_entered();
@@ -933,7 +933,7 @@ fn an_update_is_installed_after_the_question_and_the_lists_read_again() {
 
 // Cancel, or the question closed, sends nothing: the one install is not asked, the rows stay (P).
 #[test]
-fn cancelling_an_install_asks_nothing() {
+fn canceling_an_install_asks_nothing() {
     let mut r = available();
     r.act(Action::Move { pane: None, by: 1 });
     r.act(Action::Move { pane: None, by: 1 }); // Beta Pack

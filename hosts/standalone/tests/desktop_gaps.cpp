@@ -13,7 +13,7 @@
 #include "../DesktopShell.h"
 #include "../Launcher.h"
 #include "../PlayView.h"
-#include "../Profile.h"
+#include "../../common/Profile.h"
 #include "../LibraryPane.h"
 #include "../Panel.h"
 #include "../ParameterGrid.h"
@@ -2042,7 +2042,7 @@ int main(int argc, char** argv)
             std::set<std::string> saved;
             for(const auto& [id, screen] : screens)
             {
-                const auto layout = standalone::Layout::parse(juce::File(argv[3]).getSiblingFile("layouts").getChildFile(screen.layout + ".json").loadFileAsString());
+                const auto layout = standalone::Layout::parse(juce::File(OSCAIRN_LAYOUTS_DIR).getChildFile(screen.layout + ".json").loadFileAsString());
                 const auto scale = screen.scale(), density = float(screen.density());
                 // A screen of unknown size is taken as the KICK's density, which the UI is drawn for.
                 const float minimum = float(standalone::Profile::Screen::minimumTouchMm) * (density > 0 ? density : 1024 / 151.f);

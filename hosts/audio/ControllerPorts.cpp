@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "ControllerPorts.h"
-#include "../standalone/SessionSetup.h"
+#include "../common/SessionSetup.h"
 #include "oscairn/library.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>

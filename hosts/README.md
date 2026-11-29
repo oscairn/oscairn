@@ -23,6 +23,9 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   launcher attaches to a running engine or starts the bundled helper. Its destruction
   leaves that helper alive. Concurrent launches share one engine per plugin directory and audio configuration.
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
+- `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
+  session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
+  which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). These still use `juce_core` (JSON, files, strings), no JUCE UI module; removing that is the non-UI JUCE batch (#281, #283).
 - `standalone/`: `Oscairn`, the desktop UI and panel layouts. It starts at Home
   ([launching](#launching)). It starts or reconnects to a helper by default through
   cached `RemoteControl`. `--in-process` runs audio in the UI process; `--connect SOCKET`
@@ -148,7 +151,7 @@ The offline renderer is independent: it defaults to 512 frames at 48 kHz and acc
 ### Launching
 
 `--profile NAME|FILE` names the device the app runs on ([RFC 0024](../docs/rfcs/0024-device-profiles.md)):
-`qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `standalone/profiles/`), or a profile file
+`qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `common/profiles/`), or a profile file
 ([schema](../docs/profile.schema.json)). Without it the app makes a profile of the computer.
 A panel profile fills the display with no title or menu bar and shows its screen's layout; its
 `apps` decide Home's tiles and the Apps menu; its block is the audio request. `--layout` still overrides the

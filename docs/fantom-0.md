@@ -652,7 +652,7 @@ What stops when Roland's app is stopped, from what it was seen to do:
 ## What Oscairn has
 
 - **A device profile**, `--profile fantom-07`
-  ([hosts/standalone/profiles/fantom-07.json](../hosts/standalone/profiles/fantom-07.json),
+  ([hosts/common/profiles/fantom-07.json](../hosts/common/profiles/fantom-07.json),
   [RFC 0024](rfcs/0024-device-profiles.md)). It declares the i.MX8M Mini (four cores, one for
   audio, 992 MiB, what the kernel sees), a 1280 × 720 touch screen, 48 kHz at 128-frame blocks, instrument
   reliability, the Performance, Groovebox, Library and Setlist apps, and its panel (below).
@@ -756,7 +756,7 @@ What stops when Roland's app is stopped, from what it was seen to do:
 - **A panel holder and reader**, built only with `OSCAIRN_ROLAND_FANTOM0` (below). Their code,
   the key reader's, `oscairn-panel-dump`, the panel map and the start and stop scripts are in
   [devices/roland-fantom0/](../devices/roland-fantom0/); the profile stays with the other built-in
-  profiles in `hosts/standalone/profiles`, and the bundle's files with the other boards' in
+  profiles in `hosts/common/profiles`, and the bundle's files with the other boards' in
   `os/buildroot/board/fantom-bundle`.
 - **A key reader** in the engine, built with it ([The key reader](#the-key-reader)).
 - **A chroot bundle** (below): Oscairn with a userland of its own, to run on Roland's kernel
@@ -1387,9 +1387,9 @@ The app finds its engine (`oscairn-engine`), its plugin scanner, its themes and,
 Linux from `argv[0]` against the working directory, so the app started by its bare name through
 `PATH` looked for `oscairn-engine` in the working directory, and for its plugins at a build
 machine's path compiled in as the last resort. It now reads Linux's own record of it
-(`/proc/self/exe`, [Executable.h](../hosts/standalone/Executable.h)), which in the chroot is
+(`/proc/self/exe`, [Executable.h](../hosts/common/Executable.h)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
-started (`desktop-executable-file` starts a program by its bare name from `/`). The start script
+started (`common-executable-file` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
 
 ### The map

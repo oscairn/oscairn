@@ -31,7 +31,7 @@
 #include "Launcher.h"
 #include "KeyboardWindow.h"
 #include "Panel.h"
-#include "Profile.h"
+#include "../common/Profile.h"
 #include "PluginBrowser.h"
 #include "PartsView.h"
 #include "PerformanceColors.h"
@@ -40,7 +40,7 @@
 #include "AppProcesses.h"
 #include "Splash.h"
 #include "TextKeyboard.h"
-#include "Executable.h"
+#include "../common/Executable.h"
 #include "EngineProcess.h"
 #include "PaintCounter.h"
 

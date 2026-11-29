@@ -11,7 +11,7 @@
 #include "../../TextKeyboard.h"
 #include "../../Setlist.h"
 #include "../../Engine.h"
-#include "../../Profile.h"
+#include "../../../common/Profile.h"
 #include "../../Theme.h"
 #include <cstdlib>
 #include <vector>

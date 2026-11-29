@@ -182,7 +182,7 @@ def main():
     # apps and the plugin browser open inside (RFC 0019).
     desktop, device = 'a desktop window', 'full screen, undecorated'
     # The FANTOM-07's profile without its audio device, whose 48 kHz the null device does not run at.
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'profiles', 'fantom-07.json')) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'common', 'profiles', 'fantom-07.json')) as f:
         profile = json.load(f)
     del profile['audio']['device']
     fantom = os.path.join(out, 'fantom-07.json')

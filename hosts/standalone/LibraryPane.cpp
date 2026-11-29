@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "LibraryPane.h"
-#include "Executable.h"
+#include "../common/Executable.h"
 #include "PerformanceColors.h"
 #include "SigningKeys.h"
 #include "oscairn/item_types.h"

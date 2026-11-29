@@ -8,7 +8,7 @@
 //   oscairn_text_keyboard_test PLUGIN_DIR THEMES [SNAPSHOTS]
 #include "../Apps.h"
 #include "../LibraryPane.h"
-#include "../Profile.h"
+#include "../../common/Profile.h"
 #include "../Setlist.h"
 #include "../TextKeyboard.h"
 #include "../Theme.h"

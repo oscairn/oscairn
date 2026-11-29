@@ -317,7 +317,7 @@ fn a_busy_engine_is_asked_again() {
 // ---- A: Appearance ----
 
 fn font_of(id: &str, into: &std::path::Path) {
-    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/standalone/themes/oscairn-dark");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/common/themes/oscairn-dark");
     let _ = id;
     std::fs::create_dir_all(into.join("fonts")).unwrap();
     for f in ["theme.json", "fonts/Inter-Regular.ttf", "fonts/Inter-Bold.ttf", "fonts/OFL.txt"] {

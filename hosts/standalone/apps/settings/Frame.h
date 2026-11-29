@@ -2,7 +2,7 @@
 #pragma once
 #include "../../Engine.h"
 #include "../../Icons.h"
-#include "../../Profile.h"
+#include "../../../common/Profile.h"
 #include "../../Theme.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 

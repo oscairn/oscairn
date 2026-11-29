@@ -27,7 +27,7 @@ def expect(condition, text):
 # The real defconfigs and profiles, as the build would pair them.
 result = subprocess.run([sys.executable, str(here / "check-image-profile.py"),
                          "--defconfigs", str(here.parent / "buildroot/configs"),
-                         "--profiles", str(here.parents[1] / "hosts/standalone/profiles")],
+                         "--profiles", str(here.parents[1] / "hosts/common/profiles")],
                         capture_output=True, text=True)
 print(result.stdout, end="")
 expect(result.returncode == 0 and "oscairn_qemu_aarch64_defconfig (qemu-aarch64)" in result.stdout
@@ -36,7 +36,7 @@ expect(result.returncode == 0 and "oscairn_qemu_aarch64_defconfig (qemu-aarch64)
        "every product defconfig agrees with the profile its overlay names")
 
 # Every profile present, each feature read from it without an error.
-for path in sorted((here.parents[1] / "hosts/standalone/profiles").glob("*.json")):
+for path in sorted((here.parents[1] / "hosts/common/profiles").glob("*.json")):
     profile = json.loads(path.read_text())
     [f.declared(profile) for f in check.FEATURES]
 

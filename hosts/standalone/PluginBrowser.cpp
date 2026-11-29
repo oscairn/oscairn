@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "PluginBrowser.h"
-#include "Executable.h"
+#include "../common/Executable.h"
 #include "oscairn/package.h"
 #include <algorithm>
 namespace oscairn::standalone {

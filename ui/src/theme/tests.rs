@@ -8,7 +8,7 @@ use super::*;
 use serde_json::{json, Value};
 
 fn themes_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/standalone/themes")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../hosts/common/themes")
 }
 
 fn built_in() -> Places {

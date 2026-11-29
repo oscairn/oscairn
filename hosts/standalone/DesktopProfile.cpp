@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The desktop's own profile, read from the computer and its display: the app's, apart from
 // Profile.cpp, which the engine reads too and which needs no display.
-#include "Profile.h"
+#include "../common/Profile.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
 #include <stdexcept>

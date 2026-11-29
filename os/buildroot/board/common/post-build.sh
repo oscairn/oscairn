@@ -14,15 +14,15 @@ profile=$(sed -n 's/.*--profile \([A-Za-z0-9._-]*\).*/\1/p' "$target/etc/default
 kernel=$(ls "$BUILD_DIR"/linux-[0-9]*/.config 2>/dev/null | head -n 1)
 if [ -n "$profile" ]; then
 	python3 "$here/../../../scripts/check-image-profile.py" --br2-config "$BR2_CONFIG" \
-		--profile "$here/../../../../hosts/standalone/profiles/$profile.json" \
+		--profile "$here/../../../../hosts/common/profiles/$profile.json" \
 		${kernel:+--kernel-config "$kernel"} --target "$target"
 	# The profile's audio cores (RFC 0035): for the session (oscairn-session), and nohz_full= and
 	# irqaffinity= for the kernel: in extlinux.conf where the board boots with it, and in
 	# kernel-args beside the images for the QEMU scripts, which give the command line themselves.
-	python3 "$here/../../../scripts/audio-cores.py" "$here/../../../../hosts/standalone/profiles/$profile.json" \
+	python3 "$here/../../../scripts/audio-cores.py" "$here/../../../../hosts/common/profiles/$profile.json" \
 		> "$target/etc/default/oscairn-cores"
 	# What the session runs the engine with when there is no display (headless).
-	python3 "$here/../../../scripts/engine-args.py" "$here/../../../../hosts/standalone/profiles/$profile.json" \
+	python3 "$here/../../../scripts/engine-args.py" "$here/../../../../hosts/common/profiles/$profile.json" \
 		> "$target/etc/default/oscairn-engine"
 	# A board's own defaults for it (the FANTOM bundle's overlay), after the profile's.
 	if [ -f "$target/etc/default/oscairn-engine-device" ]; then

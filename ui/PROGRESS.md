@@ -8,7 +8,7 @@ Appended after every step and commit (branch `rust-ui`). Times are the Mac's (MS
 - Step 1: `ui/vendor/i-slint-backend-linuxkms-1.18.1` vendored from crates.io (checked identical to
   the published crate but for the patch), `frame-cap.patch` (frame cap, frame statistics, two display buffers for three; the
   shadow-buffer experiment left out), README with origin, hash, commit, license. `ui/` crate
-  skeleton: profile reading (built-in profiles from hosts/standalone/profiles), the frame cap
+  skeleton: profile reading (built-in profiles from hosts/common/profiles), the frame cap
   from `screens[].frameRate` (default 30 on a device, none on a computer) put in
   SLINT_KMS_MAX_FPS before the window is made. Schema, RFC 0024 and the JUCE profile reader
   (accepts the field) updated. Mac: `cargo test` 2 passed; container (Ubuntu 24.04 arm64,
@@ -99,7 +99,7 @@ Appended after every step and commit (branch `rust-ui`). Times are the Mac's (MS
   extended, passed. Commit e3de668f.
 - Session setup (finding 2): everything the JUCE app sends at start and on reconnecting is listed
   in docs/rust-ui.md "Session setup" with file:line. Budget, memory classes, always-available
-  apps, repositories and capture moved to `setUpSession` (hosts/standalone/SessionSetup.cpp),
+  apps, repositories and capture moved to `setUpSession` (hosts/common/SessionSetup.cpp),
   applied by the engine at start with `--device-profile` and by the JUCE app to the engine it
   starts. The UI's resident memory, before part of `budget.set`'s `system`, is now `memory.shell`,
   sent by each UI; the Rust shell sends it on connecting. `session_setup_matches_the_juce_app`

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 #include "Engine.h"
-#include "Profile.h"
+#include "../common/Profile.h"
 #include "oscairn/control_surface.h"
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>

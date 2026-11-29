@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-#include "AppManifest.h"
+#include "../common/AppManifest.h"
 #include "Apps.h"
 #include "Engine.h"
 #include "Theme.h"

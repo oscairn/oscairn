@@ -3,7 +3,7 @@
 // Where the packages that come with a release are (RFC 0031): a repository snapshot in the app's
 // Resources, beside Contents/MacOS (macOS), or in Preinstalled/ beside the programs, in bin/ (Linux).
 
-#include "../standalone/Executable.h"
+#include "../common/Executable.h"
 
 namespace oscairn::host
 {

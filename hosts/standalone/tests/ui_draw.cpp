@@ -15,7 +15,7 @@
 #include "../Panel.h"
 #include "../PartsModel.h"
 #include "../PlayView.h"
-#include "../Profile.h"
+#include "../../common/Profile.h"
 #include "../Setlist.h"
 #include "../apps/settings/Frame.h"
 #include "oscairn/local_socket.h"

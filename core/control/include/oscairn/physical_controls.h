@@ -94,6 +94,7 @@ namespace oscairn
         bool passes = false;          // the Performance's assignment (target) passes the function on to every part as well
         bool momentary = false;       // a switch on only while held, not toggled by each press
         std::vector<std::pair<uint32_t, Assignment>> parts; // a control with a function: what each part's Sound assigns it to
+        std::vector<Assignment> also; // more Performance-level targets stacked on `target` (Session::addAssignment): the control plays them all, as when one slider drives the drawbars of two organs
         std::string follows;          // an extra input (a lever's axis): the logical control it drives unless the Performance unlinks it; empty: none
         double rest = std::numeric_limits<double>::quiet_NaN(); // its rest position, 0 to 1, when it is sprung; NaN: it stays where it is left
     };
@@ -178,9 +179,10 @@ namespace oscairn
         // action in order. A swept wheel sends a CC a millisecond: applying each in turn falls behind.
         static std::vector<Action> latest(std::vector<Action> actions);
     private:
-        std::vector<Action> play(const ResolvedControl&, bool latch, ControlInput, const std::function<double(const Assignment&)>& value);
+        std::vector<Action> play(const ResolvedControl&, bool latch, ControlInput, const AssignmentSource&, const std::function<double(const Assignment&)>& value);
         struct Pickup { Assignment target; bool caught = false; double knob = -1; std::array<double, 32> sent{}; size_t sends = 0; };
         std::map<std::string, Pickup> pickup_;
+        std::map<std::string, uint32_t> byValue_; // the scene each control assigned to scene 0 (by value) last chose
     };
     // A target's name as the views show it ("Piano level", "Basic Synth: Cutoff"); empty when it is gone.
     std::string assignmentName(const AssignmentSource&, const Assignment&);

@@ -43,6 +43,9 @@ namespace oscairn
         // The Session's assignments changed: the snapshot the controls resolve from is compiled again at the next service().
         void invalidate() { std::lock_guard lock(lock_); dirty_ = true; }
         void view(const Control::ControlView& view);
+        // What the controls resolve to for `part` at the groups' positions, from the Session as it is now; defaults: with only the Sounds' own assignments, not the Performance's, and no editor page.
+        std::vector<ResolvedControl> resolved(uint32_t part, bool defaults) const;
+        std::set<std::string> unlinked() const { std::lock_guard lock(lock_); return unlinked_; }
         Control::ControllerState state() const;
         void setWake(std::function<void()> wake) { std::lock_guard lock(lock_); wake_ = std::move(wake); }
         // Applies what the MIDI threads played to the model, then compiles the snapshot again

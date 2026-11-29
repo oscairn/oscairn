@@ -34,6 +34,7 @@ mod play;
 mod profile;
 mod routing;
 mod scan;
+mod panel;
 mod scene;
 mod sounds;
 mod setlist;

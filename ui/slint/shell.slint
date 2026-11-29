@@ -32,7 +32,7 @@ export component Shell inherits Window {
     // its usual, the connection lost): a banner in the danger color that pushes the screen down, hiding none of it. An
     // expected wait (a Performance opening) is never this: it is the top bar's loading chip (Bar.loading).
     in property <string> engine;
-    // The screen shown: 0 Home; 1 Setlist; 2 a JUCE screen opening; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app (`opening` names a JUCE screen).
+    // The screen shown: 0 Home; 1 Setlist; 2 a JUCE screen opening; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls (`opening` names a JUCE screen).
     in property <int> screen;
     in property <string> opening;
     in property <bool> hands-over; // false: this shell cannot hand the display over (a computer)
@@ -123,7 +123,7 @@ export component Shell inherits Window {
         y: root.content-top + (root.screen == 14 ? settings.content-y - Theme.margin : root.screen == 13 ? library.content-y - Theme.margin : 0px);
         width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : parent.width;
         height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : parent.height - root.content-top;
-        visible: (root.screen >= 4 && root.screen <= 6) || root.screen == 8 || root.screen == 13 || root.screen == 14;
+        visible: (root.screen >= 4 && root.screen <= 6) || root.screen == 8 || root.screen == 13 || root.screen == 14 || root.screen == 15;
     }
     Parts {
         y: root.content-top;

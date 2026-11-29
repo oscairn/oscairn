@@ -470,24 +470,18 @@ Oscairn-shell standalone, and a DAW. A sound made in one should open in the othe
 **Recommendation: include by default** (the owner leans that way, and so do the facts): a
 Sound that fails to open for want of a download defeats the point of a file you can hand to
 anyone. Content hashes make duplicates free on import; the size cost is the person's to see
-before exporting (the export dialog shows the Sound's size and which libraries are in it).
-Override: **Export without samples** writes the manifest's `dependencies` ([package
+before exporting (the export dialog shows the Sound's size).
+Override, a size choice only: **Export without samples** writes the manifest's `dependencies` ([package
 dependencies](../library-archive.md#package-dependencies), which no reader takes yet) and
 asks for the packages by id on import; an import that finds a sample missing says which
 package to install, and the Sound stays unloaded until then, never silent.
 
-**Sample licenses and who knows.** The exporter knows a library's license only as the
-package declares it (an SPDX expression and its texts, [RFC 0009](0009-sound-assets-and-dependencies.md)).
-**This conflicts with the owner's wish that a pack whose license forbids redistribution must
-not be bundled:** the existing rule, decided in RFC 0009 and kept in the archive format, is
-that exports carry the library's files whatever its license, with its texts; an earlier
-`assets.redistribute` mark that kept files out was removed (no sharing restrictions, no
-DRM). This RFC keeps that rule: an exporter cannot know a pack's real terms beyond what
-its package says, and it does not police them. It carries every declared license text and
-attribution, which satisfies CC BY, and for a pack the author wants kept private, the
-author does not publish it as a package and the person uses **Export without samples**. If
-the owner wants a warning, a quiet line in the export dialog ("this Sound includes
-samples under <license>") is the lightest form; not decided here.
+**Sample licenses (decided 2026-11-29): no restrictions on redistribution, ever, and no
+friction.** An exporter cannot know whether a person is sharing a Sound or moving it to another
+of their own instruments, so it assumes the best. An export carries every sample silently, with
+each asset library's license and attribution files traveling inside as plain data (RFC 0009's
+rule, kept in the archive format: no mark keeps files out, nothing warns or asks on export).
+**Export without samples** is only a size choice.
 
 ## Decisions and recommendations
 

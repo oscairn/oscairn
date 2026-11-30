@@ -575,7 +575,7 @@ namespace oscairn
                 {"controllers.get",Play|Edit|System},{"controllers",Play|Edit|System},{"controllers.set",System},{"controllers.view",System},{"panel.lamps",System},{"system.rolandNextBoot",System},{"midi.ignore",System},
                 {"controllers.inputs",System},{"controllers.choose",System},{"controllers.ignore",System},
                 {"engine.attach",System},{"engine.release",System},{"budget.set",System},{"budget.forget",System},{"performance.reopen",System},{"audio.set",System},
-                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"memory.lock",System},{"memory.letGo",System},{"memory.unlock",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System}};
+                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"apps.front",System},{"memory.lock",System},{"memory.letGo",System},{"memory.unlock",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System}};
             return table;
         }
         [[noreturn]] void refuse( std::string_view method, uint32_t needs )
@@ -647,6 +647,7 @@ namespace oscairn
                     if( v.size() > 16384 ) invalid("An argument or result is at most 16 KiB");
                     return v;
                 };
+                if( method == "apps.front" ) { fields(p,{"app"}); c.appFront(name("app")); return R"({"front":true})"; }
                 if( method == "apps.connect" )
                 {
                     fields(p,{"app","permissions"});

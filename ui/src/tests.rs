@@ -1961,3 +1961,20 @@ fn the_devices_buffers_repaint_only_the_meters_for_a_meter_change() {
         }
     }
 }
+
+// The engine is told which app is in front, once per change, so it lets go the one used longest ago first (RFC 0025).
+#[test]
+fn the_engine_is_told_which_app_is_in_front() {
+    use shell::Screen;
+    let mut f = Fixture::new("front");
+    f.engine.answer(); // session.hello
+    f.pump();
+    for screen in [Screen::Library, Screen::Settings, Screen::Setlist, Screen::Setlist, Screen::Play, Screen::Part] {
+        shell::goto(screen);
+        f.drain();
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(30)) {
+            f.reply(&r, json!({"result": {}}));
+        }
+    }
+    assert_eq!(f.engine.fronts, ["oscairn.library", "oscairn.settings", "oscairn.setlist", "oscairn.performance"]);
+}

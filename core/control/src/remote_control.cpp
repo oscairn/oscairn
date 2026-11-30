@@ -560,6 +560,7 @@ namespace oscairn
     }
     void RemoteControl::lockApp(const std::string& app, bool locked) { impl_->call(locked?"memory.lock":"memory.unlock","{\"app\":"+quote(app)+'}'); }
     void RemoteControl::letGoApp(const std::string& app, bool force) { impl_->call("memory.letGo","{\"app\":"+quote(app)+",\"force\":"+(force?"true":"false")+'}'); }
+    void RemoteControl::appFront(const std::string& app) { impl_->call("apps.front","{\"app\":"+quote(app)+'}'); }
     void RemoteControl::appClosed(const std::string& app) { impl_->call("memory.closed","{\"app\":"+quote(app)+'}'); }
     Control::MemoryState RemoteControl::memoryState() {
         auto d=impl_->call("memory.state","{}");auto r=field(d.get(),"result");MemoryState m;

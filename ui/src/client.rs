@@ -224,23 +224,28 @@ pub mod tests {
         /// The `panel.lamps` params the shell asked, kept apart: a screen lights its lamps whenever it shows, and a test asking
         /// for the next request is not after them (they are not answered).
         pub lamps: Vec<Value>,
+        /// The apps the shell said were in front (apps.front), set aside as the lamps are: a test asks for the requests it expects.
+        pub fronts: Vec<String>,
         reader: BufReader<UnixStream>,
         pub writer: UnixStream,
     }
 
     impl FakeEngine {
         pub fn new(stream: UnixStream) -> FakeEngine {
-            FakeEngine { lamps: vec![], reader: BufReader::new(stream.try_clone().unwrap()), writer: stream }
+            FakeEngine { lamps: vec![], fronts: vec![], reader: BufReader::new(stream.try_clone().unwrap()), writer: stream }
         }
         pub fn request(&mut self) -> Value {
             loop {
                 let mut l = String::new();
                 self.reader.read_line(&mut l).unwrap();
                 let r: Value = serde_json::from_str(&l).unwrap();
-                if r["method"] != "panel.lamps" {
+                if r["method"] == "apps.front" {
+                    self.fronts.push(r["params"]["app"].as_str().unwrap_or_default().to_string());
+                } else if r["method"] != "panel.lamps" {
                     return r;
+                } else {
+                    self.lamps.push(r["params"]["set"].clone());
                 }
-                self.lamps.push(r["params"]["set"].clone());
             }
         }
         /// The next request if one comes within `wait`, else None (for a test that answers what it is asked until the shell is quiet).
@@ -251,10 +256,13 @@ pub mod tests {
                 let read = self.reader.read_line(&mut l);
                 self.writer.set_read_timeout(None).unwrap();
                 let r: Value = read.ok().filter(|n| *n > 0).and_then(|_| serde_json::from_str(&l).ok())?;
-                if r["method"] != "panel.lamps" {
+                if r["method"] == "apps.front" {
+                    self.fronts.push(r["params"]["app"].as_str().unwrap_or_default().to_string());
+                } else if r["method"] != "panel.lamps" {
                     return Some(r);
+                } else {
+                    self.lamps.push(r["params"]["set"].clone());
                 }
-                self.lamps.push(r["params"]["set"].clone());
             }
         }
         pub fn answer(&mut self) {

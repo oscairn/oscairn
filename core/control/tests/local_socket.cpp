@@ -251,6 +251,7 @@ namespace
             check(saver.call("memory.reserve", R"({"reason":"playing"})").find(R"("reserved":true)") != std::string::npos, "an app reserves itself");
             check(saver.call("memory.reserve", R"({"app":"com.example.other","reason":"playing"})").find("only itself") != std::string::npos, "and no other app");
             check(saver.call("memory.lock", R"({"app":"com.example.saver"})").find("system") != std::string::npos, "the lock is not an app's");
+            check(saver.call("apps.front", R"({"app":"com.example.saver"})").find("system") != std::string::npos && host.call("apps.front", R"({"app":"com.example.saver"})").find(R"("front":true)") != std::string::npos, "which app is in front is the shell's to say");
             auto state = host.call("memory.state");
             check(state.find(R"("reason":"playing","locked":false)") != std::string::npos, "memory.state reports the reason: " + state);
             check(host.call("memory.lock", R"({"app":"com.example.saver"})").find(R"("locked":true)") != std::string::npos && host.call("memory.state").find(R"("locked":true)") != std::string::npos, "the host locks it");

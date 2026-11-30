@@ -611,14 +611,16 @@ namespace oscairn
         // kill it (app.kill; killWait); each stage also ends when every connection of the app has closed. The stages are advanced from
         // serve(), run by either thread, and the control thread tells Control (appClosed) in poll(). Under `transport`.
         static constexpr auto saveWait=std::chrono::milliseconds(2000),closeWait=std::chrono::milliseconds(3000),killWait=std::chrono::milliseconds(2000);
-        struct Ending{std::string app;uint64_t appPeer,host;int stage=0;uint32_t request=0;Clock::time_point until;};
+        struct Ending{std::string app;uint64_t appPeer,host;std::vector<uint64_t> peers;int stage=0;uint32_t request=0;Clock::time_point until;}; // peers: the connections the app had, so a same-named app started again is not this one
         std::vector<Ending> endings;std::vector<std::string> ended;
         void letGo(const std::string& app)
         {
             std::lock_guard lock(transport);
             const auto* main=relay.find([&](const Peer& p){return p.main && p.app==app;});
             if(!main){ended.push_back(app);return;} // nobody to tell: the host's memory.closed, or the connections' end, is all there is
-            endings.push_back({app,main->id,main->host});
+            std::vector<uint64_t> had;
+            for(auto* list:{&peers,&joining})for(const auto& p:*list)if(p->app==app && p->stream.fd>=0)had.push_back(p->id);
+            endings.push_back({app,main->id,main->host,had});
             advanceEndings();
         }
         void advanceEndings()
@@ -627,7 +629,7 @@ namespace oscairn
             for(auto it=endings.begin();it!=endings.end();)
             {
                 auto& e=*it;
-                const auto gone=!relay.find([&](const Peer& p){return p.app==e.app;});
+                const auto gone=!relay.find([&](const Peer& p){return std::ranges::find(e.peers,p.id)!=e.peers.end();});
                 const bool answered=e.request && !requests.count(e.request);
                 auto ask=[&](uint64_t who,const char* action,const std::string& argument,std::chrono::milliseconds wait){
                     requests.erase(e.request);e.request=0;
@@ -808,7 +810,7 @@ namespace oscairn
         };
         release(s.appsGone,false);
         release(s.launchesGone,true);
-        for(const auto& app:s.ended)s.control.appClosed(app); // shortcut: the same app started again meanwhile is closed in Control's books too
+        for(const auto& app:s.ended)s.control.appEnded(app);
         s.ended.clear();
         if(auto* w=s.watch.get())
         {

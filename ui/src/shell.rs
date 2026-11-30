@@ -21,6 +21,7 @@ use crate::controls;
 use crate::keyboard;
 use crate::lamps;
 use crate::library;
+use crate::recorder;
 use crate::settings_app;
 use crate::menu;
 use crate::panel;
@@ -47,6 +48,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod library_glue;
+mod recorder_glue;
 mod settings_glue;
 mod wait_glue;
 
@@ -98,6 +100,7 @@ pub enum Request {
     Panel(panel::Request),
     LibraryApp(library::Request),
     SettingsApp(settings_app::Call),
+    RecorderApp(recorder::Call),
 }
 
 impl Request {
@@ -170,6 +173,8 @@ pub enum Screen {
     Settings = 14,
     /// Every control of the device, defaults and custom (panel.rs), opened from the Parts list.
     Panel = 15,
+    /// The Recorder app (recorder.rs), opened from Home.
+    Recorder = 16,
 }
 
 pub struct App {
@@ -233,6 +238,7 @@ pub struct App {
     panel: panel::Screen,
     library: library::Screen,
     settings: settings_app::Screen,
+    recorder: recorder::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
@@ -533,6 +539,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             panel: panel::Screen::new(ui),
             library: library::Screen::new(ui),
             settings: settings_app::Screen::new(ui, profile),
+            recorder: recorder::Screen::new(ui),
             question: None,
             memory_override: None,
             scan_started: false,
@@ -608,6 +615,12 @@ pub fn wait_limits(long: Duration, no_answer: Duration) {
 #[cfg(test)]
 pub fn memory_override(bytes: Option<u64>) {
     with_app(|a| a.memory_override = bytes)
+}
+
+/// Tests: the folder the Recorder's export chooser starts in.
+#[cfg(test)]
+pub fn recorder_start_dir(dir: PathBuf) {
+    with_app(|a| a.recorder.set_start(dir))
 }
 
 /// Tests: the folder the Library's file chooser starts in.
@@ -736,6 +749,7 @@ impl App {
                 "status" => self.status(&params),
                 "engine.busy" => self.busy_over(),
                 "record" => {
+                    self.on_recorder(recorder::Screen::changed);
                     let takes = topbar::recording(&params);
                     self.show(|s| s.recording = takes)
                 }
@@ -1016,6 +1030,10 @@ impl App {
                 self.on_settings(|s| s.reply(call, result));
                 return;
             }
+            Request::RecorderApp(call) => {
+                self.on_recorder(|s| s.reply(call, result));
+                return;
+            }
             Request::LibraryApp(r) => {
                 let plugins = matches!(r, library::Request::Plugins);
                 if self.on_library(|l| l.reply(r, result)) {
@@ -1079,6 +1097,7 @@ impl App {
             Request::Graph => {
                 self.last_graph = r.clone();
                 self.library.graph(&r); // the plugins the Performance uses, for the Libraries menu
+                self.recorder.graph(&r);
                 self.on_piano(|p| p.graph(&r));
                 self.on_play(|p| p.graph(&r));
                 self.on_part(|p| p.graph(&r));
@@ -1117,7 +1136,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) => {}
+            Request::Subscribe | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
         }
     }
 
@@ -1291,6 +1310,7 @@ impl App {
             (Screen::Panel, _) => self.panel_act(|c| c.act(action)),
             (Screen::Library, _) => self.library_act(|c| c.act(action)),
             (Screen::Settings, _) => self.settings_act(|c| c.act(action)),
+            (Screen::Recorder, _) => self.recorder_act(|c| c.act(action)),
             (Screen::Params, _) => self.params_act(|c| c.act(action)),
             (Screen::Setlist, _) => {
                 let mut back = false;
@@ -1391,6 +1411,7 @@ impl App {
             Screen::Routing => parts.extend(["Parts", "Routing"].map(String::from)),
             Screen::Library => parts.extend(self.library.path()),
             Screen::Settings => parts.extend(self.settings.path()),
+            Screen::Recorder => parts.extend(self.recorder.path()),
         }
         parts
     }
@@ -1405,6 +1426,7 @@ impl App {
             Screen::Params => self.params.bar_tools(),
             Screen::Library => self.library.bar_tools(),
             Screen::Settings => self.settings.bar_tools(),
+            Screen::Recorder => self.recorder.bar_tools(),
             _ => vec![],
         }
     }
@@ -1547,6 +1569,7 @@ impl App {
             Screen::Params => self.params_act(|p| p.search_tap()),
             Screen::Library => self.library_act(|l| l.tool(i)),
             Screen::Settings => self.settings_act(|s| s.tool(i)),
+            Screen::Recorder => self.recorder_act(|s| s.tool(i)),
             _ => {}
         }
     }
@@ -1649,6 +1672,7 @@ impl App {
             Screen::Params => self.params.at_top(),
             Screen::Library => self.library.at_top(),
             Screen::Settings => self.settings.at_top(),
+            Screen::Recorder => self.recorder.at_top(),
             Screen::Setlist => self.setlist.at_top(),
             _ => false,
         }
@@ -1946,6 +1970,9 @@ impl App {
                 if screen == Some(Screen::Library) {
                     self.library_act(|l| l.chosen(id));
                 }
+                if screen == Some(Screen::Recorder) {
+                    self.on_recorder(|s| s.chosen(id));
+                }
                 if screen == Some(Screen::Settings) {
                     self.settings_act(|s| {
                         s.chosen(id);
@@ -2163,6 +2190,7 @@ impl App {
             Screen::Routing => self.on_routing(routing::Screen::shown),
             Screen::Library => self.on_library(library::Screen::show),
             Screen::Settings => self.on_settings(settings_app::Screen::show),
+            Screen::Recorder => self.on_recorder(recorder::Screen::show),
             _ => {}
         }
     }
@@ -2190,6 +2218,7 @@ impl App {
             Screen::Scene => self.go(Screen::Play),
             Screen::Library => self.library_act(|l| l.back()),
             Screen::Settings => self.settings_act(|s| s.back()),
+            Screen::Recorder => self.recorder_act(|s| s.back()),
             Screen::Params => self.params_act(|p| p.back()),
         }
     }
@@ -2203,6 +2232,7 @@ impl App {
             Screen::Panel => self.panel_act(|c| c.tap(i)),
             Screen::Library => self.library_act(|c| c.tap(i)),
             Screen::Settings => self.settings_act(|c| c.tap(i)),
+            Screen::Recorder => self.recorder_act(|c| c.tap(i)),
             _ => {}
         }
     }
@@ -2216,6 +2246,7 @@ impl App {
             Screen::Panel => self.on_panel(|c| c.step_row(i, by)),
             Screen::Library => self.on_library(|c| c.step_row(i, by)),
             Screen::Settings => self.on_settings(|c| c.step_row(i, by)),
+            Screen::Recorder => self.on_recorder(|c| c.step_row(i, by)),
             _ => {}
         }
     }
@@ -2230,6 +2261,7 @@ impl App {
             Screen::Panel => self.on_panel(|c| c.scroll_to(first)),
             Screen::Library => self.on_library(|c| c.scroll_to(first)),
             Screen::Settings => self.on_settings(|c| c.scroll_to(first)),
+            Screen::Recorder => self.on_recorder(|c| c.scroll_to(first)),
             _ => {}
         }
     }
@@ -2243,6 +2275,7 @@ impl App {
             Screen::Panel => self.on_panel(|c| c.scroll_info(by)),
             Screen::Library => self.on_library(|c| c.scroll_info(by)),
             Screen::Settings => self.on_settings(|c| c.scroll_info(by)),
+            Screen::Recorder => self.on_recorder(|c| c.scroll_info(by)),
             _ => {}
         }
     }
@@ -2328,6 +2361,8 @@ impl App {
             (Screen::Setlist, None) => self.on_setlist(setlist::Screen::not_entered),
             (Screen::Settings, Some(text)) => self.on_settings(|p| p.entered(&text)),
             (Screen::Settings, None) => self.on_settings(settings_app::Screen::not_entered),
+            (Screen::Recorder, Some(text)) => self.on_recorder(|p| p.entered(&text)),
+            (Screen::Recorder, None) => self.on_recorder(recorder::Screen::not_entered),
             (Screen::Params, Some(text)) => self.on_params(|p| p.entered(&text)),
             (Screen::Params, None) => self.on_params(params::Screen::not_entered),
             _ => {}
@@ -2417,8 +2452,12 @@ impl App {
             self.on_sounds(sounds::Screen::not_entered);
             self.on_library(library::Screen::not_entered);
             self.on_settings(settings_app::Screen::not_entered);
+            self.on_recorder(recorder::Screen::not_entered);
         }
         if self.screen != screen {
+            if self.screen == Screen::Recorder {
+                self.on_recorder(recorder::Screen::hidden);
+            }
             if self.screen == Screen::Settings {
                 self.on_settings(settings_app::Screen::hidden);
             }
@@ -2482,6 +2521,7 @@ impl App {
             Screen::Setlist => Some("oscairn.setlist"),
             Screen::Library => Some("oscairn.library"),
             Screen::Settings => Some("oscairn.settings"),
+            Screen::Recorder => Some("oscairn.recordings"),
             Screen::Home | Screen::Opening => None,
             _ => Some("oscairn.performance"),
         });
@@ -2543,6 +2583,11 @@ impl App {
             self.on_settings(settings_app::Screen::open);
             self.on_settings(settings_app::Screen::shown);
         }
+        if screen == Screen::Recorder && was != Screen::Recorder {
+            self.ask(Request::Graph, "graph.get"); // the parts and outputs the choice of what to record lists
+            self.on_recorder(recorder::Screen::open);
+            self.on_recorder(recorder::Screen::shown);
+        }
         if screen == Screen::Sounds {
             self.on_sounds(sounds::Screen::shown);
         }
@@ -2585,6 +2630,7 @@ impl App {
             "oscairn.performance" => self.go(Screen::Play),
             "oscairn.library" => self.go(Screen::Library),
             "oscairn.settings" => self.go(Screen::Settings),
+            "oscairn.recordings" => self.go(Screen::Recorder),
             _ => self.hand_over(app),
         }
     }

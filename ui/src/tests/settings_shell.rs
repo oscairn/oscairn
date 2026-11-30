@@ -105,7 +105,7 @@ impl Shelf {
 fn the_tile_opens_the_rust_app() {
     let mut s = Shelf::new("settings-tile");
     let ui = s.ui();
-    ui.global::<crate::HomeState>().invoke_tapped(3);
+    ui.global::<crate::HomeState>().invoke_tapped(tile_of(&ui, "Settings"));
     s.serve();
     assert_eq!(ui.get_screen(), 14);
     assert_eq!(title(&ui), "Settings › Appearance");

@@ -34,6 +34,11 @@ impl Platform for Headless {
     }
 }
 
+/// Home's tile of an app, by its name: what a profile lists decides where it is.
+pub fn tile_of(ui: &Shell, name: &str) -> i32 {
+    ui.global::<HomeState>().get_tiles().iter().position(|t| t.name == name).unwrap_or_else(|| panic!("no {name} tile")) as i32
+}
+
 /// What the top bar's title says in full: the path of what is open, "Part › Insert effects".
 pub fn title(ui: &Shell) -> String {
     ui.global::<Bar>().get_path().row_data(0).map(|s| s.to_string()).unwrap_or_default()
@@ -410,7 +415,7 @@ fn the_top_bar_follows_the_engine() {
     f.pump();
     assert_eq!(f.screen.ui.global::<Bar>().get_cpu(), 42, "within half a second of the last: not shown");
     let lines: Vec<String> = f.screen.ui.global::<HomeState>().get_tiles().iter().map(|t| t.line.to_string()).collect();
-    assert_eq!(lines, ["Grand Piano: play or edit it", "24 Performances · 1 Sound", "Songs in order, for the stage", "No audio device (--audio null)"]);
+    assert_eq!(lines, ["Grand Piano: play or edit it", "24 Performances · 1 Sound", "Songs in order, for the stage", "Takes and captures", "No audio device (--audio null)"]);
     f.screen.frame();
     f.screen.save("topbar-engine");
     f.engine.writer.shutdown(std::net::Shutdown::Both).unwrap();
@@ -591,7 +596,7 @@ fn home_moves_by_keys_panel_and_touch() {
     f.reopened();
     let s = &mut f.screen;
     let names: Vec<String> = s.ui.global::<HomeState>().get_tiles().iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(names, ["Performance", "Library", "Setlist", "Settings"]);
+    assert_eq!(names, ["Performance", "Library", "Setlist", "Recordings", "Settings"]);
     s.frame();
     s.save("home");
     assert_eq!(s.frame(), None, "at rest");
@@ -723,6 +728,7 @@ fn home_walked_with_panel_moves_only() {
             "Library" => 13,
             "Setlist" => 1,
             "Settings" => 14,
+            "Recordings" => 16,
             _ => panic!("a Home tile the walk does not know: {}", tile),
         };
         assert_eq!(f.screen.ui.get_screen(), expect, "the {} tile opens its screen", tile);
@@ -1798,6 +1804,7 @@ mod settings;
 mod settings_second;
 mod settings_shell;
 mod settings_shots;
+mod recorder;
 mod piano;
 mod shellpages;
 mod envelope;

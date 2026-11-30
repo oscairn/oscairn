@@ -1219,6 +1219,20 @@ clock reading before 2026-11-01), by a take number the device never gives twice 
   after the taps so no take records it; 0 stops) return `{"accepted":true}` for a closed take.
   `-32602` for no such take or an empty name, `-32007` `busy` while it is written, `memory` when a
   playback does not fit the budget.
+- Each take in `record.takes`, `record.get` and the `record` topic also has `bytes`: the size of its
+  files on disk (0 for one not written yet).
+- `record.storage` (`{}`) returns `{free,capacity}`: the bytes available to the engine and the size of
+  the drive the recordings are on. `-32005` when the drive cannot be read.
+- `record.export` (`{take,folder}`) starts copying the closed take's folder into `folder` (an absolute path of a folder that
+  is there: a USB drive's, say) under the take's own folder name, and returns `{"job":N}` at once. The copy runs in the background,
+  off the control thread, so no request waits on it: it goes into a hidden folder beside the target that
+  is renamed into place when complete, so nothing is written over, and a failure or cancel leaves nothing on the drive. The
+  take stays where it was. `-32602` for no such take or a `folder` that is not one, `-32007` `busy` while the take is
+  written or while an export of it runs, `-32005` when a folder of that name is already there.
+  `record.exportJob` (`{job}`) returns `{job,state,copied,total,error,folder}`: `state` is `running`, `done` (`folder` is
+  the copy), `failed` (`error` says why: the drive full, say) or `cancelled`; `copied` and `total` are bytes.
+  `record.exportCancel` (`{job}`) returns `{"accepted":true}` and ends a running copy; `-32602` for no such job. The last 16
+  jobs are kept.
 - The `record` topic sends `record` with `{takes}`, at most 10 times a second: the takes being
   written and each whose state changed since the last, in the `record.takes` shape.
 

@@ -61,7 +61,7 @@ How (a) works:
   as the JUCE options are, because cargo downloads its crates on the first build. The device
   build (`OSCAIRN_ROLAND_FANTOM0`) takes the `kms` feature. ctest's `ui-rust` runs its tests, with
   the engine this build made when there is one.
-- The device bundle: `/usr/bin/oscairn-ui`, beside the JUCE app, built by the bundle's Buildroot
+- The device bundle: `/usr/bin/oscairn-ui`, built by the bundle's Buildroot
   `oscairn` package with `BR2_PACKAGE_OSCAIRN_UI` (on in `oscairn_fantom_bundle_defconfig`). It
   links the bundle's own `libxkbcommon` (Buildroot's package, MIT/X11, new to the bundle, which
   the option selects), `libinput` (MIT), `libudev` (eudev, LGPL-2.1+) and `fontconfig` (the
@@ -822,23 +822,29 @@ Catalog's rows are columns (name, version, publisher, state and summary) each sh
 
 ## On a computer
 
-The desktop app (`Oscairn`, hosts/standalone/Main.cpp) is a host with no window: it starts its engine,
-then `oscairn-ui` from beside itself (`Contents/MacOS/oscairn-ui` in the macOS bundle, `bin/oscairn-ui` installed on Linux;
-the build copies it there with `-DOSCAIRN_UI=ON`) with `--socket` the engine's and `--child` (it ends when its parent
-is gone: a one-second check on macOS), in a window of its own (`Application::startRustUi`), and quits when the Rust UI ends
-(any status; a status other than 0 is the app's too). No profile is given (`OSCAIRN_PROFILE=` is cleared), so no screen scale
-is forced: Slint's winit backend takes the window's own scale factor from the OS. A build with no `oscairn-ui` beside the
-app has nothing to show: the app says so and ends with status 1. The Rust UI's window closed asks "Save changes to X before
-quitting?" (Save, Don't Save, Cancel) in the Rust UI itself (`shell.rs` `quit_requested`; Save is the top bar's,
-`library.save`); then it ends with status 0 and the app quits. When the OS asks the app to quit (logout, restart) it sends the
-child SIGUSR1, which asks the same, and ends the child with SIGTERM if it has not ended after five seconds; with no Rust UI
-running the app quits without asking.
-On macOS the app is an accessory app (no Dock icon or menu bar of its own: `Process::setDockIconVisible(false)`) and the Rust
-UI, whose executable is inside the bundle, is the one with the window, the Dock icon and the menu bar, so the Dock shows
-Oscairn once.
-`hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real app with a stub in place of `oscairn-ui`
-(`OSCAIRN_UI_PROGRAM`) and checks `--version`, the child's arguments, the quit (status 0), a failing child (its status), no
-Rust UI to start (status 1), a child killed (the app ends) and that the child and the engine end with the app.
+`oscairn-ui` is the desktop app, as it is the device's screen. On a computer (a profile that is not a device's, no
+`--socket`) it starts the engine itself (`desktop.rs`): `oscairn-engine` from beside itself (`Contents/MacOS` in the macOS
+bundle, the install folder on Linux), on `engine.sock` in a private folder (`OSCAIRN_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/oscairn`
+on Linux, else `/tmp/oscairn-UID`), with `--device-profile desktop` (or the `--profile` given) and the engine's own options out
+of its command line (`--plugins`, `--play`, `--startup-performance` and the audio options of `oscairn-engine --help`), its output
+in `engine.log` beside the socket. The engine does what the JUCE host did in process: `--device-profile desktop` is the computer's
+profile (cores, memory, desktop reliability, every app; no screen, which the UI sizes itself), so the engine applies the session's
+setup, the capture length and the compute environment as it does on a device (`applyDeviceProfile`, `setUpSession`), finds the
+plugins beside itself (`plugins/`, else `../lib/clap`) and reopens the last Performance (`--play` plays the startup instrument
+instead). Slint's winit backend takes the window's scale from the OS.
+The engine is watched by the boot supervisor's rules: one that ends unexpectedly is started again (after half a second), and a
+fourth end within a minute gives it up, with the shell's banner (calm, not an alarm) saying so; quitting, after the quit question
+(Save, Don't Save, Cancel; `shell.rs` `quit_requested`; the system's logout asks the same by SIGUSR1), stops it with SIGTERM
+(SIGKILL after five seconds). A build with no engine beside the program has nothing to start: it says so and ends with status 1.
+One instance owns the engine: it holds `engine.sock.lock`. A second launch (not on macOS when launched from the Finder or `open`,
+which focuses the running app) finds the lock held, or an engine answering on the socket, and connects to that engine without
+starting or stopping one; the engine then ends with the instance that started it.
+On macOS `oscairn-ui` is the bundle's main executable (`CFBundleExecutable`), so there is one Dock icon and menu bar by
+construction; the engine inside the bundle has no Dock icon (`LSUIElement` in `hosts/engine/Info.plist`).
+`hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real `oscairn-ui --no-window` (a hidden flag: the
+supervision alone, ended by SIGTERM) against the real engine on the null device: `--version`, the engine's socket answering, its
+log (null device alone, no MIDI port), the quit stopping the engine, a killed engine started again, an engine given up after
+the fourth end (status 1), a second launch finding the engine and starting none, and no engine beside the program (status 1).
 
 ### Desktop: still to do
 
@@ -850,11 +856,9 @@ the todo list, including window structure"); none of this is built:
    to scan (`plugin-folders.txt`) or the demo graph's slot editor.
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
    JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
-3. **One app, not two processes**: the Rust UI runs as a child of a windowless JUCE host that holds the engine (the MIDI
-   ports are the engine's). Making `oscairn-ui` the app itself, starting the engine binary as its child (the profile's
-   engine arguments, the boot supervisor's restart rules, the quit), is the follow-up (#283). Not yet tried with a window:
-   that the Rust window takes keyboard focus and the Dock shows one icon, and that Cmd-Q reaches the quit question (the
-   window system's own Quit may end the Rust UI without it).
+3. **The app with a window, tried**: not yet checked with a window: that the Rust window takes keyboard focus and shows
+   one Dock icon, that Cmd-Q reaches the quit question (the window system's own Quit may end the Rust UI without it, leaving
+   its engine running for the next launch), and the banner after an engine is given up.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
    them (main.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least

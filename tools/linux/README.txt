@@ -2,14 +2,14 @@ Oscairn for Linux
 =================
 
 This folder runs from wherever it is unpacked: the program, its engine, plugin worker, scan
-helper, bundled plugins, and themes are found beside bin/Oscairn.
+helper, bundled plugins, and themes are found beside bin/oscairn-ui.
 Nothing is installed and no root is needed.
 
-    bin/Oscairn
+    bin/oscairn-ui
 
 Start it from there, or link it onto your PATH:
 
-    ln -s "$PWD/bin/Oscairn" ~/.local/bin/Oscairn
+    ln -s "$PWD/bin/oscairn-ui" ~/.local/bin/oscairn-ui
 
 It needs a desktop with X11 (or XWayland) and these packages, on Ubuntu 24.04 or Debian 13 or
 later (x86_64 or arm64):
@@ -20,9 +20,9 @@ later (x86_64 or arm64):
 Older systems have an older C++ runtime than the build needs.
 
 share/applications/oscairn.desktop and share/icons/ are for a desktop that lists Oscairn in
-its menu: copy them under ~/.local/share/, with Oscairn on your PATH.
+its menu: copy them under ~/.local/share/, with oscairn-ui on your PATH.
 
-To try it without sound or a MIDI device: bin/Oscairn --audio null
+To try it without sound or a MIDI device: bin/oscairn-ui --audio null
 
 This release comes with the instruments Oscairn FM, VA, the Sampler, Effects and the
 Arpeggiator (bin/Preinstalled), which Oscairn installs when it first starts.

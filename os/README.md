@@ -25,8 +25,9 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
 - GCC 15, glibc, Linux 6.18 (LTS) with a low-latency (`PREEMPT`) kernel, BusyBox init, eudev.
   Each image's kernel has only its own board's drivers: see [kernels](#kernels).
 - Oscairn: the core, the CLAP plugins in `/usr/lib/clap`, `oscairn-render`, the engine as
-  `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: JUCE and ALSA, no X11), and the
-  desktop app as `/usr/bin/Oscairn` (`BR2_PACKAGE_OSCAIRN_STANDALONE`, which brings the engine).
+  `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: JUCE and ALSA, no X11); the desktop app
+  is `oscairn-ui` alone (it starts an engine only on a computer, never on an image), and
+  `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine, the themes and X.org.
 - The session (`board/common/session-juce-x11`): at boot, `/etc/init.d/S95oscairn` starts
   `/usr/libexec/oscairn-session`, which raises the locked-memory limit (`RLIMIT_MEMLOCK`) to
   unlimited for the engine and its workers, starts the engine (restarted if it exits) and the
@@ -35,10 +36,8 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
   Groovebox, Recordings) says in its tile that it is not here. The profile is named in
   `/etc/default/oscairn` (`--profile qemu-aarch64`: the image's
   [device profile](../docs/rfcs/0024-device-profiles.md), which fills the screen with the KICK's
-  screen layout, starting at Home, and asks for 128-frame audio blocks; `--play` is for the JUCE
-  app, which no image starts). Logs: `/var/log/oscairn-engine.log` and
-  `/var/log/oscairn-ui.log`. The JUCE app (`/usr/bin/Oscairn`) and X.org are still built into the
-  image, unused. Without a display it runs [headless](#headless).
+  screen layout, starting at Home, and asks for 128-frame audio blocks). Logs: `/var/log/oscairn-engine.log` and
+  `/var/log/oscairn-ui.log`. X.org is still built into the image, unused. Without a display it runs [headless](#headless).
 - HTTPS for package repositories: Mbed TLS, libcurl built against it, `ca-certificates`, and
   the `curl` tool for development ([RFC 0039](../docs/rfcs/0039-network-security.md#progress)).
 - Sound through ALSA. The QEMU image uses the kernel's dummy sound card, which plays

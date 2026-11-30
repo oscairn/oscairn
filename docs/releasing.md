@@ -305,7 +305,7 @@ outside Buildroot and added to a base root filesystem. That is a second way to b
 ## The first run
 
 Try the dmg on a scratch home and data folder, never your own: with the app copied out of the
-dmg, run `Oscairn.app/Contents/MacOS/Oscairn` with `HOME`, `OSCAIRN_DATA_HOME` and
+dmg, run `Oscairn.app/Contents/MacOS/oscairn-ui` with `HOME`, `OSCAIRN_DATA_HOME` and
 `OSCAIRN_RUNTIME_DIR` set to folders under one scratch folder. The Library says it is setting up
 the instruments that come with Oscairn; `packages.preinstalled` on the engine's control socket
 then ends `done`, each package `installed`.
@@ -314,7 +314,7 @@ then ends `done`, each package `installed`.
 
 Scripted first-run checks of the downloaded app (launching it, driving it over its
 socket) start it with `--audio null`, for example
-`/Applications/Oscairn.app/Contents/MacOS/Oscairn --audio null`. Its engine
+`/Applications/Oscairn.app/Contents/MacOS/oscairn-ui --audio null`. Its engine
 then opens the null device, which writes nowhere, and no MIDI device, and the app opens none of its
 own (no control surface or controller feedback port): no virtual output device has
 to be set up by hand, and nothing a script does can sound. Listening to it is a check of its own,
@@ -336,11 +336,11 @@ anything but the system's libraries or has an rpath, signs it, and writes
 codesign accepts only code in `Contents/MacOS`, where the app looks for its `themes/`;
 the script moves them to `Contents/Resources` and leaves a link in their place.
 
-`oscairn-ui` is the Rust UI, which the app starts as its interface ([Rust UI](rust-ui.md)); the script builds it
-(`-DOSCAIRN_UI=ON`), the build copies it to `Contents/MacOS` beside the app's program, where
-`Application::startRustUi` looks, and the script fails when it is not there. It is checked with the other programs
-(system libraries only, no rpath). The app starts it with `--child`: it is the app's window, Dock icon and menu bar
-(the program the app starts is itself an accessory app, with none), and it ends itself if the app that started it is gone.
+`oscairn-ui` is the app ([Rust UI](rust-ui.md)): the bundle's main executable (`CFBundleExecutable`, from
+`hosts/standalone/Info.plist.in`), so the Dock shows one icon, with the window and the menu bar. The script builds it
+(`-DOSCAIRN_UI=ON`) and fails when it, `oscairn-engine` or that Info.plist entry is not there. It starts the engine beside it in
+`Contents/MacOS`, which has no Dock icon (`LSUIElement`), and stops it on quit. It is checked with the other programs (system
+libraries only, no rpath).
 
 ## The Linux tarball
 
@@ -361,7 +361,7 @@ The tarball unpacks to one folder, `oscairn-<version>-linux-<arch>/`, that runs 
 is put:
 
 ```
-bin/Oscairn, oscairn-engine, oscairn-plugin-worker, oscairn-plugin-scan, oscairn-ui
+bin/oscairn-ui, oscairn-engine, oscairn-plugin-worker, oscairn-plugin-scan
 bin/plugins/       the bundled plugins (.clap)
 bin/themes/        the built-in themes
 share/applications/oscairn.desktop, share/icons/hicolor/1024x1024/apps/oscairn.png
@@ -369,12 +369,12 @@ Licenses/          as in the dmg
 LICENSE, README.txt  (README.txt names the packages it needs to run)
 ```
 
-`oscairn-ui` is the Rust UI, which the app starts as its interface ([Rust UI](rust-ui.md)); the script builds it
-(`-DOSCAIRN_UI=ON`) and fails when it is not beside the app. The Rust CLAP host is linked into
+`oscairn-ui` is the app, which starts the engine beside it ([Rust UI](rust-ui.md)); the script builds it
+(`-DOSCAIRN_UI=ON`) and fails when it or the engine is not there. The Rust CLAP host is linked into
 `oscairn-engine` and `oscairn-plugin-worker`, so it is not a file of its own.
 
 This is the layout the build leaves beside the program, and the one the app looks in first
-(`hosts/standalone/Main.cpp`, `AudioEngine.cpp`): it finds all of it from its own
+(`ui/src/desktop.rs`, `AudioEngine.cpp`): it finds all of it from its own
 file (`Executable.h`), however it was started. The binaries are stripped, and the script fails
 when one needs a library the machine lacks or has a path into the build tree. Unlike the dmg,
 the program links the system's libraries (ALSA, libcurl, FreeType, fontconfig, X11), which
@@ -392,7 +392,7 @@ job writes the sums ([above](#run-the-release-workflow)); the script does not.
 
 Try one as the macOS first run above: unpacked in a scratch folder, with `HOME`,
 `OSCAIRN_DATA_HOME` and `OSCAIRN_RUNTIME_DIR` set to folders under it, and
-`bin/Oscairn --audio null` (a desktop).
+`bin/oscairn-ui --audio null` (a desktop).
 
 ## Preinstalled packages
 

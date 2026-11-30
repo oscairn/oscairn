@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Oscairn's UI in Rust (docs/rust-ui.md):
-//!   oscairn-ui [--profile ID|FILE] [--socket PATH] [--child] [--plugins DIR]
+//!   oscairn-ui [--profile ID|FILE] [--socket PATH] [--plugins DIR] [--play] [the engine's audio options]
+//!   oscairn-ui --version
 //! The profile: a built-in's id or a file (else OSCAIRN_PROFILE; else this computer's). The
 //! engine's control socket: PATH, else /run/oscairn/engine.sock (a device's engine-only start).
-//! With --child (the desktop app starts it so), it ends when that app does.
+//! On a computer (a profile that is not a device's, no --socket) this is the desktop app: it starts the
+//! engine beside it, keeps it running and stops it on quit (desktop.rs); --plugins, --play and the audio
+//! options (`oscairn-engine --help`) are the engine's.
+//! `--no-window` (tests): the same with no window; it ends with SIGTERM, SIGINT or SIGUSR1 (status 0), or 1 when
+//! the engine is given up.
 //! It never ends because the engine is slow or gone: it says so and waits.
 
 mod browser;
 mod chain;
 mod client;
 mod controls;
+mod desktop;
 mod grid;
 mod home;
 mod keyboard;
@@ -65,11 +71,17 @@ fn main() -> Result<(), slint::PlatformError> {
     eprintln!("oscairn-timing: shell started ms={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if args.iter().any(|a| a == "--version") {
+        println!("Oscairn {}", option_env!("OSCAIRN_RELEASE").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--no-window") {
+        std::process::exit(supervise_only(&args));
+    }
     let profile = Profile::load(arg("--profile").or_else(|| std::env::var("OSCAIRN_PROFILE").ok()).as_deref()).unwrap_or_else(|e| {
         eprintln!("oscairn-ui: {e}");
         std::process::exit(2)
     });
-    let socket = arg("--socket").unwrap_or_else(|| "/run/oscairn/engine.sock".into());
     // The frame cap, which the KMS backend (vendor/README.md) reads as it makes the window; one in
     // the environment wins, for measuring. Set before any thread starts.
     if std::env::var_os("SLINT_KMS_MAX_FPS").is_none() && profile.frame_rate() > 0 {
@@ -86,24 +98,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let watch = slint::Timer::default();
     theme::follow(&ui, places, profile.theme.clone(), &watch);
     shell::show_settings(&ui, settings::top_bar(profile.top_bar));
-    // macOS has no parent-death signal: a child of the app that has died (a crash, SIGKILL) ends with it, not on as an orphan.
-    #[cfg(target_os = "macos")]
-    let orphan = slint::Timer::default();
-    #[cfg(target_os = "macos")]
-    if args.iter().any(|a| a == "--child") {
-        let parent = unsafe { libc::getppid() };
-        orphan.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
-            if unsafe { libc::getppid() } != parent {
-                std::process::exit(0)
-            }
-        });
-    }
     // The window closed: unsaved changes are asked about first (the window stays until they are answered).
     ui.window().on_close_requested(|| {
         shell::quit_requested();
         slint::CloseRequestResponse::KeepWindowShown
     });
-    // The desktop app quitting (its menu's Quit, Cmd-Q) asks this UI to ask, by SIGUSR1.
+    // Something asks this UI to ask (the quit question), by SIGUSR1: the quit request of the system's session, a script.
     #[cfg(unix)]
     let asked = {
         static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -124,9 +124,60 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch(event));
     };
     shell::set_plugin_dir(arg("--plugins"));
-    shell::start(&ui, socket.into(), &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
-    ui.run()?;
+    // On a computer this program starts the engine beside it; with --socket, or on a device (its start script starts the
+    // engine), the engine is somebody else's.
+    let mut engine = None;
+    let socket = match arg("--socket") {
+        Some(socket) => socket.into(),
+        None if profile.on_device => "/run/oscairn/engine.sock".into(),
+        None => {
+            let changed = ui.as_weak();
+            let started = desktop::start(desktop::engine_arguments(&args, &arg("--profile").unwrap_or_else(|| "desktop".into())), move || {
+                let _ = changed.upgrade_in_event_loop(|_| shell::engine_changed());
+            });
+            let started = started.unwrap_or_else(|e| {
+                eprintln!("oscairn-ui: {e}");
+                std::process::exit(1)
+            });
+            let socket = started.socket().to_owned();
+            engine = Some(started);
+            socket
+        }
+    };
+    shell::start(&ui, socket, &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    let result = ui.run();
     #[cfg(unix)]
     drop(asked);
-    Ok(())
+    // Quit, after its question: the engine this program started ends with it.
+    drop(engine);
+    result
+}
+
+/// `--no-window`: the desktop app's engine supervision alone, for the tests (hosts/standalone/tests/desktop_rust_ui.py).
+fn supervise_only(args: &[String]) -> i32 {
+    static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    extern "C" fn on_signal(_: libc::c_int) {
+        ENDED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGUSR1] {
+        unsafe { libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    let profile = args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1)).map_or("desktop", String::as_str);
+    let engine = match desktop::start(desktop::engine_arguments(args, profile), || {}) {
+        Ok(engine) => engine,
+        Err(e) => {
+            eprintln!("oscairn-ui: {e}");
+            return 1;
+        }
+    };
+    println!("oscairn-ui: the engine is at {} ({})", engine.socket().display(), if engine.owned() { "started here" } else { "found running" });
+    while !ENDED.load(std::sync::atomic::Ordering::Relaxed) {
+        if desktop::given_up() {
+            eprintln!("oscairn-ui: the engine would not stay up");
+            return 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(engine);
+    0
 }

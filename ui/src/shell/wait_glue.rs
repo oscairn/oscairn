@@ -98,6 +98,9 @@ impl App {
 
     /// The banner: the connection lost, a wait far past its usual, or a request no answer comes to.
     fn banner(&self, expected: &Option<(String, String)>) -> String {
+        if crate::desktop::given_up() {
+            return "The sound engine stopped and would not stay up (four stops within a minute). Quit Oscairn and open it again; its log, engine.log, is in the runtime folder.".into();
+        }
         if let Some(why) = &self.wait.lost {
             return format!("Lost contact with the sound engine ({why}). Trying again; if this stays, restart the instrument.");
         }

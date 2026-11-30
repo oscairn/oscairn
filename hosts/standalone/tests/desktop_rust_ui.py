@@ -1,81 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The desktop app is a windowless host: it starts its engine and the Rust UI as a child and quits when the
-Rust UI ends (Application::startRustUi, rustUiEnded), against the real app executable and its real
-engine helper, with no window (the app has none) and no device (--audio null). OSCAIRN_UI_PROGRAM names a
-stub in place of oscairn-ui. Runs:
+"""The desktop app is oscairn-ui: it starts the engine beside it, keeps it running and stops it on quit
+(ui/src/desktop.rs). Run here as the real program with --no-window (supervision only: no window) against the real
+engine, on the null device (--audio null), each run in fresh data, config, home and runtime folders:
   version   --version says the release CMake names, and starts nothing;
-  quit      the stub exits 0, its window closed: the app quits at once with status 0;
-  crash     the stub exits 4: the app quits with status 4;
-  missing   no Rust UI to start: the app quits with status 1 and says so;
-  killed    the stub stays and the app stays with it; the stub killed, the app quits with status 1.
-Each run has fresh data, config and runtime folders, and its engine helper is stopped at the end. The child
-is given --socket and --child, and a cleared OSCAIRN_PROFILE (a profile forces its scale); the helper's log
-says it ran on the null device alone, and the app opened no MIDI port of its own.
-The quit signal's bounded wait (SIGUSR1 from systemRequestedQuit, then SIGTERM after five seconds) is not
-covered here: the OS's quit request cannot be raised without a window system."""
-import fcntl
-import glob
+  quit      the engine answers session.status on the socket the app made (a private folder), ran on the null device alone
+            and opened no MIDI port; SIGTERM ends the app with status 0 and the engine with it;
+  restart   the engine killed (SIGKILL): a new one answers, the app stays;
+  give up   killed each time it is back, the engine is started again three times and given up the fourth time it ends
+            within a minute: the app ends with status 1 and says so, and no fifth engine runs;
+  second    a second launch finds the engine running and starts none; it ends, the engine stays; the first one ends,
+            the engine ends with it;
+  missing   no engine beside the program: status 1, and it says so.
+The quit question, the notice in the window and the OS's quit request need a window and are not covered here."""
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
-
-STUB = '''#!%s
-import json, os, sys, time
-with open(os.environ['STUB_LOG'], 'w') as f:
-    json.dump({'args': sys.argv[1:], 'profile': os.environ.get('OSCAIRN_PROFILE'), 'pid': os.getpid()}, f)
-mode = os.environ['STUB_MODE']
-if mode == 'quit':
-    sys.exit(0)
-if mode == 'crash':
-    sys.exit(4)
-time.sleep(120)
-''' % sys.executable
-
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-
-
-def engines(runtime):
-    """The engine helpers still holding their lease in this runtime folder (EngineLease), by PID."""
-    held = []
-    for path in glob.glob(os.path.join(runtime, 'engine-*.sock.lock')):
-        with open(path) as lease:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                held.append(int(lease.read().strip() or 0))
-    return [pid for pid in held if pid > 0]
-
-
-def stop(pid, runtime):
-    """Stops a helper of this run (its command names the runtime folder) and its workers, its group."""
-    command = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True).stdout
-    if runtime not in command:
-        return
-    group = os.getpgid(pid) == pid
-    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
-        try:
-            os.killpg(pid, sig) if group else os.kill(pid, sig)
-        except ProcessLookupError:
-            return
-        deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(.05)
 
 
 def release():
@@ -86,80 +32,193 @@ def release():
     return version + ('-' + label if label else '')
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def processes():
+    """(pid, ppid, command) of every process."""
+    rows = []
+    for line in subprocess.run(['ps', '-axo', 'pid=,ppid=,command='], capture_output=True, text=True).stdout.splitlines():
+        pid, ppid, command = line.split(None, 2)
+        rows.append((int(pid), int(ppid), command))
+    return rows
+
+
+def engines_of(parent):
+    return [pid for pid, ppid, command in processes() if ppid == parent and 'oscairn-engine' in command]
+
+
+def until(done, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        value = done()
+        if value:
+            return value
+        time.sleep(.05)
+    return None
+
+
+def status(runtime):
+    """session.status on the engine's socket: the result, or None while it does not answer."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(10)
+            s.connect(os.path.join(runtime, 'engine.sock'))
+            s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"session.status","params":{}}\n')
+            data = b''
+            while b'\n' not in data:
+                chunk = s.recv(65536)
+                if not chunk:
+                    return None
+                data += chunk
+            return json.loads(data.split(b'\n', 1)[0]).get('result')
+    except (OSError, ValueError):
+        return None
+
+
+class Run:
+    """One launch of the program in folders of its own."""
+
+    def __init__(self, ui, out, name, runtime=None, extra=()):
+        self.folder = tempfile.mkdtemp(prefix=name + '-', dir=out)
+        for d in ('data', 'config', 'home'):
+            os.makedirs(os.path.join(self.folder, d))
+        self.runtime = runtime or tempfile.mkdtemp(prefix='oscairn-rustui-', dir='/tmp')  # short, for the socket's path
+        self.env = {**os.environ, 'HOME': os.path.join(self.folder, 'home'), 'OSCAIRN_DATA_HOME': os.path.join(self.folder, 'data'),
+                    'OSCAIRN_CONFIG_HOME': os.path.join(self.folder, 'config'), 'OSCAIRN_RUNTIME_DIR': self.runtime}
+        self.out, self.err = open(os.path.join(self.folder, 'out.txt'), 'w+'), open(os.path.join(self.folder, 'err.txt'), 'w+')
+        self.ui = subprocess.Popen([ui, '--no-window', '--audio', 'null', *extra], cwd=self.folder, stdout=self.out, stderr=self.err, env=self.env)
+
+    def text(self, file):
+        file.flush()
+        file.seek(0)
+        return file.read()
+
+    def engine(self):
+        found = engines_of(self.ui.pid)
+        return found[0] if found else None
+
+    def answering(self):
+        """The engine this program started, once it answers."""
+        pid = until(self.engine, 60)
+        assert pid, f'the program started no engine\n{self.text(self.err)}'
+        assert until(lambda: status(self.runtime) is not None, 60), f'the engine does not answer\n{self.text(self.err)}'
+        return pid
+
+    def end(self, signum=signal.SIGTERM):
+        self.ui.send_signal(signum)
+        code = None
+        try:
+            code = self.ui.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        assert code is not None, 'the program did not end'
+        return code
+
+    def leftovers(self):
+        return [pid for pid, _, command in processes() if self.runtime in command]
+
+    def clean(self):
+        if self.ui.poll() is None:
+            self.ui.kill()
+        for pid in self.leftovers():
+            try:
+                os.kill(pid, signal.SIGKILL)  # an engine of this run
+            except ProcessLookupError:
+                pass
+        shutil.rmtree(self.runtime, ignore_errors=True)
+
+
 def main():
-    app, out = sys.argv[1], sys.argv[2]
+    ui, out = sys.argv[1], sys.argv[2]
     shutil.rmtree(out, ignore_errors=True)  # only this run's folders
     os.makedirs(out)
-    said = subprocess.run([app, '--version'], capture_output=True, text=True, timeout=60)
+    said = subprocess.run([ui, '--version'], capture_output=True, text=True, timeout=60)
     assert said.returncode == 0 and said.stdout.strip() == 'Oscairn ' + release(), f'--version said {said.stdout!r} {said.stderr!r}, not Oscairn {release()}'
     print('version: ok ' + said.stdout.strip())
-    stub = os.path.join(out, 'oscairn-ui-stub')
-    with open(stub, 'w') as f:
-        f.write(STUB)
-    os.chmod(stub, 0o755)
-    for mode in ('quit', 'crash', 'missing', 'killed'):
-        folder = tempfile.mkdtemp(prefix=mode + '-', dir=out)
-        os.makedirs(os.path.join(folder, 'data'))
-        os.makedirs(os.path.join(folder, 'config'))
-        runtime = tempfile.mkdtemp(prefix='oscairn-rustui-', dir='/tmp')  # short, for the socket's path
-        log = os.path.join(folder, 'stub.json')
-        child = None
+
+    run = Run(ui, out, 'quit')
+    try:
+        engine = run.answering()
+        assert 'started here' in until(lambda: run.text(run.out) or None, 10), 'the program did not say it started the engine'
+        mode = os.stat(run.runtime).st_mode & 0o777
+        assert mode == 0o700, f'the runtime folder is {oct(mode)}, not private'
+        # The engine ran on the null device alone, and no MIDI port is open (--audio null).
+        log = open(os.path.join(run.runtime, 'engine.log')).read()
+        assert 'oscairn: audio output "null"' in log and 'oscairn: 0 MIDI inputs open' in log and \
+            'audio output "' not in log.replace('audio output "null"', '') and not re.search(r'oscairn: [1-9][0-9]* MIDI inputs open', log), \
+            f'the engine did not run on the null device alone\n{log}'
+        code = run.end()
+        assert code == 0, f'SIGTERM: the program ended with {code}\n{run.text(run.err)}'
+        assert until(lambda: not alive(engine), 10), 'the engine outlived the program'
+        assert not run.leftovers(), f'processes of the run are left: {run.leftovers()}'
+        print('quit: ok')
+    finally:
+        run.clean()
+
+    run = Run(ui, out, 'restart')
+    try:
+        first = run.answering()
+        os.kill(first, signal.SIGKILL)
+        second = until(lambda: (p := run.engine()) and p != first and p, 30)
+        assert second, f'the engine was not started again\n{run.text(run.err)}'
+        assert until(lambda: status(run.runtime) is not None, 60), 'the second engine does not answer'
+        assert run.ui.poll() is None, 'the program ended with its engine'
+        assert 'the engine ended' in run.text(run.err), 'the program did not say the engine ended'
+        assert run.end() == 0
+        assert until(lambda: not alive(second), 10), 'the second engine outlived the program'
+        print('restart: ok')
+    finally:
+        run.clean()
+
+    run = Run(ui, out, 'give-up')
+    try:
+        seen = []
+        for _ in range(4):
+            pid = until(lambda: (p := run.engine()) and p not in seen and p, 30)
+            assert pid, f'engine {len(seen) + 1} was not started\n{run.text(run.err)}'
+            seen.append(pid)
+            os.kill(pid, signal.SIGKILL)
+        code = run.ui.wait(timeout=30)
+        assert code == 1, f'given up: the program ended with {code}, not 1\n{run.text(run.err)}'
+        assert 'would not stay up' in run.text(run.err), 'the program did not say so'
+        assert len(set(seen)) == 4 and not run.engine(), 'a fifth engine ran'
+        print('give up: ok')
+    finally:
+        run.clean()
+
+    first = Run(ui, out, 'second')
+    try:
+        engine = first.answering()
+        second = Run(ui, out, 'second-launch', runtime=first.runtime)
         try:
-            started = time.monotonic()
-            program = os.path.join(folder, 'no-such-ui') if mode == 'missing' else stub
-            run = subprocess.Popen([app, '--audio', 'null'], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   env={**os.environ, 'OSCAIRN_DATA_HOME': os.path.join(folder, 'data'),
-                                        'OSCAIRN_CONFIG_HOME': os.path.join(folder, 'config'), 'OSCAIRN_RUNTIME_DIR': runtime,
-                                        'OSCAIRN_UI_PROGRAM': program, 'STUB_MODE': mode, 'STUB_LOG': log, 'OSCAIRN_PROFILE': 'kick'})
-            try:
-                if mode == 'killed':
-                    deadline = time.monotonic() + 60
-                    while not os.path.isfile(log) and time.monotonic() < deadline and run.poll() is None:
-                        time.sleep(.1)
-                    assert run.poll() is None, f'{mode}: the app ended with the Rust UI still running'
-                    time.sleep(2)
-                    assert run.poll() is None, f'{mode}: the app ended with the Rust UI still running'
-                    with open(log) as f:
-                        os.kill(json.load(f)['pid'], signal.SIGKILL)
-                stdout, stderr = run.communicate(timeout=120)
-            except BaseException:
-                run.kill()
-                raise
-            took = time.monotonic() - started
-            want = {'quit': 0, 'crash': 4, 'missing': 1, 'killed': 1}[mode]
-            assert run.returncode == want, f'{mode}: the app exited with {run.returncode}, not {want}\n{stderr}'
-            if mode == 'missing':
-                assert 'no Rust UI at' in stderr, f'{mode}: the app did not say so\n{stderr}'
-                assert not os.path.exists(log)
-            else:
-                assert os.path.isfile(log), f'{mode}: the app never started the Rust UI\n{stderr}'
-                with open(log) as f:
-                    seen = json.load(f)
-                child = seen['pid']
-                args = seen['args']
-                assert args[0] == '--socket' and args[1] and args[2:] == ['--child'], f'{mode}: the child was given {args}'
-                assert seen['profile'] == '', f"{mode}: the child's profile is {seen['profile']!r}, not cleared (a profile forces its scale)"
-                deadline = time.monotonic() + 5
-                while alive(child) and time.monotonic() < deadline:
-                    time.sleep(.1)
-                assert not alive(child), f'{mode}: the Rust UI outlived the app'
-            deadline = time.monotonic() + 10
-            while engines(runtime) and time.monotonic() < deadline:
-                time.sleep(.1)
-            assert not engines(runtime), f'{mode}: the engine helper outlived the app'
-            # The helper ran on the null device alone, and the app opened no MIDI port of its own.
-            logs = ''.join(open(path).read() for path in glob.glob(os.path.join(runtime, '*.log')))
-            assert 'oscairn: audio output "null"' in logs and 'oscairn: 0 MIDI inputs open' in logs and \
-                'audio output "' not in logs.replace('audio output "null"', '') and \
-                not re.search(r'oscairn: [1-9][0-9]* MIDI inputs open', logs), f'{mode}: the helper did not run on the null device alone\n{logs}'
-            assert not re.search(r'MIDI ports open in the app|MIDI (input|output) "', stderr), f'{mode}: the app opened a MIDI port of its own\n{stderr}'
-            print(f'{mode}: ok ({took:.1f} s)')
+            assert until(lambda: 'found running' in second.text(second.out) or None, 30), f'the second launch did not find the engine\n{second.text(second.err)}'
+            assert not engines_of(second.ui.pid) and first.engine() == engine, 'a second engine was started'
+            assert second.end() == 0
+            assert alive(engine) and status(first.runtime) is not None, 'the engine ended with the second launch'
         finally:
-            for pid in engines(runtime):
-                stop(pid, runtime)
-            if child and alive(child):
-                os.kill(child, 9)  # a stub of this run
-            shutil.rmtree(runtime, ignore_errors=True)
+            second.ui.kill()
+        assert first.end() == 0
+        assert until(lambda: not alive(engine), 10), 'the engine outlived the program that started it'
+        print('second: ok')
+    finally:
+        first.clean()
+
+    alone = os.path.join(out, 'alone')
+    os.makedirs(alone)
+    shutil.copy(ui, os.path.join(alone, 'oscairn-ui'))
+    run = Run(os.path.join(alone, 'oscairn-ui'), out, 'missing')
+    try:
+        code = run.ui.wait(timeout=30)
+        assert code == 1 and 'no engine at' in run.text(run.err), f'no engine: status {code}\n{run.text(run.err)}'
+        print('missing: ok')
+    finally:
+        run.clean()
 
 
 if __name__ == '__main__':

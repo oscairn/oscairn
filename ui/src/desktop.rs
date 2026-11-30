@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The desktop app starts the engine itself, as the FANTOM-0's start script does: `oscairn-engine` beside this program
+//! (Contents/MacOS in the macOS bundle, the install folder on Linux), on a socket in a private folder of this user's. It
+//! is watched by the boot supervisor's rules (devices/roland-fantom0/bundle/oscairn-fantom-boot): an engine that ends
+//! unexpectedly is started again, and one that ends a fourth time within a minute is given up, with a calm notice (the
+//! shell's banner, `given_up`); the engine plays on for nobody then. Quitting stops it, after the quit question.
+//!
+//! One instance owns the engine: it holds `engine.sock.lock` (flock) for as long as it runs. Another launch finds the
+//! lock held, or an engine already answering on the socket (the owner crashed: its engine plays on), and connects to that
+//! engine without starting or stopping one.
+//! shortcut: an engine reached this way is not watched or stopped by the second instance, and the owner's quit ends it
+//! under any other window; upgrade with attach counting (the engine's `--managed` lease) if two windows become usual.
+
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The engine's options this program passes on from its own command line (hosts/audio/AudioConfiguration.h's, and `--plugins`),
+/// each with a value; and the flags it takes.
+const VALUED: [&str; 16] = [
+    "--plugins", "--audio-inputs", "--audio-outputs", "--input-device", "--output-device", "--buffer-frames", "--device-channels", "--sample-rate",
+    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio",
+];
+const FLAGS: [&str; 2] = ["--play", "--startup-performance"];
+
+/// The boot supervisor's rule: an engine that ends more than this many times within `WINDOW` is not started again.
+const RESTARTS: usize = 3;
+const WINDOW: Duration = Duration::from_secs(60);
+/// How long a stopping engine has to end after SIGTERM before SIGKILL.
+const GRACE: Duration = Duration::from_secs(5);
+
+static GIVEN_UP: AtomicBool = AtomicBool::new(false);
+
+/// The engine ended four times within a minute and is not started again.
+pub fn given_up() -> bool {
+    GIVEN_UP.load(Ordering::Relaxed)
+}
+
+/// What to give the engine: its options out of this program's own arguments, in their order, and the device profile.
+pub fn engine_arguments(args: &[String], profile: &str) -> Vec<String> {
+    let mut out = vec!["--device-profile".to_string(), profile.to_string()];
+    let mut i = 0;
+    while i < args.len() {
+        if VALUED.contains(&args[i].as_str()) && i + 1 < args.len() {
+            out.extend_from_slice(&args[i..i + 2]);
+            i += 1;
+        } else if FLAGS.contains(&args[i].as_str()) {
+            out.push(args[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+pub struct Engine {
+    socket: PathBuf,
+    /// Held while this instance owns the engine; the child is the engine this instance started.
+    owner: Option<Owner>,
+}
+
+struct Owner {
+    _lock: File,
+    shared: Arc<Shared>,
+    watcher: Option<std::thread::JoinHandle<()>>,
+}
+
+struct Shared {
+    stop: AtomicBool,
+    child: Mutex<Option<Child>>,
+}
+
+impl Engine {
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// Whether this instance started the engine (and so stops it).
+    pub fn owned(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    /// Ends the engine this instance started: SIGTERM, SIGKILL after `GRACE`, reaped. An engine reached, not started, is left.
+    pub fn stop(&mut self) {
+        let Some(mut owner) = self.owner.take() else { return };
+        owner.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(watcher) = owner.watcher.take() {
+            let _ = watcher.join();
+        }
+        let child = owner.shared.child.lock().unwrap().take();
+        if let Some(mut child) = child {
+            end(&mut child);
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// SIGTERM, then SIGKILL after `GRACE`; the child reaped.
+fn end(child: &mut Child) {
+    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    let until = Instant::now() + GRACE;
+    while Instant::now() < until {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// OSCAIRN_RUNTIME_DIR, else the user's runtime folder (Linux), else /tmp/oscairn-UID: private to this user, as the engine insists.
+fn runtime_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("OSCAIRN_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+        return dir.into();
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir).join("oscairn");
+    }
+    PathBuf::from(format!("/tmp/oscairn-{}", unsafe { libc::geteuid() }))
+}
+
+fn private_dir(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("the runtime folder {} is not an absolute path", path.display()));
+    }
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot make the runtime folder {}: {e}", path.display())),
+    }
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
+        return Err(format!("the runtime folder {} must be private and owned by this user", path.display()));
+    }
+    Ok(())
+}
+
+/// A private file of this user's, made if it is not there.
+fn private_file(path: &Path, append: bool) -> Result<File, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .append(append)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 || meta.nlink() != 1 {
+        return Err(format!("{} must be a private regular file", path.display()));
+    }
+    Ok(file)
+}
+
+fn reachable(socket: &Path) -> bool {
+    UnixStream::connect(socket).is_ok()
+}
+
+/// The engine beside this program.
+fn engine_program() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
+    let engine = exe.parent().map(|d| d.join("oscairn-engine")).unwrap_or_default();
+    if engine.is_file() {
+        Ok(engine)
+    } else {
+        Err(format!("no engine at {}", engine.display()))
+    }
+}
+
+fn spawn(engine: &Path, socket: &Path, log: &Path, args: &[String]) -> Result<Child, String> {
+    // A socket left by an engine that ended: only under the lock, only a socket.
+    if let Ok(meta) = std::fs::symlink_metadata(socket) {
+        use std::os::unix::fs::FileTypeExt;
+        if meta.file_type().is_socket() && !reachable(socket) {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+    let out = private_file(log, true)?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    Command::new(engine)
+        .arg("--socket")
+        .arg(socket)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("the engine did not start: {e}"))
+}
+
+/// Starts the engine (or finds the one running) and, when this instance started it, the thread that keeps it running.
+/// `on_change` is called when the engine has been given up (the shell shows the notice).
+pub fn start(args: Vec<String>, on_change: impl Fn() + Send + 'static) -> Result<Engine, String> {
+    let engine = engine_program()?;
+    let dir = runtime_dir();
+    private_dir(&dir)?;
+    let (socket, log) = (dir.join("engine.sock"), dir.join("engine.log"));
+    let lock = private_file(&dir.join("engine.sock.lock"), false)?;
+    let held = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if !held || reachable(&socket) {
+        return Ok(Engine { socket, owner: None });
+    }
+    GIVEN_UP.store(false, Ordering::Relaxed);
+    let shared = Arc::new(Shared { stop: AtomicBool::new(false), child: Mutex::new(Some(spawn(&engine, &socket, &log, &args)?)) });
+    let watcher = {
+        let (shared, socket, log) = (shared.clone(), socket.clone(), log.clone());
+        std::thread::spawn(move || watch(&shared, &engine, &socket, &log, &args, on_change))
+    };
+    Ok(Engine { socket, owner: Some(Owner { _lock: lock, shared, watcher: Some(watcher) }) })
+}
+
+/// The boot supervisor's rules, for the engine: an end nobody asked for starts it again; the fourth within a minute gives up.
+fn watch(shared: &Shared, engine: &Path, socket: &Path, log: &Path, args: &[String], on_change: impl Fn()) {
+    let mut ends: Vec<Instant> = Vec::new();
+    while !shared.stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+        let status = {
+            let mut child = shared.child.lock().unwrap();
+            match child.as_mut().map(Child::try_wait) {
+                Some(Ok(Some(status))) => {
+                    *child = None;
+                    status
+                }
+                _ => continue,
+            }
+        };
+        if shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        eprintln!("oscairn: the engine ended ({status}); see {}", log.display());
+        ends.retain(|t| t.elapsed() < WINDOW);
+        ends.push(Instant::now());
+        if ends.len() > RESTARTS {
+            eprintln!("oscairn: the engine ended {} times within a minute: not started again", ends.len());
+            GIVEN_UP.store(true, Ordering::Relaxed);
+            on_change();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        if shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        match spawn(engine, socket, log, args) {
+            Ok(c) => *shared.child.lock().unwrap() = Some(c),
+            Err(e) => {
+                eprintln!("oscairn: {e}");
+                GIVEN_UP.store(true, Ordering::Relaxed);
+                on_change();
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_engine_gets_the_profile_and_its_own_options_only() {
+        let args = strings(&["oscairn-ui", "--profile", "kick", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json", "--no-window", "--sample-rate"]);
+        assert_eq!(
+            engine_arguments(&args, "desktop"),
+            strings(&["--device-profile", "desktop", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json"]),
+            "the UI's own options stay with it, a value-less option at the end is dropped"
+        );
+    }
+}

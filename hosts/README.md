@@ -19,18 +19,16 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   a library every plugin format wraps: one Performance per instance, picked from the library and
   loaded on a control thread of its own while the DAW's blocks keep playing, its state the whole
   Performance as the engine saves it. No device layer: the DAW's blocks are the clock.
-- `process/`: desktop helper startup and lifetime locks, independent of JUCE. A
-  launcher attaches to a running engine or starts the bundled helper. Its destruction
-  leaves that helper alive. Concurrent launches share one engine per plugin directory and audio configuration.
+- `process/`: process startup and lifetime locks for the engine, independent of JUCE (`EngineLease` for a `--managed`
+  engine, `spawnChild`). The desktop app's own start and supervision of the engine is in the Rust UI (`ui/src/desktop.rs`).
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
   session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
   which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). These still use `juce_core` (JSON, files, strings), no JUCE UI module; removing that is the non-UI JUCE batch (#281, #283).
-- `standalone/`: `Oscairn`, the desktop app: the engine's client, which hosts Recordings and Plugins and starts the Rust UI. It starts or reconnects to a helper by default through
-  cached `RemoteControl`. `--connect SOCKET`
-  attaches to an externally managed engine. After disconnection the UI retries and refreshes snapshots, without replaying commands.
-  If its managed engine stops, a banner offers **Restart engine**, which opens a fresh
-  demo session. Startup failures offer Retry/Quit; snapshot commands fail immediately.
+- `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/rust-ui.md), "On a computer")
+  is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
+  the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
+  `icons/` the UI embeds and the `desktop-rust-ui` test.
 
 ## Sequencer tracks and patterns
 
@@ -195,8 +193,8 @@ chooses the outputs the tempo, Start and Stop go to (the engine keeps them; the 
 went with the Groovebox, #358);
 it is the device's cabling, not saved with the Performance.
 
-The desktop app has no window, Home, Performance or parts views of its own, and no on-screen MIDI keyboards: it is a host
-that starts the engine and the Rust UI, which has them all, and quits when the Rust UI ends (#285).
+The desktop app is the Rust UI, which has the window, Home, the Performance and parts views and the on-screen keyboards, and
+starts the engine itself (#283, #285).
 Before an app opens, the shell asks the engine to admit it
 ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic));
 refused, a notice says why and what closing would free, and offers **Let the next song go** when
@@ -218,10 +216,9 @@ On Linux they also need libcurl's development files, for HTTPS to package reposi
 (Debian and Ubuntu: `libcurl4-openssl-dev`), besides JUCE's own Linux dependencies; configuring
 stops and says so when they are missing.
 
-Opening the built app normally starts the helper automatically. The macOS bundle
-contains the helper beside the UI executable and the demo plugins in `plugins/`.
-On Linux, installed hosts use the sibling `oscairn-engine` and `../lib/clap` plugins.
-`--plugins DIR` selects a separate managed session for that canonical plugin directory.
+Opening the built app starts the engine automatically (`oscairn-ui`, which runs it from beside itself). The macOS bundle
+contains the engine beside the UI executable and the demo plugins in `plugins/`.
+On Linux, installed hosts use the sibling `oscairn-engine` and `../lib/clap` plugins. `--plugins DIR` names another folder.
 
 For explicit, externally managed operation, from the repository root on macOS:
 
@@ -239,17 +236,16 @@ Keep that process running. In another terminal, start the UI against it:
 build-app/ui-cargo/release/oscairn-ui --socket "$HOME/.oscairn/control.sock"
 ```
 
-or the desktop app, which starts the Rust UI against the engine its `--connect` names. Both hosts
-accept `--plugins DIR`; connected UI mode uses the helper's plugins.
-The app always uses a managed helper, or the engine `--connect` names (the app's `--in-process` mode is gone, #285).
+(`--socket` makes the UI use that engine and start none). Without `--socket`, `oscairn-ui` on a computer starts its engine and
+connects to it.
 
 The socket parent must be private and owned by the user. Explicit `--socket` servers
 never replace existing endpoints. SIGINT/SIGTERM stops the helper and removes its own socket.
 After an engine crash, verify it has stopped before removing its stale endpoint and
 starting a new helper. Reconnecting a UI preserves a running engine's state; restarting
 an engine starts the demo graph afresh; use Performance → Open Performance to restore a
-[saved folder](../docs/performance-format.md). An engine not started by the desktop
-app (`--managed`) opens the Performance last open as it starts, unless `--startup-performance`. A silent live-device
+[saved folder](../docs/performance-format.md). An engine not `--managed` opens the Performance last open as it starts,
+unless `--startup-performance` or `--play`. A silent live-device
 smoke test on macOS now verifies the actual KICK UI can be killed and reopened while
 the same engine keeps processing; an audible listening check remains separate.
 
@@ -260,10 +256,8 @@ and timeout semantics. The socket carries JSON-RPC; no WebSocket or gRPC is invo
 
 The desktop and `oscairn-engine` both accept `--input-device`, `--output-device`,
 `--audio-inputs` and `--audio-outputs`. Defaults are no capture and stereo playback.
-Desktop options reach its managed helper. Managed helpers
-are identified by canonical plugin directory **and** audio configuration, so a different
-channel selection cannot silently attach to an engine with the old selection. Audio
-options cannot be combined with `--connect`; configure that external engine separately.
+`oscairn-ui` passes them to the engine it starts (a second launch uses the engine already running; the options configure
+a new engine only).
 For example, on an interface with at least six outputs:
 
 ```sh

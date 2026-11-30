@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "../audio/AudioEngine.h"
+#include "../common/Executable.h"
+#include "../common/SessionSetup.h"
 #include "oscairn/local_socket.h"
 #include "EngineProcess.h"
 #include "Pump.h"
@@ -19,8 +21,8 @@ namespace
 int main(int argc,char** argv)
 {
     oscairn::ignoreTickSignal();
-    std::string plugins=OSCAIRN_PLUGIN_DIR,socket;
-    bool managed=false,startup=false;
+    std::string plugins,socket;
+    bool managed=false,startup=false,play=false;
     oscairn::host::AudioConfiguration audioConfig;
     try { for(int i=1;i<argc;++i)
     {
@@ -31,12 +33,24 @@ int main(int argc,char** argv)
         }
         if(arg=="--managed"){managed=true;continue;}
         if(arg=="--startup-performance"){startup=true;continue;}
-        if(arg=="--help"){std::cout<<"oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\nChannel indices are zero-based; list order defines logical graph channels.\n";return 0;}
+        if(arg=="--play"){play=true;continue;}
+        if(arg=="--help"){std::cout<<"oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\n  [--play] (the startup Performance, its sequencer playing)\nChannel indices are zero-based; list order defines logical graph channels.\n";return 0;}
         if((arg=="--socket" || arg=="--plugins") && i+1<argc){(arg=="--socket"?socket:plugins)=argv[++i];continue;}
         std::cerr<<"Unknown or incomplete argument: "<<arg<<'\n';return 2;
     }
     } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}
     if(socket.empty()){std::cerr<<"--socket is required; its parent must be a private directory owned by this user\n";return 2;}
+    // The desktop's profile (--device-profile desktop, as the app gives it): the block, the compute environment and the reliability
+    // level, as a device's image passes them itself. Before the memory policy below, which reads the level.
+    try { if(!audioConfig.profile.empty())oscairn::standalone::applyDeviceProfile(audioConfig,oscairn::standalone::readProfile(audioConfig.profile),oscairn::standalone::executableFile()); }
+    catch(const std::exception& e){std::cerr<<"oscairn-engine: "<<e.what()<<'\n';return 2;}
+    // Where the plugins are: plugins/ beside this program (the macOS app, the build), lib/clap beside its folder (an install), else where it was built.
+    if(plugins.empty())
+    {
+        const auto binaryDir=oscairn::standalone::executableFile().getParentDirectory();
+        const auto bundled=binaryDir.getChildFile("plugins"),installed=binaryDir.getSiblingFile("lib").getChildFile("clap");
+        plugins=bundled.isDirectory()?bundled.getFullPathName().toStdString():installed.isDirectory()?installed.getFullPathName().toStdString():std::string(OSCAIRN_PLUGIN_DIR);
+    }
     std::signal(SIGINT,[](int){stopping=1;});std::signal(SIGTERM,[](int){stopping=1;});
     oscairn::disableTransparentHugePages("oscairn-engine"); // the workers it starts inherit it
     // RFC 0035: on the audio cores before any thread or worker starts, so all of them are there.
@@ -74,7 +88,7 @@ int main(int argc,char** argv)
         std::cout<<"oscairn-engine: listening on "<<socket<<std::endl;
         // The Performance last open (performance.reopen), asked as a client would, so the server answers the others while it
         // loads (Long requests in docs/control-protocol.md). A desktop app that started this engine asks it itself.
-        if(!managed && !startup)
+        if(!managed && !startup && !play)
         {
             int ends[2];
             if(::socketpair(AF_UNIX,SOCK_STREAM,0,ends)!=0)std::cerr<<"oscairn-engine: the last Performance is not reopened: no socket pair\n";
@@ -86,6 +100,7 @@ int main(int argc,char** argv)
             }
             else ::close(ends[1]);
         }
+        if(play)audio.control().setPlaying(true); // the startup instrument's sequencer, which an open would stop
 #if JUCE_LINUX
         // The message loop sleeps until a message comes (a timer's, a device's), where runDispatchLoopUntil
         // would wake every millisecond to look (about 1,000 wake-ups a second of the main thread at rest);

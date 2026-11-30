@@ -176,8 +176,8 @@ namespace oscairn::standalone
 
         // Strict, as themes and layouts are: unknown fields, wrong types and impossible values refuse it.
         static Profile parse(const std::string& json);
-        // The computer the desktop app runs on: its cores and memory, its main display, mouse
-        // and keyboard, desktop reliability, every app.
+        // The computer the desktop app runs on: its cores and memory, desktop reliability, every app;
+        // no screen (the Rust UI sizes itself). Read as `desktop` by readProfile.
         static Profile desktop();
     };
 
@@ -186,7 +186,7 @@ namespace oscairn::standalone
     std::vector<std::pair<std::string, std::string>> builtInProfiles(); // id, json
     // A built-in device profile by id, or a profile file by path; "desktop" (or nothing) makes the
     // desktop's. A controller's profile is refused here: it joins when its ports are connected.
-    // (DesktopProfile.cpp, with Profile::desktop: the app's alone, as they read the display.)
+    // (DesktopProfile.cpp, with Profile::desktop.)
     Profile loadProfile(const std::string& nameOrFile);
     // A built-in profile of either kind by id, or a profile file by path.
     Profile readProfile(const std::string& nameOrFile);

@@ -2,7 +2,7 @@
 Type=Application
 Name=Oscairn
 Comment=Instruments, effects and Performances for live playing
-Exec=Oscairn
+Exec=oscairn-ui
 Icon=oscairn
 Categories=AudioVideo;Audio;Midi;Music;
 Terminal=false

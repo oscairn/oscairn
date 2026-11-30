@@ -115,7 +115,7 @@ int main()
         check(refused(replaced(fantomJson, "\"textEntry\": \"onScreen\"", "\"textEntry\": \"onScreen\", \"ui\": \"juce\"")), "a screen has no ui choice: the Rust UI is the only one");
         check(kick.cpuBudget() == .75 && kick.memoryBudget() == 2048ull * 1024 * 1024 * 8 / 10, "an instrument's budget: 75% of the audio thread, 80% of its memory");
         const auto desktop = loadProfile("");
-        check(desktop.id == "desktop" && desktop.compute.cores >= 1 && desktop.screen() && desktop.screen()->surface == "desktop" && desktop.screen()->layout == "desktop" &&
+        check(desktop.id == "desktop" && readProfile("desktop").id == "desktop" && desktop.compute.cores >= 1 && !desktop.screen() &&
               desktop.reliability == "desktop" && desktop.offers("oscairn.setlist") && desktop.offers("oscairn.settings"), "the desktop's own profile, from the computer");
         bool missing = false; try { loadProfile("no-such-device"); } catch(const std::invalid_argument&) { missing = true; }
         check(missing, "an unknown profile is refused");

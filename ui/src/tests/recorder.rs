@@ -19,6 +19,8 @@ struct Fake {
     free: u64,
     next: u64,
     notes: Vec<(String, Value)>,
+    /// The exports: where each goes, how often it was asked after, whether it was cancelled.
+    jobs: Vec<(String, u64, bool)>,
 }
 
 fn take(id: u64, folder: &str, state: &str, frames: u64, bytes: u64) -> Value {
@@ -39,6 +41,7 @@ impl Fake {
             free: 12_300_000_000,
             next: 4,
             notes: vec![],
+            jobs: vec![],
         }
     }
 
@@ -101,7 +104,21 @@ impl Fake {
                 if !self.drives.iter().any(|d| d == folder) {
                     return Err((-32602, "folder is not a folder that is there".into()));
                 }
-                Ok(json!({"exported": true, "folder": format!("{folder}/{}", self.takes[i]["folder"].as_str().unwrap().rsplit('/').next().unwrap())}))
+                let to = format!("{folder}/{}", self.takes[i]["folder"].as_str().unwrap().rsplit('/').next().unwrap());
+                self.jobs.push((to, 0, false));
+                Ok(json!({"job": self.jobs.len()}))
+            }
+            "record.exportJob" => {
+                let at = p["job"].as_u64().unwrap_or(0) as usize;
+                let job = self.jobs.get_mut(at.wrapping_sub(1)).ok_or((-32602, "no such export".to_string()))?;
+                job.1 += 1;
+                let state = if job.2 { "cancelled" } else if job.1 < 3 { "running" } else { "done" };
+                Ok(json!({"job": at, "state": state, "copied": job.1 * 50, "total": 200, "error": "", "folder": if state == "done" { job.0.clone() } else { String::new() }}))
+            }
+            "record.exportCancel" => {
+                let at = p["job"].as_u64().unwrap_or(0) as usize;
+                self.jobs.get_mut(at.wrapping_sub(1)).ok_or((-32602, "no such export".to_string()))?.2 = true;
+                Ok(json!({"accepted": true}))
             }
             "graph.get" => Ok(json!({"scene": 0, "scenes": [], "nodes": [], "audioOutputs": [{"channels": 2}, {"channels": 2}],
                 "parts": [{"id": 1, "name": "Lead", "input": {"kind": "wave"}}, {"id": 101, "name": "Reverb", "input": {"kind": "bus"}}]})),
@@ -208,6 +225,18 @@ impl Rig {
             return true; // folded into More: the menu lists it, enabled or not, as the bar's tests check
         }
         actions.iter().find(|(l, _)| l.starts_with(label)).is_some_and(|a| a.1)
+    }
+
+    /// Serves until the line under the list starts with `text` (a job is asked after on a timer).
+    fn wait_note(&mut self, text: &str) {
+        for _ in 0..60 {
+            self.serve();
+            if footer(&self.ui()).0.starts_with(text) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the line never said {text}: {}", footer(&self.ui()).0);
     }
 
     fn down(&mut self, n: i32) {
@@ -330,8 +359,20 @@ fn export_a_take_to_a_folder() {
     r.bar("Export");
     export_chooser_to(&mut r, &drive.join("Stick"));
     assert_eq!(r.e.calls("record.export"), [json!({"take": 1, "folder": drive.join("Stick").display().to_string()})]);
-    assert!(footer(&ui).0.starts_with("Open Road exported to "), "{}", footer(&ui).0);
+    assert!(footer(&ui).0.starts_with("Exporting Open Road..."), "it runs as a job, shown as it goes: {}", footer(&ui).0);
+    assert!(r.enabled("Cancel export"), "the Export action is Cancel export while it runs");
+    r.wait_note("Open Road exported to ");
+    assert_eq!(footer(&ui).0, format!("Open Road exported to {}/2026-11-01 21-04-17 Open Road.", drive.join("Stick").display()));
+    assert!(!r.e.calls("record.exportJob").is_empty() && r.e.calls("record.exportCancel").is_empty());
+    r.down(3);
+    assert!(r.enabled("Export"), "the Export action is back");
     assert_eq!(title(&ui), "Recordings");
+    // A second export, cancelled while it runs.
+    r.bar("Export");
+    export_chooser_to(&mut r, &drive.join("Stick"));
+    r.bar("Cancel export");
+    assert_eq!(r.e.calls("record.exportCancel"), [json!({"job": 2})]);
+    r.wait_note("Export of Open Road cancelled");
     // A folder the engine does not have: its refusal is the line, the list is still there.
     r.e.drives.clear();
     r.down(3);

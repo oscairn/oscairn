@@ -436,8 +436,8 @@ Branch `ui-owner-fixes-2` (2026-11-17, on `ui-owner-fixes` d605b767): the owner'
 
 - [x] The Recorder app (issue #284, branch `recorder-app`): `src/recorder.rs`, Home's Recordings tile opens it (no JUCE handover; `hand_over` stays as the
   catch-all of `open` and no app reaches it now). Takes newest first with name, length, date and size, the storage left under the list, Play/Stop (a press
-  too), Rename (keyboard), Delete (asks first), Export (the Library's folder chooser, then `record.export`), Record... (Main and the notes, every device
-  output, each part or bus) beside the top bar's Record and Capture. New requests `record.storage` and `record.export`, and `bytes` on each take. Not built:
+  too), Rename (keyboard), Delete (asks first), Export (the Library's folder chooser, then `record.export`, a background job polled for progress and cancellable), Record... (Main and the notes, every device
+  output, each part or bus) beside the top bar's Record and Capture. New requests `record.storage`, `record.export`, `record.exportJob`, `record.exportCancel` and `bytes` on each take. Not built:
   the capture buffer's length is not shown or set here (it is Settings' row; Capture is the top bar's). tests/recorder.rs.
 
 - [x] Setlist management moves from the Library's Setlists tab into the Setlist app (issue #41, branch `setlist-manage`): the top bar's Manage

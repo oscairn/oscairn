@@ -11,6 +11,10 @@
 #include "oscairn/setlist.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <mutex>
+#include <thread>
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -214,6 +218,75 @@ namespace oscairn
             return std::string("{\"playing\":") + ( s.playing ? "true" : "false" ) + ",\"tempo\":" + encode(s.tempo) +
                 ",\"beat\":" + encode(s.beat) + ",\"clockSource\":" +
                 quote(c.clockSource() == Transport::ClockSource::Internal ? "internal" : "midi") + ",\"clockOutputs\":" + devicesJson(s.clockOutputs) + '}';
+        }
+        // Exports of a take to a drive (record.export): each copies on a thread of its own, never on the control thread,
+        // into a hidden folder beside the target that is renamed into place when whole, so nothing is written over and a
+        // cancel or a failure leaves nothing behind.
+        struct ExportJob
+        {
+            uint32_t take = 0;
+            std::atomic<bool> cancel{false};
+            std::atomic<uint64_t> copied{0}, total{0};
+            std::mutex m;
+            std::string state = "running", error, folder; // running, done, failed or cancelled
+            std::thread worker;
+        };
+        struct ExportJobs
+        {
+            std::mutex m;
+            std::map<uint32_t, std::shared_ptr<ExportJob>> jobs;
+            uint32_t next = 1;
+            ~ExportJobs() { for(auto& [id, j] : jobs) { j->cancel = true; if(j->worker.joinable()) j->worker.join(); } }
+        };
+        ExportJobs& exportJobs() { static ExportJobs jobs; return jobs; }
+        // The copy: OSCAIRN_EXPORT_DELAY_MS slows each 64 KiB chunk (the tests' way to have a long copy).
+        void runExport(const std::shared_ptr<ExportJob>& job, const std::filesystem::path& from, const std::filesystem::path& hidden, const std::filesystem::path& to)
+        {
+            namespace fs = std::filesystem;
+            const auto* slow = std::getenv("OSCAIRN_EXPORT_DELAY_MS");
+            const auto delay = std::chrono::milliseconds(slow ? std::atoi(slow) : 0);
+            try
+            {
+                fs::create_directory(hidden);
+                std::vector<char> chunk(64 * 1024);
+                for(const auto& e : fs::recursive_directory_iterator(from))
+                {
+                    const auto target = hidden / fs::relative(e.path(), from);
+                    if(e.is_directory()) { fs::create_directories(target); continue; }
+                    std::ifstream in(e.path(), std::ios::binary);
+                    std::ofstream out(target, std::ios::binary);
+                    while(in)
+                    {
+                        if(job->cancel) throw std::runtime_error("cancelled");
+                        in.read(chunk.data(), std::streamsize(chunk.size()));
+                        out.write(chunk.data(), in.gcount());
+                        if(!out) throw std::runtime_error("the drive could not be written (full?)");
+                        job->copied += uint64_t(in.gcount());
+                        if(delay.count()) std::this_thread::sleep_for(delay);
+                    }
+                }
+                if(job->cancel) throw std::runtime_error("cancelled");
+                std::error_code ec;
+                if(fs::exists(to, ec)) throw std::runtime_error("a folder of that name is already there");
+                fs::rename(hidden, to);
+                std::lock_guard l(job->m);
+                job->state = "done";
+                job->folder = to.string();
+            }
+            catch(const std::exception& e)
+            {
+                std::error_code ignored;
+                fs::remove_all(hidden, ignored);
+                std::lock_guard l(job->m);
+                job->state = job->cancel ? "cancelled" : "failed";
+                job->error = job->cancel ? std::string() : e.what();
+            }
+        }
+        std::string exportJson(uint32_t id, ExportJob& j)
+        {
+            std::lock_guard l(j.m);
+            return "{\"job\":" + std::to_string(id) + ",\"state\":" + quote(j.state) + ",\"copied\":" + std::to_string(j.copied.load()) + ",\"total\":" + std::to_string(j.total.load()) +
+                   ",\"error\":" + quote(j.error) + ",\"folder\":" + quote(j.folder) + '}';
         }
         // The size of a take's files on disk, 0 for what is not there (yet).
         uint64_t takeBytes(const Control::Take& t)
@@ -575,7 +648,7 @@ namespace oscairn
                 {"audition.start",Library},{"audition.stop",Library},{"audition.get",Library},
                 {"assets.register",Library},{"assets.import",Library},{"assets.libraries",Library},{"assets.uninstall",Library},{"assets.collect",Library},
                 {"record.start",Library},{"record.stop",Library},{"record.retro",Library},{"record.get",Library},{"record.takes",Library},{"record.delete",Library},
-                {"record.rename",Library},{"record.play",Library},{"record.storage",Library},{"record.export",Library},{"record",Library},
+                {"record.rename",Library},{"record.play",Library},{"record.storage",Library},{"record.export",Library},{"record.exportJob",Library},{"record.exportCancel",Library},{"record",Library},
                 {"packages.list",System},{"packages.install",System},{"packages.job",System},{"packages.installed",System},{"packages.removal",System},{"packages.uninstall",System},{"packages.preinstalled",System},{"packages.repositories",System},{"packages.addRepository",System},
                 {"packages.removeRepository",System},{"packages.enableRepository",System},{"packages.setDeviceRepositories",System},
                 {"trust.list",System},{"trust.set",System},{"trust.remove",System},{"keys.list",System},{"keys.make",System},
@@ -630,7 +703,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -943,9 +1016,31 @@ namespace oscairn
                 if(!into.is_absolute() || !fs::is_directory(into,ec))throw Failure{-32602,"folder is not a folder that is there"};
                 const auto to=into/fs::path(it->folder).filename();
                 if(fs::exists(to,ec))throw Failure{-32005,"a folder of that name is already there"};
-                fs::copy(it->folder,to,fs::copy_options::recursive,ec);
-                if(ec){std::error_code ignored;fs::remove_all(to,ignored);throw Failure{-32005,"the take could not be copied: "+ec.message()};}
-                return "{\"exported\":true,\"folder\":"+quote(to.string())+'}';
+                auto& jobs=exportJobs();
+                std::lock_guard lock(jobs.m);
+                for(auto i=jobs.jobs.begin();i!=jobs.jobs.end();){
+                    bool running;{std::lock_guard l(i->second->m);running=i->second->state=="running";}
+                    if(running && i->second->take==take)throw Failure{-32007,"that take is being exported already",R"({"reason":"busy"})"};
+                    if(!running && jobs.jobs.size()>16){i->second->worker.join();i=jobs.jobs.erase(i);}else ++i;
+                }
+                auto job=std::make_shared<ExportJob>();
+                job->take=take;
+                uint64_t total=0;
+                for(const auto& e:fs::recursive_directory_iterator(it->folder,ec))if(e.is_regular_file(ec))total+=e.file_size(ec);
+                job->total=total;
+                const auto id=jobs.next++;
+                jobs.jobs[id]=job;
+                job->worker=std::thread(runExport,job,fs::path(it->folder),into/(".exporting-"+std::to_string(id)+" "+to.filename().string()),to);
+                return "{\"job\":"+std::to_string(id)+'}';
+            }
+            if(method=="record.exportJob" || method=="record.exportCancel") {
+                fields(p,{"job"});
+                auto& jobs=exportJobs();
+                std::shared_ptr<ExportJob> job;
+                const auto id=uint32_t(integer(member(p,"job")));
+                {std::lock_guard lock(jobs.m);const auto at=jobs.jobs.find(id);if(at==jobs.jobs.end())throw Failure{-32602,"no such export"};job=at->second;}
+                if(method=="record.exportCancel"){job->cancel=true;return R"({"accepted":true})";}
+                return exportJson(id,*job);
             }
             if(method=="library.export") {
                 fields(p,{"id","file","editedSounds","sign"});

@@ -319,7 +319,7 @@ fn nothing_in_the_settings_app_hands_the_display_over() {
     f.engine.answer(); // session.hello
     f.pump();
     let ui = f.screen.ui.clone_strong();
-    ui.global::<HomeState>().invoke_tapped(3); // the Settings tile
+    ui.global::<HomeState>().invoke_tapped(tile_of(&ui, "Settings")); // the Settings tile
     settle(&mut f);
     assert_eq!(ui.get_screen(), 14, "the Settings tile opens the Rust Settings");
     no_handover(&ui, "the Settings tile");

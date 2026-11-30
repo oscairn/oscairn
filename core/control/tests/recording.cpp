@@ -362,14 +362,43 @@ namespace
         check(storage.find(R"("free":)") != std::string::npos && storage.find(R"("capacity":)") != std::string::npos, "record.storage: " + storage);
         const auto drive = fs::path(std::getenv("OSCAIRN_DATA_HOME")) / "usb";
         fs::create_directories(drive);
+        auto jobOf = [](const std::string& reply) { const auto at = reply.find(R"("job":)"); return at == std::string::npos ? std::string("0") : std::to_string(std::atoi(reply.c_str() + at + 6)); };
+        auto waitFor = [&](const std::string& job, const std::string& state) {
+            std::string got;
+            for(int i = 0; i < 400; ++i) { got = call(R"("method":"record.exportJob","params":{"job":)" + job + "}"); if(got.find("\"state\":\"" + state + "\"") != std::string::npos) break; std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+            return got;
+        };
         const auto exported = call(R"("method":"record.export","params":{"take":1,"folder":")" + drive.string() + R"("})");
-        check(exported.find(R"("exported":true)") != std::string::npos, "record.export: " + exported);
+        check(exported.find(R"("job":)") != std::string::npos, "record.export starts a job: " + exported);
+        uint64_t wholeFolder = 0;
+        for(const auto& e : fs::recursive_directory_iterator(t.folder)) if(e.is_regular_file()) wholeFolder += e.file_size(); // the files and take.json
+        const auto finished = waitFor(jobOf(exported), "done");
+        check(finished.find(R"("state":"done")") != std::string::npos && finished.find(R"("copied":)" + std::to_string(wholeFolder)) != std::string::npos, "the job finishes with every byte copied: " + finished);
         const auto copy = drive / fs::path(t.folder).filename();
         for(const auto& f : t.files) check(fs::exists(copy / f) && fs::file_size(copy / f) == fs::file_size(fs::path(t.folder) / f), "exported " + f);
         check(fs::exists(t.folder), "the take stays where it was");
         check(call(R"("method":"record.export","params":{"take":1,"folder":")" + drive.string() + R"("})").find(R"("code":-32005)") != std::string::npos, "an export never writes over a folder");
         check(call(R"("method":"record.export","params":{"take":999,"folder":")" + drive.string() + R"("})").find(R"("code":-32602)") != std::string::npos, "no such take is -32602");
         check(call(R"("method":"record.export","params":{"take":1,"folder":"relative"})").find(R"("code":-32602)") != std::string::npos, "a folder that is not there is -32602");
+        check(call(R"("method":"record.exportJob","params":{"job":999})").find(R"("code":-32602)") != std::string::npos, "no such export is -32602");
+        // A slow copy runs beside the control thread: a request sent meanwhile is answered at once, a second export of
+        // the same take is refused while one runs, and a cancel leaves nothing on the drive.
+        const auto slow = fs::path(std::getenv("OSCAIRN_DATA_HOME")) / "usb-slow";
+        fs::create_directories(slow);
+        setenv("OSCAIRN_EXPORT_DELAY_MS", "300", 1);
+        const auto started = call(R"("method":"record.export","params":{"take":1,"folder":")" + slow.string() + R"("})");
+        unsetenv("OSCAIRN_EXPORT_DELAY_MS");
+        const auto job = jobOf(started);
+        check(job != "0", "the slow export started: " + started);
+        const auto before = std::chrono::steady_clock::now();
+        const auto meanwhile = call(R"("method":"record.takes")");
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - before).count();
+        check(meanwhile.find(R"("takes":)") != std::string::npos && took < 100, "a request sent during the copy is not delayed: " + std::to_string(took) + " ms");
+        check(call(R"("method":"record.exportJob","params":{"job":)" + job + "}").find(R"("state":"running")") != std::string::npos, "the copy is still running");
+        check(call(R"("method":"record.export","params":{"take":1,"folder":")" + slow.string() + R"("})").find(R"("reason":"busy")") != std::string::npos, "a second export of the take is refused while one runs");
+        check(call(R"("method":"record.exportCancel","params":{"job":)" + job + "}").find(R"("accepted":true)") != std::string::npos, "record.exportCancel");
+        check(waitFor(job, "cancelled").find(R"("state":"cancelled")") != std::string::npos, "the job ends cancelled");
+        check(fs::is_empty(slow), "a cancelled export leaves nothing on the drive");
     }
 
     // Step 3: the retroactive rings, armed outside any take. Capture saves the last seconds of

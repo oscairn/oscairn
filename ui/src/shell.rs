@@ -111,7 +111,6 @@ impl Request {
             Request::Setlist(r) => setlist::Screen::waits(r),
             Request::LibraryApp(r) => library::Screen::waits(r),
             Request::SettingsApp(c) => settings_app::Screen::waits(c),
-            Request::RecorderApp(c) => recorder::Screen::waits(c),
             _ => false,
         }
     }

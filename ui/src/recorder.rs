@@ -30,6 +30,9 @@ pub enum Step {
     Storage,
     /// An action: the line it says when the engine did it.
     Do(String),
+    /// An export asked for, for the take of this name; and its job asked after.
+    Export(String),
+    ExportJob(String),
 }
 
 /// A request as the shell sends it, kept whole so a busy engine's refusal can be answered by asking it again.
@@ -202,6 +205,8 @@ pub struct Screen {
     files: Option<(Files, u64)>,
     /// Where the chooser starts instead of a drive's mount point (tests choose it).
     start: Option<std::path::PathBuf>,
+    /// The export running: its job and the take's name.
+    exporting: Option<(u64, String)>,
     menu: Option<(String, Vec<menu::Item>)>,
     notice: Option<(String, String, Vec<String>)>,
     active: bool,
@@ -210,7 +215,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
-        Screen { b: Browser::new(ui), takes: vec![], loaded: false, storage: None, seen: None, note: String::new(), parts: vec![], outputs: 0, choices: vec![], pending: Pending::None, files: None, start: None, menu: None, notice: None, active: false, out: vec![] }
+        Screen { b: Browser::new(ui), takes: vec![], loaded: false, storage: None, seen: None, note: String::new(), parts: vec![], outputs: 0, choices: vec![], pending: Pending::None, files: None, start: None, exporting: None, menu: None, notice: None, active: false, out: vec![] }
     }
 
     fn ask(&mut self, step: Step, method: &'static str, params: Value) {
@@ -341,7 +346,7 @@ impl Screen {
             tool(if t.is_some_and(|t| t.playing) { "Stop" } else { "Play" }, t.is_some_and(Take::playable)),
             tool("Rename", closed),
             tool("Delete", closed),
-            tool("Export", t.is_some_and(|t| closed && !t.files.is_empty())),
+            if self.exporting.is_some() { tool("Cancel export", true) } else { tool("Export", t.is_some_and(|t| closed && !t.files.is_empty())) },
             tool("Record...", true),
         ]
     }
@@ -362,6 +367,10 @@ impl Screen {
             (2, Some(t)) => {
                 self.pending = Pending::Delete(t.id);
                 self.notice = Some((format!("Delete {}?", t.name()), "Its files are removed from your recordings.".into(), vec!["Delete".into(), "Cancel".into()]));
+            }
+            (3, _) if self.exporting.is_some() => {
+                let job = self.exporting.as_ref().map_or(0, |e| e.0);
+                self.ask(Step::Do("Cancelling the export...".into()), "record.exportCancel", json!({"job": job}));
             }
             (3, Some(t)) => self.files = Some((Files::new(self.start.clone().unwrap_or_else(start_dir), Want::Folder, "", "", After::Folder, &format!("Export {} to", t.name())), t.id)),
             (4, _) => self.record_menu(),
@@ -467,7 +476,7 @@ impl Screen {
                 self.files = None;
                 self.b.reset_cursor();
                 let name = self.takes.iter().find(|t| t.id == id).map(Take::name).unwrap_or_default();
-                self.ask(Step::Do(format!("{name} exported to {}.", folder.display())), "record.export", json!({"take": id, "folder": folder.display().to_string()}));
+                self.ask(Step::Export(name), "record.export", json!({"take": id, "folder": folder.display().to_string()}));
             }
             _ => {}
         }
@@ -508,9 +517,10 @@ impl Screen {
 
     // ---- the engine's answers ----
 
-    /// Whether a request is a long one: copying a take to a drive takes as long as its files are big.
-    pub fn waits(call: &Call) -> bool {
-        call.method == "record.export"
+    /// An export is asked after now and then until the engine says it ended; its progress is the line under the list.
+    fn poll(&mut self, job: u64, name: String) {
+        self.exporting = Some((job, name.clone()));
+        self.out.push(Send { call: Call { step: Step::ExportJob(name), method: "record.exportJob", params: json!({"job": job}) }, after: Some(Duration::from_millis(250)) });
     }
 
     pub fn reply(&mut self, call: Call, result: Result<Value, Error>) {
@@ -521,6 +531,29 @@ impl Screen {
             }
         }
         match (call.step, result) {
+            (Step::Export(name), Ok(r)) => {
+                self.note = format!("Exporting {name}...");
+                self.poll(r["job"].as_u64().unwrap_or(0), name);
+            }
+            (Step::ExportJob(name), Ok(r)) => match r["state"].as_str() {
+                Some("running") => {
+                    let (copied, total) = (r["copied"].as_u64().unwrap_or(0), r["total"].as_u64().unwrap_or(0));
+                    self.note = format!("Exporting {name}... {}%", (copied * 100).checked_div(total).unwrap_or(0));
+                    self.poll(r["job"].as_u64().unwrap_or(0), name);
+                }
+                state => {
+                    self.exporting = None;
+                    self.note = match state {
+                        Some("done") => format!("{name} exported to {}.", r["folder"].as_str().unwrap_or_default()),
+                        Some("cancelled") => format!("Export of {name} cancelled."),
+                        _ => format!("{name} was not exported: {}", r["error"].as_str().unwrap_or("the engine gave no reason")),
+                    };
+                }
+            },
+            (Step::Export(_) | Step::ExportJob(_), Err(e)) => {
+                self.exporting = None;
+                self.note = e.message;
+            }
             (Step::Takes, Ok(r)) => self.takes_read(&r),
             (Step::Storage, Ok(r)) => self.storage = r["free"].as_u64().zip(r["capacity"].as_u64()),
             (Step::Do(says), Ok(_)) => {

@@ -1798,6 +1798,7 @@ mod settings;
 mod settings_second;
 mod settings_shell;
 mod settings_shots;
+mod recorder;
 mod piano;
 mod shellpages;
 mod envelope;

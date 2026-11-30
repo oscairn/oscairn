@@ -231,8 +231,8 @@ fn nothing_in_the_performance_app_hands_the_display_over() {
     assert!(pressed > 300, "the walk pressed {pressed}");
 }
 
-// The apps on Home that are not ported still hand over (Recordings, where a profile offers it); the
-// Performance, the Library, the Setlist and Settings are in this shell.
+// The apps on Home that are not ported still hand over (none now: Recordings is the Recorder app); the
+// Performance, the Library, the Setlist, Settings and Recordings are in this shell.
 #[test]
 fn the_home_tiles_that_still_hand_over_are_the_unported_apps() {
     let names: Vec<String> = {
@@ -254,7 +254,7 @@ fn the_home_tiles_that_still_hand_over_are_the_unported_apps() {
         }
     }
     eprintln!("tiles that hand over: {handing:?} of {names:?}");
-    assert!(!handing.iter().any(|n| ["Performance", "Library", "Setlist", "Settings"].contains(&n.as_str())), "{handing:?}");
+    assert!(!handing.iter().any(|n| ["Performance", "Library", "Setlist", "Settings", "Recordings"].contains(&n.as_str())), "{handing:?}");
     assert!(handing.is_empty(), "every app on Home is in this shell: {handing:?}");
 }
 

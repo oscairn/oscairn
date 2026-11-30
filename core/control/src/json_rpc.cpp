@@ -7,6 +7,7 @@
 #include "PropertyWire.h"
 #include "sheredom/json.h"
 #include "oscairn/item_types.h"
+#include "oscairn/library.h"
 #include "oscairn/setlist.h"
 
 #include <algorithm>
@@ -214,6 +215,13 @@ namespace oscairn
                 ",\"beat\":" + encode(s.beat) + ",\"clockSource\":" +
                 quote(c.clockSource() == Transport::ClockSource::Internal ? "internal" : "midi") + ",\"clockOutputs\":" + devicesJson(s.clockOutputs) + '}';
         }
+        // The size of a take's files on disk, 0 for what is not there (yet).
+        uint64_t takeBytes(const Control::Take& t)
+        {
+            uint64_t sum=0;std::error_code ec;
+            for(const auto& f:t.files){const auto n=std::filesystem::file_size(std::filesystem::path(t.folder)/f,ec);if(!ec)sum+=n;}
+            return sum;
+        }
         std::string takeJson(const Control::Take& t)
         {
             std::vector<std::string> files,overruns;
@@ -221,7 +229,7 @@ namespace oscairn
             for(const auto& o:t.overruns)overruns.push_back("{\"start\":"+std::to_string(o.start)+",\"frames\":"+std::to_string(o.frames)+'}');
             return "{\"take\":"+std::to_string(t.take)+",\"state\":"+quote(t.state)+",\"folder\":"+quote(t.folder)+",\"files\":"+join(files)+
                 ",\"start\":"+std::to_string(t.start)+",\"frames\":"+std::to_string(t.frames)+",\"sampleRate\":"+encode(t.sampleRate)+",\"overruns\":"+join(overruns)+
-                ",\"droppedNotes\":"+std::to_string(t.droppedNotes)+",\"behind\":"+(t.behind?"true":"false")+",\"playing\":"+(t.playing?"true":"false")+",\"error\":"+quote(t.error)+'}';
+                ",\"droppedNotes\":"+std::to_string(t.droppedNotes)+",\"behind\":"+(t.behind?"true":"false")+",\"playing\":"+(t.playing?"true":"false")+",\"error\":"+quote(t.error)+",\"bytes\":"+std::to_string(takeBytes(t))+'}';
         }
         std::string status(Control& c)
         {
@@ -567,7 +575,7 @@ namespace oscairn
                 {"audition.start",Library},{"audition.stop",Library},{"audition.get",Library},
                 {"assets.register",Library},{"assets.import",Library},{"assets.libraries",Library},{"assets.uninstall",Library},{"assets.collect",Library},
                 {"record.start",Library},{"record.stop",Library},{"record.retro",Library},{"record.get",Library},{"record.takes",Library},{"record.delete",Library},
-                {"record.rename",Library},{"record.play",Library},{"record",Library},
+                {"record.rename",Library},{"record.play",Library},{"record.storage",Library},{"record.export",Library},{"record",Library},
                 {"packages.list",System},{"packages.install",System},{"packages.job",System},{"packages.installed",System},{"packages.removal",System},{"packages.uninstall",System},{"packages.preinstalled",System},{"packages.repositories",System},{"packages.addRepository",System},
                 {"packages.removeRepository",System},{"packages.enableRepository",System},{"packages.setDeviceRepositories",System},
                 {"trust.list",System},{"trust.set",System},{"trust.remove",System},{"keys.list",System},{"keys.make",System},
@@ -622,7 +630,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -914,6 +922,30 @@ namespace oscairn
                 catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
                 return R"({"accepted":true})";
+            }
+            if(method=="record.storage") {
+                fields(p,{});
+                std::error_code ec;auto at=dataHome()/"recordings";
+                if(!std::filesystem::exists(at,ec))at=dataHome();
+                const auto space=std::filesystem::space(at,ec);
+                if(ec)throw Failure{-32005,"the recordings drive could not be read: "+ec.message()};
+                return "{\"free\":"+std::to_string(space.available)+",\"capacity\":"+std::to_string(space.capacity)+'}';
+            }
+            if(method=="record.export") {
+                fields(p,{"take","folder"});
+                namespace fs=std::filesystem;
+                const auto take=integer(member(p,"take"));const fs::path into{std::string(string(member(p,"folder")))};
+                const auto all=c.recordTakes();
+                const auto it=std::find_if(all.begin(),all.end(),[&](const Control::Take& t){return t.take==take;});
+                if(it==all.end())throw Failure{-32602,"no such take"};
+                if(it->state=="recording" || it->state=="waiting" || it->state=="finishing")throw Failure{-32007,"that take is still being written",R"({"reason":"busy"})"};
+                std::error_code ec;
+                if(!into.is_absolute() || !fs::is_directory(into,ec))throw Failure{-32602,"folder is not a folder that is there"};
+                const auto to=into/fs::path(it->folder).filename();
+                if(fs::exists(to,ec))throw Failure{-32005,"a folder of that name is already there"};
+                fs::copy(it->folder,to,fs::copy_options::recursive,ec);
+                if(ec){std::error_code ignored;fs::remove_all(to,ignored);throw Failure{-32005,"the take could not be copied: "+ec.message()};}
+                return "{\"exported\":true,\"folder\":"+quote(to.string())+'}';
             }
             if(method=="library.export") {
                 fields(p,{"id","file","editedSounds","sign"});

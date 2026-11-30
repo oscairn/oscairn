@@ -32,6 +32,7 @@ mod row;
 mod parts;
 mod play;
 mod profile;
+mod recorder;
 mod routing;
 mod scan;
 mod panel;

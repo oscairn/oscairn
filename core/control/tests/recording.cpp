@@ -354,6 +354,22 @@ namespace
         check(t.folder.find(" Lick") != std::string::npos && t.files.size() == 3, "the take's folder carries its name");
         const auto takes = call(R"("method":"record.takes")");
         check(takes.find(R"("state":"done")") != std::string::npos && takes.find(R"("frames":512)") != std::string::npos, "record.takes: " + takes);
+        // Size, storage left and export, for the Recorder app.
+        uint64_t onDisk = 0;
+        for(const auto& f : t.files) onDisk += fs::file_size(fs::path(t.folder) / f);
+        check(takes.find(R"("bytes":)" + std::to_string(onDisk)) != std::string::npos && onDisk > 0, "the take's bytes are its files' sizes: " + std::to_string(onDisk));
+        const auto storage = call(R"("method":"record.storage")");
+        check(storage.find(R"("free":)") != std::string::npos && storage.find(R"("capacity":)") != std::string::npos, "record.storage: " + storage);
+        const auto drive = fs::path(std::getenv("OSCAIRN_DATA_HOME")) / "usb";
+        fs::create_directories(drive);
+        const auto exported = call(R"("method":"record.export","params":{"take":1,"folder":")" + drive.string() + R"("})");
+        check(exported.find(R"("exported":true)") != std::string::npos, "record.export: " + exported);
+        const auto copy = drive / fs::path(t.folder).filename();
+        for(const auto& f : t.files) check(fs::exists(copy / f) && fs::file_size(copy / f) == fs::file_size(fs::path(t.folder) / f), "exported " + f);
+        check(fs::exists(t.folder), "the take stays where it was");
+        check(call(R"("method":"record.export","params":{"take":1,"folder":")" + drive.string() + R"("})").find(R"("code":-32005)") != std::string::npos, "an export never writes over a folder");
+        check(call(R"("method":"record.export","params":{"take":999,"folder":")" + drive.string() + R"("})").find(R"("code":-32602)") != std::string::npos, "no such take is -32602");
+        check(call(R"("method":"record.export","params":{"take":1,"folder":"relative"})").find(R"("code":-32602)") != std::string::npos, "a folder that is not there is -32602");
     }
 
     // Step 3: the retroactive rings, armed outside any take. Capture saves the last seconds of

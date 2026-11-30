@@ -2,7 +2,7 @@
 #pragma once
 #include "Profile.h"
 #include "oscairn/control.h"
-#include <juce_core/juce_core.h>
+#include <filesystem>
 
 namespace oscairn::standalone
 {
@@ -18,13 +18,13 @@ namespace oscairn::standalone
     /// unless the command line gave its own (an option already in `audio`), and the compute environment (OSCAIRN_*, one
     /// already set wins) with the reliability level. A device's image passes all of this itself (os/scripts/engine-args.py),
     /// so nothing changes there. `program`: the engine's own file, the panel maps found beside it (share/oscairn/panels).
-    void applyDeviceProfile(host::AudioConfiguration& audio, const Profile& profile, const juce::File& program);
+    void applyDeviceProfile(host::AudioConfiguration& audio, const Profile& profile, const std::filesystem::path& program);
     /// The retroactive buffer's length (RFC 0020): what was saved in the configuration folder, or
     /// the device's default, its profile's captureSeconds, else 2 minutes with 2 GB or less and 10
     /// minutes above. 0 is off: no buffer is allocated.
-    double readCaptureSeconds(const juce::File& configuration, const Profile& profile);
-    void writeCaptureSeconds(const juce::File& configuration, double seconds);
+    double readCaptureSeconds(const std::filesystem::path& configuration, const Profile& profile);
+    void writeCaptureSeconds(const std::filesystem::path& configuration, double seconds);
     // The user's configuration folder: OSCAIRN_CONFIG_HOME, else the platform's (~/.config/Oscairn,
     // ~/Library/Application Support/Oscairn).
-    juce::File configurationFolder();
+    std::filesystem::path configurationFolder();
 }

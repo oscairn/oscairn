@@ -2,7 +2,7 @@
 // The desktop's own profile, read from the computer (--device-profile desktop). No screen: the Rust UI
 // is the window and sizes itself.
 #include "../common/Profile.h"
-#include <juce_core/juce_core.h>
+#include <unistd.h>
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
@@ -13,20 +13,20 @@ namespace oscairn::standalone
     {
         Profile p;
         p.id = "desktop"; p.name = "This computer";
-#if JUCE_MAC
+#if defined(__APPLE__)
         p.platform.os = "macos";
-#elif JUCE_WINDOWS
+#elif defined(_WIN32)
         p.platform.os = "windows";
 #else
         p.platform.os = "linux";
 #endif
-#if JUCE_ARM
+#if defined(__aarch64__) || defined(__arm__)
         p.platform.cpu = "arm64";
 #else
         p.platform.cpu = "x86_64";
 #endif
         p.compute.cores = int(std::max(1u, std::thread::hardware_concurrency()));
-        p.compute.memory = juce::SystemStats::getMemorySizeInMegabytes();
+        p.compute.memory = int((uint64_t(::sysconf(_SC_PHYS_PAGES)) * uint64_t(::sysconf(_SC_PAGE_SIZE))) >> 20);
         p.reliability = "desktop";
         p.install = {"desktop", "none", "separate", 1};
         p.apps = {"oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"};

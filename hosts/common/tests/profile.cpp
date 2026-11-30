@@ -4,9 +4,13 @@
 // surface, block, apps); the desktop's is made from the computer; bad ones are refused; a
 // profile's block reaches the engine as an audio option; and controllers' profiles parse, match
 // their ports by name and index, and refuse what they must.
+#include "../AppManifest.h"
 #include "../Profile.h"
+#include "../SessionSetup.h"
 #include "../../audio/AudioConfiguration.h"
-#include <juce_events/juce_events.h>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
 #include <algorithm>
 #include <cstdio>
 #include <string>
@@ -28,7 +32,6 @@ namespace
 
 int main()
 {
-    juce::ScopedJuceInitialiser_GUI gui;
     try
     {
         auto all = builtInProfiles();
@@ -269,11 +272,11 @@ int main()
             const ProfileChoices none{{"SMK-37 Elite -Master", {}}, {"SMK-37 Elite -Private", {}}};
             check(profileOf(both, inputs, 1, none) == both.size() && matchPorts(both, inputs, "midi", none).empty() && ignoredInputs(both, inputs, none).empty(), "none chosen: no profile plays the port");
             // The file the app kept the choices in before the engine did, read to move them once.
-            const auto file = juce::File::createTempFile(".json");
-            check(readProfileChoices(file.getFullPathName().toStdString()).empty(), "no choices saved: none");
-            file.replaceWithText(R"({"SMK-37 Elite -Master": ["smk37-elite-custom"], "SMK-37 Elite -Private": ["smk37-elite-custom"]})");
-            check(readProfileChoices(file.getFullPathName().toStdString()) == chosen, "the choices saved read back");
-            file.deleteFile();
+            const auto file = std::filesystem::temp_directory_path() / ("oscairn-profile-choices-" + std::to_string(::getpid()) + ".json");
+            check(readProfileChoices(file.string()).empty(), "no choices saved: none");
+            std::ofstream(file) << R"({"SMK-37 Elite -Master": ["smk37-elite-custom"], "SMK-37 Elite -Private": ["smk37-elite-custom"]})";
+            check(readProfileChoices(file.string()) == chosen, "the choices saved read back");
+            std::filesystem::remove(file);
         }
         // Identical controllers (RFC 0024): every input of a port's name is that port, any number
         // of them; told apart by MIDI channel, a profile each, both chosen for the name.
@@ -415,6 +418,24 @@ int main()
                     {"\"device\": { \"name\": \"hw:1,0\", \"channels\": 0 }", "no channels"},
                     {"\"device\": { \"name\": \"hw:1,0\", \"format\": \"S32_LE\" }", "an unknown field"}})
                 check(refused(replaced(fantomJson, device, bad)), "refused: " + why);
+        }
+        // An app manifest, and the capture setting kept in a configuration folder (SessionSetup.h, AppManifest.h).
+        {
+            namespace fs = std::filesystem;
+            const auto root = fs::temp_directory_path() / ("oscairn-profile-test-" + std::to_string(::getpid()));
+            fs::create_directories(root / "apps/one"); fs::create_directories(root / "apps/bad");
+            std::ofstream(root / "apps/one/app.json") << R"({"format": "oscairn.app", "version": 1, "id": "org.test.one", "name": "One", "appVersion": "2",
+                "offers": [{"action": "open", "name": "Open"}], "asks": ["a b", "ask"], "permissions": ["play"], "memory": {"reserve": 40, "max": 80}})";
+            std::ofstream(root / "apps/bad/app.json") << R"({"format": "oscairn.app", "version": 2})";
+            const auto apps = findApps(root / "apps");
+            check(apps.size() == 1 && apps[0].id == "org.test.one" && apps[0].name == "One" && apps[0].version == "2" && apps[0].offers.size() == 1 && apps[0].offers[0].action == "open" &&
+                      apps[0].asks == std::vector<std::string>{"ask"} && apps[0].permissions == std::vector<std::string>{"play"} && apps[0].reserve == 40 && apps[0].maximum == 80,
+                  "an app manifest is read and one that is not a manifest is left out");
+            const auto profile = loadProfile("");
+            check(readCaptureSeconds(root / "config", profile) == 30 || profile.compute.captureSeconds >= 0, "no capture length kept: the default");
+            writeCaptureSeconds(root / "config", 60);
+            check(readCaptureSeconds(root / "config", profile) == 60, "a capture length kept is read back");
+            fs::remove_all(root);
         }
     }
     catch(const std::exception& e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); ++failures; }

@@ -46,6 +46,24 @@ namespace oscairn::host
             const StreamInfo info_;
         };
 
+        // A receiving port: closing it waits for the callback, which this holds, so it goes after the port.
+        struct Input final : MidiInputPort
+        {
+            Input( const OscairnAudioDeviceApi& api, MidiReceive r ) : api_( api ), receive( std::move( r ) ) {}
+            ~Input() override { if( port ) api_.midiClose( port ); }
+            const OscairnAudioDeviceApi& api_;
+            MidiReceive receive;
+            OscairnMidiPort* port = nullptr;
+        };
+        struct Output final : MidiOutputPort
+        {
+            Output( const OscairnAudioDeviceApi& api, OscairnMidiPort* p ) : api_( api ), port( p ) {}
+            ~Output() override { api_.midiClose( port ); }
+            void send( const uint8_t* bytes, size_t size ) override { api_.midiSend( port, bytes, uint32_t( size ) ); }
+            const OscairnAudioDeviceApi& api_;
+            OscairnMidiPort* port;
+        };
+
         class CpalBackend final : public AudioBackend
         {
         public:
@@ -71,6 +89,32 @@ namespace oscairn::host
                 return caps;
             }
             uint64_t generation() override { return api_.generation(); }
+            std::vector<MidiPortInfo> midiPorts( bool input ) override
+            {
+                std::string buffer( 64 * 1024, '\0' );
+                const auto count = api_.midiList( input, buffer.data(), buffer.size() );
+                std::vector<MidiPortInfo> ports;
+                std::istringstream lines( buffer.c_str() );
+                for( std::string line; count > 0 && std::getline( lines, line ); )
+                    if( const auto tab = line.find( '\t' ); tab != std::string::npos ) ports.push_back( { line.substr( 0, tab ), line.substr( tab + 1 ) } );
+                return ports;
+            }
+            std::unique_ptr<MidiInputPort> openMidiInput( const std::string& identifier, MidiReceive receive, std::string& error ) override
+            {
+                auto port = std::make_unique<Input>( api_, std::move( receive ) );
+                char message[256] = {};
+                port->port = api_.midiOpen( 1, identifier.c_str(), []( void* user, const uint8_t* bytes, uint32_t size, uint64_t ) { ( *static_cast<MidiReceive*>( user ) )( bytes, size ); }, &port->receive, message, sizeof message );
+                if( !port->port ) { error = message; return {}; }
+                return port;
+            }
+            std::unique_ptr<MidiOutputPort> openMidiOutput( const std::string& identifier, std::string& error ) override
+            {
+                char message[256] = {};
+                auto* port = api_.midiOpen( 0, identifier.c_str(), nullptr, nullptr, message, sizeof message );
+                if( !port ) { error = message; return {}; }
+                return std::make_unique<Output>( api_, port );
+            }
+            uint64_t midiGeneration() override { return api_.midiGeneration(); }
             std::unique_ptr<AudioStream> open( const StreamRequest& r, AudioSink& sink, std::string& error ) override
             {
                 OscairnAudioOpen request{};

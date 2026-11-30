@@ -7,12 +7,10 @@
 #include "WebTransport.h"
 #include "oscairn/json_rpc.h"
 #include "oscairn/session.h"
-#include <juce_events/juce_events.h>
 #include <iostream>
 
 int main(int argc, char** argv)
 {
-    juce::ScopedJuceInitialiser_GUI juce;
     oscairn::host::useWebTransport();
     oscairn::Session session(48000, 64);
     oscairn::JsonRpc rpc(session);

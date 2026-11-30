@@ -13,9 +13,11 @@
 #endif
 #include "DeviceReaders.h"
 
-#include <juce_audio_devices/juce_audio_devices.h>
+#include "Fifo.h"
 
 #include <atomic>
+#include <condition_variable>
+#include <thread>
 #include <chrono>
 #include <csignal>
 #include <functional>
@@ -34,7 +36,7 @@ namespace oscairn::host
     ///
     /// Device ownership shared by the standalone in-process mode and engine helper.
     /// The UI and socket adapter reach the session through Control.
-    class AudioEngine : private AudioSink, private juce::MidiInputCallback
+    class AudioEngine : private AudioSink
     {
     public:
         /// Loads the plugins from `pluginDir` and opens the user's saved audio device (audio.set),
@@ -43,7 +45,7 @@ namespace oscairn::host
         /// null device, and no MIDI device. Throws std::runtime_error if a plugin does not
         /// load or no audio output opens.
         explicit AudioEngine( const std::string& pluginDir, AudioConfiguration audio = {}, std::unique_ptr<AudioBackend> devices = {} );
-        ~AudioEngine() override;
+        ~AudioEngine();
 
         Control& control() noexcept { return session_->control(); }
 
@@ -66,12 +68,11 @@ namespace oscairn::host
         // Control thread: what a stream opened means (the device it is, whether it plays this engine's channels), before its callbacks begin.
         void prepare( const StreamInfo& info, bool adopt );
         // MIDI input threads
-        void handleIncomingMidiMessage( juce::MidiInput* input, const juce::MidiMessage& message ) override { incoming( message, input, -1 ); }
-        // A message from a JUCE input, from raw input `raw` (an index into midiSources_), or from the input numbered `source`.
-        void incoming( const juce::MidiMessage& message, const juce::MidiInput* input, int raw, uint8_t source = untaggedSource );
+        // A message from a backend's input numbered `source`, from raw input `raw` (an index into midiSources_), or from a keyboard's.
+        void incoming( const uint8_t* bytes, size_t size, int raw, uint8_t source = untaggedSource );
 
-        uint8_t push( const juce::MidiMessage& message, const juce::MidiInput* input, int raw, uint8_t source ); // the input's source number
-        uint8_t sourceNumber( const juce::String& identifier, const std::vector<uint8_t>& taken ); // maxSources for none
+        uint8_t push( const uint8_t* bytes, size_t size, int raw, uint8_t source ); // the input's source number
+        uint8_t sourceNumber( const std::string& identifier, const std::vector<uint8_t>& taken ); // maxSources for none
         void handleWake() { contained( [this] { playPads(); session_->serviceControllers(); if( serviced_ ) serviced_(); } ); } // a control moved: its model, at once
         void playPads(); // the panel's pads pressed and released since, in order
         void openMidiInputs();
@@ -127,9 +128,7 @@ namespace oscairn::host
         std::unique_ptr<ControllerSurfaces> surfaces_;
         std::map<ControllerSurfaces::Key, std::vector<size_t>> surfaceOutputs_;
         void bindSurfaces();
-        void pollMidiDevices(); // JUCE's MIDI devices, looked at once a second
-        std::chrono::steady_clock::time_point midiPolledAt_{};
-        std::optional<std::vector<std::string>> midiSeen_;
+        uint64_t seenMidiGeneration_ = 0;
         // The device the engine plays: what a restart must find again. Recorded by prepare() for a
         // device chosen, or any device opened when the profile fixes none.
         std::string initialDevice_;
@@ -169,7 +168,7 @@ namespace oscairn::host
             double  seconds; // Time::getMillisecondCounterHiRes() / 1000 at arrival
         };
         std::mutex                    pushLock_;
-        juce::AbstractFifo            fifo_{ 1024 };
+        Fifo                          fifo_{ 1024 };
         std::array<Incoming, 1024>    incoming_{};
         std::atomic<uint64_t>         droppedMidi_{ 0 };
         std::atomic<bool> midiOverflow_{false};
@@ -186,10 +185,10 @@ namespace oscairn::host
         // MIDI inputs, main thread; each with its source number. The input threads read both
         // under pushLock_, which the main thread holds to change them. A device keeps its
         // number while the app runs, so selectors resolved before it was unplugged still match.
-        std::vector<std::unique_ptr<juce::MidiInput>> midiInputs_;
+        std::vector<std::unique_ptr<MidiInputPort>> midiInputs_;
         std::vector<uint8_t>                          midiSources_;
         std::vector<std::string>                      midiNames_; // the inputs' names, in midiSources_' order
-        std::map<juce::String, uint8_t>               sourceOf_; // by device identifier
+        std::map<std::string, uint8_t>                sourceOf_; // by device identifier
 #ifdef __linux__
         // No ALSA sequencer (a FANTOM-0's kernel): the inputs are raw MIDI devices instead of JUCE's,
         // decided once at startup, read by one reader in midiSources_' order.
@@ -203,19 +202,27 @@ namespace oscairn::host
         // hands it to JUCE's output, which sends it then. The lock is the sender's and the main
         // thread's (reopening), never the audio thread's.
         struct Outgoing { double ms; uint64_t ports; uint8_t size; uint8_t bytes[3]; };
-        juce::AbstractFifo                            outFifo_{ 4096 };
+        Fifo                                          outFifo_{ 4096 };
         std::array<Outgoing, 4096>                    outgoing_{};
         std::atomic<uint64_t>                         droppedOut_{ 0 };
         std::atomic<double>                           outputLatencyMs_{ 0 }; // the device's, from its first callbacks
         std::mutex                                    outputLock_;
-        std::vector<std::unique_ptr<juce::MidiOutput>> midiOutputs_; // started, each with its number
+        std::vector<std::unique_ptr<MidiOutputPort>> midiOutputs_; // opened, each with its number
+        std::vector<std::string>                      midiOutputNames_;
         std::vector<uint8_t>                          outputNumbers_;
-        std::map<juce::String, uint8_t>               outputNumberOf_; // by device identifier
-        struct Sender : juce::Thread
+        std::map<std::string, uint8_t>                outputNumberOf_; // by device identifier
+        // The sender thread takes what the audio thread queued, keeps it until it is due, and sends it (below).
+        struct Sender
         {
-            explicit Sender( AudioEngine& e ) : juce::Thread( "oscairn MIDI out" ), engine( e ) {}
-            void run() override;
+            explicit Sender( AudioEngine& e ) : engine( e ) {}
+            void start() { thread = std::thread( [this] { run(); } ); }
+            void stop() { { std::lock_guard lock( mutex ); exit = true; } condition.notify_one(); if( thread.joinable() ) thread.join(); }
+            void run();
             AudioEngine& engine;
+            std::thread thread;
+            std::mutex mutex;
+            std::condition_variable condition;
+            bool exit = false;
         } sender_{ *this };
         std::atomic<bool>                             midiDevicesDirty_{ false };
     };

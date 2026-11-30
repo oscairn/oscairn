@@ -45,6 +45,8 @@ namespace oscairn::standalone::json
         bool has(std::string_view key) const;
         /// The member `key`; void when this is not an object or has none.
         const Value& operator[](std::string_view key) const;
+        /// Whether this is a string equal to `s`.
+        bool operator==(std::string_view s) const { return kind_ == Kind::String && text_ == s; }
         /// The array's element `i`; void when this is not an array or has none.
         const Value& operator[](size_t i) const;
 

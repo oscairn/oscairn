@@ -4,7 +4,9 @@
 // calls the engine's sink on the device's own thread. The real backend is cpal (CpalBackend.h); the null one (NullBackend.h)
 // is `--audio null` and the tests' fake devices.
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,6 +69,13 @@ namespace oscairn::host
         virtual std::string lastError() { return {}; }
     };
 
+    /// A MIDI port the system lists: its identifier (stable while it is plugged in) and its name.
+    struct MidiPortInfo { std::string identifier, name; };
+    /// A message received, on the device's thread.
+    using MidiReceive = std::function<void( const uint8_t* bytes, size_t size )>;
+    class MidiInputPort { public: virtual ~MidiInputPort() = default; /* closing waits for a receive in progress */ };
+    class MidiOutputPort { public: virtual ~MidiOutputPort() = default; virtual void send( const uint8_t* bytes, size_t size ) = 0; };
+
     class AudioBackend
     {
     public:
@@ -79,5 +88,12 @@ namespace oscairn::host
         virtual uint64_t generation() = 0;
         /// A stream on the devices, stopped; null with `error` saying why not. `sink` outlives it.
         virtual std::unique_ptr<AudioStream> open( const StreamRequest& request, AudioSink& sink, std::string& error ) = 0;
+
+        // MIDI through the same backend: none unless it says (a null device opens no MIDI).
+        virtual std::vector<MidiPortInfo> midiPorts( bool /*input*/ ) { return {}; }
+        virtual std::unique_ptr<MidiInputPort> openMidiInput( const std::string& /*identifier*/, MidiReceive /*receive*/, std::string& error ) { error = "no MIDI"; return {}; }
+        virtual std::unique_ptr<MidiOutputPort> openMidiOutput( const std::string& /*identifier*/, std::string& error ) { error = "no MIDI"; return {}; }
+        /// Changes whenever MIDI ports come or go.
+        virtual uint64_t midiGeneration() { return 0; }
     };
 }

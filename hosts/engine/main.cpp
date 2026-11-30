@@ -6,7 +6,6 @@
 #include "EngineProcess.h"
 #include "Pump.h"
 #include "oscairn/plugin_host.h"
-#include <juce_events/juce_events.h>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -59,7 +58,6 @@ int main(int argc,char** argv)
     if(const auto missed=oscairn::applyCpuPolicy();!missed.empty())std::cerr<<"oscairn-engine: "<<missed<<'\n';
     // RFC 0025: at instrument and above, locked and last in the out-of-memory order (not -1000: it may be the leak).
     if(const auto missed=oscairn::applyMemoryPolicy(-999);!missed.empty() && std::getenv("OSCAIRN_RELIABILITY"))std::cerr<<"oscairn-engine: "<<missed<<'\n';
-    juce::ScopedJuceInitialiser_GUI initialize; // JUCE's MIDI devices need its state until they move off it; the engine runs no JUCE loop
     // RFC 0010: every plugin in a worker process, the worker found beside this program (in the app)
     // or where it was built. OSCAIRN_PLUGIN_WORKER overrides it; set but empty, plugins run in the engine.
     auto policy = oscairn::placementPolicy();

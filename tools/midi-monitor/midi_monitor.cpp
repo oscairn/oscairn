@@ -7,14 +7,17 @@
 // --seconds N listens for N seconds instead of waiting for Enter, for running it where there is no
 // keyboard input (a shell that runs one command and returns its output).
 //   oscairn-midi-monitor [--list | --seconds N | --self-test]
-#include <juce_audio_devices/juce_audio_devices.h>
+#include "CpalBackend.h"
 
+#include <algorithm>
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <chrono>
 #include <thread>
 #include <cstdio>
 #include <iostream>
+#include <memory>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -27,17 +30,20 @@ namespace
     struct Event { std::string port; int channel = 0; std::string type; int number = -1; int value = 0; }; // number -1: none
 
     // A message as the monitor shows it; nothing for clock, active sensing and other real-time bytes.
-    std::optional<Event> describe(const std::string& port, const juce::MidiMessage& m)
+    std::optional<Event> describe(const std::string& port, const uint8_t* m, size_t size)
     {
-        Event e; e.port = port; e.channel = m.getChannel();
-        if(m.isNoteOn()) { e.type = "note-on"; e.number = m.getNoteNumber(); e.value = m.getVelocity(); }
-        else if(m.isNoteOff()) { e.type = "note-off"; e.number = m.getNoteNumber(); e.value = m.getVelocity(); }
-        else if(m.isController()) { e.type = "cc"; e.number = m.getControllerNumber(); e.value = m.getControllerValue(); }
-        else if(m.isPitchWheel()) { e.type = "pitch-bend"; e.value = m.getPitchWheelValue() - 8192; }
-        else if(m.isAftertouch()) { e.type = "poly-pressure"; e.number = m.getNoteNumber(); e.value = m.getAfterTouchValue(); }
-        else if(m.isChannelPressure()) { e.type = "pressure"; e.value = m.getChannelPressureValue(); }
-        else if(m.isProgramChange()) { e.type = "program"; e.number = m.getProgramChangeNumber(); }
-        else if(m.isSysEx()) { e.channel = 0; e.type = "sysex"; e.value = m.getSysExDataSize(); }
+        if(size == 0) return std::nullopt;
+        const int status = m[0], kind = status & 0xF0;
+        const int one = size > 1 ? m[1] : 0, two = size > 2 ? m[2] : 0;
+        Event e; e.port = port; e.channel = (status & 0x0F) + 1;
+        if(kind == 0x90 && two != 0) { e.type = "note-on"; e.number = one; e.value = two; }
+        else if(kind == 0x80 || kind == 0x90) { e.type = "note-off"; e.number = one; e.value = two; }
+        else if(kind == 0xB0) { e.type = "cc"; e.number = one; e.value = two; }
+        else if(kind == 0xE0) { e.type = "pitch-bend"; e.value = (one | two << 7) - 8192; }
+        else if(kind == 0xA0) { e.type = "poly-pressure"; e.number = one; e.value = two; }
+        else if(kind == 0xD0) { e.type = "pressure"; e.value = one; }
+        else if(kind == 0xC0) { e.type = "program"; e.number = one; }
+        else if(status == 0xF0) { e.channel = 0; e.type = "sysex"; e.value = int(size) - (m[size - 1] == 0xF7 ? 2 : 1); }
         else return std::nullopt;
         return e;
     }
@@ -80,12 +86,12 @@ namespace
         std::map<std::tuple<std::string, int, std::string, int>, Stats> rows_;
     };
 
-    class Monitor : public juce::MidiInputCallback
+    class Monitor
     {
     public:
-        void handleIncomingMidiMessage(juce::MidiInput* input, const juce::MidiMessage& m) override
+        void received(const std::string& port, const uint8_t* bytes, size_t size)
         {
-            const auto e = describe(input->getName().toStdString(), m);
+            const auto e = describe(port, bytes, size);
             if(!e) return;
             std::lock_guard lock(lock_); // inputs call from threads of their own
             std::printf("%s\n", line(*e).c_str());
@@ -102,13 +108,17 @@ namespace
     {
         int failures = 0;
         auto check = [&](bool ok, const char* what) { if(!ok) { std::fprintf(stderr, "FAIL: %s\n", what); ++failures; } };
-        const auto cc = describe("SMK37 Elite", juce::MidiMessage::controllerEvent(1, 74, 65));
+        auto message = [](std::initializer_list<uint8_t> bytes) { return std::vector<uint8_t>(bytes); };
+        auto read = [&](const std::vector<uint8_t>& m) { return describe("SMK37 Elite", m.data(), m.size()); };
+        const auto cc = read(message({0xB0, 74, 65}));
         check(cc && line(*cc) == "SMK37 Elite                  ch 1  cc            74   65", "a CC's line");
-        const auto bend = describe("SMK37 Elite", juce::MidiMessage::pitchWheel(1, 8192 + 100));
+        const auto bend = read(message({0xE0, (8192 + 100) & 0x7F, (8192 + 100) >> 7}));
         check(bend && bend->type == "pitch-bend" && bend->value == 100 && bend->number == -1, "pitch bend, centered on 0");
-        const auto pad = describe("SMK37 Elite", juce::MidiMessage::noteOn(10, 36, (juce::uint8)100));
+        const auto pad = read(message({0x99, 36, 100}));
         check(pad && pad->type == "note-on" && pad->channel == 10 && pad->number == 36 && pad->value == 100, "a pad's note");
-        check(!describe("SMK37 Elite", juce::MidiMessage::midiClock()), "clock is left out");
+        check(!read(message({0xF8})), "clock is left out");
+        const auto off = read(message({0x90, 36, 0}));
+        check(off && off->type == "note-off", "a note on with no velocity is a note off");
         Summary s;
         for(const int v : {1, 1, 65, 69}) s.add({"SMK37 Elite", 1, "cc", 19, v});
         const auto table = s.table();
@@ -127,26 +137,29 @@ int main(int argc, char** argv)
     int seconds = 0;
     if(option == "--seconds" && argc == 3) seconds = std::atoi(argv[2]);
     if((!option.empty() && option != "--list" && seconds <= 0) || seconds > 3600) { std::fprintf(stderr, "usage: %s [--list | --seconds N | --self-test]\n", argv[0]); return 2; }
-    juce::ScopedJuceInitialiser_GUI juce; // JUCE's message manager, which device lists may need
-    const auto devices = juce::MidiInput::getAvailableDevices();
+    const auto backend = oscairn::host::makeCpalBackend(); // the engine's own MIDI service
+    const auto devices = backend->midiPorts(true);
     std::printf("MIDI inputs:\n");
-    for(const auto& d : devices) std::printf("  %s\n", d.name.toRawUTF8());
-    if(devices.isEmpty()) std::printf("  (none)\n");
+    for(const auto& d : devices) std::printf("  %s\n", d.name.c_str());
+    if(devices.empty()) std::printf("  (none)\n");
     if(option == "--list") return 0;
     Monitor monitor;
-    std::vector<std::unique_ptr<juce::MidiInput>> inputs;
+    std::vector<std::unique_ptr<oscairn::host::MidiInputPort>> inputs;
     for(const auto& d : devices)
-        if(auto input = juce::MidiInput::openDevice(d.identifier, &monitor)) { input->start(); inputs.push_back(std::move(input)); }
-        else std::fprintf(stderr, "could not open %s\n", d.name.toRawUTF8());
+    {
+        std::string error;
+        if(auto input = backend->openMidiInput(d.identifier, [&monitor, name = d.name](const uint8_t* bytes, size_t size) { monitor.received(name, bytes, size); }, error)) inputs.push_back(std::move(input));
+        else std::fprintf(stderr, "could not open %s: %s\n", d.name.c_str(), error.c_str());
+    }
     if(seconds) std::printf("\nMove each control, one at a time; the table comes in %d seconds.\n\n", seconds);
     else std::printf("\nMove each control, one at a time; press Enter (or Ctrl-C) for the table.\n\n");
     std::fflush(stdout);
     struct sigaction action{};
     action.sa_handler = stop; // no SA_RESTART: Ctrl-C ends the wait below
     sigaction(SIGINT, &action, nullptr);
-    if(seconds) std::this_thread::sleep_for(std::chrono::seconds(seconds)); // MIDI arrives on JUCE's own threads meanwhile
+    if(seconds) std::this_thread::sleep_for(std::chrono::seconds(seconds)); // MIDI arrives on the library's own threads meanwhile
     else { std::string ignored; std::getline(std::cin, ignored); }
-    for(auto& input : inputs) input->stop();
+    inputs.clear(); // closed: no message after the table
     std::printf("\n%s", monitor.table().c_str());
     return 0;
 }

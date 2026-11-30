@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -94,6 +95,22 @@ namespace oscairn::host
             outputs_ = std::move( outputs );
             ++generation_;
         }
+        /// Tests: MIDI ports that come and go, a message fed to an input as a device would send it, and what outputs were sent.
+        void setMidi( std::vector<MidiPortInfo> inputs, std::vector<MidiPortInfo> outputs )
+        {
+            std::lock_guard lock( mutex_ );
+            midiInputs_ = std::move( inputs );
+            midiOutputs_ = std::move( outputs );
+            ++midiGeneration_;
+        }
+        void feed( const std::string& identifier, std::initializer_list<uint8_t> bytes )
+        {
+            MidiReceive receive;
+            { std::lock_guard lock( mutex_ ); if( const auto at = receivers_.find( identifier ); at != receivers_.end() ) receive = at->second; }
+            if( receive ) receive( bytes.begin(), bytes.size() );
+        }
+        struct Sent { std::string identifier; std::vector<uint8_t> bytes; std::chrono::steady_clock::time_point at; };
+        std::vector<Sent> sent() { std::lock_guard lock( mutex_ ); return sent_; }
         /// The stream that is started (an unpaced one's callbacks are the test's to play); null if none.
         NullStream* playing() const { return playing_.load(); }
 
@@ -112,6 +129,29 @@ namespace oscairn::host
             return AudioCaps{ d->channels, d->rates, d->sizes };
         }
         uint64_t generation() override { return generation_.load(); }
+        std::vector<MidiPortInfo> midiPorts( bool input ) override { std::lock_guard lock( mutex_ ); return input ? midiInputs_ : midiOutputs_; }
+        uint64_t midiGeneration() override { return midiGeneration_.load(); }
+        std::unique_ptr<MidiInputPort> openMidiInput( const std::string& identifier, MidiReceive receive, std::string& ) override
+        {
+            struct Input final : MidiInputPort
+            {
+                Input( NullBackend& b, std::string i ) : backend( b ), id( std::move( i ) ) {}
+                ~Input() override { std::lock_guard lock( backend.mutex_ ); backend.receivers_.erase( id ); }
+                NullBackend& backend; std::string id;
+            };
+            { std::lock_guard lock( mutex_ ); receivers_[identifier] = std::move( receive ); }
+            return std::make_unique<Input>( *this, identifier );
+        }
+        std::unique_ptr<MidiOutputPort> openMidiOutput( const std::string& identifier, std::string& ) override
+        {
+            struct Output final : MidiOutputPort
+            {
+                Output( NullBackend& b, std::string i ) : backend( b ), id( std::move( i ) ) {}
+                void send( const uint8_t* bytes, size_t size ) override { std::lock_guard lock( backend.mutex_ ); backend.sent_.push_back( { id, std::vector<uint8_t>( bytes, bytes + size ), std::chrono::steady_clock::now() } ); }
+                NullBackend& backend; std::string id;
+            };
+            return std::make_unique<Output>( *this, identifier );
+        }
         std::unique_ptr<AudioStream> open( const StreamRequest& r, AudioSink& sink, std::string& error ) override
         {
             Device out, in;
@@ -152,7 +192,10 @@ namespace oscairn::host
         std::mutex mutex_;
         std::vector<Device> outputs_, inputs_;
         const bool paced_;
-        std::atomic<uint64_t> generation_{ 1 };
+        std::atomic<uint64_t> generation_{ 1 }, midiGeneration_{ 1 };
+        std::vector<MidiPortInfo> midiInputs_, midiOutputs_;
+        std::map<std::string, MidiReceive> receivers_;
+        std::vector<Sent> sent_;
         std::atomic<NullStream*> playing_{ nullptr };
     };
 

@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 cpal = "0.18"
+midir = "0.11"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -25,4 +26,4 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 panic = "abort"
-strip = true
+strip = "none" # not cargo's: macOS's strip leaves a library the loader refuses (a misaligned string pool); the release scripts and Buildroot strip

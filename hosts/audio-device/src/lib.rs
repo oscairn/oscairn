@@ -3,6 +3,7 @@
 
 pub mod core;
 mod host;
+mod midi;
 
 pub use host::api;
 

@@ -4,7 +4,8 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 
 - `render/`: `oscairn-render`, the headless file renderer used in CI.
 - `audio/`: shared audio/MIDI adapter. It opens the audio output (cpal, through `audio-device/`,
-  behind the `AudioBackend` interface of `AudioBackend.h`) and all MIDI inputs (still JUCE's, #282),
+  behind the `AudioBackend` interface of `AudioBackend.h`) and all MIDI inputs and outputs (midir through the
+  same library, on the desktops, and ALSA raw MIDI where a Linux kernel has no sequencer),
   converts arrival timestamps, and services the JUCE-free core `Session` from its own main loop
   (`ControlLoop.h`: it sleeps until a request wakes it or the next 5 ms tick).
 - `audio-device/`: the audio devices on Rust's cpal, a shared library (`liboscairn_audio_device`)
@@ -13,7 +14,8 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   describes them, or an ALSA address), asks what a device offers, opens a stream stopped and counts its
   xruns; the device thread converts the engine's planar floats to the device's format (f32, i32 or i16)
   with everything allocated when the stream opens, and a duplex stream's input crosses a lock-free ring.
-  Its tests (`audio-device-cargo`) run without a device, with a counting allocator proving a callback
+  MIDI ports, by identifier and name, are listed, opened as a receiving callback or a sending connection, and
+  noticed coming and going by a poll of the library's own. Its tests (`audio-device-cargo`) run without a device, with a counting allocator proving a callback
   allocates nothing. Its own `Cargo.lock`; the device bundle builds it offline from `oscairn-ui-crates`.
   On Linux without the ALSA sequencer it reads ALSA raw MIDI devices itself (`RawMidi.h`,
   parsed by `MidiStream.h`) into the same path.

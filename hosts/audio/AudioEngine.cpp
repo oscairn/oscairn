@@ -54,6 +54,8 @@ namespace oscairn::host
             if( s.bufferSize ) text += ",\"bufferSize\":" + std::to_string( *s.bufferSize );
             writeAtomically( choiceFile(), text + "}\n" );
         }
+        // The engine's wall clock, in seconds: when a MIDI message arrived, when a block started, when an output is due.
+        double hostSeconds() { return std::chrono::duration<double>( std::chrono::steady_clock::now().time_since_epoch() ).count(); }
         std::string channelName( const char* kind, uint32_t index ) { return std::string( kind ) + " " + std::to_string( index + 1 ); }
         const char* const unavailable = "Unavailable";
     }
@@ -188,12 +190,12 @@ namespace oscairn::host
         openMidiInputs();
         if( !config.keyboardDevice.empty() )
             keyboard_ = openKeyboard( config.keyboardDevice, [this]( size_t input, const uint8_t* bytes, size_t size ) {
-                incoming( juce::MidiMessage( bytes, int( size ) ), nullptr, -1, keyboardSources_[input] );
+                incoming( bytes, size, -1, keyboardSources_[input] );
             }, config.keyboardLocalOff );
         // The panel's lamps go over the keyboard's link, named by the panel map (panel.lamps).
         if( keyboard_ && !config.panelMap.empty() ) session_->setLampHost( panelLamps( config.panelMap, *keyboard_ ) );
         openMidiOutputs();
-        sender_.startThread();
+        sender_.start();
         session_->setAudioHost( [this] { return listDevices(); }, [this]( const Control::AudioSetting& s ) { return setDevice( s ); } );
         // External controllers (RFC 0024): the musician's choices and ignored ports, kept here.
         session_->setControllerHost( { [this] { return controllers_->list(); },
@@ -224,10 +226,8 @@ namespace oscairn::host
         session_->setAudioHost( {}, {} );
         session_->setControllerHost( {} );
         closeStream(); // waits for the callback to finish
-        sender_.stopThread( 1000 );
-        for( auto& input : midiInputs_ )
-            input->stop();
-        midiInputs_.clear();
+        sender_.stop();
+        midiInputs_.clear(); // each waits for its receive in progress
 #ifdef __linux__
         rawInputs_.reset();
 #endif
@@ -450,7 +450,12 @@ namespace oscairn::host
         if( const auto generation = backend_->generation(); generation != seenGeneration_ ) { seenGeneration_ = generation; devicesChanged(); }
         watchDevice();
         session_->service();
-        pollMidiDevices();
+        if(
+#ifdef __linux__
+            !rawMidi_ &&
+#endif
+            !channelMap_.configuration().nullDevice )
+            if( const auto generation = backend_->midiGeneration(); generation != seenMidiGeneration_ ) { seenMidiGeneration_ = generation; midiDevicesDirty_ = true; }
         if( midiDevicesDirty_.exchange( false ) )
             { openMidiInputs(); openMidiOutputs(); bindSurfaces(); }
         Control::SessionStatus status;
@@ -476,7 +481,7 @@ namespace oscairn::host
         status.midiEventDrops=droppedMidi_.load()+droppedOut_.load();
         // shortcut: every desktop input is reported as USB; port and network kinds need the device's own input table (RFC 0012).
         for(size_t i = 0; i < midiNames_.size(); ++i) status.midiInputs.push_back({MidiEndpoint::Kind::Usb, midiSources_[i], midiNames_[i]});
-        for(size_t i = 0; i < midiOutputs_.size(); ++i) status.midiOutputs.push_back({MidiEndpoint::Kind::Usb, outputNumbers_[i], midiOutputs_[i]->getName().toStdString()});
+        for(size_t i = 0; i < midiOutputs_.size(); ++i) status.midiOutputs.push_back({MidiEndpoint::Kind::Usb, outputNumbers_[i], midiOutputNames_[i]});
         const auto changes = controllers_->changes();
         status.midiPortList = changes;
         session_->setHostStatus(std::move(status));
@@ -485,7 +490,7 @@ namespace oscairn::host
         surfaces_->service( [this]( const ControllerSurfaces::Key& port, const uint8_t* bytes, size_t size ) {
             std::lock_guard lock( outputLock_ );
             if( const auto outputs = surfaceOutputs_.find( port ); outputs != surfaceOutputs_.end() )
-                for( const auto i : outputs->second ) if( i < midiOutputs_.size() ) midiOutputs_[i]->sendMessageNow( juce::MidiMessage( bytes, int( size ) ) );
+                for( const auto i : outputs->second ) if( i < midiOutputs_.size() ) midiOutputs_[i]->send( bytes, size );
         } );
         if( serviced_ ) serviced_();
     }
@@ -501,23 +506,6 @@ namespace oscairn::host
         loop_.run( [&] { return ControlLoop::Clock::now() >= until; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { contained( [this] { service(); } ); } );
     }
 
-    // JUCE's device list notifications need its message loop, which the engine no longer runs: the devices are looked at once a second
-    // instead (shortcut: until the MIDI devices move off JUCE, which has its own way of hearing them come and go).
-    void AudioEngine::pollMidiDevices()
-    {
-        const auto now = std::chrono::steady_clock::now();
-        if( channelMap_.configuration().nullDevice || now < midiPolledAt_ ) return;
-#ifdef __linux__
-        if( rawMidi_ ) return; // its reader says it itself
-#endif
-        midiPolledAt_ = now + std::chrono::seconds( 1 );
-        std::vector<std::string> seen;
-        for( const auto& info : juce::MidiInput::getAvailableDevices() ) seen.push_back( "i" + info.identifier.toStdString() );
-        for( const auto& info : juce::MidiOutput::getAvailableDevices() ) seen.push_back( "o" + info.identifier.toStdString() );
-        if( midiSeen_ && *midiSeen_ != seen ) midiDevicesDirty_ = true;
-        midiSeen_ = std::move( seen );
-    }
-
     void AudioEngine::bindSurfaces()
     {
         std::map<uint8_t, ControllerSurfaces::Key> sources;
@@ -529,7 +517,7 @@ namespace oscairn::host
         }
         std::vector<std::string> names;
         std::lock_guard lock( outputLock_ );
-        for( const auto& o : midiOutputs_ ) names.push_back( o->getName().toStdString() );
+        names = midiOutputNames_;
         surfaceOutputs_.clear();
         for( const auto& o : controllers_->outputs( names ) ) surfaceOutputs_[{ o.device, o.port }].push_back( o.output );
         surfaces_->bind( sources, displays, !surfaceOutputs_.empty() );
@@ -554,9 +542,10 @@ namespace oscairn::host
 
     void AudioEngine::openMidiOutputs()
     {
-        std::vector<std::unique_ptr<juce::MidiOutput>> outputs;
+        std::vector<std::unique_ptr<MidiOutputPort>> outputs;
+        std::vector<std::string> names;
         std::vector<uint8_t> numbers;
-        for( const auto& info : channelMap_.configuration().nullDevice ? juce::Array<juce::MidiDeviceInfo>() : juce::MidiOutput::getAvailableDevices() ) // the null device: none, so a test sends nothing out
+        for( const auto& info : channelMap_.configuration().nullDevice ? std::vector<MidiPortInfo>() : backend_->midiPorts( false ) ) // the null device: none, so a test sends nothing out
         {
             auto known = outputNumberOf_.find( info.identifier );
             if( known == outputNumberOf_.end() )
@@ -568,15 +557,17 @@ namespace oscairn::host
                 if( number == maxSources ) continue; // shortcut: past 63 outputs ever seen, new ones are not opened until the app restarts
                 known = outputNumberOf_.emplace( info.identifier, number ).first;
             }
-            if( auto output = juce::MidiOutput::openDevice( info.identifier ) )
+            std::string error;
+            if( auto output = backend_->openMidiOutput( info.identifier, error ) )
             {
-                output->startBackgroundThread(); // sends each block's messages at their times
                 outputs.push_back( std::move( output ) );
+                names.push_back( info.name );
                 numbers.push_back( known->second );
             }
         }
         std::lock_guard lock( outputLock_ );
         midiOutputs_.swap( outputs );
+        midiOutputNames_ = std::move( names );
         outputNumbers_ = std::move( numbers );
     }
 
@@ -595,33 +586,41 @@ namespace oscairn::host
         droppedOut_ += messages.size() - written;
     }
 
+    // The sender takes what the audio thread queued (each message with the time it is due, in hostSeconds' clock, milliseconds), keeps it
+    // until then and sends it to the outputs it names.
     void AudioEngine::Sender::run()
     {
-        while( !threadShouldExit() )
+        struct Due { double ms; uint64_t ports; uint8_t size; uint8_t bytes[3]; };
+        std::vector<Due> pending;
+        for( ;; )
         {
             bool outputs = false;
             {
                 const auto scope = engine.outFifo_.read( engine.outFifo_.getNumReady() );
+                auto take = [&]( int index ) { const auto& o = engine.outgoing_[(size_t)index]; pending.push_back( { o.ms, o.ports, o.size, { o.bytes[0], o.bytes[1], o.bytes[2] } } ); };
+                for( int i = 0; i < scope.blockSize1; ++i ) take( scope.startIndex1 + i );
+                for( int i = 0; i < scope.blockSize2; ++i ) take( scope.startIndex2 + i );
+            }
+            {
                 std::lock_guard lock( engine.outputLock_ );
                 outputs = !engine.midiOutputs_.empty();
-                auto send = [&]( int index ) {
-                    const auto& o = engine.outgoing_[(size_t)index];
-                    juce::MidiBuffer block;
-                    block.addEvent( o.bytes, o.size, 0 );
+                const double now = hostSeconds() * 1000;
+                std::stable_sort( pending.begin(), pending.end(), []( const Due& a, const Due& b ) { return a.ms < b.ms; } );
+                size_t sent = 0;
+                for( ; sent < pending.size() && pending[sent].ms <= now; ++sent )
                     for( size_t i = 0; i < engine.midiOutputs_.size(); ++i )
-                        if( engine.outputNumbers_[i] < 64 && ( o.ports >> engine.outputNumbers_[i] & 1 ) )
-                            engine.midiOutputs_[i]->sendBlockOfMessages( block, o.ms, engine.sampleRate_ );
-                };
-                for( int i = 0; i < scope.blockSize1; ++i ) send( scope.startIndex1 + i );
-                for( int i = 0; i < scope.blockSize2; ++i ) send( scope.startIndex2 + i );
+                        if( engine.outputNumbers_[i] < 64 && ( pending[sent].ports >> engine.outputNumbers_[i] & 1 ) ) engine.midiOutputs_[i]->send( pending[sent].bytes, pending[sent].size );
+                pending.erase( pending.begin(), pending.begin() + std::ptrdiff_t( sent ) );
+                if( !outputs ) pending.clear(); // with no MIDI output open, what comes goes nowhere
             }
             // Well inside the audio output's latency, which every message is due after. With no MIDI output
             // open, what comes goes nowhere: drained every 100 ms, not 1,000 wake-ups a second at rest.
-            wait( outputs ? 1 : 100 );
+            std::unique_lock lock( mutex );
+            if( condition.wait_for( lock, std::chrono::milliseconds( outputs ? 1 : 100 ), [this] { return exit; } ) ) return;
         }
     }
 
-    uint8_t AudioEngine::sourceNumber( const juce::String& identifier, const std::vector<uint8_t>& taken )
+    uint8_t AudioEngine::sourceNumber( const std::string& identifier, const std::vector<uint8_t>& taken )
     {
         if( const auto known = sourceOf_.find( identifier ); known != sourceOf_.end() ) return known->second;
         // The lowest free number; past 63 devices, one of an absent device.
@@ -645,26 +644,28 @@ namespace oscairn::host
         if( rawMidi_ ) { openRawMidiInputs(); return; }
 #endif
         {
-            // Stopped outside the lock: a callback waiting for it must not block stop().
-            std::vector<std::unique_ptr<juce::MidiInput>> old;
+            // Closed outside the lock: a callback waiting for it must not block the close.
+            std::vector<std::unique_ptr<MidiInputPort>> old;
             {
                 std::lock_guard lock( pushLock_ );
                 old.swap( midiInputs_ );
                 midiSources_.clear();
             }
-            for( auto& input : old )
-                input->stop();
+            old.clear();
         }
-        std::vector<std::unique_ptr<juce::MidiInput>> inputs;
+        std::vector<std::unique_ptr<MidiInputPort>> inputs;
         std::vector<uint8_t> sources;
-        for( const auto& info : channelMap_.configuration().nullDevice ? juce::Array<juce::MidiDeviceInfo>() : juce::MidiInput::getAvailableDevices() ) // the null device: none, so no note reaches a test
+        std::vector<std::string> names;
+        for( const auto& info : channelMap_.configuration().nullDevice ? std::vector<MidiPortInfo>() : backend_->midiPorts( true ) ) // the null device: none, so no note reaches a test
         {
             const auto source = sourceNumber( info.identifier, sources );
             if( source == maxSources ) continue;
-            if( auto input = juce::MidiInput::openDevice( info.identifier, this ) )
+            std::string error;
+            if( auto input = backend_->openMidiInput( info.identifier, [this, source]( const uint8_t* bytes, size_t size ) { incoming( bytes, size, -1, source ); }, error ) )
             {
                 inputs.push_back( std::move( input ) );
                 sources.push_back( source );
+                names.push_back( info.name );
             }
         }
         {
@@ -673,14 +674,9 @@ namespace oscairn::host
             midiSources_ = std::move( sources );
             midiSources_.insert( midiSources_.end(), keyboardSources_.begin(), keyboardSources_.end() );
         }
-        std::vector<std::string> names;
-        for( auto& input : midiInputs_ )
-        {
-            input->start();
-            names.push_back( input->getName().toStdString() );
-        }
+        const auto count = midiInputs_.size();
         names.insert( names.end(), keyboardNames_.begin(), keyboardNames_.end() );
-        std::fprintf( stderr, "oscairn: %zu MIDI inputs open\n", midiInputs_.size() );
+        std::fprintf( stderr, "oscairn: %zu MIDI inputs open\n", count );
         midiNames_ = names;
         controllers_->setInputs( std::move( names ) );
     }
@@ -699,7 +695,7 @@ namespace oscairn::host
         for( const auto& port : rawMidiPorts() )
         {
             seen.push_back( port.identifier );
-            const auto source = sourceNumber( juce::String( port.identifier ), sources );
+            const auto source = sourceNumber( port.identifier, sources );
             if( source == maxSources ) continue;
             auto input = openRawMidi( port.identifier ); // not while another program has it
             if( input.fd < 0 ) continue;
@@ -715,7 +711,7 @@ namespace oscairn::host
         names.insert( names.end(), keyboardNames_.begin(), keyboardNames_.end() );
         const auto count = opened.size();
         rawInputs_ = std::make_unique<RawMidiReader>( std::move( opened ),
-            [this]( size_t input, const uint8_t* bytes, size_t size ) { incoming( juce::MidiMessage( bytes, int( size ) ), nullptr, int( input ) ); },
+            [this]( size_t input, const uint8_t* bytes, size_t size ) { incoming( bytes, size, int( input ) ); },
             std::move( seen ), [] { std::vector<std::string> ids; for( const auto& p : rawMidiPorts() ) ids.push_back( p.identifier ); return ids; },
             [this] { midiDevicesDirty_ = true; } );
         std::fprintf( stderr, "oscairn: %zu MIDI inputs open (ALSA raw MIDI)\n", count );
@@ -724,34 +720,35 @@ namespace oscairn::host
     }
 #endif
 
-    void AudioEngine::incoming( const juce::MidiMessage& message, const juce::MidiInput* input, int raw, uint8_t known )
+    void AudioEngine::incoming( const uint8_t* bytes, size_t size, int raw, uint8_t known )
     {
+        if( size == 0 ) return;
+        const uint8_t status = bytes[0];
+        const bool clock = status == 0xF8 || status == 0xFA || status == 0xFB || status == 0xFC || status == 0xF2; // clock, start, continue, stop, song position
         kick::clap::Event converted; // channel messages pass if the block will take them (midiToClap)
-        if( oscairn::midiToClap( message.getRawData(), (size_t)message.getRawDataSize(), 0, converted ) || message.isMidiClock() || message.isMidiStart() || message.isMidiContinue() || message.isMidiStop()
-            || message.isSongPositionPointer() )
+        if( oscairn::midiToClap( bytes, size, 0, converted ) || clock )
         {
-            const auto source = push( message, input, raw, known );
+            const auto source = push( bytes, size, raw, known );
             // A controller's control (RFC 0011's instant controls), mapped here on the MIDI thread.
-            if( message.isController() || message.isNoteOnOrOff() || message.isPitchWheel() || message.isChannelPressure() )
+            const auto kind = status & 0xF0; // controller, note off or on, pitch wheel, channel pressure
+            if( kind == 0xB0 || kind == 0x80 || kind == 0x90 || kind == 0xE0 || kind == 0xD0 )
             {
-                session_->controllerMidi( source, message.getRawData(), (size_t)message.getRawDataSize() );
-                surfaces_->midi( source, message.getRawData(), (size_t)message.getRawDataSize() );
+                session_->controllerMidi( source, bytes, size );
+                surfaces_->midi( source, bytes, size );
             }
         }
     }
 
-    uint8_t AudioEngine::push( const juce::MidiMessage& message, const juce::MidiInput* input, int raw, uint8_t known )
+    uint8_t AudioEngine::push( const uint8_t* bytes, size_t size, int raw, uint8_t known )
     {
         Incoming in{};
-        const auto size = std::min( message.getRawDataSize(), 3 );
-        std::copy_n( message.getRawData(), size, in.bytes );
-        in.size = (uint8_t)size;
+        const auto copied = std::min<size_t>( size, 3 );
+        std::copy_n( bytes, copied, in.bytes );
+        in.size = (uint8_t)copied;
         in.source = known;
-        in.seconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        in.seconds = hostSeconds();
 
         std::lock_guard lock( pushLock_ );
-        for( size_t i = 0; i < midiInputs_.size(); ++i )
-            if( midiInputs_[i].get() == input ) in.source = midiSources_[i];
         if( raw >= 0 && size_t( raw ) < midiSources_.size() ) in.source = midiSources_[size_t( raw )]; // only raw inputs are open then
         const auto      scope = fifo_.write( 1 );
         if( scope.blockSize1 + scope.blockSize2 == 0 )
@@ -792,7 +789,7 @@ namespace oscairn::host
         // RFC 0035's priority table (CoreAudio's thread on macOS already is).
         if(!realtime_){realtime_=true;oscairn::worker::makeRealtime(1e6*numSamples/sampleRate_,oscairn::worker::priority::engineAudio);}
 #endif
-        const double now=juce::Time::getMillisecondCounterHiRes()*0.001;
+        const double now=hostSeconds();
         const auto callbackStart=std::chrono::steady_clock::now();
         if(lastCallback_>0 && now-lastCallback_>2.0*numSamples/sampleRate_)lateCallbacks_.fetch_add(1,std::memory_order_relaxed);
         lastCallback_=now;
@@ -843,7 +840,7 @@ namespace oscairn::host
         lastBlockStart_ = blockSample_;
         blockSample_ += numSamples;
         // engine.timing: the block's start (the clock read above) and end, on the same clock (CLOCK_MONOTONIC on Linux, to the microsecond; mach_absolute_time on macOS).
-        const double end=juce::Time::getMillisecondCounterHiRes()*0.001;
+        const double end=hostSeconds();
         session_->blockTimes(int64_t(now*1e9),int64_t(end*1e9),int64_t(1e9*numSamples/sampleRate_));
         // The callback's share of its block, smoothed over about twenty (status cpuLoad).
         cpuLoad_.store(cpuLoad_.load(std::memory_order_relaxed)*.95+.05*(end-now)*sampleRate_/numSamples,std::memory_order_relaxed);

@@ -3,7 +3,7 @@
 //! or its address), a stream per direction opened stopped, errors counted for the engine to read.
 
 use crate::core::{input_block, Core, Process, Ring, Sample, Stats};
-use crate::put;
+use crate::{midi, put};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, Device, Error, ErrorKind, InputCallbackInfo, OutputCallbackInfo, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfigRange};
 use std::collections::HashMap;
@@ -78,9 +78,29 @@ pub struct Api {
     close: unsafe extern "C" fn(*mut Stream),
     generation: extern "C" fn() -> u64,
     last_error: unsafe extern "C" fn(*mut Stream, *mut c_char, u64),
+    midi_list: unsafe extern "C" fn(i32, *mut c_char, u64) -> i32,
+    midi_open: unsafe extern "C" fn(i32, *const c_char, midi::Receive, *mut c_void, *mut c_char, u64) -> *mut midi::Port,
+    midi_send: unsafe extern "C" fn(*mut midi::Port, *const u8, u32) -> i32,
+    midi_close: unsafe extern "C" fn(*mut midi::Port),
+    midi_generation: extern "C" fn() -> u64,
 }
 
-static API: Api = Api { abi: 1, list: c_list, describe: c_describe, open: c_open, start: c_start, stats: c_stats, close: c_close, generation: c_generation, last_error: c_last_error };
+static API: Api = Api {
+    abi: 2,
+    list: c_list,
+    describe: c_describe,
+    open: c_open,
+    start: c_start,
+    stats: c_stats,
+    close: c_close,
+    generation: c_generation,
+    last_error: c_last_error,
+    midi_list: c_midi_list,
+    midi_open: c_midi_open,
+    midi_send: c_midi_send,
+    midi_close: c_midi_close,
+    midi_generation: c_midi_generation,
+};
 
 pub fn api() -> *const Api {
     &API
@@ -455,4 +475,43 @@ extern "C" fn c_generation() -> u64 {
         });
     });
     GENERATION.load(Relaxed)
+}
+
+unsafe extern "C" fn c_midi_list(input: i32, buffer: *mut c_char, size: u64) -> i32 {
+    let ports = midi::ports(input != 0);
+    put(&ports.iter().map(|(id, name)| format!("{id}\t{name}")).collect::<Vec<_>>().join("\n"), buffer, size);
+    ports.len() as i32
+}
+
+unsafe extern "C" fn c_midi_open(input: i32, identifier: *const c_char, receive: midi::Receive, user: *mut c_void, error: *mut c_char, size: u64) -> *mut midi::Port {
+    // SAFETY: the engine's C string.
+    let id = unsafe { text(identifier) };
+    match midi::open(input != 0, &id, receive, user) {
+        Ok(port) => Box::into_raw(Box::new(port)),
+        Err(e) => {
+            put(&e, error, size);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+unsafe extern "C" fn c_midi_send(port: *mut midi::Port, bytes: *const u8, size: u32) -> i32 {
+    // SAFETY: a port this library made and the engine has not closed; the engine's message.
+    let (port, bytes) = unsafe { (&*port, std::slice::from_raw_parts(bytes, size as usize)) };
+    if midi::send(port, bytes) {
+        0
+    } else {
+        -1
+    }
+}
+
+unsafe extern "C" fn c_midi_close(port: *mut midi::Port) {
+    if !port.is_null() {
+        // SAFETY: a port this library made; closed once.
+        drop(unsafe { Box::from_raw(port) });
+    }
+}
+
+extern "C" fn c_midi_generation() -> u64 {
+    midi::generation()
 }

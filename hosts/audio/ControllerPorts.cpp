@@ -2,11 +2,14 @@
 #include "ControllerPorts.h"
 #include "../common/SessionSetup.h"
 #include "oscairn/library.h"
-#include <juce_core/juce_core.h>
+#include "../common/Json.h"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
+#include <utility>
 
 namespace oscairn::host
 {
@@ -14,8 +17,7 @@ namespace oscairn::host
     {
         std::filesystem::path keptFile() { return dataHome() / "controllers.json"; }
         // Where the app kept the choices before the engine did: its configuration folder, found as Theme finds it.
-        juce::File appChoices() { return juce::File((standalone::configurationFolder() / "controller-profiles.json").string()); }
-        juce::String text(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
+        std::filesystem::path appChoices() { return standalone::configurationFolder() / "controller-profiles.json"; }
     }
 
     ControllerPorts::ControllerPorts(const std::vector<std::string>& files) : profiles_(standalone::controllerProfiles(files))
@@ -25,47 +27,45 @@ namespace oscairn::host
             const auto file = keptFile();
             if(std::filesystem::exists(file))
             {
-                const auto v = juce::JSON::parse(juce::File(file.string()).loadFileAsString());
-                if(!v.isObject() || v["format"] != "oscairn.controllers") return; // unreadable: none
-                if(const auto* chosen = v["choices"].getDynamicObject())
-                    for(const auto& [port, ids] : chosen->getProperties())
-                        if(const auto* list = ids.getArray())
-                        {
-                            auto& kept = choices_[port.toString().toStdString()]; // an empty list kept: none chosen
-                            for(const auto& id : *list) if(id.isString()) kept.push_back(id.toString().toStdString());
-                        }
-                if(const auto* list = v["ignored"].getArray())
-                    for(const auto& name : *list) if(name.isString()) ignored_.push_back(name.toString().toStdString());
+                std::ifstream in(file, std::ios::binary);
+                standalone::json::Value v;
+                if(!standalone::json::parse(std::string(std::istreambuf_iterator<char>(in), {}), v) || !v["format"].isString() || v["format"].toString() != "oscairn.controllers") return; // unreadable: none
+                for(const auto& [port, ids] : v["choices"].members())
+                    if(ids.isArray())
+                    {
+                        auto& kept = choices_[port]; // an empty list kept: none chosen
+                        for(const auto& id : ids.items()) if(id.isString()) kept.push_back(id.toString());
+                    }
+                for(const auto& name : v["ignored"].items()) if(name.isString()) ignored_.push_back(name.toString());
                 return;
             }
             // None kept yet: the app's, taken over once (the file it kept them in stays, untouched).
             const auto old = appChoices();
-            if(!old.existsAsFile()) return;
-            choices_ = standalone::readProfileChoices(old.getFullPathName().toStdString());
+            std::error_code ec;
+            if(!std::filesystem::is_regular_file(old, ec)) return;
+            choices_ = standalone::readProfileChoices(old.string());
             write();
-            std::fprintf(stderr, "oscairn: the controller profiles chosen for %zu ports, taken over from %s\n", choices_.size(), old.getFullPathName().toRawUTF8());
+            std::fprintf(stderr, "oscairn: the controller profiles chosen for %zu ports, taken over from %s\n", choices_.size(), old.c_str());
         }
         catch(const std::exception& e) { std::fprintf(stderr, "oscairn: the controller profiles chosen are not read: %s\n", e.what()); }
     }
 
     void ControllerPorts::write() const
     {
-        auto* o = new juce::DynamicObject;
-        const juce::var v(o);
-        o->setProperty("format", "oscairn.controllers");
-        o->setProperty("version", 1);
-        auto* chosen = new juce::DynamicObject;
-        o->setProperty("choices", juce::var(chosen));
+        using standalone::json::quote;
+        std::string text = "{\"format\":\"oscairn.controllers\",\"version\":1,\"choices\":{";
+        bool first = true;
         for(const auto& [port, ids] : choices_)
         {
-            juce::Array<juce::var> list;
-            for(const auto& id : ids) list.add(text(id));
-            chosen->setProperty(text(port), list);
+            if(!std::exchange(first, false)) text += ',';
+            quote(port, text); text += ":[";
+            for(size_t i = 0; i < ids.size(); ++i) { if(i) text += ','; quote(ids[i], text); }
+            text += ']';
         }
-        juce::Array<juce::var> ignored;
-        for(const auto& name : ignored_) ignored.add(text(name));
-        o->setProperty("ignored", ignored);
-        writeAtomically(keptFile(), juce::JSON::toString(v).toStdString() + "\n");
+        text += "},\"ignored\":[";
+        for(size_t i = 0; i < ignored_.size(); ++i) { if(i) text += ','; quote(ignored_[i], text); }
+        text += "]}\n";
+        writeAtomically(keptFile(), text);
     }
 
     void ControllerPorts::setInputs(std::vector<std::string> names)

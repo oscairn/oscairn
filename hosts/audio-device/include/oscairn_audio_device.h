@@ -9,9 +9,10 @@
 extern "C" {
 #endif
 
-#define OSCAIRN_AUDIO_DEVICE_ABI 1
+#define OSCAIRN_AUDIO_DEVICE_ABI 2
 
 typedef struct OscairnAudioStream OscairnAudioStream;
+typedef struct OscairnMidiPort OscairnMidiPort;
 
 /// One callback's audio, planar: `numInputs` input channels and `numOutputs` output channels of `frames` samples
 /// each, on the device's thread; the outputs are zero when called. It must not block or allocate.
@@ -58,6 +59,9 @@ typedef struct
     int32_t reserved;
 } OscairnAudioStats;
 
+/// A MIDI message that came in, on the device's thread.
+typedef void ( *OscairnMidiReceive )( void* user, const uint8_t* bytes, uint32_t size, uint64_t microseconds );
+
 typedef struct
 {
     uint32_t abi;
@@ -73,6 +77,13 @@ typedef struct
     uint64_t ( *generation )( void );
     /// The last error a stream's device reported other than an xrun, or "".
     void ( *lastError )( OscairnAudioStream* stream, char* buffer, uint64_t size );
+    /// MIDI ports of a direction, one per line as "identifier<TAB>name"; the count, or -1 (none: the host has no MIDI service).
+    int32_t ( *midiList )( int32_t input, char* buffer, uint64_t size );
+    /// Opens an input (`receive` runs for each message until the port is closed) or an output; NULL, and `error` says why.
+    OscairnMidiPort* ( *midiOpen )( int32_t input, const char* identifier, OscairnMidiReceive receive, void* user, char* error, uint64_t errorSize );
+    int32_t ( *midiSend )( OscairnMidiPort* port, const uint8_t* bytes, uint32_t size ); // 0: sent
+    void ( *midiClose )( OscairnMidiPort* port ); // waits for a receive in progress to end
+    uint64_t ( *midiGeneration )( void ); // changes whenever MIDI ports come or go
 } OscairnAudioDeviceApi;
 
 const OscairnAudioDeviceApi* oscairn_audio_device_api( void );

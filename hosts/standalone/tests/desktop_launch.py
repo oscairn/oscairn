@@ -241,8 +241,7 @@ def main():
             assert 'oscairn: audio output "null"' in log and 'oscairn: 0 MIDI inputs open' in log and \
                 'audio output "' not in log.replace('audio output "null"', '') and \
                 not re.search(r'oscairn: [1-9][0-9]* MIDI inputs open', log), f'{name}: the helper did not run on the null device alone\n{log}'
-            assert 'oscairn: 0 MIDI ports open in the app' in run.stderr and \
-                not re.search(r'oscairn: [1-9][0-9]* MIDI ports open in the app|MIDI (input|output) "', run.stderr), \
+            assert not re.search(r'MIDI ports open in the app|MIDI (input|output) "', run.stderr), \
                 f'{name}: the app opened a MIDI port of its own\n{run.stderr}'
             said = f'oscairn: top-level windows: {windows}; the main one {main_window}'
             assert said in run.stderr, f'{name}: the app did not say "{said}"\n{run.stderr}'

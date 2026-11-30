@@ -159,8 +159,7 @@ checks). Layouts are described in
 
 The UI is moving from JUCE to Rust, one screen at a time ([Rust UI](docs/rust-ui.md)). The Rust
 shell, `oscairn-ui`, is the default interface, on a device and on a computer, wherever it is built:
-screens not yet ported (Recordings) hand over to the JUCE app, and `OSCAIRN_UI=juce`
-(or a screen's `"ui": "juce"` in a device profile) starts the JUCE app alone. To build it, add
+screens not yet ported (Recordings) hand over to the JUCE app. To build it, add
 `-DOSCAIRN_UI=ON` (cargo downloads its crates on the first build): the desktop app then carries it
 and starts it against its own engine; or run `cd ui && cargo build` and `oscairn-ui --socket PATH`
 against a running engine. CI does not build it (only the owner's macOS builds have run it here);

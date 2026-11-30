@@ -21,7 +21,6 @@
 // engine (docs/rust-ui.md, "On a computer"); this window shows the apps the Rust UI has not
 // ported (Recordings, Plugins), which it hands over.
 
-#include "Controllers.h"
 #include "DeviceScreen.h"
 #include "Engine.h"
 #include "Layout.h"
@@ -690,7 +689,6 @@ namespace oscairn::standalone
                 return;
             const auto args = juce::StringArray::fromTokens( commandLine_, true );
             const auto& profile = profile_;
-            const auto& controllers = controllerProfiles_;
             const auto& dir = plugins_;
             try
             {
@@ -730,11 +728,6 @@ namespace oscairn::standalone
                 window_ = std::make_unique<Window>( *engine_, std::move( layouts ), Layout::parse( json ), profile,*theme_,juce::File(dir.unquoted()), mode );
                 firstPaint_.done = false;
                 window_->addComponentListener( &firstPaint_ ); // removed with the window
-                // With --audio null this process opens no MIDI port either: its engine opens none.
-                if( args.contains( "--snapshot" ) || nullAudio_ )
-                    std::fprintf( stderr, "oscairn: 0 MIDI ports open in the app\n" );
-                else
-                    controllers_ = std::make_unique<Controllers>( *engine_, controlGroups( profile ), controllers );
                 if( !args.contains( "--snapshot" ) )
                 {
                     // The Performance last open, now the budget is set (RFC 0028, RFC 0025), off this thread; the
@@ -767,13 +760,12 @@ namespace oscairn::standalone
             }
         }
 
-        // Cmd-Q, the window's close button and the menu's Quit: a managed engine stops once let go, so
-        // unsaved changes are asked about first. An engine that stays running keeps them; --snapshot
-        // and a failed start quit without asking.
+        // Cmd-Q and the menu's Quit: the Rust UI, when it is running, asks about unsaved changes itself (SIGUSR1) and
+        // ends with status 0 once they are answered (rustUiEnded quits then); Cancel there keeps the app. With no
+        // Rust UI running (a JUCE screen shown) the app quits without asking.
         void systemRequestedQuit() override
         {
-            if( asking_ ) { asking_->toFront( true ); return; }
-            if( window_ && engine_ && engine_->managed() ) asking_ = askToSave( *engine_, window_.get(), "quitting", [] { quit(); } );
+            if( ui_ > 0 ) ::kill( ui_, SIGUSR1 );
             else quit();
         }
 
@@ -783,7 +775,6 @@ namespace oscairn::standalone
             if( ui_ > 0 ) { ::kill( ui_, SIGTERM ); ::waitpid( ui_, nullptr, 0 ); ui_ = -1; }
             if( starting_.valid() ) // quit while starting: the engine is let go here, once started
                 try { starting_.get(); } catch( const std::exception& ) {}
-            controllers_.reset(); // they play through the engine
             window_.reset(); // the panel uses the engine
             engine_.reset();
             splash_.reset();
@@ -826,7 +817,7 @@ namespace oscairn::standalone
             const int code = WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
             if( code == 3 && app.isNotEmpty() )
                 try { std::fprintf( stderr, "oscairn: the Rust UI handed over %s\n", app.toRawUTF8() ); window_->openApp( app ); return; } catch( const std::exception& e ) { std::fprintf( stderr, "oscairn: the Rust UI handed over %s: %s\n", app.toRawUTF8(), e.what() ); }
-            if( code == 0 ) { systemRequestedQuit(); return; } // asked over this window when changes are unsaved
+            if( code == 0 ) { quit(); return; } // its window closed, and what it asked about unsaved changes was answered
             std::fprintf( stderr, "oscairn: the Rust UI ended (status %d); the JUCE window instead\n", status );
         }
 
@@ -860,7 +851,6 @@ namespace oscairn::standalone
                 [this](int choice) {
                     if(choice==1)
                     {
-                        controllers_.reset();
                         window_.reset(); // the panel uses the engine
                         engine_.reset();
                         splash_.reset();
@@ -898,7 +888,6 @@ namespace oscairn::standalone
         std::unique_ptr<Engine> engine_;
         FirstPaint firstPaint_; // before the window, which it listens to, so it ends after it
         std::unique_ptr<Window> window_;
-        std::unique_ptr<Controllers> controllers_;
         std::unique_ptr<Splash> splash_;
         // Starting: the command line, what initialise found for started() and the engine on its way.
         juce::String commandLine_, plugins_;
@@ -906,7 +895,6 @@ namespace oscairn::standalone
         Profile profile_;
         std::vector<Profile> controllerProfiles_;
         std::future<std::unique_ptr<Engine>> starting_;
-        juce::Component::SafePointer<juce::Component> asking_; // the quit's prompt, while it shows
         // The Rust UI while it is this app's interface (startRustUi), the file it names a JUCE screen in, and its watch.
         pid_t ui_ = -1;
         juce::File handover_;

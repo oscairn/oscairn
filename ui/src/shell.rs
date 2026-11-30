@@ -76,6 +76,8 @@ pub enum Request {
     History,
     /// library.save, from the top bar.
     Save,
+    /// performance.info, asked when the window is closed: are there unsaved changes to ask about.
+    Quit,
     /// library.query's total of Performances (false) or Sounds (true), for Home's Library line.
     Library(bool),
     /// controllers.view: whether lists are on screen, so the panel's navigate controls navigate.
@@ -283,6 +285,18 @@ pub struct App {
     notice: slint::Timer,
     /// The text keyboard is open for Save (true: Save As New).
     saving: Option<bool>,
+    /// The window was closed (or the desktop app is quitting): where the question about unsaved changes is.
+    quit: Quit,
+}
+
+/// The window closed: the Performance read, "Save changes before quitting?" asked if it has some, and its save, before the UI ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Quit {
+    Idle,
+    Reading,
+    Asking,
+    Saving,
+    Done,
 }
 
 thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
@@ -563,6 +577,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             bar_rows,
             notice: slint::Timer::default(),
             saving: None,
+            quit: Quit::Idle,
         };
         app.part.keys = profile.on_screen_keyboard;
         app.routing.offer_keyboard(profile.on_screen_keyboard);
@@ -588,6 +603,17 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
 }
 
 /// One of the client's events, on the UI thread.
+/// The window was closed, or the desktop app asked this UI to end: ask about unsaved changes first.
+pub fn quit_requested() {
+    with_app(|a| a.quit_requested())
+}
+
+/// Tests: the UI has been told to end.
+#[cfg(test)]
+pub fn quit_done() -> bool {
+    APP.with(|a| a.borrow().as_ref().is_some_and(|a| a.quit == Quit::Done))
+}
+
 pub fn dispatch(event: Event<Request>) {
     with_app(|a| a.event(event))
 }
@@ -1054,8 +1080,16 @@ impl App {
                     self.stale = true;
                 }
                 match request {
-                    Request::Save if e.code == BUSY => self.say(&e.message),
-                    Request::Save if e.code != 0 => self.say(&format!("Not saved: {}", e.message)),
+                    // The engine does not answer: nothing is asked (as before opening another Performance).
+                    Request::Quit => self.quit_now(),
+                    Request::Save if e.code == BUSY => {
+                        self.quit = Quit::Idle;
+                        self.say(&e.message)
+                    }
+                    Request::Save if e.code != 0 => {
+                        self.quit = Quit::Idle; // a failed save keeps the window
+                        self.say(&format!("Not saved: {}", e.message))
+                    }
                     Request::RecordDo(what) if e.code != 0 => {
                         self.say(&format!("{}: {}", if what == "capture" { "Not captured" } else { "Not recorded" }, e.message));
                         self.ask(Request::Record, "record.get");
@@ -1079,6 +1113,18 @@ impl App {
             Request::Save => {
                 self.say("Performance saved.");
                 self.ask_performance();
+                if self.quit == Quit::Saving {
+                    self.quit_now();
+                }
+            }
+            Request::Quit => {
+                if r["unsaved"] == true {
+                    let name = r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Untitled");
+                    self.quit = Quit::Asking;
+                    self.open_notice(self.screen, &format!("Save changes to {name} before quitting?"), "Your changes will be lost if you don't save them.", &["Save", "Don't Save", "Cancel"]);
+                } else {
+                    self.quit_now();
+                }
             }
             Request::Info => {
                 self.performance_id = r["id"].as_str().unwrap_or_default().to_string();
@@ -1594,6 +1640,32 @@ impl App {
         self.bar_at = None;
         self.go_back();
         self.show_bar();
+    }
+
+    /// The window was closed, or the desktop app is quitting: the UI ends once the open Performance's unsaved changes
+    /// are saved or not wanted; Cancel, a failed save or a canceled name stays.
+    fn quit_requested(&mut self) {
+        if self.quit == Quit::Idle {
+            self.quit = Quit::Reading;
+            self.send(Request::Quit, "performance.info", json!({}));
+        }
+    }
+
+    fn quit_now(&mut self) {
+        self.quit = Quit::Done;
+        let _ = slint::quit_event_loop();
+    }
+
+    /// The answer to "Save changes before quitting?".
+    fn quit_answered(&mut self, choice: Option<usize>) {
+        match choice {
+            Some(0) => {
+                self.quit = Quit::Saving;
+                self.save(false);
+            }
+            Some(1) => self.quit_now(),
+            _ => self.quit = Quit::Idle,
+        }
     }
 
     /// Save to the library, as the JUCE app does (LibraryPane.cpp, savePerformance): a Performance
@@ -2337,6 +2409,9 @@ impl App {
         k.close();
         if let Some(as_new) = self.saving.take() {
             // Save's name, the JUCE way: a blank name keeps the Performance's own.
+            if typed.is_none() {
+                self.quit = Quit::Idle; // the name canceled: the window stays
+            }
             if let Some(name) = typed.map(|t| t.trim().to_string()) {
                 let mut params = json!({"new": as_new});
                 if !name.is_empty() {

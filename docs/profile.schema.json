@@ -677,10 +677,6 @@
             "minimum": 0,
             "maximum": 240
           },
-          "ui": {
-            "description": "Which program draws this screen on a device (docs/rust-ui.md): rust, the Rust UI straight to the display, handing it to X and the JUCE app for a screen not yet ported (absent: this); juce, the JUCE app under X. The device's start script reads it (only the FANTOM bundle's so far)",
-            "enum": ["juce", "rust"]
-          },
           "rotation": {
             "description": "Degrees the picture is turned for the panel, clockwise, where the panel is mounted turned (the FANTOM-07's 90). The start script turns the Rust UI's picture by it (SLINT_KMS_ROTATION) and its touch (a libinput calibration matrix); the X server's own configuration turns it for the JUCE app. Absent: 0",
             "enum": [0, 90, 180, 270]

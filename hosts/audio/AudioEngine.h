@@ -4,6 +4,7 @@
 #include "oscairn/session.h"
 #include "ChannelMap.h"
 #include "ControllerPorts.h"
+#include "ControllerSurfaces.h"
 #include "MidiBlock.h"
 #ifdef __linux__
 #include "RawMidi.h"
@@ -103,6 +104,10 @@ namespace oscairn::host
         // changes() last played (main thread).
         std::unique_ptr<ControllerPorts> controllers_;
         uint64_t controllerChanges_ = 0;
+        // Mackie Control surfaces the engine drives, and the outputs of their feedback (indexes into midiOutputs_), main thread.
+        std::unique_ptr<ControllerSurfaces> surfaces_;
+        std::map<ControllerSurfaces::Key, std::vector<size_t>> surfaceOutputs_;
+        void bindSurfaces();
         // The device the engine plays: what a restart must find again. Recorded by the constructor and
         // by audioDeviceAboutToStart, which the device manager runs under its callback lock; adopt_,
         // set by the control thread under that lock, has the next start record it (a device chosen;

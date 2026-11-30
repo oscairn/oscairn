@@ -47,6 +47,8 @@ namespace oscairn
         std::vector<ResolvedControl> resolved(uint32_t part, bool defaults) const;
         std::set<std::string> unlinked() const { std::lock_guard lock(lock_); return unlinked_; }
         Control::ControllerState state() const;
+        // What a control surface the host drives (hosts/audio ControllerSurfaces) reads: the groups as set, the part and editor page the views sent, and the positions.
+        Control::SurfaceView surface() const;
         void setWake(std::function<void()> wake) { std::lock_guard lock(lock_); wake_ = std::move(wake); }
         // Applies what the MIDI threads played to the model, then compiles the snapshot again
         // where what it reads has changed.

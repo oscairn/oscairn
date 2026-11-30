@@ -104,6 +104,9 @@ impl App {
             _ => return,
         };
         if let Some((screen, _)) = self.question.take() {
+            if self.quit == super::Quit::Asking {
+                return self.quit_answered(choice);
+            }
             if screen == Screen::Library {
                 self.library_act(|l| l.noticed(choice));
             }

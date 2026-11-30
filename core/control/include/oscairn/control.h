@@ -1030,6 +1030,8 @@ namespace oscairn
         // lists: the screen shows lists, so a control the device's map makes a list's navigation navigates and plays nothing (physical_controls.h's Navigation)
         struct ControlView { std::optional<uint32_t> part; std::optional<ScreenPage> screen; std::optional<bool> lists; std::vector<std::pair<uint32_t, uint32_t>> positions; };
         virtual void setControlView( const ControlView& view ) = 0;
+        // The groups as set, with the part and editor page setControlView last gave and the positions: what a control surface the host drives reads.
+        struct SurfaceView { std::vector<ControlGroup> groups; uint32_t part = 0; ScreenPage screen; GroupPositions positions; };
         // navigation: each Navigation key's total since the engine started (steps summed for a move, presses counted), so a client that reads now and then takes the difference
         struct ControllerState { GroupPositions positions; std::string touched; uint64_t touches = 0; std::map<std::string, int64_t> navigation; bool operator==( const ControllerState& ) const = default; };
         virtual ControllerState controllerState() const = 0;

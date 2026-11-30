@@ -167,6 +167,7 @@ namespace oscairn::host
         if(!started_)throw std::runtime_error("Requested audio channels are unavailable; no output fallback is permitted for explicit mappings");
 
         session_        = std::make_unique<Session>( sampleRate_, maxFrames, Lv2BufferLimits{}, channelMap_.layout() );
+        surfaces_       = std::make_unique<ControllerSurfaces>( *session_ );
         session_->setBundledPlugins( pluginDir );
         const auto seq   = session_->add( "sequencer", pluginDir + "/oscairn-step-sequencer.clap" );
         const auto synth = session_->add( "synth", pluginDir + "/oscairn-basic-synth.clap" );
@@ -467,7 +468,7 @@ namespace oscairn::host
         watchDevice();
         session_->service();
         if( midiDevicesDirty_.exchange( false ) )
-            { openMidiInputs(); openMidiOutputs(); }
+            { openMidiInputs(); openMidiOutputs(); bindSurfaces(); }
         Control::SessionStatus status;
         if(auto* device = devices_.getCurrentAudioDevice())
         {
@@ -494,8 +495,30 @@ namespace oscairn::host
         status.midiPortList = changes;
         session_->setHostStatus(std::move(status));
         // The inputs or a choice changed: the controllers they make played (after the status, which names the inputs).
-        if( changes != controllerChanges_ ) { controllerChanges_ = changes; auto a = controllers_->applied(); session_->setHostControllers( std::move( a.groups ), std::move( a.ports ), std::move( a.ignored ) ); }
+        if( changes != controllerChanges_ ) { controllerChanges_ = changes; auto a = controllers_->applied(); session_->setHostControllers( std::move( a.groups ), std::move( a.ports ), std::move( a.ignored ) ); bindSurfaces(); }
+        surfaces_->service( [this]( const ControllerSurfaces::Key& port, const uint8_t* bytes, size_t size ) {
+            std::lock_guard lock( outputLock_ );
+            if( const auto outputs = surfaceOutputs_.find( port ); outputs != surfaceOutputs_.end() )
+                for( const auto i : outputs->second ) if( i < midiOutputs_.size() ) midiOutputs_[i]->sendMessageNow( juce::MidiMessage( bytes, int( size ) ) );
+        } );
         if( serviced_ ) serviced_();
+    }
+
+    void AudioEngine::bindSurfaces()
+    {
+        std::map<uint8_t, ControllerSurfaces::Key> sources;
+        std::map<ControllerSurfaces::Key, bool> displays;
+        for( const auto& s : controllers_->surfaces() )
+        {
+            if( s.input < midiSources_.size() ) sources[midiSources_[s.input]] = { s.device, s.port };
+            displays[{ s.device, s.port }] = s.display;
+        }
+        std::vector<std::string> names;
+        std::lock_guard lock( outputLock_ );
+        for( const auto& o : midiOutputs_ ) names.push_back( o->getName().toStdString() );
+        surfaceOutputs_.clear();
+        for( const auto& o : controllers_->outputs( names ) ) surfaceOutputs_[{ o.device, o.port }].push_back( o.output );
+        surfaces_->bind( sources, displays, !surfaceOutputs_.empty() );
     }
 
     void AudioEngine::contained( const std::function<void()>& work ) noexcept
@@ -696,7 +719,10 @@ namespace oscairn::host
             const auto source = push( message, input, raw, known );
             // A controller's control (RFC 0011's instant controls), mapped here on the MIDI thread.
             if( message.isController() || message.isNoteOnOrOff() || message.isPitchWheel() || message.isChannelPressure() )
+            {
                 session_->controllerMidi( source, message.getRawData(), (size_t)message.getRawDataSize() );
+                surfaces_->midi( source, message.getRawData(), (size_t)message.getRawDataSize() );
+            }
         }
     }
 

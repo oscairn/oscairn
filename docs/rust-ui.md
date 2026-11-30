@@ -59,10 +59,9 @@ How (a) works:
   Rust Home after a dark moment. Audio plays on throughout. That wait is acceptable for Settings,
   the Library and the editors and never needed on stage, where Home, Setlist and Play are
   Rust and draw without X. While a JUCE screen is open it has the X cost as today.
-- **One profile setting switches it:** a screen's `"ui"`: absent or `"rust"`, the Rust UI;
-  `"juce"`, the start script starts the JUCE app as before. The Rust UI is the default since
-  2026-11-25 (the owner: "make rust the default now"); `OSCAIRN_UI=juce` in the start script's
-  environment forces the JUCE app, for a fault. Screens not yet ported still hand over to JUCE.
+- **No setting switches it:** the Rust UI is the only one on a device (the default since 2026-11-25, the
+  owner: "make rust the default now"; the profile's screen `"ui"` option and `OSCAIRN_UI` in the start
+  script's environment are gone, #285). Screens not yet ported still hand over to JUCE.
 
 ### 2. Where it lives and how it builds
 
@@ -142,7 +141,7 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`readCaptureSeconds`, SessionSetup.cpp) | the engine at start (AudioEngine.cpp); the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
 | The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/main.cpp); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
-| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them (AudioEngine.cpp); the JUCE app sends them again (Main.cpp) and its `Controllers` adds external controllers' and Mackie Control (Controllers.cpp), not ported |
+| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them (AudioEngine.cpp), and it plays external controllers (ControllerPorts.cpp) and Mackie Control (ControllerSurfaces.cpp, from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
 | What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
 | The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
 | On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
@@ -853,8 +852,10 @@ file, in a window of its own, and hides its JUCE window (`Application::startRust
 is given (`OSCAIRN_PROFILE=` is cleared), so no screen scale is forced: Slint's winit backend takes
 the window's own scale factor from the OS. A screen not yet ported ends the Rust UI with status 3
 and its name, as on a device: the JUCE window comes out on that screen, and its Home hides it and
-starts the Rust UI again. Its window closed (status 0) quits the app, asking about unsaved changes
-over the JUCE window; any other end shows the JUCE window, as before.
+starts the Rust UI again. Its window closed asks "Save changes to X before quitting?" (Save, Don't Save, Cancel) in the Rust UI itself
+(`shell.rs` `quit_requested`; Save is the top bar's, `library.save`); then it ends with status 0 and the app quits. The
+app's own Quit (Cmd-Q, the menu) sends the child SIGUSR1, which asks the same; with no Rust UI running the app quits
+without asking. Any other end shows the JUCE window, as before.
 `hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real app with a stub in place of `oscairn-ui`
 (`OSCAIRN_UI_PROGRAM`, which a `--snapshot` start, with no window, needs) and checks the child's arguments, the handover
 (status 3), the quit (status 0) and that the child ends with the app.
@@ -877,8 +878,8 @@ the todo list, including window structure"); none of this is built:
    keyboards went with the JUCE views, #285.)
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
    JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
-3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine, the MIDI ports
-   (Controllers.cpp) and the menu bar. On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
+3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine and the menu bar
+   (the MIDI ports are the engine's). On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
    icon or menu bar of its own, so the Dock shows Oscairn once; it ends when its parent is gone (a one-second check).
    Not yet tried with a window: that the Rust window takes keyboard focus, and what the menu bar shows while it does.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
@@ -911,7 +912,7 @@ the todo list, including window structure"); none of this is built:
 1. Build the bundle (`os/fantom-bundle.sh`): it carries `usr/bin/oscairn-ui` and its libraries,
    with the start and stop scripts and the JUCE app of the same tree.
 2. Unpack it as any bundle; nothing is copied in by hand.
-3. Start: `./oscairn-fantom-start` (the Rust UI is the default; `OSCAIRN_UI=juce` for the JUCE app); stop with
+3. Start: `./oscairn-fantom-start` (the Rust UI); stop with
    `./oscairn-fantom-stop`. `SLINT_KMS_FRAME_STATS=1` in `etc/default/oscairn-engine` is not passed
    on; for frame statistics run `oscairn-ui` by hand through `start-chroot.sh` with it set.
 4. Measure, with ST Final playing and keys held, as the prototype's runs: the engine's deadline

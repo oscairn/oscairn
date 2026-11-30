@@ -49,7 +49,7 @@ juce_add_binary_data(oscairn_standalone_icons HEADER_NAME IconData.h NAMESPACE I
     ../../branding/mark-hills-on-light.svg
     ../../branding/mark-hills-mono.svg)
 
-target_sources(oscairn_standalone PRIVATE Main.cpp DeviceScreen.cpp PaintCounter.cpp Engine.cpp Layout.cpp Panel.cpp SoundPickerModel.cpp Theme.cpp PluginBrowser.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp Controllers.cpp Splash.cpp Recording.cpp TextKeyboard.cpp)
+target_sources(oscairn_standalone PRIVATE Main.cpp DeviceScreen.cpp PaintCounter.cpp Engine.cpp Layout.cpp Panel.cpp SoundPickerModel.cpp Theme.cpp PluginBrowser.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp Splash.cpp Recording.cpp TextKeyboard.cpp)
 target_compile_definitions(oscairn_standalone PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:oscairn_standalone,JUCE_PRODUCT_NAME>"

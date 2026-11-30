@@ -74,11 +74,10 @@ endif()
 
 if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)
     FetchContent_MakeAvailable(JUCE) # declared in the top CMakeLists.txt
-    # HTTPS on Linux is libcurl (JUCE_USE_CURL, RFC 0039). JUCE goes on without it and the build
-    # fails later at curl/curl.h, so say what is missing here.
+    # HTTPS on Linux is libcurl (RFC 0039); say what is missing here rather than failing later at curl/curl.h.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(PkgConfig REQUIRED)
-        pkg_check_modules(OSCAIRN_LIBCURL QUIET libcurl)
+        pkg_check_modules(OSCAIRN_LIBCURL QUIET IMPORTED_TARGET libcurl)
         if(NOT OSCAIRN_LIBCURL_FOUND)
             message(FATAL_ERROR "The desktop app and engine need libcurl's development files on Linux, for HTTPS to package repositories (Debian and Ubuntu: sudo apt-get install libcurl4-openssl-dev)")
         endif()
@@ -86,11 +85,11 @@ if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)
     add_subdirectory(audio)
     add_subdirectory(engine)
     # A MIDI monitor, to read what a controller sends (RFC 0024's controller profiles).
-    juce_add_console_app(oscairn_midi_monitor PRODUCT_NAME "oscairn-midi-monitor")
+    add_executable(oscairn_midi_monitor)
     set_target_properties(oscairn_midi_monitor PROPERTIES OUTPUT_NAME "oscairn-midi-monitor")
     target_sources(oscairn_midi_monitor PRIVATE ${PROJECT_SOURCE_DIR}/tools/midi-monitor/midi_monitor.cpp)
     target_compile_definitions(oscairn_midi_monitor PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-    target_link_libraries(oscairn_midi_monitor PRIVATE juce::juce_audio_devices juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+    target_link_libraries(oscairn_midi_monitor PRIVATE juce::juce_audio_devices)
     install(TARGETS oscairn_midi_monitor RUNTIME DESTINATION bin)
     add_test(NAME midi-monitor COMMAND oscairn_midi_monitor --self-test)
 endif()

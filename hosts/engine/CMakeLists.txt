@@ -1,7 +1,7 @@
 if(OSCAIRN_AUDIO_O3)
     add_compile_options(-O3)
 endif()
-juce_add_console_app(oscairn_engine_host PRODUCT_NAME "oscairn-engine" NEEDS_CURL TRUE)
+add_executable(oscairn_engine_host)
 set_target_properties(oscairn_engine_host PROPERTIES OUTPUT_NAME "oscairn-engine")
 target_sources(oscairn_engine_host PRIVATE main.cpp)
 target_compile_definitions(oscairn_engine_host PRIVATE
@@ -9,8 +9,7 @@ target_compile_definitions(oscairn_engine_host PRIVATE
     OSCAIRN_PLUGIN_DIR="$<TARGET_FILE_DIR:oscairn_step_sequencer>"
     OSCAIRN_PLUGIN_WORKER_PATH="$<TARGET_FILE:oscairn-plugin-worker>"
     OSCAIRN_PLUGIN_SCAN_PATH="$<TARGET_FILE:oscairn-plugin-scan>")
-target_link_libraries(oscairn_engine_host PRIVATE oscairn_audio_host oscairn_host_process
-    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+target_link_libraries(oscairn_engine_host PRIVATE oscairn_audio_host oscairn_host_process)
 add_dependencies(oscairn_engine_host oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 install(TARGETS oscairn_engine_host RUNTIME DESTINATION bin)
 
@@ -34,10 +33,11 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 # The control socket served as the engine serves it, without an audio device.
-juce_add_console_app(oscairn_engine_pump_test PRODUCT_NAME "Oscairn Engine Pump Test")
+add_executable(oscairn_engine_pump_test)
+set_target_properties(oscairn_engine_pump_test PROPERTIES OUTPUT_NAME "Oscairn Engine Pump Test")
 target_sources(oscairn_engine_pump_test PRIVATE tests/pump.cpp)
 target_compile_definitions(oscairn_engine_pump_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-target_link_libraries(oscairn_engine_pump_test PRIVATE oscairn_audio_host oscairn_control_socket juce::juce_recommended_config_flags)
+target_link_libraries(oscairn_engine_pump_test PRIVATE oscairn_audio_host oscairn_control_socket)
 # As core/CMakeLists.txt: sanitizers and CI's virtual machines cannot keep real time, so the test checks behavior only.
 if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set(pump_timing --no-timing)

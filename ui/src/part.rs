@@ -149,15 +149,6 @@ fn signed(n: i64) -> String {
     }
 }
 
-/// The cursor fitted to `count` items, `per_page` a view, the view following it.
-fn fit(c: Cursor, count: usize, per_page: usize) -> Cursor {
-    let c = Cursor { count, per_page, at: c.at.map(|a| a.min(count.saturating_sub(1))), ..c };
-    match c.at {
-        Some(at) => c.to(at),
-        None => Cursor { first: if c.first >= count { 0 } else { c.first / per_page * per_page }, ..c },
-    }
-}
-
 pub struct Screen {
     ui: slint::Weak<Shell>,
     graph: Value,
@@ -647,11 +638,12 @@ impl Screen {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let state = ui.global::<PartState>();
         let per_view = state.get_rows_per_view().max(1) as usize;
+        let view = state.get_rows_view().max(1) as usize;
         let items = self.items();
-        self.cursor = fit(self.cursor, items.len(), per_view);
+        self.cursor = self.cursor.fitted(items.len(), per_view, view);
         let options = self.menu.map_or_else(Vec::new, |(m, _)| self.options(m));
         if let Some((m, c)) = self.menu {
-            self.menu = Some((m, fit(c, options.len(), per_view)));
+            self.menu = Some((m, c.fitted(options.len(), per_view, view)));
         }
         let (rows, cursor): (Vec<SettingData>, Cursor) = match self.menu {
             Some((m, c)) => {
@@ -664,18 +656,19 @@ impl Screen {
             }
             None => (items.iter().map(|i| self.setting(*i)).collect(), self.cursor),
         };
-        let end = rows.len().min(cursor.first + per_view);
+        let shown_rows = cursor.range();
+        let whole = cursor.whole();
         let shown: Vec<SettingData> = rows
             .into_iter()
             .enumerate()
-            .skip(cursor.first)
-            .take(per_view)
+            .skip(shown_rows.start)
+            .take(shown_rows.len())
             .map(|(i, r)| SettingData { cursor: cursor.at == Some(i), editing: self.editing && self.menu.is_none() && cursor.at == Some(i), ..r })
             .collect();
         update(&self.rows, shown);
         let lines = self.info();
         let per = state.get_info_per_view().max(1) as usize;
-        self.info_cursor = fit(self.info_cursor, lines.len(), per);
+        self.info_cursor = self.info_cursor.fitted(lines.len(), per, 0);
         state.set_info_more(lines.len() > per);
         update(&self.info, lines.into_iter().skip(self.info_cursor.first).take(per).collect());
         state.set_name(self.part["name"].as_str().unwrap_or_default().into());
@@ -689,7 +682,8 @@ impl Screen {
         // (part.slint) asks for a view, and a finger drag on a row scrolls it, as the lists do.
         state.set_total(cursor.count as i32);
         state.set_first(cursor.first as i32);
-        state.set_view(if cursor.count == 0 { String::new() } else { format!("{what} {}–{} of {}", cursor.first + 1, end, cursor.count) }.into());
+        state.set_shift(cursor.shift as i32);
+        state.set_view(if cursor.count == 0 { String::new() } else { format!("{what} {}–{} of {}", whole.start + 1, whole.end, cursor.count) }.into());
     }
 
     /// An edit, followed by `graph.commit` as every JUCE setter does (what the engine stages is
@@ -1088,14 +1082,13 @@ impl Screen {
         outcome
     }
 
-    /// The scroll bar's or a finger drag's view starts at row `first` (a touch only: it selects
-    /// nothing, so the cursor drops), as the lists that already scroll keep the exact row asked.
-    pub fn scroll_to(&mut self, first: i32) {
+    /// The scroll bar's or a finger drag's view is at `offset` thousandths of a row from the top (a touch only: it selects
+    /// nothing, so the cursor drops); the view goes exactly there, between the first row's top and the last row's foot.
+    pub fn scroll_to(&mut self, offset: i32) {
         match &mut self.menu {
-            Some((_, c)) => *c = Cursor { at: None, first: (first.max(0) as usize).min(c.count.saturating_sub(1)), ..*c },
+            Some((_, c)) => *c = Cursor { at: None, ..*c }.scrolled(offset.max(0) as usize),
             None => {
-                let count = self.cursor.count;
-                self.cursor = Cursor { at: None, first: (first.max(0) as usize).min(count.saturating_sub(1)), ..self.cursor };
+                self.cursor = Cursor { at: None, ..self.cursor }.scrolled(offset.max(0) as usize);
                 self.removing = false;
             }
         }
@@ -1243,24 +1236,22 @@ mod tests {
 
     #[test]
     fn fit_clamps_cursor_to_one_item_or_an_empty_list() {
-        let empty = fit(Cursor::new(0, 1), 0, 1);
-        assert_eq!(empty, Cursor { at: None, count: 0, per_page: 1, first: 0 });
-        let one = fit(Cursor { at: Some(5), count: 5, per_page: 1, first: 5 }, 1, 1);
-        assert_eq!(one, Cursor { at: Some(0), count: 1, per_page: 1, first: 0 });
-        // With one item the page is its only one, wherever the cursor came from.
-        assert_eq!(one.first, 0);
+        let empty = Cursor::new(0, 1).fitted(0, 1, 0);
+        assert_eq!(empty, Cursor::new(0, 1));
+        let one = Cursor { at: Some(5), first: 5, ..Cursor::new(5, 1) }.fitted(1, 1, 0);
+        assert_eq!(one, Cursor { at: Some(0), ..Cursor::new(1, 1) });
     }
 
     #[test]
-    fn fit_drops_a_cursor_past_the_end_to_a_page_inside() {
-        // No cursor: the view starts at the first page-aligned item, or 0 once the old page is past the list.
-        let within = fit(Cursor { at: None, count: 10, per_page: 3, first: 5 }, 10, 3);
-        assert_eq!(within.first, 3);
-        let past = fit(Cursor { at: None, count: 5, per_page: 3, first: 12 }, 5, 3);
-        assert_eq!(past, Cursor { at: None, count: 5, per_page: 3, first: 0 });
-        // A cursor beyond the list's end lands on the last item, on its own page.
-        let beyond = fit(Cursor { at: Some(9), count: 10, per_page: 2, first: 8 }, 5, 2);
-        assert_eq!(beyond, Cursor { at: Some(4), count: 5, per_page: 2, first: 4 });
+    fn fit_holds_the_view_inside_the_list_whatever_the_cursor() {
+        // No cursor: the view stays where it was (to the pixel), held inside the content.
+        let within = Cursor { at: None, first: 5, shift: 400, ..Cursor::new(10, 3) }.fitted(10, 3, 0);
+        assert_eq!((within.first, within.shift), (5, 400));
+        let past = Cursor { at: None, first: 12, ..Cursor::new(5, 3) }.fitted(5, 3, 0);
+        assert_eq!((past.first, past.shift), (2, 0), "the view ends at the last row, not past it");
+        // A cursor beyond the list's end lands on the last item, shown whole.
+        let beyond = Cursor { at: Some(9), first: 8, ..Cursor::new(10, 2) }.fitted(5, 2, 0);
+        assert_eq!((beyond.at, beyond.first), (Some(4), 3));
     }
 
     #[test]

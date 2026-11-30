@@ -295,7 +295,10 @@ fn a_slots_color_is_its_whole_box() {
             let (margin, gap, tall, focus) = (t.get_margin(), t.get_gap(), t.get_tall_row(), rgb(t.get_focus()));
             let (across, down) = if mode == "grid" { (4., 3.) } else { (1., 1.) };
             let top = 48. + margin + tall + gap;
-            let cw = (f.screen.w as f32 - 2. * margin - (across - 1.) * gap) / across;
+            // A list bank of 12 is longer than the view it shows, so the scroll bar's lane narrows each row at its right end
+            // (issue #269); a grid of 12 fits its view and holds its full width.
+            let lane = if mode == "list" { t.get_scroll_lane() + t.get_scroll_gap() } else { 0. };
+            let cw = (f.screen.w as f32 - 2. * margin - (across - 1.) * gap - lane) / across;
             let ch = if mode == "grid" { (f.screen.h as f32 - top - margin - (down - 1.) * gap) / down } else { t.get_touch() + 2. * margin };
             // A slot's box: its left, top, width and height.
             let cell = |i: usize| (margin + (i % across as usize) as f32 * (cw + gap), top + (i / across as usize) as f32 * (ch + gap), cw, ch);
@@ -392,9 +395,82 @@ fn the_setlist_has_no_footer_and_no_sidebar() {
     let (margin, touch, gap) = (t.get_margin(), t.get_touch(), t.get_gap());
     let y = (48. + margin + t.get_tall_row() + gap + touch / 2.) as usize;
     let px = |x: usize| f.screen.pixels[y * f.screen.w + x];
-    let (left, right, outside) = (px(margin as usize + 30), px(f.screen.w - margin as usize - 30), px(1));
+    // A bank of 30 is longer than a view, so the scroll bar's lane narrows the row at its right end (issue #269): the
+    // row's fill holds to the lane's left edge.
+    let lane = t.get_scroll_lane() + t.get_scroll_gap();
+    let (left, right, outside) = (px(margin as usize + 30), px(f.screen.w - margin as usize - lane as usize - 30), px(1));
     assert_eq!((left.r, left.g, left.b), (right.r, right.g, right.b), "the row's fill at both ends");
     assert_ne!((left.r, left.g, left.b), (outside.r, outside.g, outside.b), "and it is the row's, not the background");
+}
+
+// A bank longer than the view shows the shared scroll bar in its lane at the right edge, and the bar or a finger drag puts the
+// view where it is asked (continuously, in thousandths of a row), the cursor dropped as a finger scroll does and kept on a shown
+// row by the dial; a bank that fits shows no bar. Issue #269's "a dialog with more rows than fit".
+#[test]
+fn a_bank_longer_than_the_view_shows_a_scroll_bar_and_drag_scrolls_it() {
+    // A grid view of 4 across and 3 down holds 12: a bank of 20 is five rows in a view of three.
+    let mut f = on_setlist("setlist-over-grid", 2, "grid", 1, 20);
+    f.screen.frame(); // the view's size is the component's, known after a frame
+    f.screen.frame();
+    let t = f.screen.ui.global::<Theme>();
+    let s = state(&f);
+    assert!(s.get_count() > s.get_slots_per_view(), "the bank is longer than the view: {} slots, {} shown", s.get_count(), s.get_slots_per_view());
+    assert_eq!(f.screen.ui.get_setlist_bar_w(), t.get_scroll_lane(), "a longer bank shows the bar");
+    assert_eq!(s.get_rows_view(), 3000, "the grid's view is its three rows");
+    // A tap on the bar or a finger drag asks for the view at a place: the view goes there, the cursor drops.
+    s.invoke_scrolled(2000);
+    let s = state(&f);
+    assert_eq!(s.get_offset(), 2000, "a scroll to the last three rows");
+    assert_eq!(s.get_view(), "9–20 of 20");
+    assert_eq!(slots(&f).len(), 12, "the last view shows the last 12 of the bank");
+    assert!(slots(&f).iter().all(|r| !r.cursor), "a finger scroll leaves no cursor");
+    assert_eq!(s.get_count(), 20, "the bank's count is unchanged");
+    s.invoke_scrolled(500);
+    assert_eq!(state(&f).get_offset(), 500, "half a row is a place too");
+    assert_eq!(slots(&f).len(), 16, "four rows show, the first and the last in part");
+    s.invoke_scrolled(9000);
+    assert_eq!(state(&f).get_offset(), 2000, "past the end: the last row's foot at the view's");
+    // The dial keeps the cursor on a shown row: moves to the last slot keep it in view.
+    shell::act(Action::Move { pane: Some(1), by: 1 }); // the first move shows the cursor
+    shell::act(Action::Move { pane: Some(1), by: 19 }); // to the last slot
+    let s = state(&f);
+    let shown = slots(&f);
+    let at = shown.iter().position(|r| r.cursor).expect("a move shows the cursor on a shown row");
+    assert_eq!(s.get_offset(), 2000, "the view follows the cursor to the last row");
+    assert_eq!(shown[at].number, 20, "the cursor is on the last slot, in the shown view");
+    // A bank that fits the view shows no bar.
+    let mut f = on_setlist("setlist-fit-grid", 2, "grid", 1, 12);
+    f.screen.frame();
+    f.screen.frame();
+    let s = state(&f);
+    assert!(s.get_count() <= s.get_slots_per_view(), "a bank that fits the view: {} slots, {} shown", s.get_count(), s.get_slots_per_view());
+    assert_eq!(f.screen.ui.get_setlist_bar_w(), 0., "a bank that fits shows no bar");
+}
+
+// And in the list display: a bank of 30 is longer than the rows a view holds, so the bar shows there too, a drag puts the view
+// where it asks, and a bank that fits shows none.
+#[test]
+fn a_list_bank_longer_than_its_view_shows_the_bar_too() {
+    let mut f = on_setlist("setlist-over-list", 2, "list", 1, 30);
+    f.screen.frame();
+    f.screen.frame();
+    let t = f.screen.ui.global::<Theme>();
+    let s = state(&f);
+    assert!(s.get_count() * 1000 > s.get_rows_view(), "the bank is longer than the view");
+    assert_eq!(f.screen.ui.get_setlist_bar_w(), t.get_scroll_lane(), "a longer bank shows the bar");
+    s.invoke_scrolled(7250);
+    let s = state(&f);
+    assert_eq!(s.get_offset(), 7250, "the view is where it was asked, a quarter into a row");
+    assert!(slots(&f).iter().all(|r| !r.cursor), "a finger scroll leaves no cursor");
+    s.invoke_scrolled(99_000);
+    assert_eq!(state(&f).get_offset(), 30_000 - s.get_rows_view(), "the end: the last slot whole at the foot");
+    // A bank that fits shows no bar.
+    let mut f = on_setlist("setlist-fit-list", 2, "list", 1, 3);
+    f.screen.frame();
+    f.screen.frame();
+    let s = state(&f);
+    assert!(s.get_count() <= s.get_slots_per_view());
+    assert_eq!(f.screen.ui.get_setlist_bar_w(), 0., "a bank that fits shows no bar");
 }
 
 // Pictures (target/screens/setlist-*.png): the list and the grid with the dropdowns closed, and the banks' dropdown
@@ -543,9 +619,12 @@ fn names_are_large_and_nothing_overlaps() {
         assert_eq!(state(&f).get_slots_per_view(), per_view, "the rows a list view holds at {scale}");
         let t = f.screen.ui.global::<Theme>();
         let (headline, column) = (t.get_headline() * scale, (t.get_touch() + 2. * t.get_pad()) * scale);
+        // A bank of 30 is longer than the view, so the row is narrowed by the scroll bar's lane (issue #269): the name is
+        // measured clear of it.
+        let lane = (t.get_scroll_lane() + t.get_scroll_gap()) * scale;
         for i in [0, 3] {
             let (x, y, w, h) = slot_box(&f, scale, 0, i);
-            let name = bands(&f, (x + column, y + 4., w - column - 8., h - 8.), true);
+            let name = bands(&f, (x + column, y + 4., w - column - lane - 8., h - 8.), true);
             assert_eq!(name.len(), 1, "{scale} row {i}: one line: {name:?}");
             let drawn = name[0].1 as f32;
             assert!(drawn >= 0.85 * headline && drawn >= 1.4 * 16. * scale, "{scale} row {i}: its name is drawn {drawn} px high (the headline size is {headline} px, the old body {} px)", 16. * scale);

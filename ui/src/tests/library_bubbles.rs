@@ -80,7 +80,7 @@ fn bubbles_show_many_entries_to_a_line() {
             assert!(p.line < g.line || p.x + p.w <= g.x + 0.01, "no two overlap");
         }
     }
-    assert!(lib.get_side_per_view() >= 6);
+    assert!(lib.get_side_rows().row_count() >= 6);
     // The same press back: lines again, as at first.
     press_view_button(&mut s);
     assert!(!lib.get_bubbles());
@@ -279,23 +279,18 @@ fn the_bubbles_view_scrolled_shows_lines_that_fit_its_own_start() {
     let ui = s.ui();
     let lib = ui.global::<LibraryState>();
     assert!(lib.get_bubbles());
-    let (total, per) = (lib.get_side_total(), lib.get_side_per_view().max(1));
-    eprintln!("d3 before: total lines {total}, the first view holds {per} ({} screens)", total / per);
-    assert!(total >= 3 * per, "the fixture holds three screens of lines: {total} lines, {per} a view");
     let side = lib.get_side_height();
-    let shown_fit = |ui: &Shell| {
+    let total = lib.get_side_total();
+    assert!(total as f32 >= 3. * side, "the fixture holds three screens of lines: {total} px in a view of {side}");
+    // The cursor's bubble is wholly in the view wherever the dial has taken it (the least scroll shows it), and the bubbles
+    // at the edges may show in part.
+    let cursor_whole = |ui: &Shell| {
         let lib = ui.global::<LibraryState>();
-        let geo = lib.get_side_geo();
-        let side = lib.get_side_height();
-        let mut past = Vec::new();
-        for i in 0..geo.row_count() {
+        let (rows, geo, side) = (lib.get_side_rows(), lib.get_side_geo(), lib.get_side_height());
+        (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.cursor)).all(|i| {
             let g = geo.row_data(i).unwrap();
-            if g.y + g.h > side + 0.5 {
-                let r = lib.get_side_rows().row_data(i).map(|r| r.label.to_string()).unwrap_or_default();
-                past.push(format!("{r}@{i} y={:.0} h={:.0} bottom={:.0}", g.y, g.h, g.y + g.h));
-            }
-        }
-        (past.len(), format!("{} of {} shown past the bottom ({side:.0}): {}", past.len(), geo.row_count(), past.join("; ")))
+            g.y >= -0.5 && g.y + g.h <= side + 0.5
+        })
     };
     // To the last bubble by the dial: every tag is reached along the way (down from the bar's stop is the list, left
     // from there is the sidebar).
@@ -309,51 +304,35 @@ fn the_bubbles_view_scrolled_shows_lines_that_fit_its_own_start() {
                 reached.insert(label);
             }
         }
-        let (past, _msg) = shown_fit(&ui);
-        assert_eq!(past, 0, "dialed, {_msg}");
+        assert!(cursor_whole(&ui), "the dial's bubble is wholly in the view");
         shell::act(Action::Move { pane: None, by: 1 });
     }
     assert!(reached.len() == names.len(), "the dial reaches every tag bubble: {} of {}", reached.len(), names.len());
-    eprintln!("d3 after dial to the end: first {}", lib.get_side_first());
-    // The last tag is on the last line and whole.
+    // The last tag is on the last line and whole, the view at the content's end.
     let last_tag = format!("tag{:03}", names.len() - 1);
-    let geo = lib.get_side_geo();
-    let rows = lib.get_side_rows();
-    let at = (0..geo.row_count()).find(|&i| rows.row_data(i).map(|r| r.label == last_tag.as_str()).unwrap_or(false)).expect("the last tag is shown");
-    let g = geo.row_data(at).unwrap();
-    assert!(g.y + g.h <= side + 0.5, "the last bubble is whole: y {} h {} of {side}", g.y, g.h);
-    // By a track tap: the scroll bar's seek at the very bottom asks for a first from the per-view it holds; drag it down
-    // until the view stops moving (the true end), exactly as a touch drag converges. Every view it lands on shows whole lines.
-    let mut reachable = -1;
-    let mut guard = 0;
-    loop {
-        let u = s.ui();
-        let lib = u.global::<LibraryState>();
-        let t = lib.get_side_total();
-        let p = lib.get_side_per_view().max(1);
-        let last = (t - p) / p * p; // the seek, f = 1 (a tap at the very bottom)
-        if last == reachable {
-            break;
-        }
-        reachable = last;
-        eprintln!("d3 track tap to first={last} (per-view {p})");
-        lib.invoke_side_scrolled(last);
-        s.serve();
-        s.f.screen.frame();
-        s.f.screen.frame();
-        let (past, msg) = shown_fit(&ui);
-        assert_eq!(past, 0, "track tap to first={last}, {msg}");
-        guard += 1;
-        assert!(guard < 10, "the track tap does not settle at an end");
-    }
+    let foot_of_last_tag = |ui: &Shell| {
+        let lib = ui.global::<LibraryState>();
+        let (geo, rows) = (lib.get_side_geo(), lib.get_side_rows());
+        let at = (0..geo.row_count()).find(|&i| rows.row_data(i).map(|r| r.label == last_tag.as_str()).unwrap_or(false)).expect("the last tag is shown");
+        let g = geo.row_data(at).unwrap();
+        g.y + g.h
+    };
+    assert!((foot_of_last_tag(&ui) - side).abs() <= 0.5, "the last bubble's foot is the view's: {} of {side}", foot_of_last_tag(&ui));
+    // By a track tap or a drag of the thumb to the bottom: the bar asks for the end, and the view goes exactly there, the
+    // last bubble's foot at the view's, whatever the content's height.
+    lib.invoke_side_scrolled(0);
+    s.serve();
+    s.f.screen.frame();
+    s.f.screen.frame();
+    assert_eq!(lib.get_side_offset(), 0, "the thumb at the top");
+    lib.invoke_side_scrolled(total * 1000);
+    s.serve();
+    s.f.screen.frame();
+    s.f.screen.frame();
     let u = s.ui();
     let lib = u.global::<LibraryState>();
-    assert_eq!(lib.get_side_first(), reachable, "the drag ended at the last view");
-    let geo = lib.get_side_geo();
-    let rows = lib.get_side_rows();
-    let at = (0..geo.row_count()).find(|&i| rows.row_data(i).map(|r| r.label == last_tag.as_str()).unwrap_or(false)).expect("the last tag is shown after tapping to the end");
-    let g = geo.row_data(at).unwrap();
-    assert!(g.y + g.h <= side + 0.5, "the last bubble is whole after a track tap: y {} h {} of {side}", g.y, g.h);
+    assert_eq!(lib.get_side_offset(), ((total as f32 - side) * 1000.) as i32, "the view ends exactly at the content's end");
+    assert!((foot_of_last_tag(&u) - side).abs() <= 0.5, "the last bubble is whole at the foot after the end: {} of {side}", foot_of_last_tag(&u));
 }
 
 /// A Library with one installed library (`display`, `count` Performances in it) and six tagged Performances, at the

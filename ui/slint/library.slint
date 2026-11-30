@@ -52,13 +52,11 @@ export global LibraryState {
     // The list with the sidebar at its left (the kinds), else the list as the other screens have it.
     in property <bool> list-only;
     in property <[SettingData]> side-rows;
+    // The sidebar's content height in pixels and how far it is scrolled, in thousandths of a pixel (scrolling is continuous).
     in property <int> side-total;
-    in property <int> side-first;
-    in-out property <int> side-per-view: 1;
-    // The height of the lines the sidebar's view shows (the Rust layout's): the scroll bar's track.
-    in-out property <length> side-view-h: 0px;
+    in property <int> side-offset;
     callback side-tapped(int);
-    callback side-scrolled(int);
+    callback side-scrolled(int); // the view's offset, in thousandths of a pixel
     callback side-resized();
 }
 
@@ -213,18 +211,16 @@ export component Library inherits Rectangle {
     property <length> side-height: max(0px, root.content-height - Theme.footer(LibraryState.compact) - Theme.gap);
     // Bubbles are as far apart as the dense gap (a joined theme has no gap between its lines, but pills are apart).
     property <length> step-gap: LibraryState.bubbles ? Theme.dense(Theme.gap, LibraryState.compact) : root.gap;
-    // The lines that fit are the Rust layout's (their heights vary: a heading is compact); it writes them to the state, read here.
-    property <int> side-per-view: LibraryState.side-per-view;
+    // The sidebar's view: all the room its lines have (they vary in height: a heading is compact), in thousandths of a pixel.
+    property <int> side-view: round(root.side-height / 1px * 1000);
     // A finger drag on a sidebar entry scrolls it (the anchor the drag began at, its line pitch), as a list's row drag does.
     property <bool> sd-on: false;
-    property <int> sd-first0: 0;
+    property <int> sd-off0: 0;
     property <length> sd-y0: 0px;
-    property <length> sd-pitch: Theme.touch + root.step-gap;
     function sd-move(dy: length) {
-        if (!root.sd-on) { root.sd-on = true; root.sd-first0 = LibraryState.side-first; root.sd-y0 = dy; }
-        let up = round((root.sd-y0 - dy) / root.sd-pitch);
-        let target = max(0, min(root.sd-first0 + up, LibraryState.side-total - 1));
-        if (target != LibraryState.side-first) { LibraryState.side-scrolled(target); }
+        if (!root.sd-on) { root.sd-on = true; root.sd-off0 = LibraryState.side-offset; root.sd-y0 = dy; }
+        let target = max(0, min(LibraryState.side-total * 1000 - root.side-view, root.sd-off0 + round((root.sd-y0 - dy) / 1px * 1000)));
+        if (target != LibraryState.side-offset) { LibraryState.side-scrolled(target); }
     }
     function sd-end() {
         root.sd-on = false;
@@ -234,7 +230,7 @@ export component Library inherits Rectangle {
     property <length> side-room: max(0px, root.side-width - (LibraryState.bubbles || root.side-long ? Theme.scroll-lane + Theme.scroll-gap : 0px));
     changed side-room => { LibraryState.side-room = root.side-room; LibraryState.side-resized(); }
     changed side-height => { LibraryState.side-height = root.side-height; LibraryState.side-resized(); }
-    property <bool> side-long: LibraryState.side-total > root.side-per-view;
+    property <bool> side-long: LibraryState.side-total * 1000 > root.side-view;
     out property <length> side-track-h: side-bar.height;
     init => {
         LibraryState.side-room = root.side-room;
@@ -382,31 +378,39 @@ export component Library inherits Rectangle {
         }
     }
     // The sidebar: one line an entry, or bubbles that wrap; a heading over each section.
-    for row[i] in LibraryState.side-rows: Rectangle {
-        property <SideGeo> geo: LibraryState.side-geo[i];
-        x: Theme.margin + (LibraryState.bubbles ? self.geo.x : 0px);
-        y: root.content-y + (LibraryState.bubbles ? self.geo.y : i * (Theme.touch + root.step-gap));
-        width: LibraryState.bubbles ? self.geo.w : root.side-room;
-        height: LibraryState.bubbles ? self.geo.h : Theme.touch;
-        if row.kind == 4: Heading {
-            width: parent.width;
-            height: parent.height;
-            data: row;
-            tapped => { LibraryState.side-tapped(i); }
-        }
-        if row.kind != 4 && !LibraryState.bubbles: Row {
-            width: parent.width;
-            height: parent.height;
-            data: row;
-            tapped => { LibraryState.side-tapped(i); }
-            drag-move(dy) => { root.sd-move(dy); }
-            drag-end() => { root.sd-end(); }
-        }
-        if row.kind != 4 && LibraryState.bubbles: Pill {
-            width: parent.width;
-            height: parent.height;
-            data: row;
-            tapped => { LibraryState.side-tapped(i); }
+    // The entries made are those near the view; each is placed by the pixel offset (the Rust layout's) and cut at the view's edges.
+    Rectangle {
+        x: Theme.margin;
+        y: root.content-y;
+        width: root.side-width;
+        height: root.side-height;
+        clip: true;
+        for row[i] in LibraryState.side-rows: Rectangle {
+            property <SideGeo> geo: LibraryState.side-geo[i];
+            x: LibraryState.bubbles ? self.geo.x : 0px;
+            y: self.geo.y;
+            width: LibraryState.bubbles ? self.geo.w : root.side-room;
+            height: LibraryState.bubbles ? self.geo.h : Theme.touch;
+            if row.kind == 4: Heading {
+                width: parent.width;
+                height: parent.height;
+                data: row;
+                tapped => { LibraryState.side-tapped(i); }
+            }
+            if row.kind != 4 && !LibraryState.bubbles: Row {
+                width: parent.width;
+                height: parent.height;
+                data: row;
+                tapped => { LibraryState.side-tapped(i); }
+                drag-move(dy) => { root.sd-move(dy); }
+                drag-end() => { root.sd-end(); }
+            }
+            if row.kind != 4 && LibraryState.bubbles: Pill {
+                width: parent.width;
+                height: parent.height;
+                data: row;
+                tapped => { LibraryState.side-tapped(i); }
+            }
         }
     }
     side-bar := ScrollBar {
@@ -414,10 +418,10 @@ export component Library inherits Rectangle {
         x: Theme.margin + root.side-width - Theme.scroll-lane;
         y: root.content-y;
         width: Theme.scroll-lane;
-        height: min(root.side-height, LibraryState.side-view-h);
+        height: root.side-height;
         total: LibraryState.side-total;
-        first: LibraryState.side-first;
-        per-view: root.side-per-view;
-        scrolled(first) => { LibraryState.side-scrolled(first); }
+        offset: LibraryState.side-offset;
+        view: root.side-view;
+        scrolled(to) => { LibraryState.side-scrolled(to); }
     }
 }

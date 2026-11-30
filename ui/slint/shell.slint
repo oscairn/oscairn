@@ -91,12 +91,13 @@ export component Shell inherits Window {
         height: parent.height - root.content-top;
         visible: root.screen == 0;
     }
-    Setlist {
+    setlist := Setlist {
         y: root.content-top;
         width: parent.width;
         height: parent.height - root.content-top;
         visible: root.screen == 1;
     }
+    out property <length> setlist-bar-w: setlist.bar-w;
     Play {
         y: root.content-top;
         width: parent.width;

@@ -136,6 +136,7 @@ pub fn fit_to_window() {
 pub fn tall(ui: &Shell) {
     if !FIT.with(|f| f.get()) {
         ui.global::<crate::PartState>().set_rows_per_view(30);
+        ui.global::<crate::PartState>().set_rows_view(30000);
         ui.global::<crate::PartState>().set_info_per_view(30);
     }
 }
@@ -985,7 +986,8 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     let rows = |f: &Fixture| f.screen.ui.global::<SetlistState>().get_slots().iter().collect::<Vec<_>>();
     let per_view = f.screen.ui.global::<SetlistState>().get_slots_per_view() as usize;
     assert!(per_view >= 5, "a list view holds {per_view}");
-    assert_eq!((rows(&f).len(), rows(&f)[0].title.as_str(), f.screen.ui.global::<SetlistState>().get_name().as_str()), (per_view, "Song 0", "Friday"));
+    let made = (f.screen.ui.global::<SetlistState>().get_rows_view() as usize).div_ceil(1000); // the rows at least partly in view
+    assert_eq!((rows(&f).len(), rows(&f)[0].title.as_str(), f.screen.ui.global::<SetlistState>().get_name().as_str()), (made, "Song 0", "Friday"));
     f.screen.frame();
     f.screen.save("setlist");
     assert_eq!(f.screen.frame(), None, "at rest");
@@ -1006,10 +1008,11 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     assert_eq!(cursor(&f), Some(1));
     let repainted = f.screen.frame().unwrap();
     assert!(repainted.3 <= 2 * 56 + 4 + 2, "a move repaints the two rows: {repainted:?}");
-    // The dial, on the pane last touched: past the view, a whole view on, never scrolled.
+    // The dial, on the pane last touched: past the view, the view scrolls by the least that shows the cursor's slot whole (the
+    // second slot of the list is the first the view has left, so the cursor sits on the row after the last whole one).
     let pv = per_view as i64;
     f.navigation(nav(0, 2, pv, 0, 0));
-    assert_eq!((cursor(&f), rows(&f)[0].number as usize), (Some(1), per_view + 1), "the next view, the cursor on its second row");
+    assert_eq!((cursor(&f), rows(&f)[0].number as usize), (Some(per_view), 2), "the view moved one row, the cursor on slot {}", per_view + 2);
     assert!(f.screen.ui.get_screen() == 1 && rows(&f).iter().all(|r| !r.playing), "nothing opened by moving");
     // Confirm on pane 1: that slot opens.
     f.navigation(nav(0, 2, pv, 1, 0));
@@ -1020,7 +1023,7 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     f.screen.ui.global::<SetlistState>().invoke_tapped_slot(4);
     f.reply(&first, json!({"result": {}}));
     let next = f.engine.request();
-    assert_eq!(next["params"]["id"].as_str(), Some(&*format!("p{}", per_view + 4)), "the last one chosen");
+    assert_eq!(next["params"]["id"].as_str(), Some("p5"), "the last one chosen: the view starts at the second slot, its fifth row"); // a tap names a row of the view
     // Busy (another client's long request): tried again, and it opens.
     f.reply(&next, json!({"error": {"code": -32009, "message": "busy"}}));
     std::thread::sleep(crate::client::BUSY_RETRY + std::time::Duration::from_millis(50)); // asked again after the pause, by the shell's timer
@@ -1824,6 +1827,7 @@ mod light_theme;
 mod chrome;
 mod handover;
 mod owner;
+mod scroll;
 mod library_layout;
 mod library_bubbles;
 mod library_compact;

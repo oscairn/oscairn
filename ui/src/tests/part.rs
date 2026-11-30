@@ -382,10 +382,13 @@ fn part_on_the_shell() {
     ui.global::<HomeState>().invoke_tapped(0);
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     assert_eq!(ui.get_screen(), 4);
-    assert_eq!(rows(&ui).len(), 12);
+    assert_eq!(ui.global::<crate::PartState>().get_rows_per_view(), 12, "twelve whole rows fit at 720 px");
+    assert_eq!(rows(&ui).len(), 13, "and a thirteenth shows in part");
     shell::act(Action::End(1));
     shell::act(Action::End(1));
-    assert_eq!(rows(&ui).iter().map(|r| (r.0.as_str(), r.2)).collect::<Vec<_>>(), [("Plugin", false), ("Name", false), ("Remove part", true)], "the cursor turned the view");
+    let all = rows(&ui);
+    let shown = all.iter().map(|r| (r.0.as_str(), r.2)).collect::<Vec<_>>();
+    assert_eq!(shown[shown.len() - 3..], [("Plugin", false), ("Name", false), ("Remove part", true)], "the cursor scrolled the view to the end: {shown:?}");
     // Rename from the shell: a press on Name opens the keyboard over the list; typing goes to it
     // alone (End finds Done), Done sends parts.name and the commit; Cancel closes it with nothing sent.
     shell::act(Action::Move { pane: None, by: -1 });
@@ -530,6 +533,7 @@ fn part_info_scrolls_by_the_right_knob() {
     graph["parts"][0]["chain"] = json!(chain);
     let mut part = crate::part::Screen::new(&s.ui);
     ui.global::<crate::PartState>().set_rows_per_view(20);
+    ui.global::<crate::PartState>().set_rows_view(20000);
     ui.global::<crate::PartState>().set_info_per_view(6);
     part.graph(&graph);
     part.open(10);
@@ -558,6 +562,7 @@ fn the_part_list_keeps_the_cursor_in_view_and_shows_a_scroll_bar() {
     let ui = &s.ui;
     let mut part = part_screen(&s, &part_graph(), 10); // a notes part: its settings fill two pages
     ui.global::<crate::PartState>().set_rows_per_view(4);
+    ui.global::<crate::PartState>().set_rows_view(4000);
     part.shown(); // fit to the small view
     let p = ui.global::<crate::PartState>();
     let count = p.get_total();
@@ -592,6 +597,7 @@ fn the_devices_dialog_keeps_the_cursor_in_view_and_shows_a_scroll_bar() {
     let inputs: Vec<serde_json::Value> = (0..20).map(|i| json!({"source": i, "name": format!("Input {i}"), "kind": "usb", "port": i})).collect();
     part.endpoints(&json!({"midiInputs": inputs}));
     ui.global::<crate::PartState>().set_rows_per_view(4);
+    ui.global::<crate::PartState>().set_rows_view(4000);
     part.shown();
     // Open the devices dialog.
     mv(&mut part, 5);

@@ -323,25 +323,34 @@ fn the_rows_a_view_holds_fill_the_height_and_the_cursor_turns_the_view() {
     let ui = &s.ui;
     let names = |ui: &Shell| rows(ui).into_iter().map(|r| r.0).collect::<Vec<_>>();
     let view = |ui: &Shell| ui.global::<PartsState>().get_view().to_string();
-    assert_eq!((names(ui), view(ui).as_str()), (vec!["Keys".to_string(), "Low".to_string()], "Parts 1–2 of 7"));
+    let (offset, area) = (|ui: &Shell| ui.global::<PartsState>().get_offset(), ui.global::<PartsState>().get_area_height());
+    // Two rows fit whole and a third shows in part under them; the count line names the whole ones.
+    assert_eq!((names(ui), view(ui).as_str()), (vec!["Keys".to_string(), "Low".to_string(), "Pad".to_string()], "Parts 1–2 of 7"));
+    // A page moves the view by its height, to the pixel, and Page Down at the end holds it there.
     p.act(Action::Page(1));
-    assert_eq!((names(ui), view(ui).as_str()), (vec!["Pad".to_string(), "Empty".to_string()], "Parts 3–4 of 7"));
-    p.act(Action::Page(1));
-    assert_eq!(names(ui), ["Reverb", "Delay"]);
-    assert_eq!(ui.global::<PartsState>().get_rows().iter().map(|r| r.heading).collect::<Vec<_>>(), [true, false], "the heading above the first bus");
-    p.act(Action::Page(1));
-    assert_eq!(names(ui), ["Shared · Master FX"]);
-    p.act(Action::Page(1));
-    assert_eq!(names(ui), ["Shared · Master FX"], "held at the last view");
-    p.act(Action::Page(-3));
-    assert_eq!(names(ui)[0], "Keys");
-    // The cursor down the rows: past the second row it turns the view, and the cell is kept.
+    assert_eq!(offset(ui), (area * 1000.) as i32, "a view on");
+    assert!(view(ui).as_str() > "Parts 1", "the count line follows: {}", view(ui));
+    for _ in 0..8 {
+        p.act(Action::Page(1));
+    }
+    let total = ui.global::<PartsState>().get_total() as f32;
+    assert_eq!(offset(ui), ((total - area) * 1000.) as i32, "held at the end: the last row's foot at the view's");
+    assert_eq!(names(ui).last().map(String::as_str), Some("Shared · Master FX"), "the last row is reachable");
+    assert_eq!(view(ui), "Parts 6–7 of 7", "the last two whole");
+    p.act(Action::Page(-9));
+    assert_eq!((offset(ui), names(ui)[0].as_str()), (0, "Keys"));
+    // The cursor down the rows: past the second row the view scrolls by the row the cursor needs, and the cell is kept.
     p.act(Action::Move { pane: Some(0), by: 1 });
     mv(&mut p, Some(0), 2);
     p.act(Action::Arrow { dx: 0, dy: 1 });
     assert_eq!(cursor(ui), Some((1, 2)));
+    assert_eq!(offset(ui), 0, "the second row is whole: the view stays");
     p.act(Action::Arrow { dx: 0, dy: 1 });
-    assert_eq!((names(ui), cursor(ui)), (vec!["Pad".to_string(), "Empty".to_string()], Some((0, 2))), "the next view, the cursor on its first row");
+    let (row, cell) = cursor(ui).unwrap();
+    assert_eq!((names(ui)[row].as_str(), cell), ("Pad", 2), "the third row has the cursor, the cell kept");
+    let pitch = ui.global::<PartsState>().get_row_pitch();
+    assert!(offset(ui) > 0 && (offset(ui) as f32) < pitch * 1000., "scrolled by less than a row: {}", offset(ui));
+    assert!(((offset(ui) as f32 / 1000.) + area - (3. * pitch - ui.global::<crate::Theme>().get_gap())).abs() < 1.5, "by exactly the third row's overflow");
     p.act(Action::End(-1));
     assert_eq!((names(ui)[0].as_str(), cursor(ui)), ("Keys", Some((0, 0))));
     // A view with the cursor in it stays when the window changes size: the rows it holds follow the height.
@@ -359,27 +368,28 @@ fn the_list_scrolls_a_list_longer_than_a_view() {
     let mut s = Screen::sized(1280, 312);
     let mut p = parts_screen(&mut s, &parts_graph());
     let ui = &s.ui;
-    let (total, per) = {
+    let (total, area) = {
         let st = ui.global::<PartsState>();
-        assert!(st.get_total() > st.get_per_view(), "a longer list shows the scroll bar: {} rows, {} in a view", st.get_total(), st.get_per_view());
-        (st.get_total(), st.get_per_view() as usize)
+        assert!(st.get_total() as f32 > st.get_area_height(), "a longer list shows the scroll bar: {} px of rows in a view of {}", st.get_total(), st.get_area_height());
+        (st.get_total(), st.get_area_height())
     };
-    // A cursor on the first part; the bar or a drag asked for the last row: the view turns to the whole
-    // view that holds it and the cursor sits on a shown row of it.
+    // A cursor on the first part; the bar or a drag asked for the end: the view goes exactly there (the last row's foot at
+    // the view's), not a page, and the cursor sits on a shown row.
     mv(&mut p, Some(0), 1);
-    let before = ui.global::<PartsState>().get_first();
-    p.scroll_to(total - 1);
+    p.scroll_to(total * 1000);
     let st = ui.global::<PartsState>();
-    assert!(st.get_first() > before, "a scroll near the end turned the view further: first {} then {}", before, st.get_first());
-    let at = rows(ui).iter().position(|r| r.2 >= 0).expect("the cursor is on a shown row");
-    assert!(at < st.get_per_view() as usize, "the cursor is on a shown row (row {at} of {})", st.get_per_view());
-    assert!((st.get_first() as usize + per) >= total as usize, "the view holds the row the scroll asked for, near the end");
-    // A scroll back to the first view: the cursor returns to a shown row of it.
+    let want = ((total as f32 - area) * 1000.) as i32;
+    assert!((st.get_offset() - want).abs() <= 1, "the view ends at the last row's foot: offset {} want {want}", st.get_offset());
+    assert!(rows(ui).iter().any(|r| r.2 >= 0), "the cursor is on a shown row");
+    // Between two rows is a place too: a partial row shows at the top.
+    p.scroll_to(1000);
+    assert_eq!(ui.global::<PartsState>().get_offset(), 1000);
+    assert!(ui.global::<PartsState>().get_shift() > 0.0, "a partial row shows at the top");
+    // A scroll back to the top: the cursor returns to a shown row of it.
     p.scroll_to(0);
     let st = ui.global::<PartsState>();
-    assert_eq!(st.get_first(), 0, "a scroll to the first view");
-    let at = rows(ui).iter().position(|r| r.2 >= 0).expect("a scroll keeps the cursor on a shown row");
-    assert!(at < st.get_per_view() as usize, "the cursor is on a shown row (row {at})");
+    assert_eq!(st.get_offset(), 0, "a scroll to the top");
+    assert!(rows(ui).iter().any(|r| r.2 >= 0), "a scroll keeps the cursor on a shown row");
 }
 
 // No parts: the words the JUCE page has, the buttons stay.

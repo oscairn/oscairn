@@ -31,7 +31,10 @@ export global MenuState {
     // the bar asks for a view, as the shared lists do.
     in property <int> total;
     in property <int> first;
-    callback scrolled(int);
+    // How far the view is past `first` in thousandths of a row (scrolling is continuous), and the view's height in the same.
+    in property <int> shift;
+    in-out property <int> rows-view: 1000;
+    callback scrolled(int); // the view's offset, in thousandths of a row
     callback resized();
     callback tapped(int); // a row of the view
     callback back(); // up a level, or closes at the first
@@ -46,6 +49,7 @@ component Entry inherits Section {
     // the vertical offset since the press), not a tap; a press and a release within the threshold are a tap.
     callback drag-move(length);
     callback drag-end();
+    // The finger's place in the window: a scroll moves the row under it.
     property <length> press-y: 0px;
     property <bool> armed: false;
     property <bool> dragging: false;
@@ -54,7 +58,7 @@ component Entry inherits Section {
     if !data.head: TouchArea {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.press-y = self.mouse-y;
+                root.press-y = self.absolute-position.y + self.mouse-y;
                 root.armed = true;
                 root.dragging = false;
             } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -68,13 +72,13 @@ component Entry inherits Section {
         }
         moved => {
             if (root.armed && !root.dragging) {
-                let dy = self.mouse-y - root.press-y;
+                let dy = self.absolute-position.y + self.mouse-y - root.press-y;
                 if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                     root.dragging = true;
                 }
             }
             if (root.dragging) {
-                root.drag-move(self.mouse-y - root.press-y);
+                root.drag-move(self.absolute-position.y + self.mouse-y - root.press-y);
             }
         }
     }
@@ -113,26 +117,29 @@ export component Menu inherits Rectangle {
     property <length> panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
     property <length> available: self.height - 2 * Theme.margin - header - footer - 2 * Theme.gap;
     property <int> per-view: max(1, floor((available + gap) / (Theme.touch + gap)));
-    property <int> shown: min(MenuState.rows.length, per-view);
-    property <length> panel-height: header + footer + 2 * Theme.gap + max(1, shown) * Theme.touch + max(0, shown - 1) * gap;
+    property <length> pitch: Theme.touch + gap;
+    // The view: the whole list while it fits, else all the room, the rows scrolled continuously through it.
+    property <length> view-h: max(Theme.touch, min(available, MenuState.total * pitch - gap));
+    property <int> view: round((view-h + gap) / pitch * 1000);
+    property <length> panel-height: header + footer + 2 * Theme.gap + view-h;
     // The scroll bar's lane at the list's right edge, when the list is longer than the view; the rows are narrower by it.
-    property <bool> long: MenuState.total > per-view;
+    property <bool> long: MenuState.total * 1000 > view;
     property <length> lane: long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     // A finger drag on a list row scrolls the view (as the shared lists' drag does): the anchor and the row pitch.
     property <bool> dz-on: false;
-    property <int> dz-first0: 0;
+    property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
-    property <length> dz-pitch: Theme.touch + root.gap;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-first0 = MenuState.first; root.dz-y0 = dy; }
-        let up = round((root.dz-y0 - dy) / root.dz-pitch);
-        let target = max(0, min(root.dz-first0 + up, MenuState.total - 1));
-        if (target != MenuState.first) { MenuState.scrolled(target); }
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = MenuState.first * 1000 + MenuState.shift; root.dz-y0 = dy; }
+        let target = max(0, min(MenuState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
+        if (target != MenuState.first * 1000 + MenuState.shift) { MenuState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
     changed per-view => { MenuState.rows-per-view = per-view; MenuState.resized(); }
+    changed view => { MenuState.rows-view = view; MenuState.resized(); }
     init => {
         MenuState.rows-per-view = per-view;
+        MenuState.rows-view = view;
         MenuState.resized();
     }
     background: Theme.scrim;
@@ -182,26 +189,33 @@ export component Menu inherits Rectangle {
             text: "▼";
             clicked => { MenuState.turn(1); }
         }
-        for row[i] in MenuState.rows: Entry {
+        // The rows near the view (the model starts at `first`), each placed by the pixel offset and cut at the view's edges.
+        Rectangle {
             x: Theme.pad-tight;
-            y: root.header + root.gap + i * (Theme.touch + root.gap);
+            y: root.header + root.gap;
             width: parent.width - 2 * Theme.pad-tight - root.lane;
-            height: Theme.touch;
-            data: row;
-            tapped => { MenuState.tapped(i); }
-            drag-move(dy) => { root.dz-move(dy); }
-            drag-end() => { root.dz-end(); }
+            height: root.view-h;
+            clip: true;
+            for row[i] in MenuState.rows: Entry {
+                y: i * root.pitch - MenuState.shift * root.pitch / 1000;
+                width: parent.width;
+                height: Theme.touch;
+                data: row;
+                tapped => { MenuState.tapped(i); }
+                drag-move(dy) => { root.dz-move(dy); }
+                drag-end() => { root.dz-end(); }
+            }
         }
         bar := ScrollBar {
             visible: root.long;
             x: parent.width - Theme.scroll-lane - Theme.pad-tight;
             y: root.header + root.gap;
             width: Theme.scroll-lane;
-            height: parent.height - root.header - root.footer - 2 * root.gap;
+            height: root.view-h;
             total: MenuState.total;
-            first: MenuState.first;
-            per-view: root.per-view;
-            scrolled(page) => { MenuState.scrolled(page); }
+            offset: MenuState.first * 1000 + MenuState.shift;
+            view: root.view;
+            scrolled(to) => { MenuState.scrolled(to); }
         }
         Text {
             x: Theme.pad;

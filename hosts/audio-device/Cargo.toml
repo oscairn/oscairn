@@ -1,0 +1,29 @@
+# The audio devices of the engine on cpal (hosts/README.md, `audio-device/`): a shared library the engine loads
+# (hosts/audio/CpalBackend.cpp), so that its Rust runtime stays apart from the engine core's. Its own lock, built by CMake
+# as the UI is: offline against OSCAIRN_UI_VENDOR's directory source on a device, from the registry elsewhere.
+[package]
+name = "oscairn-audio-device"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+cpal = "0.18"
+midir = "0.11"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "none" # not cargo's: macOS's strip leaves a library the loader refuses (a misaligned string pool); the release scripts and Buildroot strip

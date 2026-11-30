@@ -45,6 +45,10 @@ namespace oscairn::standalone::json
         bool has(std::string_view key) const;
         /// The member `key`; void when this is not an object or has none.
         const Value& operator[](std::string_view key) const;
+        /// Whether this is a string equal to `s`.
+        bool operator==(std::string_view s) const { return kind_ == Kind::String && text_ == s; }
+        /// The array's element `i`; void when this is not an array or has none.
+        const Value& operator[](size_t i) const;
 
         static Value fromTree(const json_value_s* v);
 
@@ -82,6 +86,12 @@ namespace oscairn::standalone::json
         static const Value none;
         for(const auto& m : members_) if(m.name == key) return m.value;
         return none;
+    }
+
+    inline const Value& Value::operator[](size_t i) const
+    {
+        static const Value none;
+        return i < items_.size() ? items_[i] : none;
     }
 
     inline Value Value::fromTree(const json_value_s* v)

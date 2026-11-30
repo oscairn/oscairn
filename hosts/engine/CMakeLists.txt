@@ -5,7 +5,6 @@ add_executable(oscairn_engine_host)
 set_target_properties(oscairn_engine_host PROPERTIES OUTPUT_NAME "oscairn-engine")
 target_sources(oscairn_engine_host PRIVATE main.cpp)
 target_compile_definitions(oscairn_engine_host PRIVATE
-    JUCE_WEB_BROWSER=0 JUCE_MODAL_LOOPS_PERMITTED=1
     OSCAIRN_PLUGIN_DIR="$<TARGET_FILE_DIR:oscairn_step_sequencer>"
     OSCAIRN_PLUGIN_WORKER_PATH="$<TARGET_FILE:oscairn-plugin-worker>"
     OSCAIRN_PLUGIN_SCAN_PATH="$<TARGET_FILE:oscairn-plugin-scan>")
@@ -14,7 +13,7 @@ add_dependencies(oscairn_engine_host oscairn_step_sequencer oscairn_basic_synth 
 install(TARGETS oscairn_engine_host RUNTIME DESTINATION bin)
 
 # The engine's audio timing over an interval, from its socket (tools/engine-timing): plain C++, no
-# JUCE, installed with the engine.
+# the audio libraries, installed with the engine.
 add_executable(oscairn-engine-timing ${PROJECT_SOURCE_DIR}/tools/engine-timing/engine_timing.cpp)
 target_include_directories(oscairn-engine-timing PRIVATE ${PROJECT_SOURCE_DIR}/core/plugin-host/include ${PROJECT_SOURCE_DIR}/core/control/src)
 target_include_directories(oscairn-engine-timing SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/core/control/third_party)
@@ -36,7 +35,6 @@ endif()
 add_executable(oscairn_engine_pump_test)
 set_target_properties(oscairn_engine_pump_test PROPERTIES OUTPUT_NAME "Oscairn Engine Pump Test")
 target_sources(oscairn_engine_pump_test PRIVATE tests/pump.cpp)
-target_compile_definitions(oscairn_engine_pump_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
 target_link_libraries(oscairn_engine_pump_test PRIVATE oscairn_audio_host oscairn_control_socket)
 # As core/CMakeLists.txt: sanitizers and CI's virtual machines cannot keep real time, so the test checks behavior only.
 if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")

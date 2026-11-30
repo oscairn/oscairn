@@ -3,8 +3,20 @@
 Programs built on the core: a file renderer, a live audio/MIDI engine and a desktop UI.
 
 - `render/`: `oscairn-render`, the headless file renderer used in CI.
-- `audio/`: shared JUCE 9 audio/MIDI adapter. It opens the default audio output and all
-  MIDI inputs, converts arrival timestamps, and services the JUCE-free core `Session`.
+- `audio/`: shared audio/MIDI adapter. It opens the audio output (cpal, through `audio-device/`,
+  behind the `AudioBackend` interface of `AudioBackend.h`) and all MIDI inputs and outputs (midir through the
+  same library, on the desktops, and ALSA raw MIDI where a Linux kernel has no sequencer),
+  converts arrival timestamps, and services the JUCE-free core `Session` from its own main loop
+  (`ControlLoop.h`: it sleeps until a request wakes it or the next 5 ms tick).
+- `audio-device/`: the audio devices on Rust's cpal, a shared library (`liboscairn_audio_device`)
+  the engine loads from beside the program (`CpalBackend.cpp`; an `OSCAIRN_AUDIO_DEVICE_LIB` path
+  overrides it). A C table (`include/oscairn_audio_device.h`) lists devices (names as the hint
+  describes them, or an ALSA address), asks what a device offers, opens a stream stopped and counts its
+  xruns; the device thread converts the engine's planar floats to the device's format (f32, i32 or i16)
+  with everything allocated when the stream opens, and a duplex stream's input crosses a lock-free ring.
+  MIDI ports, by identifier and name, are listed, opened as a receiving callback or a sending connection, and
+  noticed coming and going by a poll of the library's own. Its tests (`audio-device-cargo`) run without a device, with a counting allocator proving a callback
+  allocates nothing. Its own `Cargo.lock`; the device bundle builds it offline from `oscairn-ui-crates`.
   On Linux without the ALSA sequencer it reads ALSA raw MIDI devices itself (`RawMidi.h`,
   parsed by `MidiStream.h`) into the same path.
   The startup Performance has two parts: Synth (the keys play the Basic Synth into the
@@ -24,7 +36,7 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
   session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
-  which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). These still use `juce_core` (JSON, files, strings), no JUCE UI module; removing that is the non-UI JUCE batch (#281, #283).
+  which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). They use the core's JSON and `std::filesystem`, no JUCE.
 - `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/rust-ui.md), "On a computer")
   is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
@@ -103,8 +115,8 @@ misses or event drops. Jacob confirmed distinct sounds and working overlap on Oc
 
 ### Audio buffer size
 
-Desktop builds request **128 frames** when opening the default device through JUCE.
-JUCE selects a supported size if the device cannot provide that request; the startup
+Desktop builds request **128 frames** when opening the default device.
+The device library clamps it to a size the device supports if it cannot provide that request; the startup
 log reports the actual size and notes any difference. Sample rate still uses the
 device/backend default. At 48 kHz, 128 frames span about 2.67 ms, excluding other
 device/driver latency.
@@ -282,7 +294,7 @@ monitored; connect them explicitly through the control API. That API can also co
 plugin main/aux/sidechain ports and direct input-to-output routes.
 
 The adapter opens a contiguous physical channel prefix through the highest selected
-index, so callback channel indices agree across JUCE backends. Unselected captured
+index, so callback channel indices agree across backends. Unselected captured
 channels are ignored and unselected outputs are cleared. The adapter passes selected
 capture pointers into the graph, which copies capture once before processing. Playback
 is staged until rendering completes, preserving aliased duplex buffers. Renderers must
@@ -308,14 +320,14 @@ options come with it: `--device-channels N` opens all N of the device's channels
 direction used, mapped or not (a TDM link's slots), with every unmapped one kept silent, and
 `--sample-rate HZ` asks for that rate and refuses to start at another. On Linux,
 `--output-device` and `--input-device` also take an ALSA address (`hw:1,0`) or PCM name: the
-engine opens the device JUCE lists by that name hint's description. ALSA lists `hw` devices only
-with `defaults.namehint.extended on`, which the OS image sets in `/etc/asound.conf`; elsewhere,
-put that line in `~/.asoundrc` to name a `hw:` address. On macOS they take a Core Audio device's name, as before.
+engine opens that device (cpal lists the hardware cards itself, so no `defaults.namehint.extended`
+is needed to name a `hw:` address) and lists it by the hint's description, as before: the description's lines
+joined by "; ". On macOS they take a Core Audio device's name, as before.
 For example, the FANTOM-07's profile gives
 `--output-device hw:1,0 --audio-outputs 0,1 --device-channels 6 --sample-rate 48000`.
 
 `--audio null`, on the desktop or `oscairn-engine`, opens the null device instead of any real one
-(`NullDevice.h`): a thread of its own plays the engine's callback at the pace of its rate and
+(`NullBackend.h`): a thread of its own plays the engine's callback at the pace of its rate and
 buffer (48 kHz unless `--sample-rate` says; the buffer as `--buffer-frames` or the profile asks),
 and the sound goes nowhere, so meters, the transport, workers and deadlines run as on a device. It
 opens no MIDI input or output either (its controllers' Mackie Control and feedback ports
@@ -361,10 +373,8 @@ process crash and reconnect, without using an audio device; the live GUI/listeni
 is still separate.
 
 
-The first live run exposed a macOS console-loop issue: `runDispatchLoop()` returned
-immediately without an `NSApplication`. The helper now pumps `runDispatchLoopUntil()`
-in bounded intervals, keeping JUCE timers and native device events active without a
-GUI application. Screenshots also check that reopened tempo controls display the engine's
+The engine's main thread runs `AudioEngine::run` (`ControlLoop.h`), no JUCE loop: on macOS a
+console program has no `NSApplication`, which the loop JUCE gave it needed. Screenshots also check that reopened tempo controls display the engine's
 current tempo. The smoke test is silent; it does not establish perceptual audio quality
 or test physical MIDI inputs.
 

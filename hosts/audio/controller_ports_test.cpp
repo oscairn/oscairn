@@ -10,9 +10,13 @@
 #include "ControllerPorts.h"
 #include "oscairn/json_rpc.h"
 #include "oscairn/session.h"
-#include <juce_core/juce_core.h>
+#include "../common/Json.h"
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
 
 using namespace oscairn;
 
@@ -20,21 +24,26 @@ int main()
 {
     int failures = 0;
     auto check = [&](bool ok, const std::string& what) { std::fprintf(stderr, "%s: %s\n", ok ? "ok" : "FAIL", what.c_str()); if(!ok) ++failures; };
-    const auto root = juce::File::createTempFile("oscairn-controller-ports");
-    const auto data = root.getChildFile("data"), configuration = root.getChildFile("config");
-    data.createDirectory(); configuration.createDirectory();
-    ::setenv("OSCAIRN_DATA_HOME", data.getFullPathName().toRawUTF8(), 1);
-    ::setenv("OSCAIRN_CONFIG_HOME", configuration.getFullPathName().toRawUTF8(), 1);
+    namespace fs = std::filesystem;
+    using Value = standalone::json::Value;
+    const auto root = fs::temp_directory_path() / ("oscairn-controller-ports-" + std::to_string(::getpid()));
+    const auto data = root / "data", configuration = root / "config";
+    fs::create_directories(data); fs::create_directories(configuration);
+    ::setenv("OSCAIRN_DATA_HOME", data.c_str(), 1);
+    ::setenv("OSCAIRN_CONFIG_HOME", configuration.c_str(), 1);
+    auto slurp = [](const fs::path& file) { std::ifstream in(file, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    auto spit = [](const fs::path& file, const std::string& text) { std::ofstream(file, std::ios::binary | std::ios::trunc) << text; };
+    auto replaced = [](std::string s, const std::string& from, const std::string& to) { for(size_t at = 0; (at = s.find(from, at)) != std::string::npos; at += to.size()) s.replace(at, from.size(), to); return s; };
 
     // A second profile for the SMK37 (custom firmware, its duplicate port not ignored), given as a file.
     std::string stock;
     for(const auto& [id, json] : standalone::builtInProfiles()) if(id == "smk37-elite") stock = json;
-    const auto custom = root.getChildFile("smk37-custom.json");
-    custom.replaceWithText(juce::String(stock).replace("\"smk37-elite\"", "\"smk37-elite-custom\"").replace("(stock firmware)", "(custom firmware)").replace("\"ignore\": true", "\"ignore\": false"));
-    const std::vector<std::string> files{custom.getFullPathName().toStdString()};
+    const auto custom = root / "smk37-custom.json";
+    spit(custom, replaced(replaced(replaced(stock, "\"smk37-elite\"", "\"smk37-elite-custom\""), "(stock firmware)", "(custom firmware)"), "\"ignore\": true", "\"ignore\": false"));
+    const std::vector<std::string> files{custom.string()};
     // The choices as the app kept them before the engine did.
-    const auto old = configuration.getChildFile("controller-profiles.json");
-    old.replaceWithText(R"({"SMK-37 Elite -Master": ["smk37-elite-custom"]})");
+    const auto old = configuration / "controller-profiles.json";
+    spit(old, R"({"SMK-37 Elite -Master": ["smk37-elite-custom"]})");
     const std::vector<std::string> inputs{"IAC Bus 1", "SMK-37 Elite -Private", "SMK-37 Elite -Master", "SMK-37 Elite -MCP"};
 
     bool refused = false;
@@ -42,8 +51,8 @@ int main()
     check(refused, "a device's profile is refused as a controller's");
 
     auto ports = std::make_unique<host::ControllerPorts>(files);
-    const auto kept = data.getChildFile("controllers.json");
-    check(kept.existsAsFile() && kept.loadFileAsString().contains("smk37-elite-custom") && old.existsAsFile(), "the app's choices taken over into the data folder, its file left as it was");
+    const auto kept = data / "controllers.json";
+    check(fs::is_regular_file(kept) && slurp(kept).find("smk37-elite-custom") != std::string::npos && fs::is_regular_file(old), "the app's choices taken over into the data folder, its file left as it was");
     ports->setInputs(inputs);
 
     Session session(48000, 128);
@@ -57,13 +66,15 @@ int main()
     int id = 0;
     auto call = [&](JsonRpc& to, const std::string& method, const std::string& params = "{}") {
         const auto reply = to.dispatch(R"({"jsonrpc":"2.0","id":)" + std::to_string(++id) + R"(,"method":")" + method + R"(","params":)" + params + "}");
-        return juce::JSON::parse(juce::String(reply.value_or("")));
+        Value v;
+        standalone::json::parse(reply.value_or(""), v);
+        return v;
     };
-    auto port = [&](const juce::var& reply, const juce::String& name) {
-        for(const auto& p : *reply["result"]["inputs"].getArray()) if(p["name"] == name) return p;
-        return juce::var();
+    auto port = [&](const Value& reply, const std::string& name) {
+        for(const auto& p : reply["result"]["inputs"].items()) if(p["name"] == name) return p;
+        return Value();
     };
-    auto ids = [](const juce::var& list) { juce::StringArray out; if(const auto* a = list.getArray()) for(const auto& v : *a) out.add(v.toString()); return out.joinIntoString(","); };
+    auto ids = [](const Value& list) { std::string out; for(const auto& v : list.items()) out += (out.empty() ? "" : ",") + v.toString(); return out; };
 
     auto listed = call(rpc, "controllers.inputs");
     check(listed["result"]["inputs"].size() == 4, "every input listed, in the system's order");
@@ -96,7 +107,7 @@ int main()
     chosen = port(call(rpc, "controllers.choose", R"({"input":"SMK-37 Elite -Master","automatic":true})"), "SMK-37 Elite -Master");
     check(bool(chosen["automatic"]) && ids(chosen["playing"]) == "smk37-elite", "Automatic: the first that fits");
     auto refusal = call(rpc, "controllers.choose", R"({"input":"SMK-37 Elite -Master","profiles":["nonesuch"]})");
-    check(int(refusal["error"]["code"]) == -32602 && refusal["error"]["message"].toString().contains("nonesuch"), "an unknown profile refused: " + refusal["error"]["message"].toString().toStdString());
+    check(int(refusal["error"]["code"]) == -32602 && refusal["error"]["message"].toString().find("nonesuch") != std::string::npos, "an unknown profile refused: " + refusal["error"]["message"].toString());
     refusal = call(rpc, "controllers.choose", R"({"input":"SMK-37 Elite -Master","profiles":["smk37-elite"],"automatic":true})");
     check(int(refusal["error"]["code"]) == -32602, "profiles and automatic together refused");
     call(rpc, "controllers.choose", R"({"input":"SMK-37 Elite -Master","profiles":["smk37-elite-custom"]})");
@@ -113,11 +124,11 @@ int main()
     iac = port(call(rpc, "controllers.ignore", R"({"input":"IAC Bus 1","ignored":true})"), "IAC Bus 1");
     played = ports->applied();
     check(bool(iac["ignored"]) && ports->changes() > changes && std::find(played.ignored.begin(), played.ignored.end(), "IAC Bus 1") != played.ignored.end(), "a port ignored is left out");
-    check(port(call(rpc, "controllers.ignore", R"({"input":"SMK-37 Elite -MCP","ignored":true})"), "SMK-37 Elite -MCP")["ignored"], "a second");
+    check(bool(port(call(rpc, "controllers.ignore", R"({"input":"SMK-37 Elite -MCP","ignored":true})"), "SMK-37 Elite -MCP")["ignored"]), "a second");
     check(!bool(port(call(rpc, "controllers.ignore", R"({"input":"SMK-37 Elite -MCP","ignored":false})"), "SMK-37 Elite -MCP")["ignored"]), "and unignored");
 
     // A restart: the choices and the ignored port kept; the app's file, changed since, not taken over again.
-    old.replaceWithText(R"({"SMK-37 Elite -Master": []})");
+    spit(old, R"({"SMK-37 Elite -Master": []})");
     session.setControllerHost({});
     ports = std::make_unique<host::ControllerPorts>(files);
     ports->setInputs(inputs);
@@ -133,7 +144,7 @@ int main()
         for(const auto& [method, params] : {std::pair<std::string, std::string>{"controllers.inputs", "{}"}, {"controllers.choose", R"({"input":"IAC Bus 1","automatic":true})"}, {"controllers.ignore", R"({"input":"IAC Bus 1","ignored":false})"}})
         {
             const auto reply = call(app, method, params);
-            check(int(reply["error"]["code"]) == -32008 && reply["error"]["message"].toString().contains("system"), method + " refused to an app without system: " + reply["error"]["message"].toString().toStdString());
+            check(int(reply["error"]["code"]) == -32008 && reply["error"]["message"].toString().find("system") != std::string::npos, method + " refused to an app without system: " + reply["error"]["message"].toString());
         }
         check(bool(port(listed, "IAC Bus 1")["ignored"]) && bool(port(call(rpc, "controllers.inputs"), "IAC Bus 1")["ignored"]), "and nothing changed");
         JsonRpc settings(session);
@@ -144,7 +155,7 @@ int main()
     session.setControllerHost({});
     check(int(call(rpc, "controllers.inputs")["error"]["code"]) == -32005, "a session without them refuses, saying so");
 
-    root.deleteRecursively(false);
+    fs::remove_all(root);
     if(failures) std::fprintf(stderr, "%d failed\n", failures);
     return failures ? 1 : 0;
 }

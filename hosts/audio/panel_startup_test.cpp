@@ -9,14 +9,16 @@
 // is.
 //   oscairn-panel-startup-test PLUGIN-DIR MAP
 #include "AudioEngine.h"
+#include "../common/Json.h"
 #include "oscairn/json_rpc.h"
 #include "oscairn/panel_reader.h"
 
-#include <juce_events/juce_events.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -26,7 +28,7 @@ namespace
 {
     int failures = 0;
     void check( bool ok, const std::string& what ) { std::fprintf( stderr, "%s: %s\n", ok ? "ok" : "FAIL", what.c_str() ); if( !ok ) ++failures; }
-    void settle( int ms ) { juce::MessageManager::getInstance()->runDispatchLoopUntil( ms ); }
+    void settle( oscairn::host::AudioEngine& engine, int ms ) { engine.pump( std::chrono::milliseconds( ms ) ); }
 
     struct Run { size_t groups = 0; int played = 0; double level = -1; };
     Run sweep( const std::string& plugins, const oscairn::PanelMap& map, bool profile )
@@ -37,10 +39,12 @@ namespace
         oscairn::host::AudioEngine engine( plugins, config );
         auto& session = dynamic_cast<oscairn::Session&>( engine.control() );
         oscairn::JsonRpc rpc( engine.control() );
-        settle( 50 );
+        settle( engine, 50 );
         Run run;
         const auto got = rpc.dispatch( R"({"jsonrpc":"2.0","id":1,"method":"controllers.get"})" ).value_or( "" );
-        run.groups = size_t( juce::JSON::parse( got )["result"]["positions"].size() );
+        oscairn::standalone::json::Value parsed;
+        oscairn::standalone::json::parse( got, parsed );
+        run.groups = parsed["result"]["positions"].size();
         int fds[2];
         if( ::pipe( fds ) != 0 ) { check( false, "a pipe" ); return run; }
         std::atomic<int> played = 0, heard = 0;
@@ -59,9 +63,9 @@ namespace
             for( int v = 0; v <= 127; v += 8 ) slider( v );
             slider( 127 );
             for( int v = 120; v >= 64; v -= 8 ) slider( v );
-            for( int i = 0; i < 300 && heard < sent; ++i ) settle( 10 );
+            for( int i = 0; i < 300 && heard < sent; ++i ) settle( engine, 10 );
             check( heard == sent, "every slider message read: " + std::to_string( heard.load() ) + " of " + std::to_string( sent ) );
-            settle( 100 ); // the control thread applies what the reader's thread played
+            settle( engine, 100 ); // the control thread applies what the reader's thread played
         }
         ::close( fds[0] ); ::close( fds[1] );
         run.played = played;
@@ -73,11 +77,10 @@ namespace
 int main( int argc, char** argv )
 {
     if( argc != 3 ) { std::fprintf( stderr, "usage: oscairn-panel-startup-test PLUGIN-DIR MAP\n" ); return 2; }
-    juce::ScopedJuceInitialiser_GUI juce;
-    const auto root = juce::File::createTempFile( "oscairn-panel-startup" );
-    root.getChildFile( "data" ).createDirectory(); root.getChildFile( "config" ).createDirectory();
-    ::setenv( "OSCAIRN_DATA_HOME", root.getChildFile( "data" ).getFullPathName().toRawUTF8(), 1 );
-    ::setenv( "OSCAIRN_CONFIG_HOME", root.getChildFile( "config" ).getFullPathName().toRawUTF8(), 1 );
+    const auto root = std::filesystem::temp_directory_path() / ( "oscairn-panel-startup-" + std::to_string( ::getpid() ) );
+    std::filesystem::create_directories( root / "data" ); std::filesystem::create_directories( root / "config" );
+    ::setenv( "OSCAIRN_DATA_HOME", ( root / "data" ).c_str(), 1 );
+    ::setenv( "OSCAIRN_CONFIG_HOME", ( root / "config" ).c_str(), 1 );
     try
     {
         std::ifstream in( argv[2] ); std::stringstream text; text << in.rdbuf();
@@ -91,7 +94,7 @@ int main( int argc, char** argv )
                "slider 1 picked up at the top and plays the Synth part's level, down to 64 of 127: " + std::to_string( after.level ) + " (" + std::to_string( after.played ) + " moves played)" );
     }
     catch( const std::exception& e ) { check( false, e.what() ); }
-    root.deleteRecursively();
+    std::filesystem::remove_all( root );
     if( failures ) return 1;
     std::printf( "panel startup: the engine alone plays slider 1 on the Synth part's level\n" );
     return 0;

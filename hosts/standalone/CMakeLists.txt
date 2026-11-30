@@ -1,4 +1,4 @@
-# Desktop app: the engine helper by default; --connect reaches a running one.
+# Desktop app: no window. It starts the engine helper (--connect reaches a running one) and the Rust UI, and quits when the UI ends.
 juce_add_gui_app(oscairn_standalone
     PRODUCT_NAME "Oscairn"
     COMPANY_NAME "Oscairn"
@@ -9,47 +9,7 @@ juce_add_gui_app(oscairn_standalone
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Oscairn uses selected audio inputs for live instruments, effects and routing.")
 
-juce_add_binary_data(oscairn_standalone_layouts SOURCES
-    layouts/desktop.json
-    layouts/kick-screen.json
-    layouts/modx-m-screen.json)
-
-# Icons (Lucide, ISC: icons/LICENSE).
-juce_add_binary_data(oscairn_standalone_icons HEADER_NAME IconData.h NAMESPACE IconData SOURCES
-    icons/plus.svg
-    icons/undo-2.svg
-    icons/redo-2.svg
-    icons/square-arrow-out-up-right.svg
-    icons/list.svg
-    icons/star.svg
-    icons/chevron-down.svg
-    icons/chevron-right.svg
-    icons/check.svg
-    icons/house.svg
-    icons/arrow-left.svg
-    icons/piano.svg
-    icons/library-big.svg
-    icons/list-music.svg
-    icons/layout-grid.svg
-    icons/settings.svg
-    icons/octagon-x.svg
-    icons/ellipsis-vertical.svg
-    icons/layers.svg
-    icons/circle.svg
-    icons/history.svg
-    icons/audio-lines.svg
-    icons/tags.svg
-    icons/chevrons-down-up.svg
-    icons/keyboard-music.svg
-    # Oscairn's mark (branding/README.md) and its alternate; Icons.h names the one shown.
-    ../../branding/mark-on-dark.svg
-    ../../branding/mark-on-light.svg
-    ../../branding/mark-mono.svg
-    ../../branding/mark-hills-on-dark.svg
-    ../../branding/mark-hills-on-light.svg
-    ../../branding/mark-hills-mono.svg)
-
-target_sources(oscairn_standalone PRIVATE Main.cpp DeviceScreen.cpp PaintCounter.cpp Engine.cpp Layout.cpp Panel.cpp SoundPickerModel.cpp Theme.cpp PluginBrowser.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp Splash.cpp Recording.cpp TextKeyboard.cpp)
+target_sources(oscairn_standalone PRIVATE Main.cpp Engine.cpp SoundPickerModel.cpp DesktopProfile.cpp)
 target_compile_definitions(oscairn_standalone PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:oscairn_standalone,JUCE_PRODUCT_NAME>"
@@ -61,11 +21,7 @@ target_link_libraries(oscairn_standalone PRIVATE
     oscairn_audio_host
     oscairn_host_process
     oscairn_control_socket
-    oscairn_standalone_layouts
-   
-    oscairn_standalone_icons
-    juce::juce_audio_utils
-    juce::juce_gui_extra
+    juce::juce_events
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 set(bundled_plugins oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn_lfo oscairn_transpose oscairn_midi_delay oscairn_splitters)
@@ -104,69 +60,11 @@ if(NOT APPLE)
     install(DIRECTORY ../common/themes/ DESTINATION share/oscairn/themes)
 endif()
 
-juce_add_console_app(oscairn_theme_test PRODUCT_NAME "Oscairn Theme Test")
-target_sources(oscairn_theme_test PRIVATE tests/theme.cpp Theme.cpp Splash.cpp)
-target_link_libraries(oscairn_theme_test PRIVATE oscairn_standalone_icons juce::juce_gui_extra juce::juce_recommended_config_flags)
-target_compile_definitions(oscairn_theme_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-add_test(NAME desktop-theme COMMAND oscairn_theme_test "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes" "${CMAKE_CURRENT_SOURCE_DIR}/theme-examples/midnight")
-
-# The app runs every plugin in a worker, and lists their presets through the scan helper, so its
-# tests do too (the budget allows for these threads' ordinary scheduling, as in the other worker tests).
-set(worker_environment "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>" "OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>" "OSCAIRN_WORKER_BUDGET_US=50000")
+# The real app executable, launched with a stub in place of oscairn-ui: starts the engine and the Rust UI, quits when it ends
+# (no window, no audio or MIDI device).
 find_package(Python3 COMPONENTS Interpreter QUIET)
-# On-screen text entry (RFC 0019): the keyboard that comes up over a text field on a screen with no typing keyboard.
-juce_add_console_app(oscairn_text_keyboard_test PRODUCT_NAME "Oscairn Text Keyboard Test")
-target_sources(oscairn_text_keyboard_test PRIVATE tests/text_keyboard.cpp TextKeyboard.cpp SavePerformance.cpp DesktopProfile.cpp Launcher.cpp Recording.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
-target_link_libraries(oscairn_text_keyboard_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
-target_compile_definitions(oscairn_text_keyboard_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-add_test(NAME text-keyboard COMMAND oscairn_text_keyboard_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>" "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")
-set_tests_properties(text-keyboard PROPERTIES TIMEOUT 120 ENVIRONMENT "${worker_environment}" RUN_SERIAL TRUE)
-# The list cursor (a panel's dial and knobs, or the arrow keys, over a list's rows): moves without opening, confirms, panes,
-# pages, the paint it costs, and the engine's navigation from a device's map reaching it, against a socket session.
-juce_add_console_app(oscairn_list_cursor_test PRODUCT_NAME "Oscairn List Cursor Test")
-target_sources(oscairn_list_cursor_test PRIVATE tests/list_cursor.cpp PaintCounter.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
-target_link_libraries(oscairn_list_cursor_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
-target_compile_definitions(oscairn_list_cursor_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-add_test(NAME desktop-list-cursor COMMAND oscairn_list_cursor_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>" "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")
-set_tests_properties(desktop-list-cursor PROPERTIES TIMEOUT 120 ENVIRONMENT "${worker_environment}" RUN_SERIAL TRUE) # counts frames against the clock: alone
-# Unsaved changes asked about before quitting and before the Library opens another, against a socket session.
-juce_add_console_app(oscairn_desktop_quit_test PRODUCT_NAME "Oscairn Desktop Quit Test")
-target_sources(oscairn_desktop_quit_test PRIVATE tests/desktop_quit.cpp DesktopProfile.cpp SavePerformance.cpp Launcher.cpp Recording.cpp Panel.cpp Layout.cpp Engine.cpp Theme.cpp SoundPickerModel.cpp)
-target_link_libraries(oscairn_desktop_quit_test PRIVATE oscairn_standalone_icons oscairn_audio_host oscairn_host_process oscairn_control_socket juce::juce_audio_utils juce::juce_gui_extra juce::juce_recommended_config_flags)
-target_compile_definitions(oscairn_desktop_quit_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-add_test(NAME desktop-quit COMMAND oscairn_desktop_quit_test "$<TARGET_FILE_DIR:oscairn_step_sequencer>")
-set_tests_properties(desktop-quit PROPERTIES TIMEOUT 60)
-# The real app executable, launched: starts and renders its windows to PNGs (--snapshot), in its own
-# data and config folders under the build tree. A crash at launch (as the Apps menu's null pointer
-# was) fails here; the tests above host components in-process and never run Main.cpp's startup.
 if(Python3_Interpreter_FOUND)
-    add_test(NAME desktop-launch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_launch.py"
-        $<TARGET_FILE:oscairn_standalone> "${CMAKE_CURRENT_BINARY_DIR}/launch")
-    set_tests_properties(desktop-launch PROPERTIES TIMEOUT 420)
-    # The Rust UI as the app's child, and the display handed back (a stub in place of oscairn-ui; no window).
     add_test(NAME desktop-rust-ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_rust_ui.py"
         $<TARGET_FILE:oscairn_standalone> "${CMAKE_CURRENT_BINARY_DIR}/rust-ui")
     set_tests_properties(desktop-rust-ui PROPERTIES TIMEOUT 300)
 endif()
-# Linux: the app's X11 window image leaves no SysV shared-memory segment behind when the app is
-# killed, quits or is resized, on an Xvfb of the test's own (skipped without Xvfb).
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
-    add_test(NAME desktop-xshm-segments COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_xshm_segments.py"
-        $<TARGET_FILE:oscairn_standalone> "${CMAKE_CURRENT_BINARY_DIR}/xshm-segments")
-    set_tests_properties(desktop-xshm-segments PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
-endif()
-# macOS: no test here shows a window on the screen of whoever runs it (tests/hidden_windows.mm,
-# loaded into each test).
-if(APPLE)
-    add_library(oscairn_hidden_windows SHARED tests/hidden_windows.mm)
-    target_link_libraries(oscairn_hidden_windows PRIVATE "-framework AppKit")
-    get_property(window_tests DIRECTORY PROPERTY TESTS)
-    set_property(TEST ${window_tests} APPEND PROPERTY ENVIRONMENT "DYLD_INSERT_LIBRARIES=$<TARGET_FILE:oscairn_hidden_windows>")
-endif()
-
-# Popups on a device's screen, at its window's scale (RFC 0019): menus, alerts and lists one touch target tall.
-juce_add_console_app(oscairn_popups_test PRODUCT_NAME "Oscairn Popups Test")
-target_sources(oscairn_popups_test PRIVATE tests/popups.cpp Theme.cpp DesktopProfile.cpp)
-target_link_libraries(oscairn_popups_test PRIVATE oscairn_standalone_icons oscairn_audio_host juce::juce_gui_extra juce::juce_recommended_config_flags)
-target_compile_definitions(oscairn_popups_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-add_test(NAME desktop-popups COMMAND oscairn_popups_test "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes")

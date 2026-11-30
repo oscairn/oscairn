@@ -739,7 +739,7 @@ What stops when Roland's app is stopped, from what it was seen to do:
   and every text field (the Library's search, names, tags, repository addresses) brings up an
   on-screen keyboard along the bottom of the screen, taking under 55% of its height with 44-unit
   (6.5 mm) keys ([RFC 0019](rfcs/0019-adaptive-ui.md#text-entry)). Checked off screen by
-  `text-keyboard`; on the instrument, untried.
+  the JUCE app's `text-keyboard` test (deleted, #285; the Rust UI has its own keyboard); on the instrument, untried.
 - **One window on the screen.** Under Roland's Weston 6.0.1 with Xwayland, the first run showed
   the window offset with a border at the top and left and its right and bottom edges off the
   screen: Weston's window manager put it in a frame with a 32-pixel shadow margin. The Plugins
@@ -1045,8 +1045,8 @@ been measured (XTest input goes in after the touch matrix, and screenshots read 
 picture before it is turned).
 
 Shared memory: each app killed (SIGKILL or SIGTERM; a normal quit freed it) left its 3.7 MB X11
-window image behind as a SysV segment, 90 of them (315 MiB, swap full) on November 13; JUCE is
-patched (`hosts/juce-patches`) to mark the segment for removal once the X server has attached it.
+window image behind as a SysV segment, 90 of them (315 MiB, swap full) on November 13; JUCE was
+patched to mark the segment for removal once the X server had attached it, and the JUCE window is gone (#285).
 `oscairn-fantom-start` also removes segments ended processes left (key 0, attached nowhere, its
 user's, creator gone) with `ipcrm`, so a crash loop cannot fill memory that way again.
 
@@ -1067,12 +1067,6 @@ the screen's `"ui"` option and `OSCAIRN_UI` are gone) makes
   90 degrees, the one the bundle's `xorg.conf` gives the X server) and runs `udevadm trigger`. It is
   in `/run`, gone at the next power-on; `oscairn-fantom-stop` removes it. Not checked: that
   Roland's udev reads `/run/udev/rules.d` and that a tap lands where it is drawn.
-- **A screen not yet ported** (Library, Groovebox, Recordings, Settings, and the Performance's Edit;
-  the Performance tile opens Play, which is Rust): the Rust
-  UI ends with status 3 and the app's name in the bundle's `tmp/oscairn-handover`; the UI keeper
-  starts the bundle's Xorg and `Oscairn --connect /run/oscairn/engine.sock --app NAME` with
-  `OSCAIRN_HOME_QUITS=1` (its Home and Back end it), stops Xorg when it ends and starts the Rust
-  UI again. The engine plays on throughout. The keeper's lines in `oscairn-fantom.log` time it.
 - The panel moves the Rust UI's cursors as it does the JUCE app's ([the panel in lists](#the-panel-in-lists)):
   the engine counts the map's `navigate` controls and the shell reads the totals.
 

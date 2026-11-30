@@ -36,7 +36,7 @@ not require preserving experimental pre-release formats now.
 | Native multitimbral instrument | CLAP plus `oscairn.sound-contexts/draft-5` | [Basic Synth](../plugins/basic-synth/basic_synth.cpp), [Test Sampler](../core/engine/tests/test_sampler.cpp), [shared contexts](../core/clap-ext/include/oscairn-clap/sound-contexts-plugin.hpp), [RFC 0005](rfcs/0005-sound-contexts.md) |
 | UI, editor or automation script | Typed `Control` or JSON-RPC over the local Unix socket | [Protocol and schema](control-protocol.md) |
 | New host/application | C++20 `Session` or `Graph`, supplied audio buffers and events | [Core](../core/README.md), [hosts](../hosts/README.md) |
-| Hardware panel/layout | Desktop JSON layouts and device profiles today; timestamped hardware services are proposed | [Layouts](../hosts/standalone/layouts/README.md), [profiles](rfcs/0024-device-profiles.md), [RFC 0004](rfcs/0004-hardware-services.md) |
+| Hardware panel | Device profiles today; timestamped hardware services are proposed | [profiles](rfcs/0024-device-profiles.md), [RFC 0004](rfcs/0004-hardware-services.md) |
 
 VST3 hosting, plugin GUI embedding, a distributable Oscairn SDK,
 automatic DSP/auxiliary-core offloading, and a native DJ deck engine
@@ -254,7 +254,6 @@ FANTOM-0's panel device and print its messages
 | `OSCAIRN_ENGINE_AUDIO_CORES`, `OSCAIRN_WORKER_AUDIO_CORES` | CPU lists for the engine's audio thread and helpers, and for workers' audio threads, each in place of `OSCAIRN_AUDIO_THREAD_CORES` for its side (the profile's `compute.engineAudioCores`, `compute.workerAudioCores`); with `chain` or `pool` each worker process takes one core of the workers' list, round-robin |
 | `OSCAIRN_WORKER_GROUPS` | `0`: nodes sharing a worker process each cross to it on their own. Otherwise (the default) nodes of one process whose audio flows between them render there in one round trip ([RFC 0045's plugin groups](rfcs/0045-audio-scheduling-on-small-devices.md#plugin-groups-2026-11-15)); with a worker per plugin instance nothing is grouped. Read as each plan is made |
 | `OSCAIRN_WORKER_EXTRA_BLOCK` | Experimental, off by default: plugin IDs, comma-separated (`org.oscairn.va,org.oscairn.sampler`). Each instance of a listed plugin in a worker, in real time, renders each block while the engine plays the one before: it is heard exactly one block late, and has its allowance plus a block's period for each block ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Read as each instance loads, fixed for its life; nothing switches it automatically |
-| `OSCAIRN_UI_PAINT_LOG` | `1`: the app and each app process (the Setlist, Settings) write to their logs, once a second, a line for each window that drew: its frames, the pixels painted in them and the milliseconds painting took, each a second (`oscairn: UI paint "<window>": ...`; [RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md)). On macOS the windows then paint with JUCE's software renderer, as on Linux. Unset: nothing is counted |
 | `OSCAIRN_WORKER_REPLY_SECONDS` | Tests: how long a control call waits for a worker |
 | `OSCAIRN_REQUIRE_SOCKET_BIND` | Tests: fail, rather than skip, when local sockets cannot be bound |
 

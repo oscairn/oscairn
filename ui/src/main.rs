@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Oscairn's UI in Rust (docs/rust-ui.md):
-//!   oscairn-ui [--profile ID|FILE] [--socket PATH] [--handover FILE] [--plugins DIR]
+//!   oscairn-ui [--profile ID|FILE] [--socket PATH] [--child] [--plugins DIR]
 //! The profile: a built-in's id or a file (else OSCAIRN_PROFILE; else this computer's). The
 //! engine's control socket: PATH, else /run/oscairn/engine.sock (a device's engine-only start).
-//! With --handover, a screen not yet ported ends the program with status 3 and its name (the
-//! JUCE app's --app) in FILE, for the start script to give the display to the JUCE app.
+//! With --child (the desktop app starts it so), it ends when that app does.
 //! It never ends because the engine is slow or gone: it says so and waits.
 
 mod browser;
@@ -80,14 +79,6 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var_os("SLINT_SCALE_FACTOR").is_none() && profile.scale > 1. {
         std::env::set_var("SLINT_SCALE_FACTOR", profile.scale.to_string());
     }
-    // Started by the desktop app (--handover), on macOS: no Dock icon or menu bar of its own; the app's is the one Oscairn has.
-    #[cfg(target_os = "macos")]
-    if arg("--handover").is_some() {
-        use slint::winit_030::winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        let mut builder = slint::winit_030::winit::event_loop::EventLoop::with_user_event();
-        builder.with_activation_policy(ActivationPolicy::Accessory);
-        slint::BackendSelector::new().backend_name("winit".into()).with_winit_event_loop_builder(builder).select()?;
-    }
     let ui = Shell::new()?;
     let places = theme::Places::found();
     theme::attach(&ui);
@@ -99,7 +90,7 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(target_os = "macos")]
     let orphan = slint::Timer::default();
     #[cfg(target_os = "macos")]
-    if arg("--handover").is_some() {
+    if args.iter().any(|a| a == "--child") {
         let parent = unsafe { libc::getppid() };
         orphan.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
             if unsafe { libc::getppid() } != parent {
@@ -133,17 +124,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch(event));
     };
     shell::set_plugin_dir(arg("--plugins"));
-    let handover = arg("--handover");
-    shell::start(&ui, socket.into(), &profile, handover.is_some(), post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    shell::start(&ui, socket.into(), &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     ui.run()?;
     #[cfg(unix)]
     drop(asked);
-    if let (Some(file), Some(app)) = (handover, shell::handover()) {
-        if let Err(e) = shell::write_handover(file.as_ref(), app) {
-            eprintln!("oscairn-ui: cannot write the handover file {file}: {e}");
-            std::process::exit(1);
-        }
-        std::process::exit(3);
-    }
     Ok(())
 }

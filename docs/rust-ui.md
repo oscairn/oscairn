@@ -35,25 +35,6 @@ How (a) works:
   Today the JUCE app starts and owns its engine; on the Rust path it only connects to it.
 - **The Rust shell** (`oscairn-ui`) draws on the display with Slint's `linuxkms` backend and is
   a trusted client of `/run/oscairn/engine.sock`.
-- **A screen not yet ported** (Recordings, today; the Performance
-  tile opens Play and Play's Edit the Parts list, both in Rust):
-  confirming its tile shows "Opening Recordings..." for one frame, writes the app's name to the
-  handover file and ends the shell (exit status 3). The start script's UI keeper then starts the
-  bundle's Xorg and `Oscairn --connect /run/oscairn/engine.sock --app recordings` with
-  `OSCAIRN_HOME_QUITS=1`, so that app's Home and Back end it. When it ends, for any reason, the
-  keeper stops Xorg and starts the Rust shell again, which opens on Home.
-- **Time, estimated, not measured on a unit:** in, about 2 to 3 s (the shell ending, about
-  0.1 s; Xorg serving a client, about 1 s by the start script's own polling; the JUCE app's
-  first paint, 0.2 to 0.3 s in the prototype's container on a fast CPU, taken as 1 to 2 s on the
-  unit); back, under a second (Xorg ending, the shell starting, about 0.15 s in the container).
-  Measured on a FANTOM-07 from the logs: back took about 3.3 s, 2.5 s of it from the app's exit
-  to Xorg being gone. Each phase is now logged with wall-clock milliseconds: the keeper's
-  `timing` lines in `var/oscairn/log/oscairn-fantom.log` (handover requested, X ready, app
-  started, app exited, X gone, shell started, each with the time since the request), and
-  `oscairn-timing:` lines in `oscairn-app.log` (app started, engine connected, first frame, quit
-  requested, shut down) and `oscairn-ui.log` (shell started, shell first frame). The keeper
-  polls the X server every 20 ms and signals it by its own pid, with no scan of `/proc`.
-  The device run measures both.
 - **What the musician sees:** Home looks the same with the screen either app draws; a tile of a
   JUCE screen opens after a dark screen of 2 to 3 seconds, and its Home button comes back to the
   Rust Home after a dark moment. Audio plays on throughout. That wait is acceptable for Settings,
@@ -824,8 +805,7 @@ keyboard's text.
 ## Building, running and testing
 
 - `cd ui && cargo build` (a window, on a computer); `cargo build --release --no-default-features
-  --features kms` for a device. `oscairn-ui --socket PATH` against a running engine; without a
-  `--handover` file a JUCE screen's tile says where that screen is instead. The desktop app
+  --features kms` for a device. `oscairn-ui --socket PATH` against a running engine. The desktop app
   starts it itself (On a computer, below).
 - `cargo test` (or ctest's `ui-rust`): every test renders headless through Slint's software
   renderer into a buffer (no window opens), with data and configuration folders of their own;
@@ -835,68 +815,59 @@ keyboard's text.
 ## The three apps and Home's tiles
 
 The Performance app (Play, Part, the chain, the sound chooser, the parameter pages, Scene, Parts, Mixer, Controls, Routing),
-the Library app and the Settings app are in this shell, as is the Setlist: nothing in them hands the display over (the walk
-`tests/handover.rs` presses every stop and action of the three, from Home's tiles, with a handover file as on the device). The
-Recordings tile (where a profile offers it) still hands over to the JUCE app; the Library and Settings tiles have no
-such fallback any more (`OSCAIRN_UI_LIBRARY` and `OSCAIRN_UI_SETTINGS` were removed, #285). A rail label of one word too wide for the rail at 70% of
+the Library app, the Settings app, the Setlist and the Recorder are in this shell: every tile of Home opens a screen of it, and
+nothing hands the display over (the JUCE app's screens and the handover to it were removed, #285). A rail label of one word too wide for the rail at 70% of
 the type goes across two lines before it is cut; a list row keeps the theme's padding between its label and its value; the
 Catalog's rows are columns (name, version, publisher, state and summary) each shrunk and cut on its own.
 
 ## On a computer
 
-Since 2026-11-25 the desktop app's interface is the Rust UI ("make rust the default now"). The app
-(`Oscairn`, hosts/standalone/Main.cpp) starts its engine as before, then `oscairn-ui` from beside
-itself (`Contents/MacOS/oscairn-ui` in the macOS bundle, `bin/oscairn-ui` installed on Linux; the
-build copies it there with `-DOSCAIRN_UI=ON`) with `--socket` the engine's and a `--handover`
-file, in a window of its own, and hides its JUCE window (`Application::startRustUi`). No profile
-is given (`OSCAIRN_PROFILE=` is cleared), so no screen scale is forced: Slint's winit backend takes
-the window's own scale factor from the OS. A screen not yet ported ends the Rust UI with status 3
-and its name, as on a device: the JUCE window comes out on that screen, and its Home hides it and
-starts the Rust UI again. Its window closed asks "Save changes to X before quitting?" (Save, Don't Save, Cancel) in the Rust UI itself
-(`shell.rs` `quit_requested`; Save is the top bar's, `library.save`); then it ends with status 0 and the app quits. The
-app's own Quit (Cmd-Q, the menu) sends the child SIGUSR1, which asks the same; with no Rust UI running the app quits
-without asking. Any other end shows the JUCE window, as before.
+The desktop app (`Oscairn`, hosts/standalone/Main.cpp) is a host with no window: it starts its engine,
+then `oscairn-ui` from beside itself (`Contents/MacOS/oscairn-ui` in the macOS bundle, `bin/oscairn-ui` installed on Linux;
+the build copies it there with `-DOSCAIRN_UI=ON`) with `--socket` the engine's and `--child` (it ends when its parent
+is gone: a one-second check on macOS), in a window of its own (`Application::startRustUi`), and quits when the Rust UI ends
+(any status; a status other than 0 is the app's too). No profile is given (`OSCAIRN_PROFILE=` is cleared), so no screen scale
+is forced: Slint's winit backend takes the window's own scale factor from the OS. A build with no `oscairn-ui` beside the
+app has nothing to show: the app says so and ends with status 1. The Rust UI's window closed asks "Save changes to X before
+quitting?" (Save, Don't Save, Cancel) in the Rust UI itself (`shell.rs` `quit_requested`; Save is the top bar's,
+`library.save`); then it ends with status 0 and the app quits. When the OS asks the app to quit (logout, restart) it sends the
+child SIGUSR1, which asks the same, and ends the child with SIGTERM if it has not ended after five seconds; with no Rust UI
+running the app quits without asking.
+On macOS the app is an accessory app (no Dock icon or menu bar of its own: `Process::setDockIconVisible(false)`) and the Rust
+UI, whose executable is inside the bundle, is the one with the window, the Dock icon and the menu bar, so the Dock shows
+Oscairn once.
 `hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real app with a stub in place of `oscairn-ui`
-(`OSCAIRN_UI_PROGRAM`, which a `--snapshot` start, with no window, needs) and checks the child's arguments, the handover
-(status 3), the quit (status 0) and that the child ends with the app.
-
-The JUCE window has no Performance views since #285: it shows Recordings and the Plugins window when the
-Rust UI hands them over, or `--app recordings|plugins` names one (`--view`, `--in-process` and
-`OSCAIRN_UI=juce` in the app's environment are gone). A build without `oscairn-ui` beside the app, `--app`
-and `--snapshot`, and a profile with a panel screen (a device) keep the Rust UI from starting. On macOS the
-app's menu bar (with Oscairn in front) brings the JUCE window out beside the Rust one; its Home
-hides it again.
+(`OSCAIRN_UI_PROGRAM`) and checks `--version`, the child's arguments, the quit (status 0), a failing child (its status), no
+Rust UI to start (status 1), a child killed (the app ends) and that the child and the engine end with the app.
 
 ### Desktop: still to do
 
 The window structure first (the owner, 2026-11-25: "make sure the things that are missing are on
 the todo list, including window structure"); none of this is built:
 
-1. **Separate windows where the JUCE app opens them**, each resizable and responsive, in place of
-   one Rust window and the JUCE one in turn: Plugins and appearance (`LibraryWindow`, Main.cpp, the Plugins menu);
-   Recordings (`showRecordings`, 760 by 600). (The Performance window's detached tabs and the JUCE on-screen
-   keyboards went with the JUCE views, #285.)
+1. **Separate windows**, each resizable and responsive, in place of one Rust window: the JUCE app's were Plugins and
+   appearance and Recordings, which are gone (#285); the Rust Settings has theme choice and install, but not the plugin folders
+   to scan (`plugin-folders.txt`) or the demo graph's slot editor.
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
    JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
-3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine and the menu bar
-   (the MIDI ports are the engine's). On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
-   icon or menu bar of its own, so the Dock shows Oscairn once; it ends when its parent is gone (a one-second check).
-   Not yet tried with a window: that the Rust window takes keyboard focus, and what the menu bar shows while it does.
+3. **One app, not two processes**: the Rust UI runs as a child of a windowless JUCE host that holds the engine (the MIDI
+   ports are the engine's). Making `oscairn-ui` the app itself, starting the engine binary as its child (the profile's
+   engine arguments, the boot supervisor's restart rules, the quit), is the follow-up (#283). Not yet tried with a window:
+   that the Rust window takes keyboard focus and the Dock shows one icon, and that Cmd-Q reaches the quit question (the
+   window system's own Quit may end the Rust UI without it).
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
    them (main.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least
    size (the JUCE main window's limits are 900 by 620 to 1800 by 1200).
-6. **Menus**: the JUCE menu bar (`getMenuBarNames`, Main.cpp): Performance (Save, Save As New,
+6. **Menus**: the JUCE menu bar (removed, #285) had: Performance (Save, Save As New,
    Export, Color, Save to Folder, Open Folder), Edit (Undo, Redo), View
    (layouts, input mode), Plugins, Appearance (themes, Manage themes), Apps (Recordings). The Part menu (Update from
-   Library, Save Sound, Save Sound As New) went with the JUCE views (#285). The Rust UI has no menu; on Linux the JUCE menu is inside
-   its hidden window, so only the handover reaches it.
-7. **File dialogs** for import and export: `juce::FileChooser` in Main.cpp (Save to Folder, Open
-   Folder, Export) and PluginBrowser.cpp (LibraryPane.cpp, Setlist.cpp and Screen.cpp were removed).
+   Library, Save Sound, Save Sound As New) went with the JUCE views (#285). The Rust UI has no menu bar.
+7. **File dialogs** for import and export: the JUCE app's `juce::FileChooser`s (Save to Folder, Open
+   Folder, Export) are removed (#285).
 8. **Drag and drop**: neither UI takes dropped files yet (no `FileDragAndDropTarget` in the JUCE
    app); decide what a drop does (a Performance, a Sound, a library, a sample).
-9. **Keyboard shortcuts**: Cmd-Z and Shift-Cmd-Z (`Window::keyPressed`, Main.cpp) and the menus'
-   keys; the Rust UI has Escape for Back and the playing keyboard's keys.
+9. **Keyboard shortcuts**: the JUCE window's Cmd-Z and Shift-Cmd-Z and the menus' keys are removed (#285); the Rust UI has Escape for Back and the playing keyboard's keys.
 10. **The Mac's audio and MIDI device choice**: the Rust Settings app's Audio and MIDI controllers
     pages (settings_audio.rs, settings_controllers.rs; AudioPage.cpp the reference) are not yet
     tried on a computer with the Rust UI as the interface.

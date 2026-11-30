@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The desktop's own profile, read from the computer and its display: the app's, apart from
-// Profile.cpp, which the engine reads too and which needs no display.
+// The desktop's own profile, read from the computer: the app's, apart from Profile.cpp, which the
+// engine reads too.
 #include "../common/Profile.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_core/juce_core.h>
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
@@ -27,14 +27,9 @@ namespace oscairn::standalone
 #endif
         p.compute.cores = int(std::max(1u, std::thread::hardware_concurrency()));
         p.compute.memory = juce::SystemStats::getMemorySizeInMegabytes();
-        // The main display, if there is one yet (a test or a headless run may have none).
+        // The Rust UI is the window and sizes itself; the profile holds a nominal screen.
         Screen s;
-        if(const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-        {
-            s.width = display->userArea.getWidth(); s.height = display->userArea.getHeight();
-            s.touch = juce::Desktop::getInstance().getMainMouseSource().isTouch();
-        }
-        else { s.width = 1440; s.height = 900; }
+        s.width = 1440; s.height = 900;
         p.screens.push_back(s);
         p.reliability = "desktop";
         p.install = {"desktop", "none", "separate", 1};

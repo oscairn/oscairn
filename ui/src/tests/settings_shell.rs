@@ -38,7 +38,7 @@ impl Shelf {
 
     /// On a profile (a built-in's id; none: a computer's).
     pub(super) fn on(name: &str, profile: Option<&str>, e: Fake) -> Shelf {
-        let mut f = Fixture::on(name, profile, true);
+        let mut f = Fixture::on(name, profile);
         f.engine.answer(); // session.hello
         f.pump();
         let config = folder(name);

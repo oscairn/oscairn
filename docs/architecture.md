@@ -780,8 +780,8 @@ The desktop browser scans CLAP/LV2 in isolated helper processes, replaces instru
 slots through validated `graph.replace`, and exposes generic parameters and advertised
 presets. Plugin identity is format plus stable ID; filesystem paths locate installations.
 
-The desktop app's panel layouts already work this way for the screen and controls: one
-engine behind any layout ([layouts](../hosts/standalone/layouts/README.md)).
+The Rust UI works this way for the screen and controls: one engine behind any screen or
+device profile ([Rust UI](rust-ui.md)).
 
 ## User data
 

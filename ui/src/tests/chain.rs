@@ -222,7 +222,7 @@ fn the_marks_are_drawn() {
 // navigation totals drive the shell as a device's would.
 #[test]
 fn the_chain_walked_from_home_by_panel_moves_only() {
-    let mut f = Fixture::on("chain-walk", None, true); // a computer's profile: plugin windows are offered
+    let mut f = Fixture::on("chain-walk", None); // a computer's profile: plugin windows are offered
     f.engine.answer(); // session.hello
     f.pump();
     let graph = std::cell::RefCell::new(part::part_graph());

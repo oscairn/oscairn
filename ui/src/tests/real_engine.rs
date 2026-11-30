@@ -170,7 +170,7 @@ impl Real {
         // Where the scanner looks; the scanner itself must be beside the test binary (REAL-ENGINE.md).
         let plugins = std::env::var("OSCAIRN_REAL_PLUGINS").ok();
         shell::set_plugin_dir(plugins.clone());
-        shell::start(&screen.ui, path, &crate::profile::Profile::load(Some("fantom-07")).unwrap(), false, move |e| {
+        shell::start(&screen.ui, path, &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
             let _ = tx.send(e);
         })
         .unwrap();

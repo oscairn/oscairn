@@ -28,7 +28,6 @@ an implemented capability.
 | Save, reopen, import or export a Performance | [Format and behavior](performance-format.md), [JSON Schema](performance.schema.json) |
 | Install a library, or read and write export archives | [Library archive format](library-archive.md) |
 | Emit parameter-lock lanes from a sequencer | [Parameter-target extension](rfcs/0002-param-target.md) |
-| Add a desktop panel layout | [Layout format](../hosts/standalone/layouts/README.md) |
 | Configure audio, MIDI and helper processes | [Hosts](../hosts/README.md) |
 | Build or change the Rust UI | [Rust UI](rust-ui.md) |
 | Build the Linux image | [OS instructions](../os/README.md) |

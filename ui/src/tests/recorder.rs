@@ -148,7 +148,7 @@ impl Rig {
     }
 
     fn on(name: &str, profile: Option<&str>) -> Rig {
-        let mut f = Fixture::on(name, profile, true);
+        let mut f = Fixture::on(name, profile);
         f.engine.answer(); // session.hello
         f.pump();
         let mut r = Rig { f, e: Fake::new() };
@@ -258,7 +258,7 @@ fn the_tile_opens_the_recorder_with_the_takes_and_the_storage() {
     let mut r = Rig::new("recorder-tile");
     let ui = r.ui();
     r.open();
-    assert_eq!(ui.get_screen(), 16, "the tile opens the Rust Recorder, not a handover");
+    assert_eq!(ui.get_screen(), 16, "the tile opens the Rust Recorder");
     assert_eq!(title(&ui), "Recordings");
     assert_eq!(labels(&ui), ["Open Road capture", "Rehearsal", "Open Road"], "newest first");
     assert_eq!(value_of(&ui, "Open Road"), "3:07 · Nov 1, 2026, 21:04 · 67.7 MB");
@@ -455,13 +455,12 @@ fn a_take_being_recorded_is_not_played_renamed_deleted_or_exported() {
     assert!(r.e.calls("record.play").is_empty(), "a press on it plays nothing");
 }
 
-// Back goes Home; nothing at all asks the display to be handed over.
+// Back goes Home.
 #[test]
-fn back_goes_home_and_nothing_hands_over() {
+fn back_goes_home() {
     let mut r = Rig::new("recorder-back");
     let ui = r.ui();
     r.open();
-    assert_ne!(ui.get_screen(), 2, "no handover screen");
     shell::act(Action::Cancel(None));
     assert_eq!(ui.get_screen(), 0);
 }
@@ -471,7 +470,7 @@ fn back_goes_home_and_nothing_hands_over() {
 fn no_takes_says_how_to_make_one() {
     let mut e = Fake::new();
     e.takes.clear();
-    let mut f = Fixture::on("recorder-empty", None, true);
+    let mut f = Fixture::on("recorder-empty", None);
     f.engine.answer();
     f.pump();
     let mut r = Rig { f, e };

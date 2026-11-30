@@ -32,10 +32,8 @@ export component Shell inherits Window {
     // its usual, the connection lost): a banner in the danger color that pushes the screen down, hiding none of it. An
     // expected wait (a Performance opening) is never this: it is the top bar's loading chip (Bar.loading).
     in property <string> engine;
-    // The screen shown: 0 Home; 1 Setlist; 2 a JUCE screen opening; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls, 16 the Recorder app (`opening` names a JUCE screen).
+    // The screen shown: 0 Home; 1 Setlist; 3 Play, 4 Part, 5 chain, 6 sounds, 7 a grid page, 8 a scene's setup, 9 the Parts list, 10 the Mixer, 11 the Controls page, 12 Routing, 13 the Library, 14 the Settings app, 15 the Panel controls, 16 the Recorder app.
     in property <int> screen;
-    in property <string> opening;
-    in property <bool> hands-over; // false: this shell cannot hand the display over (a computer)
     callback key(string) -> bool; // a key's text; true when it was taken
     callback key-released(string);
     out property <length> resources-x: bar.resources-x;
@@ -155,15 +153,6 @@ export component Shell inherits Window {
         width: parent.width;
         height: parent.height - root.content-top;
         visible: root.screen == 7;
-    }
-    if root.screen == 2: Text {
-        y: root.content-top;
-        height: parent.height - root.content-top;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        font-size: Theme.title;
-        color: Theme.muted;
-        text: root.hands-over ? "Opening " + root.opening + "..." : root.opening + " is not in this UI yet: open it in the Oscairn app. Escape goes back.";
     }
     // The screen above the overlay takes no touch while the keyboard is open.
     if KeyboardState.open: TouchArea {

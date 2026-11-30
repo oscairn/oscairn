@@ -728,9 +728,9 @@ What stops when Roland's app is stopped, from what it was seen to do:
 - **The screen:** the profile gives its diagonal (140 mm, 5.5"), so the UI scales by its density
   ([RFC 0019](rfcs/0019-adaptive-ui.md#screens-of-any-size)): 10.5 pixels per millimeter make a
   scale of 1.55, and `kick-screen` is laid out at the screen's own 826 × 465 design units and
-  fills it, with no bars. A touch target is 68 pixels, 6.5 mm, as on the KICK. `desktop-gaps`
-  renders Home, Play, the Parts views and an editor at
-  1280 × 720 and checks every control fits, is that large and overlaps none. On the instrument
+  fills it, with no bars. A touch target is 68 pixels, 6.5 mm, as on the KICK. (The JUCE test `desktop-gaps`,
+  which rendered Home, Play, the Parts views and an editor at
+  1280 × 720 and checked every control fit, was that large and overlapped none, was deleted with the JUCE views, #285.) On the instrument
   (November 12): the app, started from the chroot with `DISPLAY=:0` (Xwayland's abstract socket
   is reachable from the chroot), drew, played its groovebox through the outputs, and took touch;
   the owner heard glitches while it was drawing, and about 310 MB of memory remained available

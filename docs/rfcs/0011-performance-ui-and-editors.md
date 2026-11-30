@@ -7,6 +7,8 @@ and the theme contract ([design language](../design-language.md)).
 
 ## Progress
 
+Removed: the JUCE Performance views this RFC describes (DesktopShell, PlayView, PartsView, PartsModel, ParameterGrid, ZoneEditor, KeyboardWindow, the JUCE Home) and their tests were deleted in #285 (B6); the Rust UI has them. The text keeps the design and its history.
+
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Model: wire and part ownership, implicit Mixes, port routes, saved and in the protocol ([status](#step-1-status))

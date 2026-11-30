@@ -102,9 +102,6 @@ group by area:
 | `lv2-*`, `*-lv2`, `plugin-state` | LV2 hosting | `OSCAIRN_LV2` |
 | `modular` | The Modular instrument | `OSCAIRN_MODULAR` |
 
-`desktop-shell` also drives a third-party plugin when `OSCAIRN_THIRD_PARTY_CLAP` (a CMake cache
-path) names one that exists.
-
 #### Timing tests
 
 Some tests read the clock: the load guard, the worker failure and extra-block tests, the pump. On a shared CI
@@ -593,7 +590,7 @@ The host's [benchmark tools](../core/clap-host/README.md) can measure plugin wor
 Scanning has process crash isolation. Playback runs plugins inside the engine process unless
 the placement policy puts them in worker processes ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)),
 where a crash, hang or overrun silences only that plugin, which is restarted. The desktop app
-runs every CLAP plugin in a worker; `oscairn-render` and the desktop's `--in-process` mode run
+runs every CLAP plugin in a worker; `oscairn-render` runs
 them in the engine unless `OSCAIRN_PLUGIN_WORKER` names the worker. LV2 plugins always run in
 the engine.
 Workers are not a sandbox: a plugin keeps the user's file and network access. In the engine,

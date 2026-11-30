@@ -5,7 +5,6 @@
 // Cancel; a save that fails stays; nothing asked when nothing is unsaved.
 //   oscairn_desktop_quit_test PLUGIN_DIR
 #include "../SavePerformance.h"
-#include "../PartsModel.h"
 #include "oscairn/local_socket.h"
 #include "oscairn/session.h"
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -60,7 +59,7 @@ int main(int argc, char** argv)
             int quits = 0;
             auto quit = [&] { return standalone::askToSave(engine, &over, "quitting", [&] { ++quits; }); };
             auto edit = [&](const std::string& part) {
-                engine.edit([part](Control& c) { standalone::addPart(c, part, false); });
+                engine.edit([part](Control& c) { c.addPart(part, PartInput{}); c.commit(); });
                 return wait([&] { return unsaved(); });
             };
             check(wait([&] { return engine.connected() && !engine.jobRunning(); }), "the engine is up");

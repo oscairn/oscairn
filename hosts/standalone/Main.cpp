@@ -4,9 +4,9 @@
 // layouts (View menu, or --layout NAME|FILE.json). Every MIDI input plays it.
 //
 //   oscairn-standalone [--profile NAME|path.json] [--controller path.json]... [--layout NAME|path.json] [--plugins DIR]
-//                      [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]
-//                      [--app performance|recordings|plugins]
-//                      [--snapshot out.png [--size WxH] [--play SECONDS] [--view TAB]]
+//                      [--connect SOCKET] [--play] [--input-mode automatic|mouse|touch]
+//                      [--app recordings|plugins]
+//                      [--snapshot out.png [--size WxH] [--play SECONDS]]
 //   oscairn-standalone --version
 //
 // --profile names the device it runs on (RFC 0024): a built-in profile (qemu-aarch64, kick, ignite,
@@ -14,28 +14,24 @@
 // title bar, full screen under any window manager, everything else inside it; shows its layout and asks the audio device for its block size; --layout and the
 // audio options override it for a run. --play starts the sequencer at launch. --input-mode overrides the saved preference for this run. --snapshot
 // renders the window off screen (no window or splash is shown) to a PNG and quits: at the layout's design size, or as in a window of
-// --size; with --play SECONDS, the sequencer plays for that long first; with --view, the
-// desktop shows that tab (Part, Mixer, Routing or Controls) or Play. External MIDI controllers
+// --size; with --play SECONDS, the sequencer plays for that long first. External MIDI controllers
 // with a profile (built in: smk37-elite, modx-m-usb; or --controller FILE, as many as wanted) join
 // the device's controls when their MIDI ports are connected (RFC 0024); not with --snapshot or --audio null.
 // On a computer the interface is the Rust UI, oscairn-ui beside this program, against this app's
-// engine, unless OSCAIRN_UI=juce (docs/rust-ui.md, "On a computer").
+// engine (docs/rust-ui.md, "On a computer"); this window shows the apps the Rust UI has not
+// ported (Recordings, Plugins), which it hands over.
 
 #include "Controllers.h"
-#include "DesktopShell.h"
 #include "DeviceScreen.h"
 #include "Engine.h"
 #include "Layout.h"
 #include "oscairn/item_types.h"
 #include "SavePerformance.h"
 #include "Launcher.h"
-#include "KeyboardWindow.h"
 #include "Panel.h"
 #include "../common/Profile.h"
 #include "PluginBrowser.h"
-#include "PartsView.h"
 #include "PerformanceColors.h"
-#include "PlayView.h"
 #include "Recording.h"
 #include "Splash.h"
 #include "TextKeyboard.h"
@@ -56,6 +52,22 @@
 
 namespace oscairn::standalone
 {
+    /// How the desktop is used (RFC 0019): a keyboard and mouse, or touch. It changes control
+    /// sizes and spacing, not what shows. A per-user preference, like the theme.
+    enum class InputMode { Automatic, Mouse, Touch };
+    // shortcut: Automatic means keyboard and mouse; detect a touch-only computer when one is tested.
+    static InputMode readInputMode( const juce::File& configuration )
+    {
+        const auto name = configuration.getChildFile( "input-mode.txt" ).loadFileAsString().trim();
+        return name == "touch" ? InputMode::Touch : name == "mouse" ? InputMode::Mouse : InputMode::Automatic;
+    }
+    static void writeInputMode( const juce::File& configuration, InputMode mode )
+    {
+        configuration.createDirectory();
+        configuration.getChildFile( "input-mode.txt" ).replaceWithText( mode == InputMode::Touch ? "touch\n" : mode == InputMode::Mouse ? "mouse\n" : "automatic\n" );
+    }
+    static juce::String inputModeName( InputMode mode ) { return mode == InputMode::Touch ? "Touch" : mode == InputMode::Mouse ? "Keyboard and mouse" : "Automatic"; }
+
     namespace
     {
         // A line on stderr with the wall clock in milliseconds, so a device run can lay the app's
@@ -103,14 +115,6 @@ namespace oscairn::standalone
             const auto i = args.indexOf( name );
             return i >= 0 && i + 1 < args.size() ? args[i + 1] : juce::String();
         }
-        // --profile as apps that are processes read it (OSCAIRN_PROFILE): a built-in's id, or the file's full path.
-        std::string profileSource( const juce::StringArray& args )
-        {
-            const auto given = argument( args, "--profile" ).unquoted();
-            const auto file = juce::File::getCurrentWorkingDirectory().getChildFile( given );
-            return ( given.isNotEmpty() && file.existsAsFile() ? file.getFullPathName() : given ).toStdString();
-        }
-
         // --snapshot: no window goes on the desktop; each renders off screen (setOffscreen).
         bool offscreen = false;
 
@@ -141,7 +145,7 @@ namespace oscairn::standalone
     class Window : public juce::DocumentWindow, public juce::MenuBarModel
     {
     public:
-        Window( Engine& engine, std::vector<NamedLayout> layouts, const Layout& first, Profile profile,Theme& theme,const juce::File& plugins, InputMode mode, const std::string& profileArgument )
+        Window( Engine& engine, std::vector<NamedLayout> layouts, const Layout& first, Profile profile,Theme& theme,const juce::File& plugins, InputMode mode )
             : DocumentWindow( "Oscairn", juce::Colours::black, DocumentWindow::allButtons, !offscreen )
             , engine_( engine )
             , layouts_( std::move( layouts ) )
@@ -171,20 +175,8 @@ namespace oscairn::standalone
             if( profile_.screen() && profile_.screen()->textOnScreen() ) setTextEntryOnScreen( true ); // no typing keyboard: text fields bring up their own
             engine_.setControllers( controlGroups( profile_ ), {} );
             engine_.openBrowser=[this]{showLibrary();};
-            engine_.openParts=[this]{showParts();};
             engine_.goHome=[this]{leave();};
-            engine_.onList=ListCursor::act; engine_.listsShowing=ListCursor::anyShowing; // the panel's list navigation (a device's map) reaches the lists shown
             engine_.goBack=[this]{leave();}; // shortcut: every app's top screen is one level down; deeper levels go back inside their apps
-            // The on-screen keyboards, where the profile offers them: windows on the desktop, a sheet over a device's screen.
-            if( profile_.onScreenKeyboard )
-            {
-                keyboards_ = std::make_unique<Keyboards>( engine_, theme_.configuration(), fullScreen_ ? this : nullptr );
-                keyboards_->channel = [this] { auto* s = shell(); return s ? s->play().selectedChannel() : -1; };
-                keyboards_->mode = [this] { return panel() || inputMode_ == InputMode::Touch ? 2 : 1; };
-                engine_.openKeyboard = [this]( const std::string& input ) { keyboards_->open( input ); };
-                engine_.onNotesOff = [this] { keyboards_->releaseAll(); };
-            }
-
             // Why a Performance did not open, the last one at start (RFC 0028) or any other (RFC 0025), until OK: one that goes by itself can be missed.
             engine_.onNotOpened=[this](const std::string& why){
                 auto notice=std::make_unique<LaunchNotice>("The Performance did not open",juce::String::fromUTF8(why.c_str()));
@@ -199,11 +191,8 @@ namespace oscairn::standalone
         {
             engine_.onNotOpened={};
             engine_.openBrowser={};
-            engine_.openParts={};
             engine_.goHome={};
             engine_.goBack={};
-            engine_.openKeyboard={};
-            engine_.onNotesOff={};
 #if JUCE_MAC
             juce::MenuBarModel::setMacMainMenu( nullptr );
 #else
@@ -213,13 +202,8 @@ namespace oscairn::standalone
 
         void show( const Layout& layout )
         {
-            parts_.reset();
-            // The last layout's Home and running apps, timers and all, once its panel lets go of them.
-            if( auto* p = panel() ) p->overlay( nullptr );
-            for( const auto& r : running_ ) engine_.appClosed( appId( r.name ) );
-            switcher_.reset(); running_.clear(); launcher_.reset();
+            closeApps(); // the last layout's running apps, timers and all, once its panel lets go of them
             layout_ = layout;
-            // Home first (RFC 0030): the window's content on the desktop, over a panel's screen.
             if( layout.surface != Layout::Surface::Desktop )
             {
                 auto* p = new Panel( engine_, layout );
@@ -228,7 +212,6 @@ namespace oscairn::standalone
                     p->setDesignSize( juce::roundToInt( s->width / s->scale() ), juce::roundToInt( s->height / s->scale() ) );
                 setContentOwned( p, false );
             }
-            showHome();
             setName( "Oscairn - " + juce::String( layout.name ) );
 
             // Start at the layout's design size (one design unit per pixel) if it fits,
@@ -259,11 +242,10 @@ namespace oscairn::standalone
         {
             DocumentWindow::resized();
             if( notice_ ) notice_->setBounds( getLocalBounds() );
-            if( parts_ && parts_->getParentComponent() == this && getContentComponent() ) parts_->setBounds( getContentComponent()->getBounds() ); // a panel places its own
         }
 
-        // Cmd-Z undoes and Cmd-Shift-Z redoes (Ctrl elsewhere), from any view: keys the views do
-        // not use reach the window. Not Ctrl-Y: the on-screen keyboard plays Y as a note.
+        // Cmd-Z undoes and Cmd-Shift-Z redoes (Ctrl elsewhere), from any window: keys
+        // the apps do not use reach it.
         bool keyPressed( const juce::KeyPress& key ) override
         {
             const auto mods = key.getModifiers();
@@ -276,61 +258,31 @@ namespace oscairn::standalone
 
         const Layout& layout() const { return layout_; }
         // What --snapshot renders: an app's own window when --app opened one, else this window.
-        juce::Component* snapshotView() const { return snapshotView_ ? snapshotView_ : getContentComponent(); }
+        juce::Component* snapshotView() { return snapshotView_ ? snapshotView_ : getContentComponent() ? getContentComponent() : this; }
 
-        // Home and Back: Home; or, when the Rust UI handed the display over for one screen
-        // (OSCAIRN_HOME_QUITS=1, docs/rust-ui.md), the end of this app, which gives it back.
+        // Home and Back: the running apps close, and the window gives the display back, as the Rust UI
+        // handed it over for one screen (OSCAIRN_HOME_QUITS=1, docs/rust-ui.md): the end of this app.
         const bool homeQuits_ = juce::SystemStats::getEnvironmentVariable( "OSCAIRN_HOME_QUITS", {} ) == "1";
         void leave()
         {
             if( homeQuits_ ) { timing( "quit requested" ); juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
-            else { showHome(); if( onLeave ) onLeave(); }
+            else { closeApps(); if( onLeave ) onLeave(); }
         }
-        // After Home: on a computer whose interface is the Rust UI, this window gives it back (Application::startRustUi).
+        // After the apps close: on a computer whose interface is the Rust UI, this window gives it back (Application::startRustUi).
         std::function<void()> onLeave;
-        // Home (RFC 0030): the launcher, as the window's content on the desktop, over the screen
-        // on a panel. What it replaces goes after it is in place: a panel points at its overlay.
-        void showHome()
-        {
-            if( auto* p = panel() )
-            {
-                // The running apps keep their state behind it (RFC 0030).
-                if( !launcher_ ) { launcher_ = std::make_unique<Launcher>( engine_, launcherApps(), barShell() ); setDesktopMode( *launcher_, 2 ); }
-                p->overlay( launcher_.get() );
-                switcher_.reset();
-                return;
-            }
-            auto* home = new Launcher( engine_, launcherApps(), barShell() );
-            setDesktopMode( *home, inputMode_ == InputMode::Touch ? 2 : 1 );
-            if( shell() ) engine_.appClosed( "oscairn.performance" ); // Home replaces it
-            setContentOwned( home, false );
-        }
-        // An app by name, as its tile opens it (--app): performance or recordings; or plugins.
+        // An app by name, as its tile opens it (--app): recordings; or plugins.
         void openApp( const juce::String& name )
         {
-            if( name == "performance" ) openPerformance();
-            else if( name == "recordings" ) showRecordings();
+            if( name == "recordings" ) showRecordings();
             else if( name == "plugins" ) showLibrary(); // as the Plugins button opens it
-            else throw std::invalid_argument( "--app is performance, recordings or plugins" );
-            // On the desktop those four open in windows of their own: --snapshot shows that window.
+            else throw std::invalid_argument( "--app is recordings or plugins" );
+            // On the desktop those open in windows of their own: --snapshot shows that window.
             if( !panel() )
                 snapshotView_ = name == "plugins" && library_ ? library_->getContentComponent()
                               : name == "recordings" && recordings_ ? recordings_->getContentComponent() : nullptr;
         }
-        // The Performance app: playing the open Performance (Play, first) and editing it.
-        void openPerformance()
-        {
-            if( !admitted( "Performance", [this] { openPerformance(); } ) ) return;
-            if( panel() ) { showPerformanceApp( false ); return; }
-            auto* shell = new DesktopShell( engine_, scanner(), inputMode_ );
-            if( keyboards_ ) keyboards_->offerHint( shell->play() );
-            shell->onHome = [this] { showHome(); };
-            shell->onSave = [this] { saveToLibrary( false ); };
-            setContentOwned( shell, false );
-        }
-        DesktopShell* shell() const { return dynamic_cast<DesktopShell*>( getContentComponent() ); }
 
-        juce::StringArray getMenuBarNames() override { return { "Performance", "Edit", "View", "Plugins", "Appearance", "Apps", "Part" }; }
+        juce::StringArray getMenuBarNames() override { return { "Performance", "Edit", "View", "Plugins", "Appearance", "Apps" }; }
 
         juce::PopupMenu getMenuForIndex( int index, const juce::String& ) override
         {
@@ -344,22 +296,8 @@ namespace oscairn::standalone
                 menu.addItem(6000,h.undo.empty()?juce::String("Undo"):"Undo "+juce::String::fromUTF8(h.undo.c_str()),!h.undo.empty());
                 menu.addItem(6001,h.redo.empty()?juce::String("Redo"):"Redo "+juce::String::fromUTF8(h.redo.c_str()),!h.redo.empty());return menu;}
             if(index==3){menu.addItem(2000,"Browse plugins and edit parameters...");return menu;}
-            // Apps that play the sounds, each in its own window, apart from the sound editor.
-            // The selected part's Sound (RFC 0021): from the library, or saved to it.
-            if(index==6){const bool part=shell() && shell()->selectedPart() && engine_.connected() && !engine_.soundBusy();
-                // Update when the library has a newer revision of the Sound the part came from.
-                PartSource from;if(part)for(const auto& p:engine_.graph().parts)if(p.id==shell()->selectedPart())from=p.from;
-                bool newer=false;
-                if(part && !from.sound.empty())if(const auto item=engine_.libraryItem(from.sound))newer=!item->id.empty() && item->revision!=from.revision;
-                menu.addItem(8104,"Update from Library",newer);
-                menu.addSeparator();
-                menu.addItem(8101,from.sound.empty()?juce::String("Save Sound..."):"Save Sound",part);
-                menu.addItem(8102,"Save Sound As New...",part);
-                return menu;}
             // The apps this device has (its profile's).
             if(index==5){
-                menu.addItem(8003,"Home");menu.addSeparator();
-                if(profile_.offers("oscairn.performance"))menu.addItem(8004,"Performance");
                 if(profile_.offers("oscairn.recordings"))menu.addItem(8005,"Recordings");
                 return menu;}
             if(index==4){themeItems_=theme_.installed();for(size_t i=0;i<themeItems_.size();++i)menu.addItem(3000+int(i),themeItems_[i].second,true,themeItems_[i].first==themeData().id);menu.addSeparator();menu.addItem(4000,"Manage themes...");return menu;}
@@ -377,7 +315,6 @@ namespace oscairn::standalone
             for( auto mode : { InputMode::Automatic, InputMode::Mouse, InputMode::Touch } )
                 input.addItem( 7000 + int( mode ), inputModeName( mode ), true, mode == inputMode_ );
             menu.addSubMenu( "Input", input, layout_.surface == Layout::Surface::Desktop );
-            if( keyboards_ ) menu.addItem( 7100, "On-screen Keyboard" );
             return menu;
         }
 
@@ -399,19 +336,14 @@ namespace oscairn::standalone
                     });return;
             }
             if(id>=7000 && id<=7002){
-                inputMode_=InputMode(id-7000);writeInputMode(theme_.configuration(),inputMode_);if(auto* s=shell())s->setInputMode(inputMode_);
+                inputMode_=InputMode(id-7000);writeInputMode(theme_.configuration(),inputMode_);
                 // Open app windows take the new sizes now, not when next resized.
                 for(auto* w:{recordings_.get()})
                     if(auto* content=w?w->getContentComponent():nullptr){setDesktopMode(*content,inputMode_==InputMode::Touch?2:1);content->resized();}
                 return;}
-            if(id==7100 && keyboards_){keyboards_->open({});return;}
-            if(id==8003){showHome();return;}
-            if(id==8004){openPerformance();return;}
             if(id==8005){showRecordings();return;}
             if(id==5002 || id==5003){saveToLibrary(id==5003);return;}
             if(id==5005){exportPerformance();return;}
-            if(id==8101 || id==8102){saveSound(id==8102);return;}
-            if(id==8104){updateSound();return;}
             if(std::string color;colorChosen(id,5100,color)){engine_.edit([color](Control& c){auto info=c.performanceInfo();info.color=color;c.setPerformanceInfo(info);});return;}
             if(id==6000){engine_.edit([](Control& c){c.undo();});return;}
             if(id==6001){engine_.edit([](Control& c){c.redo();});return;}
@@ -510,22 +442,6 @@ namespace oscairn::standalone
             panel()->overlay( next.get() );
             switcher_ = std::move( next );
         }
-        // The apps Home offers: the profile's.
-        std::vector<Launcher::App> launcherApps()
-        {
-            std::vector<Launcher::App> apps;
-            if( profile_.offers( "oscairn.performance" ) )
-                apps.push_back( { "Performance", "piano", [this] {
-                const auto info = engine_.performanceInfo();
-                return info ? juce::String::fromUTF8( info->name.empty() ? "Untitled" : info->name.c_str() ) + ": play or edit it" : juce::String(); },
-                [this] { openPerformance(); } } );
-            if( profile_.offers( "oscairn.recordings" ) )
-                apps.push_back( { "Recordings", "audio-lines", [this] {
-                    const auto n = int( engine_.takes().size() );
-                    return n ? juce::String( n ) + ( n == 1 ? " take" : " takes" ) : juce::String( "Takes and captures" ); },
-                    [this] { showRecordings(); } } );
-            return apps;
-        }
         // An app's window, made the first time; it keeps its state while hidden.
         void showApp(std::unique_ptr<AppWindow>& window,const juce::String& name,std::function<juce::Component*()> make,int width,int height)
         {
@@ -553,31 +469,6 @@ namespace oscairn::standalone
                     });
                 });
         }
-        // The library's newer revision of the Sound the selected part came from, in its place.
-        void updateSound()
-        {
-            const auto part=shell()?shell()->selectedPart():0;
-            for(const auto& p:engine_.graph().parts)if(p.id==part && !p.from.sound.empty()){
-                SoundAction load;load.kind=SoundAction::LoadSound;load.part=part;load.libraryId=p.from.sound;engine_.soundAction(std::move(load));}
-        }
-        // Save writes the next revision of the Sound the part came from, asking for a name only
-        // when it came from none; Save As New always asks, and makes another Sound.
-        void saveSound(bool asNew)
-        {
-            const auto part=shell()?shell()->selectedPart():0;
-            if(!part)return;
-            std::string name;PartSource from;for(const auto& p:engine_.graph().parts)if(p.id==part){name=p.name;from=p.from;}
-            if(!asNew && !from.sound.empty()){SoundAction save;save.kind=SoundAction::SaveSound;save.part=part;engine_.soundAction(std::move(save));return;}
-            auto* w=new juce::AlertWindow(asNew?"Save Sound As New":"Save Sound","The Sound's name:",juce::MessageBoxIconType::NoIcon,this);
-            w->addTextEditor("name",juce::String::fromUTF8(name.c_str()),"Name");
-            w->addButton("Save",1,juce::KeyPress(juce::KeyPress::returnKey));w->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-            keepInScreen(*w);
-            w->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<Window>(this),w,part,asNew](int result){
-                if(!safe || result!=1)return;
-                SoundAction save;save.kind=SoundAction::SaveSound;save.part=part;save.asNew=asNew;save.choice.name=w->getTextEditorContents("name").trim().toStdString();
-                safe->engine_.soundAction(std::move(save));
-            }),true);
-        }
         void saveToLibrary(bool asNew){savePerformance(engine_,this,asNew);}
         // Plugins and appearance: on a panel's screen as its apps are (the Plugins button), else a window.
         void showLibrary()
@@ -589,36 +480,12 @@ namespace oscairn::standalone
             }
             if(!library_)library_=std::make_unique<LibraryWindow>(engine_,theme_,plugins_);library_->setVisible(true);library_->toFront(true);
         }
-        static std::string scanner() { return executableFile().getSiblingFile( "oscairn-plugin-scan" ).getFullPathName().toStdString(); }
-        void showParts()
+        // The running apps on a panel's screen let go, and their reservations (RFC 0025).
+        void closeApps()
         {
-            if( !panel() && !shell() ) openPerformance(); // from Home: the Performance app has them
-            if( auto* s = shell() ) { s->showTab( DesktopShell::Tab::Part ); return; } // the desktop has them in its window
-            if( panel() ) { showPerformanceApp( true ); return; } // the Performance app's Edit
-            parts_ = std::make_unique<PartsView>( engine_, scanner() );
-            parts_->onSave = [this] { saveToLibrary( false ); };
-            setDesktopMode( *parts_, 2 ); // a device's screen: the type scale and targets for touch
-            parts_->onDone = [this] { juce::MessageManager::callAsync( [safe = juce::Component::SafePointer<Window>( this )] {
-                if( !safe ) return;
-                safe->showHome(); // done editing: back Home, which lets go of the parts views
-            } ); };
-            // Over the device's screen, so its knobs and buttons stay in reach, as on the hardware.
-            if( auto* panel = dynamic_cast<Panel*>( getContentComponent() ) ) { panel->overlay( parts_.get() ); return; }
-            addAndMakeVisible( *parts_ );
-            if( getContentComponent() ) parts_->setBounds( getContentComponent()->getBounds() );
-        }
-        // The Performance app on a panel's screen: Play, or its Edit (the parts views).
-        void showPerformanceApp( bool editing )
-        {
-            if( !admitted( "Performance", [this, editing] { showPerformanceApp( editing ); } ) ) return;
-            if( !bringForward( "Performance" ) )
-            {
-                auto view = std::make_unique<PerformanceApp>( engine_, scanner() );
-                if( keyboards_ ) keyboards_->offerHint( view->play() );
-                auto& app = *view; openOnScreen( "Performance", "piano", app, std::move( view ) );
-                app.attach( running_.back().frame->bar(), [this] { saveToLibrary( false ); } );
-            }
-            for( auto& r : running_ ) if( auto* app = r.name == "Performance" ? dynamic_cast<PerformanceApp*>( r.app ) : nullptr ) app->edit( editing );
+            if( auto* p = panel() ) p->overlay( nullptr );
+            for( const auto& r : running_ ) engine_.appClosed( appId( r.name ) );
+            switcher_.reset(); running_.clear();
         }
         static juce::String title( const NamedLayout& l )
         {
@@ -653,7 +520,6 @@ namespace oscairn::standalone
         juce::File plugins_;
         std::unique_ptr<LibraryWindow> library_;
         juce::Component* snapshotView_ = nullptr;  // see snapshotView
-        std::unique_ptr<Launcher> launcher_;       // Home on a panel
         // A panel's running apps (RFC 0030), each kept with its state: its frame goes before the
         // app it shows (members go last to first).
         struct RunningApp { juce::String name; const char* icon; std::unique_ptr<juce::Component> owned; juce::Component* app; std::unique_ptr<AppFrame> frame; };
@@ -661,8 +527,6 @@ namespace oscairn::standalone
         std::unique_ptr<AppSwitcher> switcher_;
         std::unique_ptr<AppWindow> recordings_;
         std::unique_ptr<LaunchNotice> notice_; // why an app did not open (RFC 0025)
-        std::unique_ptr<PartsView> parts_;
-        std::unique_ptr<Keyboards> keyboards_; // none where the profile offers no on-screen keyboard
         std::vector<std::pair<juce::String,juce::String>> themeItems_;
         InputMode inputMode_;
         Layout layout_;
@@ -690,9 +554,9 @@ namespace oscairn::standalone
             if( args.contains( "--help" ) )
             {
                 std::printf( "Oscairn [--profile NAME|FILE] [--controller FILE]... [--layout NAME|FILE] [--plugins DIR]\n"
-                             "        [--in-process | --connect SOCKET] [--play] [--input-mode automatic|mouse|touch]\n"
-                             "        [--app performance|recordings|plugins]\n"
-                             "        [--snapshot OUT.png [--size WxH] [--play SECONDS] [--view TAB]]\n"
+                             "        [--connect SOCKET] [--play] [--input-mode automatic|mouse|touch]\n"
+                             "        [--app recordings|plugins]\n"
+                             "        [--snapshot OUT.png [--size WxH] [--play SECONDS]]\n"
                              "        [the engine's audio options: oscairn-engine --help]\n"
                              "Oscairn --version\n" );
                 quit(); return;
@@ -711,7 +575,7 @@ namespace oscairn::standalone
                 paints_=PaintCounter::fromEnvironment(); // OSCAIRN_UI_PAINT_LOG=1: what the windows draw, a line a second
                 host::AudioConfiguration audio;
                 bool audioOptions=false;
-                const juce::StringArray valued{"--plugins","--connect","--profile","--controller","--layout","--snapshot","--size","--view","--input-mode","--app"};
+                const juce::StringArray valued{"--plugins","--connect","--profile","--controller","--layout","--snapshot","--size","--input-mode","--app"};
                 std::vector<std::string> controllerFiles;
                 for(int i=0;i<args.size();++i)
                 {
@@ -724,7 +588,7 @@ namespace oscairn::standalone
                         if(name=="--controller")controllerFiles.push_back(value);
                     }
                     else if(name=="--play") {if(i+1<args.size() && !args[i+1].startsWith("--"))++i;}
-                    else if(name!="--in-process")throw std::invalid_argument("Unknown argument: "+name);
+                    else throw std::invalid_argument("Unknown argument: "+name);
                 }
                 // The device this runs on (RFC 0024): its block size for a new engine, unless given.
                 const auto profile=loadProfile(argument(args,"--profile").unquoted().toStdString());
@@ -776,10 +640,8 @@ namespace oscairn::standalone
                     throw std::invalid_argument("Audio options configure a new engine; omit --connect to use them");
                 if(args.contains("--connect") && socket.isEmpty())
                     throw std::invalid_argument("--connect requires a socket path");
-                if(args.contains("--in-process") && !socket.isEmpty())
-                    throw std::invalid_argument("choose --in-process or --connect");
                 std::string helper;
-                if(socket.isEmpty() && !args.contains("--in-process"))
+                if(socket.isEmpty())
                     helper=executableFile().getSiblingFile("oscairn-engine").getFullPathName().toStdString();
                 // RFC 0025: the reliability level reaches the engine and its workers, which lock their
                 // memory and take their places in the out-of-memory order on Linux; this process when it is the engine.
@@ -805,30 +667,14 @@ namespace oscairn::standalone
                 if( !profile.compute.workerExtraBlock.empty() ) setenv( "OSCAIRN_WORKER_EXTRA_BLOCK", profile.compute.workerExtraBlock.c_str(), 0 );
                 for( const auto& [list, name] : { std::pair{ &profile.compute.engineAudioCores, "OSCAIRN_ENGINE_AUDIO_CORES" }, std::pair{ &profile.compute.workerAudioCores, "OSCAIRN_WORKER_AUDIO_CORES" } } )
                     if( std::string cores; !list->empty() ) { for( auto c : *list ) cores += ( cores.empty() ? "" : "," ) + std::to_string( c ); setenv( name, cores.c_str(), 0 ); }
-                if( socket.isEmpty() && helper.empty() )
-                    if( const auto missed = applyMemoryPolicy( -999 ); !missed.empty() && profile.reliability != "desktop" )
-                        std::fprintf( stderr, "oscairn: %s\n", missed.c_str() );
                 profile_ = profile; controllerProfiles_ = controllers; plugins_ = dir; nullAudio_ = audio.nullDevice; // for started()
                 if( !offscreen ) showSplash( profile );
-                // The engine starts, or is reached, off the message thread, so the splash stays
-                // drawn; an in-process engine opens its devices on the message thread, so it starts there.
-                const bool here = socket.isEmpty() && helper.empty();
-                // RFC 0005: as in the separate engine, a plugin's preset listing runs in the scan
-                // helper beside this program, not on this (the message) thread.
-                if( const auto scan = executableFile().getSiblingFile( "oscairn-plugin-scan" );
-                    here && placementPolicy().scan.empty() && scan.existsAsFile() )
-                {
-                    auto policy = placementPolicy();
-                    policy.scan = scan.getFullPathName().toStdString();
-                    setPlacementPolicy( policy );
-                }
-                starting_ = std::async( here ? std::launch::deferred : std::launch::async,
+                // The engine starts, or is reached, off the message thread, so the splash stays drawn.
+                starting_ = std::async( std::launch::async,
                     [this, plugins = dir.unquoted().toStdString(), path = socket.unquoted().toStdString(), helper, audio] {
                         struct Done { Application* app; ~Done() { juce::MessageManager::callAsync( [a = app] { a->started(); } ); } } done{ this };
                         return std::make_unique<Engine>( plugins, path, helper, audio );
                     } );
-                if( here )
-                    juce::MessageManager::callAsync( [this] { started(); } );
             }
             catch( const std::exception& e )
             {
@@ -851,8 +697,7 @@ namespace oscairn::standalone
                 engine_ = starting_.get();
                 timing( "engine connected" );
                 // The session's setup from the profile (SessionSetup.h): the engine this app starts
-                // is not given the profile. This UI's own memory with it: its process's memory now
-                // (an in-process engine's too).
+                // is not given the profile. This UI's own memory with it: its process's memory now.
                 engine_->edit( [profile, shell = residentBytes()]( Control& c ) { setUpSession( c, profile, shell ); } );
                 // RFC 0020: the retroactive buffer Capture saves from, as long as was chosen (not for a snapshot).
                 if( !args.contains( "--snapshot" ) )
@@ -882,7 +727,7 @@ namespace oscairn::standalone
                     else if( m == "touch" ) mode = InputMode::Touch;
                     else throw std::invalid_argument( "--input-mode must be automatic, mouse or touch" );
                 }
-                window_ = std::make_unique<Window>( *engine_, std::move( layouts ), Layout::parse( json ), profile,*theme_,juce::File(dir.unquoted()), mode, profileSource( args ) );
+                window_ = std::make_unique<Window>( *engine_, std::move( layouts ), Layout::parse( json ), profile,*theme_,juce::File(dir.unquoted()), mode );
                 firstPaint_.done = false;
                 window_->addComponentListener( &firstPaint_ ); // removed with the window
                 // With --audio null this process opens no MIDI port either: its engine opens none.
@@ -893,23 +738,14 @@ namespace oscairn::standalone
                 if( !args.contains( "--snapshot" ) )
                 {
                     // The Performance last open, now the budget is set (RFC 0028, RFC 0025), off this thread; the
-                    // engine remembers it. Only a separate engine opens Performances (not --in-process); --play
+                    // engine remembers it. --play
                     // plays the startup instrument's sequencer, which an open would stop.
                     if( engine_->canPrepareSounds() && !args.contains( "--play" ) ) { SoundAction reopen; reopen.kind = SoundAction::ReopenPerformance; engine_->soundAction( reopen ); }
                 }
                 if( const auto app = argument( args, "--app" ); app.isNotEmpty() ) window_->openApp( app.toLowerCase() );
-                // A computer's interface is the Rust UI (docs/rust-ui.md) unless OSCAIRN_UI=juce, or no oscairn-ui is beside this program.
-                else if( ( !offscreen || rustUiProgram().isNotEmpty() ) && !args.contains( "--view" ) && ( !profile.screen() || profile.screen()->surface == "desktop" )
-                         && juce::SystemStats::getEnvironmentVariable( "OSCAIRN_UI", {} ) != "juce" )
+                // A computer's interface is the Rust UI (docs/rust-ui.md), unless no oscairn-ui is beside this program.
+                else if( ( !offscreen || rustUiProgram().isNotEmpty() ) && ( !profile.screen() || profile.screen()->surface == "desktop" ) )
                     startRustUi();
-                if( const auto view = argument( args, "--view" ); view.isNotEmpty() )
-                {
-                    DesktopShell::Tab tab;
-                    if( !window_->shell() ) window_->openPerformance(); // from Home, as a tap on it would
-                    if( !window_->shell() || !DesktopShell::tabNamed( view, tab ) )
-                        throw std::invalid_argument( "--view needs the desktop layout and one of Part, Mixer, Routing, Controls, Play" );
-                    window_->shell()->showTab( tab );
-                }
                 if( args.contains( "--play" ) )
                     engine_->setPlaying( true );
 

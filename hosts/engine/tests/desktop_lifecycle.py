@@ -49,7 +49,7 @@ def rpc(method, params=None):
     return response['result']
 
 def snapshot(name):
-    process = launch(ui, ['--connect',str(endpoint),'--layout','kick-screen','--snapshot',str(artifacts/name),'--play','0.7'],name+'.log')
+    process = launch(ui, ['--connect',str(endpoint),'--layout','kick-screen','--app','plugins','--snapshot',str(artifacts/name),'--play','0.7'],name+'.log')
     assert process.wait(timeout=15) == 0, (artifacts/(name+'.log')).read_text()
     assert (artifacts/name).stat().st_size > 1000
 

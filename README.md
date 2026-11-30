@@ -243,13 +243,12 @@ Catalog:
 
 ![Library](docs/images/desktop/library.png)
 
-Home was captured with `--snapshot`; the others by the `desktop-shell` test, with its own test
-Performance and library (the JUCE Library app they show is gone, #285; the Rust UI has the app now).
+These were captured from the JUCE app, which no longer has them (#285); the Rust UI has the apps now.
 
 ### Panel layouts
 
 The same engine runs behind every layout; the View menu or `--layout` switches between
-them. Each starts at Home. Captured with `--snapshot`.
+them. The JUCE app has no Home or Performance views now (#285): its window hosts Recordings and Plugins, which the Rust UI hands over.
 
 **Desktop** (`desktop`): stretches to any window shape.
 
@@ -311,8 +310,7 @@ What is in place:
   cached remote client and separate `oscairn-engine` helper support explicit desktop
   connections via `--connect SOCKET` ([instructions](hosts/README.md)). The desktop now
   starts or reconnects to its bundled helper by default, keeps playing if the UI crashes and stops it when the app quits,
-  and offers fresh-session recovery after helper failure. `--in-process` remains available
-  for debugging ([RFC 0003](docs/rfcs/0003-control-api.md)).
+  and offers fresh-session recovery after helper failure ([RFC 0003](docs/rfcs/0003-control-api.md)).
 - **Desktop workflow:** isolated CLAP/LV2 discovery, plugin selection for the demo instrument
   and effect, generic parameter/preset controls, and prepared sound switching. A shared
   [design language](docs/design-language.md) covers all layouts and generated editors;

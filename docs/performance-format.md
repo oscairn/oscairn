@@ -13,7 +13,7 @@ open it through the desktop **Performance → Open Performance…** menu. **Save
 writes a new `.oscairn` folder and refuses to overwrite an existing one. The suffix is
 a desktop naming convention; the reader recognizes the manifest, not the folder name. Preparation and file I/O use
 the separate engine's control thread, outside the UI and audio threads. These menu actions
-require the separate engine (the default); `--in-process` is a development mode.
+require the separate engine.
 
 ## Folder and manifest
 

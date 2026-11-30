@@ -841,7 +841,7 @@ The normal desktop launch now starts or reconnects to a managed helper. Closing 
 leaves the helper alive. A stopped managed helper enables a Restart engine button; this
 starts a fresh demo session, without restoring or replaying the old session. Process
 locks serialize startup and guard stale-socket cleanup. See the host instructions for
-paths, timeouts and failure handling. `--in-process` remains an explicit alternative.
+paths, timeouts and failure handling.
 
 `control-local-stream` uses real anonymous Unix streams to exercise framing, partial
 messages, backpressure, multiple clients, subscriptions, typed remote controls, uncertain

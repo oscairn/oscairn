@@ -194,11 +194,12 @@ def main():
                            'overlay', 'etc', 'default', 'oscairn')) as f:
         bundle = re.search(r'^OSCAIRN_ARGS="([^"]*)"', f.read(), re.M).group(1).split()
     bundle = [fantom if a == 'fantom-07' else a for a in bundle]
-    runs = [('home', ['--size', '900x600'], 1, desktop),
-            ('kick', ['--profile', 'kick', '--size', '1024x600'], 1, device),
-            ('fantom', ['--profile', fantom, '--size', '1280x720'], 1, device),
-            ('fantom-plugins', ['--profile', fantom, '--app', 'plugins', '--size', '1280x720'], 1, device),
-            ('fantom-bundle', bundle + ['--size', '1280x720'], 1, device)]
+    # Each shows the Plugins app, the one the window can show without asking the engine's memory
+    # budget: the JUCE window has no Home or Performance of its own, which are the Rust UI's.
+    runs = [('desktop', ['--app', 'plugins', '--size', '900x600'], 2, desktop),
+            ('kick', ['--profile', 'kick', '--app', 'plugins', '--size', '1024x600'], 1, device),
+            ('fantom', ['--profile', fantom, '--app', 'plugins', '--size', '1280x720'], 1, device),
+            ('fantom-bundle', bundle + ['--app', 'plugins', '--size', '1280x720'], 1, device)]
     for name, extra, windows, main_window in runs:
         folder = tempfile.mkdtemp(prefix=name + '-', dir=out)
         os.makedirs(os.path.join(folder, 'data'))

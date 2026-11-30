@@ -25,10 +25,10 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
 - GCC 15, glibc, Linux 6.18 (LTS) with a low-latency (`PREEMPT`) kernel, BusyBox init, eudev.
   Each image's kernel has only its own board's drivers: see [kernels](#kernels).
 - Oscairn: the core, the CLAP plugins in `/usr/lib/clap`, `oscairn-render`, the engine as
-  `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: JUCE and ALSA, no X11); the desktop app
+  `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: the audio device library (cpal, midir) on ALSA, no X11); the desktop app
   is `oscairn-ui` alone (it starts an engine only on a computer, never on an image), and
   `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine, the themes and X.org.
-- The session (`board/common/session-juce-x11`): at boot, `/etc/init.d/S95oscairn` starts
+- The session (`board/common/session`): at boot, `/etc/init.d/S95oscairn` starts
   `/usr/libexec/oscairn-session`, which raises the locked-memory limit (`RLIMIT_MEMLOCK`) to
   unlimited for the engine and its workers, starts the engine (restarted if it exits) and the
   Rust UI on the display through KMS, with no X server (restarted if it exits), as the FANTOM
@@ -87,9 +87,8 @@ has run headless: whether the EVK's HDMI bridge reports no monitor as `disconnec
 ## Changing the UI later
 
 The images' UI is the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`, started by the session in the
-`board/common/session-juce-x11` overlay, a name from when it started the JUCE app). The JUCE app
-needs X11, and that is confined to the `BR2_PACKAGE_OSCAIRN_STANDALONE` option (the JUCE app and
-its X11, ALSA and font dependencies), which no session starts now.
+`board/common/session` overlay). X11 is confined to the `BR2_PACKAGE_OSCAIRN_STANDALONE` option
+(its X11, ALSA and font dependencies), which no session uses now.
 
 A device UI built another way (for example Qt or Slint drawing directly to the display
 through DRM/KMS) is a new package and a new session overlay; the core, plugins, kernel and

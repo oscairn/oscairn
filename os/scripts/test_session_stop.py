@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-script = Path(__file__).resolve().parents[1] / "buildroot/board/common/session-juce-x11/etc/init.d/S95oscairn"
+script = Path(__file__).resolve().parents[1] / "buildroot/board/common/session/etc/init.d/S95oscairn"
 with tempfile.TemporaryDirectory(prefix="oscairn-init-test-") as temporary:
     root = Path(temporary)
     command = root / "command"

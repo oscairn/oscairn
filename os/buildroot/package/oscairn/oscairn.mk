@@ -59,13 +59,11 @@ OSCAIRN_CONF_OPTS += -DOSCAIRN_ROLAND_FANTOM0=OFF
 endif
 
 ifeq ($(BR2_PACKAGE_OSCAIRN_ENGINE),y)
-OSCAIRN_DEPENDENCIES += oscairn-juce alsa-lib libcurl
-# JUCE comes from the oscairn-juce package: nothing is downloaded while building.
+OSCAIRN_DEPENDENCIES += alsa-lib libcurl # the audio device library (cpal, midir) links libasound
 OSCAIRN_CONF_OPTS += \
 	-DOSCAIRN_ENGINE=ON \
 	-DOSCAIRN_AUDIO_BUFFER_FRAMES=128 \
-	-DOSCAIRN_AUDIO_O3=ON \
-	-DFETCHCONTENT_SOURCE_DIR_JUCE=$(OSCAIRN_JUCE_SRCDIR)
+	-DOSCAIRN_AUDIO_O3=ON
 endif
 
 ifeq ($(BR2_PACKAGE_OSCAIRN_STANDALONE),y)
@@ -99,9 +97,5 @@ define OSCAIRN_LINUX_CONFIG_FIXUPS
 	$(if $(BR2_PACKAGE_OSCAIRN_STANDALONE),,$(call KCONFIG_DISABLE_OPT,CONFIG_FB))
 	$(if $(BR2_PACKAGE_OSCAIRN_USB_GADGET),,$(call KCONFIG_DISABLE_OPT,CONFIG_USB_GADGET))
 endef
-
-# JUCE's modules compile as a few very large translation units, over a gigabyte of memory
-# each; a job per core can run out of memory on an 8 GB build machine.
-OSCAIRN_MAKE_OPTS = -j4
 
 $(eval $(cmake-package))

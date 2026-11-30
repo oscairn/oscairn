@@ -1,9 +1,12 @@
 # Modular: chillbeast's patchable instrument engine (upstream/, unchanged) as an Oscairn
 # CLAP plugin. Its engine and patch code use JUCE, so this component links JUCE's core,
 # audio-basics and data-structures modules.
-if(NOT TARGET juce::juce_core)
-    FetchContent_MakeAvailable(JUCE) # declared in the top CMakeLists.txt
-endif()
+# JUCE is fetched here and nowhere else: nothing but this component uses it.
+FetchContent_Declare(JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 9.0.4
+    GIT_SHALLOW ON)
+FetchContent_MakeAvailable(JUCE)
 
 set(upstream_sources upstream/modular/mt_modular_engine.cpp upstream/modular/mt_modular_modules.cpp upstream/modular/mt_modular_patch.cpp)
 oscairn_add_plugin(oscairn_modular oscairn-modular src/modular.cpp)

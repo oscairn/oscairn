@@ -98,8 +98,8 @@ two things in the Actions cache between runs, through one composite action, `.gi
   files are newer. The release scripts keep these folders when `OSCAIRN_KEEP_CARGO=1` (the workflow sets it)
   instead of deleting `build-release/`.
 
-Not cached, and why: the FetchContent downloads (JUCE, samplepack) are the configure step, 25 s with juceaide in
-the Linux release's log, not worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
+Not cached, and why: the FetchContent downloads (samplepack, and JUCE for the Modular instrument) are the configure step, 25 s in
+the Linux release's log, with juceaide when JUCE is fetched, not worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
 reads the signed root and index and every piece on each run on purpose, and takes seconds (6 packages, 2 MB).
 The Rust toolchain: `tools/install-rust.sh` takes under a minute. The CI image `oscairn-ci-rust:24.04` is not in
 this repository and CI does not use it (the jobs run on the hosted runners).
@@ -242,7 +242,7 @@ which seeds an empty volume from the image first (the entry points `os/build.sh`
 arguments). On GitHub, written and off: `.github/workflows/fantom-base.yml` (only `workflow_dispatch`; it pushes only
 with its `publish` input on and from `main`) and the Release workflow's `fantom_base` input (empty by default).
 Tried on this Mac with a copy of a full bundle build's volume: pruning `build/` from 8.4 GB to 8 MB (with `host/` 741 MB
-and `target/` 172 MB kept) lets Buildroot finish the bundle, building only `oscairn-juce`, `oscairn-samplepack`,
+and `target/` 172 MB kept) lets Buildroot finish the bundle, building only `oscairn-samplepack`,
 `oscairn-ui-crates` and `oscairn` and then the root filesystem, never a base package; the tarball is 74.9 MB, and the same size from the seeded volume below;
 the image made from that base is 839 MB of content; a bundle build from an empty volume
 seeded from it, with a cold ccache and no downloads, took 11.4 min (seed copy included). Not tried: building the base
@@ -251,7 +251,7 @@ publish the package (`ghcr.io/oscairn/oscairn-os-base`) and sets its visibility 
 The `fantom-0` job builds the whole Buildroot tree each run: the first release run
 (a cold one, nothing in the Actions cache yet) took 67.9 min; every run compiles the cross toolchain again, since only `dl/` and ccache are kept, and then every base package.
 The plan is to build everything that is not Oscairn once per Buildroot configuration, publish it as a container image, and let
-the job build only Oscairn's four packages (`oscairn`, `oscairn-juce`, `oscairn-samplepack`, `oscairn-ui-crates`) and the
+the job build only Oscairn's three packages (`oscairn`, `oscairn-samplepack`, `oscairn-ui-crates`) and the
 root filesystem on top. The same split is the upgrade build of issue 219: the Oscairn layer alone while the base is unchanged.
 
 What was checked: in the builder container, Buildroot 2026.08.1 with `oscairn_fantom_bundle_defconfig`, `make show-targets`
@@ -349,8 +349,8 @@ tools/release-linux.sh
 ```
 
 On a Linux machine (x86_64 or arm64; the tarball is for the CPU it is built on), with a clean
-tree, CMake, Ninja, a C++20 compiler, Python 3, the network the first time (JUCE, and the
-preinstalled packages) and the development packages JUCE needs: `libasound2-dev`,
+tree, CMake, Ninja, a C++20 compiler, Python 3, the network the first time (JUCE, for the Modular instrument, and the
+preinstalled packages) and the development packages the build needs: `libasound2-dev`,
 `libcurl4-openssl-dev`, `libfreetype-dev`, `libfontconfig1-dev`, `libx11-dev`, `libxext-dev`,
 `libxinerama-dev`, `libxrandr-dev`, `libxcursor-dev` and `libxi-dev`. `OSCAIRN_BUILD_JOBS` limits the build's
 parallel jobs. It deletes and rebuilds `build-release/` and writes
@@ -445,17 +445,15 @@ Neither path has been tried.
 AGPL-3.0, `CREDITS.md`, `SOURCE.txt` (where the source of this exact commit is), and the
 notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), miniz (MIT),
 Monocypher (BSD-2-Clause or CC0), Lucide (ISC), Inter (OFL 1.1, also in each theme's
-`fonts/`), JUCE's license and its `JUCE.spdx.json`, and in `Licenses/JUCE/` the libraries
-JUCE's modules compile into the app: zlib, HarfBuzz, SheenBidi, LunaSVG, PlutoVG, libpng,
-libjpeg (the Independent JPEG Group's credit), libwebp, FLAC, libogg, libvorbis, Opus,
-opusfile, libopusenc and the VST3 SDK. sheredom's json.h is public domain and needs none.
+`fonts/`), and, for the Modular instrument, JUCE's license and its `JUCE.spdx.json` and in
+`Licenses/JUCE/` zlib, which `juce_core` carries. sheredom's json.h is public domain and needs none.
 The preinstalled packages' own licenses go in `Licenses/Packages/<package ID>/`: each package's
 license texts and notices as it carries them, and `PACKAGE.txt` with its license expression and
 its source's address and revision, which `SOURCE.txt` points to; under the GPL that is the
 directions to the source the license asks for, so a package's source repository must stay
 available as long as the release is offered. The LV2 host (jalv's ISC) is not in the macOS
 app or the Linux tarball. The tarball's `Licenses/` is made by the same
-[`tools/release-licenses.sh`](../tools/release-licenses.sh). When the app starts using another JUCE module, check `JUCE.spdx.json` for what it vendors
+[`tools/release-licenses.sh`](../tools/release-licenses.sh). When Modular links another JUCE module, check `JUCE.spdx.json` for what it vendors
 and add those notices to the script.
 
 `SOURCE.txt` points at the commit on GitHub, so a dmg is only complete once its commit is

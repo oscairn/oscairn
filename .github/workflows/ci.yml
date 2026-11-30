@@ -311,7 +311,7 @@ jobs:
           build-dir: build-standalone
 
       - name: Configure
-        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
+        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_MODULAR=ON -DOSCAIRN_UI=ON
       - name: Build
         run: cmake --build build-standalone
 

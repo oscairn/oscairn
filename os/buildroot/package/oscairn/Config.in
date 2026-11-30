@@ -23,9 +23,8 @@ config BR2_PACKAGE_OSCAIRN_LV2
 	  be built for the target architecture and supported extensions.
 
 config BR2_PACKAGE_OSCAIRN_ENGINE
-	bool "audio engine (JUCE, ALSA)"
+	bool "audio engine (cpal and midir, ALSA)"
 	depends on BR2_TOOLCHAIN_USES_GLIBC
-	select BR2_PACKAGE_OSCAIRN_JUCE
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_LIBCURL # HTTPS for package repositories
 	help
@@ -35,7 +34,7 @@ config BR2_PACKAGE_OSCAIRN_ENGINE
 	  no X11.
 
 config BR2_PACKAGE_OSCAIRN_STANDALONE
-	bool "desktop app (JUCE, X11)"
+	bool "desktop app programs (X11)"
 	depends on BR2_PACKAGE_XORG7
 	depends on BR2_TOOLCHAIN_USES_GLIBC
 	select BR2_PACKAGE_OSCAIRN_ENGINE
@@ -48,9 +47,9 @@ config BR2_PACKAGE_OSCAIRN_STANDALONE
 	select BR2_PACKAGE_XLIB_LIBXCURSOR
 	select BR2_PACKAGE_XLIB_LIBXRENDER
 	help
-	  The Oscairn app with its screen and panel layouts, built
-	  with JUCE. Needs an X11 display. It is the only part of the
-	  image that uses JUCE or X11.
+	  The desktop app's programs and the X11 libraries a display
+	  on this image uses. It is the only part of the image that
+	  needs X11.
 
 config BR2_PACKAGE_OSCAIRN_UI
 	bool "Rust UI (oscairn-ui, Slint, straight to the display)"
@@ -66,8 +65,7 @@ config BR2_PACKAGE_OSCAIRN_UI
 	  KMS with Slint's software renderer, no X server and no GPU
 	  library; touch and keys through libinput. Its crates come
 	  from the oscairn-ui-crates package, so cargo runs offline.
-	  The default for a profile's screen; "ui": "juce" chooses
-	  the app.
+	  The default for a profile's screen.
 
 comment "the Rust UI needs udev and a glibc toolchain"
 	depends on !BR2_PACKAGE_HAS_UDEV || !BR2_TOOLCHAIN_USES_GLIBC

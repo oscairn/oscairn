@@ -122,7 +122,7 @@ the plugin worker use it. The plugin worker's process is C++.
 Builds the app and starts it at Home: tap Performance to play and edit the open Performance,
 or the Library or Setlist. The app is the Rust UI (`oscairn-ui`): it starts the engine beside it, keeps it
 running and stops it when you quit. The
-first build downloads JUCE 9.0.4 (the engine's audio and MIDI) and takes a few minutes. Tested on
+first build downloads the Rust crates (the audio and MIDI devices, the UI) and takes a few minutes. Tested on
 macOS; the Linux build is untested so far. On Linux it needs libcurl's development files (Debian
 and Ubuntu: `libcurl4-openssl-dev`).
 

@@ -73,7 +73,6 @@ if(UNIX)
 endif()
 
 if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)
-    FetchContent_MakeAvailable(JUCE) # declared in the top CMakeLists.txt
     # HTTPS on Linux is libcurl (RFC 0039); say what is missing here rather than failing later at curl/curl.h.
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(PkgConfig REQUIRED)

@@ -116,6 +116,9 @@ impl App {
             if screen == Screen::Settings {
                 self.on_settings(|s| s.noticed(choice));
             }
+            if screen == Screen::Recorder {
+                self.on_recorder(|s| s.noticed(choice));
+            }
         }
     }
 }

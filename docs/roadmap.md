@@ -248,7 +248,7 @@ Decided 2026-11-08, from what the milestone test found:
    - [ ] the UI in Rust, replacing the JUCE app's screens one at a time ([Rust UI](rust-ui.md)): the
      default interface since 2026-11-25, on the FANTOM bundle (a screen without `"ui"` is rust) and
      in the desktop app (it starts `oscairn-ui` against its engine); Recordings
-     still hands over to JUCE, and `OSCAIRN_UI=juce` forces the JUCE app
+     still hands over to JUCE
      - [ ] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): their
        `oscairn-session` starts the JUCE app under X and reads no `OSCAIRN_UI`
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):

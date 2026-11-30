@@ -58,24 +58,17 @@ check "a child of the start script has signal 42 ignored" "[ -s '$bundle/sigign'
 
 cp "$bundle/etc/default/oscairn-engine" "$bundle/engine-defaults"
 printf "OSCAIRN_HEADLESS=0\nOSCAIRN_PROFILE=fantom-07\n" >> "$bundle/etc/default/oscairn-engine"
-# No OSCAIRN_UI anywhere: the Rust UI, the default (docs/rust-ui.md).
+# A profile with a screen: the Rust UI (docs/rust-ui.md).
 out=$("$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
-check "no ui chosen: the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q '/usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock --handover' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
-# OSCAIRN_UI=juce forces the JUCE app (for a fault): the app's steps below.
-export OSCAIRN_UI=juce
-out=$("$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
-check "a profile with a screen: the app, by its full path, on the display" "[ $status = 0 ] && echo \"\$out\" | grep -q 'would run: $bundle/start-chroot.sh setsid env DISPLAY=:0 sh -c .ulimit -l unlimited; exec' && echo \"\$out\" | grep -q 'sh /usr/bin/Oscairn --profile fantom-07 --plugins /usr/lib/clap' && ! echo \"\$out\" | grep -q oscairn-engine-run"
-check "and the display its own first: Weston stopped, the bundle's X server on :0" "echo \"\$out\" | grep -q 'would run: systemctl stop weston.service' && echo \"\$out\" | grep -q 'would run: $bundle/start-chroot.sh /usr/bin/Xorg :0 vt7'"
-out=$(OSCAIRN_AUDIO_THREAD_CORES=1-3 "$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "the app with the audio threads' cores" "echo \"\$out\" | grep -q 'setsid env DISPLAY=:0 OSCAIRN_AUDIO_THREAD_CORES=1-3 sh -c'"
+check "a profile with a screen: the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q '/usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock --handover' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
 out=$("$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1); status=$?
 check "--engine-only: the engine alone" "[ $status = 0 ] && echo \"\$out\" | grep -q 'setsid env oscairn-engine-run --output-device' && ! echo \"\$out\" | grep -q Oscairn"
 check "and the display left as it is" "! echo \"\$out\" | grep -q -e weston.service -e Xorg"
 check "and the startup Performance, not the one last open" "echo \"\$out\" | grep -q 'oscairn-engine-run --output-device .* --startup-performance'"
 # The Rust UI (docs/rust-ui.md): the engine alone, then oscairn-ui on the display without X,
 # turned by the screen's rotation, touch with it; never the JUCE app at the start.
-out=$(OSCAIRN_UI=rust OSCAIRN_UI_ROTATION=90 OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
-check "ui rust: the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q 'setsid env oscairn-engine-run --output-device' && echo \"\$out\" | grep -q 'SLINT_KMS_ROTATION=90 /usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock --handover' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
+out=$(OSCAIRN_UI_ROTATION=90 OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
+check "the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q 'setsid env oscairn-engine-run --output-device' && echo \"\$out\" | grep -q 'SLINT_KMS_ROTATION=90 /usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock --handover' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
 check "and the engine opens the Performance last open" "! echo \"\$out\" | grep -q -- --startup-performance"
 check "and touch turned with it, by a rule at run time" "echo \"\$out\" | grep -q 'would write $bundle/rules/99-oscairn-touch.rules (LIBINPUT_CALIBRATION_MATRIX 0 1 0 -1 0 1)' && [ ! -e \"$bundle/rules\" ]"
 # The splash on the console's frame buffer (stand-ins for fb0, its sysfs geometry and the file).
@@ -83,7 +76,7 @@ check "no splash in the bundle: not shown" "echo \"\$out\" | grep -q 'no splash 
 mkdir -p "$bundle/usr/share/oscairn" "$bundle/sys/class/graphics/fb0" "$bundle/sys/class/graphics/fbcon"
 printf 'splash' | gzip > "$bundle/usr/share/oscairn/splash-720x1280.bgrx.gz"
 echo 720,1280 > "$bundle/sys/class/graphics/fb0/virtual_size"; echo 32 > "$bundle/sys/class/graphics/fb0/bits_per_pixel"; echo 2880 > "$bundle/sys/class/graphics/fb0/stride"
-splash_run() { OSCAIRN_SYS="$bundle/sys" OSCAIRN_FB_DEVICE="$bundle/fb" OSCAIRN_UI=rust OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1; }
+splash_run() { OSCAIRN_SYS="$bundle/sys" OSCAIRN_FB_DEVICE="$bundle/fb" OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1; }
 out=$(splash_run)
 check "no frame buffer: the splash skipped" "echo \"\$out\" | grep -q 'no frame buffer $bundle/fb: the splash not shown'"
 : > "$bundle/fb"
@@ -114,10 +107,8 @@ check "and one with it" "handed_over && [ \"\$app\" = library ]"
 : > "$bundle/tmp/oscairn-handover"
 check "an empty one names none" "! handed_over"
 rm -rf "$bundle/tmp"
-out=$(OSCAIRN_UI=rust "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
-check "ui rust with --engine-only: no UI" "! echo \"\$out\" | grep -q oscairn-ui"
-out=$(OSCAIRN_UI=qt "$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
-check "ui neither: refused" "[ $status != 0 ] && echo \"\$out\" | grep -q 'OSCAIRN_UI must be juce or rust'"
+out=$("$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
+check "--engine-only: no UI" "! echo \"\$out\" | grep -q oscairn-ui"
 mv "$bundle/engine-defaults" "$bundle/etc/default/oscairn-engine"
 out=$(OSCAIRN_AUDIO_THREAD_CORES=1-3 "$bundle/oscairn-fantom-start" --dry-run 2>&1)
 check "the audio threads' cores from the environment, handed to the engine" "echo \"\$out\" | grep -q 'setsid env OSCAIRN_AUDIO_THREAD_CORES=1-3 oscairn-engine-run --output-device'"
@@ -133,20 +124,11 @@ out=$("$bundle/oscairn-fantom-start" --dry-run 2>&1)
 check "or from the profile's file" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_BUDGET_US=2400 OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm oscairn-engine-run'"
 out=$(OSCAIRN_WORKER_BUDGET_US=2000 "$bundle/oscairn-fantom-start" --dry-run 2>&1)
 check "the environment's first" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_BUDGET_US=2000 OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm oscairn-engine-run'"
-printf "OSCAIRN_HEADLESS=0\nOSCAIRN_PROFILE=fantom-07\n" >> "$bundle/etc/default/oscairn-engine"
-out=$(OSCAIRN_WORKER_BUDGET_US=2000 OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.analog "$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "the app: the worker budget and extra block, after the cores" "echo \"\$out\" | grep -q 'setsid env DISPLAY=:0 OSCAIRN_AUDIO_THREAD_CORES=2,3 OSCAIRN_WORKER_BUDGET_US=2000 OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.analog sh -c'"
-out=$(OSCAIRN_THP=keep "$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "OSCAIRN_THP=keep handed to the app, last" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm OSCAIRN_THP=keep sh -c'"
-out=$("$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "the app: the profile's file when the environment has none" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_BUDGET_US=2400 OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm sh -c'"
 out=$(OSCAIRN_THP=keep "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "OSCAIRN_THP=keep handed to the engine, last" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm OSCAIRN_THP=keep oscairn-engine-run'"
 check "and not set when the environment has none" "! \"$bundle/oscairn-fantom-start\" --dry-run --engine-only 2>&1 | grep -q OSCAIRN_THP"
 out=$(OSCAIRN_THP=keep OSCAIRN_CPU_LATENCY=keep "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "OSCAIRN_CPU_LATENCY=keep handed to the engine, after OSCAIRN_THP" "echo \"\$out\" | grep -q 'OSCAIRN_THP=keep OSCAIRN_CPU_LATENCY=keep oscairn-engine-run'"
-out=$(OSCAIRN_CPU_LATENCY=keep "$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "and to the app" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm OSCAIRN_CPU_LATENCY=keep sh -c'"
 check "and not set when the environment has none" "! \"$bundle/oscairn-fantom-start\" --dry-run --engine-only 2>&1 | grep -q OSCAIRN_CPU_LATENCY"
 out=$(OSCAIRN_WORKER_SPIN_US=0 "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "OSCAIRN_WORKER_SPIN_US from the environment, handed to the engine" "echo \"\$out\" | grep -q 'OSCAIRN_WORKER_EXTRA_BLOCK=org.oscairn.fm OSCAIRN_WORKER_SPIN_US=0 oscairn-engine-run'"
@@ -190,9 +172,6 @@ out=$(OSCAIRN_SAMPLER_MAX_VOICES=28 "$bundle/oscairn-fantom-start" --dry-run --e
 check "the environment wins over the file" "echo \"\$out\" | grep -q 'setsid env OSCAIRN_ANALOG_FAST_OSC=1 OSCAIRN_SAMPLER_MAX_VOICES=28 oscairn-engine-run'"
 out=$(OSCAIRN_SAMPLER_MAX_VOICES= "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1)
 check "an empty one in the environment leaves the file's" "echo \"\$out\" | grep -q 'OSCAIRN_SAMPLER_MAX_VOICES=40 oscairn-engine-run'"
-printf "OSCAIRN_HEADLESS=0\nOSCAIRN_PROFILE=fantom-07\n" >> "$bundle/etc/default/oscairn-engine"
-out=$("$bundle/oscairn-fantom-start" --dry-run 2>&1)
-check "the app too" "echo \"\$out\" | grep -q 'setsid env DISPLAY=:0 OSCAIRN_ANALOG_FAST_OSC=1 OSCAIRN_SAMPLER_MAX_VOICES=40 sh -c'"
 for bad in 'a b' 'a;b' "a'b" 'a"b' 'a$b' 'a`b`' 'a|b' 'a&b' 'a>b' 'a*b'; do
 	out=$(OSCAIRN_EFFECTS_MODE="$bad" "$bundle/oscairn-fantom-start" --dry-run --engine-only 2>&1); status=$?
 	check "the value '$bad' is refused" "[ $status = 1 ] && echo \"\$out\" | grep -q 'OSCAIRN_EFFECTS_MODE: the value must hold only' && ! echo \"\$out\" | grep -q 'would run: $bundle/start-chroot.sh setsid'"

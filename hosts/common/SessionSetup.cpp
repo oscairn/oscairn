@@ -3,6 +3,7 @@
 #include "AppManifest.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 namespace oscairn::standalone
 {
@@ -61,6 +62,66 @@ namespace oscairn::standalone
         // seconds its memory allows; 30 s and 120 s when the profile does not say.
         c.setCaptureBufferPolicy( discreteCaptureSeconds( profile.compute.captureSeconds >= 0 ? profile.compute.captureSeconds : 30, profile.compute.captureBufferMax ),
                                   profile.compute.captureBufferMax > 0 ? std::min( long( profile.compute.captureBufferMax ), 3600l ) : 120 );
+    }
+
+    void applyDeviceProfile(host::AudioConfiguration& audio, const Profile& profile, const juce::File& program)
+    {
+        if(!profile.platform.runtime.empty()) return;
+        juce::ignoreUnused(program);
+        if(audio.bufferFrames == 0 && profile.audio.block > 0) audio.bufferFrames = uint32_t(profile.audio.block);
+        if(audio.inputDevice.empty() && audio.outputDevice.empty() && !audio.explicitOutputs && audio.inputs.empty() && !audio.deviceChannels && !audio.sampleRate)
+            profile.configureAudio(audio);
+        // Its panel, when it has one that is not MIDI; its map beside the program (share/oscairn/panels) unless the profile gives a path.
+        if(!profile.panel.device.empty())
+        {
+#if OSCAIRN_ROLAND_FANTOM0
+            if(audio.panelDevice.empty()) audio.panelDevice = profile.panel.device;
+            if(audio.panelMap.empty()) audio.panelMap = juce::File::isAbsolutePath(profile.panel.map) ? profile.panel.map
+                : program.getParentDirectory().getSiblingFile("share/oscairn/panels").getChildFile(profile.panel.map).getFullPathName().toStdString();
+#else
+            std::fprintf(stderr, "oscairn: %s's panel is not read: this build has no reader for it (OSCAIRN_ROLAND_FANTOM0)\n", profile.name.c_str());
+#endif
+        }
+        if(!profile.keyboard.device.empty())
+        {
+#if OSCAIRN_ROLAND_FANTOM0
+            if(audio.keyboardDevice.empty()) { audio.keyboardDevice = profile.keyboard.device; audio.keyboardLocalOff = profile.keyboard.localOff; }
+#else
+            std::fprintf(stderr, "oscairn: %s's keys are not read: this build has no reader for them (OSCAIRN_ROLAND_FANTOM0)\n", profile.name.c_str());
+#endif
+        }
+        if(!profile.inputKeys.name.empty())
+        {
+#if OSCAIRN_ROLAND_FANTOM0 && defined(__linux__)
+            if(audio.inputKeys.empty())
+            {
+                audio.inputKeys = profile.inputKeys.name;
+                for(const auto& [function, code] : profile.inputKeys.keys) audio.inputKeyMap[uint16_t(code)] = function;
+            }
+#else
+            std::fprintf(stderr, "oscairn: %s's input keys are not read: this build has no reader for them (OSCAIRN_ROLAND_FANTOM0, Linux)\n", profile.name.c_str());
+#endif
+        }
+        // RFC 0025: the reliability level reaches the engine and its workers, which lock their memory and take their places in
+        // the out-of-memory order on Linux. The rest: the cores the audio threads may run on (realtime.h), the workers' allowance,
+        // spin, deadline, slack, hosts, sharing, extra block and each side's cores (RFC 0045); one already set wins.
+        auto set = [](const char* name, const std::string& value) { if(!value.empty()) setenv(name, value.c_str(), 0); };
+        auto join = [](const auto& list) { std::string out; for(const auto& v : list) { if(!out.empty()) out += ','; out += std::to_string(v); } return out; };
+        const auto& c = profile.compute;
+        set("OSCAIRN_RELIABILITY", profile.reliability);
+        set("OSCAIRN_AUDIO_THREAD_CORES", join(c.audioThreadCores));
+        if(c.workerAllowance) set("OSCAIRN_WORKER_BUDGET_US", std::to_string(c.workerAllowance));
+        if(c.workerSpin) set("OSCAIRN_WORKER_SPIN_US", std::to_string(c.workerSpin));
+        if(c.workerDeadline) set("OSCAIRN_WORKER_DEADLINE", "1");
+        if(c.deadlineSlack) set("OSCAIRN_DEADLINE_SLACK_US", std::to_string(c.deadlineSlack));
+        if(c.pluginHosts) set("OSCAIRN_PLUGIN_HOSTS", std::to_string(c.pluginHosts));
+        std::string own;
+        for(const auto& id : c.ownHost) own += (own.empty() ? "" : ",") + id;
+        set("OSCAIRN_OWN_HOST", own);
+        set("OSCAIRN_WORKERS", c.workers);
+        set("OSCAIRN_WORKER_EXTRA_BLOCK", c.workerExtraBlock);
+        set("OSCAIRN_ENGINE_AUDIO_CORES", join(c.engineAudioCores));
+        set("OSCAIRN_WORKER_AUDIO_CORES", join(c.workerAudioCores));
     }
 
     double readCaptureSeconds(const juce::File& configuration, const Profile& profile)

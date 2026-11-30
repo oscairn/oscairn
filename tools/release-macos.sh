@@ -37,14 +37,17 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=
 	-DOSCAIRN_UI=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DOSCAIRN_SOURCE_COMMIT="$commit"
 cmake --build "$build" --target oscairn_standalone oscairn_ui oscairn-sign
 
-# The Rust UI is the app's interface (docs/rust-ui.md); the build copies it beside the app's program,
-# Contents/MacOS, where Application::startRustUi looks.
-[ -x "$build/hosts/standalone/oscairn_standalone_artefacts/Release/Oscairn.app/Contents/MacOS/oscairn-ui" ] || fail "the build left no oscairn-ui in the app"
+# The Rust UI is the app (docs/rust-ui.md): the bundle's main executable, which starts the engine beside it in
+# Contents/MacOS (hosts/standalone/CMakeLists.txt). A bundle without both is not the product.
+built=$build/hosts/standalone/app/Oscairn.app
+[ -x "$built/Contents/MacOS/oscairn-ui" ] || fail "the build left no oscairn-ui in the app"
+[ -x "$built/Contents/MacOS/oscairn-engine" ] || fail "the build left no oscairn-engine in the app"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$built/Contents/Info.plist")" = oscairn-ui ] || fail "the app's main executable is not oscairn-ui"
 
 stage=$build/dmg
 app=$stage/Oscairn.app
 mkdir -p "$stage"
-ditto "$build/hosts/standalone/oscairn_standalone_artefacts/Release/Oscairn.app" "$app"
+ditto "$built" "$app"
 # codesign takes only code in Contents/MacOS: the themes go to Resources,
 # found where the app looks for them through a link.
 # shortcut: links, until the app looks in Contents/Resources itself.

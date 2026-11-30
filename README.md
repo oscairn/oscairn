@@ -120,8 +120,8 @@ the plugin worker use it. The plugin worker's process is C++.
 ### The desktop app
 
 Builds the app and starts it at Home: tap Performance to play and edit the open Performance,
-or the Library or Setlist. The app is a host with no window of its own: it starts the engine and
-the Rust UI (`oscairn-ui`, beside it), which is the window, and quits when the Rust UI ends. The
+or the Library or Setlist. The app is the Rust UI (`oscairn-ui`): it starts the engine beside it, keeps it
+running and stops it when you quit. The
 first build downloads JUCE 9.0.4 (the engine's audio and MIDI) and takes a few minutes. Tested on
 macOS; the Linux build is untested so far. On Linux it needs libcurl's development files (Debian
 and Ubuntu: `libcurl4-openssl-dev`).
@@ -129,7 +129,7 @@ and Ubuntu: `libcurl4-openssl-dev`).
 ```bash
 cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
 ninja -C build-app oscairn_standalone
-open build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn.app
+open build-app/hosts/standalone/app/Oscairn.app
 ```
 
 It plays through the default audio output, and any connected MIDI device plays it (on Linux

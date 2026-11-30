@@ -596,6 +596,11 @@ pub fn quit_requested() {
     with_app(|a| a.quit_requested())
 }
 
+/// The desktop app's engine has been given up (desktop.rs): the banner says so.
+pub fn engine_changed() {
+    with_app(|a| a.refresh_wait())
+}
+
 /// Tests: the UI has been told to end.
 #[cfg(test)]
 pub fn quit_done() -> bool {

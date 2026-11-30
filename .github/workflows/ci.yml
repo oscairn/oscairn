@@ -285,9 +285,10 @@ jobs:
           key: cargo-ci-ui-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock', 'ui/Cargo.toml', 'ui/vendor/**', 'CMakeLists.txt') }}
 
   standalone-launch:
-    # The desktop host is otherwise never built; this builds it and runs the desktop-rust-ui
-    # test, which starts the real executable with a stub for the Rust UI. macOS only. Its
-    # engine runs on the null audio device (--audio null), so the runner needs no audio hardware.
+    # The desktop app is otherwise never built; this builds it (oscairn-ui with the engine beside it) and runs the
+    # desktop-rust-ui test, which starts the real oscairn-ui with no window (--no-window) and watches it start, restart
+    # and stop the engine. macOS only. The engine runs on the null audio device (--audio null), so the runner needs no
+    # audio hardware.
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: macos-15
@@ -304,11 +305,13 @@ jobs:
           phase: restore
           enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
           name: ci-standalone-launch
-          variant: release-standalone
+          variant: release-standalone-ui
           ccache-size: 500M
+          rust: true
+          build-dir: build-standalone
 
       - name: Configure
-        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON
+        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
       - name: Build
         run: cmake --build build-standalone
 
@@ -319,7 +322,9 @@ jobs:
           phase: save
           enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
           name: ci-standalone-launch
-          variant: release-standalone
+          variant: release-standalone-ui
+          rust: true
+          build-dir: build-standalone
 
       - name: Test
         run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap)$" --output-on-failure  # plugin-clap: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do

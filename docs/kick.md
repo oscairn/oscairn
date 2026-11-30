@@ -62,18 +62,20 @@ sequencer through the Basic Synth and the Delay.
 
 ### On your emulator's own Linux
 
-If the emulator runs an ARM64 Linux with X11 and ALSA, build Oscairn there or cross-compile it,
-then start the app with the KICK's profile:
+If the emulator runs an ARM64 Linux with ALSA, build Oscairn there or cross-compile it,
+then start the engine and the Rust UI against it with the KICK's profile (a device's profile makes `oscairn-ui` use an engine
+somebody else started, as on the device):
 
 ```sh
 cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STANDALONE=ON
 ninja -C build-app oscairn_standalone
-build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn --profile kick
+mkdir -p "$HOME/.oscairn" && chmod 700 "$HOME/.oscairn"
+build-app/hosts/standalone/app/oscairn-engine --socket "$HOME/.oscairn/control.sock" --device-profile kick &
+build-app/hosts/standalone/app/oscairn-ui --profile kick --socket "$HOME/.oscairn/control.sock"
 ```
 
-The app starts its audio engine (`oscairn-engine`, beside it) and keeps it running if the UI
-exits; see [launching](../hosts/README.md#launching). It loads the demo plugins from the build
-tree, or from `--plugins DIR`. A native Linux build of the desktop app is untested; the image's
+The engine loads the demo plugins from the build tree, or from `--plugins DIR`; see
+[launching](../hosts/README.md#launching). A native Linux build of the desktop app is untested; the image's
 cross-compiled build is the tested Linux path.
 
 ### With the Oscairn image

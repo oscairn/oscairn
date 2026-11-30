@@ -78,7 +78,6 @@ control-worker-count-hosts 4
 control-worker-count-workers 5
 control-worker-deadline 40
 control-worker-prestart 4
-desktop-sound-picker 10
 devices-fantom-start 70
 devices-fantom-start-boot 84
 devices-fantom-start-start 77

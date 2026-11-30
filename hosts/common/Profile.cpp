@@ -497,6 +497,7 @@ namespace oscairn::standalone
 
     Profile readProfile(const std::string& nameOrFile)
     {
+        if(nameOrFile == "desktop") return Profile::desktop();
         for(const auto& [id, json] : builtInProfiles()) if(id == nameOrFile) return Profile::parse(json);
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(nameOrFile));
         require(file.existsAsFile(), "no profile named " + nameOrFile + " and no such file");

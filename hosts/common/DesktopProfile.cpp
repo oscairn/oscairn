@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The desktop's own profile, read from the computer: the app's, apart from Profile.cpp, which the
-// engine reads too.
+// The desktop's own profile, read from the computer (--device-profile desktop). No screen: the Rust UI
+// is the window and sizes itself.
 #include "../common/Profile.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -27,10 +27,6 @@ namespace oscairn::standalone
 #endif
         p.compute.cores = int(std::max(1u, std::thread::hardware_concurrency()));
         p.compute.memory = juce::SystemStats::getMemorySizeInMegabytes();
-        // The Rust UI is the window and sizes itself; the profile holds a nominal screen.
-        Screen s;
-        s.width = 1440; s.height = 900;
-        p.screens.push_back(s);
         p.reliability = "desktop";
         p.install = {"desktop", "none", "separate", 1};
         p.apps = {"oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"};

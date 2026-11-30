@@ -1,0 +1,4 @@
+c/miniaudio.h
+out/
+rust/target*/
+rust/Cargo.lock

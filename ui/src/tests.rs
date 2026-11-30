@@ -323,11 +323,11 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
-        Fixture::on(name, Some("fantom-07"), true)
+        Fixture::on(name, Some("fantom-07"))
     }
 
     /// The shell on a profile (a built-in's id; none: a computer's).
-    fn on(name: &str, profile: Option<&str>, hands_over: bool) -> Fixture {
+    fn on(name: &str, profile: Option<&str>) -> Fixture {
         let screen = Screen::new();
         let path = std::env::temp_dir().join(format!("oscairn-ui-shell-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -335,7 +335,7 @@ impl Fixture {
         let (tx, events) = mpsc::channel();
         // The shell reads routing-view.txt as it starts; the test that toggles it (and puts it back) holds this meanwhile.
         let _routing_file = ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
-        shell::start(&screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), hands_over, move |e| {
+        shell::start(&screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
@@ -586,8 +586,7 @@ fn tile(s: &Screen, n: i32) -> Rect {
 }
 
 // Home: the profile's apps; keys, the panel's roles and taps move the cursor, a move repaints
-// the two tiles it leaves and reaches, nothing opens until confirmed; Setlist is a Rust screen,
-// Settings a JUCE one the display is handed to.
+// the two tiles it leaves and reaches, nothing opens until confirmed.
 #[test]
 fn home_moves_by_keys_panel_and_touch() {
     let mut f = Fixture::new("home");
@@ -626,11 +625,6 @@ fn home_moves_by_keys_panel_and_touch() {
     assert_eq!((s.ui.get_screen(), title(&s.ui).as_str(), s.ui.global::<Bar>().get_home_button(), s.ui.global::<Bar>().get_back()), (1, "Setlist", true, true));
     assert!(key(s, slint::platform::Key::Escape), "Cancel goes Home");
     assert_eq!((s.ui.get_screen(), cursor(s)), (0, None), "the cursor dropped with its screen");
-    let file = std::env::temp_dir().join(format!("oscairn-ui-handover-{}", std::process::id()));
-    shell::write_handover(&file, "recordings").unwrap();
-    let written = std::fs::read_to_string(&file).unwrap();
-    let _ = std::fs::remove_file(&file);
-    assert_eq!(written, "recordings\n", "a whole line, as the start script reads it");
 }
 
 // Home walked with panel moves only (no touch): every action it offers reached and held to a real
@@ -953,22 +947,17 @@ impl Fixture {
 }
 
 // The Settings' Start page's choice (start.txt, tests/settings.rs's choosing_a_start_page_keeps_it): with it on the
-// Setlist the shell opens to the Setlist after the splash; none chosen (Home) keeps today's start. A hand-over boot
-// (the device's) opens to the choice too. Each choice is for this test's thread, so the shells of the tests that run beside it stay where
+// Setlist the shell opens to the Setlist after the splash; none chosen (Home) keeps today's start.
+// Each choice is for this test's thread, so the shells of the tests that run beside it stay where
 // they belong.
 #[test]
 fn the_shell_opens_to_the_start_page_setting() {
     crate::settings::test_start::set(Some(crate::settings::StartPage::Setlist));
-    let f = Fixture::on("start-setlist", Some("fantom-07"), false);
+    let f = Fixture::on("start-setlist", Some("fantom-07"));
     assert_eq!(f.screen.ui.get_screen(), 1, "with the choice on the Setlist, the shell opens to it");
     crate::settings::test_start::set(None);
-    let f = Fixture::on("start-home", Some("fantom-07"), false);
+    let f = Fixture::on("start-home", Some("fantom-07"));
     assert_eq!(f.screen.ui.get_screen(), 0, "with none chosen, it opens Home as before");
-    // The keyboard's boot is a hand-over boot: it honors the choice too (the issue asks for it there).
-    crate::settings::test_start::set(Some(crate::settings::StartPage::Setlist));
-    let f = Fixture::on("start-handover", Some("fantom-07"), true);
-    assert_eq!(f.screen.ui.get_screen(), 1, "a hand-over boot opens to the choice too");
-    crate::settings::test_start::set(None);
 }
 
 // The Setlist on the shell: two panes, E1 (pane 0) along the setlist bar and E6 (pane 1) or the
@@ -1390,7 +1379,7 @@ fn against_the_real_engine() {
     };
     let screen = Screen::new();
     let (tx, events) = mpsc::channel();
-    shell::start(&screen.ui, engine.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), true, move |e| {
+    shell::start(&screen.ui, engine.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
         let _ = tx.send(e);
     })
     .unwrap();
@@ -1436,7 +1425,7 @@ fn session_setup_is_the_fantom_07s() {
     };
     let screen = Screen::new();
     let (tx, events) = mpsc::channel();
-    shell::start(&screen.ui, rust.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), true, move |e| {
+    shell::start(&screen.ui, rust.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
         let _ = tx.send(e);
     })
     .unwrap();
@@ -1586,7 +1575,7 @@ fn play_by_panes_touch_and_meters() {
     let mut f = Fixture::new("play");
     f.engine.answer(); // session.hello
     f.pump();
-    f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play, no handover
+    f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
     assert_eq!(f.screen.ui.get_screen(), 3);
     // The shell's eleven on connecting, then Play's controls.changed subscription.
     let mut methods = vec![];
@@ -1723,11 +1712,11 @@ fn play_by_panes_touch_and_meters() {
     let r = next_edit(&mut f);
     assert_eq!((r["method"].as_str(), r["params"]["topics"][0].as_str()), (Some("unsubscribe"), Some("controls.changed")));
     f.reply(&r, json!({"result": {}}));
-    // Open Play again, and Edit (the top bar's last action): the Parts list, in this UI, no handover.
+    // Open Play again, and Edit (the top bar's last action): the Parts list, in this UI.
     f.screen.ui.global::<HomeState>().invoke_tapped(0);
     assert_eq!(f.screen.ui.get_screen(), 3);
     f.screen.ui.global::<Bar>().invoke_action(5);
-    assert_eq!((f.screen.ui.get_screen(), shell::handover()), (9, None));
+    assert_eq!(f.screen.ui.get_screen(), 9);
 }
 
 // Previous and Next on Play, the page keys, only while the Performance is the setlist's.
@@ -1836,7 +1825,6 @@ mod panel;
 mod layout;
 mod light_theme;
 mod chrome;
-mod handover;
 mod owner;
 mod scroll;
 mod library_layout;

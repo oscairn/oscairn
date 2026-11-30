@@ -52,31 +52,18 @@ authoritative.
   [hosts/standalone/icons](hosts/standalone/icons) carries these SVGs unmodified from the
   `lucide-static@0.460.0` package's `icons/` (fetched from unpkg), with its license as
   `LICENSE` (SHA-256 `1e7290b35280a048667bbf0ebabac1c7fd52a75300e8b2946ac165715997f2bc`).
-  The app recolors them as it draws them (`Icons.h`); the files are not changed. SHA-256:
-  `check.svg` `03c8e362a064c4a094016be85e63289825cf3ecbccb73714138df2b7df2d5026`,
+  The UI recolors them as it draws them; the files are not changed. SHA-256:
   `chevron-down.svg` `c1032432d9942c344c9f80008b3028458c07580c1f2895830782f6b720075f53`,
   `chevron-right.svg` `856bf29117b586fa854be23f4c6cc9249557a1a5d7cadcbc466f9fdfd7dc699f`,
-  `list.svg` `5235475b1e4cb7eee653c946c3a81c224b751d6f1175bdfccf67f2a0fa29f03a`,
-  `plus.svg` `bf6084d1cb578acf5b8fa48831ecba8ae8f860957b9289ba81ab562f22604df6`,
   `redo-2.svg` `512e9f81b19a3e739b240a413d61f798dbda02e788b5a81db2926543713ebbf7`,
-  `square-arrow-out-up-right.svg` `968a03c02ab9ffbb4e92de4c5d2e75c7140e8c63752a63258527e764ff214998`,
-  `star.svg` `ebc8483f1006df4cc16551ccbefc511e3cca2e17c7f3a727842e422fdac7a9b0`,
   `undo-2.svg` `63030cafa632c7cce406680b920d286696f136b3ea58218bdb21b6897a31eea9`,
   `house.svg` `9a58539fef2871ca76cae55ae876273db11caa5d3ae9e92630ff22fc00dd9feb`,
-  `arrow-left.svg` `36e308511d88b74cf4f32714a12a7259b60c0db0b62bfb0c93fb58e8cc326161`,
   `piano.svg` `1faf752aab14fbc3ac73fd8e4c00b50139b6f2399c3572beb1eab842ec891a10`,
   `library-big.svg` `731e42d894afa7ae0fb3fa659152a7d4e9db9f2ec0a05472cd6aeeb1e1563c42`,
   `list-music.svg` `44294e91e13c683726ff88b8be763f08ad005d2dc37574b6f025d56339d8e85d`,
-  `layout-grid.svg` `9b4aaf142b53bb72cb0405a64486756ad96463555dd9d3ec5da4f7cef46b4345`,
-  `octagon-x.svg` `0c4e88560562eae840120c3ec2465faa568a4b69dad62aadedd50927bb48edba`,
   `ellipsis-vertical.svg` `04875f5341ff6fb2ad54cb5a5efcb76f530521e4b800be42c20bcaf955fee8b6`,
-  `layers.svg` `ac5db701628c809cb3176bfaff319e7ceac602be902c3e3d0a7693e3e9bf417b`,
-  `circle.svg` `fc932a39beca163d5641a904884259ea2c8e838940cfa226697024b17b5c544e`,
   `history.svg` `bd6e284ca26e67a35dff106e519f74af7241bb38f0d60654c2f74be8fc2b1510`,
   `audio-lines.svg` `d4ff831aee48c9d1fb7ace29409aa67b4989ce3b71b3bc119391a90235369a8a`,
-  `tags.svg` `724af60488ee052f78f8b3a5622adb06e8c30abea41c9c48a718f808a7bcdc4a`,
-  `chevrons-down-up.svg` `6a4d80c9eb419e633aa7111fb4d35e707aeed0ae938e3e9e145a4b1e2c64b3a8`,
-  `keyboard-music.svg` `dec9747e56fc6293eda2ddf41b2c12bb577b044209eb24e247ba0f2ea7b67a54`,
   `settings.svg` `84c7db2736977ab865c2ca0b10684d8741551a734429c49c9495498837711fa2`.
 
 ## Sample decoding

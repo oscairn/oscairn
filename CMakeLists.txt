@@ -41,13 +41,12 @@ set(OSCAIRN_LV2_SOURCE_DIR "" CACHE PATH "Optional LV2 source checkout for unmod
 enable_testing()
 
 # JUCE, for the app, the engine and Modular, declared once here so every user gets the same
-# patched copy (hosts/juce-patches); fetched only by a component that needs it.
+# copy; fetched only by a component that needs it.
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
     GIT_TAG 9.0.4
-    GIT_SHALLOW ON
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/hosts/juce-patches/apply.cmake)
+    GIT_SHALLOW ON)
 
 # Oscairn Sample Packs and waveforms (github.com/oscairn/samplepack, MIT): the one reader of .osp
 # and .owf files for the host and the Sampler, in Rust behind a C interface, at a pinned commit.

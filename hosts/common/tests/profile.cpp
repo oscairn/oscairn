@@ -6,7 +6,7 @@
 // their ports by name and index, and refuse what they must.
 #include "../Profile.h"
 #include "../../audio/AudioConfiguration.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_events/juce_events.h>
 #include <algorithm>
 #include <cstdio>
 #include <string>

@@ -285,8 +285,8 @@ jobs:
           key: cargo-ci-ui-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/rust-toolchain.toml', 'ui/Cargo.lock', 'ui/Cargo.toml', 'ui/vendor/**', 'CMakeLists.txt') }}
 
   standalone-launch:
-    # The desktop app (JUCE) is otherwise never built; this builds it and runs the desktop-launch
-    # test, which starts the real executable. macOS only: a headless Linux run needs xvfb. Its
+    # The desktop host is otherwise never built; this builds it and runs the desktop-rust-ui
+    # test, which starts the real executable with a stub for the Rust UI. macOS only. Its
     # engine runs on the null audio device (--audio null), so the runner needs no audio hardware.
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -322,7 +322,7 @@ jobs:
           variant: release-standalone
 
       - name: Test
-        run: ctest --test-dir build-standalone -R "^(desktop-launch|plugin-clap)$" --output-on-failure  # plugin-clap: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
+        run: ctest --test-dir build-standalone -R "^(desktop-rust-ui|plugin-clap)$" --output-on-failure  # plugin-clap: the DAW plugin's bundle opened as a host does; the others click a real window or time real audio, which a shared runner cannot do
 
   thread-sanitizer-build:
     name: thread-sanitizer build

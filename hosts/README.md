@@ -149,9 +149,7 @@ The offline renderer is independent: it defaults to 512 frames at 48 kHz and acc
 `--profile NAME|FILE` names the device the app runs on ([RFC 0024](../docs/rfcs/0024-device-profiles.md)):
 `qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `common/profiles/`), or a profile file
 ([schema](../docs/profile.schema.json)). Without it the app makes a profile of the computer.
-A panel profile fills the display with no title or menu bar and shows its screen's layout; its
-`apps` decide Home's tiles and the Apps menu; its block is the audio request. `--layout` still overrides the
-layout for a run (on the desktop, `--profile kick` shows the KICK's screen, full screen).
+Its `apps` decide Home's tiles; its block is the audio request.
 
 Settings is the Rust UI's app (the JUCE Settings app process is gone, #285). Its
 Signing keys page lists the
@@ -178,7 +176,7 @@ levels, its scene buttons scenes, with pickup for absolute knobs and faders and 
 encodings decoded; a control the Performance or a part's Sound assigns plays that instead, and
 learn takes its moves. Notes reach the parts through the engine's own inputs, as pitch bend and
 the standard controllers (the mod wheel's CC 1, sustain) do where the engine's input filter passes
-them. Not with `--snapshot`. Plugging or unplugging a controller
+them. Plugging or unplugging a controller
 opens or closes it. None of this has been tried with a controller connected yet: the SMK37's
 numbers were read with the monitor, not played through the app.
 
@@ -197,10 +195,8 @@ chooses the outputs the tempo, Start and Stop go to (the engine keeps them; the 
 went with the Groovebox, #358);
 it is the device's cabling, not saved with the Performance.
 
-The JUCE app has no Home, Performance, parts views or on-screen MIDI keyboards: the Rust UI has them
-(#285). Its window hosts the apps the Rust UI has not ported (Recordings; the Plugins window), which the Rust UI
-hands over (`--app recordings|plugins`): on the desktop each opens in a window of its own; in a panel layout it
-opens on the screen in a frame whose top bar has its name, and Back or Home ends the handover.
+The desktop app has no window, Home, Performance or parts views of its own, and no on-screen MIDI keyboards: it is a host
+that starts the engine and the Rust UI, which has them all, and quits when the Rust UI ends (#285).
 Before an app opens, the shell asks the engine to admit it
 ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic));
 refused, a notice says why and what closing would free, and offers **Let the next song go** when
@@ -237,15 +233,14 @@ chmod 700 "$HOME/.oscairn"
 build-app/hosts/engine/oscairn_engine_host_artefacts/RelWithDebInfo/oscairn-engine --socket "$HOME/.oscairn/control.sock"
 ```
 
-Keep that process running. In another terminal, start the UI:
+Keep that process running. In another terminal, start the UI against it:
 
 ```sh
-open build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn.app --args --connect "$HOME/.oscairn/control.sock" --layout kick-screen
+build-app/ui-cargo/release/oscairn-ui --socket "$HOME/.oscairn/control.sock"
 ```
 
-Quit any existing Oscairn UI first so `open` starts it with the new arguments. On Linux,
-run the corresponding executable in `oscairn_standalone_artefacts/RelWithDebInfo/` directly.
-Both hosts accept `--plugins DIR`; connected UI mode uses the helper's plugins.
+or the desktop app, which starts the Rust UI against the engine its `--connect` names. Both hosts
+accept `--plugins DIR`; connected UI mode uses the helper's plugins.
 The app always uses a managed helper, or the engine `--connect` names (the app's `--in-process` mode is gone, #285).
 
 The socket parent must be private and owned by the user. Explicit `--socket` servers
@@ -338,7 +333,7 @@ profile's device becomes the null device with that device's channels. The user's
 device's name) with the device `fixed`, and `audio.set` refuses another device. It is only ever
 chosen by the option: a missing device still stops the engine with "no audio output". It reaches
 a managed helper as its own `--audio null`, and the helper is identified by it, so a test never
-attaches to an engine playing a real device. The `desktop-launch` test and scripted release
+attaches to an engine playing a real device. The `desktop-rust-ui` test and scripted release
 checks use it.
 
 The headless `audio-routing`/`audio-routing-lv2` tests check independent master/cue/record
@@ -347,9 +342,7 @@ ports under the allocation guard. `audio-device-channel-map` tests reordered/spa
 physical maps, callback splitting, aliased buffers and missing outputs. JSON and actual
 socket tests verify route and device-status round trips. A muted macOS desktop test with
 `--audio-outputs 1,0` passed on the Multi-Output Device at 48 kHz/128 frames, including
-KICK UI crash/reconnect; it does not establish physical input or four-output operation.
-Pass `--managed --audio-outputs 1,0` to `desktop_lifecycle.py` to repeat the desktop
-flag-forwarding and device-mapping check, including crashing the UI that launched the helper.
+KICK UI crash/reconnect (the JUCE UI's live test, `desktop_lifecycle.py`, is deleted, #285); it does not establish physical input or four-output operation.
 
 ## Diagnosing a listener failure
 
@@ -373,20 +366,6 @@ when listener creation is unavailable. The named-socket test includes a controll
 process crash and reconnect, without using an audio device; the live GUI/listening test
 is still separate.
 
-
-## Live desktop regression test (opt-in)
-
-With a desktop session and audio output available, this test starts its own helper and
-KICK UI, mutes the synth, kills its UI process, and verifies that the same helper keeps
-advancing before reopening the UI at 143 BPM. It saves before/after PNGs and logs, then
-stops only the processes it started and checks orderly socket cleanup. It is not part
-of default CTest because it needs live devices and a desktop.
-
-```sh
-python3 hosts/engine/tests/desktop_lifecycle.py \
-  build-app/hosts/engine/oscairn_engine_host_artefacts/RelWithDebInfo/oscairn-engine \
-  build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn.app/Contents/MacOS/Oscairn
-```
 
 The first live run exposed a macOS console-loop issue: `runDispatchLoop()` returned
 immediately without an `NSApplication`. The helper now pumps `runDispatchLoopUntil()`
@@ -433,7 +412,7 @@ a reopened window quitting) and by hand with the app on macOS (quit, `kill -9`, 
 `engine-process-policy` checks ownership locks, refusal to replace unrelated files and
 bounded cleanup of an unresponsive child. `engine-process-lifecycle` checks concurrent
 launch, UI detachment, reuse, stale-socket recovery and fresh state after an engine crash
-using a device-free helper. CI requires socket permission for this test. `desktop-launch` runs
+using a device-free helper. CI requires socket permission for this test. `desktop-rust-ui` runs
 the bundled desktop without `--connect`: its managed helper starts, and stops once the app quits.
 Automatic startup, reattachment and the actual recovery button were verified on macOS with the
 Multi-Output Device at 48 kHz/512 samples.
@@ -446,40 +425,20 @@ Add `-DOSCAIRN_LV2=ON` when configuring either the renderer or the desktop/helpe
 use the same graph adapter. `oscairn-render` accepts `bundle.lv2#plugin-uri` alongside
 CLAP paths; `graph.add` accepts a bundle path plus the URI in `pluginId`. See
 [LV2 hosting](../core/lv2-host/README.md). The desktop layout and default CLAP demo are
-unchanged; the sound picker works with the loaded instrument. The plugin browser below
-can replace the instrument/effect. LV2-enabled macOS builds
+unchanged; the sound picker works with the loaded instrument. LV2-enabled macOS builds
 currently link to the installed Lilv libraries; packaging those dependencies for another
 Mac is separate from the existing helper/plugin copying step.
 
 ## Plugin browser and appearance
 
-Open **Plugins…** on any panel screen, the **Plugins** menu, or KICK **BROWSE**.
-Scan the bundled and standard CLAP/LV2 locations, or **Add folder…**. Folder choices persist
-in `plugin-folders.txt` in the Oscairn configuration directory. Scans run off the UI thread
-in a fresh helper per binary/bundle, with timeout/cancellation and visible failure reports.
-The browser searches by name, maker or format, separating instrument and effect candidates.
-
-Select **Instrument** or **Effect** and explicitly **Replace instrument/effect**. These are
-the demo graph's `synth` and `delay` slots; this is not yet a general rack/graph editor.
-The current plugin keeps playing until the candidate is ready and routing is validated.
-Failed loads keep it intact. Successful replacement stops that slot's notes/tails and removes
-its prepared sounds. Finish staged routing and remove its parameter-lock mappings first.
-Fixed Basic Synth knob bindings disable for other instruments; use the searchable generic
-parameter editor, with host formatting, gestures, stepped and read-only controls.
-The existing sound picker exposes instrument presets as prepared sounds. **Reload with
-preset** in the browser also supports effect presets by preparing a replacement instance.
-
-Stable identity is `(format, plugin ID)` (CLAP ID or LV2 URI), displayed separately from its
+The JUCE plugin browser, its theme install and the app's splash screen are gone (#285). The Rust Settings has the
+theme choice and install, Installed packages and Chain's replace; adding plugin folders to scan
+(`plugin-folders.txt` in the Oscairn configuration directory) and the demo graph's synth/delay slot editor are not in the
+Rust UI. Stable identity is `(format, plugin ID)` (CLAP ID or LV2 URI), displayed separately from its
 current installation path. Scanning does not promise that a plugin is compatible with the
 engine or hardware; the loader checks ports and requirements. Plugin code during loading
-and playback still runs in the engine process.
-
-**System theme** applies appearance across layouts, panels, browser and generated editors.
-Install a data-only theme with **Install theme…**; built-in Dark and Light remain available.
-See the [design language, format and install locations](../docs/design-language.md).
-While the app starts its engine (or connects to one) a splash screen shows the mark, the name
-and a line of status, or the error if the engine cannot start; the theme may change its image
-and colors. The engine starts off the message thread, so the splash stays drawn.
+and playback still runs in the engine process. See the
+[design language, format and install locations](../docs/design-language.md) for themes.
 
 Validation on October 29, 2026: all 54 local LV2-enabled desktop/core tests passed,
 including isolated scan failure, repeated atomic replacement, failed-load reference audio,

@@ -210,7 +210,7 @@ fn cursor_control(ui: &Shell) -> Option<usize> {
 #[test]
 fn piano_walked_from_home_by_panel_moves_only() {
     let graph = super::part::part_graph();
-    let mut f = Fixture::on("piano-walk", None, false); // the computer's profile offers the playing keyboard
+    let mut f = Fixture::on("piano-walk", None); // the computer's profile offers the playing keyboard
     f.engine.answer(); // session.hello
     f.pump();
     let ui = f.screen.ui.clone_strong();

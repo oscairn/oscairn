@@ -411,7 +411,7 @@ fn an_empty_performance_says_so_and_still_adds() {
     assert_eq!(p.act(Action::Cancel(None)), Outcome::Back);
 }
 
-// On the shell through the fake engine: Play's top bar has Edit, which opens the list in this UI (no handover);
+// On the shell through the fake engine: Play's top bar has Edit, which opens the list in this UI;
 // the list asks session.status and polls parts.meters while shown, follows controls.changed, opens a part whose
 // Back returns to the list, and the bar's Play (or Cancel) goes back to Play.
 #[test]
@@ -423,7 +423,7 @@ fn edit_opens_the_list_and_a_part_goes_back_to_it() {
     let labels = |ui: &Shell| ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect::<Vec<_>>();
     assert_eq!(labels(&ui), ["Undo Volume of Keys", "Redo", "Save", "Scene", "Learn", "Edit", "Record", "Capture"]);
     ui.global::<Bar>().invoke_action(5);
-    assert_eq!((ui.get_screen(), shell::handover(), title(&ui)), (9, None, "Parts".to_string()));
+    assert_eq!((ui.get_screen(), title(&ui)), (9, "Parts".to_string()));
     assert_eq!(ui.global::<PartsState>().get_title().as_str(), "Grand", "the Performance's name");
     assert_eq!(labels(&ui), ["Undo Volume of Keys", "Redo", "Save", "Play", "Record", "Capture"], "the toggle back");
     let r = request_in(&mut f, "session.status", &none, &graph);

@@ -15,7 +15,7 @@ pub fn start_on(profile: Option<&str>) -> Option<(Real, std::path::PathBuf)> {
     let (path, trace, engine, child) = start_engine(&binary, None, profile);
     let screen = Screen::new();
     let (tx, events) = mpsc::channel();
-    shell::start(&screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), false, move |e| {
+    shell::start(&screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
         let _ = tx.send(e);
     })
     .unwrap();

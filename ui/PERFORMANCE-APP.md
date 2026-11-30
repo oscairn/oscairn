@@ -12,12 +12,10 @@ The JUCE sources named here (PlayView.cpp, PartsView.cpp, PartsModel.cpp, Parame
 
 Of the 95 rows, 93 are ticked and 2 are n/a (B7, C17: the JUCE app has neither); none is open. A ticked row is built in the
 Rust shell and tested against a fake engine. **Nothing inside the Performance app hands the display to the JUCE program**:
-Home's Performance tile opens Play, and every stop of every screen of the app (the dial, the knobs, every action of every bar)
-is walked by tests/handover.rs, which fails if a press shows the "Opening ..." screen or asks for a JUCE app. What stays
+Home's Performance tile opens Play. (tests/handover.rs, which walked every stop of every screen and every bar action and failed if a
+press asked for a JUCE app, was deleted with the handover mechanism itself in #285: no tile hands over any more.) What stays
 unported inside is one thing, F9: a plugin's own view is a disabled entry (the owner's decision: a surface the shell hands the
-plugin, a separate project). The handover mechanism itself stays; **the Home tiles that still use it** are Library
-and Settings (and Recordings on a profile that offers it; the FANTOM-07's does not). The Performance and the Setlist are Rust
-screens.
+plugin, a separate project).
 
 Built in this round, each with tests: the lane's keys as the reference's draggable keyboard strip (D9), the chain's In and Out
 ends with the devices and sends (D6), the sound chooser's tag colors, hiding and showing a tag and the one-line view, and its

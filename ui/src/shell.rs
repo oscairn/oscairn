@@ -147,8 +147,6 @@ struct Shown {
 pub enum Screen {
     Home = 0,
     Setlist = 1,
-    /// A JUCE screen asked for: the display is being handed over (docs/rust-ui.md).
-    Opening = 2,
     /// The Performance's scenes, parts and meters (play.rs).
     Play = 3,
     /// One part's settings (part.rs), opened from Play.
@@ -214,12 +212,6 @@ pub struct App {
     screen: Screen,
     home: Home,
     tiles: Rc<VecModel<TileData>>,
-    /// The JUCE app's name for the screen asked for (its --app), once one is.
-    handover: Option<&'static str>,
-    /// Whether this shell can hand the display over (it was started with a handover file); a
-    /// computer's cannot, and says where that screen is instead.
-    hands_over: bool,
-    leave: slint::Timer,
     /// The panel's navigation totals as last read.
     totals: nav::Totals,
     /// The panel's button lamps the screen shown keeps lit (`light`).
@@ -348,7 +340,7 @@ pub fn show_settings(ui: &Shell, settings: MeterSettings) {
 
 /// Starts the shell on `ui`, a client of the engine's socket at `socket`. `post` takes each of the
 /// client's events, on its reader thread, to the UI thread, which hands it to `dispatch`.
-pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, post: impl Fn(Event<Request>) + Send + 'static) -> std::io::Result<()> {
+pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event<Request>) + Send + 'static) -> std::io::Result<()> {
     let client = Client::start(socket, post)?;
     ui.set_engine("connecting".into());
     let home = Home::new(&profile.apps, ui.get_home_columns().max(1) as usize);
@@ -533,9 +525,6 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             screen: Screen::Home,
             home,
             tiles,
-            handover: None,
-            hands_over,
-            leave: slint::Timer::default(),
             totals: nav::Totals::default(),
             lamps: lamps::Lamps::default(),
             setlist: setlist::Screen::new(ui, state),
@@ -589,8 +578,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
         app.show_home();
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
-        // ask is queued until the engine answers. A hand-over boot honors it too: the keyboard
-        // always starts with --handover, and the issue asks for the setting there.
+        // ask is queued until the engine answers.
         match crate::settings::start_page() {
             crate::settings::StartPage::Home => {}
             crate::settings::StartPage::Setlist => app.go(Screen::Setlist),
@@ -667,11 +655,6 @@ pub fn act(action: Action) {
     with_app(|a| a.act(action))
 }
 
-/// The JUCE screen asked for, if one is: the program ends to hand the display over.
-pub fn handover() -> Option<&'static str> {
-    APP.with(|a| a.borrow().as_ref().and_then(|a| a.handover))
-}
-
 /// This process's resident memory, as the JUCE app reads its own for memory.shell; None where it
 /// cannot be read.
 pub fn resident_bytes() -> Option<u64> {
@@ -695,11 +678,6 @@ pub fn resident_bytes() -> Option<u64> {
     {
         None
     }
-}
-
-/// The handover file: the app's name as a whole line, newline and all, as the start script reads it.
-pub fn write_handover(file: &std::path::Path, app: &str) -> std::io::Result<()> {
-    std::fs::write(file, format!("{app}\n"))
 }
 
 impl App {
@@ -1314,8 +1292,6 @@ impl App {
             return;
         }
         match (self.screen, action) {
-            (Screen::Opening, Action::Cancel(_)) if !self.hands_over => self.go(Screen::Home),
-            (Screen::Opening, _) => {} // the display is going to the JUCE app
             (Screen::Home, _) => {
                 if let Some(ui) = self.ui() {
                     self.home.columns = ui.get_home_columns().max(1) as usize;
@@ -1389,7 +1365,7 @@ impl App {
 
     /// Whether the bar has a Back button: every screen but Home has somewhere to go back to.
     fn back_shown(&self) -> bool {
-        self.screen != Screen::Home && !(self.screen == Screen::Opening && self.hands_over)
+        self.screen != Screen::Home
     }
 
     /// The stops before the actions: Back, then the Performance's name.
@@ -1415,7 +1391,6 @@ impl App {
                 parts.push("Setlist".into());
                 parts.extend(ui.as_ref().map(|u| u.global::<SetlistState>().get_name().to_string()));
             }
-            Screen::Opening => parts.push(ui.as_ref().map(|u| u.get_opening().to_string()).unwrap_or_default()),
             Screen::Play => {
                 let s = &self.shown;
                 parts.push(if s.scene.is_empty() { s.performance.clone() } else { format!("{}  ·  {}", s.performance, s.scene) });
@@ -1790,10 +1765,9 @@ impl App {
     }
 
     /// Whether `screen` shows lists, so a device's navigate controls navigate: Home's tiles and the Setlist's
-    /// are; not where the knobs play what is shown (Play's knob row, a parameter page: its tiles by priority),
-    /// and a JUCE screen opening says its own once it runs.
+    /// are; not where the knobs play what is shown (Play's knob row, a parameter page: its tiles by priority).
     fn shows_lists(&self, screen: Screen) -> bool {
-        screen != Screen::Opening && screen != Screen::Params && !(screen == Screen::Play && self.play.plays_row())
+        screen != Screen::Params && !(screen == Screen::Play && self.play.plays_row())
     }
 
     /// The panel's button lamps `screen` wants lit or off, by the panel map's control names ("dec", "inc"), while it
@@ -2275,11 +2249,6 @@ impl App {
     fn go_back(&mut self) {
         match self.screen {
             Screen::Home => {}
-            Screen::Opening => {
-                if !self.hands_over {
-                    self.go(Screen::Home);
-                }
-            }
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
             Screen::Part => self.part_act(|p| p.back()),
@@ -2597,7 +2566,7 @@ impl App {
             Screen::Library => Some("oscairn.library"),
             Screen::Settings => Some("oscairn.settings"),
             Screen::Recorder => Some("oscairn.recordings"),
-            Screen::Home | Screen::Opening => None,
+            Screen::Home => None,
             _ => Some("oscairn.performance"),
         });
         if was != screen {
@@ -2698,7 +2667,7 @@ impl App {
         }
     }
 
-    /// An app's tile confirmed: a Rust screen shows; a JUCE one gets the display (docs/rust-ui.md).
+    /// An app's tile confirmed: its screen shows; an app id with no screen here does nothing.
     fn open(&mut self, app: &'static home::App) {
         match app.id {
             "oscairn.setlist" => self.go(Screen::Setlist),
@@ -2706,25 +2675,7 @@ impl App {
             "oscairn.library" => self.go(Screen::Library),
             "oscairn.settings" => self.go(Screen::Settings),
             "oscairn.recordings" => self.go(Screen::Recorder),
-            _ => self.hand_over(app),
-        }
-    }
-
-    /// A JUCE screen asked for: it shows "Opening X...", and the display goes to the JUCE app.
-    fn hand_over(&mut self, app: &'static home::App) {
-        if let Some(ui) = self.ui() {
-            ui.set_opening(app.name.into());
-            ui.set_hands_over(self.hands_over);
-        }
-        self.front(Some(app.id));
-        self.go(Screen::Opening);
-        if self.hands_over {
-            self.handover = app.id.strip_prefix("oscairn.");
-            // After the frame that says so: the program ends and the start script gives the
-            // display to X and the JUCE app (docs/rust-ui.md).
-            self.leave.start(slint::TimerMode::SingleShot, Duration::from_millis(100), || {
-                let _ = slint::quit_event_loop();
-            });
+            _ => {}
         }
     }
 }

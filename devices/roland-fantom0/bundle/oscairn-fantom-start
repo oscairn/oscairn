@@ -42,10 +42,7 @@
 # Step 6 starts the
 # engine alone and then the Rust UI on the display without X (docs/rust-ui.md): oscairn-ui through Slint's KMS backend, its picture and touch turned by the
 # screen's rotation (OSCAIRN_UI_ROTATION; touch through a udev rule under /run/udev/rules.d, gone at
-# the next power-on and taken away by oscairn-fantom-stop). For a screen not yet ported it ends
-# with status 3, and the UI keeper gives the display to the bundle's X server and the JUCE app
-# connected to that engine (OSCAIRN_HOME_QUITS=1: its Home and Back end it), then takes it back
-# and starts the Rust UI again. The engine plays on throughout.
+# the next power-on and taken away by oscairn-fantom-stop). The engine plays on throughout.
 #
 # --dry-run checks what it can without changing anything (another start, Roland's application,
 # who holds the panel) and prints the steps it would take instead of taking them. --cold is for
@@ -85,13 +82,6 @@ fail() { say "$*"; exit 1; }
 # Runs a step, or under --dry-run prints it.
 run() { if [ -n "$dry" ]; then say "would run: $*"; else "$@"; fi; }
 nap() { sleep 0.1 2>/dev/null || sleep 1; }
-# The waits on a handover, short so the end of one is seen within 20 ms of its coming.
-fnap() { sleep 0.02 2>/dev/null || sleep 1; }
-# Wall-clock milliseconds (GNU date's %N; whole seconds where date has no %N), and a log line
-# with them, the time since the handover was asked for, for a device run to lay beside the JUCE
-# app's and the shell's own "oscairn-timing" lines (var/oscairn/log/oscairn-app.log, oscairn-ui.log).
-now_ms() { n=$(date +%s%N 2>/dev/null); case $n in ""|*[!0-9]*) echo $(($(date +%s) * 1000)) ;; *) echo $((n / 1000000)) ;; esac; }
-lap() { m=$(now_ms); say "timing $1: ms=$m (+$((m - ${t_req:-$m})) ms)"; }
 # Processes by name, and processes holding a path open (through the bundle's /dev too).
 named() { for c in "$proc"/[0-9]*/comm; do [ "$(cat "$c" 2>/dev/null)" = "$1" ] && { p=${c#"$proc"/}; echo "${p%%/*}"; }; done; }
 holding() {
@@ -111,8 +101,8 @@ engine=$(named oscairn-engine)
 app=$(named Oscairn)
 [ -z "$app" ] || fail "Oscairn's app already runs (pid $app); oscairn-fantom-stop stops it"
 
-# SysV shared memory left behind by earlier app processes: before JUCE's window image was marked
-# for removal at creation (hosts/juce-patches), each killed app left a 3.7 MB segment that filled
+# SysV shared memory left behind by earlier app processes: before the JUCE window was removed, its window image was
+# not marked for removal at creation, so each killed app left a 3.7 MB segment that filled
 # swap after a crash loop (docs/fantom-0.md). Removed only when nothing can still use it: a
 # private segment (key 0), attached nowhere, of this user, whose creator has ended.
 left=$(awk -v me="$(id -u)" 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i; next }
@@ -304,21 +294,6 @@ fi
 rm -f "$state/run/stopped" # not stopped on purpose (oscairn-fantom-stop's mark)
 # How this start began, for oscairn-fantom-boot's and oscairn-fantom-restart's starts after it.
 if [ -z "$dry" ]; then if [ -n "$cold" ]; then : > "$state/run/cold"; else rm -f "$state/run/cold"; fi; fi
-# The display (docs/fantom-0.md, "The display"). Under Roland's Weston, with its GPU 2D renderer,
-# the audio threads stalled while the app drew (ST Final, 41 s: 774 deadline misses against 0 on
-# the bundle's own X server), so Oscairn owns the display: weston.service stopped (nothing of
-# Roland's changed; oscairn-fantom-stop starts it again) and the bundle's Xorg on :0, configured
-# by the bundle's /etc/X11/xorg.conf, logged to var/oscairn/log/Xorg.log.
-xorg_ours() { for p in $(named Xorg); do [ "$(readlink "$proc/$p/root")" = "$root" ] && echo "$p"; done; }
-display_up() { grep -q '@/tmp/.X11-unix/X0$' "$proc/net/unix" 2>/dev/null; }
-# A client served on :0 within 5 seconds: the socket alone is not enough, as the X server opens it
-# before its screen, and one failing on its configuration had it for a moment.
-display_serves() {
-	"$root/start-chroot.sh" xwininfo -display :0 -root > /dev/null 2>&1 &
-	q=$! j=0
-	while kill -0 $q 2>/dev/null; do j=$((j + 1)); [ $j -le 250 ] || { kill $q; return 1; }; fnap; done
-	wait $q
-}
 # Touch turned with the picture, for the Rust UI's libinput (the X server has its own matrix in
 # xorg.conf): a udev rule at run time, not kept past a power-on. The matrix for 90 degrees is the
 # one the bundle's X server uses; 180 and 270 follow from it. OSCAIRN_UDEV_RULES stands in for a test.
@@ -329,74 +304,27 @@ case "$rotation" in
 270) matrix="0 -1 1 1 0 0" ;;
 *) matrix="" ;;
 esac
-# "touch_rule off" removes it for the X server: its libinput driver reads the same udev property,
-# so with the rule in place the matrix in xorg.conf turned touch twice under the JUCE app.
 touch_rule() {
 	[ -n "$matrix" ] || return 0
-	if [ "${1:-}" = off ]; then
-		rm -f "$rules/99-oscairn-touch.rules"
-	else mkdir -p "$rules" && printf 'ACTION=="add|change", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n' "$matrix" > "$rules/99-oscairn-touch.rules" ||
+	mkdir -p "$rules" && printf 'ACTION=="add|change", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n' "$matrix" > "$rules/99-oscairn-touch.rules" ||
 		{ say "cannot write $rules/99-oscairn-touch.rules: touch is not turned"; return 0; }
-	fi
 	command -v udevadm > /dev/null 2>&1 && udevadm control --reload && udevadm trigger --subsystem-match=input --action=change ||
 		say "udevadm did not apply the touch rule: touch is turned once the input devices are added again"
 }
-# Runs the Rust UI on the display, and again whenever it ends: after a handover (status 3, the
-# app's name in the bundle's tmp/oscairn-handover), once the JUCE app it gave the display to has
-# ended; after a crash, 1, 2 then 4 seconds later, left ended a fourth time within a minute.
-# The app named in the handover file, a line with or without its newline (read fails on one without).
-handed_over() { app=; read -r app < "$root/tmp/oscairn-handover" || [ -n "$app" ]; }
+# Runs the Rust UI on the display, and again whenever it ends: after a crash, 1, 2 then 4 seconds later,
+# left ended a fourth time within a minute.
 keep_ui() {
 	fails=0
 	token=$(cat "$proc/sys/kernel/random/uuid" 2>/dev/null || date +%s)
 	echo "$token" > "$state/run/ui.keeper"
 	ours() { [ ! -e "$state/run/stopped" ] && read -r t < "$state/run/ui.keeper" && [ "$t" = "$token" ]; }
 	while ours; do
-		rm -f "$root/tmp/oscairn-handover"
-		[ -z "${after_handover:-}" ] || lap "shell started (the display is free, the touch rule back)"
-		after_handover=
 		t0=$(date +%s)
 		"$root/start-chroot.sh" env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="$rotation" \
-			/usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock --handover /tmp/oscairn-handover \
+			/usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock \
 			< /dev/null >> "$state/log/oscairn-ui.log" 2>&1
 		status=$?
 		ours || exit 0
-		if [ $status = 3 ] && handed_over; then
-			t_req=$(now_ms)
-			lap "handover requested (the Rust UI ended, status 3)"
-			say "the Rust UI hands the display to the JUCE app for $app"
-			touch_rule off
-			"$root/start-chroot.sh" /usr/bin/Xorg :0 vt7 -novtswitch -nolisten tcp -noreset -nocursor -logfile /var/oscairn/log/Xorg.log < /dev/null &
-			xserver=$!
-			# Up to 10 seconds, the condition polled every 20 ms (the probe itself takes longer).
-			until display_up && display_serves; do
-				[ $(($(now_ms) - t_req)) -le 10000 ] && kill -0 $xserver 2>/dev/null || break
-				fnap
-			done
-			if display_up; then
-				lap "X ready"
-				say "the X server serves :0: starting the JUCE app for $app"
-				lap "app started"
-				"$root/start-chroot.sh" env DISPLAY=:0 HOME=/root OSCAIRN_HOME_QUITS=1 \
-					/usr/bin/Oscairn --profile "$OSCAIRN_PROFILE" --connect /run/oscairn/engine.sock --plugins /usr/lib/clap --app "$app" \
-					< /dev/null >> "$state/log/oscairn-app.log" 2>&1
-				app_status=$?
-				lap "app exited"
-				say "the JUCE app ended (status $app_status): the display back to the Rust UI"
-			else
-				say "the X server did not come up for $app (var/oscairn/log/Xorg.log): back to the Rust UI"
-			fi
-			# start-chroot.sh execs the X server, so $xserver is its pid: signaled at once, with no
-			# walk through /proc; the walk only when that pid is not an X server of ours.
-			if [ "$(cat "$proc/$xserver/comm" 2>/dev/null)" = Xorg ]; then xorg=$xserver; else xorg=$(xorg_ours); fi
-			[ -z "$xorg" ] || kill $xorg 2>/dev/null
-			wait $xserver 2>/dev/null
-			lap "X gone"
-			touch_rule
-			fails=0
-			after_handover=1
-			continue
-		fi
 		[ $(($(date +%s) - t0)) -lt 60 ] || fails=0
 		fails=$((fails + 1))
 		if [ $fails -gt 3 ]; then
@@ -428,7 +356,7 @@ rust_ui() {
 		splash "before Weston stops, and again once it has ended"
 		say "would run: systemctl stop weston.service (when it is active)"
 		[ -z "$matrix" ] || say "would write $rules/99-oscairn-touch.rules (LIBINPUT_CALIBRATION_MATRIX $matrix) and run udevadm trigger"
-		say "would run: $root/start-chroot.sh env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation /usr/bin/oscairn-ui --profile $OSCAIRN_PROFILE --socket /run/oscairn/engine.sock --handover /tmp/oscairn-handover, again after each JUCE screen it hands the display to"
+		say "would run: $root/start-chroot.sh env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation /usr/bin/oscairn-ui --profile $OSCAIRN_PROFILE --socket /run/oscairn/engine.sock"
 		return 0
 	fi
 	if command -v systemctl > /dev/null 2>&1 && systemctl is-active --quiet weston.service; then

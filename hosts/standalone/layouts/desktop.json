@@ -1,6 +1,0 @@
-{
-  "name": "Desktop",
-  "surface": "desktop",
-  "size": [1280, 800],
-  "resize": "stretch"
-}

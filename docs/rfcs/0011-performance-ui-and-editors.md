@@ -9,6 +9,8 @@ and the theme contract ([design language](../design-language.md)).
 
 Removed: the JUCE Performance views this RFC describes (DesktopShell, PlayView, PartsView, PartsModel, ParameterGrid, ZoneEditor, KeyboardWindow, the JUCE Home) and their tests were deleted in #285 (B6); the Rust UI has them. The text keeps the design and its history.
 
+Removed (B7b): the rest of the JUCE desktop UI (its window and menu bar, the plugin browser, Recordings, the Save questions, the theme, text keyboard and splash code, the panel layouts) and the tests desktop-launch, desktop-theme, desktop-popups, desktop-list-cursor, text-keyboard, desktop-quit and desktop-xshm-segments were deleted in #285; the desktop app is a windowless host that starts the engine and the Rust UI.
+
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Model: wire and part ownership, implicit Mixes, port routes, saved and in the protocol ([status](#step-1-status))

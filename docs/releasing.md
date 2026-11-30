@@ -99,8 +99,7 @@ two things in the Actions cache between runs, through one composite action, `.gi
   instead of deleting `build-release/`.
 
 Not cached, and why: the FetchContent downloads (JUCE, samplepack) are the configure step, 25 s with juceaide in
-the Linux release's log, not worth an entry, and a kept JUCE checkout would skip its patch step
-(`hosts/juce-patches`) when the patches change. The preinstalled packages (`tools/preinstalled.txt`): the fetch
+the Linux release's log, not worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
 reads the signed root and index and every piece on each run on purpose, and takes seconds (6 packages, 2 MB).
 The Rust toolchain: `tools/install-rust.sh` takes under a minute. The CI image `oscairn-ci-rust:24.04` is not in
 this repository and CI does not use it (the jobs run on the hosted runners).
@@ -301,7 +300,7 @@ read only when a base is rebuilt) and the job's small ccache. Old bases are remo
 
 **Why not the SDK.** `make sdk` gives a relocatable toolchain and sysroot, and Oscairn could then be built with cmake
 outside Buildroot and added to a base root filesystem. That is a second way to build the Oscairn package, to be kept equal to
-`oscairn.mk` (its cmake options, the vendored Rust crates, the patched JUCE, the install hooks); the plan above keeps the one.
+`oscairn.mk` (its cmake options, the vendored Rust crates, JUCE, the install hooks); the plan above keeps the one.
 
 ## The first run
 
@@ -313,9 +312,9 @@ then ends `done`, each package `installed`.
 
 ## Try it on a clean Mac
 
-Scripted first-run checks of the downloaded app (launching it, snapshots, driving it over its
+Scripted first-run checks of the downloaded app (launching it, driving it over its
 socket) start it with `--audio null`, for example
-`/Applications/Oscairn.app/Contents/MacOS/Oscairn --audio null --snapshot home.png`. Its engine
+`/Applications/Oscairn.app/Contents/MacOS/Oscairn --audio null`. Its engine
 then opens the null device, which writes nowhere, and no MIDI device, and the app opens none of its
 own (no control surface or controller feedback port): no virtual output device has
 to be set up by hand, and nothing a script does can sound. Listening to it is a check of its own,
@@ -340,9 +339,8 @@ the script moves them to `Contents/Resources` and leaves a link in their place.
 `oscairn-ui` is the Rust UI, which the app starts as its interface ([Rust UI](rust-ui.md)); the script builds it
 (`-DOSCAIRN_UI=ON`), the build copies it to `Contents/MacOS` beside the app's program, where
 `Application::startRustUi` looks, and the script fails when it is not there. It is checked with the other programs
-(system libraries only, no rpath). The app starts it with `--handover`, which makes it an accessory app of its own
-(no Dock icon or menu bar: the Dock icon and menu bar are Oscairn's), and it ends itself if the app that started it
-is gone.
+(system libraries only, no rpath). The app starts it with `--child`: it is the app's window, Dock icon and menu bar
+(the program the app starts is itself an accessory app, with none), and it ends itself if the app that started it is gone.
 
 ## The Linux tarball
 
@@ -376,7 +374,7 @@ LICENSE, README.txt  (README.txt names the packages it needs to run)
 `oscairn-engine` and `oscairn-plugin-worker`, so it is not a file of its own.
 
 This is the layout the build leaves beside the program, and the one the app looks in first
-(`hosts/standalone/Main.cpp`, `Theme.cpp`, `AudioEngine.cpp`): it finds all of it from its own
+(`hosts/standalone/Main.cpp`, `AudioEngine.cpp`): it finds all of it from its own
 file (`Executable.h`), however it was started. The binaries are stripped, and the script fails
 when one needs a library the machine lacks or has a path into the build tree. Unlike the dmg,
 the program links the system's libraries (ALSA, libcurl, FreeType, fontconfig, X11), which
@@ -394,7 +392,7 @@ job writes the sums ([above](#run-the-release-workflow)); the script does not.
 
 Try one as the macOS first run above: unpacked in a scratch folder, with `HOME`,
 `OSCAIRN_DATA_HOME` and `OSCAIRN_RUNTIME_DIR` set to folders under it, and
-`bin/Oscairn --audio null` (a desktop, or `xvfb-run` with `--snapshot home.png`).
+`bin/Oscairn --audio null` (a desktop).
 
 ## Preinstalled packages
 

@@ -120,50 +120,35 @@ the plugin worker use it. The plugin worker's process is C++.
 ### The desktop app
 
 Builds the app and starts it at Home: tap Performance to play and edit the open Performance,
-or the Library or Setlist. The first build downloads JUCE 9.0.4 and takes a
-few minutes. Tested on macOS; the Linux build is untested so far. On Linux it needs libcurl's
-development files (Debian and Ubuntu: `libcurl4-openssl-dev`).
+or the Library or Setlist. The app is a host with no window of its own: it starts the engine and
+the Rust UI (`oscairn-ui`, beside it), which is the window, and quits when the Rust UI ends. The
+first build downloads JUCE 9.0.4 (the engine's audio and MIDI) and takes a few minutes. Tested on
+macOS; the Linux build is untested so far. On Linux it needs libcurl's development files (Debian
+and Ubuntu: `libcurl4-openssl-dev`).
 
 ```bash
-cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STANDALONE=ON
+cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
 ninja -C build-app oscairn_standalone
 open build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn.app
 ```
 
 It plays through the default audio output, and any connected MIDI device plays it (on Linux
-through the ALSA sequencer, or, on a kernel without one, ALSA raw MIDI). With no
-MIDI device, **View → On-screen Keyboard** (or the link Play shows) opens a keyboard in a
-window of its own: click its keys, or type A W S E D F T G Y H U J K O L P on the computer's
-keyboard while it has focus (Z and X change octave). Each MIDI input has one too, which plays as
-that device: the keyboard button beside a part's devices opens it. Switch
-panel layouts in the View menu, or start with one:
+through the ALSA sequencer, or, on a kernel without one, ALSA raw MIDI). With no MIDI device the
+Rust UI's playing keyboard (Play's keyboard link) is the way to play.
 
-```bash
-open build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Oscairn.app --args --layout kick-screen
-```
+Options: `--profile kick` (the device whose block size and settings the engine runs with; see
+[running on a KICK](docs/kick.md)), `--play` (start the transport at launch, so the sequencer
+part plays: nothing plays at start without it), `--plugins DIR`, `--connect SOCKET` (use a running
+engine), and `--audio null` (the engine on a device that writes nowhere, with no MIDI device
+opened: for tests and scripted checks).
 
-Options: `--app performance|library|setlist|recordings|settings|plugins` (open an app,
-or the plugin browser, instead of Home), `--layout desktop|kick-screen|modx-m-screen|file.json`,
-`--profile kick` (a device's screen: one window, full screen under any window manager, with
-everything else opening inside it, dense by design: touch-size controls with the least space
-between them, in the theme its profile names until you choose one; see [running on a
-KICK](docs/kick.md)), `--play` (start the transport at launch, so the sequencer part plays: nothing
-plays at start without it), and `--snapshot out.png
-[--size WxH] [--play SECONDS]` to render the window to a PNG and quit (off screen: no window shows,
-and the app is never the active one or in the Dock), and `--audio null` (the
-engine on a device that writes nowhere, with no MIDI device opened: for tests and scripted
-checks). Layouts are described in
-[hosts/standalone/layouts](hosts/standalone/layouts/README.md).
+### The Rust UI
 
-### The Rust UI (optional)
-
-The UI is moving from JUCE to Rust, one screen at a time ([Rust UI](docs/rust-ui.md)). The Rust
-shell, `oscairn-ui`, is the default interface, on a device and on a computer, wherever it is built:
-screens not yet ported (Recordings) hand over to the JUCE app. To build it, add
-`-DOSCAIRN_UI=ON` (cargo downloads its crates on the first build): the desktop app then carries it
-and starts it against its own engine; or run `cd ui && cargo build` and `oscairn-ui --socket PATH`
-against a running engine. CI does not build it (only the owner's macOS builds have run it here);
-without it the desktop app is the JUCE window as before. The `ui-rust` test is registered only with `-DOSCAIRN_UI=ON`.
+The UI is Rust ([Rust UI](docs/rust-ui.md)): `oscairn-ui` is the interface on a device and on a
+computer. The desktop app carries it (`-DOSCAIRN_UI=ON`; cargo downloads its crates on the first
+build) and starts it against its own engine; or run `cd ui && cargo build` and
+`oscairn-ui --socket PATH` against a running engine. The `ui-rust` test is registered only with
+`-DOSCAIRN_UI=ON`.
 
 The display's sound picker prepares Basic Synth variations (or a loaded instrument's
 presets), switches new notes while preserving held notes, and retires unused sounds.
@@ -175,7 +160,7 @@ Enable the initial LV2 host with `-DOSCAIRN_LV2=ON` for the core, renderer or de
 Install `lilv` and `lv2` with Homebrew, or `liblilv-dev` and `lv2-dev` on Debian/Ubuntu.
 It defaults to OFF so CLAP-only builds keep their existing dependency set.
 See [LV2 hosting](core/lv2-host/README.md) for loading bundles, supported extensions,
-limits and examples. The desktop's default demo and layouts use CLAP plugins.
+limits and examples. The desktop's default demo uses CLAP plugins.
 
 ### The package repository
 
@@ -243,19 +228,6 @@ Catalog:
 ![Library](docs/images/desktop/library.png)
 
 These were captured from the JUCE app, which no longer has them (#285); the Rust UI has the apps now.
-
-### Panel layouts
-
-The same engine runs behind every layout; the View menu or `--layout` switches between
-them. The JUCE app has no Home or Performance views now (#285): its window hosts Recordings and Plugins, which the Rust UI hands over.
-
-**Desktop** (`desktop`): stretches to any window shape.
-
-![Desktop layout](docs/images/layouts/desktop.png)
-
-**KICK screen** (`kick-screen`), the KICK's screen alone, as the device shows it:
-
-![KICK screen layout](docs/images/layouts/kick-screen.png)
 
 ### The core, tests and offline renderer
 

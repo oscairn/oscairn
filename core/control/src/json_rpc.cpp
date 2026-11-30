@@ -1861,14 +1861,13 @@ namespace oscairn
             if( method == "input.get" )
             {
                 fields(p,{});
-                return std::string("{\"aftertouch\":\"") + ( c.polyAftertouch() ? "poly" : "channel" ) + "\"}";
+                return std::string("{\"aftertouch\":\"") + ( c.polyAftertouch() ? "poly" : "channel" ) + "\",\"controls\":" + ( c.controls() ? "true" : "false" ) + '}';
             }
             if( method == "input.set" )
             {
-                fields(p,{"aftertouch"});
-                const auto mode = string(member(p,"aftertouch"));
-                if( mode != "channel" && mode != "poly" ) throw Failure{-32602,"aftertouch is channel or poly"};
-                c.setPolyAftertouch( mode == "poly" );
+                fields(p,{"aftertouch","controls"});
+                if( const auto a = member(p,"aftertouch") ) { const auto mode = string(a); if( mode != "channel" && mode != "poly" ) throw Failure{-32602,"aftertouch is channel or poly"}; c.setPolyAftertouch( mode == "poly" ); }
+                if( const auto ctl = member(p,"controls") ) c.setControls( boolean(ctl) );
                 return R"({"accepted":true})";
             }
             if( method == "assignments.reset" )

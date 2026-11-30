@@ -102,6 +102,7 @@ namespace oscairn
             const auto bound = bindings_.find(source);
             if(bound == bindings_.end()) return;
             const auto moves = moves_;
+            if(session_.controls()) // input.controls off: the controller plays nothing, the parts keep notes, pedals and wheels
             for(const auto& [device, port] : bound->second)
                 for(const auto& action : mapping_.handle(source_, groups_, part_, positions_, device, port, bytes, size, [this](const Assignment& a) { return value(a); }))
                     play(action);
@@ -166,8 +167,11 @@ namespace oscairn
         {
             std::lock_guard lock(lock_);
             const auto moves = moves_;
-            for(const auto& action : mapping_.handle(source_, groups_, part_, positions_, control, input, [this](const Assignment& a) { return value(a); }))
-                { play(action); played = mapped = true; }
+            // input.controls off: the assignable control plays nothing; the standard function (a wheel's
+            // or pedal's) below still reaches the parts.
+            if(session_.controls())
+                for(const auto& action : mapping_.handle(source_, groups_, part_, positions_, control, input, [this](const Assignment& a) { return value(a); }))
+                    { play(action); played = mapped = true; }
             if(moves_ != moves) wake = wake_;
             // A panel control (a pedal, footswitch, wheel, strip...) with a standard controller's function (a
             // FANTOM's HOLD jack: sustain; its lever: pitchBend, modulation) sends that controller to the parts,

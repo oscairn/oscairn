@@ -996,6 +996,12 @@ namespace oscairn
         // the channel's keys', and holds only where a Performance says so. Either way a part takes it only by its receive setting (`aftertouch`).
         virtual bool polyAftertouch() const = 0;
         virtual void setPolyAftertouch( bool poly ) = 0;
+        // The Performance's `input.controls`: whether assignable controls (the panel's knobs, faders,
+        // strips and buttons, and the external controllers mapped to them) reach the parts. Off, all
+        // controller input is switched off at once — an assigned knob or fader plays nothing — while
+        // notes, pedals and wheels still play. On (true) is the default.
+        virtual bool controls() const = 0;
+        virtual void setControls( bool on ) = 0;
         virtual void assign( const std::string& control, const Assignment& target, uint32_t part = 0, bool passes = false ) = 0; // part: that part's Sound's own assignment, which replaces the control's function (pitch bend, CC 1...) for that part's instruments unless passes
         // The Performance's assignment of a control added to the ones it has (not replacing them): the control plays every target, so one slider can drive the same parameter
         // of two plugin instances; a target already assigned stays once. Refused as assign() refuses; assign() still replaces all. Not for a Sound's own assignment.

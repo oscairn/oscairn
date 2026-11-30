@@ -24,8 +24,8 @@ fn search(r: &mut Real, text: &str) {
 fn side(r: &mut Real, label: &str) -> bool {
     let ui = r.screen.ui.clone_strong();
     let lib = ui.global::<crate::LibraryState>();
-    let per = lib.get_side_per_view().max(1) as usize;
-    for first in (0..lib.get_side_total().max(1)).step_by(per) {
+    let view = ((lib.get_side_height() * 1000.) as usize).max(1);
+    for first in (0..lib.get_side_total().max(1) * 1000).step_by(view) {
         lib.invoke_side_scrolled(first);
         r.settle();
         if let Some(at) = lib.get_side_rows().iter().position(|x| x.label == label) {

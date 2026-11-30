@@ -210,7 +210,14 @@ fn a_drag_on_the_rows_scrolls_the_list_and_is_not_a_tap() {
     }
     release(&s.f.screen, (x, y - 144.0));
     s.serve();
-    assert_eq!(ui.global::<PartState>().get_first(), 3, "the list followed the drag up three rows");
+    // Scrolling is continuous: the list went as far as the finger did past the threshold (the first step beyond it anchors the
+    // drag), to the thousandth of a row, not by whole rows.
+    let (th, pitch) = (ui.global::<Theme>().get_scroll_drag_threshold(), ui.global::<Theme>().get_touch() + ui.global::<Theme>().get_list_gap());
+    let anchor = (1..=12).find(|i| *i as f32 * 12.0 > th).unwrap() as f32 * 12.0;
+    let want = (144.0 - anchor) / pitch * 1000.0;
+    let got = (ui.global::<PartState>().get_first() * 1000 + ui.global::<PartState>().get_shift()) as f32;
+    assert!((got - want).abs() <= 3.0, "the list followed the finger by {got} thousandths of a row, want {want}");
+    assert!(ui.global::<PartState>().get_shift() > 0, "a partial row shows at the top");
     assert!(rows(&ui).iter().all(|rr| !rr.cursor), "no row was opened by the drag");
     assert_eq!(s.e.called("performance.info").len(), info_before, "the drag opened no row: {:?}", s.e.methods());
 }
@@ -241,18 +248,19 @@ fn a_press_and_release_without_movement_taps_the_row() {
 fn the_right_knob_keeps_the_cursor_in_view_in_every_list() {
     let mut r = Rig::new((0..40).map(|i| stored("performance", &format!("p{i}"), &format!("Warm Bass {i}"))).collect());
     r.ui().global::<crate::PartState>().set_rows_per_view(5);
+    r.ui().global::<crate::PartState>().set_rows_view(5000);
     let per = r.ui().global::<crate::PartState>().get_rows_per_view().max(1) as usize;
     assert_eq!(per, 5, "a short view: five rows");
     // The first turn shows the cursor on the first row (as the dial's first move shows it).
     r.act(Action::Move { pane: Some(1), by: 1 });
     assert_eq!(rows(r.ui()).iter().position(|x| x.cursor), Some(0), "the first turn shows the cursor");
-    // To the last row and back: the list scrolls by whole views, the cursor's row always shown.
+    // To the last row and back: the list scrolls by the row the cursor needs, its row always shown.
     for _ in 0..(40 + 5) {
         r.act(Action::Move { pane: Some(1), by: 1 });
         assert!(rows(r.ui()).iter().any(|x| x.cursor), "the right knob keeps the cursor in the view");
     }
     let first = r.ui().global::<crate::PartState>().get_first() as usize;
-    assert_eq!(first + per, 40, "at the end the list shows the last view");
+    assert_eq!((first + per, r.ui().global::<crate::PartState>().get_shift()), (40, 0), "at the end the list shows the last rows, the last whole at the foot");
     for _ in 0..(40 + 5) {
         r.act(Action::Move { pane: Some(1), by: -1 });
         assert!(rows(r.ui()).iter().any(|x| x.cursor), "turned back the cursor stays in the view");

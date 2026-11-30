@@ -368,6 +368,7 @@ namespace oscairn
 
     void Session::setBudget(const Budget& budget)
     {
+        if(budget.appCap && budget.device && budget.appCap > budget.device) throw std::invalid_argument("a budget's cap on apps' reservations is within the device's memory");
         if(!std::isfinite(budget.cpu) || budget.cpu < 0 || budget.cpu > 64) throw std::invalid_argument("a budget's cpu is a share of the audio thread's time, 0 to 64");
         if(budget.device && (budget.system > budget.device || budget.floor > budget.device - budget.system || budget.margin > budget.device - budget.system - budget.floor))
             throw std::invalid_argument("a budget's system share, floor and margin must fit the device's memory");
@@ -537,8 +538,8 @@ namespace oscairn
         if(!memoryClasses() || always)
         {
             // Reserved already: it always opens; opportunistic data in its share goes.
-            if(always) running_.push_back(*std::find_if(alwaysAvailable_.begin(), alwaysAvailable_.end(), same));
-            else running_.push_back(app);
+            if(always) { running_.push_back(*std::find_if(alwaysAvailable_.begin(), alwaysAvailable_.end(), same)); running_.back().used = ++useClock_; }
+            else { running_.push_back(app); running_.back().used = ++useClock_; }
             evictOpportunistic();
             result.admitted = true; return result;
         }
@@ -564,8 +565,7 @@ namespace oscairn
                 const auto held = reserved + std::max(committed, budget_.floor) + budget_.margin;
                 const auto free = held < budget_.device ? budget_.device - held : 0;
                 const auto short_ = app.reserve - free;
-                std::vector<AppMemory> closable;
-                for(const auto& a : running_) if(std::none_of(alwaysAvailable_.begin(), alwaysAvailable_.end(), [&](const AppMemory& x) { return x.app == a.app; })) closable.push_back(a);
+                auto closable = evictable();
                 std::sort(closable.begin(), closable.end(), [](const AppMemory& a, const AppMemory& b) { return a.reserve < b.reserve; });
                 std::string names;
                 for(const auto& a : closable) if(a.reserve >= short_) names += (names.empty() ? "" : " or ") + a.app + " (" + std::to_string(a.reserve >> 20) + ")";
@@ -574,7 +574,7 @@ namespace oscairn
                 return result;
             }
         }
-        running_.push_back(app);
+        running_.push_back(app); running_.back().used = ++useClock_;
         evictOpportunistic();
         result.admitted = true;
         return result;
@@ -582,7 +582,120 @@ namespace oscairn
 
     void Session::appClosed(const std::string& app)
     {
+        std::erase_if(running_, [&](const AppMemory& a) { return a.app == app; }); // its reservation and lock go with it
+        std::erase_if(ending_, [&](const AppMemory& a) { return a.app == app; }); // and its process has ended (the transport says so)
+    }
+
+    // Issue 360 (RFC 0025): apps that are reserved by themselves or locked by the player are never let go; always-available ones
+    // (the shell's) neither. The rest go first at a Performance switch, the least recently used first.
+    std::vector<Control::AppMemory> Session::evictable() const
+    {
+        std::vector<AppMemory> out;
+        for(const auto& a : running_)
+            if(a.reason.empty() && !a.locked && std::none_of(alwaysAvailable_.begin(), alwaysAvailable_.end(), [&](const AppMemory& x) { return x.app == a.app; })) out.push_back(a);
+        std::stable_sort(out.begin(), out.end(), [](const AppMemory& a, const AppMemory& b) { return a.used < b.used; }); // least recently used first
+        return out;
+    }
+
+    void Session::reserveApp(const std::string& app, const std::string& reason)
+    {
+        auto it = std::find_if(running_.begin(), running_.end(), [&](const AppMemory& a) { return a.app == app; });
+        if(it == running_.end()) throw std::invalid_argument(app + " is not running, so it has nothing to reserve");
+        if(reason.empty()) { it->reason.clear(); return; } // the activity ended
+        if(reason.size() > 64) throw std::invalid_argument("a reservation names why, 1 to 64 characters (playing, recording)");
+        uint64_t held = it->reserve;
+        for(const auto& a : running_) if(&a != &*it && !a.reason.empty()) held += a.reserve;
+        if(budget_.appCap && held > budget_.appCap)
+            throw std::invalid_argument(app + " cannot reserve itself for " + reason + ": apps' own reservations would hold " + std::to_string(held >> 20) + " MiB where this device allows " + std::to_string(budget_.appCap >> 20) + " MiB");
+        it->reason = reason; // ended by an empty reason, or with the app
+    }
+
+    void Session::appFront(const std::string& app)
+    {
+        for(auto& a : running_) if(a.app == app) a.used = ++useClock_;
+    }
+
+    void Session::appEnded(const std::string& app)
+    {
+        const auto it = std::find_if(ending_.begin(), ending_.end(), [&](const AppMemory& a) { return a.app == app; });
+        if(it != ending_.end()) ending_.erase(it);
+    }
+
+    void Session::lockApp(const std::string& app, bool locked)
+    {
+        auto it = std::find_if(running_.begin(), running_.end(), [&](const AppMemory& a) { return a.app == app; });
+        if(it == running_.end()) throw std::invalid_argument(app + " is not running, so it cannot be locked");
+        it->locked = locked;
+    }
+
+    void Session::letGoApp(const std::string& app, bool force)
+    {
+        const auto it = std::find_if(running_.begin(), running_.end(), [&](const AppMemory& a) { return a.app == app; });
+        if(it == running_.end()) throw std::invalid_argument(app + " is not running");
+        if(!force && (it->locked || !it->reason.empty())) throw std::invalid_argument(app + " is " + (it->locked ? std::string("locked") : "reserved for " + it->reason) + ": only the player's override lets it go");
+        const auto held = *it;
+        if(appLetGo_) { appLetGo_(app); ending_.push_back(held); } // told to save, closed and killed in the background: admission counts it gone
         std::erase_if(running_, [&](const AppMemory& a) { return a.app == app; });
+    }
+
+    void Session::waitForAppExit(uint64_t need)
+    {
+        // Admission counted the let-go apps gone; the load must not take the memory they still hold below the device's floor.
+        // shortcut: need is the incoming Performance's whole estimate (instances taken over cost none), so it may wait a little
+        // more than it must; not known (0 available, as on macOS) never waits. Bounded by appExitWait.
+        constexpr auto appExitWait = std::chrono::seconds(7);
+        auto low = [&] { const auto have = systemAvailable(); return budget_.available && have && have < budget_.available + need; };
+        if(ending_.empty() || !low()) return;
+        const auto began = std::chrono::steady_clock::now();
+        while(low() && std::chrono::steady_clock::now() - began < appExitWait) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+        appNotices_.push_back("this Performance waited " + std::to_string(ms) + " ms for the apps let go to end: the device's free memory would have gone below its floor with them still there" + (low() ? ", and still was when the wait ended" : ""));
+    }
+
+    // A switch that does not fit beside the outgoing Performance lets unreserved, unlocked apps go first, before the outgoing one
+    // gives up anything in steps. If it could not fit with the outgoing one gone either, because apps kept hold the memory, it is
+    // refused whole, naming them, before anything is let go (the owner, 2026-11-28).
+    // The whole switch is decided first: the apps are taken out of running_ in a plan only, memory and CPU judged again with them
+    // gone, and they are told and let go only when the switch then fits; one the CPU still refuses leaves every app running.
+    void Session::makeRoomFromApps(const std::string& root, Sharing& shares)
+    {
+        if(!memoryClasses()) return;
+        // Short of memory, and the outgoing Performance's silent plugins alone (the steps' first stage) do not make it fit: an app
+        // goes before any sounding note is cut (the owner, 2026-11-29).
+        auto tight = [&](const Sharing& s) { const auto& e = s.estimate; return !memoryFits(e) || (e.fits && !e.seamless && !e.fades && !(s.steps.fits && !s.steps.soundingCut)); };
+        if(!tight(shares)) return;
+        auto drop = evictable();
+        uint64_t room = memoryCeiling();
+        for(const auto& a : drop) room += a.reserve;
+        if(shares.estimate.memory + recorder_.committedBytes() > room)
+        {
+            std::string kept;
+            for(const auto& a : running_)
+                if(a.locked || !a.reason.empty())
+                    kept += (kept.empty() ? "" : ", ") + a.app + " (" + (a.locked ? "locked" : a.reason) + ", " + std::to_string(a.reserve >> 20) + " MiB)";
+            if(!kept.empty())
+                throw std::runtime_error("Performance: this Performance was not opened and the last one stays: it needs " + std::to_string((shares.estimate.memory + recorder_.committedBytes()) >> 20) + " MiB of memory, and " + kept +
+                    " hold what it would need, with the last Performance gone too");
+            return; // nothing kept to name: the usual refusal says what does not fit
+        }
+        appNotices_.clear();
+        const auto before = running_;
+        auto planned = shares;
+        std::vector<std::string> go;
+        for(const auto& a : drop)
+        {
+            if(!tight(planned)) break;
+            std::erase_if(running_, [&](const AppMemory& r) { return r.app == a.app; });
+            go.push_back(a.app);
+            planned = sharing(root, !keepInstances_);
+        }
+        running_ = before;
+        if(go.empty() || !planned.estimate.fits) return; // refused all the same (the CPU): every app stays, the usual refusal says why
+        std::string let;
+        for(const auto& app : go) { letGoApp(app); let += (let.empty() ? "" : ", ") + app; } // each ended before the next: its memory counted until then
+        shares = std::move(planned);
+        appNotices_.push_back(let + " let go to make room for this Performance");
+        waitForAppExit(shares.estimate.memory + recorder_.committedBytes());
     }
 
     Control::MemoryState Session::memoryState()
@@ -863,10 +976,7 @@ namespace oscairn
                    (recording ? " (" + std::to_string(recording >> 20) + " MiB of it recording's, the capture buffer's among them)" : std::string()) +
                    (guess ? " (" + std::to_string(guess >> 20) + " MiB of it a guess for plugins not yet measured)" : std::string());
             // With memory classes, the running apps (not always available) that hold the difference.
-            std::vector<AppMemory> closable;
-            if(memoryClasses())
-                for(const auto& a : running_) if(std::none_of(alwaysAvailable_.begin(), alwaysAvailable_.end(), [&](const AppMemory& x) { return x.app == a.app; })) closable.push_back(a);
-            std::sort(closable.begin(), closable.end(), [](const AppMemory& a, const AppMemory& b) { return a.reserve > b.reserve; });
+            const auto closable = memoryClasses() ? evictable() : std::vector<AppMemory>();
             uint64_t freed = 0; std::string names;
             for(const auto& a : closable) if(ceiling + freed < e.memory + recording) { freed += a.reserve; names += (names.empty() ? "" : " and ") + a.app + " (" + std::to_string(a.reserve >> 20) + " MiB)"; }
             if(!names.empty() && ceiling + freed >= e.memory + recording) why += "; closing " + names + " would free enough";
@@ -1123,17 +1233,17 @@ namespace oscairn
             if(!steps->memory)
             {
                 gone.insert(silent.begin(), silent.end());
-                if(beside(gone).seamless) { steps->released = lost; steps->fits = true; return e; }
+                if(beside(gone).seamless) { steps->released = lost; steps->fits = true; steps->soundingCut = i > 0; return e; }
             }
             else for(size_t k = 0; k <= silent.size(); ++k)
             {
                 if(k) gone.insert(silent[k - 1]);
-                if(beside(gone).seamless) { steps->released = lost; steps->released.insert(silent.begin(), silent.begin() + std::ptrdiff_t(k)); steps->fits = true; return e; }
+                if(beside(gone).seamless) { steps->released = lost; steps->released.insert(silent.begin(), silent.begin() + std::ptrdiff_t(k)); steps->fits = true; steps->soundingCut = i > 0; return e; }
             }
             if(i == order.size()) break;
             given.insert(order[i]);
         }
-        steps->cut = !e.fades;
+        steps->cut = !e.fades; steps->soundingCut = true;
         return e;
     }
 }

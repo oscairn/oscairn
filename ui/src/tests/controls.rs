@@ -645,12 +645,16 @@ fn a_menu_moves_chooses_and_goes_up() {
     let long: Vec<String> = (0..40).map(|i| format!("Row {i}")).collect();
     let mut m = Menu::open(ui, "Long", items(&long.iter().map(String::as_str).collect::<Vec<_>>()));
     s.frame();
+    m.show(); // the view's size is the component's, known after a frame
     let per = ui.global::<MenuState>().get_rows_per_view() as usize;
     assert!((3..40).contains(&per));
-    assert_eq!(m.shown_rows(), per);
+    assert!(m.shown_rows() >= per && m.shown_rows() <= per + 1, "the whole rows and one in part: {} of {per}", m.shown_rows());
     m.act(Action::Page(1));
-    assert_eq!(cursor(&m), Some(per));
-    assert_eq!(ui.global::<MenuState>().get_rows().row_data(0).unwrap().label.as_str(), format!("Row {per}"));
+    // A page is one view on: its first whole row has the cursor, the row cut at the top is not the one shown.
+    let ms = ui.global::<MenuState>();
+    let first_whole = ms.get_first() as usize + usize::from(ms.get_shift() > 0);
+    assert_eq!(cursor(&m), Some(first_whole));
+    assert_eq!(ms.get_rows().row_data(first_whole - ms.get_first() as usize).unwrap().label.as_str(), format!("Row {first_whole}"));
     m.act(Action::End(1));
     assert_eq!(cursor(&m), Some(39));
     assert_eq!(MenuKind::Choice(0), MenuKind::Choice(0));

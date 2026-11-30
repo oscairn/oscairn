@@ -60,6 +60,12 @@ namespace oscairn
         void setAlwaysAvailable(const std::vector<AppMemory>& apps) override;
         Launch launchApp(const AppMemory& app, bool dropNext = false) override;
         void appClosed(const std::string& app) override;
+        void reserveApp(const std::string& app, const std::string& reason) override;
+        void lockApp(const std::string& app, bool locked) override;
+        void appFront(const std::string& app) override;
+        void appEnded(const std::string&) override {} // the engine's own transport says it
+        void letGoApp(const std::string& app, bool force = false) override;
+        void onAppLetGo(std::function<void(const std::string&)>) override {} // the engine's own transport calls it, not a remote client
         MemoryState memoryState() override;
         Released releaseResidents() override;
         Timing engineTiming(bool reset) override;

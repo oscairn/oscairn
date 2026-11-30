@@ -149,6 +149,7 @@ impl Screen {
         self.page = page.min(s.pages.len() - 1);
         let count = s.pages[self.page].slots.len();
         self.slots = Cursor::new(count, self.slots.per_page);
+        self.scroll = Cursor::default();
         if count > 0 {
             self.slots = self.slots.to(at.min(count - 1));
         }

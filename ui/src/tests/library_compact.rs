@@ -13,7 +13,7 @@ use crate::{LibraryState, PartState};
 
 /// What the window shows: the list's rows and the sidebar's entries in the view, and how many each view holds.
 fn counts(ui: &Shell) -> (usize, usize, usize) {
-    let (rows, side) = (ui.global::<PartState>().get_rows_per_view() as usize, ui.global::<LibraryState>().get_side_per_view() as usize);
+    let (rows, side) = (ui.global::<PartState>().get_rows_per_view() as usize, ui.global::<LibraryState>().get_side_rows().row_count());
     (rows, side, ui.global::<LibraryState>().get_side_rows().row_count())
 }
 
@@ -174,9 +174,9 @@ fn the_sidebar_track_ends_at_the_last_line_of_the_view() {
             n * (t.get_touch() + step) - step
         };
         let track = ui.get_side_track_h();
-        eprintln!("track bubbles {bubbles} compact {compact}: lines drawn to {drawn}, track {track}, long {}", lib.get_side_total() > lib.get_side_per_view());
-        // (As bubbles the tags of the fixture all fit the view: the bar is not shown, its track is still the view's lines.)
-        assert!(drawn > 0. && (bubbles || lib.get_side_total() > lib.get_side_per_view()), "the list scrolls, for the test to mean something");
-        assert!((track - drawn).abs() < 0.5, "bubbles {bubbles} compact {compact}: the track is {track}, the lines end at {drawn}");
+        eprintln!("track bubbles {bubbles} compact {compact}: lines drawn to {drawn}, track {track}");
+        // The bar fills the view (the whole room the lines have), scrolled continuously, whatever the lines' own height.
+        assert!(drawn > 0., "the list has lines, for the test to mean something");
+        assert!((track - lib.get_side_height()).abs() < 0.5, "bubbles {bubbles} compact {compact}: the track is {track}, the view is {}", lib.get_side_height());
     }
 }

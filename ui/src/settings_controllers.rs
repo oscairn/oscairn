@@ -261,6 +261,9 @@ impl Page for Controllers {
         self.refused = None;
         self.list(c);
         self.clock(c);
+        // The status does not repeat: the outputs it named before the page opened are read from the last one.
+        let status = c.status.clone();
+        self.outputs(&status);
     }
 
     fn noun(&self) -> &'static str {
@@ -283,7 +286,10 @@ impl Page for Controllers {
             .collect();
         // A Clock out switch per MIDI output, after the inputs: the transport's clock, Start, Stop and Song Position go
         // out an output turned on (RFC 0012).
-        out.extend(self.outputs.iter().map(|o| if self.busy { faint(switch(&o.name, o.clock)) } else { switch(&o.name, o.clock) }));
+        out.extend(self.outputs.iter().map(|o| {
+            let row = switch(format!("Clock out: {}", o.name), o.clock);
+            if self.busy { faint(row) } else { row }
+        }));
         out
     }
 

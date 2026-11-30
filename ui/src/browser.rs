@@ -39,19 +39,6 @@ pub struct Browser {
     active: bool,
 }
 
-/// The cursor fitted to `count` items, `per_page` a view, the view following it.
-fn fit(c: Cursor, count: usize, per_page: usize) -> Cursor {
-    if count == 0 {
-        // Nothing to sit on: no selection, the first empty page.
-        return Cursor::new(0, per_page);
-    }
-    let c = Cursor { count, per_page, at: c.at.map(|a| a.min(count - 1)), ..c };
-    match c.at {
-        Some(at) => c.to(at),
-        None => Cursor { first: if c.first >= count { 0 } else { c.first }, ..c },
-    }
-}
-
 impl Browser {
     pub fn new(ui: &Shell) -> Browser {
         Browser { ui: ui.as_weak(), rows: Rc::new(VecModel::default()), info: Rc::new(VecModel::default()), cursor: Cursor::new(0, 1), info_cursor: Cursor::new(0, 1), editing: false, count: 0, active: false }
@@ -107,23 +94,26 @@ impl Browser {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let state = ui.global::<PartState>();
         let per_view = state.get_rows_per_view().max(1) as usize;
+        let view = state.get_rows_view().max(1) as usize;
         self.count = rows.len();
-        self.cursor = fit(self.cursor, rows.len(), per_view);
+        self.cursor = self.cursor.fitted(rows.len(), per_view, view);
         let first = self.cursor.first;
-        let end = rows.len().min(first + per_view);
+        let shown_rows = self.cursor.range();
+        let whole = self.cursor.whole();
         let at = self.cursor.at;
         let editing = self.editing;
-        let shown: Vec<SettingData> = rows.into_iter().enumerate().skip(first).take(per_view).map(|(i, r)| SettingData { cursor: at == Some(i), editing: editing && at == Some(i), ..r }).collect();
+        let shown: Vec<SettingData> = rows.into_iter().enumerate().skip(shown_rows.start).take(shown_rows.len()).map(|(i, r)| SettingData { cursor: at == Some(i), editing: editing && at == Some(i), ..r }).collect();
         update(&self.rows, shown);
         let per = state.get_info_per_view().max(1) as usize;
-        self.info_cursor = fit(self.info_cursor, info.len(), per);
+        self.info_cursor = self.info_cursor.fitted(info.len(), per, 0);
         state.set_info_more(info.len() > per);
         update(&self.info, info.into_iter().skip(self.info_cursor.first).take(per).collect());
         state.set_total(self.count as i32);
         state.set_first(first as i32);
+        state.set_shift(self.cursor.shift as i32);
         state.set_name(name.into());
         state.set_title(title.into());
-        state.set_view(if self.count == 0 { String::new() } else { format!("{noun} {}–{} of {}", first + 1, end, self.count) }.into());
+        state.set_view(if self.count == 0 { String::new() } else { format!("{noun} {}–{} of {}", whole.start + 1, whole.end, self.count) }.into());
     }
 
     pub fn say(&self, text: &str) {
@@ -132,11 +122,10 @@ impl Browser {
         }
     }
 
-    /// The scroll bar or a finger drag asked for the view starting at row `first` (a touch only: it selects nothing,
-    /// so the cursor drops). A scroll keeps the exact row asked (the list may hold a partial page).
-    pub fn scroll_to(&mut self, first: usize) {
-        let last = self.count.saturating_sub(1);
-        self.cursor = Cursor { at: None, first: first.min(last), ..self.cursor };
+    /// The scroll bar or a finger drag asked for the view `offset` thousandths of a row from the top (a touch only: it
+    /// selects nothing, so the cursor drops).
+    pub fn scroll_to(&mut self, offset: usize) {
+        self.cursor = Cursor { at: None, ..self.cursor }.scrolled(offset);
         self.editing = false;
     }
 
@@ -227,42 +216,42 @@ mod tests {
 
     #[test]
     fn fit_keeps_a_first_cursor_on_a_list() {
-        let c = fit(Cursor::new(0, 1), 5, 10);
+        let c = Cursor::new(0, 1).fitted(5, 10, 0);
         assert_eq!(c.at, None, "no selection until the first move");
         assert_eq!((c.first, c.count), (0, 5));
     }
 
     #[test]
-    fn fit_puts_the_selected_items_page_under_it() {
-        let c = fit(Cursor::new(30, 10).to(15), 30, 10);
-        assert_eq!((c.at, c.first), (Some(15), 10), "a view of ten turns at fifteen");
+    fn fit_scrolls_the_least_that_shows_the_selected_item() {
+        let c = Cursor::new(30, 10).to(15).fitted(30, 10, 0);
+        assert_eq!((c.at, c.first, c.shift), (Some(15), 6, 0), "a view of ten shows row 15 at its foot, not a page on");
     }
 
     #[test]
     fn fit_clamps_a_selection_past_the_end_of_a_shrunk_list() {
-        let c = fit(Cursor::new(30, 10).to(29), 10, 10);
-        assert_eq!((c.at, c.first), (Some(9), 0), "row 9 of ten, its page");
+        let c = Cursor::new(30, 10).to(29).fitted(10, 10, 0);
+        assert_eq!((c.at, c.first), (Some(9), 0), "row 9 of ten, the view whole");
     }
 
     #[test]
     fn fit_empty_list_shows_no_cursor() {
-        let c = fit(Cursor::new(0, 1), 0, 10);
+        let c = Cursor::new(0, 1).fitted(0, 10, 0);
         assert_eq!((c.at, c.first, c.count), (None, 0, 0));
     }
 
     #[test]
     fn fit_shrunk_to_nothing_drops_an_old_selection_and_page() {
-        let c = fit(Cursor::new(50, 10).to(39), 0, 10);
+        let c = Cursor::new(50, 10).to(39).fitted(0, 10, 0);
         assert_eq!((c.at, c.first, c.count), (None, 0, 0), "an empty list has nothing to sit on");
     }
 
     #[test]
     fn index_never_goes_before_the_page() {
         let mut b = browser();
-        b.cursor = Cursor::new(30, 10).to(17); // first is 10
-        assert_eq!(b.index(0), 10);
-        assert_eq!(b.index(7), 17);
-        assert_eq!(b.index(-5), 10, "a drag above the view clamps to the first shown");
+        b.cursor = Cursor::new(30, 10).to(17); // first is 8
+        assert_eq!(b.index(0), 8);
+        assert_eq!(b.index(7), 15);
+        assert_eq!(b.index(-5), 8, "a drag above the view clamps to the first shown");
     }
 
     #[test]
@@ -312,9 +301,9 @@ mod tests {
         let mut b = browser();
         b.cursor = Cursor::new(25, 10).to(5);
         assert_eq!(b.nav(Action::Page(1)), Nav::None);
-        assert_eq!((b.cursor.at, b.cursor.first), (Some(15), 10), "a whole page on");
+        assert_eq!((b.cursor.at, b.cursor.first), (Some(15), 6), "a page of rows on, the view scrolled the least that shows it");
         assert_eq!(b.nav(Action::End(1)), Nav::None);
-        assert_eq!((b.cursor.at, b.cursor.first), (Some(24), 20), "the last row, its page");
+        assert_eq!((b.cursor.at, b.cursor.first), (Some(24), 15), "the last row at the foot");
     }
 
     #[test]
@@ -373,13 +362,13 @@ mod tests {
     #[test]
     fn scroll_to_holds_the_first_and_drops_the_selection() {
         let mut b = browser();
-        b.count = 10;
-        b.cursor = Cursor::new(10, 10).to(5);
+        b.count = 20;
+        b.cursor = Cursor::new(20, 10).to(5);
         b.editing = true;
-        b.scroll_to(3);
-        assert_eq!((b.cursor.at, b.cursor.first, b.editing), (None, 3, false));
-        b.scroll_to(99);
-        assert_eq!(b.cursor.first, 9, "past the end clamps to the last row");
+        b.scroll_to(3_500);
+        assert_eq!((b.cursor.at, b.cursor.first, b.cursor.shift, b.editing), (None, 3, 500, false), "between two rows");
+        b.scroll_to(99_000);
+        assert_eq!((b.cursor.first, b.cursor.shift), (10, 0), "past the end clamps to the last row's foot");
         b.scroll_to(0);
         assert_eq!(b.cursor.first, 0);
     }
@@ -391,7 +380,7 @@ mod tests {
         b.scroll_info(1);
         assert_eq!((b.info_cursor.at, b.info_cursor.first), (Some(0), 0));
         b.scroll_info(1);
-        assert_eq!((b.info_cursor.at, b.info_cursor.first), (Some(5), 5));
+        assert_eq!((b.info_cursor.at, b.info_cursor.first), (Some(5), 1));
         b.scroll_info(-1);
         assert_eq!((b.info_cursor.at, b.info_cursor.first), (Some(0), 0));
         b.scroll_info(99);

@@ -541,7 +541,7 @@ namespace oscairn
         {
             static const std::map<std::string_view,uint32_t> table{
                 {"session.hello",Any},{"session.status",Any},{"subscribe",Any},{"unsubscribe",Any},{"hardware.capabilities",Any},{"audio.devices",Any},{"status",Any},
-                {"apps.connect",Any},{"apps.request",Any},{"apps.answer",Any},{"apps.pong",Any},
+                {"apps.connect",Any},{"apps.request",Any},{"apps.answer",Any},{"apps.pong",Any},{"memory.reserve",Any},{"memory.unreserve",Any},
                 {"notes.send",Play},{"notes.controller",Play},{"notes.panic",Play},{"transport.set",Play},{"scenes.select",Play},{"controls.set",Play},{"pads.play",Play},{"pads.pressure",Play},
                 {"transport.get",Play|Edit},{"graph.get",Play|Edit},{"params.list",Play|Edit},{"params.get",Play|Edit},{"params.text",Play|Edit},{"pads.get",Play|Edit},
                 {"assignments.get",Play|Edit},{"assignments.link",Edit},{"assignments.latch",Edit},{"assignments.reset",Edit},{"assignments.takeUp",Edit},{"assignments.controls",Play|Edit},{"input.get",Play|Edit},{"input.set",Edit},{"harmony.get",Play|Edit},{"parts.meters",Play|Edit},{"wires.meters",Play|Edit},{"sounds.get",Play|Edit},{"effects.resources",Play|Edit},
@@ -575,7 +575,7 @@ namespace oscairn
                 {"controllers.get",Play|Edit|System},{"controllers",Play|Edit|System},{"controllers.set",System},{"controllers.view",System},{"panel.lamps",System},{"system.rolandNextBoot",System},{"midi.ignore",System},
                 {"controllers.inputs",System},{"controllers.choose",System},{"controllers.ignore",System},
                 {"engine.attach",System},{"engine.release",System},{"budget.set",System},{"budget.forget",System},{"performance.reopen",System},{"audio.set",System},
-                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System}};
+                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"apps.front",System},{"memory.lock",System},{"memory.letGo",System},{"memory.unlock",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System}};
             return table;
         }
         [[noreturn]] void refuse( std::string_view method, uint32_t needs )
@@ -647,6 +647,7 @@ namespace oscairn
                     if( v.size() > 16384 ) invalid("An argument or result is at most 16 KiB");
                     return v;
                 };
+                if( method == "apps.front" ) { fields(p,{"app"}); c.appFront(name("app")); return R"({"front":true})"; }
                 if( method == "apps.connect" )
                 {
                     fields(p,{"app","permissions"});
@@ -689,15 +690,15 @@ namespace oscairn
             }
             // Resource budgets (RFC 0025).
             if(method=="budget.set") {
-                fields(p,{"cpu","memory","device","system","floor","margin","available"});
+                fields(p,{"cpu","memory","device","system","floor","margin","available","appCap"});
                 Control::Budget b;b.cpu=number(member(p,"cpu"));if(member(p,"memory"))b.memory=bytes(member(p,"memory"));
-                for(auto [key,to]:{std::pair{"device",&b.device},{"system",&b.system},{"floor",&b.floor},{"margin",&b.margin},{"available",&b.available}})if(member(p,key))*to=bytes(member(p,key));
+                for(auto [key,to]:{std::pair{"device",&b.device},{"system",&b.system},{"floor",&b.floor},{"margin",&b.margin},{"available",&b.available},{"appCap",&b.appCap}})if(member(p,key))*to=bytes(member(p,key));
                 try{c.setBudget(b);}catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
                 return R"({"accepted":true})";
             }
             // Memory classes (RFC 0025): apps' reservations and launches.
             auto appMemory=[&](Value v){fields(v,{"app","reserve","dropNext"});return Control::AppMemory{std::string(string(member(v,"app"))),bytes(member(v,"reserve"))};};
-            auto appList=[&](const std::vector<Control::AppMemory>& apps){std::vector<std::string> out;for(const auto& a:apps)out.push_back("{\"app\":"+quote(a.app)+",\"reserve\":"+std::to_string(a.reserve)+'}');return join(out);};
+            auto appList=[&](const std::vector<Control::AppMemory>& apps,bool state=false){std::vector<std::string> out;for(const auto& a:apps)out.push_back("{\"app\":"+quote(a.app)+",\"reserve\":"+std::to_string(a.reserve)+(state?",\"reason\":"+quote(a.reason)+",\"locked\":"+(a.locked?"true":"false"):std::string())+'}');return join(out);};
             if(method=="memory.alwaysAvailable") {
                 fields(p,{"apps"});std::vector<Control::AppMemory> apps;for(auto a:array(member(p,"apps"),64))apps.push_back(appMemory(a));
                 try{c.setAlwaysAvailable(apps);}catch(const std::invalid_argument& e){throw Failure{-32005,e.what()};}
@@ -708,6 +709,26 @@ namespace oscairn
                 try{l=c.launchApp(app,member(p,"dropNext") && boolean(member(p,"dropNext")));}catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
                 if(l.admitted)client.launched(app.app,true);
                 return std::string("{\"admitted\":")+(l.admitted?"true":"false")+",\"offerNext\":"+(l.offerNext?"true":"false")+",\"reason\":"+quote(l.reason)+'}';
+            }
+            // Issue 360: an app reserves itself (reason: what it is doing) and ends it; the player's lock is the shell's or the UI's.
+            if(method=="memory.reserve" || method=="memory.unreserve") {
+                const bool end=method=="memory.unreserve";
+                if(end)fields(p,{"app"});else fields(p,{"app","reason"});
+                std::string app=client.app();
+                if(member(p,"app")){const std::string named(string(member(p,"app")));if(!app.empty() && named!=app)throw Failure{-32008,"An app reserves only itself"};app=named;}
+                if(app.empty())throw Failure{-32602,"memory.reserve names the app"};
+                try{c.reserveApp(app,end?std::string():std::string(string(member(p,"reason"))));}catch(const std::invalid_argument& e){throw Failure{-32005,e.what()};}
+                return end?R"({"ended":true})":R"({"reserved":true})";
+            }
+            if(method=="memory.lock" || method=="memory.unlock") {
+                fields(p,{"app"});
+                try{c.lockApp(std::string(string(member(p,"app"))),method=="memory.lock");}catch(const std::invalid_argument& e){throw Failure{-32005,e.what()};}
+                return method=="memory.lock"?R"({"locked":true})":R"({"locked":false})";
+            }
+            if(method=="memory.letGo") {
+                fields(p,{"app","force"});
+                try{c.letGoApp(std::string(string(member(p,"app"))),member(p,"force") && boolean(member(p,"force")));}catch(const std::invalid_argument& e){throw Failure{-32005,e.what()};}
+                return R"({"letGo":true})";
             }
             if(method=="memory.shell") {
                 fields(p,{"bytes"});
@@ -742,7 +763,7 @@ namespace oscairn
                 return "{\"device\":"+std::to_string(m.device)+",\"reserved\":"+std::to_string(m.reserved)+",\"share\":"+std::to_string(m.share)+",\"floor\":"+std::to_string(m.floor)+
                     ",\"margin\":"+std::to_string(m.margin)+",\"committed\":"+std::to_string(m.committed)+",\"opportunistic\":"+std::to_string(m.opportunistic)+
                     ",\"available\":"+std::to_string(m.available)+",\"systemAvailable\":"+std::to_string(m.systemAvailable)+",\"shell\":"+std::to_string(m.shell)+
-                    ",\"running\":"+appList(m.running)+",\"alwaysAvailable\":"+appList(m.alwaysAvailable)+",\"nextPrepared\":"+(m.nextPrepared?"true":"false")+",\"nextCommitted\":"+(m.nextCommitted?"true":"false")+'}';
+                    ",\"running\":"+appList(m.running,true)+",\"alwaysAvailable\":"+appList(m.alwaysAvailable)+",\"nextPrepared\":"+(m.nextPrepared?"true":"false")+",\"nextCommitted\":"+(m.nextCommitted?"true":"false")+'}';
             }
             if(method=="memory.release") {fields(p,{});const auto r=c.releaseResidents();return "{\"instances\":"+std::to_string(r.instances)+",\"bytes\":"+std::to_string(r.bytes)+'}';}
             if(method=="budget.forget") {fields(p,{});c.forgetMeasurements();return R"({"forgotten":true})";}

@@ -59,6 +59,8 @@ pub enum Request {
     Subscribe,
     /// memory.shell: this UI's own memory, which the engine reserves for it.
     Shell,
+    /// apps.front: the app now in front, so the engine knows which was used last.
+    Front,
     Reopen,
     Info,
     Graph,
@@ -176,6 +178,8 @@ pub struct App {
     device_memory: u64,
     shown: Shown,
     last_meters: Option<Instant>,
+    /// The app last told to the engine as in front (apps.front).
+    front: Option<&'static str>,
     /// The last status that was acted on, by what the bar and the screens read of it: an identical one costs nothing.
     last_status: Option<Value>,
     /// A changed status whose meters wait for the next METER_INTERVAL.
@@ -362,6 +366,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
     lists.on_tapped_slot(|i| with_app(|a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(|i| with_app(|a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
     lists.on_resized(|| with_app(|a| a.on_setlist(setlist::Screen::shown)));
+    lists.on_scrolled(|offset| with_app(|a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
     play.on_scene_tapped(|i| with_app(|a| a.on_play(|p| p.tap_scene(i))));
     play.on_mute_tapped(|i| with_app(|a| a.on_play(|p| p.tap_mute(i))));
@@ -490,6 +495,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
             device_memory: profile.memory,
             shown: Shown::default(),
             last_meters: None,
+            front: None,
             last_status: None,
             pending_status: None,
             last_other: None,
@@ -553,6 +559,8 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, hands_over: bool, p
         };
         app.part.keys = profile.on_screen_keyboard;
         app.routing.offer_keyboard(profile.on_screen_keyboard);
+        app.routing.offer_windows(!profile.on_device);
+        app.chain.offer_windows(!profile.on_device);
         app.routing.set_collapsed(crate::settings::routing_collapsed());
         app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
@@ -862,6 +870,8 @@ impl App {
             self.on_routing(|r| r.status(status));
             if self.screen == Screen::Settings {
                 self.on_settings(|s| s.status(status));
+            } else {
+                self.on_settings(|s| s.remember(status));
             }
             if self.on_piano(|p| !p.status(status)) == Some(true) {
                 self.close_piano(); // its input was unplugged
@@ -1107,7 +1117,7 @@ impl App {
                 let total = r["total"].as_u64();
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
-            Request::Subscribe | Request::Shell | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) => {}
+            Request::Subscribe | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) => {}
         }
     }
 
@@ -1187,8 +1197,9 @@ impl App {
             if fit != self.home.per_view {
                 self.home.per_view = fit;
             }
-            self.home.keep_in_view();
-            ui.global::<HomeState>().set_first(self.home.first());
+            self.home.view = ui.global::<HomeState>().get_rows_view().max(1) as usize;
+            self.home.clamp_view();
+            ui.global::<HomeState>().set_offset(self.home.offset());
             ui.global::<HomeState>().set_total(self.home.tiles.len() as i32);
         }
     }
@@ -2467,6 +2478,13 @@ impl App {
         }
         let was = self.screen;
         self.screen = screen;
+        self.front(match screen {
+            Screen::Setlist => Some("oscairn.setlist"),
+            Screen::Library => Some("oscairn.library"),
+            Screen::Settings => Some("oscairn.settings"),
+            Screen::Home | Screen::Opening => None,
+            _ => Some("oscairn.performance"),
+        });
         if was != screen {
             self.light(screen, &[]); // the lamps the screen left lit go off
         }
@@ -2550,6 +2568,16 @@ impl App {
         }
     }
 
+    /// The app shown changed: the engine is told, once, so it lets go the one used longest ago first (RFC 0025).
+    fn front(&mut self, app: Option<&'static str>) {
+        if let Some(id) = app {
+            if self.front != Some(id) {
+                self.front = Some(id);
+                self.send(Request::Front, "apps.front", json!({ "app": id }));
+            }
+        }
+    }
+
     /// An app's tile confirmed: a Rust screen shows; a JUCE one gets the display (docs/rust-ui.md).
     fn open(&mut self, app: &'static home::App) {
         match app.id {
@@ -2567,6 +2595,7 @@ impl App {
             ui.set_opening(app.name.into());
             ui.set_hands_over(self.hands_over);
         }
+        self.front(Some(app.id));
         self.go(Screen::Opening);
         if self.hands_over {
             self.handover = app.id.strip_prefix("oscairn.");

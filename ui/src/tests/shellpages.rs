@@ -55,11 +55,11 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     };
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     assert_eq!(ui.get_screen(), 4);
-    // The last view of the Part list: Name, Remove part (twelve rows a view; Sound and Insert effects end the one before).
+    // The last view of the Part list: Name, Remove part (the list scrolls the row the cursor needs; Sound and Insert effects are the ones before).
     shell::act(Action::End(1));
     shell::act(Action::End(1));
     shell::act(Action::Move { pane: None, by: -3 });
-    assert_eq!(rows(&ui)[11].0, "Insert effects");
+    assert_eq!(ui.global::<crate::PartState>().get_rows().iter().find(|r| r.cursor).map(|r| r.label.to_string()).as_deref(), Some("Insert effects"), "the cursor is on it");
     shell::act(Action::Confirm(None));
     assert_eq!((ui.get_screen(), title(&ui)), (5, "Keys › Insert effects".to_string()));
     assert_eq!(rows(&ui)[1].0, "1. Chorus");
@@ -67,8 +67,6 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     shell::act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None)); // Chorus, then its Parameters.
-    let r = next(&mut f, "window.info");
-    f.reply(&r, json!({"result": {"available": false}}));
     assert_eq!(rows(&ui)[0].0, "Parameters");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
@@ -250,11 +248,11 @@ fn a_session_resync_reads_the_page_values_again() {
     ui.global::<crate::PlayState>().invoke_part_tapped(0); // Performance: Play's Part
     settle(&mut f);
     assert_eq!(ui.get_screen(), 4);
-    // The last view of the Part list: Name, Remove part (twelve rows a view; Sound and Insert effects end the one before).
+    // The last view of the Part list: Name, Remove part (the list scrolls the row the cursor needs; Sound and Insert effects are the ones before).
     shell::act(Action::End(1));
     shell::act(Action::End(1));
     shell::act(Action::Move { pane: None, by: -3 });
-    assert_eq!(rows(&ui)[11].0, "Insert effects");
+    assert_eq!(ui.global::<crate::PartState>().get_rows().iter().find(|r| r.cursor).map(|r| r.label.to_string()).as_deref(), Some("Insert effects"), "the cursor is on it");
     shell::act(Action::Confirm(None)); // the chain opens
     settle(&mut f);
     assert_eq!((ui.get_screen(), title(&ui)), (5, "Keys › Insert effects".to_string()));
@@ -365,7 +363,7 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
     shell::act(Action::End(1));
     shell::act(Action::End(1));
     shell::act(Action::Move { pane: None, by: -3 });
-    assert_eq!(rows(&ui)[11].0, "Insert effects");
+    assert_eq!(ui.global::<crate::PartState>().get_rows().iter().find(|r| r.cursor).map(|r| r.label.to_string()).as_deref(), Some("Insert effects"), "the cursor is on it");
     shell::act(Action::Confirm(None));
     assert_eq!(ui.get_screen(), 5);
     assert_eq!(rows(&ui)[1].0, "1. Chorus");
@@ -373,8 +371,6 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
     shell::act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
-    let r = next(&mut f, "window.info");
-    f.reply(&r, json!({"result": {"available": false}}));
     assert_eq!(rows(&ui)[0].0, "Parameters");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));

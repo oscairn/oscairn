@@ -125,6 +125,7 @@ fn the_notice_scrolls_a_list_longer_than_its_view() {
     let ui = s.ui.clone_strong();
     let mut n = Notice::open(&ui, LONG, "Delete these six performances?", &["One", "Two", "Three", "Four", "Five", "Six"]);
     ui.global::<NoticeState>().set_per_view(2);
+    ui.global::<NoticeState>().set_rows_view(2000);
     let ns = ui.global::<NoticeState>();
     assert!(ns.get_total() > ns.get_per_view(), "a longer list shows the scroll bar: {} choices, {} in a view", ns.get_total(), ns.get_per_view());
     // A dial move past the last shown choice turns the window so the cursor stays on a shown one
@@ -170,19 +171,22 @@ fn an_open_menu_or_notice_at_rest_draws_no_frame() {
 }
 
 // The menu (a dialog) scrolls the same way the shared lists do (issue #269): when it holds more rows
-// than a view a scroll bar shows (total > the view), a drag or the bar turns the view to the row asked
-// (page-aligned), and the cursor sits on a shown row.
+// than a view a scroll bar shows (total > the view), a drag or the bar puts the view where asked
+// (continuously, in thousandths of a row), and the cursor sits on a shown row.
 #[test]
 fn the_menu_scrolls_a_list_longer_than_its_view() {
     let s = Screen::new();
     let ui = &s.ui;
     let mut m = Menu::open(ui, "M", long_menu());
     ui.global::<MenuState>().set_rows_per_view(3);
+    ui.global::<MenuState>().set_rows_view(3000);
     m.show();
     let ms = ui.global::<MenuState>();
     assert!(ms.get_total() > ms.get_rows_per_view(), "a longer list shows the scroll bar: {} rows, {} in a view", ms.get_total(), ms.get_rows_per_view());
-    m.scroll_to(8);
-    assert_eq!(ms.get_first(), 6, "a drag or the bar turns to the last view (page-aligned)");
+    m.scroll_to(8000);
+    assert_eq!((ms.get_first(), ms.get_shift()), (6, 0), "a drag or the bar asked past the end: the last row's foot at the view's, not a page");
+    m.scroll_to(2500);
+    assert_eq!((ms.get_first(), ms.get_shift()), (2, 500), "the view is where it was asked, between two rows");
     let shown: Vec<(String, bool)> = ms.get_rows().iter().map(|r| (r.label.to_string(), r.cursor)).collect();
     assert!(shown.iter().any(|r| r.1), "the cursor is on a shown row after the scroll");
     m.scroll_to(0);
@@ -201,11 +205,13 @@ fn a_menu_and_a_notice_show_their_bar_only_when_they_overflow() {
     let ui = s.ui.clone_strong();
     let mut tall = Menu::open(&ui, "M", long_menu());
     ui.global::<MenuState>().set_rows_per_view(3);
+    ui.global::<MenuState>().set_rows_view(3000);
     tall.show();
     let ms = ui.global::<MenuState>();
     assert!(ms.get_total() > ms.get_rows_per_view(), "a longer list shows the scroll bar: {} rows, {} in a view", ms.get_total(), ms.get_rows_per_view());
     let mut short = Menu::open(&ui, "S", vec![Item::choice("Only", 1), Item::choice("Two", 2)]);
     ui.global::<MenuState>().set_rows_per_view(5);
+    ui.global::<MenuState>().set_rows_view(5000);
     short.show();
     let ms = ui.global::<MenuState>();
     assert!(ms.get_total() <= ms.get_rows_per_view(), "a list that fits shows no scroll bar: {} rows, {} in a view", ms.get_total(), ms.get_rows_per_view());

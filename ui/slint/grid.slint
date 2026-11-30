@@ -133,10 +133,7 @@ export global GridState {
     in property <length> scroll; // how far the tiles are scrolled up
     in property <length> content; // how high the page is in all: a mark at the right edge says where the view is when it is more
     // The shared scroll bar when the page is taller than the view: where the view is in the tiles (a touch aid, the cursor stays on a shown row).
-    in property <int> tiles-total;
-    in property <int> tiles-first;
-    in property <int> tiles-per-view;
-    callback scroll-tiles(int);
+    callback scroll-tiles(int); // the bar asks for the view at an offset, in thousandths of a pixel
     in property <string> message;
     // The search button in the header (a plugin of more than 24 parameters): the text searched for, and the cursor on it.
     in property <bool> search-shown;
@@ -147,17 +144,18 @@ export global GridState {
     in property <[string]> list;
     in property <[int]> list-icons;
     in property <int> list-cursor;
-    in property <int> list-first; // the first value in view
+    in property <int> list-offset; // how far the values are scrolled, in thousandths of a value
     // The tiles' area, set by the screen: what grid.rs lays out for and scrolls within.
     in-out property <length> view-width: 600px;
     in-out property <length> view-height: 400px;
     in-out property <int> list-per-view: 6;
+    in-out property <int> list-view: 1000; // the dropdown's view height, in thousandths of a value
     callback grab(int, int); // a tile and its part (a range's end): a drag begins
     callback drag(int, int, float); // a tile, its part and the value from 0 to 1
     callback release(int);
     callback tap(int, int); // a tile and a stop (buttons), or -1
     callback choose(int); // a dropdown's value, or -1 to close it
-    callback list-scrolled(int); // a dropdown's scroll bar or finger drag: a view's first value
+    callback list-scrolled(int); // a dropdown's scroll bar or finger drag: the offset, in thousandths of a value
     // A touch on a view's panel (its index, the place in the panel's pixels): down says whether it took a handle.
     callback view-down(int, length, length) -> bool;
     callback view-move(int, length, length);
@@ -798,10 +796,10 @@ export component Grid inherits Rectangle {
             y: 0px;
             width: Theme.scroll-lane;
             height: parent.height;
-            total: GridState.tiles-total;
-            first: GridState.tiles-first;
-            per-view: GridState.tiles-per-view;
-            scrolled(page) => { GridState.scroll-tiles(page); }
+            total: ceil(GridState.content / 1px);
+            offset: round(GridState.scroll / 1px * 1000);
+            view: round(parent.height / 1px * 1000);
+            scrolled(to) => { GridState.scroll-tiles(to); }
         }
         // Lines between a card's tiles.
         for t in GridState.tiles: Rectangle {
@@ -828,10 +826,17 @@ export component Grid inherits Rectangle {
     // drag turn its view when it holds more than fits (issue #269), as the shared lists scroll.
     property <bool> dz-on: false;
     property <int> dz-last: 0;
+    property <length> list-pitch: Theme.touch + root.gap;
+    // The values' view: all of them while they fit, else all the room, scrolled continuously through it.
+    property <length> list-avail: root.height - root.top - 2 * Theme.margin - Theme.touch;
+    property <length> list-view-h: max(Theme.touch, min(root.list-avail, GridState.list.length * root.list-pitch - root.gap));
+    property <int> list-view: round((root.list-view-h + root.gap) / root.list-pitch * 1000);
     if GridState.list-open: Rectangle {
-        property <int> per: max(1, floor((root.height - root.top - 2 * Theme.margin - Theme.touch) / (Theme.touch + root.gap)));
-        init => { GridState.list-per-view = self.per; }
+        property <int> per: max(1, floor((root.list-avail + root.gap) / root.list-pitch));
+        init => { GridState.list-per-view = self.per; GridState.list-view = root.list-view; }
         changed per => { GridState.list-per-view = self.per; }
+        changed view => { GridState.list-view = root.list-view; }
+        property <int> view: root.list-view;
         background: Theme.scrim;
         TouchArea {
             clicked => { GridState.choose(-1); }
@@ -840,7 +845,7 @@ export component Grid inherits Rectangle {
             x: (parent.width - self.width) / 2;
             y: root.top - Theme.touch;
             width: min(Theme.overlay-width, parent.width - 2 * Theme.margin);
-            height: Theme.touch + min(GridState.list.length, parent.per) * (Theme.touch + root.gap) + Theme.margin;
+            height: Theme.touch + root.list-view-h + Theme.margin;
             Text {
                 x: Theme.pad-wide;
                 height: Theme.touch;
@@ -855,30 +860,33 @@ export component Grid inherits Rectangle {
                 x: parent.width - Theme.scroll-lane - Theme.margin;
                 y: Theme.touch + Theme.pad-tight;
                 width: Theme.scroll-lane;
-                height: parent.height - Theme.touch - 2 * Theme.pad-tight - Theme.margin;
+                height: root.list-view-h;
                 total: GridState.list.length;
-                first: GridState.list-first;
-                per-view: root.per-list;
-                scrolled(page) => { GridState.list-scrolled(page); }
+                offset: GridState.list-offset;
+                view: root.list-view;
+                scrolled(to) => { GridState.list-scrolled(to); }
             }
+            Rectangle {
+              x: Theme.margin;
+              y: Theme.touch;
+              width: parent.width - 2 * Theme.margin - root.lane;
+              height: root.list-view-h;
+              clip: true;
             for v[k] in GridState.list: Section {
-                property <int> place: k - GridState.list-first;
-                visible: self.place >= 0 && self.place < root.per-list;
                 property <length> press-y: 0px;
                 property <bool> armed: false;
                 property <bool> dragging: false;
-                x: Theme.margin;
-                y: Theme.touch + self.place * (Theme.touch + root.gap);
-                width: parent.width - 2 * Theme.margin - root.lane;
+                y: k * root.list-pitch - GridState.list-offset * root.list-pitch / 1000;
+                width: parent.width;
                 height: Theme.touch;
                 fill: k == GridState.list-cursor ? Theme.wash-color : Theme.raised;
                 TouchArea {
                     pointer-event(e) => {
                         if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                            parent.press-y = self.mouse-y;
+                            parent.press-y = self.absolute-position.y + self.mouse-y;
                             parent.armed = true;
                             parent.dragging = false;
-                            root.dz-last = GridState.list-first;
+                            root.dz-last = GridState.list-offset;
                         } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                             if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
                                 GridState.choose(k);
@@ -890,15 +898,14 @@ export component Grid inherits Rectangle {
                     }
                     moved => {
                         if (parent.armed && !parent.dragging) {
-                            let dy = self.mouse-y - parent.press-y;
+                            let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
                             if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
                                 parent.dragging = true;
                             }
                         }
                         if (parent.dragging) {
-                            let up = round((parent.press-y - self.mouse-y) / (Theme.touch + root.gap));
-                            let target = max(0, min(root.dz-last + up, GridState.list.length - 1));
-                            if (target != GridState.list-first) { GridState.list-scrolled(target); }
+                            let target = max(0, min(GridState.list.length * 1000 - root.list-view, root.dz-last + round((parent.press-y - (self.absolute-position.y + self.mouse-y)) / root.list-pitch * 1000)));
+                            if (target != GridState.list-offset) { GridState.list-scrolled(target); }
                         }
                     }
                 }
@@ -915,9 +922,9 @@ export component Grid inherits Rectangle {
                     shown: k == GridState.list-cursor;
                 }
             }
+            }
         }
     }
-    property <int> per-list: GridState.list-per-view;
-    property <bool> long: GridState.list-open && GridState.list.length > per-list;
+    property <bool> long: GridState.list-open && GridState.list.length * 1000 > root.list-view;
     property <length> lane: long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
 }

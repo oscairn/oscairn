@@ -555,13 +555,19 @@ namespace oscairn
         auto d=impl_->call("memory.launch","{\"app\":"+quote(app.app)+",\"reserve\":"+std::to_string(app.reserve)+",\"dropNext\":"+(dropNext?"true":"false")+'}');auto r=field(d.get(),"result");
         return {boolean(field(r,"admitted")),boolean(field(r,"offerNext")),string(field(r,"reason"))};
     }
+    void RemoteControl::reserveApp(const std::string& app, const std::string& reason) {
+        impl_->call(reason.empty()?"memory.unreserve":"memory.reserve","{\"app\":"+quote(app)+(reason.empty()?std::string():",\"reason\":"+quote(reason))+'}');
+    }
+    void RemoteControl::lockApp(const std::string& app, bool locked) { impl_->call(locked?"memory.lock":"memory.unlock","{\"app\":"+quote(app)+'}'); }
+    void RemoteControl::letGoApp(const std::string& app, bool force) { impl_->call("memory.letGo","{\"app\":"+quote(app)+",\"force\":"+(force?"true":"false")+'}'); }
+    void RemoteControl::appFront(const std::string& app) { impl_->call("apps.front","{\"app\":"+quote(app)+'}'); }
     void RemoteControl::appClosed(const std::string& app) { impl_->call("memory.closed","{\"app\":"+quote(app)+'}'); }
     Control::MemoryState RemoteControl::memoryState() {
         auto d=impl_->call("memory.state","{}");auto r=field(d.get(),"result");MemoryState m;
         for(auto [key,to]:{std::pair{"device",&m.device},{"reserved",&m.reserved},{"share",&m.share},{"floor",&m.floor},{"margin",&m.margin},{"committed",&m.committed},{"opportunistic",&m.opportunistic},{"available",&m.available},{"systemAvailable",&m.systemAvailable},{"shell",&m.shell}})
             *to=uint64_t(integer(field(r,key)));
-        auto apps=[](V v){std::vector<AppMemory> out;for(auto a:array(v))out.push_back({string(field(a,"app")),uint64_t(integer(field(a,"reserve")))});return out;};
-        m.running=apps(field(r,"running"));m.alwaysAvailable=apps(field(r,"alwaysAvailable"));
+        auto apps=[](V v,bool state){std::vector<AppMemory> out;for(auto a:array(v))out.push_back({string(field(a,"app")),uint64_t(integer(field(a,"reserve"))),state?string(field(a,"reason")):std::string(),state && boolean(field(a,"locked"))});return out;};
+        m.running=apps(field(r,"running"),true);m.alwaysAvailable=apps(field(r,"alwaysAvailable"),false);
         m.nextPrepared=boolean(field(r,"nextPrepared"));m.nextCommitted=boolean(field(r,"nextCommitted"));
         return m;
     }

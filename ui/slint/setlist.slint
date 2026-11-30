@@ -8,6 +8,7 @@
 
 import { Theme, Section, Button, Field, Cursor } from "theme.slint";
 import { Loading } from "loading.slint";
+import { ScrollBar } from "part.slint";
 
 // A stop of the setlist bar: a dropdown (what it shows now; a press opens its list) or a button.
 export struct BarStop {
@@ -44,6 +45,11 @@ export global SetlistState {
     in property <int> rows: 3;
     // How many slots the screen holds: set by the screen.
     in-out property <int> slots-per-view: 1;
+    // The view over the rows of slots is continuous: how far it is scrolled and how tall it is, in thousandths of a row
+    // (a row is `columns` slots in a grid, one in a list); the screen sets the view's height here, Rust the offset.
+    in property <int> offset;
+    in-out property <int> rows-view: 1000;
+    callback scrolled(int); // a finger drag or the scroll bar asks for the view at an offset, in thousandths of a row
     callback tapped-slot(int);
     callback tapped-stop(int);
     callback resized(); // the view's size changed (the window, or the theme's paddings): shown again
@@ -67,14 +73,26 @@ export component Setlist inherits Rectangle {
     property <length> slots-height: root.long ? room - line - Theme.gap : room;
     property <int> across: SetlistState.grid ? SetlistState.columns : 1;
     property <int> down: SetlistState.grid ? SetlistState.rows : max(1, floor((slots-height + gap) / (slot-row + gap)));
-    property <length> cell-width: (row-width - (across - 1) * gap) / across;
+    // The scroll bar's lane at the slots' right edge when the bank is longer than the view: the cells are narrower by it,
+    // so the bar never draws over a slot. The bar's width as shown is read by a test.
+    property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
+    out property <length> bar-w: root.long ? Theme.scroll-lane : 0px;
+    property <length> cell-width: (row-width - lane - (across - 1) * gap) / across;
     property <length> cell-height: SetlistState.grid ? (slots-height - (down - 1) * gap) / down : slot-row;
     // The size setlist.rs pages by: settled whenever the screen's size or the setlist's display changes.
+    property <length> pitch: root.cell-height + root.gap;
+    property <int> view: round((root.slots-height + root.gap) / root.pitch * 1000);
+    property <int> rows-total: ceil(SetlistState.count / root.across);
     changed down => { SetlistState.slots-per-view = across * down; SetlistState.resized(); }
     changed across => { SetlistState.slots-per-view = across * down; SetlistState.resized(); }
+    changed view => { SetlistState.rows-view = root.view; SetlistState.resized(); }
     init => {
         SetlistState.slots-per-view = across * down;
+        SetlistState.rows-view = root.view;
     }
+    // A finger drag on a slot scrolls the view as far as the finger goes (as the shared lists' does).
+    property <bool> dz-on: false;
+    property <int> dz-off0: 0;
     // A tile's name: the display size, then two steps down; each size's line, the list's headline's, the note's, and
     // the band the number has at the tile's top.
     property <length> s0: Theme.display;
@@ -138,148 +156,197 @@ export component Setlist inherits Rectangle {
         }
     }
 
-    for slot[i] in SetlistState.slots: slot-box := Section {
-        property <color> base: slot.playing ? Theme.raised : Theme.surface;
-        property <bool> odd: !SetlistState.grid && mod(i, 2) == 1;
-        // A placeholder's box: its color (or the surface, if none) at the theme's disabled strength over the surface, so
-        // it is a tint, never a solid; derived here so it follows a theme switch.
-        property <color> phfill: (slot.tinted ? slot.tint : Theme.surface).mix(Theme.surface, Theme.disabled);
-        // What is written on the box: a placeholder the ink chosen for it (the theme's secondary where it reads on the
-        // box), on its own color the ink that reads on it, else the theme's.
-        property <color> ink: slot.placeholder ? Theme.placeholder-ink(self.phfill, Theme.muted) : slot.tinted ? slot.ink : slot.opens ? Theme.text : Theme.muted;
-        x: Theme.margin + mod(i, root.across) * (root.cell-width + root.gap);
-        y: root.slots-y + floor(i / root.across) * (root.cell-height + root.gap);
-        width: root.cell-width;
-        height: root.cell-height;
-        fill: slot.empty ? Theme.background : slot.placeholder ? self.phfill : slot.tinted ? slot.tint : Theme.row-base(self.base, self.odd);
-        // The slot playing: an edge on its left (the accent; on a colored box its ink, which no color hides), its number
-        // on a filled chip on a colored box, and its name bold. The cursor: a focus border round it.
-        if slot.playing && !slot.tinted: Rectangle {
-            x: 0;
-            width: Theme.mark;
-            background: Theme.accent;
-            border-radius: Theme.section-radius;
-        }
-        // On a colored box the edge is a bar of its ink set inside it (inside the cursor's lines), the color round it.
-        if slot.playing && slot.tinted: Rectangle {
-            x: Theme.cursor-width + Theme.hair;
-            y: self.x;
-            width: Theme.mark;
-            height: parent.height - 2 * self.y;
-            background: slot.ink;
-            border-radius: Theme.inner(self.x);
-        }
-        if !slot.empty: Rectangle {
-            x: Theme.pad-wide - Theme.pad-tight / 2;
-            y: SetlistState.grid ? Theme.pad-tight : (parent.height - self.height) / 2;
-            width: number.preferred-width + 2 * Theme.pad-tight;
-            height: number.preferred-height + Theme.pad-tight;
-            border-radius: Theme.scaled-radius(self.height);
-            background: slot.playing && slot.tinted ? slot.ink : transparent;
-            number := Text {
-                x: Theme.pad-tight;
-                y: Theme.pad-tight / 2;
-                text: slot.number;
-                color: slot.tinted ? (slot.playing ? slot.tint : slot-box.ink) : Theme.muted;
-                font-size: Theme.body;
-                font-weight: 700;
+    // The slots near the view (the screen makes those from the first row shown), placed by the pixel offset and cut at the
+    // view's edges, with the shared scroll bar in the lane the cells leave clear.
+    Rectangle {
+        y: root.slots-y;
+        width: root.width;
+        height: root.slots-height;
+        clip: true;
+        for slot[i] in SetlistState.slots: slot-box := Section {
+            property <color> base: slot.playing ? Theme.raised : Theme.surface;
+            property <bool> odd: !SetlistState.grid && mod(i, 2) == 1;
+            // A placeholder's box: its color (or the surface, if none) at the theme's disabled strength over the surface, so
+            // it is a tint, never a solid; derived here so it follows a theme switch.
+            property <color> phfill: (slot.tinted ? slot.tint : Theme.surface).mix(Theme.surface, Theme.disabled);
+            // What is written on the box: a placeholder the ink chosen for it (the theme's secondary where it reads on the
+            // box), on its own color the ink that reads on it, else the theme's.
+            property <color> ink: slot.placeholder ? Theme.placeholder-ink(self.phfill, Theme.muted) : slot.tinted ? slot.ink : slot.opens ? Theme.text : Theme.muted;
+            x: Theme.margin + mod(i, root.across) * (root.cell-width + root.gap);
+            y: floor(i / root.across) * root.pitch - mod(SetlistState.offset, 1000) * root.pitch / 1000;
+            width: root.cell-width;
+            height: root.cell-height;
+            fill: slot.empty ? Theme.background : slot.placeholder ? self.phfill : slot.tinted ? slot.tint : Theme.row-base(self.base, self.odd);
+            // The slot playing: an edge on its left (the accent; on a colored box its ink, which no color hides), its number
+            // on a filled chip on a colored box, and its name bold. The cursor: a focus border round it.
+            if slot.playing && !slot.tinted: Rectangle {
+                x: 0;
+                width: Theme.mark;
+                background: Theme.accent;
+                border-radius: Theme.section-radius;
+            }
+            // On a colored box the edge is a bar of its ink set inside it (inside the cursor's lines), the color round it.
+            if slot.playing && slot.tinted: Rectangle {
+                x: Theme.cursor-width + Theme.hair;
+                y: self.x;
+                width: Theme.mark;
+                height: parent.height - 2 * self.y;
+                background: slot.ink;
+                border-radius: Theme.inner(self.x);
+            }
+            if !slot.empty: Rectangle {
+                x: Theme.pad-wide - Theme.pad-tight / 2;
+                y: SetlistState.grid ? Theme.pad-tight : (parent.height - self.height) / 2;
+                width: number.preferred-width + 2 * Theme.pad-tight;
+                height: number.preferred-height + Theme.pad-tight;
+                border-radius: Theme.scaled-radius(self.height);
+                background: slot.playing && slot.tinted ? slot.ink : transparent;
+                number := Text {
+                    x: Theme.pad-tight;
+                    y: Theme.pad-tight / 2;
+                    text: slot.number;
+                    color: slot.tinted ? (slot.playing ? slot.tint : slot-box.ink) : Theme.muted;
+                    font-size: Theme.body;
+                    font-weight: 700;
+                }
+            }
+            // A tile's name: under the number's band, the display size on up to two lines (broken at a word, then cut), a
+            // step smaller only when the name does not fit the lines the tile has; the note (why it does not open) small at its foot.
+            if !slot.empty && SetlistState.grid: Rectangle {
+                property <length> note-h: slot.note == "" ? 0px : root.small-line;
+                property <color> ink: parent.ink;
+                x: Theme.pad;
+                y: root.band;
+                width: parent.width - 2 * Theme.pad;
+                height: parent.height - root.band - Theme.pad-tight - self.note-h;
+                f0 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
+                f1 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
+                f2 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s2; font-weight: 700; }
+                // What the name needs at the size chosen; a size is a step smaller when the name does not fit the tile's
+                // height or two lines there; the text shows up to two of its wrapped lines, cut after that.
+                property <length> need: self.step == 0 ? f0.preferred-height : self.step == 1 ? f1.preferred-height : f2.preferred-height;
+                property <int> step: f0.preferred-height <= min(self.height, 2 * root.lh0) + Theme.hair ? 0 : f1.preferred-height <= min(self.height, 2 * root.lh1) + Theme.hair ? 1 : 2;
+                property <length> lh: self.step == 0 ? root.lh0 : self.step == 1 ? root.lh1 : root.lh2;
+                tile-name := Text {
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width;
+                    height: min(parent.need, min(parent.height, 2 * parent.lh * 1.1));
+                    text: slot.title;
+                    color: parent.ink;
+                    font-size: parent.step == 0 ? root.s0 : parent.step == 1 ? root.s1 : root.s2;
+                    font-weight: slot.playing ? 700 : 500;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    vertical-alignment: top;
+                }
+                if slot.note != "": Text {
+                    y: tile-name.y + tile-name.height;
+                    width: parent.width;
+                    height: parent.note-h;
+                    text: slot.note;
+                    color: parent.ink;
+                    font-size: Theme.small;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            // A list row's name: one line of the headline size, cut when it is longer; the note small under it.
+            if !slot.empty && !SetlistState.grid: Rectangle {
+                property <length> note-h: slot.note == "" ? 0px : root.small-line;
+                property <color> ink: parent.ink;
+                x: root.number-column;
+                width: parent.width - self.x - Theme.pad;
+                Text {
+                    y: (parent.height - self.height - parent.note-h) / 2;
+                    width: parent.width;
+                    height: root.lhl;
+                    text: slot.title;
+                    color: parent.ink;
+                    font-size: Theme.headline;
+                    font-weight: slot.playing ? 700 : 500;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if slot.note != "": Text {
+                    y: (parent.height + root.lhl - parent.note-h) / 2;
+                    width: parent.width;
+                    height: parent.note-h;
+                    text: slot.note;
+                    color: parent.ink;
+                    font-size: Theme.small;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+            if slot.opening: Loading {
+                x: Theme.pad-wide;
+                y: parent.height - self.height - Theme.pad-tight;
+                width: parent.width - 2 * Theme.pad-wide;
+            }
+            TouchArea {
+                property <length> press-y: 0px;
+                property <bool> armed: false;
+                property <bool> dragging: false;
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                        self.press-y = self.absolute-position.y + self.mouse-y;
+                        self.armed = true;
+                        self.dragging = false;
+                        root.dz-on = false;
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        if (self.armed && !self.dragging && e.kind == PointerEventKind.up) {
+                            SetlistState.tapped-slot(i);
+                        }
+                        self.armed = false;
+                        self.dragging = false;
+                        root.dz-on = false;
+                    }
+                }
+                moved => {
+                    if (self.armed && !self.dragging) {
+                        let dy = self.absolute-position.y + self.mouse-y - self.press-y;
+                        if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
+                            self.dragging = true;
+                        }
+                    }
+                    if (self.dragging) {
+                        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = SetlistState.offset; }
+                        let target = max(0, min(root.rows-total * 1000 - root.view, root.dz-off0 + round((self.press-y - (self.absolute-position.y + self.mouse-y)) / root.pitch * 1000)));
+                        if (target != SetlistState.offset) { SetlistState.scrolled(target); }
+                    }
+                }
+            }
+            // On a colored box the cursor has a second line inside it in the box's ink: the focus color alone could be the box's.
+            if slot.cursor && slot.tinted && !Theme.bar-cursor: Rectangle {
+                x: Theme.cursor-width;
+                y: Theme.cursor-width;
+                width: parent.width - 2 * Theme.cursor-width;
+                height: parent.height - 2 * Theme.cursor-width;
+                border-radius: Theme.inner(Theme.cursor-width);
+                border-width: Theme.hair;
+                border-color: slot-box.ink;
+            }
+            Cursor {
+                shown: slot.cursor;
             }
         }
-        // A tile's name: under the number's band, the display size on up to two lines (broken at a word, then cut), a
-        // step smaller only when the name does not fit the lines the tile has; the note (why it does not open) small at its foot.
-        if !slot.empty && SetlistState.grid: Rectangle {
-            property <length> note-h: slot.note == "" ? 0px : root.small-line;
-            property <color> ink: parent.ink;
-            x: Theme.pad;
-            y: root.band;
-            width: parent.width - 2 * Theme.pad;
-            height: parent.height - root.band - Theme.pad-tight - self.note-h;
-            f0 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
-            f1 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
-            f2 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s2; font-weight: 700; }
-            // What the name needs at the size chosen; a size is a step smaller when the name does not fit the tile's
-            // height or two lines there; the text shows up to two of its wrapped lines, cut after that.
-            property <length> need: self.step == 0 ? f0.preferred-height : self.step == 1 ? f1.preferred-height : f2.preferred-height;
-            property <int> step: f0.preferred-height <= min(self.height, 2 * root.lh0) + Theme.hair ? 0 : f1.preferred-height <= min(self.height, 2 * root.lh1) + Theme.hair ? 1 : 2;
-            property <length> lh: self.step == 0 ? root.lh0 : self.step == 1 ? root.lh1 : root.lh2;
-            tile-name := Text {
-                y: (parent.height - self.height) / 2;
-                width: parent.width;
-                height: min(parent.need, min(parent.height, 2 * parent.lh * 1.1));
-                text: slot.title;
-                color: parent.ink;
-                font-size: parent.step == 0 ? root.s0 : parent.step == 1 ? root.s1 : root.s2;
-                font-weight: slot.playing ? 700 : 500;
-                wrap: word-wrap;
-                overflow: elide;
-                horizontal-alignment: center;
-                vertical-alignment: top;
-            }
-            if slot.note != "": Text {
-                y: tile-name.y + tile-name.height;
-                width: parent.width;
-                height: parent.note-h;
-                text: slot.note;
-                color: parent.ink;
-                font-size: Theme.small;
-                overflow: elide;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-        // A list row's name: one line of the headline size, cut when it is longer; the note small under it.
-        if !slot.empty && !SetlistState.grid: Rectangle {
-            property <length> note-h: slot.note == "" ? 0px : root.small-line;
-            property <color> ink: parent.ink;
-            x: root.number-column;
-            width: parent.width - self.x - Theme.pad;
-            Text {
-                y: (parent.height - self.height - parent.note-h) / 2;
-                width: parent.width;
-                height: root.lhl;
-                text: slot.title;
-                color: parent.ink;
-                font-size: Theme.headline;
-                font-weight: slot.playing ? 700 : 500;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-            if slot.note != "": Text {
-                y: (parent.height + root.lhl - parent.note-h) / 2;
-                width: parent.width;
-                height: parent.note-h;
-                text: slot.note;
-                color: parent.ink;
-                font-size: Theme.small;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-        }
-        if slot.opening: Loading {
-            x: Theme.pad-wide;
-            y: parent.height - self.height - Theme.pad-tight;
-            width: parent.width - 2 * Theme.pad-wide;
-        }
-        TouchArea {
-            clicked => { SetlistState.tapped-slot(i); }
-        }
-        // On a colored box the cursor has a second line inside it in the box's ink: the focus color alone could be the box's.
-        if slot.cursor && slot.tinted && !Theme.bar-cursor: Rectangle {
-            x: Theme.cursor-width;
-            y: Theme.cursor-width;
-            width: parent.width - 2 * Theme.cursor-width;
-            height: parent.height - 2 * Theme.cursor-width;
-            border-radius: Theme.inner(Theme.cursor-width);
-            border-width: Theme.hair;
-            border-color: slot-box.ink;
-        }
-        Cursor {
-            shown: slot.cursor;
-        }
+    }
+    bar := ScrollBar {
+        visible: root.long;
+        x: Theme.margin + root.row-width - Theme.scroll-lane;
+        y: root.slots-y;
+        width: Theme.scroll-lane;
+        height: root.slots-height;
+        total: root.rows-total;
+        offset: SetlistState.offset;
+        view: root.view;
+        scrolled(to) => { SetlistState.scrolled(to); }
     }
     if root.long: Text {
         x: Theme.margin;
-        y: root.slots-y + root.down * (root.cell-height + root.gap) - root.gap + Theme.gap;
+        y: root.slots-y + root.slots-height + Theme.gap;
         width: root.row-width;
         height: root.line;
         vertical-alignment: center;

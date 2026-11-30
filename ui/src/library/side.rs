@@ -117,10 +117,15 @@ impl Screen {
     pub(super) fn side_cells(&self) -> Vec<Cell> {
         let entries = self.side_entries();
         let (room, pad, gap, body, small, pad_tight, touch) = self.side_metrics();
-        if !self.bubbles {
-            return entries.into_iter().enumerate().map(|(i, (side, data))| Cell { side, data, line: i, x: 0., w: room, top: 0., h: touch }).collect();
-        }
         let step = self.ui.upgrade().map_or(gap, |ui| ui.global::<crate::Theme>().invoke_dense(gap, self.compact));
+        if !self.bubbles {
+            // A line to an entry, a touch target each and the list's gap between (the one the rows of the other lists have).
+            let step = self.ui.upgrade().map_or(gap, |ui| {
+                let t = ui.global::<crate::Theme>();
+                t.invoke_dense(t.invoke_gap_between(t.get_gap()), self.compact)
+            });
+            return entries.into_iter().enumerate().map(|(i, (side, data))| Cell { side, data, line: i, x: 0., w: room, top: i as f32 * (touch + step), h: touch }).collect();
+        }
         let head_h = small + 2. * pad_tight;
         let (mut line, mut x, mut top, mut line_h, mut open) = (0, 0f32, 0f32, 0f32, false);
         let mut out = Vec::with_capacity(entries.len());
@@ -169,62 +174,36 @@ impl Screen {
         lib.set_side_geo(ModelRc::from(self.side_geo.clone()));
         let cells = if self.side_visible() { self.side_cells() } else { vec![] };
         let n = cells.len();
-        let lines = cells.last().map_or(0, |c| c.line + 1);
         let at = self.side_cursor.at.map(|a| a.min(n.saturating_sub(1))).filter(|_| n > 0);
-        let last = lines.saturating_sub(1);
-        // The first line of the view: the one the cursor is on is in it, else where the view was.
-        let first = match at {
-            Some(a) if self.side_focus => cells[a].line / self.side_cursor.per_page.max(1) * self.side_cursor.per_page.max(1),
-            _ => self.side_cursor.first.min(last),
-        };
-        // How many lines fit: the sidebar's lines vary (a heading is compact, a bubble a touch target), so a view fits the
-        // lines from its own first, not the list's first: a later view, all touch-tall bubbles, holds fewer lines than the
-        // first with its compact headings. The Rust layout is the source of the count (read back here), so nothing a view
-        // shows is drawn past the view's bottom at any scroll position.
-        let side = lib.get_side_height();
-        let (per, view_h) = if self.bubbles {
-            let (mut fit, mut last_line, mut base, mut bottom) = (0usize, usize::MAX, 0f32, 0f32);
-            for c in &cells {
-                if c.line < first {
-                    continue;
-                }
-                if c.line == last_line {
-                    continue;
-                }
-                if fit == 0 {
-                    base = c.top;
-                }
-                if c.top - base + c.h > side + 0.01 {
-                    break;
-                }
-                fit += 1;
-                last_line = c.line;
-                bottom = c.top - base + c.h;
+        // The view: all the room the sidebar has, scrolled continuously through its content (a cell may show in part at an
+        // edge). The cursor's cell is kept whole in it by the least scroll; a touch scrolls it by the pixel.
+        let view = lib.get_side_height();
+        let content = cells.iter().map(|c| c.top + c.h).fold(0f32, f32::max);
+        let mut off = self.side_off;
+        if let Some(a) = at.filter(|_| self.side_focus) {
+            let c = &cells[a];
+            if c.top < off {
+                off = c.top;
+            } else if c.top + c.h > off + view {
+                off = c.top + c.h - view;
             }
-            (fit.max(1), bottom)
-        } else {
-            // List view: every line a touch target, one line an entry, as before.
-            let t = ui.global::<crate::Theme>();
-            let step = t.invoke_dense(t.invoke_gap_between(t.get_gap()), self.compact);
-            let per = std::cmp::max(1, ((side + step) / (t.get_touch() + step)) as usize);
-            (per, per as f32 * (t.get_touch() + step) - step)
-        };
-        lib.set_side_per_view(per as i32);
-        // The scroll bar's track is as tall as the lines the view shows, not the room they have.
-        lib.set_side_view_h(view_h);
-        self.side_cursor = Cursor { at, count: n, per_page: per, first };
-        self.side_page = cells.iter().position(|c| c.line >= first).unwrap_or(n);
+        }
+        off = off.clamp(0., (content - view).max(0.));
+        self.side_off = off;
+        // The cells at least partly in view are the ones made.
+        let page: Vec<(usize, &Cell)> = cells.iter().enumerate().filter(|(_, c)| c.top + c.h > off && c.top < off + view).collect();
+        let per = page.iter().map(|(_, c)| c.line).collect::<std::collections::BTreeSet<_>>().len().max(1);
+        self.side_cursor = Cursor { at, count: n, per_page: per, ..self.side_cursor };
+        self.side_page = page.first().map_or(n, |(i, _)| *i);
         let (focus, at) = (self.side_focus, at);
-        let page: Vec<(usize, &Cell)> = cells.iter().enumerate().skip(self.side_page).take_while(|(_, c)| c.line < first + per).collect();
         let shown: Vec<SettingData> = page.iter().map(|(i, c)| SettingData { cursor: focus && at == Some(*i), ..c.data.clone() }).collect();
-        let top0 = page.first().map_or(0., |(_, c)| c.top);
-        let geo: Vec<SideGeo> = page.iter().map(|(_, c)| SideGeo { line: (c.line - first) as i32, x: c.x, w: c.w, y: c.top - top0, h: c.h }).collect();
+        let geo: Vec<SideGeo> = page.iter().map(|(_, c)| SideGeo { line: c.line as i32, x: c.x, w: c.w, y: c.top - off, h: c.h }).collect();
         crate::setlist::update(&self.side_rows, shown);
         if self.side_geo.iter().ne(geo.iter().cloned()) {
             self.side_geo.set_vec(geo);
         }
-        lib.set_side_total(lines as i32);
-        lib.set_side_first(first as i32);
+        lib.set_side_total(content.ceil() as i32);
+        lib.set_side_offset((off * 1000.) as i32);
     }
 
     /// The cursor to the sidebar (the one cursor leaves the list or the row of tabs), on the line it was on, else the first.
@@ -369,12 +348,11 @@ impl Screen {
         self.show();
     }
 
-    /// The scroll bar's or a finger drag's request: the view starts at line `first` (a touch only: the cursor drops).
-    pub fn side_scroll_to(&mut self, first: i32) {
+    /// The scroll bar's or a finger drag's request: the view is `offset` thousandths of a pixel from the top (a touch only: the
+    /// cursor drops); `show_side` holds it inside the content.
+    pub fn side_scroll_to(&mut self, offset: i32) {
         self.side_focus = false;
-        let lines = self.side_cells().last().map_or(0, |c| c.line + 1);
-        let last = lines.saturating_sub(1);
-        self.side_cursor.first = (first.max(0) as usize).min(last);
+        self.side_off = offset.max(0) as f32 / 1000.;
         self.show();
     }
 

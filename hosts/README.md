@@ -26,9 +26,8 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
   session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
   which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). These still use `juce_core` (JSON, files, strings), no JUCE UI module; removing that is the non-UI JUCE batch (#281, #283).
-- `standalone/`: `Oscairn`, the desktop UI and panel layouts. It starts at Home
-  ([launching](#launching)). It starts or reconnects to a helper by default through
-  cached `RemoteControl`. `--in-process` runs audio in the UI process; `--connect SOCKET`
+- `standalone/`: `Oscairn`, the desktop app: the engine's client, which hosts Recordings and Plugins and starts the Rust UI. It starts or reconnects to a helper by default through
+  cached `RemoteControl`. `--connect SOCKET`
   attaches to an externally managed engine. After disconnection the UI retries and refreshes snapshots, without replaying commands.
   If its managed engine stops, a banner offers **Restart engine**, which opens a fresh
   demo session. Startup failures offer Retry/Quit; snapshot commands fail immediately.
@@ -86,10 +85,7 @@ restore its previous brightness. Adjust Brightness or prepare a fresh variation 
 Managed mode and `--connect` perform picker requests through a separate worker-owned control
 connection. The UI remains responsive while the engine prepares a preset; existing UI
 commands wait in order until the request finishes. Physical MIDI and audio continue on their
-existing paths. Failed connections do not replay uncertain mutations. The diagnostic
-`--in-process` mode can inspect/select/retire existing contexts but disables preparation,
-because its plugin main thread is also the UI thread. Use the default separate engine for
-the full workflow. A pending preparation has the control API's 30-second timeout; closing
+existing paths. Failed connections do not replay uncertain mutations. A pending preparation has the control API's 30-second timeout; closing
 the UI waits for its outstanding request before destroying the adapter.
 
 `desktop-sound-picker` checks real remote preparation/selection/retirement, held-note
@@ -201,38 +197,11 @@ chooses the outputs the tempo, Start and Stop go to (the engine keeps them; the 
 went with the Groovebox, #358);
 it is the device's cabling, not saved with the Performance.
 
-The app starts at **Home** ([RFC 0030](../docs/rfcs/0030-system-shell-launcher-and-navigation.md)):
-a top bar and the apps as tiles, each with a line of its state: Performance, Library and
-Recordings, those the profile offers (this JUCE Home; the Rust UI's Home, which is the product's,
-also has Setlist and Settings). In the desktop layout, Home is the window's content: Performance opens in its place (its
-toolbar has a Home button), and the other apps open in their own windows; **Apps → Home** goes
-back. In a panel layout, Home covers the screen, and each app opens on the screen in a frame whose top
-bar has its name and a Home icon. Back goes Home for now. The Performance app opens in **Play**, for the stage: the scenes, a row of knobs
-following the Performance's controls (or the selected part's), and a strip per part and bus;
-**Edit** (in the top bar, or the desktop's toolbar) goes to the parts views, and **Play** back.
-Selected, a part's knobs follow its banks: its own controls, then its instrument's first
-parameters, then each effect's main control, as many at a time as the device has screen knobs or assignable knobs (**Bank** pages them). On a device with
-knobs, **Learn** assigns one: move it, then touch a strip, its M, a scene or a knob.
-Each MIDI input has an on-screen keyboard (`KeyboardWindow.h`), and so does the built-in input,
-the on-screen keyboard proper, where the profile offers it (`onScreenKeyboard`, RFC 0024). Its keys
-play as that input (`notes.send`'s `input`): parts whose devices take it hear them, through their
-zones, splits and channel, and parts limited to other devices do not; the built-in one plays as
-**Built in**, which **Any device** includes. It plays on the selected part's channel when that part
-takes one. Click or touch a key (lower on it is louder, or one velocity with **Fixed velocity**), drag
-across the keys, or type A W S E D F T G Y H U J K O L P ; with Z and X for an octave down and up,
-while its window has focus and no modifier is held. **Sustain** keeps keys let go sounding. Keys
-light as the input's own notes arrive (`session.status`'s `heldNotes`), and a thin band over the
-keys marks each part the input plays, over that part's keys. On the desktop each is a floating
-window over Oscairn's own (not over other apps), its size and place kept per input in
-`keyboard.txt` in the configuration; several can be open at once; Esc or the close box closes it.
-On a device's screen it is a sheet over the app, one at a time, with Close. The keyboard button
-beside a part's devices, and on the keys and MIDI input in Routing, opens one; **View → On-screen
-Keyboard** opens the built-in one. Nothing opens by itself: while no MIDI device is connected, Play
-shows one quiet line, "No MIDI device. Open the on-screen keyboard", until a device connects or it is
-dismissed (kept). Notes are let go on key-up, mouse-up, focus leaving it, its window going behind,
-closing it, its input unplugged, and Panic.
-`--view Part|Mixer|Routing|Controls|Play` (desktop layout only) opens the Performance app on that
-view instead. Before an app opens, the shell asks the engine to admit it
+The JUCE app has no Home, Performance, parts views or on-screen MIDI keyboards: the Rust UI has them
+(#285). Its window hosts the apps the Rust UI has not ported (Recordings; the Plugins window), which the Rust UI
+hands over (`--app recordings|plugins`): on the desktop each opens in a window of its own; in a panel layout it
+opens on the screen in a frame whose top bar has its name, and Back or Home ends the handover.
+Before an app opens, the shell asks the engine to admit it
 ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic));
 refused, a notice says why and what closing would free, and offers **Let the next song go** when
 only the prepared next setlist entry is in the way. The desktop has no memory classes, so every
@@ -277,8 +246,7 @@ open build-app/hosts/standalone/oscairn_standalone_artefacts/RelWithDebInfo/Osca
 Quit any existing Oscairn UI first so `open` starts it with the new arguments. On Linux,
 run the corresponding executable in `oscairn_standalone_artefacts/RelWithDebInfo/` directly.
 Both hosts accept `--plugins DIR`; connected UI mode uses the helper's plugins.
-The normal demo launcher now uses managed-helper mode. `--in-process` selects single-process
-operation explicitly and cannot be combined with `--connect`.
+The app always uses a managed helper, or the engine `--connect` names (the app's `--in-process` mode is gone, #285).
 
 The socket parent must be private and owned by the user. Explicit `--socket` servers
 never replace existing endpoints. SIGINT/SIGTERM stops the helper and removes its own socket.
@@ -297,7 +265,7 @@ and timeout semantics. The socket carries JSON-RPC; no WebSocket or gRPC is invo
 
 The desktop and `oscairn-engine` both accept `--input-device`, `--output-device`,
 `--audio-inputs` and `--audio-outputs`. Defaults are no capture and stereo playback.
-Desktop options reach both its managed helper and `--in-process` mode. Managed helpers
+Desktop options reach its managed helper. Managed helpers
 are identified by canonical plugin directory **and** audio configuration, so a different
 channel selection cannot silently attach to an engine with the old selection. Audio
 options cannot be combined with `--connect`; configure that external engine separately.
@@ -504,16 +472,14 @@ preset** in the browser also supports effect presets by preparing a replacement 
 Stable identity is `(format, plugin ID)` (CLAP ID or LV2 URI), displayed separately from its
 current installation path. Scanning does not promise that a plugin is compatible with the
 engine or hardware; the loader checks ports and requirements. Plugin code during loading
-and playback still runs in the engine process. `--in-process` remains diagnostic: browsing
-and parameter inspection work, while replacement/preparation requires the separate engine.
+and playback still runs in the engine process.
 
 **System theme** applies appearance across layouts, panels, browser and generated editors.
 Install a data-only theme with **Install theme…**; built-in Dark and Light remain available.
 See the [design language, format and install locations](../docs/design-language.md).
 While the app starts its engine (or connects to one) a splash screen shows the mark, the name
 and a line of status, or the error if the engine cannot start; the theme may change its image
-and colors. The engine starts off the message thread, so the splash stays drawn; with
-`--in-process` it starts on the message thread, where its audio devices open.
+and colors. The engine starts off the message thread, so the splash stays drawn.
 
 Validation on October 29, 2026: all 54 local LV2-enabled desktop/core tests passed,
 including isolated scan failure, repeated atomic replacement, failed-load reference audio,

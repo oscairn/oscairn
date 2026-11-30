@@ -6,6 +6,8 @@ shell, so nothing in it hands the display to JUCE. This file is the checklist; a
 `PartsView.cpp`, `PartsModel.cpp`, `ParameterGrid.cpp`, and what they use from `Engine.cpp`,
 `Theme`, `Profile`, the knob and controller code, Learn.
 
+The JUCE sources named here (PlayView.cpp, PartsView.cpp, PartsModel.cpp, ParameterGrid.cpp, and the rest of the JUCE Performance views) were deleted in #285 (B6); their file:line spans refer to the tree before that.
+
 ## State (2026-11-16, branch rust-perf-finish)
 
 Of the 95 rows, 93 are ticked and 2 are n/a (B7, C17: the JUCE app has neither); none is open. A ticked row is built in the

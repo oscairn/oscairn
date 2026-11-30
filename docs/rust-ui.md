@@ -859,9 +859,10 @@ over the JUCE window; any other end shows the JUCE window, as before.
 (`OSCAIRN_UI_PROGRAM`, which a `--snapshot` start, with no window, needs) and checks the child's arguments, the handover
 (status 3), the quit (status 0) and that the child ends with the app.
 
-The JUCE app stays reachable: `OSCAIRN_UI=juce` in the app's environment starts it as before (the
-JUCE window, no Rust UI); so does a build without `oscairn-ui` beside the app, `--in-process`,
-`--app`, `--view` and `--snapshot`, and a profile with a panel screen (a device). On macOS the
+The JUCE window has no Performance views since #285: it shows Recordings and the Plugins window when the
+Rust UI hands them over, or `--app recordings|plugins` names one (`--view`, `--in-process` and
+`OSCAIRN_UI=juce` in the app's environment are gone). A build without `oscairn-ui` beside the app, `--app`
+and `--snapshot`, and a profile with a panel screen (a device) keep the Rust UI from starting. On macOS the
 app's menu bar (with Oscairn in front) brings the JUCE window out beside the Rust one; its Home
 hides it again.
 
@@ -872,11 +873,10 @@ the todo list, including window structure"); none of this is built:
 
 1. **Separate windows where the JUCE app opens them**, each resizable and responsive, in place of
    one Rust window and the JUCE one in turn: Plugins and appearance (`LibraryWindow`, Main.cpp, the Plugins menu);
-   Recordings (`showRecordings`, 760 by 600); the Performance window's tabs detached into windows (`DesktopShell::detach`:
-   Part, Mixer, Routing, Controls); the on-screen keyboards (KeyboardWindow.cpp, `Keyboards`).
-2. **Plugin editor windows**: a plugin's own GUI (`Engine::openPluginWindow`, the control's
-   `showPluginWindow`, opened from the JUCE Parts view, PartsView.cpp). The Rust UI cannot open
-   one yet; it must, for plugins that draw their own editors.
+   Recordings (`showRecordings`, 760 by 600). (The Performance window's detached tabs and the JUCE on-screen
+   keyboards went with the JUCE views, #285.)
+2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
+   JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
 3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine, the MIDI ports
    (Controllers.cpp) and the menu bar. On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
    icon or menu bar of its own, so the Dock shows Oscairn once; it ends when its parent is gone (a one-second check).
@@ -887,8 +887,8 @@ the todo list, including window structure"); none of this is built:
    size (the JUCE main window's limits are 900 by 620 to 1800 by 1200).
 6. **Menus**: the JUCE menu bar (`getMenuBarNames`, Main.cpp): Performance (Save, Save As New,
    Export, Color, Save to Folder, Open Folder), Edit (Undo, Redo), View
-   (layouts), Plugins, Appearance (themes, Manage themes), Apps, Part (Update from
-   Library, Save Sound, Save Sound As New). The Rust UI has none; on Linux the JUCE menu is inside
+   (layouts, input mode), Plugins, Appearance (themes, Manage themes), Apps (Recordings). The Part menu (Update from
+   Library, Save Sound, Save Sound As New) went with the JUCE views (#285). The Rust UI has no menu; on Linux the JUCE menu is inside
    its hidden window, so only the handover reaches it.
 7. **File dialogs** for import and export: `juce::FileChooser` in Main.cpp (Save to Folder, Open
    Folder, Export) and PluginBrowser.cpp (LibraryPane.cpp, Setlist.cpp and Screen.cpp were removed).
@@ -900,7 +900,7 @@ the todo list, including window structure"); none of this is built:
     pages (settings_audio.rs, settings_controllers.rs; AudioPage.cpp the reference) are not yet
     tried on a computer with the Rust UI as the interface.
 11. **Multiple monitors**: the JUCE app places its windows by the displays (DesktopProfile.cpp,
-    KeyboardWindow.cpp, DeviceScreen.cpp); the Rust window opens where winit puts it, its place
+    DeviceScreen.cpp); the Rust window opens where winit puts it, its place
     and size not kept.
 12. **Screens still JUCE**: Recordings and the Plugins window (above), handed over. (The JUCE Groovebox was removed, #358.)
 13. **Quitting**: the Rust UI has no question about unsaved changes of its own; the JUCE window

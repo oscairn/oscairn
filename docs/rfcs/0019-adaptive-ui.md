@@ -7,6 +7,8 @@ Status: in progress, 2026-11-09. Step 1 done; steps 2, 3, 4 and 5 started (see [
 
 ## Progress
 
+Removed: the JUCE Performance views this RFC describes (DesktopShell, PlayView, PartsView, PartsModel, ParameterGrid, ZoneEditor, KeyboardWindow, the JUCE Home) and their tests were deleted in #285 (B6); the Rust UI has them. The text keeps the design and its history.
+
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Surfaces and view models ([status](#step-1-status))

@@ -88,44 +88,6 @@ namespace oscairn::standalone
         juce::TextButton restart_{"Restart engine"};
     };
 
-    /// Home (RFC 0030): the product's apps as tiles under the top bar, each with a line of its
-    /// state. In the design the launcher is an app answering oscairn.home, replaceable; until
-    /// apps are packages (RFC 0022 step 2) this one is built in.
-    class Launcher : public juce::Component, private juce::Timer
-    {
-    public:
-        struct App
-        {
-            juce::String name;
-            const char* icon;                     // a Lucide icon the app carries (Icons.h)
-            std::function<juce::String()> state;  // a line of the app's state, or empty
-            std::function<void()> open;
-        };
-        Launcher(Engine& engine, std::vector<App> apps, TopBar::Shell shell = {});
-        int apps() const { return int(apps_.size()); }
-        EngineRecovery& recovery() { return recovery_; } // the engine's disconnect notice (RFC 0030)
-        const juce::String& name(int app) const { return apps_[size_t(app)].name; }
-        void open(int app); // after this click is done with the launcher: opening may replace it
-
-        void paint(juce::Graphics&) override;
-        void resized() override;
-        void mouseUp(const juce::MouseEvent&) override;
-        bool keyPressed(const juce::KeyPress& key) override { return cursor_.key(key); } // arrows and Return, as a panel's dial and push
-
-    private:
-        void timerCallback() override;
-        int mode() const { return std::max(1, desktopMode(*this)); }
-        juce::Rectangle<int> stateArea(size_t tile) const; // where its line of state is drawn
-
-        Engine& engine_;
-        std::vector<App> apps_;
-        std::vector<juce::Rectangle<int>> tiles_;
-        std::vector<juce::String> states_;
-        ListCursor cursor_; // the tiles, in reading order for a panel's dial; Home's apps
-        EngineRecovery recovery_;
-        TopBar bar_;
-    };
-
     /// An app on a device's screen (RFC 0030): the top bar over the app.
     class AppFrame : public juce::Component
     {

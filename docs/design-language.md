@@ -127,7 +127,7 @@ image only).
 
 ### On-screen keyboards
 
-An input's keyboard (`KeyboardPanel` in `KeyboardWindow.h`) floats: a window of its own on the
+An input's keyboard (the JUCE `KeyboardPanel` is deleted, #285; the Rust UI's `piano.rs` keeps this design) floats: a window of its own on the
 desktop, a sheet along the bottom of a device's screen, never a strip that takes room from a view,
 and never opened by itself. Its header holds its title (the input's name), the octave (− and +, the
 keys shown between), **Fixed velocity** and **Sustain** as toggles, and **Close** on a sheet. Under

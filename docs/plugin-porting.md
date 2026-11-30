@@ -718,8 +718,7 @@ bool seconds(const clap_plugin_t *, clap_id id, double value, double *out)
 
 The element's level takes `OSCAIRN_ROLE_LEVEL_1 + n - 1` as today. Its filter EG, with a
 release level, is a second view per element (`LEVEL_0` to `LEVEL_5`), drawn from the bottom
-until a centered field exists. The test plugin `hosts/standalone/tests/views_plugin.cpp`
-declares all three kinds and is what `desktop-gaps` edits.
+until a centered field exists. The JUCE test plugin that declared all three kinds is gone with the JUCE editors (#285); the Rust UI's tests cover the views.
 
 ### Declared memory
 
@@ -962,7 +961,7 @@ The desktop app runs each CLAP plugin instance in a worker process of its own
 that plugin. Effect contexts made from an instance share its worker. LV2 plugins stay in the
 engine. The worker is chosen by the app's engine helper (`oscairn-engine`);
 `OSCAIRN_PLUGIN_WORKER` names another worker program, and set but empty runs plugins in the
-engine. Other hosts (`oscairn-render`, the desktop's `--in-process` mode, a program using
+engine. Other hosts (`oscairn-render`, a program using
 `Session` directly) run plugins in the engine unless `OSCAIRN_PLUGIN_WORKER` names the worker.
 Test your plugin both ways.
 

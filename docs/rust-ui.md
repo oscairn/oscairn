@@ -853,8 +853,10 @@ file, in a window of its own, and hides its JUCE window (`Application::startRust
 is given (`OSCAIRN_PROFILE=` is cleared), so no screen scale is forced: Slint's winit backend takes
 the window's own scale factor from the OS. A screen not yet ported ends the Rust UI with status 3
 and its name, as on a device: the JUCE window comes out on that screen, and its Home hides it and
-starts the Rust UI again. Its window closed (status 0) quits the app, asking about unsaved changes
-over the JUCE window; any other end shows the JUCE window, as before.
+starts the Rust UI again. Its window closed asks "Save changes to X before quitting?" (Save, Don't Save, Cancel) in the Rust UI itself
+(`shell.rs` `quit_requested`; Save is the top bar's, `library.save`); then it ends with status 0 and the app quits. The
+app's own Quit (Cmd-Q, the menu) sends the child SIGUSR1, which asks the same; with no Rust UI running the app quits
+without asking. Any other end shows the JUCE window, as before.
 `hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real app with a stub in place of `oscairn-ui`
 (`OSCAIRN_UI_PROGRAM`, which a `--snapshot` start, with no window, needs) and checks the child's arguments, the handover
 (status 3), the quit (status 0) and that the child ends with the app.

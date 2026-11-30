@@ -4,12 +4,11 @@
 #
 ################################################################################
 
-# Source only: the crates oscairn-ui (ui/) builds with, every one ui/Cargo.lock names, downloaded
+# Source only: the crates oscairn-ui (ui/) and the engine's audio device library (hosts/audio-device) build with, every one their Cargo.lock files name, downloaded
 # from crates.io at the download step and checked against the lock's checksums
 # (oscairn-ui-crates.hash), unpacked as a cargo directory source the oscairn package builds the UI
 # from offline (OSCAIRN_UI_VENDOR). crates.inc and the hashes come from os/scripts/ui-crates.py,
 # run again after the lock changes (the ui-crates test says when). Nothing is installed on the target.
-OSCAIRN_UI_CRATES_VERSION = 1
 OSCAIRN_UI_CRATES_SOURCE =
 include $(pkgdir)/crates.inc
 OSCAIRN_UI_CRATES_INSTALL_TARGET = NO

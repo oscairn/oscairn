@@ -8,6 +8,7 @@ the crates' licenses (cargo metadata, which may download what it lacks).
     ui-crates.py            write them
     ui-crates.py --check    say whether they match ui/Cargo.lock (the ui-crates test; no network)
 """
+import hashlib
 import json
 import os
 import re
@@ -44,7 +45,9 @@ def hashes(crates):
 
 
 def downloads(crates):
-    lines = ["OSCAIRN_UI_CRATES_EXTRA_DOWNLOADS = \\"]
+    # The version names the package's build folder: a different crate list is a different version, so Buildroot unpacks it afresh.
+    version = hashlib.sha256("".join(f"{n}-{v}-{c}\n" for n, v, c in crates).encode()).hexdigest()[:8]
+    lines = [f"OSCAIRN_UI_CRATES_VERSION = {version}", "OSCAIRN_UI_CRATES_EXTRA_DOWNLOADS = \\"]
     lines += [f"\thttps://static.crates.io/crates/{n}/{n}-{v}.crate \\" for n, v, _ in crates]
     return "\n".join(lines).rstrip(" \\") + "\n"
 

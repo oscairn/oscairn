@@ -28,7 +28,7 @@ struct AudioConfiguration
     std::string inputKeys; std::map<uint16_t,std::string> inputKeyMap;
     std::string profile; // --device-profile: the device profile (built-in id or file) whose control groups the engine plays its panel by until an app sends its own (RFC 0024); empty: none
     std::vector<std::string> controllers; // controller profile files (RFC 0024), each by its full path, beside the built-in ones
-    bool nullDevice=false; // --audio null: the null device (NullDevice.h), writing nowhere, with no MIDI device opened; for tests, never a fallback
+    bool nullDevice=false; // --audio null: the null device (NullBackend.h), writing nowhere, with no MIDI device opened; for tests, never a fallback
     static bool isOption(std::string_view name)
     {return name=="--audio-inputs" || name=="--audio-outputs" || name=="--input-device" || name=="--output-device" || name=="--buffer-frames" ||
             name=="--device-channels" || name=="--sample-rate" || name=="--panel-device" || name=="--panel-map" || name=="--keyboard-device" || name=="--keyboard-local" || name=="--input-keys" || name=="--input-key-map" || name=="--device-profile" || name=="--controller" || name=="--audio";}

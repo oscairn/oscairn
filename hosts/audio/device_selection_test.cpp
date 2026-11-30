@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The audio device chosen through the control API (audio.devices, audio.set), on null devices
-// (NullDevice.h) the engine opens instead of the system's, so nothing reaches a speaker. The test plays the
+// (NullBackend.h) the engine opens instead of the system's, so nothing reaches a speaker. The test plays the
 // device's callbacks itself. Checks: the listing; a new rate activating the plugins again at it
 // (key 57 sounds at 220 Hz at 96 kHz); invalid rates, buffer sizes and devices refused; a held note
 // playing on across a switch and released after it; a device that fails to open leaving the last
@@ -12,15 +12,17 @@
 // reaching the synth, no MIDI device opened, another device refused and nothing saved.
 //   oscairn-audio-devices-test PLUGIN-DIR [WORKER]
 #include "AudioEngine.h"
-#include "NullDevice.h"
+#include "NullBackend.h"
+#include "../common/Json.h"
 #include "oscairn/json_rpc.h"
 
-#include <juce_events/juce_events.h>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,46 +36,46 @@ namespace
         if( !ok ) { std::fprintf( stderr, "FAIL: %s\n", what.c_str() ); ++failures; }
     }
 
-    struct FakeDevice;
-    FakeDevice* playing = nullptr; // the device started, whose callbacks the test plays
-
-    // The null device, unpaced: the test plays its callbacks. Broken refuses to open.
-    struct FakeDevice : oscairn::host::NullDevice
+    using oscairn::host::NullBackend;
+    using Value = oscairn::standalone::json::Value;
+    using Ms = std::chrono::milliseconds;
+    NullBackend* current = nullptr; // the backend the engine under test was given, whose started stream the test plays
+    // The null devices, unpaced: the test plays their callbacks. Broken refuses to open.
+    std::unique_ptr<NullBackend> fakes( std::vector<std::string> names )
     {
-        using NullDevice::NullDevice;
-        ~FakeDevice() override { close(); }
-        juce::String open( const juce::BigInteger& inputs, const juce::BigInteger& outputs, double rate, int size ) override
+        std::vector<NullBackend::Device> devices;
+        for( const auto& name : names )
         {
-            if( getName() == "Broken" ) return "the fake device refuses to open";
-            return NullDevice::open( inputs, outputs, rate, size );
+            NullBackend::Device d{ name, { 44100, 48000, 96000 }, { 64, 128, 256, 512 }, 2 };
+            if( name == "Headphones" ) d = { name, { 48000 }, { 128, 256 }, 2 };
+            devices.push_back( d );
         }
-        void start( juce::AudioIODeviceCallback* callback ) override { NullDevice::start( callback ); if( isPlaying() ) playing = this; }
-        void stop() override { NullDevice::stop(); if( playing == this ) playing = nullptr; }
-        // One callback's left channel, appended to `out`.
-        void render( std::vector<float>& out ) { const float* left = NullDevice::render(); out.insert( out.end(), left, left + getCurrentBufferSizeSamples() ); }
-    };
-    std::unique_ptr<oscairn::host::NullType> fakes( juce::StringArray names )
-    {
-        return std::make_unique<oscairn::host::NullType>( names, juce::StringArray(), []( const juce::String& name ) -> juce::AudioIODevice* {
-            if( name == "Headphones" ) return new FakeDevice( name, { 48000 }, { 128, 256 } );
-            return new FakeDevice( name, { 44100, 48000, 96000 }, { 64, 128, 256, 512 } );
-        } );
+        auto backend = std::make_unique<NullBackend>( devices );
+        backend->refuse = []( const std::string& name ) { return name == "Broken" ? std::string( "the fake device refuses to open" ) : std::string(); };
+        current = backend.get();
+        return backend;
     }
+    oscairn::host::NullStream* playing() { return current ? current->playing() : nullptr; }
 
-    juce::var call( oscairn::JsonRpc& rpc, const std::string& method, const std::string& params = "{}" )
+    Value call( oscairn::JsonRpc& rpc, const std::string& method, const std::string& params = "{}" )
     {
         const auto reply = rpc.dispatch( R"({"jsonrpc":"2.0","id":1,"method":")" + method + R"(","params":)" + params + "}" );
-        return juce::JSON::parse( juce::String( reply.value_or( "" ) ) );
+        Value v;
+        oscairn::standalone::json::parse( reply.value_or( "" ), v );
+        return v;
     }
-    int code( const juce::var& reply ) { return int( reply["error"]["code"] ); }
-    std::string text( const juce::var& v ) { return v.toString().toStdString(); }
+    int code( const Value& reply ) { return int( reply["error"]["code"] ); }
+    std::string text( const Value& v ) { return v.toString(); }
+    double milliseconds() { return std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now().time_since_epoch() ).count(); }
 
     // Seconds of the device's left channel, playing its callbacks.
     std::vector<float> render( double seconds )
     {
         std::vector<float> out;
-        if( !playing ) return out;
-        while( out.size() < size_t( seconds * playing->getCurrentSampleRate() ) ) playing->render( out );
+        auto* stream = playing();
+        if( !stream ) return out;
+        const auto frames = stream->info().frames;
+        while( out.size() < size_t( seconds * stream->info().rate ) ) { const float* left = stream->render(); out.insert( out.end(), left, left + frames ); }
         return out;
     }
     double rms( const std::vector<float>& x, size_t from )
@@ -97,10 +99,10 @@ namespace
         }
         return rate / double( lag );
     }
-    std::vector<std::string> names( const juce::var& list )
+    std::vector<std::string> names( const Value& list )
     {
         std::vector<std::string> out;
-        for( const auto& d : *list.getArray() ) out.push_back( text( d["name"] ) );
+        for( const auto& d : list.items() ) out.push_back( text( d["name"] ) );
         return out;
     }
 }
@@ -114,8 +116,7 @@ int main( int argc, char** argv )
     if( !::mkdtemp( folder ) ) return 2;
     ::setenv( "OSCAIRN_DATA_HOME", folder, 1 ); // the saved choice: this test's, never the user's
     ::setenv( "OSCAIRN_CONFIG_HOME", folder, 1 ); // and no controller choices of the user's taken over
-    juce::ScopedJuceInitialiser_GUI juce;
-    const juce::StringArray all{ "Studio", "Headphones", "Broken" };
+    const std::vector<std::string> all{ "Studio", "Headphones", "Broken" };
     try
     {
         {
@@ -123,7 +124,7 @@ int main( int argc, char** argv )
             oscairn::JsonRpc rpc( engine.control() );
             auto devices = call( rpc, "audio.devices" )["result"];
             check( names( devices["outputs"] ) == std::vector<std::string>{ "Studio", "Headphones", "Broken" }, "every output device is listed" );
-            check( devices["inputs"].getArray()->isEmpty() && text( devices["input"] ).empty(), "no input devices for an engine that opens no inputs" );
+            check( devices["inputs"].items().empty() && text( devices["input"] ).empty(), "no input devices for an engine that opens no inputs" );
             check( text( devices["output"] ) == "Studio" && text( devices["source"] ) == "default" && !bool( devices["fixed"] ), "the default device, not fixed" );
             const auto studio = devices["outputs"][0];
             check( studio["sampleRates"].size() == 3 && double( studio["sampleRates"][2] ) == 96000 && studio["bufferSizes"].size() == 4, "a device's rates and buffer sizes" );
@@ -131,14 +132,14 @@ int main( int argc, char** argv )
             // Its external controllers (RFC 0024): every MIDI input it has, as the status names them.
             const auto ports = call( rpc, "controllers.inputs" )["result"]["inputs"];
             const auto status = call( rpc, "session.status" )["result"];
-            check( ports.isArray() && ports.size() == status["midiInputs"].size() && status.hasProperty( "midiPortList" ), "the engine lists its MIDI inputs' controller profiles" );
+            check( ports.isArray() && ports.size() == status["midiInputs"].size() && status.has( "midiPortList" ), "the engine lists its MIDI inputs' controller profiles" );
 
             // A new rate: every plugin activated again at it, key 57 still at 220 Hz.
             auto set = call( rpc, "audio.set", R"({"sampleRate":96000})" )["result"];
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 20 ); // a service tick: the status reports it
+            engine.pump( Ms( 20 ) ); // a service tick: the status reports it
             check( double( set["sampleRate"] ) == 96000 && double( call( rpc, "session.status" )["result"]["sampleRate"] ) == 96000, "the device runs at 96 kHz" );
             check( static_cast<oscairn::Session&>( engine.control() ).sampleRate() == 96000, "the Session runs at 96 kHz" );
-            check( ( argc > 2 ) == !call( rpc, "session.status" )["result"]["workers"].getArray()->isEmpty(), "the plugins run in workers only when given one" );
+            check( ( argc > 2 ) == !call( rpc, "session.status" )["result"]["workers"].items().empty(), "the plugins run in workers only when given one" );
             call( rpc, "graph.enable", R"({"node":"delay","enabled":false})" );
             call( rpc, "notes.send", R"({"on":true,"key":57,"velocity":0.8})" );
             const auto at96 = render( .5 );
@@ -152,7 +153,7 @@ int main( int argc, char** argv )
                 check( code( call( rpc, "audio.set", bad ) ) == -32602, std::string( "refused: " ) + bad );
             const auto refused = call( rpc, "audio.set", R"({"sampleRate":12345})" );
             check( text( refused["error"]["message"] ) == "12345 Hz is not a sample rate Studio offers (44100, 48000, 96000)", "the refusal says what is offered: " + text( refused["error"]["message"] ) );
-            check( text( call( rpc, "audio.devices" )["result"]["output"] ) == "Studio" && playing && playing->getCurrentSampleRate() == 96000, "a refusal changes nothing" );
+            check( text( call( rpc, "audio.devices" )["result"]["output"] ) == "Studio" && playing() && playing()->info().rate == 96000, "a refusal changes nothing" );
 
             // A switch with a note held: silent between, then the note plays on and is released.
             check( double( call( rpc, "audio.set", R"({"sampleRate":48000,"bufferSize":256})" )["result"]["bufferSize"] ) == 256, "the buffer size set" );
@@ -161,7 +162,7 @@ int main( int argc, char** argv )
             const auto list = call( rpc, "session.status" )["result"]["audioDeviceList"];
             set = call( rpc, "audio.set", R"({"output":"Headphones"})" )["result"];
             check( text( set["output"] ) == "Headphones" && text( set["source"] ) == "user" && double( set["sampleRate"] ) == 48000 && double( set["bufferSize"] ) == 256, "switched to Headphones" );
-            check( playing && playing->getName() == "Headphones", "Headphones plays" );
+            check( playing() && playing()->info().output == "Headphones", "Headphones plays" );
             const auto after = rms( render( .2 ), 0 );
             check( held > .01 && after > held * .5, "the held note plays on after the switch: " + std::to_string( held ) + ", " + std::to_string( after ) );
             call( rpc, "notes.send", R"({"on":false,"key":57})" );
@@ -172,8 +173,8 @@ int main( int argc, char** argv )
             const auto failed = call( rpc, "audio.set", R"({"output":"Broken"})" );
             check( code( failed ) == -32005 && text( failed["error"]["message"] ).find( "Broken did not open: the fake device refuses to open; Headphones plays again" ) == 0,
                    "a failing device is reported: " + text( failed["error"]["message"] ) );
-            check( text( call( rpc, "audio.devices" )["result"]["output"] ) == "Headphones" && playing && playing->getName() == "Headphones", "the last device opened again" );
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 20 );
+            check( text( call( rpc, "audio.devices" )["result"]["output"] ) == "Headphones" && playing() && playing()->info().output == "Headphones", "the last device opened again" );
+            engine.pump( Ms( 20 ) );
             check( bool( call( rpc, "session.status" )["result"]["audioReady"] ) && text( call( rpc, "session.status" )["result"]["audioDevice"] ) == "Headphones", "and plays" );
             call( rpc, "notes.send", R"({"on":true,"key":60,"velocity":0.8})" );
             check( rms( render( .3 ), size_t( 48000 * .1 ) ) > .01, "it sounds" );
@@ -212,8 +213,8 @@ int main( int argc, char** argv )
                    "then the default: " + text( devices["notice"] ) );
             // Devices coming or going reach status subscribers as audioDeviceList.
             const auto before = double( call( rpc, "session.status" )["result"]["audioDeviceList"] );
-            type->change( { "Studio", "Headphones" } );
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 100 );
+            type->change( { { "Studio", { 44100, 48000, 96000 }, { 64, 128, 256, 512 }, 2 }, { "Headphones", { 48000 }, { 128, 256 }, 2 } } );
+            engine.pump( Ms( 100 ) );
             check( double( call( rpc, "session.status" )["result"]["audioDeviceList"] ) > before, "a device coming changes audioDeviceList" );
             check( names( call( rpc, "audio.devices" )["result"]["outputs"] ) == std::vector<std::string>{ "Studio", "Headphones" }, "and is listed" );
         }
@@ -234,7 +235,8 @@ int main( int argc, char** argv )
         }
         // --audio null: only the null device, which writes nowhere, played by its own thread at the pace of its rate and buffer.
         {
-            const auto choice = juce::File( saved.string() ).loadFileAsString();
+            auto slurp = [&] { std::ifstream in( saved, std::ios::binary ); return std::string( std::istreambuf_iterator<char>( in ), {} ); };
+            const auto choice = slurp();
             oscairn::host::AudioConfiguration null;
             null.setOption( "--audio", "null" );
             check( null.arguments() == std::vector<std::string>{ "--audio", "null" } && !oscairn::host::AudioConfiguration{}.nullDevice, "--audio null passed on to a managed engine; off unless given" );
@@ -243,22 +245,22 @@ int main( int argc, char** argv )
             const auto devices = call( rpc, "audio.devices" )["result"];
             check( text( devices["output"] ) == "null" && text( devices["source"] ) == "null" && bool( devices["fixed"] ) && names( devices["outputs"] ) == std::vector<std::string>{ "null" } &&
                    text( devices["notice"] ).empty(), "audio.devices says null, and it is the only device" );
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 50 );
+            engine.pump( Ms( 50 ) );
             auto status = call( rpc, "session.status" )["result"];
             check( text( status["audioDevice"] ) == "null" && bool( status["audioReady"] ), "the null device plays" );
             check( status["midiInputs"].size() == 0 && status["midiOutputs"].size() == 0 && call( rpc, "controllers.inputs" )["result"]["inputs"].size() == 0, "no MIDI input or output is open" );
             // A note sent reaches the synth: the Synth part's meter moves from silence.
-            auto peak = [&] { double most = 0; const auto meters = call( rpc, "parts.meters" )["result"]["meters"]; for( const auto& m : *meters.getArray() ) most = std::max( most, double( m["peak"] ) ); return most; };
+            auto peak = [&] { double most = 0; const auto meters = call( rpc, "parts.meters" )["result"]["meters"]; for( const auto& m : meters.items() ) most = std::max( most, double( m["peak"] ) ); return most; };
             const auto quiet = peak();
             call( rpc, "notes.send", R"({"on":true,"key":60,"velocity":0.8})" );
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 300 );
+            engine.pump( Ms( 300 ) );
             const auto playingPeak = peak();            call( rpc, "notes.send", R"({"on":false,"key":60})" );
             check( quiet == 0 && playingPeak > .01, "a note sent moves the parts' meters: " + std::to_string( quiet ) + ", " + std::to_string( playingPeak ) );
             // At pace: the transport's beat follows the wall clock (120 bpm, two beats a second), no block missing its deadline.
             call( rpc, "transport.set", R"({"tempo":120,"playing":true})" );
-            const double began = juce::Time::getMillisecondCounterHiRes(), first = double( call( rpc, "transport.get" )["result"]["beat"] );
-            juce::MessageManager::getInstance()->runDispatchLoopUntil( 2000 );
-            const double beats = double( call( rpc, "transport.get" )["result"]["beat"] ) - first, seconds = ( juce::Time::getMillisecondCounterHiRes() - began ) / 1000;
+            const double began = milliseconds(), first = double( call( rpc, "transport.get" )["result"]["beat"] );
+            engine.pump( Ms( 2000 ) );
+            const double beats = double( call( rpc, "transport.get" )["result"]["beat"] ) - first, seconds = ( milliseconds() - began ) / 1000;
             call( rpc, "transport.set", R"({"playing":false})" );
             check( std::abs( beats - 2 * seconds ) < .2 * seconds, "blocks rendered at real-time pace: " + std::to_string( beats ) + " beats in " + std::to_string( seconds ) + " s" );
             status = call( rpc, "session.status" )["result"];
@@ -267,7 +269,7 @@ int main( int argc, char** argv )
             const auto refused = call( rpc, "audio.set", R"({"output":"Studio"})" );
             check( code( refused ) == -32602 && text( refused["error"]["message"] ) == "--audio null fixes the audio device: null", "another device refused: " + text( refused["error"]["message"] ) );
             check( double( call( rpc, "audio.set", R"({"bufferSize":256})" )["result"]["bufferSize"] ) == 256, "its buffer size can change" );
-            check( juce::File( saved.string() ).loadFileAsString() == choice, "the user's saved choice is untouched" );
+            check( slurp() == choice, "the user's saved choice is untouched" );
         }
     }
     catch( const std::exception& e ) { std::fprintf( stderr, "FAIL: %s\n", e.what() ); ++failures; }

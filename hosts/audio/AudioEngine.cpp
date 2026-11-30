@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "AudioEngine.h"
-#include "NullDevice.h"
+#include "NullBackend.h"
+#include "CpalBackend.h"
+#include "../common/Json.h"
 #include "PreinstalledFolder.h"
 #include "WebTransport.h"
 #include "../common/Profile.h"
@@ -17,55 +19,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
-#ifdef __linux__
-#include <alsa/asoundlib.h>
-#endif
 
 namespace oscairn::host
 {
     namespace
     {
-        // The name JUCE lists a device by. On Linux a profile may name an ALSA device by its
-        // address (hw:1,0, or any PCM name such as hw:CARD=Dummy,DEV=0): JUCE lists ALSA's name
-        // hints by their descriptions, so the address becomes the description of its hint.
-        // Anything else (a Core Audio device's name, a description) is returned as given.
-        std::string listedName( const std::string& name )
-        {
-#ifdef __linux__
-            if( name.empty() ) return name;
-            // ALSA hints at hw devices only with defaults.namehint.extended on (the image's
-            // /etc/asound.conf), and JUCE opens only what is hinted.
-            int card = -1, device = -1;
-            char tail = 0;
-            const bool numbered = std::sscanf( name.c_str(), "hw:%d,%d%c", &card, &device, &tail ) == 2;
-            void** hints = nullptr;
-            if( snd_device_name_hint( -1, "pcm", &hints ) < 0 ) return name;
-            std::string found;
-            for( auto** h = reinterpret_cast<char**>( hints ); *h && found.empty(); ++h )
-            {
-                char* id = snd_device_name_get_hint( *h, "NAME" );
-                char* description = snd_device_name_get_hint( *h, "DESC" );
-                bool match = id && name == id;
-                if( !match && numbered && id )
-                {
-                    char cardName[64] = {};
-                    int hintDevice = -1;
-                    if( std::sscanf( id, "hw:CARD=%63[^,],DEV=%d%c", cardName, &hintDevice, &tail ) == 2 )
-                        match = hintDevice == device && snd_card_get_index( cardName ) == card;
-                }
-                if( match )
-                {
-                    found = description && *description ? description : id; // as JUCE names it
-                    for( size_t at; ( at = found.find( '\n' ) ) != std::string::npos; ) found.replace( at, 1, "; " );
-                }
-                std::free( id );
-                std::free( description );
-            }
-            snd_device_name_free_hint( hints );
-            if( !found.empty() ) return found;
-#endif
-            return name;
-        }
         // The user's choice (audio.set): audio.json in the data folder, only what they chose. Unreadable: none.
         std::filesystem::path choiceFile() { return dataHome() / "audio.json"; }
         Control::AudioSetting readChoice()
@@ -73,66 +31,60 @@ namespace oscairn::host
             Control::AudioSetting s;
             try
             {
-                const auto v = juce::JSON::parse( juce::File( choiceFile().string() ).loadFileAsString() );
-                if( !v.isObject() || v["format"] != "oscairn.audio" ) return s;
-                if( v["output"].isString() ) s.output = v["output"].toString().toStdString();
-                if( v["input"].isString() ) s.input = v["input"].toString().toStdString();
-                if( double( v["sampleRate"] ) > 0 ) s.sampleRate = double( v["sampleRate"] );
-                if( int( v["bufferSize"] ) > 0 ) s.bufferSize = uint32_t( int( v["bufferSize"] ) );
+                std::ifstream in( choiceFile(), std::ios::binary );
+                standalone::json::Value v;
+                if( !in || !standalone::json::parse( std::string( std::istreambuf_iterator<char>( in ), {} ), v ) ) return s;
+                if( !v["format"].isString() || v["format"].toString() != "oscairn.audio" ) return s;
+                if( v["output"].isString() ) s.output = v["output"].toString();
+                if( v["input"].isString() ) s.input = v["input"].toString();
+                if( v["sampleRate"].isInt() || v["sampleRate"].isDouble() ) if( double( v["sampleRate"] ) > 0 ) s.sampleRate = double( v["sampleRate"] );
+                if( v["bufferSize"].isInt() && int( v["bufferSize"] ) > 0 ) s.bufferSize = uint32_t( int( v["bufferSize"] ) );
             }
             catch( const std::exception& ) {} // no home folder
             return s;
         }
         void writeChoice( const Control::AudioSetting& s )
         {
-            auto* o = new juce::DynamicObject;
-            const juce::var v( o );
-            o->setProperty( "format", "oscairn.audio" );
-            o->setProperty( "version", 1 );
-            if( s.output ) o->setProperty( "output", juce::String::fromUTF8( s.output->c_str() ) );
-            if( s.input ) o->setProperty( "input", juce::String::fromUTF8( s.input->c_str() ) );
-            if( s.sampleRate ) o->setProperty( "sampleRate", *s.sampleRate );
-            if( s.bufferSize ) o->setProperty( "bufferSize", int( *s.bufferSize ) );
-            writeAtomically( choiceFile(), juce::JSON::toString( v ).toStdString() + "\n" );
+            using standalone::json::quote;
+            std::string text = "{\"format\":\"oscairn.audio\",\"version\":1";
+            if( s.output ) { text += ",\"output\":"; quote( *s.output, text ); }
+            if( s.input ) { text += ",\"input\":"; quote( *s.input, text ); }
+            char number[64];
+            if( s.sampleRate ) { std::snprintf( number, sizeof number, "%.17g", *s.sampleRate ); text += std::string( ",\"sampleRate\":" ) + number; }
+            if( s.bufferSize ) text += ",\"bufferSize\":" + std::to_string( *s.bufferSize );
+            writeAtomically( choiceFile(), text + "}\n" );
         }
-        juce::StringArray deviceNames( juce::AudioDeviceManager& devices )
-        {
-            juce::StringArray names;
-            if( auto* type = devices.getCurrentDeviceTypeObject() ) { names = type->getDeviceNames( false ); names.add( {} ); names.addArray( type->getDeviceNames( true ) ); }
-            return names;
-        }
+        std::string channelName( const char* kind, uint32_t index ) { return std::string( kind ) + " " + std::to_string( index + 1 ); }
+        const char* const unavailable = "Unavailable";
     }
 
-    AudioEngine::AudioEngine( const std::string& pluginDir, AudioConfiguration audio, std::unique_ptr<juce::AudioIODeviceType> devices ) : channelMap_(std::move(audio),maxFrames)
+    AudioEngine::AudioEngine( const std::string& pluginDir, AudioConfiguration audio, std::unique_ptr<AudioBackend> devices ) : channelMap_(std::move(audio),maxFrames)
     {
         useWebTransport(); // package repositories on the web (RFC 0031)
-        juce::AudioDeviceManager::AudioDeviceSetup preferred;
         const auto& config=channelMap_.configuration();
         controllers_=std::make_unique<ControllerPorts>(config.controllers); // a bad profile file refuses to start before any device opens
         // A channel map names one device's channels: the profile's, the only one. --audio null is the only one too, and no choice of the user's applies to it.
         fixed_=config.explicitOutputs || config.nullDevice;
         auto choice=config.nullDevice?Control::AudioSetting{}:readChoice();
         if(fixed_){choice.output.reset();choice.input.reset();}
-        preferred.bufferSize = choice.bufferSize ? int(*choice.bufferSize) : config.bufferFrames ? int(config.bufferFrames) : OSCAIRN_AUDIO_BUFFER_FRAMES;
-        if( config.sampleRate ) preferred.sampleRate = config.sampleRate;
-        else if( choice.sampleRate ) preferred.sampleRate = *choice.sampleRate;
+        DeviceSetup preferred;
+        preferred.frames = choice.bufferSize ? *choice.bufferSize : config.bufferFrames ? config.bufferFrames : uint32_t( OSCAIRN_AUDIO_BUFFER_FRAMES );
+        if( config.sampleRate ) preferred.rate = config.sampleRate;
+        else if( choice.sampleRate ) preferred.rate = *choice.sampleRate;
         // A profile's device opens all of its channels in each direction used, mapped or not.
         const auto inputs=config.inputs.empty()?0:std::max(ChannelMap::required(config.inputs),config.deviceChannels);
         const auto outputs=std::max(ChannelMap::required(config.outputs),config.deviceChannels);
-        preferred.useDefaultInputChannels=false;preferred.useDefaultOutputChannels=false;
-        preferred.inputChannels.setRange(0,inputs,true);preferred.outputChannels.setRange(0,outputs,true);
         if(config.nullDevice && !devices) // the device a profile names becomes the null device, with its channels; nothing else is listed (a test's null devices instead, given)
         {
-            juce::Array<double> rates{48000,44100,88200,96000}; // the first is its default
-            if(config.sampleRate)rates.addIfNotAlreadyThere(config.sampleRate);
-            juce::Array<int> sizes{64,128,256,512};
-            if(preferred.bufferSize>0)sizes.addIfNotAlreadyThere(preferred.bufferSize);
-            devices=std::make_unique<NullType>(juce::StringArray{"null"},inputs?juce::StringArray{"null"}:juce::StringArray{},[=](const juce::String& name){
-                return new NullDevice(name,rates,sizes,int(outputs),int(inputs),true);});
+            NullBackend::Device device{"null",{48000,44100,88200,96000},{64,128,256,512},uint32_t(outputs)}; // the first rate and size are its defaults
+            if(config.sampleRate && std::find(device.rates.begin(),device.rates.end(),double(config.sampleRate))==device.rates.end())device.rates.push_back(config.sampleRate);
+            if(preferred.frames>0 && std::find(device.sizes.begin(),device.sizes.end(),preferred.frames)==device.sizes.end())device.sizes.push_back(preferred.frames);
+            NullBackend::Device input=device;input.channels=uint32_t(inputs);
+            devices=std::make_unique<NullBackend>(std::vector<NullBackend::Device>{device},inputs?std::vector<NullBackend::Device>{input}:std::vector<NullBackend::Device>{},true);
         }
-        if( devices ) devices_.addAudioDeviceType( std::move( devices ) ); // before the first scan, so the system's are never made
+        backend_=devices?std::move(devices):makeCpalBackend();
         // The user's choice, then the profile's device (or the options'), then the default; each passed over is noted.
-        const auto inputName=listedName(config.inputDevice),outputName=listedName(config.outputDevice);
+        const auto& inputName=config.inputDevice,&outputName=config.outputDevice;
         struct Candidate { std::string output, input, source; };
         std::vector<Candidate> candidates;
         if(choice.output || (choice.input && inputs)) candidates.push_back({choice.output.value_or(outputName),inputs?choice.input.value_or(inputName):std::string(),"user"});
@@ -141,29 +93,19 @@ namespace oscairn::host
         if(config.nullDevice) candidates={{"null",inputs?"null":"","null"}};
         for(const auto& c:candidates)
         {
-            preferred.inputDeviceName=c.input;preferred.outputDeviceName=c.output;
-            auto error = devices_.initialise(inputs,outputs,nullptr,c.input.empty() && c.output.empty(),{},&preferred);
-            juce::AudioDeviceManager::AudioDeviceSetup actual;devices_.getAudioDeviceSetup(actual);
-            if(error.isEmpty() && !devices_.getCurrentAudioDevice())error="no device";
-            if(error.isEmpty() && ((!c.input.empty() && actual.inputDeviceName.toStdString()!=c.input) || (!c.output.empty() && actual.outputDeviceName.toStdString()!=c.output)))
-                error="another device opened";
-            if(error.isEmpty()){source_=c.source;break;}
+            DeviceSetup setup=preferred;setup.input=c.input;setup.output=c.output;
+            auto error=openStream(setup,true,false);
+            if(error.empty()){source_=c.source;break;}
             notice_+=(notice_.empty()?"":"; ")+std::string(c.source=="user"?"the device chosen":c.source=="profile"?"the profile's device":"the default device")+
-                (c.output.empty() && c.input.empty()?"":" "+(c.output.empty()?c.input:c.output))+" did not open: "+error.toStdString();
-            devices_.closeAudioDevice();
+                (c.output.empty() && c.input.empty()?"":" "+(c.output.empty()?c.input:c.output))+" did not open: "+error;
         }
-        auto*      device = devices_.getCurrentAudioDevice();
-        if( source_.empty() || !device ) throw std::runtime_error( "no audio output: " + notice_ );
+        if( source_.empty() || !stream_ ) throw std::runtime_error( "no audio output: " + notice_ );
         if( !notice_.empty() ) std::fprintf( stderr, "oscairn: %s\n", notice_.c_str() );
-        sampleRate_ = device->getCurrentSampleRate();
-        std::fprintf( stderr, "oscairn: audio output \"%s\", %.0f Hz, %d-sample buffer\n", device->getName().toRawUTF8(), sampleRate_.load(),
-                      device->getCurrentBufferSizeSamples() );
-        if( preferred.bufferSize > 0 && device->getCurrentBufferSizeSamples() != preferred.bufferSize )
-            std::fprintf( stderr, "oscairn: requested %d frames; using the device's supported size above\n", preferred.bufferSize );
-        initialDevice_=opened_=device->getName().toStdString();initialInputs_=device->getInputChannelNames();initialOutputs_=device->getOutputChannelNames();
-        if(config.sampleRate && std::abs(device->getCurrentSampleRate()-config.sampleRate)>=.5)
-            throw std::runtime_error("the audio device runs at "+std::to_string(int(device->getCurrentSampleRate()))+" Hz, not the "+std::to_string(config.sampleRate)+" Hz asked for");
-        audioDeviceAboutToStart(device);
+        std::fprintf( stderr, "oscairn: audio output \"%s\", %.0f Hz, %u-sample buffer\n", info_.output.c_str(), sampleRate_.load(), info_.frames );
+        if( preferred.frames > 0 && info_.frames != preferred.frames )
+            std::fprintf( stderr, "oscairn: requested %u frames; using the device's supported size above\n", preferred.frames );
+        if(config.sampleRate && std::abs(info_.rate-config.sampleRate)>=.5)
+            throw std::runtime_error("the audio device runs at "+std::to_string(int(info_.rate))+" Hz, not the "+std::to_string(config.sampleRate)+" Hz asked for");
         if(!started_)throw std::runtime_error("Requested audio channels are unavailable; no output fallback is permitted for explicit mappings");
 
         session_        = std::make_unique<Session>( sampleRate_, maxFrames, Lv2BufferLimits{}, channelMap_.layout() );
@@ -186,7 +128,7 @@ namespace oscairn::host
         session_->clearHistory(); // undo starts from the startup instrument
 
         // RFC 0011's instant controls: a control's move that waits for the control thread wakes it.
-        session_->setControllerWake( [this] { triggerAsyncUpdate(); } );
+        session_->setControllerWake( [this] { wake(); } );
         // The device's own control groups, which give its panel's controls their default targets
         // (RFC 0024: sliders on part levels): without the app nothing else sends them, and a
         // control no group names plays nothing. An app that attaches sends its own in their place.
@@ -212,7 +154,7 @@ namespace oscairn::host
                 session_->controllerControl( control, input );
             }, [this]( uint32_t pad, bool on ) {
                 { std::lock_guard lock( padLock_ ); pads_.emplace_back( pad, on ); }
-                triggerAsyncUpdate();
+                wake();
             }, [this]( const std::string& control, const ControlInput& input, const Navigation& navigation ) {
                 session_->controllerControl( control, input, navigation );
             } );
@@ -252,15 +194,16 @@ namespace oscairn::host
         if( keyboard_ && !config.panelMap.empty() ) session_->setLampHost( panelLamps( config.panelMap, *keyboard_ ) );
         openMidiOutputs();
         sender_.startThread();
-        midiDevicesChanged_ = juce::MidiDeviceListConnection::make( [this] { midiDevicesDirty_ = true; } );
         session_->setAudioHost( [this] { return listDevices(); }, [this]( const Control::AudioSetting& s ) { return setDevice( s ); } );
         // External controllers (RFC 0024): the musician's choices and ignored ports, kept here.
         session_->setControllerHost( { [this] { return controllers_->list(); },
             [this]( const std::string& input, const std::optional<std::vector<std::string>>& profiles ) { return controllers_->choose( input, profiles ); },
             [this]( const std::string& input, bool ignored ) { return controllers_->ignore( input, ignored ); } } );
-        seenDevices_ = deviceNames( devices_ );
-        devices_.addChangeListener( this );
-        devices_.addAudioCallback( this );
+        seenGeneration_ = backend_->generation();
+        for( const bool input : { false, true } ) { for( auto& name : backend_->list( input ) ) seenDevices_.push_back( std::move( name ) ); seenDevices_.emplace_back(); }
+        // The callbacks begin: the session is made now, and the stream's own start is the first the session sees.
+        prepare( info_, false );
+        if( const auto error = stream_->start(); !error.empty() ) throw std::runtime_error( "the audio device did not start: " + error );
         // RFC 0031: the packages that come with the release, a repository snapshot in the app's
         // Resources (macOS) or beside the programs (Linux), installed once per release as jobs.
         session_->preinstall( preinstalledFolder( oscairn::standalone::executableFile() ).string() );
@@ -269,12 +212,10 @@ namespace oscairn::host
         // 5 ms ticks: each is a request and an answer, and with ten workers they were most of a tick (RFC 0045).
         if(const char* level=std::getenv("OSCAIRN_RELIABILITY");level && (std::string(level)=="instrument" || std::string(level)=="pass-through"))
             oscairn::setWorkerServiceInterval(std::chrono::milliseconds(20));
-        startTimer( 5 ); // control ticks are independent of the panel's repaint rate
     }
 
     AudioEngine::~AudioEngine()
     {
-        stopTimer();
         panel_.reset(); // its thread plays the session's controls
         inputKeys_.reset(); // so does this one's
         session_->setLampHost( {} ); // it writes through the keyboard's link
@@ -282,9 +223,7 @@ namespace oscairn::host
         session_->setControllerWake( {} );
         session_->setAudioHost( {}, {} );
         session_->setControllerHost( {} );
-        cancelPendingUpdate();
-        devices_.removeChangeListener( this );
-        devices_.removeAudioCallback( this ); // waits for the callback to finish
+        closeStream(); // waits for the callback to finish
         sender_.stopThread( 1000 );
         for( auto& input : midiInputs_ )
             input->stop();
@@ -307,49 +246,95 @@ namespace oscairn::host
         }
     }
 
-    void AudioEngine::changeListenerCallback( juce::ChangeBroadcaster* )
+    void AudioEngine::closeStream()
     {
-        if( auto names = deviceNames( devices_ ); names != seenDevices_ ) { seenDevices_ = std::move( names ); ++deviceList_; }
-        // The device went away: the device manager opened the default instead (played when not fixed), or none.
-        auto* device = devices_.getCurrentAudioDevice();
-        if( const auto name = device ? device->getName().toStdString() : std::string(); name != opened_ )
+        stream_.reset(); // waits for the callback to end
+        started_ = false;
+        oscairn::holdCpuWakeLatency( false );
+    }
+
+    AudioCaps AudioEngine::capsOf( const std::string& name, bool input )
+    {
+        if( stream_ && name == ( input ? info_.input : info_.output ) ) return input ? inputCaps_ : outputCaps_;
+        return backend_->describe( name, input ).value_or( AudioCaps{} );
+    }
+
+    std::string AudioEngine::openStream( const DeviceSetup& setup, bool adopt, bool start )
+    {
+        closeStream();
+        const auto& config = channelMap_.configuration();
+        StreamRequest request;
+        request.output = setup.output;
+        request.input = setup.input;
+        request.inputChannels = config.inputs.empty() ? 0 : std::max( ChannelMap::required( config.inputs ), config.deviceChannels );
+        request.outputChannels = std::max( ChannelMap::required( config.outputs ), config.deviceChannels );
+        request.exactChannels = config.explicitOutputs || config.deviceChannels > 0; // a profile's channel map names the device's own channels
+        request.rate = setup.rate;
+        request.frames = setup.frames;
+        // What the devices offer, asked before they are opened: some (ALSA's hardware ones) take one open at a time.
+        auto outputCaps = backend_->describe( setup.output, false );
+        auto inputCaps = request.inputChannels ? backend_->describe( setup.input, true ) : std::nullopt;
+        std::string error;
+        auto stream = backend_->open( request, *this, error );
+        if( !stream ) return error.empty() ? std::string( "no device opened" ) : error;
+        info_ = stream->info();
+        stream_ = std::move( stream );
+        outputCaps_ = outputCaps.value_or( AudioCaps{ info_.outputChannels, { info_.rate }, { info_.frames } } );
+        inputCaps_ = inputCaps.value_or( AudioCaps{ info_.inputChannels, { info_.rate }, { info_.frames } } );
+        setup_ = { info_.output, info_.input, info_.rate, info_.frames };
+        if( !session_ ) sampleRate_ = info_.rate; // the constructor's: the graph is made at the device's rate
+        opened_ = info_.output;
+        prepare( info_, adopt );
+        if( start )
         {
-            notice_ = opened_ + " went away" + ( name.empty() ? std::string( "; no audio device is open" ) : fixed_ ? "; the profile fixes the device, so nothing plays" : "; " + name + " plays instead" );
-            if( !fixed_ && !name.empty() ) source_ = "default";
-            opened_ = name;
-            std::fprintf( stderr, "oscairn: %s\n", notice_.c_str() );
+            if( auto why = stream_->start(); !why.empty() ) { closeStream(); return why; }
         }
+        return {};
+    }
+
+    // A device went away or came: the lists are made again, and if the one playing is gone the default plays
+    // (when the profile fixes none), or nothing does until it is back (watchDevice opens it again).
+    void AudioEngine::devicesChanged()
+    {
+        std::vector<std::string> names;
+        const auto outputs = backend_->list( false );
+        for( const bool input : { false, true } ) { for( auto& name : input ? backend_->list( true ) : outputs ) names.push_back( std::move( name ) ); names.emplace_back(); }
+        if( names != seenDevices_ ) { seenDevices_ = std::move( names ); ++deviceList_; }
+        if( !stream_ || opened_.empty() || std::find( outputs.begin(), outputs.end(), opened_ ) != outputs.end() ) return;
+        const auto gone = opened_;
+        if( fixed_ )
+            notice_ = gone + " went away; the profile fixes the device, so nothing plays";
+        else
+        {
+            const auto error = openStream( DeviceSetup{ {}, {}, setup_.rate, setup_.frames }, true );
+            const auto name = stream_ ? info_.output : std::string();
+            notice_ = gone + " went away" + ( name.empty() ? std::string( "; no audio device is open" ) : "; " + name + " plays instead" );
+            if( !name.empty() ) source_ = "default";
+            else std::fprintf( stderr, "oscairn: the default device did not open: %s\n", error.c_str() );
+            opened_ = name;
+        }
+        std::fprintf( stderr, "oscairn: %s\n", notice_.c_str() );
     }
 
     Control::AudioDevices AudioEngine::listDevices()
     {
         Control::AudioDevices d;
         const auto& config = channelMap_.configuration();
-        juce::AudioDeviceManager::AudioDeviceSetup setup;
-        devices_.getAudioDeviceSetup( setup );
-        auto* type = devices_.getCurrentDeviceTypeObject();
-        auto* current = devices_.getCurrentAudioDevice();
-        d.output = setup.outputDeviceName.toStdString();
-        if( !config.inputs.empty() ) d.input = setup.inputDeviceName.toStdString();
-        if( current ) { d.sampleRate = current->getCurrentSampleRate(); d.bufferSize = uint32_t( current->getCurrentBufferSizeSamples() ); }
+        d.output = setup_.output;
+        if( !config.inputs.empty() ) d.input = setup_.input;
+        if( stream_ ) { d.sampleRate = info_.rate; d.bufferSize = info_.frames; }
         d.source = source_; d.notice = notice_; d.fixed = fixed_;
-        auto describe = [&]( const juce::String& name, bool input ) {
-            Control::AudioDevice a{ name.toStdString(), {}, {} };
-            // The open device answers for itself; another is made to ask it, never opened.
-            std::unique_ptr<juce::AudioIODevice> probe;
-            auto* device = current && name == ( input ? setup.inputDeviceName : setup.outputDeviceName ) ? current
-                : ( probe.reset( type->createDevice( input ? juce::String() : name, input ? name : juce::String() ) ), probe.get() );
-            if( !device ) return a;
-            for( auto r : device->getAvailableSampleRates() ) if( !config.sampleRate || std::abs( r - config.sampleRate ) < .5 ) a.sampleRates.push_back( r ); // a profile's rate is the only one
-            for( auto b : device->getAvailableBufferSizes() ) if( b > 0 ) a.bufferSizes.push_back( uint32_t( b ) );
+        auto describe = [&]( const std::string& name, bool input ) {
+            Control::AudioDevice a{ name, {}, {} };
+            // The open device answers for itself; another is asked of the backend, never played.
+            const auto caps = capsOf( name, input );
+            for( auto r : caps.rates ) if( !config.sampleRate || std::abs( r - config.sampleRate ) < .5 ) a.sampleRates.push_back( r ); // a profile's rate is the only one
+            for( auto b : caps.bufferSizes ) if( b > 0 ) a.bufferSizes.push_back( b );
             return a;
         };
-        if( type )
-        {
-            for( const auto& name : type->getDeviceNames( false ) ) if( !fixed_ || name == setup.outputDeviceName ) d.outputs.push_back( describe( name, false ) );
-            if( !config.inputs.empty() )
-                for( const auto& name : type->getDeviceNames( true ) ) if( !fixed_ || name == setup.inputDeviceName ) d.inputs.push_back( describe( name, true ) );
-        }
+        for( const auto& name : backend_->list( false ) ) if( !fixed_ || name == setup_.output ) d.outputs.push_back( describe( name, false ) );
+        if( !config.inputs.empty() )
+            for( const auto& name : backend_->list( true ) ) if( !fixed_ || name == setup_.input ) d.inputs.push_back( describe( name, true ) );
         return d;
     }
 
@@ -372,22 +357,19 @@ namespace oscairn::host
         if( s.bufferSize && std::find( output.bufferSizes.begin(), output.bufferSizes.end(), *s.bufferSize ) == output.bufferSizes.end() )
             throw std::invalid_argument( std::to_string( *s.bufferSize ) + " is not a buffer size " + output.name + " offers (" + offered( output.bufferSizes ) + ")" );
 
-        juce::AudioDeviceManager::AudioDeviceSetup previous;
-        devices_.getAudioDeviceSetup( previous );
+        const auto previous = setup_;
         auto next = previous;
-        if( s.output ) next.outputDeviceName = *s.output;
-        if( s.input ) next.inputDeviceName = *s.input;
-        if( s.sampleRate ) next.sampleRate = *s.sampleRate;
-        if( s.bufferSize ) next.bufferSize = int( *s.bufferSize );
+        if( s.output ) next.output = *s.output;
+        if( s.input ) next.input = *s.input;
+        if( s.sampleRate ) next.rate = *s.sampleRate;
+        if( s.bufferSize ) next.frames = *s.bufferSize;
         // The device restarts (silent between), its start recording it; at another rate it stays
         // silent until every plugin is activated again at that rate, here.
-        auto open = [&]( const juce::AudioDeviceManager::AudioDeviceSetup& setup ) {
-            { const juce::ScopedLock lock( devices_.getAudioCallbackLock() ); adopt_ = true; }
-            auto error = devices_.setAudioDeviceSetup( setup, true ).toStdString();
-            if( error.empty() && !devices_.getCurrentAudioDevice() ) error = "no device opened";
+        auto open = [&]( const DeviceSetup& setup ) {
+            auto error = openStream( setup, true );
+            if( error.empty() && !stream_ ) error = "no device opened";
             if( error.empty() && !started_ && pendingRate_ <= 0 ) error = "it lacks the channels this engine plays";
-            { const juce::ScopedLock lock( devices_.getAudioCallbackLock() ); adopt_ = false; }
-            if( error.empty() ) { applyRate(); if( auto* d = devices_.getCurrentAudioDevice() ) opened_ = d->getName().toStdString(); }
+            if( error.empty() ) applyRate();
             return error;
         };
         notice_.clear();
@@ -395,8 +377,8 @@ namespace oscairn::host
         {
             const auto back = open( previous );
             if( !back.empty() ) opened_.clear();
-            throw std::runtime_error( next.outputDeviceName.toStdString() + " did not open: " + error +
-                ( back.empty() ? "; " + previous.outputDeviceName.toStdString() + " plays again, as it was" : "; nor did " + previous.outputDeviceName.toStdString() + " again: " + back ) );
+            throw std::runtime_error( next.output + " did not open: " + error +
+                ( back.empty() ? "; " + previous.output + " plays again, as it was" : "; nor did " + previous.output + " again: " + back ) );
         }
         if( s.output || s.input ) source_ = "user";
         // Saved as the user's, over what they chose before; never the null device's, which is no choice of theirs.
@@ -430,12 +412,13 @@ namespace oscairn::host
     {
         using namespace std::chrono;
         const auto now = steady_clock::now();
-        auto* device = devices_.getCurrentAudioDevice();
         const auto played = callbacks_.load( std::memory_order_relaxed );
         // Not watched for a while (the machine asleep, this thread held up): counted from now.
         const bool unwatched = now - std::exchange( watchedAt_, now ) > milliseconds( 250 );
-        // None open but the one this closed to open again: none to watch (a device gone, said by changeListenerCallback).
-        if( played != seenCallbacks_ || ( !device && !reopenings_ ) || ( device && !started_ ) || unwatched )
+        // The device says it is gone (cpal's error callback): no half second of silence to wait out first.
+        const bool lost = stream_ && stream_->stats().lost;
+        // None open but the one this closed to open again: none to watch (a device gone, said by devicesChanged).
+        if( ( played != seenCallbacks_ && !lost ) || ( !stream_ && !reopenings_ ) || ( stream_ && !started_ && !lost ) || unwatched )
         {
             if( played != seenCallbacks_ && reopenings_ )
             {
@@ -446,18 +429,17 @@ namespace oscairn::host
             seenCallbacks_ = played; movedAt_ = now;
             return;
         }
-        const auto period = duration<double>( device ? device->getCurrentBufferSizeSamples() / std::max( 1.0, device->getCurrentSampleRate() ) : 0. );
-        const auto limit = std::max( duration<double>( .5 ), 32 * period );
+        const auto period = duration<double>( stream_ ? info_.frames / std::max( 1.0, info_.rate ) : 0. );
+        const auto limit = lost ? duration<double>( 0. ) : std::max( duration<double>( .5 ), 32 * period );
         if( now - movedAt_ < limit || now < retryAt_ ) return;
-        if( !reopenings_ ) { devices_.getAudioDeviceSetup( stalledSetup_ ); stalledName_ = opened_; } // what is opened again, kept through tries that fail
+        if( !reopenings_ ) { stalledSetup_ = setup_; stalledName_ = opened_; } // what is opened again, kept through tries that fail
         ++reopenings_;
-        deviceNotice_ = "The audio device " + stalledName_ + " stopped (no callback for " + std::to_string( int( duration<double, std::milli>( now - movedAt_ ).count() ) ) + " ms); opening it again, try " + std::to_string( reopenings_ );
+        deviceNotice_ = "The audio device " + stalledName_ + " stopped (" + ( lost ? std::string( "it is gone" ) : "no callback for " + std::to_string( int( duration<double, std::milli>( now - movedAt_ ).count() ) ) + " ms" ) + "); opening it again, try " + std::to_string( reopenings_ );
         std::fprintf( stderr, "oscairn: %s\n", deviceNotice_.c_str() );
         notice_ = deviceNotice_;
-        devices_.closeAudioDevice();
-        const auto error = devices_.setAudioDeviceSetup( stalledSetup_, true );
-        if( auto* d = devices_.getCurrentAudioDevice() ) opened_ = d->getName().toStdString();
-        else std::fprintf( stderr, "oscairn: the audio device did not open again: %s\n", error.toRawUTF8() );
+        const auto error = openStream( stalledSetup_, true );
+        if( !stream_ ) std::fprintf( stderr, "oscairn: the audio device did not open again: %s\n", error.c_str() );
+        else if( !error.empty() ) std::fprintf( stderr, "oscairn: the audio device did not start again: %s\n", error.c_str() );
         retryAt_ = steady_clock::now() + ( reopenings_ < 3 ? milliseconds( 500 ) : milliseconds( 10000 ) );
         movedAt_ = steady_clock::now(); // its first callbacks are waited for as long again
     }
@@ -465,28 +447,32 @@ namespace oscairn::host
     void AudioEngine::service()
     {
         applyRate();
+        if( const auto generation = backend_->generation(); generation != seenGeneration_ ) { seenGeneration_ = generation; devicesChanged(); }
         watchDevice();
         session_->service();
+        pollMidiDevices();
         if( midiDevicesDirty_.exchange( false ) )
             { openMidiInputs(); openMidiOutputs(); bindSurfaces(); }
         Control::SessionStatus status;
-        if(auto* device = devices_.getCurrentAudioDevice())
+        if(stream_)
         {
-            status.audioDevice = device->getName().toStdString();
-            status.sampleRate = device->getCurrentSampleRate();
-            status.bufferSize = static_cast<uint32_t>(device->getCurrentBufferSizeSamples());
-            auto describe=[](const auto& selected,const juce::StringArray& names,const juce::BigInteger& active){
-                std::vector<Control::DeviceChannel> result;for(auto i:selected)result.push_back({i,i<static_cast<uint32_t>(names.size())?names[static_cast<int>(i)].toStdString():"Unavailable",active[static_cast<int>(i)]});return result;};
-            status.audioInputs=describe(channelMap_.configuration().inputs,device->getInputChannelNames(),device->getActiveInputChannels());
-            status.audioOutputs=describe(channelMap_.configuration().outputs,device->getOutputChannelNames(),device->getActiveOutputChannels());
-            // ALSA's underruns and overruns, CoreAudio's overload notifications; -1 where JUCE has none.
-            const auto xruns=device->getXRunCount();
-            status.audioUnderruns=xruns>=0?uint64_t(xruns):lateCallbacks_.load(std::memory_order_relaxed);
+            const auto stats=stream_->stats();
+            status.audioDevice = info_.output;
+            status.sampleRate = info_.rate;
+            status.bufferSize = info_.frames;
+            auto describe=[](const char* kind,const auto& selected,uint32_t count){
+                std::vector<Control::DeviceChannel> result;for(auto i:selected)result.push_back({i,i<count?channelName(kind,i):unavailable,i<count});return result;};
+            status.audioInputs=describe("Input",channelMap_.configuration().inputs,info_.inputChannels);
+            status.audioOutputs=describe("Output",channelMap_.configuration().outputs,info_.outputChannels);
+            // The device's underruns and overruns, where its host reports them (ALSA's); else the callbacks that came a buffer late.
+            status.audioUnderruns=stats.xruns>=0?uint64_t(stats.xruns):lateCallbacks_.load(std::memory_order_relaxed);
+            if(stats.latencyMs>0)outputLatencyMs_.store(std::max(stats.latencyMs,1000.0*info_.frames/std::max(1.0,info_.rate)),std::memory_order_relaxed);
+            if(stats.errors){const auto error=stream_->lastError();if(!error.empty()&&error!=lastDeviceError_){lastDeviceError_=error;std::fprintf(stderr,"oscairn: the audio device reported: %s\n",error.c_str());}}
         }
         status.audioDeviceList=deviceList_;
         status.audioReady=started_.load() && !reopenings_;
         if(!deviceNotice_.empty())status.notices.push_back(deviceNotice_);
-        status.cpuLoad = devices_.getCpuUsage();
+        status.cpuLoad = cpuLoad_.load(std::memory_order_relaxed);
         status.midiEventDrops=droppedMidi_.load()+droppedOut_.load();
         // shortcut: every desktop input is reported as USB; port and network kinds need the device's own input table (RFC 0012).
         for(size_t i = 0; i < midiNames_.size(); ++i) status.midiInputs.push_back({MidiEndpoint::Kind::Usb, midiSources_[i], midiNames_[i]});
@@ -502,6 +488,34 @@ namespace oscairn::host
                 for( const auto i : outputs->second ) if( i < midiOutputs_.size() ) midiOutputs_[i]->sendMessageNow( juce::MidiMessage( bytes, int( size ) ) );
         } );
         if( serviced_ ) serviced_();
+    }
+
+    void AudioEngine::run( const volatile std::sig_atomic_t& stopping )
+    {
+        loop_.run( [&] { return stopping != 0; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { contained( [this] { service(); } ); } ); // control ticks are independent of the panel's repaint rate
+    }
+
+    void AudioEngine::pump( std::chrono::milliseconds duration )
+    {
+        const auto until = ControlLoop::Clock::now() + duration;
+        loop_.run( [&] { return ControlLoop::Clock::now() >= until; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { contained( [this] { service(); } ); } );
+    }
+
+    // JUCE's device list notifications need its message loop, which the engine no longer runs: the devices are looked at once a second
+    // instead (shortcut: until the MIDI devices move off JUCE, which has its own way of hearing them come and go).
+    void AudioEngine::pollMidiDevices()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if( channelMap_.configuration().nullDevice || now < midiPolledAt_ ) return;
+#ifdef __linux__
+        if( rawMidi_ ) return; // its reader says it itself
+#endif
+        midiPolledAt_ = now + std::chrono::seconds( 1 );
+        std::vector<std::string> seen;
+        for( const auto& info : juce::MidiInput::getAvailableDevices() ) seen.push_back( "i" + info.identifier.toStdString() );
+        for( const auto& info : juce::MidiOutput::getAvailableDevices() ) seen.push_back( "o" + info.identifier.toStdString() );
+        if( midiSeen_ && *midiSeen_ != seen ) midiDevicesDirty_ = true;
+        midiSeen_ = std::move( seen );
     }
 
     void AudioEngine::bindSurfaces()
@@ -747,19 +761,18 @@ namespace oscairn::host
         return in.source;
     }
 
-    void AudioEngine::audioDeviceAboutToStart( juce::AudioIODevice* device )
+    void AudioEngine::prepare( const StreamInfo& info, bool adopt )
     {
         const auto& config=channelMap_.configuration();
-        const auto inputMask=device->getActiveInputChannels(),outputMask=device->getActiveOutputChannels();
-        const double rate=device->getCurrentSampleRate();
+        const double rate=info.rate;
         // A device chosen, or one opened when the last went away and the profile fixes none, is the one played from now on.
-        if(adopt_ || !fixed_){initialDevice_=device->getName().toStdString();initialInputs_=device->getInputChannelNames();initialOutputs_=device->getOutputChannelNames();}
-        bool valid=rate>0 && device->getName().toStdString()==initialDevice_ &&
-            device->getInputChannelNames()==initialInputs_ && device->getOutputChannelNames()==initialOutputs_;
-        for(uint32_t i=0;i<ChannelMap::required(config.inputs);++i)valid=valid && inputMask[static_cast<int>(i)];
-        const auto required=(!config.explicitOutputs && initialOutputs_.size()==1)?1:std::max(ChannelMap::required(config.outputs),config.deviceChannels);
-        for(uint32_t i=0;i<required;++i)valid=valid && outputMask[static_cast<int>(i)];
-        outputLatencyMs_=(device->getOutputLatencyInSamples()+device->getCurrentBufferSizeSamples())*1000.0/device->getCurrentSampleRate();
+        if(adopt || !fixed_){initialDevice_=info.output;initialInputs_=info.inputChannels;initialOutputs_=info.outputChannels;}
+        bool valid=rate>0 && info.output==initialDevice_ && info.inputChannels==initialInputs_ && info.outputChannels==initialOutputs_;
+        for(uint32_t i=0;i<ChannelMap::required(config.inputs);++i)valid=valid && i<info.inputChannels;
+        const auto required=(!config.explicitOutputs && initialOutputs_==1)?1:std::max(ChannelMap::required(config.outputs),config.deviceChannels);
+        for(uint32_t i=0;i<required;++i)valid=valid && i<info.outputChannels;
+        // Until the device says what it is (its first callbacks, service()): a block and one more.
+        outputLatencyMs_=2000.0*info.frames/std::max(1.0,rate);
         lastCallback_=0;lateCallbacks_=0;realtime_=false;
         oscairn::holdCpuWakeLatency(true); // while the device runs: no core sleeps deeply between blocks (RFC 0045)
         if(session_)session_->audioStarted(); // the constructor's first start: the session starts warming up when made
@@ -769,13 +782,13 @@ namespace oscairn::host
         started_=valid && !moved;
     }
 
-    void AudioEngine::audioDeviceIOCallbackWithContext( const float* const* inputs, int numInputs, float* const* outputs, int numOutputs, int numSamples,
-                                                   const juce::AudioIODeviceCallbackContext& )
+    void AudioEngine::process( const float* const* inputs, uint32_t numInputsU, float* const* outputs, uint32_t numOutputsU, uint32_t numSamplesU )
     {
+        const int numInputs=int(numInputsU),numOutputs=int(numOutputsU),numSamples=int(numSamplesU);
         if(numSamples<=0)return;
         callbacks_.store(callbacks_.load(std::memory_order_relaxed)+1,std::memory_order_relaxed); // this thread's alone
 #ifdef __linux__
-        // JUCE's ALSA thread is not real-time; once per device start it takes the engine's place in
+        // The device's thread is not real-time; once per device start it takes the engine's place in
         // RFC 0035's priority table (CoreAudio's thread on macOS already is).
         if(!realtime_){realtime_=true;oscairn::worker::makeRealtime(1e6*numSamples/sampleRate_,oscairn::worker::priority::engineAudio);}
 #endif
@@ -830,6 +843,9 @@ namespace oscairn::host
         lastBlockStart_ = blockSample_;
         blockSample_ += numSamples;
         // engine.timing: the block's start (the clock read above) and end, on the same clock (CLOCK_MONOTONIC on Linux, to the microsecond; mach_absolute_time on macOS).
-        session_->blockTimes(int64_t(now*1e9),int64_t(juce::Time::getMillisecondCounterHiRes()*1e6),int64_t(1e9*numSamples/sampleRate_));
+        const double end=juce::Time::getMillisecondCounterHiRes()*0.001;
+        session_->blockTimes(int64_t(now*1e9),int64_t(end*1e9),int64_t(1e9*numSamples/sampleRate_));
+        // The callback's share of its block, smoothed over about twenty (status cpuLoad).
+        cpuLoad_.store(cpuLoad_.load(std::memory_order_relaxed)*.95+.05*(end-now)*sampleRate_/numSamples,std::memory_order_relaxed);
     }
 }

@@ -1,5 +1,5 @@
 # The desktop app: oscairn-ui, the Rust UI (docs/rust-ui.md), is the program. It starts the engine found beside it
-# (oscairn-engine, with the worker and scan helpers, plugins/ and themes/) and stops it on quit. This target puts them
+# (oscairn-engine, with the worker and scan helpers, the audio device library, plugins/ and themes/) and stops it on quit. This target puts them
 # together in the build folder as an install puts them: macOS, app/Oscairn.app, whose main executable is oscairn-ui and
 # whose engine has no Dock icon (hosts/engine/Info.plist, LSUIElement); elsewhere the folder app/. The icons are
 # embedded by the UI (ui/slint); the data folders themes/ and profiles/ are in hosts/common.
@@ -22,11 +22,12 @@ add_custom_target(oscairn_standalone ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-scan> "${app_programs}/oscairn-plugin-scan"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn_engine_host> "${app_programs}/oscairn-engine"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-worker> "${app_programs}/oscairn-plugin-worker"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OSCAIRN_AUDIO_DEVICE_LIBRARY}" "${app_programs}/"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes" "${app_programs}/themes"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${bundled_plugin_files} "${app_programs}/plugins"
     COMMENT "Oscairn: the desktop app's programs"
     VERBATIM)
-add_dependencies(oscairn_standalone oscairn-plugin-scan oscairn_engine_host oscairn-plugin-worker ${bundled_plugins})
+add_dependencies(oscairn_standalone oscairn-plugin-scan oscairn_engine_host oscairn-plugin-worker oscairn_audio_device ${bundled_plugins})
 # The Rust UI, which the top level orders to build first.
 if(OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET oscairn_standalone POST_BUILD

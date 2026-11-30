@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The engine's control socket as the engine serves it (hosts/engine/Pump.h on JUCE's message
-// thread, with the session serviced on a 5 ms timer as AudioEngine does), without an audio
+// The engine's control socket as the engine serves it (hosts/engine/Pump.h on the main loop,
+// hosts/audio/ControlLoop.h, with the session serviced every 5 ms as AudioEngine does), without an audio
 // device: a request is answered as soon as it arrives, not at the next tick; what one client
 // changes reaches the others at once; and an idle engine does not spin. It prints what it measured.
 #include "../Pump.h"
+#include "../../audio/ControlLoop.h"
 #include "../../../core/test-support/relaxed.h"
 #include "oscairn/session.h"
-#include <juce_events/juce_events.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -30,20 +30,11 @@ namespace
         rusage use{}; getrusage(RUSAGE_SELF, &use);
         return double(use.ru_utime.tv_sec + use.ru_stime.tv_sec) + double(use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1e6;
     }
-    // The session serviced every 5 ms on the message thread, then what changed sent, as AudioEngine's timer does.
-    struct Service : juce::Timer
-    {
-        Session& session; host::Pump& pump;
-        Service(Session& s, host::Pump& p) : session(s), pump(p) { startTimer(5); }
-        ~Service() override { stopTimer(); }
-        void timerCallback() override { session.service(); pump.poll(); }
-    };
 }
 
 int main(int argc, char** argv)
 {
     const bool timing = !(argc > 1 && std::strcmp(argv[1], "--no-timing") == 0) && !oscairn::test::relaxed(); // sanitizers, CI's virtual machines: behavior only
-    juce::ScopedJuceInitialiser_GUI juce;
     int failures = 0;
     auto check = [&](bool ok, const std::string& what) { if(!ok) { std::fprintf(stderr, "FAIL: %s\n", what.c_str()); ++failures; } };
     char folder[] = "/tmp/oscairn-pump-XXXXXX";
@@ -54,8 +45,8 @@ int main(int argc, char** argv)
         LocalServer server(session);
         server.listen(path);
         volatile std::sig_atomic_t stopping = 0;
-        host::Pump pump(server, false, stopping);
-        Service service(session, pump);
+        host::ControlLoop loop;
+        host::Pump pump(server, false, stopping, [&] { loop.wake(); });
         std::atomic<bool> done = false;
         std::vector<double> trips; double pushed = -1, idle = -1;
         std::thread client([&] {
@@ -93,7 +84,8 @@ int main(int argc, char** argv)
             catch(const std::exception& e) { std::fprintf(stderr, "FAIL: client: %s\n", e.what()); ++failures; }
             done = true;
         });
-        while(!done) juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+        // The session serviced every 5 ms on this thread, then what changed sent, as AudioEngine's loop does; a request wakes it.
+        loop.run([&] { return done.load(); }, std::chrono::milliseconds(5), [&] { pump.poll(); }, [&] { session.service(); pump.poll(); });
         client.join();
         if(!trips.empty())
         {

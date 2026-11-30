@@ -82,6 +82,7 @@ if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)
             message(FATAL_ERROR "The desktop app and engine need libcurl's development files on Linux, for HTTPS to package repositories (Debian and Ubuntu: sudo apt-get install libcurl4-openssl-dev)")
         endif()
     endif()
+    add_subdirectory(audio-device)
     add_subdirectory(audio)
     add_subdirectory(engine)
     # A MIDI monitor, to read what a controller sends (RFC 0024's controller profiles).

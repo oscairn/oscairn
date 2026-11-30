@@ -22,7 +22,7 @@ configure_file("${OSCAIRN_PROFILE_HEADER}.tmp" "${OSCAIRN_PROFILE_HEADER}" COPYO
 add_library(oscairn_standalone_profiles INTERFACE)
 target_include_directories(oscairn_standalone_profiles INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/profile_data")
 
-add_library(oscairn_audio_host STATIC AudioEngine.cpp ControllerPorts.cpp ControllerSurfaces.cpp ../common/Profile.cpp ../common/DesktopProfile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
+add_library(oscairn_audio_host STATIC AudioEngine.cpp CpalBackend.cpp ControllerPorts.cpp ControllerSurfaces.cpp ../common/Profile.cpp ../common/DesktopProfile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
 # HTTPS: libcurl, except on macOS an ephemeral NSURLSession of its own, which keeps no cache on disk.
 if(APPLE)
     target_sources(oscairn_audio_host PRIVATE WebTransport_mac.mm)
@@ -34,9 +34,11 @@ endif()
 # JUCE gets no curl or web browser of its own (what is left of it here is the audio and MIDI devices).
 target_compile_definitions(oscairn_audio_host PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 # The core's JSON parser, for the profile and app manifest readers (Json.h).
-target_include_directories(oscairn_audio_host SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/core/control/third_party)
-target_compile_definitions(oscairn_audio_host PRIVATE OSCAIRN_AUDIO_BUFFER_FRAMES=${OSCAIRN_AUDIO_BUFFER_FRAMES})
-target_link_libraries(oscairn_audio_host PUBLIC oscairn_control oscairn_hardware juce::juce_audio_devices PRIVATE oscairn_standalone_profiles)
+target_include_directories(oscairn_audio_host SYSTEM PUBLIC ${PROJECT_SOURCE_DIR}/core/control/third_party)
+target_compile_definitions(oscairn_audio_host PRIVATE OSCAIRN_AUDIO_BUFFER_FRAMES=${OSCAIRN_AUDIO_BUFFER_FRAMES} OSCAIRN_AUDIO_DEVICE_LIB_PATH="${OSCAIRN_AUDIO_DEVICE_LIBRARY}")
+target_include_directories(oscairn_audio_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio-device/include)
+add_dependencies(oscairn_audio_host oscairn_audio_device)
+target_link_libraries(oscairn_audio_host PUBLIC oscairn_control oscairn_hardware juce::juce_audio_devices PRIVATE oscairn_standalone_profiles ${CMAKE_DL_LIBS})
 target_compile_options(oscairn_audio_host PRIVATE -Wall -Wextra)
 # HTTPS on Linux through libcurl (WebTransport.cpp); macOS uses the system's.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -90,6 +92,19 @@ add_dependencies(oscairn_audio_devices_test oscairn_step_sequencer oscairn_basic
 add_test(NAME engine-audio-devices COMMAND oscairn_audio_devices_test $<TARGET_FILE_DIR:oscairn_step_sequencer>)
 add_test(NAME engine-audio-devices-worker COMMAND oscairn_audio_devices_test $<TARGET_FILE_DIR:oscairn_step_sequencer> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(engine-audio-devices engine-audio-devices-worker PROPERTIES TIMEOUT 60)
+# The audio device library (hosts/audio-device) loads and has this engine's table; no device is touched.
+add_executable(oscairn_cpal_library_test cpal_library_test.cpp)
+set_target_properties(oscairn_cpal_library_test PROPERTIES OUTPUT_NAME "oscairn-cpal-library-test")
+target_link_libraries(oscairn_cpal_library_test PRIVATE oscairn_audio_host)
+add_test(NAME engine-audio-device-library COMMAND oscairn_cpal_library_test)
+set_tests_properties(engine-audio-device-library PROPERTIES TIMEOUT 30)
+# The callback allocates nothing (operator new forbidden while it runs), on a null device.
+add_executable(oscairn_callback_allocation_test callback_allocation_test.cpp)
+set_target_properties(oscairn_callback_allocation_test PROPERTIES OUTPUT_NAME "oscairn-callback-allocation-test")
+target_link_libraries(oscairn_callback_allocation_test PRIVATE oscairn_audio_host oscairn_control_json)
+add_dependencies(oscairn_callback_allocation_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
+add_test(NAME engine-callback-allocation COMMAND oscairn_callback_allocation_test $<TARGET_FILE_DIR:oscairn_step_sequencer>)
+set_tests_properties(engine-callback-allocation PROPERTIES TIMEOUT 120)
 # A device that stops calling back opened again, on the test's null devices: no audio or MIDI device is opened.
 add_executable(oscairn_audio_recovery_test)
 set_target_properties(oscairn_audio_recovery_test PROPERTIES OUTPUT_NAME "oscairn-audio-recovery-test")

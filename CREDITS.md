@@ -66,6 +66,13 @@ authoritative.
   `audio-lines.svg` `d4ff831aee48c9d1fb7ace29409aa67b4989ce3b71b3bc119391a90235369a8a`,
   `settings.svg` `84c7db2736977ab865c2ca0b10684d8741551a734429c49c9495498837711fa2`.
 
+## Audio devices
+
+- **cpal:** the RustAudio contributors ([cpal](https://github.com/RustAudio/cpal), Apache-2.0).
+  The engine's audio devices (`hosts/audio-device`) are built on it, with its dependencies
+  (ALSA bindings on Linux, Core Audio bindings on macOS), fetched by cargo as the Rust UI's
+  crates are; the device bundle lists them in `oscairn-ui-crates`.
+
 ## Sample decoding
 
 - **samplepack:** the Oscairn contributors ([oscairn/samplepack](https://github.com/oscairn/samplepack),

@@ -240,11 +240,9 @@ namespace oscairn
         };
         ExportJobs& exportJobs() { static ExportJobs jobs; return jobs; }
         // The copy: OSCAIRN_EXPORT_DELAY_MS slows each 64 KiB chunk (the tests' way to have a long copy).
-        void runExport(const std::shared_ptr<ExportJob>& job, const std::filesystem::path& from, const std::filesystem::path& hidden, const std::filesystem::path& to)
+        void runExport(const std::shared_ptr<ExportJob>& job, const std::filesystem::path& from, const std::filesystem::path& hidden, const std::filesystem::path& to, std::chrono::milliseconds delay)
         {
             namespace fs = std::filesystem;
-            const auto* slow = std::getenv("OSCAIRN_EXPORT_DELAY_MS");
-            const auto delay = std::chrono::milliseconds(slow ? std::atoi(slow) : 0);
             try
             {
                 fs::create_directory(hidden);
@@ -265,13 +263,18 @@ namespace oscairn
                         if(delay.count()) std::this_thread::sleep_for(delay);
                     }
                 }
-                if(job->cancel) throw std::runtime_error("cancelled");
-                std::error_code ec;
-                if(fs::exists(to, ec)) throw std::runtime_error("a folder of that name is already there");
-                fs::rename(hidden, to);
-                std::lock_guard l(job->m);
-                job->state = "done";
-                job->folder = to.string();
+                // The cancel flag is set under the job's lock, so a cancel lands either before this (nothing is renamed into
+                // place) or after (the export is done, and a cancel then changes nothing).
+                std::string refused;
+                {
+                    std::lock_guard l(job->m);
+                    std::error_code ec;
+                    if(job->cancel) refused = "cancelled";
+                    else if(fs::exists(to, ec)) refused = "a folder of that name is already there";
+                    else { fs::rename(hidden, to, ec); if(ec) refused = "the copy could not be put in place: " + ec.message(); }
+                    if(refused.empty()) { job->state = "done"; job->folder = to.string(); }
+                }
+                if(!refused.empty()) throw std::runtime_error(refused);
             }
             catch(const std::exception& e)
             {
@@ -1030,7 +1033,9 @@ namespace oscairn
                 job->total=total;
                 const auto id=jobs.next++;
                 jobs.jobs[id]=job;
-                job->worker=std::thread(runExport,job,fs::path(it->folder),into/(".exporting-"+std::to_string(id)+" "+to.filename().string()),to);
+                // Read here, on the request's thread: a test sets it around this call, and a thread reading it later would race that.
+                const auto* slow=std::getenv("OSCAIRN_EXPORT_DELAY_MS");
+                job->worker=std::thread(runExport,job,fs::path(it->folder),into/(".exporting-"+std::to_string(id)+" "+to.filename().string()),to,std::chrono::milliseconds(slow?std::atoi(slow):0));
                 return "{\"job\":"+std::to_string(id)+'}';
             }
             if(method=="record.exportJob" || method=="record.exportCancel") {
@@ -1039,7 +1044,7 @@ namespace oscairn
                 std::shared_ptr<ExportJob> job;
                 const auto id=uint32_t(integer(member(p,"job")));
                 {std::lock_guard lock(jobs.m);const auto at=jobs.jobs.find(id);if(at==jobs.jobs.end())throw Failure{-32602,"no such export"};job=at->second;}
-                if(method=="record.exportCancel"){job->cancel=true;return R"({"accepted":true})";}
+                if(method=="record.exportCancel"){std::lock_guard l(job->m);job->cancel=true;return R"({"accepted":true})";}
                 return exportJson(id,*job);
             }
             if(method=="library.export") {

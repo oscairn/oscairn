@@ -173,11 +173,15 @@ int main(int argc,char** argv){try{
         const auto d=measure(m,Case::Device,"device out of core time");
         check(d.apart,std::string(name(m))+": the parts on lanes of their own");
         leadKept(m,d,"device out of core time");
-        const auto o=measure(m,Case::OwnLane,"lead's own lane over");
+        // The lead's own lane is over its time by design, so its voices go by its measured time: a machine that starved
+        // the piano's worker (lost blocks, a lane held off a core) slows the lead's too, unseen by the lead's own counters
+        // (CI macOS, #350). Measured again, up to twice, until neither part was starved.
+        auto o=measure(m,Case::OwnLane,"lead's own lane over");
+        for(int again=0;again<2 && !(o.calm() && o.heldOff==0);++again)o=measure(m,Case::OwnLane,"lead's own lane over, again");
         check(o.leadGave>=1,std::string(name(m))+": the lead gives up its own voices for its own lane");
         std::printf("  piano gave up %llu for its own lane, %llu across lanes; held off a core: piano %llu, lead %llu blocks\n",(unsigned long long)o.pianoOwn,(unsigned long long)o.pianoAcross,(unsigned long long)o.pianoHeld,(unsigned long long)o.leadHeld);
         premised(o.pianoLost+o.leadLost+o.pianoHeld+o.leadHeld==0,o.pianoAcross==0,std::string(name(m))+": the piano, on another lane, loses nothing for the lead's");
-        premised(o.leadLost==0,o.leadLeft>=2,std::string(name(m))+": the lead keeps its held keys");
+        premised(o.calm() && o.heldOff==0,o.leadLeft>=2,std::string(name(m))+": the lead keeps its held keys");
     }
     leadKept(Mode::Plugin,measure(Mode::Plugin,Case::NoReport,"piano without the report"),"piano without the report");
     {

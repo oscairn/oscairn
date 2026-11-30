@@ -222,10 +222,9 @@ program, else `share/oscairn/apps`) for the memory an always-available app reser
 (`SessionSetup.cpp`); none ships.
 
 `-DOSCAIRN_STANDALONE=ON` builds both the desktop and helper. To build only the live
-engine, use `-DOSCAIRN_ENGINE=ON`. Both options default to OFF. JUCE is downloaded for
-these hosts, while core and renderer builds need no JUCE. Linux and macOS are supported.
+engine, use `-DOSCAIRN_ENGINE=ON`. Both options default to OFF. Their audio and MIDI devices are Rust crates (`audio-device/`) cargo fetches, and no JUCE. Linux and macOS are supported.
 On Linux they also need libcurl's development files, for HTTPS to package repositories
-(Debian and Ubuntu: `libcurl4-openssl-dev`), besides JUCE's own Linux dependencies; configuring
+(Debian and Ubuntu: `libcurl4-openssl-dev`), and ALSA's (`libasound2-dev`); configuring
 stops and says so when they are missing.
 
 Opening the built app starts the engine automatically (`oscairn-ui`, which runs it from beside itself). The macOS bundle

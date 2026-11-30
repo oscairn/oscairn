@@ -62,9 +62,9 @@ The tests' sampler, a small plugin built from [core/engine/tests/test_sampler.cp
 The renderer writes an offline WAV; it does not open an audio device. Socket tests need
 permission to bind local sockets. For live output build the [desktop/helper](../hosts/README.md).
 For LV2 add `-DOSCAIRN_LV2=ON` and install Lilv/LV2 development packages as described in
-the [LV2 guide](../core/lv2-host/README.md). The default build does not require JUCE, but it does require Rust (see below).
-`-DOSCAIRN_MODULAR=ON` (implied by `OSCAIRN_STANDALONE`) also builds the
-[Modular instrument](../plugins/modular/README.md), which downloads and links JUCE.
+the [LV2 guide](../core/lv2-host/README.md). No build needs JUCE but one: it requires Rust (see below), and
+`-DOSCAIRN_MODULAR=ON` also builds the
+[Modular instrument](../plugins/modular/README.md), which downloads and links JUCE (the release builds pass it).
 
 Every configuration needs Rust 1.95.0 through rustup (`tools/install-rust.sh`): the sample pack
 library and the engine core are built with cargo. The engine core, which holds the engine thread's
@@ -532,8 +532,7 @@ errors, resource limits and routing. There is no WebSocket or gRPC endpoint toda
 
 A custom C++ host owns its device and threads. Construct/control/service `Session` on
 one control thread, call `process` on one audio thread, and stop processing before
-teardown. The core does not open ALSA/JACK/CoreAudio itself. Current live hosts use JUCE's
-device layer; Buildroot uses the Linux host. See [host configuration](../hosts/README.md)
+teardown. The core does not open ALSA/JACK/CoreAudio itself. The live hosts use the audio device library (cpal and midir, `hosts/audio-device`); Buildroot uses the Linux host. See [host configuration](../hosts/README.md)
 for rate, buffer and channel mapping and [OS instructions](../os/README.md) for the image.
 
 Keep physical-control state (absolute position, relative encoder deltas, pickup/soft

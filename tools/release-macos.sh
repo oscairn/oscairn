@@ -33,7 +33,7 @@ if [ -n "${OSCAIRN_KEEP_CARGO:-}" ] && [ -d "$build" ]; then
 else
 	rm -rf "$build"
 fi
-cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON \
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_MODULAR=ON \
 	-DOSCAIRN_UI=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 -DOSCAIRN_SOURCE_COMMIT="$commit"
 cmake --build "$build" --target oscairn_standalone oscairn_ui oscairn-sign
 
@@ -60,7 +60,7 @@ done
 licenses=$app/Contents/Resources/Licenses
 mkdir -p "$licenses"
 . "$here/release-licenses.sh"
-copy_licenses "$licenses" "$build/_deps/juce-src"
+copy_licenses "$licenses" "$build/_deps"
 cat > "$licenses/SOURCE.txt" << EOF
 Oscairn $version is free software: you can redistribute it and/or modify it under the terms of
 the GNU Affero General Public License, version 3 or later (Oscairn-AGPL-3.0.txt). It comes with
@@ -68,7 +68,7 @@ NO WARRANTY.
 
 Its complete source code, and the script that built this app (tools/release-macos.sh), are at
 https://github.com/oscairn/oscairn/tree/$commit
-JUCE 9.0.4, which it is built with, is at https://github.com/juce-framework/JUCE/tree/9.0.4
+The Modular instrument is built with JUCE 9.0.4 (https://github.com/juce-framework/JUCE/tree/9.0.4)
 
 The packages that come with it, in Oscairn.app/Contents/Resources/Preinstalled, are each under
 their own license: Packages/<package ID>/ holds each one's license texts and notices, and

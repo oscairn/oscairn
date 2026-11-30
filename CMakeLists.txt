@@ -12,7 +12,7 @@ endif()
 # The commit a release is built from (tools/release-macos.sh sets it), for About; empty: a development build.
 set(OSCAIRN_SOURCE_COMMIT "" CACHE STRING "The commit this build's source is, for a release; empty for a development build")
 if(APPLE)
-    enable_language(OBJCXX) # the CLAP host's plugin windows (core/clap-host/src/Window.mm), and JUCE
+    enable_language(OBJCXX) # the CLAP host's plugin windows (core/clap-host/src/Window.mm), and Modular's JUCE
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -21,10 +21,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON) # the static core libraries link into Oscairn.clap, a shared module (thread_local needs it)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# The JUCE desktop app and audio/MIDI helper. Off by default: these download JUCE
-# and need platform device libraries. The core never depends on JUCE.
-option(OSCAIRN_STANDALONE "Build the desktop app (downloads JUCE)" OFF)
-option(OSCAIRN_ENGINE "Build the separate audio/MIDI engine helper (downloads JUCE)" OFF)
+# The desktop app's programs and the audio/MIDI engine. Off by default: they need platform device
+# libraries. Modular is the one component that downloads JUCE (its upstream engine uses it), only
+# with OSCAIRN_MODULAR; a build without it fetches no JUCE.
+option(OSCAIRN_STANDALONE "Build the desktop app's programs (the engine, with the Rust UI: OSCAIRN_UI)" OFF)
+option(OSCAIRN_ENGINE "Build the separate audio/MIDI engine helper" OFF)
 option(OSCAIRN_MODULAR "Build the Modular instrument plugin (downloads JUCE)" OFF)
 option(OSCAIRN_LV2 "Enable LV2 hosting (requires Lilv and LV2 development packages)" OFF)
 # Optional hardware is compiled out of products without it: on for an image whose profile has a
@@ -40,13 +41,7 @@ set(OSCAIRN_LV2_SOURCE_DIR "" CACHE PATH "Optional LV2 source checkout for unmod
 
 enable_testing()
 
-# JUCE, for the app, the engine and Modular, declared once here so every user gets the same
-# copy; fetched only by a component that needs it.
 include(FetchContent)
-FetchContent_Declare(JUCE
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 9.0.4
-    GIT_SHALLOW ON)
 
 # Oscairn Sample Packs and waveforms (github.com/oscairn/samplepack, MIT): the one reader of .osp
 # and .owf files for the host and the Sampler, in Rust behind a C interface, at a pinned commit.
@@ -75,7 +70,7 @@ add_subdirectory(core)
 add_subdirectory(devices/roland-fantom0)
 add_subdirectory(plugins)
 add_subdirectory(hosts)
-# The UI in Rust (docs/rust-ui.md), replacing the JUCE app's screens one by one. Off by default:
+# The UI in Rust (docs/rust-ui.md), the desktop app and the device's screens. Off by default:
 # cargo downloads its crates (Slint) on the first build.
 option(OSCAIRN_UI "Build the Rust UI, oscairn-ui (downloads its crates)" OFF)
 if(OSCAIRN_UI)
@@ -86,7 +81,7 @@ if(OSCAIRN_UI)
 endif()
 
 # Every test runs with a home, a data folder and a settings folder of its own under the build tree, so no
-# test reads or writes the real ones (~/Library/Application Support/Oscairn): HOME (and so JUCE's "~" and
+# test reads or writes the real ones (~/Library/Application Support/Oscairn): HOME (and so "~" and
 # the engine's fallback) is one shared empty folder, build/test-home. The test-home-clear fixture empties
 # it and build/test-data before the first test; test-home-empty runs after the last and fails when
 # anything appeared in build/test-home. A test that names its own OSCAIRN_* folder keeps it.

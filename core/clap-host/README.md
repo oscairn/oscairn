@@ -22,7 +22,7 @@ build/core/clap-host/kick-clap-scan build/plugins/oscairn-basic-synth.clap
 ```
 
 The raw host can also be built with `cmake -S core/clap-host -B build-clap`.
-Oscairn's app uses JUCE 9 via `OSCAIRN_STANDALONE=ON`;
+Oscairn's app is built with `OSCAIRN_STANDALONE=ON`;
 see [host instructions](../../hosts/README.md).
 
 ## Processing and lifecycle

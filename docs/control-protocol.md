@@ -74,7 +74,7 @@ are silent; missing required output buffers fail and silence supplied outputs.
 
 `session.status.audioInputs` and `.audioOutputs` list logical channels in order, each as
 `{"deviceChannel":4,"name":"Output 5","available":true}`. `audioReady` reports whether
-the current device/rate/channel layout can run. The JUCE adapter reports unavailable
+the current device/rate/channel layout can run. The audio adapter reports unavailable
 selected channels and does not redirect them. Layout/device changes require restarting
 the helper; UI configuration and runtime device switching remain future work. Older
 servers lack these fields/capability; the current RemoteControl retains their stereo
@@ -503,8 +503,7 @@ the first poll. Re-subscribing does not discard already unread changes.
   engine's own thread woke late, which is heard only if the device underruns too. A block
   can count both as a plugin's own overrun and as silent. `audioUnderruns` is that counter: the audio device's
   underruns and overruns since it last started, as the platform reports them (ALSA's xruns on
-  Linux, CoreAudio's processor-overload notifications on macOS, through JUCE's
-  `getXRunCount`); where a device reports none, the callbacks that arrived more than one
+  Linux, through cpal's xrun errors; none from Core Audio); where a device reports none, the callbacks that arrived more than one
   buffer late. It is 0 without device I/O. Without device I/O, names are empty and the session
   reports its configured sample rate and maximum block size. `graphEventDrops` counts
   destination events discarded by graph merge or note-ownership overflow. If a destination

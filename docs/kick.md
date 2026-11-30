@@ -82,7 +82,7 @@ cross-compiled build is the tested Linux path.
 
 `os/build.sh` builds the QEMU image (needs Docker; see [os/](../os/README.md)). To use the
 KICK's profile, set `OSCAIRN_ARGS="--profile kick"` in `/etc/default/oscairn` (in the image's
-overlay, `os/buildroot/board/common/session-juce-x11/etc/default/oscairn`, before building).
+overlay, `os/buildroot/board/common/session/etc/default/oscairn`, before building).
 
 Two things to change for an emulator of the KICK's hardware, neither tried yet:
 

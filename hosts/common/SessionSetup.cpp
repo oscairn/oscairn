@@ -4,12 +4,18 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <pwd.h>
+#include <unistd.h>
 
 namespace oscairn::standalone
 {
     namespace
     {
-        juce::File captureFile(const juce::File& configuration) { return configuration.getChildFile("capture"); }
+        namespace fs = std::filesystem;
+        fs::path captureFile(const fs::path& configuration) { return configuration / "capture"; }
 
         // The capture buffer's choices (issue #19): Off, 10, 15, 30, 60 or 120 seconds, at most the
         // device's maximum. A value between them (a saved length from before the setting) snaps down
@@ -64,10 +70,9 @@ namespace oscairn::standalone
                                   profile.compute.captureBufferMax > 0 ? std::min( long( profile.compute.captureBufferMax ), 3600l ) : 120 );
     }
 
-    void applyDeviceProfile(host::AudioConfiguration& audio, const Profile& profile, const juce::File& program)
+    void applyDeviceProfile(host::AudioConfiguration& audio, const Profile& profile, const fs::path& program)
     {
         if(!profile.platform.runtime.empty()) return;
-        juce::ignoreUnused(program);
         if(audio.bufferFrames == 0 && profile.audio.block > 0) audio.bufferFrames = uint32_t(profile.audio.block);
         if(audio.inputDevice.empty() && audio.outputDevice.empty() && !audio.explicitOutputs && audio.inputs.empty() && !audio.deviceChannels && !audio.sampleRate)
             profile.configureAudio(audio);
@@ -76,9 +81,10 @@ namespace oscairn::standalone
         {
 #if OSCAIRN_ROLAND_FANTOM0
             if(audio.panelDevice.empty()) audio.panelDevice = profile.panel.device;
-            if(audio.panelMap.empty()) audio.panelMap = juce::File::isAbsolutePath(profile.panel.map) ? profile.panel.map
-                : program.getParentDirectory().getSiblingFile("share/oscairn/panels").getChildFile(profile.panel.map).getFullPathName().toStdString();
+            if(audio.panelMap.empty()) audio.panelMap = fs::path(profile.panel.map).is_absolute() ? profile.panel.map
+                : (program.parent_path().parent_path() / "share/oscairn/panels" / profile.panel.map).lexically_normal().string();
 #else
+            (void)program;
             std::fprintf(stderr, "oscairn: %s's panel is not read: this build has no reader for it (OSCAIRN_ROLAND_FANTOM0)\n", profile.name.c_str());
 #endif
         }
@@ -124,30 +130,42 @@ namespace oscairn::standalone
         set("OSCAIRN_WORKER_AUDIO_CORES", join(c.workerAudioCores));
     }
 
-    double readCaptureSeconds(const juce::File& configuration, const Profile& profile)
+    double readCaptureSeconds(const fs::path& configuration, const Profile& profile)
     {
-        const auto saved = captureFile(configuration).loadFileAsString().trim();
-        if(saved.isNotEmpty() && saved.containsOnly("0123456789.")) return discreteCaptureSeconds(saved.getDoubleValue(), profile.compute.captureBufferMax);
+        std::string saved;
+        if(std::ifstream in(captureFile(configuration), std::ios::binary); in) saved.assign(std::istreambuf_iterator<char>(in), {});
+        const auto first = saved.find_first_not_of(" \t\r\n"), last = saved.find_last_not_of(" \t\r\n");
+        saved = first == std::string::npos ? std::string() : saved.substr(first, last - first + 1);
+        if(!saved.empty() && saved.find_first_not_of("0123456789.") == std::string::npos) return discreteCaptureSeconds(std::strtod(saved.c_str(), nullptr), profile.compute.captureBufferMax);
         if(profile.compute.captureSeconds >= 0) return discreteCaptureSeconds(profile.compute.captureSeconds, profile.compute.captureBufferMax); // the device's own
         return discreteCaptureSeconds(30, profile.compute.captureBufferMax); // issue #19's default
     }
 
-    void writeCaptureSeconds(const juce::File& configuration, double seconds)
+    void writeCaptureSeconds(const fs::path& configuration, double seconds)
     {
-        configuration.createDirectory();
-        captureFile(configuration).replaceWithText(juce::String(seconds, 0) + "\n");
+        std::error_code ec;
+        fs::create_directories(configuration, ec);
+        const auto file = captureFile(configuration);
+        auto temporary = file; temporary += ".tmp";
+        char text[64]; std::snprintf(text, sizeof text, "%.0f\n", seconds);
+        { std::ofstream out(temporary, std::ios::binary | std::ios::trunc); out << text; if(!out) return; }
+        fs::rename(temporary, file, ec);
     }
 
-    juce::File configurationFolder()
+    fs::path configurationFolder()
     {
-        if(const auto env = juce::SystemStats::getEnvironmentVariable("OSCAIRN_CONFIG_HOME", {}); env.isNotEmpty()) return juce::File(env);
-#if JUCE_MAC
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Application Support/Oscairn");
-#elif JUCE_LINUX
-        const auto xdg = juce::SystemStats::getEnvironmentVariable("XDG_CONFIG_HOME", {});
-        return (xdg.isNotEmpty() ? juce::File(xdg) : juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".config")).getChildFile("Oscairn");
+        auto variable = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+        if(const auto env = variable("OSCAIRN_CONFIG_HOME"); !env.empty()) return env;
+        auto home = [&] {
+            if(const auto h = variable("HOME"); !h.empty()) return fs::path(h);
+            const auto* entry = ::getpwuid(::getuid());
+            return fs::path(entry ? entry->pw_dir : "/");
+        };
+#ifdef __APPLE__
+        return home() / "Library/Application Support/Oscairn";
 #else
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Oscairn");
+        const auto xdg = variable("XDG_CONFIG_HOME");
+        return (!xdg.empty() ? fs::path(xdg) : home() / ".config") / "Oscairn";
 #endif
     }
 }

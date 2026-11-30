@@ -14,7 +14,7 @@ namespace oscairn::host
     {
         std::filesystem::path keptFile() { return dataHome() / "controllers.json"; }
         // Where the app kept the choices before the engine did: its configuration folder, found as Theme finds it.
-        juce::File appChoices() { return standalone::configurationFolder().getChildFile("controller-profiles.json"); }
+        juce::File appChoices() { return juce::File((standalone::configurationFolder() / "controller-profiles.json").string()); }
         juce::String text(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
     }
 

@@ -3,8 +3,13 @@
 #include "ProfileData.h"
 #include "oscairn/parts.h" // validPhysicalControl
 #include <limits>
-#include <juce_core/juce_core.h>
+#include "Json.h"
 #include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -16,59 +21,68 @@ namespace oscairn::standalone
     {
         constexpr int maxProfileBytes = 64 * 1024;
         void require(bool ok, const std::string& why) { if(!ok) throw std::invalid_argument("profile: " + why); }
-        const juce::DynamicObject& object(const juce::var& v, const std::string& what)
+        using json::Value;
+        // A fixed list of names, searched as the profile's choices are.
+        struct Names
         {
-            const auto* o = v.getDynamicObject(); require(o != nullptr, what + " must be an object"); return *o;
+            std::vector<std::string> list;
+            Names(std::initializer_list<std::string> l) : list(l) {}
+            bool contains(const std::string& s) const { return std::find(list.begin(), list.end(), s) != list.end(); }
+        };
+        size_t characters(const std::string& s) { return size_t(std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; })); }
+        const Value& object(const Value& v, const std::string& what)
+        {
+            require(v.isObject(), what + " must be an object"); return v;
         }
-        void fields(const juce::DynamicObject& o, const juce::StringArray& allowed, const std::string& what)
+        void fields(const Value& o, const Names& allowed, const std::string& what)
         {
-            for(const auto& p : o.getProperties()) require(allowed.contains(p.name.toString()), "unknown field " + p.name.toString().toStdString() + " in " + what);
+            for(const auto& p : o.members()) require(allowed.contains(p.name), "unknown field " + p.name + " in " + what);
         }
-        std::string text(const juce::DynamicObject& o, const char* key, bool required = true)
+        std::string text(const Value& o, const char* key, bool required = true)
         {
-            const auto v = o.getProperty(key);
+            const auto& v = o[key];
             if(v.isVoid() && !required) return {};
-            require(v.isString() && v.toString().length() <= 256 && !v.toString().containsChar(0), std::string(key) + " must be a short string");
-            return v.toString().toStdString();
+            require(v.isString() && characters(v.toString()) <= 256 && v.toString().find('\0') == std::string::npos, std::string(key) + " must be a short string");
+            return v.toString();
         }
-        int count(const juce::DynamicObject& o, const char* key, int high)
+        int count(const Value& o, const char* key, int high)
         {
-            const auto v = o.getProperty(key);
+            const auto& v = o[key];
             if(v.isVoid()) return 0;
             require(v.isInt() && int(v) >= 0 && int(v) <= high, std::string(key) + " must be a whole number from 0 to " + std::to_string(high));
             return int(v);
         }
-        bool flag(const juce::DynamicObject& o, const char* key)
+        bool flag(const Value& o, const char* key)
         {
-            const auto v = o.getProperty(key);
+            const auto& v = o[key];
             if(v.isVoid()) return false;
             require(v.isBool(), std::string(key) + " must be true or false");
             return bool(v);
         }
-        std::vector<std::string> names(const juce::DynamicObject& o, const char* key)
+        std::vector<std::string> names(const Value& o, const char* key)
         {
             std::vector<std::string> out;
-            const auto v = o.getProperty(key);
+            const auto& v = o[key];
             if(v.isVoid()) return out;
             require(v.isArray() && v.size() <= 64, std::string(key) + " must be a list");
-            for(const auto& e : *v.getArray()) { require(e.isString() && e.toString().isNotEmpty() && e.toString().length() <= 128, std::string(key) + " holds names"); out.push_back(e.toString().toStdString()); }
+            for(const auto& e : v.items()) { require(e.isString() && !e.toString().empty() && characters(e.toString()) <= 128, std::string(key) + " holds names"); out.push_back(e.toString()); }
             return out;
         }
-        const juce::StringArray controlKinds{"keys", "pads", "encoders", "knobs", "faders", "buttons", "pedal", "footswitches", "expression", "jog", "touchstrip", "wheels", "aftertouch", "breath", "lever", "joystick", "ribbon"};
-        const juce::StringArray controlRoles{"notes", "screen", "assign", "fixed"};
-        const juce::StringArray banks{"assign", "filter", "ampEG", "eq", "levels", "effects"};
-        const juce::StringArray surfaces{"desktop", "panel"};
-        const juce::StringArray reliabilities{"desktop", "instrument", "pass-through"};
-        const juce::StringArray sections{"platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power"};
-        const juce::StringArray standardControllers{"pitchBend", "modulation", "breath", "foot", "expression", "sustain", "portamento", "sostenuto", "soft", "aftertouch"};
-        const juce::StringArray encodingNames{"absolute", "twosComplement", "binaryOffset", "signMagnitude"};
-        std::vector<int> numbers(const juce::DynamicObject& o, const char* key, int high)
+        const Names controlKinds{"keys", "pads", "encoders", "knobs", "faders", "buttons", "pedal", "footswitches", "expression", "jog", "touchstrip", "wheels", "aftertouch", "breath", "lever", "joystick", "ribbon"};
+        const Names controlRoles{"notes", "screen", "assign", "fixed"};
+        const Names banks{"assign", "filter", "ampEG", "eq", "levels", "effects"};
+        const Names surfaces{"desktop", "panel"};
+        const Names reliabilities{"desktop", "instrument", "pass-through"};
+        const Names sections{"platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power"};
+        const Names standardControllers{"pitchBend", "modulation", "breath", "foot", "expression", "sustain", "portamento", "sostenuto", "soft", "aftertouch"};
+        const Names encodingNames{"absolute", "twosComplement", "binaryOffset", "signMagnitude"};
+        std::vector<int> numbers(const Value& o, const char* key, int high)
         {
             std::vector<int> out;
-            const auto v = o.getProperty(key);
+            const auto& v = o[key];
             if(v.isVoid()) return out;
             require(v.isArray() && v.size() <= 1024, std::string(key) + " must be a list");
-            for(const auto& e : *v.getArray()) { require(e.isInt() && int(e) >= 0 && int(e) <= high, std::string(key) + " holds numbers from 0 to " + std::to_string(high)); out.push_back(int(e)); }
+            for(const auto& e : v.items()) { require(e.isInt() && int(e) >= 0 && int(e) <= high, std::string(key) + " holds numbers from 0 to " + std::to_string(high)); out.push_back(int(e)); }
             return out;
         }
     }
@@ -102,32 +116,32 @@ namespace oscairn::standalone
     Profile Profile::parse(const std::string& json)
     {
         require(json.size() <= maxProfileBytes, "larger than 64 KiB");
-        juce::var value;
-        require(juce::JSON::parse(juce::String::fromUTF8(json.data(), int(json.size())), value).wasOk(), "not valid JSON");
+        Value value;
+        require(json::parse(json, value), "not valid JSON");
         const auto& root = object(value, "a profile");
         fields(root, {"format", "version", "id", "name", "platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "estimated", "rolandNextBoot", "install"}, "the profile");
         require(text(root, "format") == "oscairn.profile", "format must be oscairn.profile");
-        require(root.getProperty("version").isInt() && int(root.getProperty("version")) == 2, "version must be 2");
+        require(root["version"].isInt() && int(root["version"]) == 2, "version must be 2");
         Profile p;
         // A controller's profile (it names ports) holds its controls and ports only.
-        if(const auto m = root.getProperty("midi"); m.getDynamicObject() && m.getDynamicObject()->hasProperty("ports"))
+        if(root["midi"].has("ports"))
             for(const auto* key : {"platform", "compute", "audio", "screens", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "install"})
-                require(!root.hasProperty(key), std::string("a controller's profile has no ") + key);
-        const bool controller = root.getProperty("midi").getDynamicObject() && root.getProperty("midi").getDynamicObject()->hasProperty("ports");
+                require(!root.has(key), std::string("a controller's profile has no ") + key);
+        const bool controller = root["midi"].has("ports");
         p.id = text(root, "id"); p.name = text(root, "name");
         require(!p.id.empty() && std::all_of(p.id.begin(), p.id.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '.'; }), "id holds letters, digits, dots and hyphens");
-        if(const auto v = root.getProperty("platform"); !v.isVoid())
+        if(const auto& v = root["platform"]; !v.isVoid())
         {
             const auto& o = object(v, "platform"); fields(o, {"os", "cpu", "runtime", "board"}, "platform");
             p.platform = {text(o, "os"), text(o, "cpu"), text(o, "runtime", false), text(o, "board", false)};
         }
-        if(const auto v = root.getProperty("compute"); !v.isVoid())
+        if(const auto& v = root["compute"]; !v.isVoid())
         {
             const auto& o = object(v, "compute"); fields(o, {"cores", "realtimeCores", "memory", "storage", "osMemory", "performanceMemory", "audioThreadCores", "workerAllowance", "workerSpin", "workerDeadline", "deadlineSlack", "pluginHosts", "ownHost", "captureSeconds", "captureBufferMax", "availableMemory", "workers", "workerExtraBlock", "engineAudioCores", "workerAudioCores", "reservedAppMemory"}, "compute");
             p.compute = {count(o, "cores", 1024), count(o, "realtimeCores", 1024), count(o, "memory", 1 << 24), count(o, "storage", 1 << 30),
                          count(o, "osMemory", 1 << 24), count(o, "performanceMemory", 1 << 24), numbers(o, "audioThreadCores", 63),
                          count(o, "workerAllowance", 1'000'000), count(o, "workerSpin", 1'000'000), flag(o, "workerDeadline"), count(o, "deadlineSlack", 1'000'000), count(o, "pluginHosts", 64), names(o, "ownHost"),
-                         o.hasProperty("captureSeconds") ? count(o, "captureSeconds", 3600) : -1, o.hasProperty("captureBufferMax") ? count(o, "captureBufferMax", 3600) : 0, count(o, "availableMemory", 1 << 24)};
+                         o.has("captureSeconds") ? count(o, "captureSeconds", 3600) : -1, o.has("captureBufferMax") ? count(o, "captureBufferMax", 3600) : 0, count(o, "availableMemory", 1 << 24)};
             p.compute.reservedAppMemory = count(o, "reservedAppMemory", 1 << 24);
             p.compute.workers = text(o, "workers", false);
             require(p.compute.workers.empty() || p.compute.workers == "plugin" || p.compute.workers == "chain" || p.compute.workers == "pool", "workers is plugin, chain or pool");
@@ -137,45 +151,45 @@ namespace oscairn::standalone
             require(!p.compute.memory || p.compute.availableMemory < p.compute.memory, "availableMemory is less than memory");
             require(p.compute.realtimeCores <= p.compute.cores, "more realtime cores than cores");
             for(const auto c : p.compute.audioThreadCores) require(c < p.compute.cores, "audioThreadCores names a core past cores");
-            require(o.hasProperty("osMemory") == o.hasProperty("performanceMemory"), "osMemory and performanceMemory come together");
-            require(p.compute.osMemory || !o.hasProperty("osMemory"), "osMemory is more than 0");
+            require(o.has("osMemory") == o.has("performanceMemory"), "osMemory and performanceMemory come together");
+            require(p.compute.osMemory || !o.has("osMemory"), "osMemory is more than 0");
         }
-        if(const auto v = root.getProperty("audio"); !v.isVoid())
+        if(const auto& v = root["audio"]; !v.isVoid())
         {
             const auto& o = object(v, "audio"); fields(o, {"inputs", "outputs", "rates", "block", "headphones", "device"}, "audio");
             p.audio.inputs = count(o, "inputs", 256); p.audio.outputs = count(o, "outputs", 256);
             p.audio.block = count(o, "block", 8192); p.audio.headphones = flag(o, "headphones");
             if(p.audio.block) require(p.audio.block >= 16, "block is at least 16 frames");
-            if(const auto r = o.getProperty("rates"); !r.isVoid())
+            if(const auto& r = o["rates"]; !r.isVoid())
             {
                 require(r.isArray(), "rates must be a list");
-                for(const auto& e : *r.getArray()) { require(e.isInt() && int(e) >= 8000 && int(e) <= 384000, "rates are sample rates in Hz"); p.audio.rates.push_back(int(e)); }
+                for(const auto& e : r.items()) { require(e.isInt() && int(e) >= 8000 && int(e) <= 384000, "rates are sample rates in Hz"); p.audio.rates.push_back(int(e)); }
             }
-            if(const auto d = o.getProperty("device"); !d.isVoid())
+            if(const auto& d = o["device"]; !d.isVoid())
             {
                 const auto& od = object(d, "audio.device"); fields(od, {"name", "channels", "rate", "outputs", "inputs"}, "audio.device");
                 auto& device = p.audio.device;
                 device.name = text(od, "name");
                 require(!device.name.empty(), "audio.device names its device");
                 device.channels = count(od, "channels", 256); device.rate = count(od, "rate", 384000);
-                require(device.channels > 0 || !od.hasProperty("channels"), "audio.device's channels are at least 1");
-                require(device.rate >= 8000 || !od.hasProperty("rate"), "audio.device's rate is a sample rate in Hz");
+                require(device.channels > 0 || !od.has("channels"), "audio.device's channels are at least 1");
+                require(device.rate >= 8000 || !od.has("rate"), "audio.device's rate is a sample rate in Hz");
                 for(auto [key, list] : {std::pair{"outputs", &device.outputs}, std::pair{"inputs", &device.inputs}})
                 {
-                    const auto m = od.getProperty(key);
+                    const auto& m = od[key];
                     if(m.isVoid()) continue;
                     std::set<int> used;
-                    for(const auto& [name, channels] : object(m, std::string("audio.device.") + key).getProperties())
+                    for(const auto& [name, channels] : object(m, std::string("audio.device.") + key).members())
                     {
                         require(channels.isArray() && channels.size() >= 1 && channels.size() <= 256, std::string("each of audio.device.") + key + " lists its device channels");
                         std::vector<int> mapped;
-                        for(const auto& c : *channels.getArray())
+                        for(const auto& c : channels.items())
                         {
                             require(c.isInt() && int(c) >= 0 && int(c) < (device.channels ? device.channels : 256), "audio.device's channels are numbered from 0, below its channel count");
                             require(used.insert(int(c)).second, "audio.device maps a device channel twice");
                             mapped.push_back(int(c));
                         }
-                        list->emplace_back(name.toString().toStdString(), std::move(mapped));
+                        list->emplace_back(name, std::move(mapped));
                     }
                     const auto main = std::find_if(list->begin(), list->end(), [](const auto& e) { return e.first == "main"; });
                     require(main != list->end() && main->second.size() == 2, std::string("audio.device.") + key + " has main, left and right");
@@ -183,25 +197,25 @@ namespace oscairn::standalone
                 }
             }
         }
-        if(const auto v = root.getProperty("controls"); !v.isVoid())
+        if(const auto& v = root["controls"]; !v.isVoid())
         {
             require(v.isArray() && v.size() <= 64, "controls must be a list");
-            for(const auto& e : *v.getArray())
+            for(const auto& e : v.items())
             {
                 const auto& o = object(e, "a control"); fields(o, {"kind", "count", "sensing", "role", "rows", "paging", "modes", "functions", "follows", "rest", "target", "midi"}, "a control");
                 Control c{text(o, "kind"), count(o, "count", 1024), text(o, "sensing", false), text(o, "role")};
-                require(controlKinds.contains(juce::String(c.kind)), "unknown control kind " + c.kind);
+                require(controlKinds.contains(c.kind), "unknown control kind " + c.kind);
                 require(c.count > 0, "a control's count is at least 1");
-                require(controlRoles.contains(juce::String(c.role)), "a control's role is notes, screen, assign or fixed");
+                require(controlRoles.contains(c.role), "a control's role is notes, screen, assign or fixed");
                 require((c.role == "notes") == (c.kind == "keys" || c.kind == "pads"), "keys and pads, and only they, play notes");
-                if(const auto r = o.getProperty("rows"); !r.isVoid())
+                if(const auto& r = o["rows"]; !r.isVoid())
                 {
                     require(r.isArray() && r.size() > 0 && r.size() <= 16, "rows must be a list of 1 to 16");
-                    for(const auto& row : *r.getArray())
+                    for(const auto& row : r.items())
                     {
                         const auto& ro = object(row, "a row"); fields(ro, {"name", "bank"}, "a row");
                         c.rows.push_back({text(ro, "name"), text(ro, "bank")});
-                        require(banks.contains(juce::String(c.rows.back().bank)), "a row's bank is assign, filter, ampEG, eq, levels or effects");
+                        require(banks.contains(c.rows.back().bank), "a row's bank is assign, filter, ampEG, eq, levels or effects");
                     }
                 }
                 c.paging = text(o, "paging", false);
@@ -210,10 +224,10 @@ namespace oscairn::standalone
                 for(const auto& m : c.modes) require(m == "part" || m == "element" || m == "audio", "a fader mode is part, element or audio");
                 c.functions = names(o, "functions");
                 c.follows = names(o, "follows");
-                if(const auto r = o.getProperty("rest"); !r.isVoid())
+                if(const auto& r = o["rest"]; !r.isVoid())
                 {
                     require(r.isArray() && r.size() <= 64, "rest must be a list");
-                    for(const auto& e : *r.getArray())
+                    for(const auto& e : r.items())
                     {
                         require(e.isVoid() || ((e.isDouble() || e.isInt()) && double(e) >= 0 && double(e) <= 1), "rest holds positions from 0 to 1, or null for a control that stays where it is left");
                         c.rest.push_back(e.isVoid() ? std::numeric_limits<double>::quiet_NaN() : double(e));
@@ -235,18 +249,18 @@ namespace oscairn::standalone
                 {
                     require(assign && !knobs && !levers && c.rows.empty() && c.paging.empty() && int(c.functions.size()) == c.count,
                             "an assign group of wheels, pedals, a ribbon, footswitches or a jog has a function per control, and no rows or paging");
-                    for(const auto& f : c.functions) require(standardControllers.contains(juce::String(f)), "an assign group's function is a standard controller: " + f);
+                    for(const auto& f : c.functions) require(standardControllers.contains(f), "an assign group's function is a standard controller: " + f);
                 }
                 if(!c.target.empty())
                     require(assign && ((knobs && c.target == "banks") || (c.kind == "faders" && c.target == "partLevels") || (c.kind == "buttons" && (c.target == "partMutes" || c.target == "scenes" || c.target == "switches" || c.target == "panic"))),
                             "target is banks for knobs, partLevels for faders, partMutes, scenes, switches or panic for buttons, in an assign group");
-                if(const auto m = o.getProperty("midi"); !m.isVoid())
+                if(const auto& m = o["midi"]; !m.isVoid())
                 {
                     require(controller, "only a controller's controls say how they talk MIDI");
                     const auto& mo = object(m, "a control's midi"); fields(mo, {"port", "channel", "cc", "notes", "pitchBend", "pressure", "encoding", "button", "feedback"}, "a control's midi");
                     auto& midi = c.midi;
-                    midi.port = mo.hasProperty("port") ? count(mo, "port", 16) : 1;
-                    if(mo.getProperty("channel").isArray())
+                    midi.port = mo.has("port") ? count(mo, "port", 16) : 1;
+                    if(mo["channel"].isArray())
                     {
                         midi.channels = numbers(mo, "channel", 16);
                         require(int(midi.channels.size()) == c.count, "channel is one, or one per control");
@@ -262,27 +276,27 @@ namespace oscairn::standalone
                     require(midi.cc.empty() || int(midi.cc.size()) == c.count || (!c.rows.empty() && int(midi.cc.size()) == perRow), "cc has a number per control, or per control per row");
                     require(midi.notes.empty() || int(midi.notes.size()) == c.count, "notes has a number per control");
                     require(!midi.pitchBend || (c.kind == "wheels" && c.count == 1), "pitchBend is a group of one wheel");
-                    if(const auto encoding = mo.getProperty("encoding"); !encoding.isVoid())
+                    if(const auto& encoding = mo["encoding"]; !encoding.isVoid())
                     {
                         require(!midi.cc.empty(), "only CCs have an encoding");
                         // A name, or {increment, decrement}: the values for one step up and one down.
-                        auto one = [&](const juce::var& e) {
+                        auto one = [&](const Value& e) {
                             if(e.isString())
                             {
                                 require(encodingNames.contains(e.toString()), "an encoding is absolute, twosComplement, binaryOffset, signMagnitude or {increment, decrement}");
-                                midi.encodings.push_back(e.toString().toStdString()); midi.steps.push_back({0, 0}); return;
+                                midi.encodings.push_back(e.toString()); midi.steps.push_back({0, 0}); return;
                             }
                             const auto& so = object(e, "an encoding"); fields(so, {"increment", "decrement"}, "an encoding");
-                            require(so.hasProperty("increment") && so.hasProperty("decrement"), "an encoding's steps have an increment and a decrement");
+                            require(so.has("increment") && so.has("decrement"), "an encoding's steps have an increment and a decrement");
                             const int up = count(so, "increment", 127), down = count(so, "decrement", 127);
                             require(up != down, "an encoding's increment and decrement differ");
                             midi.encodings.push_back("steps"); midi.steps.push_back({up, down});
                         };
-                        if(encoding.isArray()) { require(encoding.size() <= 1024, "encoding must be a list"); for(const auto& e : *encoding.getArray()) one(e); }
+                        if(encoding.isArray()) { require(encoding.size() <= 1024, "encoding must be a list"); for(const auto& e : encoding.items()) one(e); }
                         else for(int k = 0; k < c.count; ++k) one(encoding);
                         require(int(midi.encodings.size()) == c.count, "encoding is one, or one per control");
                     }
-                    if(mo.hasProperty("button")) { midi.button = text(mo, "button"); require((c.kind == "buttons" || c.kind == "footswitches") && (midi.button == "momentary" || midi.button == "latch"), "a button or footswitch is momentary or latch"); }
+                    if(mo.has("button")) { midi.button = text(mo, "button"); require((c.kind == "buttons" || c.kind == "footswitches") && (midi.button == "momentary" || midi.button == "latch"), "a button or footswitch is momentary or latch"); }
                     midi.feedback = flag(mo, "feedback");
                     require(!midi.feedback || (!midi.cc.empty() && std::all_of(midi.encodings.begin(), midi.encodings.end(), [](const std::string& e) { return e == "absolute"; })),
                             "feedback is for controls sending absolute CCs");
@@ -290,35 +304,35 @@ namespace oscairn::standalone
                 p.controls.push_back(c);
             }
         }
-        if(const auto v = root.getProperty("screens"); !v.isVoid())
+        if(const auto& v = root["screens"]; !v.isVoid())
         {
             require(v.isArray() && v.size() <= 8, "screens must be a list");
-            for(const auto& e : *v.getArray())
+            for(const auto& e : v.items())
             {
                 const auto& o = object(e, "a screen"); fields(o, {"width", "height", "touch", "diagonal", "surface", "layout", "theme", "textEntry", "frameRate", "topBar", "rotation"}, "a screen"); // the last three: the Rust UI's and the start script's (docs/rust-ui.md)
                 Screen s{count(o, "width", 16384), count(o, "height", 16384), flag(o, "touch"), text(o, "surface"), text(o, "layout"), count(o, "diagonal", 10000), text(o, "theme", false)};
-                if(o.hasProperty("textEntry")) { s.textEntry = text(o, "textEntry"); require(s.textEntry == "keyboard" || s.textEntry == "onScreen", "a screen's textEntry is keyboard or onScreen"); }
-                require(s.theme.empty() || juce::String(s.theme).containsOnly("abcdefghijklmnopqrstuvwxyz0123456789-"), "a screen's theme is a theme's ID");
+                if(o.has("textEntry")) { s.textEntry = text(o, "textEntry"); require(s.textEntry == "keyboard" || s.textEntry == "onScreen", "a screen's textEntry is keyboard or onScreen"); }
+                require(s.theme.empty() || s.theme.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string::npos, "a screen's theme is a theme's ID");
                 require(s.width > 0 && s.height > 0, "a screen has a size");
-                require(surfaces.contains(juce::String(s.surface)), "surface is desktop or panel");
+                require(surfaces.contains(s.surface), "surface is desktop or panel");
                 p.screens.push_back(s);
             }
         }
-        if(const auto v = root.getProperty("midi"); !v.isVoid())
+        if(const auto& v = root["midi"]; !v.isVoid())
         {
-            const auto& o = object(v, "midi"); fields(o, controller ? juce::StringArray{"ports"} : juce::StringArray{"din", "usbDevice", "usbHost"}, controller ? "a controller's midi" : "midi");
+            const auto& o = object(v, "midi"); fields(o, controller ? Names{"ports"} : Names{"din", "usbDevice", "usbHost"}, controller ? "a controller's midi" : "midi");
             p.midi = {count(o, "din", 64), flag(o, "usbDevice"), flag(o, "usbHost"), {}};
             if(controller)
             {
-                const auto ports = o.getProperty("ports");
+                const auto& ports = o["ports"];
                 require(ports.isArray() && ports.size() >= 1 && ports.size() <= 16, "ports must be a list of 1 to 16");
-                for(const auto& e : *ports.getArray())
+                for(const auto& e : ports.items())
                 {
                     const auto& po = object(e, "a port"); fields(po, {"name", "index", "protocol", "ignore", "display"}, "a port");
-                    Port port{text(po, "name"), po.hasProperty("index") ? count(po, "index", 64) : 1, po.hasProperty("protocol") ? text(po, "protocol") : std::string("midi"), flag(po, "ignore"), flag(po, "display")};
+                    Port port{text(po, "name"), po.has("index") ? count(po, "index", 64) : 1, po.has("protocol") ? text(po, "protocol") : std::string("midi"), flag(po, "ignore"), flag(po, "display")};
                     require(!port.name.empty() && port.index >= 1, "a port has a name and an index from 1");
                     require(port.protocol == "midi" || port.protocol == "mackie", "a port's protocol is midi or mackie");
-                    require(!port.ignore || !po.hasProperty("protocol"), "an ignored port has no protocol");
+                    require(!port.ignore || !po.has("protocol"), "an ignored port has no protocol");
                     require(!port.display || port.protocol == "mackie", "only a Mackie port has a display");
                     p.midi.ports.push_back(port);
                 }
@@ -336,28 +350,28 @@ namespace oscairn::standalone
             if(c.role != "notes") for(size_t k = 0; k < c.midi.notes.size(); ++k) add(1, c.midi.notes[k], k);
             if(c.midi.pitchBend) add(2, 0, 0);
         }
-        if(const auto v = root.getProperty("cv"); !v.isVoid())
+        if(const auto& v = root["cv"]; !v.isVoid())
         {
             const auto& o = object(v, "cv"); fields(o, {"inputs", "outputs"}, "cv");
             p.cv = {count(o, "inputs", 256), count(o, "outputs", 256)};
         }
-        if(const auto v = root.getProperty("network"); !v.isVoid())
+        if(const auto& v = root["network"]; !v.isVoid())
         {
             const auto& o = object(v, "network"); fields(o, {"ethernet", "wifi"}, "network");
             p.network = {flag(o, "ethernet"), flag(o, "wifi")};
         }
-        if(const auto v = root.getProperty("power"); !v.isVoid())
+        if(const auto& v = root["power"]; !v.isVoid())
         {
             const auto& o = object(v, "power"); fields(o, {"battery"}, "power");
             p.battery = flag(o, "battery");
         }
         // RFC 0004: its accelerators and device clocks, read by the core's parser.
-        if(const auto v = root.getProperty("hardware"); !v.isVoid())
+        if(const auto& v = root["hardware"]; !v.isVoid())
         {
-            try { p.hardware = hardware::fromProfile("{\"hardware\":" + juce::JSON::toString(v, true).toStdString() + "}"); }
+            try { std::string one; json::write(v, one); p.hardware = hardware::fromProfile("{\"hardware\":" + one + "}"); }
             catch(const std::invalid_argument& e) { require(false, e.what()); }
         }
-        if(const auto v = root.getProperty("panel"); !v.isVoid())
+        if(const auto& v = root["panel"]; !v.isVoid())
         {
             const auto& o = object(v, "panel"); fields(o, {"protocol", "device", "map"}, "panel");
             p.panel = {text(o, "protocol"), text(o, "device"), text(o, "map")};
@@ -365,50 +379,50 @@ namespace oscairn::standalone
             require(p.panel.device.starts_with("/dev/"), "a panel's device is in /dev");
             require(!p.panel.map.empty(), "a panel names its message map");
         }
-        if(const auto v = root.getProperty("keyboard"); !v.isVoid())
+        if(const auto& v = root["keyboard"]; !v.isVoid())
         {
             const auto& o = object(v, "keyboard"); fields(o, {"protocol", "device", "localOff"}, "keyboard");
             p.keyboard = {text(o, "protocol"), text(o, "device"), flag(o, "localOff")};
             require(p.keyboard.protocol == "roland-bmc-stock", "a keyboard's protocol is roland-bmc-stock");
             require(p.keyboard.device.starts_with("/dev/"), "a keyboard's device is in /dev");
         }
-        if(const auto v = root.getProperty("inputKeys"); !v.isVoid())
+        if(const auto& v = root["inputKeys"]; !v.isVoid())
         {
             const auto& o = object(v, "inputKeys"); fields(o, {"protocol", "name", "keys"}, "inputKeys");
             p.inputKeys.protocol = text(o, "protocol"); p.inputKeys.name = text(o, "name");
             require(p.inputKeys.protocol == "linux-input", "inputKeys' protocol is linux-input");
             require(!p.inputKeys.name.empty(), "inputKeys names its input device");
-            const auto& keys = object(o.getProperty("keys"), "inputKeys' keys");
+            const auto& keys = object(o["keys"], "inputKeys' keys");
             std::set<int> codes;
-            for(const auto& k : keys.getProperties())
+            for(const auto& k : keys.members())
             {
-                require(k.value.isInt() && int(k.value) >= 0 && int(k.value) <= 767 && !k.name.toString().containsAnyOf("=,"), "an input key is a function and its code, 0 to 767");
+                require(k.value.isInt() && int(k.value) >= 0 && int(k.value) <= 767 && k.name.find_first_of("=,") == std::string::npos, "an input key is a function and its code, 0 to 767");
                 require(codes.insert(int(k.value)).second, "two input keys share a code");
-                p.inputKeys.keys.push_back({k.name.toString().toStdString(), int(k.value)});
+                p.inputKeys.keys.push_back({k.name, int(k.value)});
             }
             require(!p.inputKeys.keys.empty() && p.inputKeys.keys.size() <= 64, "inputKeys has 1 to 64 keys");
         }
         if(!controller)
         {
             p.reliability = text(root, "reliability");
-            require(reliabilities.contains(juce::String(p.reliability)), "reliability is desktop, instrument or pass-through");
+            require(reliabilities.contains(p.reliability), "reliability is desktop, instrument or pass-through");
         }
         else p.reliability.clear();
         p.apps = names(root, "apps");
-        if(root.hasProperty("onScreenKeyboard")) p.onScreenKeyboard = flag(root, "onScreenKeyboard");
+        if(root.has("onScreenKeyboard")) p.onScreenKeyboard = flag(root, "onScreenKeyboard");
         else p.onScreenKeyboard = std::none_of(p.controls.begin(), p.controls.end(), [](const Control& c) { return c.kind == "keys" && c.role == "notes"; });
         p.rolandNextBoot = flag(root, "rolandNextBoot");
-        if(const auto v = root.getProperty("install"); !v.isVoid())
+        if(const auto& v = root["install"]; !v.isVoid())
         {
             const auto& o = object(v, "install"); fields(o, {"method", "update", "systems", "userData"}, "install");
             p.install = {text(o, "method"), text(o, "update"), text(o, "userData"), count(o, "systems", 2)};
-            require(juce::StringArray{"desktop", "app-and-boot-hook", "image"}.contains(juce::String(p.install.method)), "install.method is desktop, app-and-boot-hook or image");
-            require(juce::StringArray{"none", "bundle-swap", "ab"}.contains(juce::String(p.install.update)), "install.update is none, bundle-swap or ab");
-            require(juce::StringArray{"with-system", "separate"}.contains(juce::String(p.install.userData)), "install.userData is with-system or separate");
+            require(Names{"desktop", "app-and-boot-hook", "image"}.contains(p.install.method), "install.method is desktop, app-and-boot-hook or image");
+            require(Names{"none", "bundle-swap", "ab"}.contains(p.install.update), "install.update is none, bundle-swap or ab");
+            require(Names{"with-system", "separate"}.contains(p.install.userData), "install.userData is with-system or separate");
             require(p.install.systems >= 1, "install.systems is 1 or 2");
             require(p.install.update != "ab" || p.install.systems == 2, "install.update ab needs room for two systems (install.systems 2)");
         }
-        if(root.hasProperty("alwaysAvailable"))
+        if(root.has("alwaysAvailable"))
         {
             p.alwaysAvailable = names(root, "alwaysAvailable");
             for(const auto& a : p.alwaysAvailable) require(p.offers(a), "alwaysAvailable names an app in apps: " + a);
@@ -422,20 +436,20 @@ namespace oscairn::standalone
             require(need <= p.compute.memory, "osMemory, performanceMemory and the always-available apps' reservations (" + std::to_string(need) +
                                               " MiB) exceed memory (" + std::to_string(p.compute.memory) + " MiB)");
         }
-        if(const auto v = root.getProperty("repositories"); !v.isVoid())
+        if(const auto& v = root["repositories"]; !v.isVoid())
         {
             const auto& o = object(v, "repositories"); fields(o, {"list", "hideOfficial"}, "repositories");
             p.hideOfficial = flag(o, "hideOfficial");
-            if(const auto list = o.getProperty("list"); !list.isVoid())
+            if(const auto& list = o["list"]; !list.isVoid())
             {
                 require(list.isArray() && list.size() <= 64, "repositories.list must be a list");
-                for(const auto& e : *list.getArray())
+                for(const auto& e : list.items())
                 {
                     const auto& r = object(e, "a repository"); fields(r, {"address", "key", "name"}, "a repository");
-                    const auto address = r.getProperty("address").toString();
-                    require(r.getProperty("address").isString() && address.startsWith("https://") && address.length() > 8 && address.length() <= 4096 &&
-                                !address.containsAnyOf(juce::String::charToString(0) + " \t\r\n"), "a repository's address is https://");
-                    p.repositories.push_back({address.toStdString(), text(r, "key"), text(r, "name")});
+                    const auto address = r["address"].toString();
+                    require(r["address"].isString() && address.starts_with("https://") && characters(address) > 8 && characters(address) <= 4096 &&
+                                address.find_first_of(std::string(1, '\0') + " \t\r\n") == std::string::npos, "a repository's address is https://");
+                    p.repositories.push_back({address, text(r, "key"), text(r, "name")});
                     require(p.repositories.back().key.size() == 64 && std::all_of(p.repositories.back().key.begin(), p.repositories.back().key.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || (c >= 'a' && c <= 'f'); }),
                             "a repository's key is its root key, 64 lowercase hex digits");
                     require(!p.repositories.back().name.empty(), "a repository needs a name");
@@ -443,7 +457,7 @@ namespace oscairn::standalone
             }
         }
         p.estimated = names(root, "estimated");
-        for(const auto& s : p.estimated) require(sections.contains(juce::String(s)), "estimated names a section: " + s);
+        for(const auto& s : p.estimated) require(sections.contains(s), "estimated names a section: " + s);
         return p;
     }
 
@@ -485,13 +499,7 @@ namespace oscairn::standalone
     std::vector<std::pair<std::string, std::string>> builtInProfiles()
     {
         std::vector<std::pair<std::string, std::string>> out;
-        for(int i = 0; i < ProfileData::namedResourceListSize; ++i)
-        {
-            int size = 0;
-            const auto* data = ProfileData::getNamedResource(ProfileData::namedResourceList[i], size);
-            const auto file = juce::String(ProfileData::getNamedResourceOriginalFilename(ProfileData::namedResourceList[i]));
-            if(data && file.endsWith(".json")) out.push_back({file.upToLastOccurrenceOf(".json", false, false).toStdString(), std::string(data, size_t(size))});
-        }
+        for(const auto& p : ProfileData::all) out.push_back({p.name, std::string(p.json)});
         return out;
     }
 
@@ -499,10 +507,12 @@ namespace oscairn::standalone
     {
         if(nameOrFile == "desktop") return Profile::desktop();
         for(const auto& [id, json] : builtInProfiles()) if(id == nameOrFile) return Profile::parse(json);
-        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(nameOrFile));
-        require(file.existsAsFile(), "no profile named " + nameOrFile + " and no such file");
-        require(file.getSize() <= maxProfileBytes, "larger than 64 KiB");
-        return Profile::parse(file.loadFileAsString().toStdString());
+        const auto file = std::filesystem::current_path() / nameOrFile;
+        std::error_code ec;
+        require(std::filesystem::is_regular_file(file, ec), "no profile named " + nameOrFile + " and no such file");
+        require(std::filesystem::file_size(file, ec) <= maxProfileBytes, "larger than 64 KiB");
+        std::ifstream in(file, std::ios::binary);
+        return Profile::parse(std::string(std::istreambuf_iterator<char>(in), {}));
     }
 
     std::vector<Profile> controllerProfiles(const std::vector<std::string>& files)
@@ -522,7 +532,11 @@ namespace oscairn::standalone
 
     namespace
     {
-        bool carries(const std::string& input, const Profile::Port& port) { return juce::String(input).containsIgnoreCase(juce::String(port.name)); }
+        bool carries(const std::string& input, const Profile::Port& port)
+        {
+            auto lower = [](std::string t) { for(auto& c : t) c = char(std::tolower(static_cast<unsigned char>(c))); return t; };
+            return lower(input).find(lower(port.name)) != std::string::npos;
+        }
         // The port (its place among the profile's) that the input at `input` is: of the ports whose
         // name it carries, the one whose index is its turn among the inputs carrying that name,
         // counted round the indexes, so any number of devices with one name each give every
@@ -545,14 +559,15 @@ namespace oscairn::standalone
     ProfileChoices readProfileChoices(const std::string& file)
     {
         ProfileChoices out;
-        const auto root = juce::JSON::parse(juce::File(juce::String::fromUTF8(file.c_str())).loadFileAsString()); // kept: the object lives in it
-        if(const auto* o = root.getDynamicObject())
-            for(const auto& p : o->getProperties())
-                if(const auto* ids = p.value.getArray())
+        std::ifstream in(file, std::ios::binary);
+        Value root;
+        if(in && json::parse(std::string(std::istreambuf_iterator<char>(in), {}), root))
+            for(const auto& p : root.members())
+                if(p.value.isArray())
                 {
                     std::vector<std::string> list;
-                    for(const auto& id : *ids) if(id.isString()) list.push_back(id.toString().toStdString());
-                    if(!list.empty()) out[p.name.toString().toStdString()] = std::move(list);
+                    for(const auto& id : p.value.items()) if(id.isString()) list.push_back(id.toString());
+                    if(!list.empty()) out[p.name] = std::move(list);
                 }
         return out;
     }

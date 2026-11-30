@@ -515,7 +515,6 @@ fn the_views_draw_in_every_theme() {
         let mut p = open_with(&mut s, list, &values, &text);
         for t in &all_themes() {
             theme::apply(&s.ui, t);
-            s.frame();
             p.shown();
             assert!(s.frame().is_some(), "{name} in {}: drawn", t.id);
             assert!(!panels(&s.ui).is_empty());

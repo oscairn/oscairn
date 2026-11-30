@@ -463,7 +463,8 @@ fn grid_pictures() {
         s.set_scale(scale);
         let mut p = open(&mut s, every_kind(), &every_kind_values());
         p.shown();
-        assert!(s.frame().is_some());
+        s.frame();
+        assert!(s.pixels.windows(2).any(|w| w[0] != w[1]), "drawn");
         png(&s, &format!("grid-desktop-{}x{}@{}", (w as f32 / scale) as usize, (h as f32 / scale) as usize, scale));
     }
 }
@@ -526,7 +527,8 @@ fn long_names_leave_nothing_cut_or_overlapping_on_small_screens() {
         s.ui.global::<crate::Theme>().set_tab_placement(crate::TabPlacement::Top);
         let mut p = open(&mut s, list.clone(), &values);
         p.shown();
-        assert!(s.frame().is_some(), "{what}: drawn");
+        s.frame();
+        assert!(s.pixels.windows(2).any(|w| w[0] != w[1]), "{what}: drawn");
         let t = tiles(&s.ui);
         assert_eq!(t.len(), 6, "{what}: every parameter is a tile");
         let g = s.ui.global::<crate::GridState>();

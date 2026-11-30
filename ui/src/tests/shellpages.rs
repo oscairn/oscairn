@@ -81,6 +81,8 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     // A change from the engine shows (the shell subscribed to params.changed on opening).
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "params.changed", "params": {"changes": [{"node": 2, "param": 1, "kind": "value", "value": 0.5}]}})));
     f.pump();
+    std::thread::sleep(Duration::from_millis(30)); // shown a frame later (changes within a frame are one update)
+    f.screen.frame();
     assert_eq!(tiles(&ui)[2], ("Resonance".to_string(), "0.5".to_string()));
     // Cancel: back to the chain, and params.changed let go.
     shell::act(Action::Cancel(None)); // the cursor was never put on a tile: back at once
@@ -172,7 +174,19 @@ fn the_fm_page_opened_from_the_shell_keeps_the_connection() {
         shell::dispatch(e);
     }
     // The engine reads now: no more than 32 texts are out unanswered, and answering them brings the rest.
+    // The texts of the few-valued parameters come with the list; the values' texts, a hundred more, when the values arrive.
     let mut first = vec![];
+    let mut get = None;
+    while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(400)) {
+        match r["method"].as_str() {
+            Some("params.text") => first.push(r),
+            Some("params.get") => get = Some(r),
+            _ => {}
+        }
+    }
+    let get = get.expect("the values are asked");
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "id": get["id"], "result": read(&get)})));
+    f.pump();
     while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(400)) {
         first.extend(Some(r).filter(|r| r["method"] == "params.text"));
     }
@@ -189,7 +203,7 @@ fn the_fm_page_opened_from_the_shell_keeps_the_connection() {
             answer.extend(Some(r).filter(|r| r["method"] == "params.text"));
         }
     }
-    assert!(texts > 100, "the page asked {texts} texts");
+    assert!(texts > 64,"the page asked {texts} texts");
 }
 
 // A `session.resync` (the engine's parameter-change history wrapped, or a pending command dropped:

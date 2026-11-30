@@ -30,6 +30,94 @@ use slint::{ComponentHandle, Model as _, ModelRc, VecModel};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+/// A path's commands (M, L, A and Z, in the panel's pixels) as the box they lie in, and the same commands in that box's own
+/// pixels: a path that is as large as its panel repaints the whole panel when it changes, one in its own box only that
+/// (#289). Commands of another kind keep the whole panel (`whole`).
+fn localize(commands: &str, whole: (f32, f32)) -> (f32, f32, f32, f32, String) {
+    const PAD: f32 = 4.; // the stroke's half width and the antialiasing, with room
+    let tokens: Vec<&str> = commands.split_whitespace().collect();
+    let mut points: Vec<(usize, f32, f32, f32)> = Vec::new(); // the token of an x, then x, y and the radius it may reach
+    let mut k = 0;
+    while k < tokens.len() {
+        let (take, at, reach) = match tokens[k] {
+            "M" | "L" => (2, 0, 0.),
+            "A" => (7, 5, tokens.get(k + 1).and_then(|r| r.parse().ok()).unwrap_or(0.)),
+            "Z" => (0, 0, 0.),
+            _ => return (0., 0., whole.0, whole.1, commands.to_string()),
+        };
+        if take > 0 {
+            let (Some(x), Some(y)) = (tokens.get(k + 1 + at).and_then(|t| t.parse::<f32>().ok()), tokens.get(k + 2 + at).and_then(|t| t.parse::<f32>().ok())) else {
+                return (0., 0., whole.0, whole.1, commands.to_string());
+            };
+            points.push((k + 1 + at, x, y, reach));
+        }
+        k += 1 + take;
+    }
+    if points.is_empty() {
+        return (0., 0., whole.0, whole.1, commands.to_string());
+    }
+    let left = points.iter().map(|p| p.1 - p.3).fold(f32::MAX, f32::min).floor() - PAD;
+    let top = points.iter().map(|p| p.2 - p.3).fold(f32::MAX, f32::min).floor() - PAD;
+    let right = points.iter().map(|p| p.1 + p.3).fold(f32::MIN, f32::max).ceil() + PAD;
+    let bottom = points.iter().map(|p| p.2 + p.3).fold(f32::MIN, f32::max).ceil() + PAD;
+    let mut out: Vec<String> = tokens.iter().map(|t| t.to_string()).collect();
+    for (at, x, y, _) in points {
+        out[at] = format!("{:.2}", x - left);
+        out[at + 1] = format!("{:.2}", y - top);
+    }
+    (left, top, right - left, bottom - top, out.join(" "))
+}
+
+/// `new` as the rows of `current`: written into its rows where it is a model of as many (only the rows that differ, so only
+/// those are repainted), else a model of its own, which the caller sets.
+fn sync<T: Clone + 'static>(current: ModelRc<T>, new: Vec<T>, same: impl Fn(&T, &T) -> bool) -> Option<ModelRc<T>> {
+    if let Some(m) = current.as_any().downcast_ref::<VecModel<T>>() {
+        if m.row_count() == new.len() {
+            for (k, row) in new.into_iter().enumerate() {
+                if m.row_data(k).is_none_or(|old| !same(&old, &row)) {
+                    m.set_row_data(k, row);
+                }
+            }
+            return None;
+        }
+    }
+    Some(Rc::new(VecModel::from(new)).into())
+}
+
+fn rows_same<T: PartialEq + Clone + 'static>(a: &ModelRc<T>, b: &ModelRc<T>) -> bool {
+    a.row_count() == b.row_count() && a.iter().zip(b.iter()).all(|(x, y)| x == y)
+}
+
+fn tile_same(a: &GridTile, b: &GridTile) -> bool {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    (x.choices, y.choices) = (ModelRc::default(), ModelRc::default());
+    (x.icons, y.icons) = (ModelRc::default(), ModelRc::default());
+    x == y && rows_same(&a.choices, &b.choices) && rows_same(&a.icons, &b.icons)
+}
+
+/// The panels as the rows of `current`: a panel whose frame and title held has each of its drawn lists written into place (only
+/// the shapes, labels, boxes and points that differ repaint), else the panel's row is replaced.
+fn sync_panels(current: ModelRc<GridPanel>, new: Vec<GridPanel>) -> Option<ModelRc<GridPanel>> {
+    let Some(m) = current.as_any().downcast_ref::<VecModel<GridPanel>>().filter(|m| m.row_count() == new.len()) else { return Some(Rc::new(VecModel::from(new)).into()) };
+    for (k, mut row) in new.into_iter().enumerate() {
+        let Some(old) = m.row_data(k) else { continue };
+        if (old.x, old.y, old.w, old.h) != (row.x, row.y, row.w, row.h) || old.title != row.title {
+            m.set_row_data(k, row);
+            continue;
+        }
+        let (shapes, points, labels, boxes) = (sync(old.shapes.clone(), row.shapes.iter().collect(), |a, b| a == b), sync(old.points.clone(), row.points.iter().collect(), |a, b| a == b), sync(old.labels.clone(), row.labels.iter().collect(), |a, b| a == b), sync(old.boxes.clone(), row.boxes.iter().collect(), |a, b| a == b));
+        // A list whose length changed is a model of its own: the row takes it (and keeps the others in place).
+        if shapes.is_some() || points.is_some() || labels.is_some() || boxes.is_some() {
+            row.shapes = shapes.unwrap_or(old.shapes);
+            row.points = points.unwrap_or(old.points);
+            row.labels = labels.unwrap_or(old.labels);
+            row.boxes = boxes.unwrap_or(old.boxes);
+            m.set_row_data(k, row);
+        }
+    }
+    None
+}
+
 /// A page with more parameters than this has tabs.
 const TABBED_ABOVE: usize = 24;
 
@@ -181,7 +269,17 @@ pub struct Screen {
     /// every value of every stepped parameter (hundreds for an FM plugin), paced so no burst is out at once (#341).
     texts_out: usize,
     backlog: VecDeque<Out>,
+    /// Changes within one frame make one update (the shell sets it: a drag or a burst of `params.changed` is many a frame):
+    /// the screen is shown by `settle` a frame later, and a drag is applied then at its latest place.
+    coalesce: bool,
+    due: bool,
+    drag_at: Option<(i32, i32, f32)>,
+    settle_timer: slint::Timer,
 }
+
+/// The most values a parameter has to be asked the text of all of them at once (a switch's or buttons'; a longer list's
+/// are asked when it opens): for an FM plugin this was over a thousand requests on opening the page.
+const BUTTONS_MOST: usize = 8;
 
 /// How many params.text requests a page has out at once.
 const TEXTS_AT_ONCE: usize = 32;
@@ -193,7 +291,7 @@ impl Screen {
 
     pub fn open(&mut self, node: u64, name: &str) {
         let ui = self.ui.clone();
-        *self = Screen { ui, node, name: name.into(), shared: false, ..Screen::new_detached() };
+        *self = Screen { ui, node, name: name.into(), shared: false, coalesce: self.coalesce, ..Screen::new_detached() };
         self.out.push((Request::List, "params.list", json!({"node": node})));
         self.show();
     }
@@ -239,6 +337,10 @@ impl Screen {
             out: vec![],
             texts_out: 0,
             backlog: VecDeque::new(),
+            coalesce: false,
+            due: false,
+            drag_at: None,
+            settle_timer: slint::Timer::default(),
         }
     }
 
@@ -406,16 +508,24 @@ impl Screen {
             for i in members {
                 let p = self.params[i].clone();
                 ids.push(p.id);
-                if p.stepped && p.values() <= 64 && !p.readonly() {
-                    for k in 0..p.values() {
-                        self.ask_text(p.id, p.min + k as f64);
-                    }
+                // Only the ones a tile spells out all of (switch or buttons: few values); a list's are asked when it opens.
+                if p.stepped && p.values() <= BUTTONS_MOST && !p.readonly() {
+                    self.ask_labels(&p);
                 }
             }
         }
         if !ids.is_empty() {
             let values: Vec<Value> = ids.iter().map(|id| json!({"node": self.node, "param": id})).collect();
             self.out.push((Request::Values, "params.get", json!({"values": values})));
+        }
+    }
+
+    /// The texts of every value of a stepped parameter of up to 64.
+    fn ask_labels(&mut self, p: &Param) {
+        if p.stepped && p.values() <= 64 && !p.readonly() {
+            for k in 0..p.values() {
+                self.ask_text(p.id, p.min + k as f64);
+            }
         }
     }
 
@@ -476,6 +586,11 @@ impl Screen {
                     if self.params.iter().any(|q| q.id == p && q.values() == 2) {
                         self.relayout();
                     }
+                    // A text nothing shows (a value no tile stands at) costs no update.
+                    let shown = self.values.get(&p).is_some_and(|v| v.to_bits() == bits) || self.params.iter().any(|q| q.id == p && q.values() <= BUTTONS_MOST) || matches!(self.edit, Edit::List(k) if self.laid.tiles.get(k).is_some_and(|t| self.params[t.param].id == p));
+                    if !shown {
+                        return false;
+                    }
                 }
             }
             (Request::Set | Request::List, Err(e)) if e.code != 0 => {
@@ -528,7 +643,7 @@ impl Screen {
             }
         }
         if moved {
-            self.show();
+            self.show_soon();
         }
     }
 
@@ -675,7 +790,15 @@ impl Screen {
         let held = self.view_held.as_ref().filter(|h| h.0 == k).map(|h| &h.1);
         let drawn = self.with_view(panel, |c| (views::draw(&panel.view, c), held.map(|h| views::touched(&panel.view, c, h)).unwrap_or_default(), c.focus));
         let (d, taken, focus) = drawn;
-        let shapes: Vec<GridShape> = d.shapes.into_iter().map(|s| GridShape { ink: s.ink.0, fill: s.fill, width: s.width, commands: s.commands.into() }).collect();
+        let whole = (panel.rect.w, panel.rect.h);
+        let shapes: Vec<GridShape> = d
+            .shapes
+            .into_iter()
+            .map(|s| {
+                let (x, y, w, h, local) = localize(&s.commands, whole);
+                GridShape { x, y, w, h, local: local.into(), ink: s.ink.0, fill: s.fill, width: s.width, commands: s.commands.into() }
+            })
+            .collect();
         let points: Vec<GridPoint> = d.handles.iter().map(|h| GridPoint { x: h.at.0, y: h.at.1, lit: focus.is_some_and(|f| h.params.contains(&f)), held: !taken.is_empty() && h.params == taken }).collect();
         let labels: Vec<GridLabel> = d.labels.into_iter().map(|l| GridLabel { x: l.x, y: l.y, w: l.w, h: l.h, text: l.text.into(), ink: l.ink.0, bold: l.bold, align: l.align }).collect();
         let boxes: Vec<GridBox> = d.boxes.into_iter().map(|b| GridBox { x: b.x, y: b.y, w: b.w, h: b.h, fill: b.fill.0, edge: b.edge.map_or(-1, |e| e.0), text: b.text.into(), text_ink: b.text_ink.0, bold: b.bold, mark: b.mark }).collect();
@@ -706,6 +829,7 @@ impl Screen {
 
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        self.due = false;
         let g = ui.global::<GridState>();
         let width = g.get_view_width();
         // Laid out again when the area's width changed, or the theme's gap between sections (a theme
@@ -732,24 +856,37 @@ impl Screen {
         let (page_names, tab_names): (Vec<String>, Vec<String>) = (self.model.pages.iter().map(|p| p.name.clone()).collect(), tabs.iter().map(|t| t.to_string()).collect());
         let (page_labels, page_heading) = labels(&page_names);
         let (tab_labels, tab_heading) = labels(&tab_names);
-        g.set_page_labels(ModelRc::new(VecModel::from(page_labels)));
+        // Each model is updated in place, row by row, where its length held: a row that is the same costs no repaint (a
+        // model set anew rebuilds its rows and repaints the whole page: #289).
+        macro_rules! put {
+            ($get:ident, $set:ident, $rows:expr) => {
+                if let Some(m) = sync(g.$get(), $rows, |a, b| a == b) {
+                    g.$set(m);
+                }
+            };
+        }
+        put!(get_page_labels, set_page_labels, page_labels);
         g.set_page_heading(page_heading.into());
-        g.set_tab_labels(ModelRc::new(VecModel::from(tab_labels)));
+        put!(get_tab_labels, set_tab_labels, tab_labels);
         g.set_tab_heading(tab_heading.into());
-        g.set_pages(ModelRc::new(VecModel::from(pages)));
+        put!(get_pages, set_pages, pages);
         g.set_page(if searching { -1 } else { page as i32 });
         g.set_search_shown(self.search_shown());
         g.set_search(self.search.as_str().into());
-        g.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        put!(get_tabs, set_tabs, tabs);
         g.set_tab(tab as i32);
         let tiles: Vec<GridTile> = (0..self.laid.tiles.len()).map(|k| self.tile_data(k)).collect();
-        g.set_tiles(Rc::new(VecModel::from(tiles)).into());
+        if let Some(m) = sync(g.get_tiles(), tiles, tile_same) {
+            g.set_tiles(m);
+        }
         let cards: Vec<GridCard> = self.laid.cards.iter().map(|c| GridCard { x: c.x, y: c.y, w: c.w, h: c.h }).collect();
-        g.set_cards(Rc::new(VecModel::from(cards)).into());
+        put!(get_cards, set_cards, cards);
         let headings: Vec<GridHeading> = self.laid.headings.iter().map(|(y, t)| GridHeading { y: *y, text: t.as_str().into() }).collect();
-        g.set_headings(Rc::new(VecModel::from(headings)).into());
+        put!(get_headings, set_headings, headings);
         let panels: Vec<GridPanel> = (0..self.laid.panels.len()).map(|k| self.panel_data(k)).collect();
-        g.set_panels(Rc::new(VecModel::from(panels)).into());
+        if let Some(m) = sync_panels(g.get_panels(), panels) {
+            g.set_panels(m);
+        }
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
         let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() { "Reading the parameters...".to_string() } else { self.message.clone() };
@@ -760,9 +897,9 @@ impl Screen {
                 let labels = self.labels(p).0;
                 // The view moves the least that keeps the cursor's value wholly in it.
                 self.list_scroll = Cursor { at: Some(self.list_cursor).filter(|_| self.list_follow), ..self.list_scroll }.fitted(labels.len(), g.get_list_per_view().max(1) as usize, g.get_list_view().max(1) as usize);
-                g.set_list_icons(ModelRc::new(VecModel::from(grid::icons_for(p, &labels))));
+                put!(get_list_icons, set_list_icons, grid::icons_for(p, &labels));
                 let list: Vec<slint::SharedString> = labels.into_iter().map(Into::into).collect();
-                g.set_list(ModelRc::new(VecModel::from(list)));
+                put!(get_list, set_list, list);
                 g.set_list_title(p.name.as_str().into());
                 g.set_list_cursor(self.list_cursor as i32);
                 g.set_list_offset(self.list_scroll.offset() as i32);
@@ -780,6 +917,7 @@ impl Screen {
     }
 
     fn end_gestures(&mut self) {
+        self.apply_drag();
         for id in std::mem::take(&mut self.gestures) {
             self.out.push((Request::Gesture, "params.gesture", json!({"node": self.node, "param": id, "begin": false})));
         }
@@ -845,6 +983,7 @@ impl Screen {
                 self.set_once(&p, to);
             }
             Control::List => {
+                self.ask_labels(&p);
                 self.edit = Edit::List(k);
                 self.list_cursor = (self.value(&p) - p.min).round().max(0.) as usize;
                 self.list_scroll = Cursor { first: self.list_cursor, ..Cursor::default() };
@@ -1486,6 +1625,15 @@ impl Screen {
     }
 
     pub fn drag(&mut self, tile: i32, part: i32, norm: f32) {
+        if self.coalesce {
+            self.drag_at = Some((tile, part, norm));
+            self.settle_later();
+        } else {
+            self.drag_now(tile, part, norm);
+        }
+    }
+
+    fn drag_now(&mut self, tile: i32, part: i32, norm: f32) {
         let Some(p) = self.param_of(tile as usize, part as usize) else { return };
         let to = p.denorm(norm as f64);
         if to != self.value(&p) {
@@ -1682,6 +1830,41 @@ impl Screen {
         // The screen knobs go back to what they play without a page.
         self.published = Value::Null;
         self.out.push((Request::View, "controllers.view", json!({"screen": {"name": "", "params": []}})));
+    }
+
+    /// Changes that came within one frame are shown once, the drag at its latest place (`coalesce`).
+    pub fn settle(&mut self) {
+        self.apply_drag();
+        if self.due {
+            self.show();
+        }
+    }
+
+    fn settle_later(&mut self) {
+        if !self.settle_timer.running() {
+            self.settle_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(16), || crate::shell::with_app(|a| a.on_params(|p| p.settle())));
+        }
+    }
+
+    fn show_soon(&mut self) {
+        if self.coalesce {
+            self.due = true;
+            self.settle_later();
+        } else {
+            self.show();
+        }
+    }
+
+    fn apply_drag(&mut self) {
+        if let Some((tile, part, norm)) = self.drag_at.take() {
+            self.drag_now(tile, part, norm);
+        }
+    }
+
+    /// Value changes and drags are shown a frame later, together (the shell's).
+    pub fn coalescing(mut self) -> Screen {
+        self.coalesce = true;
+        self
     }
 
     pub fn shown(&mut self) {

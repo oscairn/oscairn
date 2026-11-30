@@ -9,6 +9,7 @@
 #include <juce_events/juce_events.h>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <sys/socket.h>
@@ -47,9 +48,10 @@ int main(int argc,char** argv)
     // Where the plugins are: plugins/ beside this program (the macOS app, the build), lib/clap beside its folder (an install), else where it was built.
     if(plugins.empty())
     {
-        const auto binaryDir=oscairn::standalone::executableFile().getParentDirectory();
-        const auto bundled=binaryDir.getChildFile("plugins"),installed=binaryDir.getSiblingFile("lib").getChildFile("clap");
-        plugins=bundled.isDirectory()?bundled.getFullPathName().toStdString():installed.isDirectory()?installed.getFullPathName().toStdString():std::string(OSCAIRN_PLUGIN_DIR);
+        const auto binaryDir=oscairn::standalone::executableFile().parent_path();
+        const auto bundled=binaryDir/"plugins",installed=binaryDir.parent_path()/"lib"/"clap";
+        std::error_code ec;
+        plugins=std::filesystem::is_directory(bundled,ec)?bundled.string():std::filesystem::is_directory(installed,ec)?installed.string():std::string(OSCAIRN_PLUGIN_DIR);
     }
     std::signal(SIGINT,[](int){stopping=1;});std::signal(SIGTERM,[](int){stopping=1;});
     oscairn::disableTransparentHugePages("oscairn-engine"); // the workers it starts inherit it
@@ -63,18 +65,20 @@ int main(int argc,char** argv)
     auto policy = oscairn::placementPolicy();
     if(!std::getenv("OSCAIRN_PLUGIN_WORKER"))
     {
-        auto worker=juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("oscairn-plugin-worker");
-        if(!worker.existsAsFile())worker=juce::File(OSCAIRN_PLUGIN_WORKER_PATH);
-        if(worker.existsAsFile())policy.worker=worker.getFullPathName().toStdString();
+        std::error_code ec;
+        auto worker=oscairn::standalone::executableFile().parent_path()/"oscairn-plugin-worker";
+        if(!std::filesystem::is_regular_file(worker,ec))worker=OSCAIRN_PLUGIN_WORKER_PATH;
+        if(std::filesystem::is_regular_file(worker,ec))policy.worker=worker.string();
         else std::cerr<<"oscairn-engine: no plugin worker found; plugins run in the engine\n";
     }
     // RFC 0005: a loaded plugin's preset listing runs the plugin's provider in this scan
     // helper, never on this process's control thread. OSCAIRN_PLUGIN_SCAN overrides it.
     if(policy.scan.empty())
     {
-        auto scan=juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("oscairn-plugin-scan");
-        if(!scan.existsAsFile())scan=juce::File(OSCAIRN_PLUGIN_SCAN_PATH);
-        if(scan.existsAsFile())policy.scan=scan.getFullPathName().toStdString();
+        std::error_code ec;
+        auto scan=oscairn::standalone::executableFile().parent_path()/"oscairn-plugin-scan";
+        if(!std::filesystem::is_regular_file(scan,ec))scan=OSCAIRN_PLUGIN_SCAN_PATH;
+        if(std::filesystem::is_regular_file(scan,ec))policy.scan=scan.string();
     }
     oscairn::setPlacementPolicy(policy);
     try

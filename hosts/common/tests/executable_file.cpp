@@ -7,6 +7,7 @@
 #include "../Executable.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 #include <string>
 #include <sys/wait.h>
@@ -17,11 +18,11 @@ int main(int argc, char** argv)
     const auto self = oscairn::standalone::executableFile();
     if(argc > 1 && std::string(argv[1]) == "--child")
     {
-        std::printf("started as %s, from %s: %s\n", argv[0], juce::File::getCurrentWorkingDirectory().getFullPathName().toRawUTF8(), self.getFullPathName().toRawUTF8());
-        return self.existsAsFile() && self.getFileName() == juce::String(argv[0]) && self.getParentDirectory().getFullPathName() == juce::String(argv[2]) ? 0 : 1;
+        std::printf("started as %s, from %s: %s\n", argv[0], std::filesystem::current_path().c_str(), self.c_str());
+        return std::filesystem::is_regular_file(self) && self.filename() == argv[0] && self.parent_path() == argv[2] ? 0 : 1;
     }
     // By its bare name through PATH, from /.
-    const auto folder = self.getParentDirectory().getFullPathName().toStdString(), name = self.getFileName().toStdString();
+    const auto folder = self.parent_path().string(), name = self.filename().string();
     const pid_t child = ::fork();
     if(child == 0)
     {

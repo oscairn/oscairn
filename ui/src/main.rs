@@ -106,6 +106,27 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    // The window closed: unsaved changes are asked about first (the window stays until they are answered).
+    ui.window().on_close_requested(|| {
+        shell::quit_requested();
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    // The desktop app quitting (its menu's Quit, Cmd-Q) asks this UI to ask, by SIGUSR1.
+    #[cfg(unix)]
+    let asked = {
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        extern "C" fn on_signal(_: libc::c_int) {
+            ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        unsafe { libc::signal(libc::SIGUSR1, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(200), || {
+            if ASKED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                shell::quit_requested();
+            }
+        });
+        timer
+    };
     let weak = ui.as_weak();
     let post = move |event| {
         let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch(event));
@@ -114,6 +135,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let handover = arg("--handover");
     shell::start(&ui, socket.into(), &profile, handover.is_some(), post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     ui.run()?;
+    #[cfg(unix)]
+    drop(asked);
     if let (Some(file), Some(app)) = (handover, shell::handover()) {
         if let Err(e) = shell::write_handover(file.as_ref(), app) {
             eprintln!("oscairn-ui: cannot write the handover file {file}: {e}");

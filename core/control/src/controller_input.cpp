@@ -87,6 +87,12 @@ namespace oscairn
         return {positions_, touched_, touches_, navigation_};
     }
 
+    Control::SurfaceView ControllerInput::surface() const
+    {
+        std::lock_guard lock(lock_);
+        return {groups_, part_, screen_, positions_};
+    }
+
     void ControllerInput::midi(uint8_t source, const uint8_t* bytes, size_t size) noexcept
     {
         std::function<void()> wake;

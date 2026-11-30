@@ -34,6 +34,12 @@ namespace oscairn::host
         // Control port the app reads).
         struct Applied { std::vector<ControlGroup> groups; std::vector<Control::ControllerPort> ports; std::vector<std::string> ignored; };
         Applied applied() const;
+        // The Mackie Control ports the engine reads (ControllerSurfaces): the input's index in setInputs()' order, its profile and port, and whether it has a display.
+        struct Surface { size_t input = 0; std::string device; uint32_t port = 1; bool display = false; };
+        std::vector<Surface> surfaces() const;
+        // Which of these MIDI outputs (by name) take values back to a controller: a Mackie port's output, and a MIDI port's when a joined profile's control on it takes values back.
+        struct Output { size_t output = 0; std::string device; uint32_t port = 1; };
+        std::vector<Output> outputs(const std::vector<std::string>& names) const;
         uint64_t changes() const; // counts the inputs, a choice or the ignored inputs changing: status's midiPortList
 
     private:

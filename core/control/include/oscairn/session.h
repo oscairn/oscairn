@@ -340,6 +340,7 @@ namespace oscairn
         void setControllers( const std::vector<ControlGroup>& groups, const std::vector<ControllerPort>& ports ) override;
         void setControlView( const ControlView& view ) override;
         ControllerState controllerState() const override;
+        SurfaceView controllerSurface() const;
         LiveValues liveValues() const override;
         /// RFC 0011's instant controls (controller_input.h). A MIDI input thread's message from the
         /// input numbered `source`; never the audio thread. `wake` is called on a MIDI thread when a

@@ -770,6 +770,7 @@ namespace oscairn
     }
     void Session::setControlView( const ControlView& view ) { controllers_->view( view ); }
     Control::ControllerState Session::controllerState() const { return controllers_->state(); }
+    Control::SurfaceView Session::controllerSurface() const { return controllers_->surface(); }
     Control::LiveValues Session::liveValues() const
     {
         LiveValues v;

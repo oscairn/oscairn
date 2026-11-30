@@ -650,7 +650,7 @@ The `oscairn` package was audited for hardware-specific code compiled into every
   The app's touch input mode (`--input-mode touch`) only sizes the UI for fingers; it has no
   code for touch hardware, which X and JUCE handle.
 - **CV** is a profile field (`cv`, read by `hosts/standalone/Profile.cpp`) with no code behind it.
-- **Mackie Control** (`core/control/src/control_surface.cpp`, the app's `Controllers.cpp`) talks
+- **Mackie Control** (`core/control/src/control_surface.cpp`, the engine's `hosts/audio/ControllerSurfaces.cpp`) talks
   MIDI to an external controller on any MIDI input, USB, DIN or a computer's; it is not hardware
   of the product, and every product with an image has a MIDI input.
 - **Desktop-only parts:** the desktop shell (`DesktopShell.cpp`) and the compact editor are

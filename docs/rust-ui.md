@@ -142,7 +142,7 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`readCaptureSeconds`, SessionSetup.cpp) | the engine at start (AudioEngine.cpp); the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
 | The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/main.cpp); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
-| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them (AudioEngine.cpp); the JUCE app sends them again (Main.cpp) and its `Controllers` adds external controllers' and Mackie Control (Controllers.cpp), not ported |
+| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them (AudioEngine.cpp), and it plays external controllers (ControllerPorts.cpp) and Mackie Control (ControllerSurfaces.cpp, from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
 | What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
 | The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
 | On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
@@ -877,8 +877,8 @@ the todo list, including window structure"); none of this is built:
    keyboards went with the JUCE views, #285.)
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the
    JUCE Parts view that opened it (`showPluginWindow`) is deleted (#285).
-3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine, the MIDI ports
-   (Controllers.cpp) and the menu bar. On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
+3. **One app, not two processes**: the Rust UI runs as a child; the JUCE process holds the engine and the menu bar
+   (the MIDI ports are the engine's). On macOS the child is an accessory app (main.rs, with `--handover`): no Dock
    icon or menu bar of its own, so the Dock shows Oscairn once; it ends when its parent is gone (a one-second check).
    Not yet tried with a window: that the Rust window takes keyboard focus, and what the menu bar shows while it does.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between

@@ -493,3 +493,67 @@ fn the_bar_has_no_literal_colors_or_durations() {
         }
     }
 }
+
+/// The next request for `method`; the others the shell asks meanwhile are answered empty.
+fn next_for(f: &mut Fixture, method: &str) -> serde_json::Value {
+    loop {
+        let r = f.engine.request();
+        if r["method"] == method {
+            return r;
+        }
+        f.reply(&r, json!({"result": {}}));
+    }
+}
+
+// The window closed with nothing unsaved: the UI ends at once.
+#[test]
+fn closing_the_window_with_nothing_unsaved_ends_the_ui() {
+    let mut f = play_on_the_shell("quit", json!({"id": "p1", "name": "Grand", "unsaved": false}), play_graph());
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": false}}));
+    assert!(shell::quit_done());
+}
+
+// The window closed with unsaved changes: they are asked about with Save, Don't Save and Cancel (Cancel stays, and
+// the next close asks again); Save saves over a Performance in the library and then ends; a refused save stays.
+#[test]
+fn closing_the_window_asks_about_unsaved_changes() {
+    let unsaved = json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}});
+    let mut f = play_on_the_shell("quit-asks", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui2 = f.screen.ui.clone_strong();
+    shell::quit_requested();
+    shell::quit_requested(); // asked again while it is out: one question
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved.clone());
+    assert_eq!(ui2.global::<crate::NoticeState>().get_title().as_str(), "Save changes to Grand before quitting?");
+    assert!(!shell::quit_done());
+    ui2.global::<crate::NoticeState>().invoke_tapped(2); // Cancel
+    assert!(!shell::quit_done());
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved.clone());
+    ui2.global::<crate::NoticeState>().invoke_tapped(0); // Save
+    let r = next_for(&mut f, "library.save");
+    assert_eq!(r["params"], json!({}));
+    f.reply(&r, json!({"error": {"code": -32000, "message": "disk full"}}));
+    assert!(!shell::quit_done(), "a save that failed keeps the window");
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved.clone());
+    ui2.global::<crate::NoticeState>().invoke_tapped(0); // Save
+    let r = next_for(&mut f, "library.save");
+    f.reply(&r, json!({"result": {"id": "p1"}}));
+    assert!(shell::quit_done(), "saved: the UI ends");
+}
+
+#[test]
+fn closing_the_window_without_saving_ends_the_ui() {
+    let mut f = play_on_the_shell("quit-discard", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    ui.global::<crate::NoticeState>().invoke_tapped(1); // Don't Save
+    assert!(shell::quit_done());
+}

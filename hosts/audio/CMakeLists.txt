@@ -17,7 +17,7 @@ juce_add_binary_data(oscairn_standalone_profiles HEADER_NAME ProfileData.h NAMES
     ../common/profiles/smk37-elite.json
     ../common/profiles/modx-m-usb.json)
 
-add_library(oscairn_audio_host STATIC AudioEngine.cpp ControllerPorts.cpp ../common/Profile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
+add_library(oscairn_audio_host STATIC AudioEngine.cpp ControllerPorts.cpp ControllerSurfaces.cpp ../common/Profile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
 # HTTPS: JUCE's URL streams, except on macOS an ephemeral NSURLSession of its own, which keeps no cache on disk.
 if(APPLE)
     target_sources(oscairn_audio_host PRIVATE WebTransport_mac.mm)
@@ -114,3 +114,8 @@ target_sources(oscairn_controller_ports_test PRIVATE controller_ports_test.cpp)
 target_compile_definitions(oscairn_controller_ports_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 target_link_libraries(oscairn_controller_ports_test PRIVATE oscairn_audio_host oscairn_control_json juce::juce_recommended_config_flags)
 add_test(NAME engine-controller-ports COMMAND oscairn_controller_ports_test)
+juce_add_console_app(oscairn_controller_surfaces_test PRODUCT_NAME "oscairn-controller-surfaces-test")
+target_sources(oscairn_controller_surfaces_test PRIVATE controller_surfaces_test.cpp)
+target_compile_definitions(oscairn_controller_surfaces_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(oscairn_controller_surfaces_test PRIVATE oscairn_audio_host juce::juce_recommended_config_flags)
+add_test(NAME engine-controller-surfaces COMMAND oscairn_controller_surfaces_test)

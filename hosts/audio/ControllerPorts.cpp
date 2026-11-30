@@ -152,4 +152,32 @@ namespace oscairn::host
             if(joined[p]) for(auto& g : standalone::controlGroups(profiles_[p])) a.groups.push_back(std::move(g));
         return a;
     }
+
+    std::vector<ControllerPorts::Surface> ControllerPorts::surfaces() const
+    {
+        std::lock_guard lock(lock_);
+        std::vector<Surface> out;
+        for(const auto& m : standalone::matchPorts(profiles_, inputs_, "mackie", choices_))
+            out.push_back({m.input, profiles_[m.profile].id, uint32_t(m.port), profiles_[m.profile].midi.ports[size_t(m.port - 1)].display});
+        return out;
+    }
+
+    std::vector<ControllerPorts::Output> ControllerPorts::outputs(const std::vector<std::string>& names) const
+    {
+        std::lock_guard lock(lock_);
+        std::vector<bool> joined(profiles_.size());
+        const auto midi = standalone::matchPorts(profiles_, inputs_, "midi", choices_), mackie = standalone::matchPorts(profiles_, inputs_, "mackie", choices_);
+        for(const auto* matches : {&midi, &mackie}) for(const auto& m : *matches) joined[m.profile] = true;
+        std::vector<Output> out;
+        for(const auto* protocol : {"midi", "mackie"})
+            for(const auto& m : standalone::matchPorts(profiles_, names, protocol, choices_))
+            {
+                const auto& p = profiles_[m.profile];
+                const bool wanted = std::string(protocol) == "mackie"
+                    ? std::any_of(mackie.begin(), mackie.end(), [&](const standalone::PortMatch& i) { return i.profile == m.profile && i.port == m.port; })
+                    : joined[m.profile] && std::any_of(p.controls.begin(), p.controls.end(), [&](const standalone::Profile::Control& c) { return c.midi.feedback && c.midi.port == m.port; });
+                if(wanted) out.push_back({m.input, p.id, uint32_t(m.port)});
+            }
+        return out;
+    }
 }

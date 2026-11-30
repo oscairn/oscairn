@@ -485,8 +485,9 @@ fi
 
 if want start; then
 # A start for real, in the stand-in bundle on a stand-in /proc (the panel holder and a display
-# already there) and an empty /sys: start-chroot.sh plays the app, which makes its engine's socket
-# and ends with status 3 once $bundle/crash exists, and the control request.
+# already there) and an empty /sys: start-chroot.sh plays the engine, which makes its socket and runs
+# until $bundle/engine-done exists, the Rust UI, which ends with status 3 once $bundle/crash exists
+# (no handover named: a crash), and the control request.
 live=$bundle/liveproc
 mkdir -p "$live/sys/kernel" "$live/net"
 printf '7\t4\t1\t7\n' > "$live/sys/kernel/printk"
@@ -500,10 +501,13 @@ case "$*" in
 	echo tickgen-reset >> "$root/ran"
 	[ ! -e "$root/reset-fails" ] || { echo "tickgen stand-in: refused" >&2; exit 1; }
 	echo "tickgen stand-in: reset" ;;
-*/usr/bin/Oscairn*)
-	echo app started >> "$root/ran"
-	mkdir -p "$root/tmp/oscairn-0"
-	[ -S "$root/tmp/oscairn-0/engine-1.sock" ] || python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/tmp/oscairn-0/engine-1.sock"
+*oscairn-engine-run*)
+	echo engine started >> "$root/ran"
+	mkdir -p "$root/run/oscairn"
+	[ -S "$root/run/oscairn/engine.sock" ] || python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/oscairn/engine.sock"
+	until [ -e "$root/engine-done" ]; do sleep 0.2; done ;;
+*/usr/bin/oscairn-ui*)
+	echo ui started >> "$root/ran"
 	until [ -e "$root/crash" ]; do sleep 0.1; done
 	exit 3 ;;
 *) echo start-chroot ran >> "$root/ran" ;;
@@ -525,25 +529,22 @@ mtimes() { ( cd "$1" && find . -type f -exec stat -c '%n %Y' {} + | sort ); }
 snap() { sums "$1"; ( cd "$1" && find . -type f -exec stat -c '%i' {} + | sort ); mtimes "$1"; }
 before=$(snap "$data") content=$(sums "$data") times=$(mtimes "$data")
 out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
-check "a start for real: the app runs and its engine answers" "[ $status = 0 ] && echo \"\$out\" | grep -q 'the app runs (pid'"
-check "the tickgen pids reset before the app started, its output logged" "[ \"\$(grep -e tickgen-reset -e 'app started' '$bundle/ran' | head -n 2 | tr '\\n' ' ')\" = 'tickgen-reset app started ' ] && grep -q 'tickgen stand-in: reset' '$log'"
+check "a start for real: the engine answers and the Rust UI runs" "[ $status = 0 ] && echo \"\$out\" | grep -q 'the Rust UI runs on the display'"
+check "the tickgen pids reset before the engine started, its output logged" "[ \"\$(grep -e tickgen-reset -e 'engine started' '$bundle/ran' | head -n 2 | tr '\\n' ' ')\" = 'tickgen-reset engine started ' ] && grep -q 'tickgen stand-in: reset' '$log'"
 check "the kernel's console quiet while it runs, the level it had recorded" "[ \"\$(cat '$live/sys/kernel/printk')\" = '4 4 1 7' ] && grep -q '^7.4.1.7$' '$bundle/var/oscairn/run/printk'"
-mkdir -p "$live/4242" && echo oscairn-engine > "$live/4242/comm"
 : > "$bundle/crash"
 wait_for 'a fourth time within a minute' 120
-check "the app ended alone, its engine playing: started again, its exit status logged" "grep -q 'the app ended (status 3) while its engine plays on: starting it again' '$log'"
-check "a crash loop: started three times more, then left ended" "[ \$(grep -c 'app started' '$bundle/ran') = 4 ] && grep -q 'the app ended (status 3) a fourth time within a minute of starting: not started again' '$log'"
-rm -r "${live:?}/4242"
+check "the Rust UI ended alone: started again, its exit status logged" "grep -q 'the Rust UI ended (status 3): starting it again' '$log'"
+check "a crash loop: started three times more, then left ended" "[ \$(grep -c 'ui started' '$bundle/ran') = 4 ] && grep -q 'the Rust UI ended (status 3) a fourth time within a minute of starting: not started again' '$log'"
 out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" 2>&1)
 check "the stop puts the kernel's console level back" "grep -q '^7.4.1.7$' '$live/sys/kernel/printk' && [ ! -e '$bundle/var/oscairn/run/printk' ]"
-rm -f "$bundle/crash" "$bundle/ran"
+: > "$bundle/engine-done"; sleep 1; rm -f "$bundle/crash" "$bundle/ran" "$bundle/engine-done"
 : > "$bundle/reset-fails"
 out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
-check "a failing tickgen reset is logged and the start goes on" "[ $status = 0 ] && grep -q 'oscairn-tickgen-reset failed (status 1); continuing' '$log' && echo \"\$out\" | grep -q 'the app runs (pid'"
-: > "$bundle/crash"
-wait_for 'its engine is not running' 20
-check "the app ended with its engine: not started again" "[ $status = 0 ] && grep -q 'the app ended (status 3) and its engine is not running: not started again' '$log' && [ \$(grep -c 'app started' '$bundle/ran') = 1 ]"
-check "start, a crash loop, a stop and a start again left the bundle's data folder untouched" "[ \"\$(snap '$data')\" = \"\$before\" ]"
+check "a failing tickgen reset is logged and the start goes on" "[ $status = 0 ] && grep -q 'oscairn-tickgen-reset failed (status 1); continuing' '$log' && echo \"\$out\" | grep -q 'the Rust UI runs on the display'"
+: > "$bundle/engine-done"; : > "$bundle/crash"
+OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" > /dev/null 2>&1
+check "start, a UI crash loop, a stop and a start again left the bundle's data folder untouched" "[ \"\$(snap '$data')\" = \"\$before\" ]"
 # The install as it is done by hand (docs/fantom-0.md): a new bundle unpacked beside the running one, the data folder
 # copied (cp -a) and compared (diff -rq), the swap, the old bundle deleted. The new bundle's start sees the same content.
 new=$bundle/new-bundle

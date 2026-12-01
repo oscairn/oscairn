@@ -596,6 +596,11 @@ pub fn quit_requested() {
     with_app(|a| a.quit_requested())
 }
 
+/// Whether the shell is made and can ask the quit question.
+pub fn started() -> bool {
+    APP.with(|a| a.borrow().is_some())
+}
+
 /// The desktop app's engine has been given up (desktop.rs): the banner says so.
 pub fn engine_changed() {
     with_app(|a| a.refresh_wait())

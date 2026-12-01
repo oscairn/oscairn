@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "EngineProcess.h"
+#include "oscairn/local_socket.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -23,7 +24,6 @@ namespace oscairn::host
     namespace
     {
         namespace fs=std::filesystem;
-        using Clock=std::chrono::steady_clock;
         [[noreturn]] void error(const std::string& operation)
         {throw std::system_error(errno,std::generic_category(),operation);}
         struct Descriptor
@@ -68,72 +68,6 @@ namespace oscairn::host
                 throw;
             }
         }
-        std::string defaultDirectory()
-        {
-            if(const auto* dir=std::getenv("OSCAIRN_RUNTIME_DIR");dir && *dir)return dir;
-#ifdef __linux__
-            if(const auto* dir=std::getenv("XDG_RUNTIME_DIR");dir && *dir)return std::string(dir)+"/oscairn";
-#endif
-            return "/tmp/oscairn-"+std::to_string(geteuid());
-        }
-        std::string identity(const std::string& plugins)
-        {
-            // Stable across launches/platform libraries, unlike std::hash.
-            uint64_t hash=14695981039346656037ull;
-            for(unsigned char c:plugins){hash^=c;hash*=1099511628211ull;}
-            std::ostringstream out;out<<std::hex<<std::setw(16)<<std::setfill('0')<<hash;return out.str();
-        }
-    }
-    pid_t spawnChild(const std::vector<std::string>& arguments,int output,const std::vector<std::string>& environment,int inherit)
-    {
-        posix_spawn_file_actions_t actions;
-        int result=posix_spawn_file_actions_init(&actions);
-        if(result)throw std::system_error(result,std::generic_category(),"initialize helper launch");
-        struct Actions{posix_spawn_file_actions_t* value;~Actions(){posix_spawn_file_actions_destroy(value);}}cleanup{&actions};
-        auto checked=[](int code){if(code)throw std::system_error(code,std::generic_category(),"configure helper launch");};
-        // Descriptor 3 first, from a copy above the ones being replaced, so neither overwrites the other.
-        Descriptor kept(inherit>=0?::fcntl(inherit,F_DUPFD_CLOEXEC,10):-1);
-        if(inherit>=0 && kept.fd<0)error("keep the helper's connection");
-        Descriptor out(::fcntl(output,F_DUPFD_CLOEXEC,10));
-        if(out.fd<0)error("keep the helper's output");
-        checked(posix_spawn_file_actions_addopen(&actions,STDIN_FILENO,"/dev/null",O_RDONLY,0));
-        checked(posix_spawn_file_actions_adddup2(&actions,out.fd,STDOUT_FILENO));
-        checked(posix_spawn_file_actions_adddup2(&actions,out.fd,STDERR_FILENO));
-        if(kept.fd>=0)checked(posix_spawn_file_actions_adddup2(&actions,kept.fd,3));
-        posix_spawnattr_t attributes;
-        checked(posix_spawnattr_init(&attributes));
-        struct Attributes{posix_spawnattr_t* value;~Attributes(){posix_spawnattr_destroy(value);}}attributeCleanup{&attributes};
-        checked(posix_spawnattr_setflags(&attributes,POSIX_SPAWN_SETPGROUP));
-        checked(posix_spawnattr_setpgroup(&attributes,0));
-        std::vector<std::string> strings(arguments);
-        std::vector<char*> args;
-        for(auto& str:strings)args.push_back(str.data());
-        args.push_back(nullptr);
-        std::vector<std::string> variables(environment);
-        std::vector<char*> env;
-        for(auto& v:variables)env.push_back(v.data());
-        for(char** e=environ;*e;++e)
-        {
-            const std::string_view name(*e,std::string_view(*e).find('='));
-            if(std::none_of(environment.begin(),environment.end(),[&](const std::string& v){return v.compare(0,name.size()+1,std::string(name)+'=')==0;}))env.push_back(*e);
-        }
-        env.push_back(nullptr);
-        pid_t child=-1;
-        checked(::posix_spawn(&child,strings.front().c_str(),&actions,&attributes,args.data(),env.data()));
-        return child;
-    }
-    void stopChild(pid_t child,unsigned graceMs)
-    {
-        if(child<=0)return;
-        if(::waitpid(child,nullptr,WNOHANG)!=0)return; // gone already, or not ours
-        ::kill(child,SIGTERM);
-        for(unsigned waited=0;waited<graceMs;waited+=10)
-        {
-            if(::waitpid(child,nullptr,WNOHANG)!=0)return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        ::kill(child,SIGKILL);
-        while(::waitpid(child,nullptr,0)<0 && errno==EINTR){}
     }
     EngineLease::EngineLease(const std::string& path)
     {
@@ -162,74 +96,4 @@ namespace oscairn::host
         lock_=lease.release();
     }
     EngineLease::~EngineLease(){if(lock_>=0)::close(lock_);}
-    struct EngineProcess::Impl
-    {
-        std::string executable,plugins,socket,log;
-        AudioConfiguration audio;
-        pid_t child=-1;
-        void reap(){if(child>0 && ::waitpid(child,nullptr,WNOHANG)==child)child=-1;}
-        void stopFailedStartup()
-        {
-            if(child<=0)return;
-            stopChild(child);child=-1;
-        }
-        void spawn()
-        {
-            reap();
-            Descriptor output(privateFile(log,O_WRONLY|O_APPEND));
-            std::vector<std::string> arguments={executable,"--socket",socket,"--plugins",plugins,"--managed"};
-            const auto audioArgs=audio.arguments();
-            arguments.insert(arguments.end(),audioArgs.begin(),audioArgs.end());
-            child=spawnChild(arguments,output.fd);
-        }
-    };
-    EngineProcess::EngineProcess(std::string executable,std::string plugins,std::string directory,const AudioConfiguration& audio):impl_(std::make_unique<Impl>())
-    {
-        auto& s=*impl_;
-        s.executable=fs::absolute(executable).string();s.plugins=fs::canonical(plugins).string();
-        audio.validate();s.audio=audio;
-        if(directory.empty())directory=defaultDirectory();
-        privateDirectory(directory,true);
-        std::string key=std::to_string(s.plugins.size())+":"+s.plugins;
-        for(const auto& arg:audio.arguments())key+=std::to_string(arg.size())+":"+arg;
-        s.socket=directory+"/engine-"+identity(key)+".sock";
-        s.log=s.socket+".log";
-    }
-    EngineProcess::~EngineProcess(){impl_->reap();}
-    const std::string& EngineProcess::socketPath()const{return impl_->socket;}
-    const std::string& EngineProcess::logPath()const{return impl_->log;}
-    bool EngineProcess::running()
-    {
-        impl_->reap();Descriptor lease(privateFile(impl_->socket+".lock",O_RDWR));return !lock(lease.fd);
-    }
-    void EngineProcess::connectOrStart(LocalClient& client,unsigned timeoutMs)
-    {
-        auto& s=*impl_;s.reap();
-        if(connect(client,s.socket))return;
-        const auto deadline=Clock::now()+std::chrono::milliseconds(timeoutMs);
-        Descriptor startup(privateFile(s.socket+".launch",O_RDWR));
-        bool launched=false;
-        try
-        {
-            while(Clock::now()<deadline)
-            {
-                if(connect(client,s.socket))return;
-                if(lock(startup.fd))
-                {
-                    // Another launcher may have completed while we acquired the lock.
-                    if(connect(client,s.socket))return;
-                    if(!launched && !running()){s.spawn();launched=true;}
-                    if(launched && s.child>0)
-                    {
-                        const auto reaped=::waitpid(s.child,nullptr,WNOHANG);
-                        if(reaped==s.child){s.child=-1;throw std::runtime_error("Audio engine exited during startup. See "+s.log);}
-                    }
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            }
-            if(connect(client,s.socket))return;
-            throw std::runtime_error("Audio engine did not become ready. See "+s.log);
-        }
-        catch(...){if(launched)s.stopFailedStartup();throw;}
-    }
 }

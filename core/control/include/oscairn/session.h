@@ -371,6 +371,8 @@ namespace oscairn
         void latch( const std::string& control, bool latch ) override;
         bool polyAftertouch() const override { return polyAftertouch_.load( std::memory_order_relaxed ); }
         void setPolyAftertouch( bool poly ) override { polyAftertouch_.store( poly, std::memory_order_relaxed ); }
+        bool controls() const override { return controls_.load( std::memory_order_relaxed ); }
+        void setControls( bool on ) override { controls_.store( on, std::memory_order_relaxed ); }
 
         struct MidiClockEvent
         {
@@ -612,6 +614,7 @@ namespace oscairn
             std::vector<std::string> unlinked;
             std::vector<std::string> momentary;
             bool polyAftertouch = true;
+            bool controls = true; // the Performance's `input.controls`: on lets assignable controls reach the parts
         };
         struct ParameterChange { NodeId node; uint32_t param; double from, to; };
         struct Step
@@ -807,6 +810,7 @@ namespace oscairn
         std::vector<std::string> unlinked_;           // extra inputs the Performance has unlinked from the controls they follow, sorted (physical_controls.cpp)
         std::vector<std::string> momentary_;          // its switches set not to latch: on only while held, sorted (physical_controls.cpp)
         std::atomic<bool> polyAftertouch_{ true };    // its input.aftertouch: poly (the default) passes key pressure per note; channel (false) folds it (foldPressure)
+        std::atomic<bool> controls_{ true }; // its input.controls: on (true, the default) lets assignable controls reach the parts; off, they play nothing
         uint32_t nextMacro_ = 1;
         bool staged_ = false;
         bool rampGains_ = false; // the next commit is played (a control moved): its gains ramp
@@ -912,6 +916,7 @@ namespace oscairn
             std::vector<std::string> unlinked;    // the extra inputs it unlinks
             std::vector<std::string> momentary;   // its switches on only while held (`physicalControls`)
             bool polyAftertouch = true;           // its `input.aftertouch` is poly (the default, so too when left out)
+            bool controls = true;                 // its `input.controls` lets assignable controls reach the parts (on, the default, so too when left out)
             std::map<NodeId,std::string> states;  // each node's saved state (stateDigest), with a budget
             std::vector<std::pair<NodeId,NodeId>> held; // the playing graph's nodes whose instance its node keeps as it is (holding), and that node
         };
@@ -1050,6 +1055,10 @@ namespace oscairn
         std::vector<RecordTap> retroTaps_;
         std::vector<Wire> recordWires_;
         uint64_t recordRevision_ = 0;
+        // The panel's record button lamp (issue 345), as last set (false: known off): the engine clears
+        // it once on startup (so a lamp left lit by an engine before a restart goes off), then follows
+        // recorder_.recording() — a take the record button toggles on and off, never the capture rings.
+        bool recordLamp_ = false, recordLampSeen_ = false;
         Recorder::Taps compileTaps( const std::vector<RecordTap>& taps, bool strict ); // parts.cpp; strict: an unknown tap throws
         std::vector<RecordTap> defaultTaps() const;
         void admitRecording( uint64_t adding, uint64_t freeing ) const; // std::length_error past the memory budget

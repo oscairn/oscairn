@@ -134,6 +134,36 @@ namespace
         if( ask(R"({"set":[{"lamp":1,"on":true}]})").find("-32005") == std::string::npos ) throw std::runtime_error("a refusal is not -32005");
         std::cout << "ok: panel.lamps\n";
     }
+    // The panel's record button lamp (issue 345): the engine clears it once on startup (so a lamp
+    // left lit by an engine before a restart goes off), lights it while a take records and puts it
+    // out when the take stops; a device whose panel map has no "record" lamp reports it unknown and
+    // sends nothing over the link.
+    void recordLamp( const char* path )
+    {
+        Fixture f(path);
+        std::vector<oscairn::Control::Lamp> seen;
+        auto host = [&]( const std::vector<oscairn::Control::Lamp>& l ) { seen = l; return oscairn::Control::Lamps{true, uint32_t(l.size()), {}}; };
+        f.session.setLampHost(host);
+        auto record = [&]() { for( const auto& l : seen ) if( l.control == "record" ) return l; return oscairn::Control::Lamp{}; };
+        f.render(); // the engine's startup clears a stale record lamp (an engine restarted mid-take)
+        if( seen.empty() || record().control != "record" || record().on ) throw std::runtime_error("the engine did not clear the record lamp on startup");
+        seen.clear();
+        const auto take = f.session.recordStart();
+        f.render();
+        if( !record().on ) throw std::runtime_error("the record lamp is not lit while a take records");
+        f.session.recordStop(take);
+        f.render();
+        if( record().on ) throw std::runtime_error("the record lamp is not off when the take stops");
+        // A device with no "record" lamp: panelLamps maps the control to unknown — no number, no
+        // frame over the link — and the answer is unknown, not an error. The engine asks for the
+        // "record" control the same, and a start→stop cycle passes whole.
+        f.session.setLampHost([&]( const std::vector<oscairn::Control::Lamp>& l ) { for( const auto& x : l ) if( x.control != "record" ) throw std::runtime_error("a lamp-less device got a lamp it has no control for"); return oscairn::Control::Lamps{true, 0, {"record"}}; });
+        f.render(); // the idle engine names the record lamp it keeps off too; the answer is unknown, nothing sent
+        const auto take2 = f.session.recordStart();
+        f.render();
+        f.session.recordStop(take2);
+        std::cout << "ok: the record lamp follows a take\n";
+    }
     // system.rolandNextBoot: not supported without OSCAIRN_ROLAND_NEXT_BOOT; with it, the file written and removed.
     void rolandNextBoot( const char* path )
     {
@@ -246,7 +276,7 @@ int main( int argc, char** argv )
     if( argc < 2 ) return 2;
     try
     {
-        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); rolandNextBoot(argv[1]); pads(argv[1]); assignmentControls(argv[1]); return 0; }
+        if( argc == 2 ) { equivalence(argv[1]); sources(argv[1]); bigBudget(argv[1]); lamps(argv[1]); recordLamp(argv[1]); rolandNextBoot(argv[1]); pads(argv[1]); assignmentControls(argv[1]); return 0; }
         // Test-only line driver. Blank output represents no JSON-RPC response. After --stdio, a
         // repository snapshot preinstalled from as the engine does at start (preinstall.py), and
         // the address and root key of the repository the device ships it from, set first as an

@@ -167,6 +167,73 @@ fn entries(input: bool) -> Vec<Entry> {
     list
 }
 
+/// The ALSA/system address a name may carry, in `hw:CARD=n,DEV=m` form (`hw:0` is `CARD=0,DEV=0`).
+/// The names a listing gives two shared-description devices carry their addresses; a bare `hw:...` address is one too.
+fn address_of(name: &str) -> Option<String> {
+    for token in name.split(char::is_whitespace) {
+        let token = token.trim_matches(['(', ')', '[', ']']);
+        let Some(rest) = token.strip_prefix("hw:") else { continue };
+        let Some((card, dev)) = card_dev(rest) else { continue };
+        return Some(format!("hw:CARD={card},DEV={dev}"));
+    }
+    None
+}
+
+/// An `hw:` body as card and device: `CARD=n,DEV=m`, or `n,m` (a lone `n` is device 0); None if not one.
+fn card_dev(rest: &str) -> Option<(String, String)> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (card, dev) = if let Some(t) = rest.strip_prefix("CARD=") {
+        let (card, dev) = t.split_once(",DEV=")?;
+        (card.to_string(), dev.to_string())
+    } else if digits(rest) || (rest.contains(',') && rest.split(',').all(digits)) {
+        let mut parts = rest.split(',');
+        let card = parts.next()?.to_string();
+        let dev = parts.next().unwrap_or("0").to_string();
+        (card, dev)
+    } else {
+        return None;
+    };
+    (digits(&card) && digits(&dev)).then_some((card, dev))
+}
+
+/// A name folded for comparing: each run of whitespace is one space, and a space before punctuation vanishes
+/// (JUCE listed `"nocodec, ; Direct hardware"` where cpal lists `"nocodec,; Direct hardware"`).
+fn canon(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut space = false;
+    for c in name.chars() {
+        if c.is_whitespace() {
+            space = true;
+        } else if c.is_ascii_punctuation() {
+            out.push(c);
+            space = false;
+        } else {
+            if space && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            out.push(c);
+            space = false;
+        }
+    }
+    out
+}
+
+/// Which listed device a saved name picks: the exact listed name or address first, then by its ALSA/system
+/// address when the name carries one, then by its name once whitespace collapses and spaces before punctuation
+/// vanish. A genuinely different device matches none.
+fn pick(name: &str, listed: &[(&str, &str)]) -> Option<usize> {
+    if let Some(at) = listed.iter().position(|(n, id)| *n == name || *id == name) {
+        return Some(at);
+    }
+    if let Some(address) = address_of(name) {
+        if let Some(at) = listed.iter().position(|(_, id)| *id == address) {
+            return Some(at);
+        }
+    }
+    let want = canon(name);
+    listed.iter().position(|(n, _)| canon(n) == want)
+}
+
 /// A device by its listed name, its address (`hw:1,0`, `hw:CARD=X,DEV=0`) or cpal's identifier; empty: the default.
 /// Found by an address, it is the device as listed.
 fn find(name: &str, input: bool) -> Result<Entry, String> {
@@ -174,7 +241,8 @@ fn find(name: &str, input: bool) -> Result<Entry, String> {
     if name.is_empty() {
         return list.into_iter().next().ok_or_else(|| format!("no audio {} device", if input { "input" } else { "output" }));
     }
-    if let Some(at) = list.iter().position(|e| e.name == name || e.id == name) {
+    let listed: Vec<(&str, &str)> = list.iter().map(|e| (e.name.as_str(), e.id.as_str())).collect();
+    if let Some(at) = pick(name, &listed) {
         return Ok(list.into_iter().nth(at).unwrap());
     }
     let host = cpal::default_host();
@@ -524,4 +592,47 @@ unsafe extern "C" fn c_midi_close(port: *mut midi::Port) {
 
 extern "C" fn c_midi_generation() -> u64 {
     midi::generation()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{address_of, canon, pick};
+
+    // A saved name in the old listing's form (a space before the semicolon) still names the new listing's device.
+    #[test]
+    fn an_old_name_with_a_space_matches() {
+        let listed = [("nocodec,; Direct hardware PCM0, Subdevice 0, no codec", "hw:CARD=3,DEV=0")];
+        assert_eq!(pick("nocodec, ; Direct hardware PCM0, Subdevice 0, no codec", &listed), Some(0));
+    }
+
+    // A genuinely different device is not picked by the folded name.
+    #[test]
+    fn a_different_device_does_not_match() {
+        let listed = [
+            ("nocodec,; Direct hardware PCM0, Subdevice 0, no codec", "hw:CARD=3,DEV=0"),
+            ("built-in Audio", "hw:CARD=1,DEV=0"),
+        ];
+        assert_eq!(pick("something else entirely", &listed), None);
+    }
+
+    // A saved name carrying the card address it was listed with matches after a rename.
+    #[test]
+    fn a_card_address_wins_over_a_renamed_description() {
+        let listed = [("Direct hardware PCM0, Subdevice 0, no codec", "hw:CARD=3,DEV=0")];
+        assert_eq!(pick("nocodec, ; Direct hardware (hw:CARD=3,DEV=0)", &listed), Some(0));
+    }
+
+    #[test]
+    fn addressing_is_read_and_normalized() {
+        assert_eq!(address_of("Cool (hw:CARD=3,DEV=0)").as_deref(), Some("hw:CARD=3,DEV=0"));
+        assert_eq!(address_of("hw:3,0").as_deref(), Some("hw:CARD=3,DEV=0"));
+        assert_eq!(address_of("hw:0").as_deref(), Some("hw:CARD=0,DEV=0"));
+        assert_eq!(address_of("just a description").as_deref(), None);
+    }
+
+    #[test]
+    fn whitespace_and_punct_names_fold_equal() {
+        assert_eq!(canon("nocodec, ; Direct hardware"), "nocodec,; Direct hardware");
+        assert_eq!(canon("a  b"), "a b");
+    }
 }

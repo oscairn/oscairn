@@ -930,6 +930,59 @@ namespace
         }
         std::filesystem::remove_all(root);
     }
+
+    // A Performance's `input.controls` off (`setControls(false)`): one switch takes every assignable
+    // control's input — an assigned knob, and the panel's — off the parts at once, while notes and a
+    // sustain pedal still play; turned back on it restores the parts' settings unchanged.
+    void controlsOff(const char* fixture)
+    {
+        Session s(48000, frames);
+        const auto a = s.add("a", fixture, "org.kick.test.synth"), b = s.add("b", fixture, "org.kick.test.synth");
+        s.setParameter(a, 7, .5); s.setParameter(b, 7, .25);
+        const auto pa = s.addPart("A"), pb = s.addPart("B");
+        s.insertIntoPart(pa, 0, a); s.insertIntoPart(pb, 0, b); s.commit();
+        s.assign("knob:1", {Assignment::Kind::Parameter, a, 7, 0});
+        auto mod = group(Role::Assign, "wheels", 1, {1}); mod.functions = {"modulation"};
+        auto foot = group(Role::Assign, "footswitches", 1, {}); foot.functions = {"sustain"};
+        s.setControllers({group(Role::Assign, "knobs", 1, {48}), mod, foot}, {{"SMK-37 Elite -Master", "smk", 1}});
+        Control::SessionStatus status; status.midiInputs = {{MidiEndpoint::Kind::Usb, smk, "SMK-37 Elite -Master"}};
+        s.setHostStatus(status);
+        s.service();
+        s.note(true, 60, 1); render(s); render(s);
+        check(near(render(s), .75), "both parts sound, controls on: A .5, B .25");
+        using Kind = ControlInput::Kind;
+
+        // With controls on, the knob plays A's gain (picked up by crossing it); a pedal plays too.
+        cc(s, 48, 40); cc(s, 48, 90); s.service(); // below .5, then above: the knob picks up
+        check(near(s.parameter(a, 7), 90 / 127.0), "controls on: the knob plays A's gain");
+        check(s.controllerControl("footswitch:1", {Kind::Absolute, 1}), "controls on: a sustain pedal plays");
+        s.controllerControl("footswitch:1", {Kind::Absolute, 0});
+
+        // Controls off: the same knob, and the panel's, play nothing; notes and the pedal still play.
+        const double gain = s.parameter(a, 7);
+        s.setControls(false); s.service();
+        cc(s, 48, 40); cc(s, 48, 120); s.service();
+        check(near(s.parameter(a, 7), gain), "controls off: the assigned knob changes nothing");
+        check(!s.controllerControl("knob:1", {Kind::Absolute, 60}), "controls off: the panel's knob plays nothing");
+        check(s.controllerControl("footswitch:1", {Kind::Absolute, 1}), "controls off: the sustain pedal still plays");
+        s.controllerControl("footswitch:1", {Kind::Absolute, 0});
+        // Notes still play: a fresh note sounds, and the knob's call left A's gain untouched (the
+        // held note from the start has a short tail, so a fresh one proves it cleanly).
+        s.note(false, 60, 0); render(s); render(s);
+        const double silent = render(s);
+        s.note(true, 62, 1); render(s); render(s);
+        const double heard = render(s);
+        s.note(false, 62, 0); render(s); render(s);
+        check(silent < .01 && heard > .01, "controls off: notes still play");
+        check(near(s.parameter(a, 7), gain), "controls off: notes leave A's gain as the knob did");
+
+        // Back on: the parts' settings are untouched by the switch either way, and the knob plays again.
+        const auto parts = s.parts();
+        s.setControls(false); s.service(); s.setControls(true); s.service();
+        check(s.parts() == parts, "switching controls off and on leaves the parts' settings unchanged");
+        cc(s, 48, 40); cc(s, 48, 100); s.service();
+        check(near(s.parameter(a, 7), 100 / 127.0), "back on, the knob plays A's gain again");
+    }
 }
 
 int main(int argc, char** argv)
@@ -949,7 +1002,7 @@ int main(int argc, char** argv)
         if(!failures) std::puts("ok: a part's wheel moves its effect's parameters through measured curves by the box law");
         return failures ? 1 : 0;
     }
-    try { mapping(argv[1]); parameters(argv[1]); morphs(argv[1]); sends(argv[1]); transportButtons(); panelPedal(argv[1]); loneWheels(argv[1], false); navigation(); sceneButtons(argv[1]); switches(argv[1]); identical(argv[1]); for(int run = 1; run <= 3 && !latency(argv[1], run == 3); ++run) {} panLatency(argv[1]); }
+    try { mapping(argv[1]); parameters(argv[1]); morphs(argv[1]); sends(argv[1]); transportButtons(); panelPedal(argv[1]); loneWheels(argv[1], false); navigation(); sceneButtons(argv[1]); switches(argv[1]); identical(argv[1]); controlsOff(argv[1]); for(int run = 1; run <= 3 && !latency(argv[1], run == 3); ++run) {} panLatency(argv[1]); }
     catch(const std::exception& e) { forbidAllocation = false; std::fprintf(stderr, "FAIL: %s\n", e.what()); return 1; }
     if(!failures) std::puts("ok: a controller's MIDI into the engine moves its controls' targets within one block");
     return failures ? 1 : 0;

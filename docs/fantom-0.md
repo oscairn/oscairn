@@ -580,9 +580,12 @@ Oscairn. Checked on the unit where it says so.
   red, green and blue, beside the single `lamp` that stays for them): the ZONE buttons' red 74 to 81
   next to their green, and each pad's green 100 to 115 and blue 116 to 131 next to its red. DEC and
   INC are not in the list and have no number yet (55 and 57 are the gaps). The wheels' shared light
-  (0, on analog controls) is not in the map, and TEMPO (1 and 2, a gpio key not on the panel bus),
-  the four FILTER TYPE lamps (37 to 40) and WRITE and MENU (41 and 45) are no control in the map
-  yet. Not yet seen lit on the unit by Oscairn. With
+  (0, on analog controls) is not in the map. TEMPO (green 1 and red 2, a gpio key not on the panel
+  bus), the four FILTER TYPE lamps LPF 37, HPF 38, BPF 39 and PKG 40, and WRITE 41 and MENU 45
+  (also gpio keys, not on the panel bus) are in the map as lamp-only entries: no input mapping (not
+  on the panel bus, so no id until that is known), just the lamp by the control's name, so `lamp`
+  for LPF, HPF, BPF, PKG, WRITE and MENU and `lamps` (green and red) for TEMPO (`#345`). Not yet
+  seen lit on the unit by Oscairn. With
   Roland's app stopped the lamps keep whatever it last set (inferred).
 
 ### The audio link's channels

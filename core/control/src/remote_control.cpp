@@ -1113,6 +1113,8 @@ namespace oscairn
     void RemoteControl::latch(const std::string& control,bool latch){impl_->call("assignments.latch","{\"control\":"+quote(control)+",\"latch\":"+(latch?"true":"false")+'}');impl_->refresh();}
     bool RemoteControl::polyAftertouch() const {auto doc=impl_->call("input.get");return string(field(field(doc.get(),"result"),"aftertouch"))=="poly";}
     void RemoteControl::setPolyAftertouch(bool poly){impl_->call("input.set",std::string("{\"aftertouch\":\"")+(poly?"poly":"channel")+"\"}");impl_->refresh();}
+    bool RemoteControl::controls() const {auto doc=impl_->call("input.get");const auto r=field(field(doc.get(),"result"),"controls");return !r || r->type==json_type_true;} // an engine that does not answer controls leaves them on
+    void RemoteControl::setControls(bool on){impl_->call("input.set",std::string("{\"controls\":")+(on?"true":"false")+"}");impl_->refresh();}
     void RemoteControl::link(const std::string& control,bool linked){impl_->call("assignments.link","{\"control\":"+quote(control)+",\"linked\":"+(linked?"true":"false")+'}');impl_->refresh();}
     void RemoteControl::assign(const std::string& control,const Assignment& t,uint32_t part,bool passes)
     {

@@ -50,6 +50,7 @@ namespace oscairn
         int64_t analogMax = 1023;                  // an analog control's top value, unless its entry says
         double encoderStep = 1.0 / 127;            // the change for one encoder step, 0 to 1 across a target's range
         int64_t analogDeadband = 0;                // steps: an analog control turning back by this much or less is chatter (PanelEvent)
+        // `mapped`: false for a lamp-only entry (no id yet): decode never matches it.
         // A control: its message kind (encoder, analog, or switch for both switch kinds), ID and
         // identity; `max` and `step` override the layout's.
         // `navigate`: what the control does in a list, whatever the device (physical_controls.h's Navigation):
@@ -58,12 +59,13 @@ namespace oscairn
         // `lamp`: a switch's lamp, by the number the device's lamp messages give it (0 to 1023), for a
         // control with one lamp; `lamps`: the same button's lamps by color, red, green or blue, a pad's
         // three or a button's two, for the ones that carry more than one (a pad, TEMPO, the ZONE buttons).
-        struct Control { Kind kind = Kind::Unknown; uint32_t id = 0; std::string control; int64_t max = 0; double step = 0; bool invert = false; std::optional<Navigation> navigate; std::optional<uint16_t> lamp; std::map<std::string, uint16_t> lamps; }; // invert: a normally-closed pedal, an analog position or a switch's press read the other way round
+        struct Control { Kind kind = Kind::Unknown; uint32_t id = 0; std::string control; int64_t max = 0; double step = 0; bool invert = false; std::optional<Navigation> navigate; std::optional<uint16_t> lamp; std::map<std::string, uint16_t> lamps; bool mapped = true; }; // invert: a normally-closed pedal, an analog position or a switch's press read the other way round
         std::vector<Control> controls;
         std::vector<std::string> estimated; // "layout", "controls": not yet read off a real unit
 
         // Strict, as profiles are: unknown fields, wrong types and impossible values refuse it
-        // (std::invalid_argument). An entry without an id is a control not mapped yet, skipped.
+        // (std::invalid_argument). An entry without an id is a control not mapped yet: one that carries a
+        // lamp (its `lamp` or `lamps`) stays, its lamp resolvable by the control's name; a plain one is skipped.
         static PanelMap parse(std::string_view json);
     };
     const char* kindName(PanelMap::Kind);

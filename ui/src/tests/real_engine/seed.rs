@@ -33,7 +33,7 @@ pub fn make(e: &mut Direct, seed: Seed, plugins: Option<&str>) {
     }
 }
 
-/// Lead: Basic Synth + Delay and a send to Bus A; Groovebox: the step sequencer (the engine's own first Performance has both
+/// Lead: Basic Synth + Delay and a send to Bus A; Sequencer: the step sequencer (the engine's own first Performance has both
 /// parts); Split: layers, lane 1 Low Synth on C-1 to B3, lane 2 Transpose + High Synth on C4 and up at 80%; Empty; Bus A with
 /// a Delay; scenes Verse and Chorus (Split at 50%); a control with two targets.
 fn check(e: &mut Direct, plugins: &str) {

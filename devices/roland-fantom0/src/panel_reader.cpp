@@ -228,10 +228,12 @@ namespace oscairn
                 }
                 require(!c.lamps.empty(), "a control's lamps has at least one color");
             }
-            const auto* id = member(v, "id");
-            if(!id) return; // not mapped yet
-            c.id = uint32_t(whole(id, "a control's id", 0, 4294967295.0));
-            require(seen.insert({int(c.kind), c.id}).second, "two controls of one kind share id " + std::to_string(c.id));
+            if(const auto* id = member(v, "id"))
+            {
+                c.id = uint32_t(whole(id, "a control's id", 0, 4294967295.0));
+                require(seen.insert({int(c.kind), c.id}).second, "two controls of one kind share id " + std::to_string(c.id));
+            }
+            else if(!c.lamp && c.lamps.empty()) return; // neither mapped nor a lamp to carry: nothing needed, skipped
             p.controls.push_back(std::move(c));
         });
         return p;

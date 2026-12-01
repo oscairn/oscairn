@@ -63,7 +63,8 @@ namespace oscairn
         std::vector<std::string> estimated; // "layout", "controls": not yet read off a real unit
 
         // Strict, as profiles are: unknown fields, wrong types and impossible values refuse it
-        // (std::invalid_argument). An entry without an id is a control not mapped yet, skipped.
+        // (std::invalid_argument). An entry without an id is a control not mapped yet: one that carries a
+        // lamp (its `lamp` or `lamps`) stays, its lamp resolvable by the control's name; a plain one is skipped.
         static PanelMap parse(std::string_view json);
     };
     const char* kindName(PanelMap::Kind);

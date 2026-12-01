@@ -4,9 +4,9 @@
 # verify. An asset library a listed package needs must be listed too, at the version the device
 # would pick (the newest stable one).
 org.oscairn.fm 0.6.6
-org.oscairn.va 0.11.6
-org.oscairn.sampler 0.9.15
+org.oscairn.va 0.11.8
+org.oscairn.sampler 0.9.17
 org.oscairn.effects 0.3.8
 org.oscairn.arpeggiator 0.1.8
 org.oscairn.sample-types 1.0.0
-org.oscairn.sampler.init 0.9.15
+org.oscairn.sampler.init 0.9.17

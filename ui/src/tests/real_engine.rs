@@ -1019,12 +1019,12 @@ fn parts_list(r: &mut Real) {
     let add_bus = tools.iter().position(|t| t.contains("Bus")).unwrap_or(4) as i32;
     r.edit("Parts list: + Part", true, |_| p.invoke_tool(add_part));
     r.edit("Parts list: + Bus", true, |_| p.invoke_tool(add_bus));
-    r.step("Parts list: a tap on Groovebox's words opens its Part screen");
+    r.step("Parts list: a tap on Sequencer's words opens its Part screen");
     p.invoke_open(1);
     r.settle();
     r.on(4, "Parts list open");
     let name = r.screen.ui.global::<crate::PartState>().get_name();
-    r.check(name == "Groovebox", || format!("Parts list open: the Part screen is {name:?}"));
+    r.check(name == "Sequencer", || format!("Parts list open: the Part screen is {name:?}"));
     r.act(Action::Cancel(None)); // no cursor: back to where the Part screen was opened from
     r.on(9, "back to the Parts list");
     // Name and Remove part on the Empty part.
@@ -1064,7 +1064,7 @@ fn mixer(r: &mut Real) {
         m.invoke_pan(0, 0.8);
         m.invoke_held(0, 3, false);
     });
-    r.edit("Mixer: Groovebox M", true, |_| m.invoke_mute(1));
+    r.edit("Mixer: Sequencer M", true, |_| m.invoke_mute(1));
     r.edit("Mixer: Split S", true, |_| m.invoke_solo(2));
     r.edit("Mixer: Lead's send", true, |_| {
         m.invoke_held(0, 4, true);
@@ -1255,7 +1255,7 @@ fn top_bar(r: &mut Real) {
     r.sent("Redo");
     let after = r.state();
     r.check(after != before, || "Top bar Redo: the engine's state did not change".into());
-    r.check(part_of(&after, "Groovebox")["mute"] == true, || "Top bar Redo: Groovebox is not muted again".into());
+    r.check(part_of(&after, "Sequencer")["mute"] == true, || "Top bar Redo: Sequencer is not muted again".into());
     r.undo_ui("Top bar again");
     r.step("Top bar: Save");
     let saved_before = r.engine.call("performance.info", json!({}));

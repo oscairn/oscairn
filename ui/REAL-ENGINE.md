@@ -39,7 +39,7 @@ OSCAIRN_CONFIG_HOME=/tmp/oscairn-root/config OSCAIRN_REAL_ENGINE=/path/to/oscair
 `OSCAIRN_REAL_PLUGINS` says (read only), and the engine's own plugins may write where their own code says.
 
 **Seeds.** Each harness makes its own data in its engine, through the engine's requests (`src/tests/real_engine/seed.rs`),
-with invented names: `real_engine` the Performance "Real Engine Check" (Lead, Groovebox, Split with two lanes, Empty, Bus A,
+with invented names: `real_engine` the Performance "Real Engine Check" (Lead, Sequencer, Split with two lanes, Empty, Bus A,
 scenes Verse and Chorus, a control with two targets) and `real_library` Brass Hall, Glass Choir and Night Strings, the Sound
 Soft Felt and the setlist Friday Set. They use the plugins in `OSCAIRN_REAL_PLUGINS` (a folder with the built
 `oscairn-basic-synth.clap`, `oscairn-delay.clap`, `oscairn-transpose.clap` and the rest of `build/plugins/*.clap`; the engine
@@ -105,7 +105,7 @@ main 40003f71's, the branch changes only `ui/` and docs. Mac, no sound.
   (a CoreMIDI client line comes first on this Mac; no port is opened). The plugin folder held links to the build's Basic Synth,
   Delay, Transpose, Splitters, Step Sequencer, LFO, MIDI Delay and the control fixture. Ended after the runs.
 - **The Performance** "Real Engine Check", built by documented requests (Lead: Basic Synth + Delay and a send to Bus A;
-  Groovebox: the step sequencer; Split: layers, lane 1 Low Synth on C-1 to B3, lane 2 Transpose + High Synth on C4 and up at
+  Sequencer: the step sequencer; Split: layers, lane 1 Low Synth on C-1 to B3, lane 2 Transpose + High Synth on C4 and up at
   80%; Empty; Bus A with a Delay; scenes Verse and Chorus; a control with two targets). The private library had no Sound at the
   start of the run (the Sounds section makes the first through the UI).
 - **The harness** `src/tests/real_engine.rs` (ignored by default): the real shell on a headless window through a recording proxy,

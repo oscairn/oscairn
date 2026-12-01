@@ -148,6 +148,8 @@ int main(int argc, char** argv)
         std::filesystem::remove_all(box); std::filesystem::copy(both, box, fs::copy_options::recursive);
         fs::path boxState; check(synthStateOf(box, boxState), "the synth node's state is saved"); b.damage(boxState);
         const auto before = filesOf(box);
+        const auto slurp = [](const fs::path& f) { std::ifstream in(f, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+        const auto damaged = b.missing ? std::string() : slurp(boxState / "state.clap");
         Session s(rate, frames);
         const auto why = refusal([&] { s.loadPerformance(box.string()); });
         check(why.empty(), "a Performance whose plugin's " + std::string(b.name) + " state file opens: " + why);
@@ -166,7 +168,7 @@ int main(int argc, char** argv)
         s.savePerformance(kept.string());
         fs::path after;
         if(synthStateOf(kept, after))
-            check(b.missing ? !std::filesystem::exists(after / "state.clap") : std::filesystem::file_size(after / "state.clap") > 0,
+            check(b.missing ? !std::filesystem::exists(after / "state.clap") : slurp(after / "state.clap") == damaged,
                   "a save writes nothing over the missing state" + (b.missing ? std::string() : std::string(" and keeps the damaged bytes")));
     }
     // A Performance whose every plugin refuses opens with all its parts failed: nothing is lost, the player is told.

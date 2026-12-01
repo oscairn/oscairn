@@ -234,6 +234,7 @@ namespace oscairn
                 require(seen.insert({int(c.kind), c.id}).second, "two controls of one kind share id " + std::to_string(c.id));
             }
             else if(!c.lamp && c.lamps.empty()) return; // neither mapped nor a lamp to carry: nothing needed, skipped
+            else c.mapped = false;
             p.controls.push_back(std::move(c));
         });
         return p;
@@ -259,7 +260,7 @@ namespace oscairn
         e.id = uint32_t((own ? map.analogId : map.id).read(message));
         e.value = e.kind == Kind::Encoder ? map.delta.read(message) : map.value.read(message);
         const auto entry = e.kind == Kind::SwitchOff ? Kind::SwitchOn : e.kind; // one entry for a switch's two kinds
-        const auto c = std::find_if(map.controls.begin(), map.controls.end(), [&](const PanelMap::Control& c) { return c.kind == entry && c.id == e.id; });
+        const auto c = std::find_if(map.controls.begin(), map.controls.end(), [&](const PanelMap::Control& c) { return c.mapped && c.kind == entry && c.id == e.id; });
         if(c == map.controls.end()) return e;
         e.control = c->control;
         switch(e.kind)

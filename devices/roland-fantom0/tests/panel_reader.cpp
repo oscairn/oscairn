@@ -94,6 +94,7 @@ namespace
         // ENTER (switch 62) pressed and released; bits 5 and 6 of byte 0 say who sent it, not the kind.
         f = decode(fantom, {0xA2, 62, 0, 0});
         check(f.kind == PanelMap::Kind::SwitchOn && f.control == "enter" && decode(fantom, {0x81, 62, 0, 0}).kind == PanelMap::Kind::SwitchOff, "the FANTOM's ENTER, on and off");
+        check(decode(fantom, {0x81, 0, 0, 0}).control == "tone1", "a lamp-only entry (no id) never takes switch id 0 from TONE 1");
         // Each control's scale, as seen on a unit: sliders and knobs 0 to 127, the lever and wheels 0 to 1023.
         auto analog = [&](uint32_t id, int value) { return decode(fantom, {0x84, uint8_t(id & 0x7F), uint8_t((value >> 7) << 2 | id >> 7), uint8_t(value & 0x7F)}); };
         check(analog(16, 127).control == "fader:8" && near(analog(16, 127).input.value, 1) && near(analog(17, 64).input.value, 64 / 127.) && analog(17, 64).control == "knob:1",

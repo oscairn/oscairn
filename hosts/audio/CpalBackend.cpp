@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "CpalBackend.h"
+#include "BufferSizes.h"
 #include "../common/Executable.h"
 #include "oscairn_audio_device.h"
 
@@ -14,8 +15,6 @@ namespace oscairn::host
 {
     namespace
     {
-        constexpr uint32_t usualSizes[] = { 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192 };
-
         class CpalStream final : public AudioStream
         {
         public:
@@ -84,8 +83,8 @@ namespace oscairn::host
                 AudioCaps caps;
                 caps.channels = c.maxChannels;
                 for( uint32_t i = 0; i < c.rateCount && i < 16; ++i ) caps.rates.push_back( c.rates[i] );
-                // The usual block sizes the device's range takes; a device that cannot say takes the engine's choices.
-                for( const auto size : usualSizes ) if( c.bufferMax == 0 ? size >= 64 && size <= 1024 : size >= c.bufferMin && size <= c.bufferMax ) caps.bufferSizes.push_back( size );
+                // The common block sizes the device's range takes, and the ends it reports; one that cannot say takes the common ones.
+                caps.bufferSizes = commonBufferSizes( c.bufferMin, c.bufferMax );
                 return caps;
             }
             uint64_t generation() override { return api_.generation(); }

@@ -95,7 +95,14 @@ namespace oscairn::host
         // The device a stream was asked for: names as the backend lists them, empty for the default; 0 for the device's own.
         struct DeviceSetup { std::string output, input; double rate = 0; uint32_t frames = 0; };
         // Opens the stream for `setup` (the old one closed first), prepares it and starts it; empty, or why not.
-        std::string openStream( const DeviceSetup& setup, bool adopt, bool start = true );
+        enum class Open { Normal, StandIn, Keeping };
+        std::string openStream( const DeviceSetup& setup, bool adopt, bool start = true, Open mode = Open::Normal );
+        // No device opened at start: a silent stand-in plays the callbacks while the devices are tried again (watchDevice).
+        std::unique_ptr<AudioBackend> standIn_;
+        bool silent_ = false;
+        std::vector<DeviceSetup> candidates_;
+        std::vector<std::string> candidateSources_;
+        void tryDevices(); // the stand-in's retry: each device that was wanted, the real one taking over when one opens
         void closeStream(); // waits for the callback to end
         AudioCaps capsOf( const std::string& name, bool input ); // an open device's, as asked before it opened; another's, asked of the backend
         ControlLoop              loop_;

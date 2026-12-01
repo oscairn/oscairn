@@ -253,6 +253,16 @@ unsafe extern "C" fn c_describe(name: *const c_char, input: i32, caps: *mut Caps
     }
 }
 
+/// The channel count to open of those a device offers: exactly `want`, or not exactly: the most it has up to the request (a mono device
+/// folds), else the fewest above it (an 8-channel interface plays the request in its first channels and leaves the rest silent, as the
+/// engine's channel map does).
+pub fn pick_channels(have: &[u32], want: u32, exact: bool) -> Option<u32> {
+    if exact {
+        return have.iter().copied().find(|&c| c == want);
+    }
+    have.iter().copied().filter(|&c| c <= want).max().or_else(|| have.iter().copied().filter(|&c| c > want).min())
+}
+
 /// The configuration to open `device` in: channels (exactly, or as many as it has up to them), rate and buffer.
 fn choose(device: &Device, input: bool, want: u32, exact: bool, rate: u32, frames: u32) -> Result<(StreamConfig, SampleFormat), String> {
     let ranges = ranges(device, input)?;
@@ -261,7 +271,7 @@ fn choose(device: &Device, input: bool, want: u32, exact: bool, rate: u32, frame
         return Err(format!("it offers no {direction} format this engine plays (f32, 32-bit or 16-bit integers)"));
     }
     let have: Vec<u32> = ranges.iter().map(|r| u32::from(r.channels())).collect();
-    let channels = if exact { have.iter().copied().find(|&c| c == want) } else { have.iter().copied().filter(|&c| c <= want).max() };
+    let channels = pick_channels(&have, want, exact);
     let Some(channels) = channels else {
         return Err(format!("it has no {want}-channel {direction} (it offers {})", have.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")));
     };

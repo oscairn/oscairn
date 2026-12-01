@@ -135,3 +135,15 @@ fn the_callback_allocates_nothing() {
     assert!(calls.load(Relaxed) >= 3000);
     assert_eq!(ALLOCATIONS.load(Relaxed), 0, "the callback allocated");
 }
+
+#[test]
+fn channels_are_chosen_as_the_engine_plays_them() {
+    use oscairn_audio_device::pick_channels;
+    assert_eq!(pick_channels(&[8, 8, 8], 2, false), Some(8), "an interface offering only more: its fewest, the request in the first channels");
+    assert_eq!(pick_channels(&[2, 8], 2, false), Some(2));
+    assert_eq!(pick_channels(&[1], 2, false), Some(1), "a mono device opens, and the engine folds");
+    assert_eq!(pick_channels(&[1, 6], 2, false), Some(1));
+    assert_eq!(pick_channels(&[8], 2, true), None, "a profile's channel map asks for exactly its channels");
+    assert_eq!(pick_channels(&[6, 8], 6, true), Some(6));
+    assert_eq!(pick_channels(&[], 2, false), None);
+}

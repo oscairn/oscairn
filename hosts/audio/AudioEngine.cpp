@@ -101,7 +101,24 @@ namespace oscairn::host
             notice_+=(notice_.empty()?"":"; ")+std::string(c.source=="user"?"the device chosen":c.source=="profile"?"the profile's device":"the default device")+
                 (c.output.empty() && c.input.empty()?"":" "+(c.output.empty()?c.input:c.output))+" did not open: "+error;
         }
-        if( source_.empty() || !stream_ ) throw std::runtime_error( "no audio output: " + notice_ );
+        if( source_.empty() || !stream_ )
+        {
+            // No device opened: the engine stays up with no sound (a silent stand-in plays the callbacks, so the session, the control
+            // socket and the UI run), says so in the status, and tries the devices again (watchDevice).
+            candidates_.clear();
+            for( const auto& c : candidates ) { DeviceSetup d = preferred; d.output = c.output; d.input = c.input; candidates_.push_back( d ); candidateSources_.push_back( c.source ); }
+            const uint32_t blockFrames = preferred.frames ? preferred.frames : 128;
+            const double blockRate = preferred.rate > 0 ? preferred.rate : 48000;
+            NullBackend::Device none{ "No audio device", { blockRate }, { blockFrames }, uint32_t( outputs ) };
+            NullBackend::Device noInput = none; noInput.channels = uint32_t( inputs );
+            standIn_ = std::make_unique<NullBackend>( std::vector<NullBackend::Device>{ none }, inputs ? std::vector<NullBackend::Device>{ noInput } : std::vector<NullBackend::Device>{}, true );
+            DeviceSetup silent = preferred; silent.output = silent.input = "";
+            if( const auto error = openStream( silent, true, false, Open::StandIn ); !error.empty() ) throw std::runtime_error( "no audio output: " + notice_ + "; nor the silent stand-in: " + error );
+            source_ = "none";
+            deviceNotice_ = "No audio device opened, so nothing sounds: " + notice_ + "; trying again";
+            notice_ = deviceNotice_;
+            std::fprintf( stderr, "oscairn: %s\n", deviceNotice_.c_str() );
+        }
         if( !notice_.empty() ) std::fprintf( stderr, "oscairn: %s\n", notice_.c_str() );
         std::fprintf( stderr, "oscairn: audio output \"%s\", %.0f Hz, %u-sample buffer\n", info_.output.c_str(), sampleRate_.load(), info_.frames );
         if( preferred.frames > 0 && info_.frames != preferred.frames )
@@ -259,9 +276,10 @@ namespace oscairn::host
         return backend_->describe( name, input ).value_or( AudioCaps{} );
     }
 
-    std::string AudioEngine::openStream( const DeviceSetup& setup, bool adopt, bool start )
+    std::string AudioEngine::openStream( const DeviceSetup& setup, bool adopt, bool start, Open mode )
     {
-        closeStream();
+        if( mode != Open::Keeping ) closeStream(); // a hardware device takes one open at a time; the silent stand-in can stay until the real one is there
+        auto& backend = mode == Open::StandIn ? *standIn_ : *backend_;
         const auto& config = channelMap_.configuration();
         StreamRequest request;
         request.output = setup.output;
@@ -272,11 +290,12 @@ namespace oscairn::host
         request.rate = setup.rate;
         request.frames = setup.frames;
         // What the devices offer, asked before they are opened: some (ALSA's hardware ones) take one open at a time.
-        auto outputCaps = backend_->describe( setup.output, false );
-        auto inputCaps = request.inputChannels ? backend_->describe( setup.input, true ) : std::nullopt;
+        auto outputCaps = mode == Open::StandIn ? std::nullopt : backend.describe( setup.output, false );
+        auto inputCaps = request.inputChannels && mode != Open::StandIn ? backend.describe( setup.input, true ) : std::nullopt;
         std::string error;
-        auto stream = backend_->open( request, *this, error );
+        auto stream = backend.open( request, *this, error );
         if( !stream ) return error.empty() ? std::string( "no device opened" ) : error;
+        if( mode == Open::Keeping ) closeStream();
         info_ = stream->info();
         stream_ = std::move( stream );
         outputCaps_ = outputCaps.value_or( AudioCaps{ info_.outputChannels, { info_.rate }, { info_.frames } } );
@@ -284,6 +303,8 @@ namespace oscairn::host
         setup_ = { info_.output, info_.input, info_.rate, info_.frames };
         if( !session_ ) sampleRate_ = info_.rate; // the constructor's: the graph is made at the device's rate
         opened_ = info_.output;
+        silent_ = mode == Open::StandIn;
+        if( silent_ ) { setup_ = {}; opened_.clear(); } // no device: the lists are the system's, and none is gone
         prepare( info_, adopt );
         if( start )
         {
@@ -300,6 +321,7 @@ namespace oscairn::host
         const auto outputs = backend_->list( false );
         for( const bool input : { false, true } ) { for( auto& name : input ? backend_->list( true ) : outputs ) names.push_back( std::move( name ) ); names.emplace_back(); }
         if( names != seenDevices_ ) { seenDevices_ = std::move( names ); ++deviceList_; }
+        if( silent_ ) { retryAt_ = {}; return; } // a device came or went: the stand-in tries again at once
         if( !stream_ || opened_.empty() || std::find( outputs.begin(), outputs.end(), opened_ ) != outputs.end() ) return;
         const auto gone = opened_;
         if( fixed_ )
@@ -377,6 +399,7 @@ namespace oscairn::host
         {
             const auto back = open( previous );
             if( !back.empty() ) opened_.clear();
+            if( !stream_ && standIn_ ) openStream( DeviceSetup{}, true, true, Open::StandIn ); // never without the callbacks: the session needs them
             throw std::runtime_error( next.output + " did not open: " + error +
                 ( back.empty() ? "; " + previous.output + " plays again, as it was" : "; nor did " + previous.output + " again: " + back ) );
         }
@@ -408,10 +431,30 @@ namespace oscairn::host
     // longer, without a callback it is closed and opened again as it was set, at once, then twice
     // more half a second apart, then every 10 s until it plays; the plugins and what is loaded stay
     // as they are. Said in the status (audioReady false meanwhile, a notice) and logged.
+    // The stand-in plays: every second and a half, or at once when the system's devices change, each device wanted is opened (the stand-in
+    // kept until one is), and the real one takes over from the silent one.
+    void AudioEngine::tryDevices()
+    {
+        using namespace std::chrono;
+        const auto now = steady_clock::now();
+        if( now < retryAt_ ) return;
+        retryAt_ = now + milliseconds( 1500 );
+        for( size_t i = 0; i < candidates_.size(); ++i )
+        {
+            if( !openStream( candidates_[i], true, true, Open::Keeping ).empty() ) continue;
+            source_ = candidateSources_[i];
+            notice_ = deviceNotice_ = "The audio device " + info_.output + " opened";
+            std::fprintf( stderr, "oscairn: %s\n", deviceNotice_.c_str() );
+            watchedAt_ = now; movedAt_ = now; seenCallbacks_ = callbacks_.load( std::memory_order_relaxed );
+            return;
+        }
+    }
+
     void AudioEngine::watchDevice()
     {
         using namespace std::chrono;
         const auto now = steady_clock::now();
+        if( silent_ ) { tryDevices(); return; }
         const auto played = callbacks_.load( std::memory_order_relaxed );
         // Not watched for a while (the machine asleep, this thread held up): counted from now.
         const bool unwatched = now - std::exchange( watchedAt_, now ) > milliseconds( 250 );
@@ -462,7 +505,7 @@ namespace oscairn::host
         if(stream_)
         {
             const auto stats=stream_->stats();
-            status.audioDevice = info_.output;
+            status.audioDevice = silent_ ? std::string() : info_.output;
             status.sampleRate = info_.rate;
             status.bufferSize = info_.frames;
             auto describe=[](const char* kind,const auto& selected,uint32_t count){
@@ -475,7 +518,7 @@ namespace oscairn::host
             if(stats.errors){const auto error=stream_->lastError();if(!error.empty()&&error!=lastDeviceError_){lastDeviceError_=error;std::fprintf(stderr,"oscairn: the audio device reported: %s\n",error.c_str());}}
         }
         status.audioDeviceList=deviceList_;
-        status.audioReady=started_.load() && !reopenings_;
+        status.audioReady=started_.load() && !reopenings_ && !silent_;
         if(!deviceNotice_.empty())status.notices.push_back(deviceNotice_);
         status.cpuLoad = cpuLoad_.load(std::memory_order_relaxed);
         status.midiEventDrops=droppedMidi_.load()+droppedOut_.load();

@@ -95,6 +95,13 @@ target_link_libraries(oscairn_midi_engine_test PRIVATE oscairn_audio_host oscair
 add_dependencies(oscairn_midi_engine_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 add_test(NAME engine-midi COMMAND oscairn_midi_engine_test $<TARGET_FILE_DIR:oscairn_step_sequencer>)
 set_tests_properties(engine-midi PROPERTIES TIMEOUT 60)
+# A device with more channels than asked for plays the main in its first two; no device at all keeps the engine up, saying so, until one comes.
+add_executable(oscairn_device_channels_test device_channels_test.cpp)
+set_target_properties(oscairn_device_channels_test PROPERTIES OUTPUT_NAME "oscairn-device-channels-test")
+target_link_libraries(oscairn_device_channels_test PRIVATE oscairn_audio_host oscairn_control_json)
+add_dependencies(oscairn_device_channels_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
+add_test(NAME engine-device-channels COMMAND oscairn_device_channels_test $<TARGET_FILE_DIR:oscairn_step_sequencer>)
+set_tests_properties(engine-device-channels PROPERTIES TIMEOUT 60)
 # The audio device library (hosts/audio-device) loads and has this engine's table; no device is touched.
 add_executable(oscairn_cpal_library_test cpal_library_test.cpp)
 set_target_properties(oscairn_cpal_library_test PROPERTIES OUTPUT_NAME "oscairn-cpal-library-test")

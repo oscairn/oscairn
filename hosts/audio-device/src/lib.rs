@@ -5,7 +5,7 @@ pub mod core;
 mod host;
 mod midi;
 
-pub use host::api;
+pub use host::{api, pick_channels};
 
 use std::ffi::c_char;
 

@@ -35,6 +35,8 @@ namespace oscairn::host
         /// Paced: its thread ends while it stays open and started, as ALSA's does on a failed write (a device that died).
         void freeze() { stop(); }
         /// Unpaced: one callback, played now; its first output channel, which the next callback overwrites.
+        /// An output channel of the last callback.
+        const float* output( uint32_t channel ) const { return outputs_[channel]; }
         const float* render()
         {
             std::fill( buffer_.begin(), buffer_.begin() + std::ptrdiff_t( info_.outputChannels * info_.frames ), 0.f );

@@ -596,7 +596,8 @@ pub fn quit_requested() {
     with_app(|a| a.quit_requested())
 }
 
-/// Whether the shell is made and can ask the quit question.
+/// Whether the shell is made and can ask the quit question (the macOS Quit hook asks).
+#[cfg(target_os = "macos")]
 pub fn started() -> bool {
     APP.with(|a| a.borrow().is_some())
 }

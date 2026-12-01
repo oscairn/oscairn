@@ -819,6 +819,16 @@ namespace oscairn
         retireSounds(); // RFC 0021: outgoing sounds beside the incoming ones go once idle
         meter();
         recorder_.service();
+        // The panel's record button lamp (issue 345): follows a take the record button toggles
+        // (recorder_.recording()), off when it ends any way (a stop, an error, a set length) and
+        // once on startup, so one left lit by an engine before a restart goes off. A device whose
+        // panel map has no "record" lamp reports it unknown and sends nothing.
+        if( const bool recording = recorder_.recording() != 0; !recordLampSeen_ || recording != recordLamp_ )
+        {
+            recordLampSeen_ = true;
+            recordLamp_ = recording;
+            setLamps( { Control::Lamp{ "record", {}, recording } } );
+        }
         advancePreinstall(); // RFC 0031: the packages that come with the release, one job at a time
         // Each live take's taps follow the wires: a fader moved, a plugin replaced, a Performance
         // changed. A take that no longer feeds rings of its own is dropped from the list.

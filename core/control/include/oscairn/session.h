@@ -1055,6 +1055,10 @@ namespace oscairn
         std::vector<RecordTap> retroTaps_;
         std::vector<Wire> recordWires_;
         uint64_t recordRevision_ = 0;
+        // The panel's record button lamp (issue 345), as last set (false: known off): the engine clears
+        // it once on startup (so a lamp left lit by an engine before a restart goes off), then follows
+        // recorder_.recording() — a take the record button toggles on and off, never the capture rings.
+        bool recordLamp_ = false, recordLampSeen_ = false;
         Recorder::Taps compileTaps( const std::vector<RecordTap>& taps, bool strict ); // parts.cpp; strict: an unknown tap throws
         std::vector<RecordTap> defaultTaps() const;
         void admitRecording( uint64_t adding, uint64_t freeing ) const; // std::length_error past the memory budget

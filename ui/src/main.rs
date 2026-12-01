@@ -16,6 +16,8 @@ mod chain;
 mod client;
 mod controls;
 mod desktop;
+#[cfg(target_os = "macos")]
+mod macos;
 mod grid;
 mod home;
 mod keyboard;
@@ -119,6 +121,18 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         timer
     };
+    // macOS: the app's Quit (Command-Q, the Dock's) asks the quit question too, once the event loop has made its delegate (macos.rs).
+    #[cfg(target_os = "macos")]
+    let quit_hook = {
+        let timer = slint::Timer::default();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), || {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !DONE.load(std::sync::atomic::Ordering::Relaxed) && macos::install() {
+                DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        timer
+    };
     let weak = ui.as_weak();
     let post = move |event| {
         let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch(event));
@@ -148,6 +162,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let result = ui.run();
     #[cfg(unix)]
     drop(asked);
+    #[cfg(target_os = "macos")]
+    drop(quit_hook);
     // Quit, after its question: the engine this program started ends with it.
     drop(engine);
     result

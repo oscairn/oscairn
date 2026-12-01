@@ -130,7 +130,17 @@ static void native(const char* synth,const char* delay,const char* seq,const fs:
         if(which==2)fs::remove(bad/"nodes/node-1/state/state.clap");
         if(which==3)replaceText(bad/"performance.json","\"engine\":\"node-1\"","\"engine\":\"node-4\"");
         if(which==4)fs::create_symlink(file/"performance.json",bad/"link");
-        rejects(bad);
+        if(which==2)
+        {
+            // A missing saved state file opens like a plugin that refuses its state (oscairn#331): the
+            // Performance is not refused, that part is failed and named, and the rest plays.
+            Session s(48000,127);s.loadPerformance(bad.string());
+            std::string reasons;for(const auto& f:s.sessionStatus().failures)reasons+=f.name+": "+f.reason+"; ";
+            check(s.sessionStatus().failures.size()==1 && s.sessionStatus().failures[0].name=="synth"
+                  && s.sessionStatus().failures[0].reason.find("No such file")!=std::string::npos,
+                  ("a missing state file opens the Performance with that part failed as a stand-in: " + reasons).c_str());
+        }
+        else rejects(bad);
     }
     // Byte-identical continuing playback proves rejection didn't reset the live graph.
     compare(a,b);

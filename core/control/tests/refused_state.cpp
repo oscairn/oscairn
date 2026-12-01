@@ -126,6 +126,49 @@ int main(int argc, char** argv)
         check(std::abs(s.parameter(s.nodeId("synth"), 7) - .8) < 1e-6, "with the state it was saved with");
         std::ofstream(refuse) << "x";
     }
+    // A state FILE that fails to reach the plugin at all (deleted: nothing to read; truncated or garbage: bytes the plugin
+    // cannot take) opens the same as a plugin that refuses its state (oscairn#331): that part is failed and named, the other
+    // plays, one notice, nothing saved is changed by the open, and a save writes nothing over a missing file and keeps the
+    // damaged bytes as they were.
+    const auto synthStateOf = [](const fs::path& perf, fs::path& out) {
+        for(const auto& e : fs::directory_iterator(perf / "nodes")) if(e.is_directory())
+            for(const auto& d : fs::recursive_directory_iterator(e.path()))
+                if(d.is_regular_file() && d.path().filename() == "plugin.id") { out = d.path().parent_path(); return true; }
+        return false;
+    };
+    struct Broken { const char* name; bool missing; std::function<void(const fs::path&)> damage; };
+    const std::vector<Broken> broken = {
+        {"deleted", true, [](const fs::path& p){ std::filesystem::remove(p / "state.clap"); }},
+        {"truncated", false, [](const fs::path& p){ std::ofstream f(p / "state.clap", std::ios::trunc); f << "tiny"; }},
+        {"garbage", false, [](const fs::path& p){ std::ofstream f(p / "state.clap", std::ios::trunc); f << "not a state, not one"; }},
+    };
+    for(const auto& b : broken)
+    {
+        const auto box = temp.path / (std::string("silent-") + b.name);
+        std::filesystem::remove_all(box); std::filesystem::copy(both, box, fs::copy_options::recursive);
+        fs::path boxState; check(synthStateOf(box, boxState), "the synth node's state is saved"); b.damage(boxState);
+        const auto before = filesOf(box);
+        Session s(rate, frames);
+        const auto why = refusal([&] { s.loadPerformance(box.string()); });
+        check(why.empty(), "a Performance whose plugin's " + std::string(b.name) + " state file opens: " + why);
+        const auto failed = failureOf(s);
+        check(failed.find("synth") != std::string::npos && failed.find("org.kick.test.synth") != std::string::npos && failed.find("bare") == std::string::npos,
+              "the " + std::string(b.name) + " state leaves that part failed and named, and only it: " + failed);
+        const auto notices = s.sessionStatus().notices;
+        const bool missingPhrase = !b.missing || (!notices.empty() && notices[0].find("missing") != std::string::npos);
+        check(notices.size() == 1 && !notices[0].empty() && notices[0].find("synth") != std::string::npos && missingPhrase,
+              "one notice names it" + (b.missing ? std::string(" and its state missing") : std::string()) + ": " + (notices.empty() ? std::string() : notices[0]));
+        float l[frames]{}, r[frames]{}; float* out[]{l, r};
+        s.service(); s.process(out, frames);
+        check(failureOf(s) == failed, "the other part plays on and the failed one stays: " + failureOf(s));
+        check(filesOf(box) == before, "the open changes nothing saved (the Performance in the library is untouched)");
+        const auto kept = temp.path / (std::string("kept-") + b.name);
+        s.savePerformance(kept.string());
+        fs::path after;
+        if(synthStateOf(kept, after))
+            check(b.missing ? !std::filesystem::exists(after / "state.clap") : std::filesystem::file_size(after / "state.clap") > 0,
+                  "a save writes nothing over the missing state" + (b.missing ? std::string() : std::string(" and keeps the damaged bytes")));
+    }
     // A Performance whose every plugin refuses opens with all its parts failed: nothing is lost, the player is told.
     {
         Session s(rate, frames);

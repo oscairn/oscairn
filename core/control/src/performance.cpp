@@ -343,6 +343,9 @@ bool memoryRefusal(const std::exception& e){return std::string(e.what()).find(" 
 // A plugin that was given its saved state and refused it (both hosts, in process or in a worker, say so this way); a state
 // file that is missing or damaged never reached the plugin, and is not this.
 bool stateRefusal(const std::exception& e){return std::string(e.what()).find("CLAP state restore failed")!=std::string::npos;}
+// A saved state FILE the plugin never saw: a state file (or the node's state folder) is gone, so it could not even be read
+// (the hosts' canonical and state_files::read throw a filesystem error for it). Same stand-in as a refusal (oscairn#331).
+bool stateFileMissing(const std::exception& e){const std::string what=e.what();return what.find("No such file")!=std::string::npos && what.find("filesystem error")!=std::string::npos;}
 // Two saved snapshots alike, file for file and byte for byte.
 bool sameTree(const fs::path& a,const fs::path& b){
     std::error_code e;std::map<fs::path,uintmax_t> files;size_t count=0;
@@ -1396,11 +1399,13 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         const auto failed=workerFailures();
         try{restoring();}
         catch(const std::exception& e){
-            if(memoryRefusal(e) || !stateRefusal(e) || workerFailures()!=failed)throw;
+            if(memoryRefusal(e) || (!stateRefusal(e) && !stateFileMissing(e)) || workerFailures()!=failed)throw;
             const auto key=text(field(node,"key"));
             next->remove(runtime);origins.erase(runtime);
             runtime=next->add(standIn(node,root/"nodes"/key,refs[key],e.what(),true));
-            notices.push_back(text(field(node,"name"))+" ("+text(field(field(node,"plugin"),"id"))+") refused its saved state, so it is silent and its state is kept as saved: "+e.what());
+            const auto name=text(field(node,"name")),id=text(field(field(node,"plugin"),"id"));
+            if(stateFileMissing(e)) notices.push_back(name+" ("+id+") is silent as a stand-in: its saved state is missing (a state file is gone), the rest plays as saved: "+e.what());
+            else notices.push_back(name+" ("+id+") refused its saved state, so it is silent and its state is kept as saved: "+e.what());
             restore(runtime,node,room);}};
     // A playing instance's own state, saved before it is given another: put back if the load fails,
     // or if it is let go for a fresh one, so it plays on as before (RFC 0021).

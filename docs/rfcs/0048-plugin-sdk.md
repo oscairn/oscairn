@@ -94,8 +94,10 @@ the Rust UI's [one-process, one-thread Slint
 model](../rust-ui.md) cannot be made to survive a panic in plugin code. Ruled out for code.
 Kept for **data**: a UI described only by markup with bindings to parameters (no logic, no
 native calls) is an extension of the generated editors ([RFC 0011's plugin
-editors](0011-performance-ui-and-editors.md#plugin-editors)) and needs no sandbox. It is a
-possible later addition, not this RFC's path.
+editors](0011-performance-ui-and-editors.md#plugin-editors)) and needs no sandbox. Layouts
+without code are this RFC's path: the declarative layout file of
+[Layout files](#layout-files-a-plugins-screen-as-data) (tier 2) needs no sandbox. Arbitrary code
+and fully custom drawing go through the custom UI process below.
 
 **(b) A UI process rendering into a surface the shell composites.**
 Costs one process per open plugin UI and a copy of pixels into the shell. Gets crash isolation

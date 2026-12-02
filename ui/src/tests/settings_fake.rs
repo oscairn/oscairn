@@ -15,6 +15,12 @@ fn refused(code: i64, message: &str) -> Error {
     Error { code, message: message.into() }
 }
 
+/// The memory a capture buffer's rings cost in bytes, as the real engine answers (recorder.cpp
+/// `retroBytes`): 384,000 bytes per second, about a 48 kHz stereo float capture (issue #19).
+fn memory_of(seconds: f64) -> u64 {
+    if seconds <= 0. { 0 } else { (seconds * 384_000.) as u64 }
+}
+
 /// An audio output or input device as the engine lists it.
 #[derive(Clone, Debug)]
 pub struct Dev {
@@ -608,12 +614,12 @@ impl Settings {
                         return Err(refused(-32602, "capture is not one of the choices this device offers"));
                     }
                     self.capture.seconds = seconds;
-                    return Ok(json!({"accepted": true, "seconds": seconds, "memory": 0}));
+                    return Ok(json!({"accepted": true, "seconds": seconds, "memory": memory_of(seconds)}));
                 }
                 self.fields(p, &[])?;
                 Ok(json!({
                     "seconds": self.capture.seconds, "default": self.capture.default, "max": self.capture.max,
-                    "choices": self.capture.choices.iter().map(|s| json!({"seconds": s, "memory": 0})).collect::<Vec<_>>(),
+                    "choices": self.capture.choices.iter().map(|s| json!({"seconds": s, "memory": memory_of(*s)})).collect::<Vec<_>>(),
                     "memory": {},
                 }))
             }

@@ -2,7 +2,9 @@
 //! The Panel screen (issues #287 and #15): every control with what it plays, marked default, custom or
 //! replaced, a press back to the default, the part the controls follow, and the bar's take-up of that
 //! part's mapping, each as the engine's `assignments.controls`, `assignments.reset` and
-//! `assignments.takeUp` (docs/control-protocol.md).
+//! `assignments.takeUp` (docs/control-protocol.md). Under Follows one row per part shows how it takes
+//! the functioned control assigned to it, its own `input.receive` for that control's function
+//! (`own` Replace, `all` Both, `none` Off); the dial steps it by `parts.input` for that part only.
 
 use super::*;
 use crate::panel::{Outcome, Request, Screen as Panel};
@@ -10,6 +12,11 @@ use crate::PartState;
 
 fn target(kind: &str, param: u32) -> serde_json::Value {
     json!({"kind": kind, "node": 1, "param": param, "id": 0})
+}
+
+/// A part's `input` as `graph.get` gives it, with the given `receive` (Keys 10, Lead 11 plain).
+fn keys_input(receive: serde_json::Value) -> serde_json::Value {
+    json!({"kind": "notes", "port": 0, "zones": [], "devices": [], "maxNotes": 128, "reserve": 128, "priority": 10, "receive": receive})
 }
 
 /// What the engine says: a knob left at its default, a knob the Performance replaced (two targets stacked),
@@ -32,7 +39,7 @@ fn panel(s: &mut Screen) -> Panel {
     let mut p = Panel::new(&s.ui);
     s.ui.set_screen(15);
     s.frame();
-    p.graph(&json!({"parts": [{"id": 10, "name": "Keys"}, {"id": 11, "name": "Lead"}]}));
+    p.graph(&json!({"parts": [{"id": 10, "name": "Keys", "input": keys_input(json!({"modulation": "own"}))}, {"id": 11, "name": "Lead"}]}));
     p.shown();
     p.out.clear();
     p.reply(Request::Controls, Ok(controls()));
@@ -58,6 +65,37 @@ fn defaults_and_custom_are_marked_apart() {
     assert_eq!(r[2], ("Knob 2".into(), "Synth: Drive".into(), "Replaced: Synth: Resonance · +1 more targets".into(), true), "what the Performance replaced, and its stack, in the accent");
     assert_eq!(r[3], ("Button 1".into(), "Scene by value".into(), "Custom · momentary".into(), true), "a job where the default plays nothing");
     assert_eq!(r[4], ("Wheel 2 (modulation)".into(), "modulation".into(), "Default · 1 Sound mapping".into(), false), "a function and a Sound's own mapping in a part");
+    assert_eq!(r[5], ("Keys".into(), "Replace".into(), "Wheel 2 (modulation)".into(), false), "after the existing rows: Keys takes the mod wheel as its own mapping instead of its function");
+    assert_eq!(r[6], ("Lead".into(), "Off".into(), "".into(), false), "Lead takes no control assigned to it");
+}
+
+#[test]
+fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
+    let mut s = Screen::sized(1280, 900);
+    let mut p = panel(&mut s);
+    // Keys took the mod wheel as its own mapping (Replace, its receive is own). A step goes Both:
+    // the engine is asked to set the part's receive (`parts.input`), not the assignment.
+    p.step_row(5, 1);
+    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
+        json!({"part": 10, "input": keys_input(json!({}))}))], "Replace steps to Both (all is the default, left out), for that part's receive only");
+    // The engine's answer now: Keys' receive for modulation is all, so it is shown Both.
+    p.out.clear();
+    p.graph(&json!({"parts": [{"id": 10, "name": "Keys", "input": keys_input(json!({}))}, {"id": 11, "name": "Lead"}]}));
+    p.shown();
+    p.reply(Request::Controls, Ok(json!({"controls": [{"control": "wheel:2", "function": "modulation", "follows": "", "status": "default",
+        "default": {"target": target("none", 0), "label": "", "layer": ""}, "target": target("none", 0), "label": "", "layer": "",
+        "also": [], "parts": [{"part": 10, "target": target("parameter", 3)}], "passes": false, "unlinked": false, "momentary": false}]})));
+    s.frame();
+    assert_eq!(rows(&s.ui)[2].1, "Both", "the row shows what the engine says");
+    // A step takes it Off: the part's receive for modulation is none.
+    p.out.clear();
+    p.step_row(2, 1);
+    assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
+        json!({"part": 10, "input": keys_input(json!({"modulation": "none"}))}))], "Both steps to Off");
+    // A part that never took a control has nothing to take, so its dial says nothing.
+    p.out.clear();
+    p.step_row(3, 1);
+    assert!(p.out.is_empty(), "an Off part with no control assigned changes nothing");
 }
 
 #[test]

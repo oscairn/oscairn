@@ -1,0 +1,206 @@
+# Layout files: a plugin's screen as data
+
+*RFC 0048, "Layout files: a plugin's screen as data". The format here and its schema are
+`docs/layout-file.schema.json`; the reference implementation of the validation is
+`core/control/src/layout.cpp` (`oscairn::layoutError`), called by `oscairn-plugin-check` at install
+(`core/control/tests/plugin_check.cpp`).*
+
+A plugin may ship a **layout file**: a declarative description of a screen, stored as data in its
+package, with no code. The Rust UI renders it with the shared components (Oscairn's elements and the
+theme), in the shell's own process, so a layout introduces no crash and needs no sandbox. It is the
+middle path between the generated editor (always present) and a plugin's own custom UI: it says which
+parameters appear on which page, how they are shown, and where; it never says how to draw a widget —
+the host owns drawing and the theme.
+
+A layout file is **one screen mode** ([RFC 0048, "Screen sizes and
+fallback"](../rfcs/0048-plugin-sdk.md#screen-sizes-and-fallback)): a `full` or a `compact` mode,
+with the minimum screen it works at. A plugin covers the sizes it wants with one file each. A mode
+a file does not cover, and every plugin without a fitting file, gets the generated editor.
+
+A layout file is **safe by construction**: it is **validated at install** by `oscairn-plugin-check`,
+which refuses a file that is not schema-valid, that references a parameter no module, `oscairn.ui`
+field and index of the plugin resolve to, or that names a rich view or a screen mode the host does
+not know — **naming the file, the JSON path and the problem**. A valid layout can therefore never
+crash the host that draws it.
+
+## Where the files live
+
+A plugin's layout files live in a `Layouts/` folder [beside its build](./plugin-porting.md) — in the
+build folder itself when the build is a directory, or in the folder that holds a build file.
+`oscairn-plugin-check` finds and checks every `*.json` there. A package carries them inside the
+plugin's build, and installs them with it.
+
+## The format
+
+```json
+{
+  "format": "oscairn.layout",              // required, exactly this
+  "version": 1,                             // required, exactly 1
+  "screen": {
+    "mode": "full",                         // required: a screen mode the RFC defines ("full" or "compact")
+    "min": { "width": 960, "height": 560 }, // required: the smallest screen this file is for
+    "grid": { "columns": 12, "rows": 8 }    // optional (12 by 8 when absent): the cells `place` counts in
+  },
+  "logo": "ui/fm.png",                      // optional: a path to an image in the package
+  "palette": { "accent": "#d2e026" },       // optional colors, within the theme's rules
+  "pages": [ /* at least one */ ]
+}
+```
+
+`screen.mode` is `full` or `compact`, the two modes RFC 0048 defines for a plugin's own screen;
+`screen.min` is the smallest surface the file lays out; `screen.grid` divides the screen into the
+cells an element's `place` counts in (1 to 64 each way).
+
+The format is **strict**: a field this document does not define, at any level, is refused (a
+typo is an error, never silently ignored). `palette` maps a name to a color the theme
+already allows; the host shows a color it does not know in the theme default. `logo` and an `image`
+element's `source` are paths within the plugin's package.
+
+### Pages
+
+```json
+{ "id": "operators", "title": "Operators", "elements": [ /* at least one */ ] }
+```
+
+`id` and `title` name the page for the host (a page is a tab: one page shows at a time); `elements`
+is the page's contents. A page has no other field: a visibility rule belongs on an element.
+
+### Elements
+
+Each element names its kind in `element`. Any element may also carry `id`, `label`, `place` and
+`visible`. `place` is `{ "x", "y", "w", "h" }`, whole grid cells from the top left (`x` and `y` from
+0, `w` and `h` from 1), and must fit `screen.grid`; an element without `place` is flowed by the host.
+A field not listed for the element's kind is refused. A **parameter reference** `"parameter"` is
+
+```json
+{ "module": "OP1",     // the parameter's CLAP module path, exact
+  "field": "operatorLevel", // its oscairn.ui field name, or "" for a plain parameter
+  "index": 1 }         // the field's index: an operator, element or zone, from 1; 0 for the view's own
+```
+
+and resolves to one real plugin parameter with the same module, `oscairn.ui` field and index. `field`
+is one of the `oscairn.ui` field names `core/clap-ext/include/oscairn-clap/ui.h` defines (an
+operator's `operatorLevel`, `ratio`, `fine`, `detune`, `fixed`, `feedback`, the envelope's `attack`,
+`decay`, `time1`…`time8`, `rate1`…`rate8`, a map's `keyLow`, `keyHigh`, `breakpoint`, …), or `""`
+for a plain parameter. `"{i}"` in `module`, `field` or `index` names a table row (or a detail's
+selected row): inside a `table`'s `columns` or a `detail`'s `elements`, `{i}` is the row's number
+(1 to the table's `rows`), and the reference must resolve for **every** row, because the table has
+one for each.
+
+| `element` | fields | draws |
+| --- | --- | --- |
+| `knob`, `slider`, `switch`, `list` | `parameter` (+ optional `label`) | a control of the parameter |
+| `label` | (optional `text`) | static text |
+| `image` | `source` | an image from the package |
+| `view` | `name` — `fm`, `envelope`, `keymap` or `waveform` | a rich view, one `oscairn.ui` already draws (an FM operator view, an envelope, a key or velocity map, a waveform) |
+| `table` | `id`, `rows`, `columns` | a table with one row per `rows`-numbered index (an FM plugin's operators, a sampler's elements or zones); each `columns` entry (`label`, `parameter`) a parameter column bound by `{i}` |
+| `detail` | `from` (a `table`'s `id`), `elements` | a panel for the selected table row, its controls bound to that row's parameters (`{i}`) |
+
+A `table`'s `columns` are parameter references (with `{i}`), one per row. A `detail`'s `elements`
+are elements of any kind, shown for the selected row, their `{i}` naming that row.
+
+### Visibility rules
+
+Any element may carry `visible`, a rule that shows or hides it, in one of two forms. By a
+parameter's value:
+
+```json
+{ "element": "knob", "parameter": { "module": "OP1", "field": "operatorLevel", "index": 1 },
+  "visible": { "parameter": { "module": "Master", "field": "", "index": 0 }, "value": 1 } }
+```
+
+`visible.parameter` resolves like any parameter reference (a rule on a page element may use `{i}`
+inside a `table` or `detail`); when `visible.value` is not the referenced parameter's value, the
+element is hidden. Or by the selected row of a table on the same page:
+
+```json
+{ "element": "detail", "from": "ops", "visible": { "table": "ops", "rows": [1, 2, 3, 4, 5, 6] }, "elements": [ /* ... */ ] }
+```
+
+shown only while the selected row of table `ops` is one of `rows` (each from 1 to the table's
+`rows`). An element shown for no row at all is a mistake the check refuses (`rows` is not empty).
+
+## The rich views
+
+`oscairn.ui` already draws the rich views, and a layout's `view` names one of exactly those it uses:
+
+- `fm` — an FM operator view, from the parameters whose hints carry it (`OSCAIRN_FIELD_ALGORITHM`
+  and the operator fields).
+- `envelope` — an envelope (`OSCAIRN_FIELD_ATTACK` … `OSCAIRN_FIELD_RELEASE`,
+  `LEVEL_n`/`TIME_n` or `RATE_n`).
+- `keymap` — a key or velocity map (`OSCAIRN_FIELD_KEY_LOW` … `OSCAIRN_FIELD_VELOCITY_CURVE`).
+- `waveform` — a waveform (`OSCAIRN_ICON_*`).
+
+A host draws a view where the parameter's tile is, beside the tiles; the elements (`knob`, `slider`,
+`switch`, `list`) are how the host shows a parameter, the rich views how it shows a whole family of
+them.
+
+## Example: an FM-like plugin
+
+Two pages and two screen modes, for a plugin that declares `Algorithm` on the module `Algorithm`
+(a `plain` parameter), each operator's `operatorLevel`, `ratio` and `attack` on the modules
+`OP1`…`OP8` (each operator's parameters in its own module), and a plain `Output` on `Master`. The
+operators page is one row per operator in a table, a detail driven by the selected row, and the FM
+operator view; the `Output` knob shows only while `Output` is on (a value rule), and the detail only
+while one of the first six operators is selected (a selection rule).
+
+`Layouts/panel.json` (`screen.mode` `full`):
+
+```json
+{
+  "format": "oscairn.layout", "version": 1,
+  "screen": { "mode": "full", "min": { "width": 960, "height": 560 }, "grid": { "columns": 12, "rows": 8 } },
+  "logo": "ui/fm.png", "palette": { "accent": "#d2e026" },
+  "pages": [
+    { "id": "patch", "title": "Patch", "elements": [
+        { "element": "view", "label": "Algorithm", "name": "fm" },
+        { "element": "knob", "label": "Output",
+          "parameter": { "module": "Master", "field": "", "index": 0 },
+          "visible": { "parameter": { "module": "Master", "field": "", "index": 0 }, "value": 1 } },
+        { "element": "label", "text": "Output is sent to the main port" },
+        { "element": "image", "label": "logo", "source": "ui/fm.png" } ] },
+    { "id": "operators", "title": "Operators", "elements": [
+        { "element": "table", "id": "ops", "rows": 8, "place": { "x": 0, "y": 0, "w": 6, "h": 8 },
+          "columns": [
+            { "label": "Level", "parameter": { "module": "OP{i}", "field": "operatorLevel", "index": "{i}" } },
+            { "label": "Ratio", "parameter": { "module": "OP{i}", "field": "ratio", "index": "{i}" } } ] },
+        { "element": "detail", "id": "op-detail", "from": "ops", "place": { "x": 6, "y": 0, "w": 6, "h": 8 },
+          "visible": { "table": "ops", "rows": [1, 2, 3, 4, 5, 6] }, "elements": [
+            { "element": "slider", "label": "Level",
+              "parameter": { "module": "OP{i}", "field": "operatorLevel", "index": "{i}" } },
+            { "element": "switch", "label": "Attack",
+              "parameter": { "module": "OP{i}", "field": "attack", "index": "{i}" } } ] } ],
+  ]
+}
+```
+
+`Layouts/compact.json` (the second screen mode: the same pages at a smaller minimum, without the
+operators detail) is the same `screen` with `"mode": "compact", "min": { "width": 480, "height": 270 }`
+and a `patch` page only.
+
+## What the check refuses
+
+For each `Layouts/*.json`, `oscairn-plugin-check` refuses the plugin with a `FAIL:` naming the file,
+the JSON path and the problem, when:
+
+- the file is not JSON, its root is not an object, `format` is not `"oscairn.layout"`, or `version` is
+  not `1`;
+- `screen` is missing, `screen.mode` is not `full` or `compact`, or `screen.min` has a `width` or
+  `height` below one;
+- `pages` is empty or missing, or a page has no `elements`;
+- an element's `element` is not one of `knob`, `slider`, `switch`, `list`, `label`, `image`, `table`,
+  `detail`, `view`;
+- a `parameter` misses a `module` or `index`, is not an object, names `field` that is not an
+  `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and
+  index, or (with `{i}`) one of the table's rows misses it;
+- a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
+- a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, or a `detail` points to
+  a `from` that is no table on the page;
+- an `image` lacks a nonempty `source`;
+- any object has a field the format does not define for it;
+- a `place` is not whole cells, has a `w` or `h` below one, or does not fit `screen.grid`;
+- a `visible` rule names a table the page lacks, or a row the table does not have.
+
+The schema below is the same set, machine-readable; the check enforces it directly (and the
+resolution, which the schema cannot, because it depends on the plugin's parameters), so a plugin
+that passes the check carries only layouts the host can draw.

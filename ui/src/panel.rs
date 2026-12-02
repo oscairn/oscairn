@@ -12,7 +12,10 @@
 //! by default becomes the Performance's, stacked with other parts', so it works with the editor closed.
 //! Without touch: the left knob or the dial moves the cursor, a press on the first row starts changing it
 //! (the dial then steps the part), a press on a control resets it, Cancel ends a change, drops the
-//! cursor, then goes back.
+//! cursor, then goes back. Under Follows, one row per part shows how it takes the functioned control
+//! assigned to it — the part's own `input.receive` for that control's function: `own` is Replace
+//! (the Sound's mapping plays instead of the function), `all` is Both, `none` is Off — and the dial
+//! on the row steps it by sending `parts.input` for that part only, its assignment untouched.
 
 use crate::browser::{Browser, Nav};
 use crate::nav::Action;
@@ -28,6 +31,8 @@ pub enum Request {
     Reset,
     /// assignments.takeUp of the part followed.
     TakeUp,
+    /// parts.input: how a part takes the control assigned to it (its existing `receive`).
+    Take,
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -36,6 +41,15 @@ pub type Out = (Request, &'static str, Value);
 pub enum Outcome {
     Stay,
     Back,
+}
+
+/// How a part takes a control assigned to it: the functioned control it has a Sound mapping of,
+/// from the last `assignments.controls` answer (`parts`), paired with the part's `input.receive`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PartTake {
+    part: u64,
+    control: String,
+    function: String,
 }
 
 /// A control as `assignments.controls` gives it, the words the screen shows.
@@ -148,12 +162,16 @@ pub struct Screen {
     part: u64,
     parts: Vec<(u64, String)>,
     controls: Vec<Control>,
+    /// How each part takes a functioned control assigned to it, from the last list.
+    takes: Vec<PartTake>,
+    /// Each part's `input` as `graph.get` gives it, kept to send a `parts.input` change whole.
+    inputs: Vec<(u64, Value)>,
     pub out: Vec<Out>,
 }
 
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
-        Screen { b: Browser::new(ui), part: 0, parts: vec![], controls: vec![], out: vec![] }
+        Screen { b: Browser::new(ui), part: 0, parts: vec![], controls: vec![], takes: vec![], inputs: vec![], out: vec![] }
     }
 
     pub fn at_top(&self) -> bool {
@@ -173,6 +191,7 @@ impl Screen {
 
     pub fn graph(&mut self, graph: &Value) {
         self.parts = graph["parts"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_u64()?, text(&p["name"])))).collect();
+        self.inputs = graph["parts"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_u64()?, p["input"].clone()))).collect();
         if self.part != 0 && !self.parts.iter().any(|(id, _)| *id == self.part) {
             self.part = 0;
         }
@@ -185,12 +204,41 @@ impl Screen {
         self.parts.iter().find(|(id, _)| *id == self.part).map_or("The Performance".to_string(), |(_, n)| n.clone())
     }
 
+    /// A part's `input.receive` for a control's function, in words: `all`, `none` or `own`.
+    fn receive_of(&self, id: u64, function: &str) -> &'static str {
+        match self.inputs.iter().find(|(i, _)| *i == id).and_then(|inp| inp.1["receive"][function].as_str()) {
+            Some("none") => "none",
+            Some("own") => "own",
+            _ => "all",
+        }
+    }
+
+    /// How a part takes a control assigned to it, in words: its `receive` for that control's
+    /// function (own is Replace, all is Both, none is Off), or Off when no control is assigned.
+    fn mode(&self, id: u64) -> &'static str {
+        let Some(t) = self.takes.iter().find(|t| t.part == id) else { return "Off" };
+        match self.receive_of(id, &t.function) {
+            "own" => "Replace",
+            "none" => "Off",
+            _ => "Both",
+        }
+    }
+
     fn rows(&self) -> Vec<SettingData> {
         let mut rows = vec![SettingData { label: "Follows".into(), value: self.follows().into(), kind: 0, ..Default::default() }];
         rows.extend(self.controls.iter().map(|c| {
             let label = if c.function.is_empty() { name(&c.id) } else { format!("{} ({})", name(&c.id), c.function) };
             SettingData { label: label.into(), value: c.plays().into(), detail: c.detail().into(), kind: 2, on: c.custom(), fluid: true, ..Default::default() }
         }));
+        for (id, part_name) in &self.parts {
+            rows.push(SettingData {
+                label: part_name.clone().into(),
+                value: self.mode(*id).into(),
+                detail: self.takes.iter().find(|t| t.part == *id).map_or(String::new(), |t| format!("{} ({})", name(&t.control), t.function)).into(),
+                kind: 0,
+                ..Default::default()
+            });
+        }
         rows
     }
 
@@ -198,6 +246,15 @@ impl Screen {
         let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
         let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
         let mut out = vec![];
+        if let Some(r) = self.b.cursor.at.and_then(|at| at.checked_sub(1 + self.controls.len())).and_then(|i| self.parts.get(i)) {
+            let take = self.takes.iter().find(|t| t.part == r.0);
+            out.push(head(&r.1));
+            out.push(line(match &take {
+                Some(t) => format!("Takes {} ({}) as {}: its own mapping replaces the function (Replace), plays with it (Both), or the part hears neither (Off).", name(&t.control), t.function, match self.receive_of(r.0, &t.function) { "own" => "Replace", "none" => "Off", _ => "Both" }),
+                None => "Takes no control assigned to it (Off).".into(),
+            }));
+            out.push(line("The dial steps how it takes the control: Replace, Both, Off, round. The Sound's own assignment is kept either way.".into()));
+        }
         if let Some(c) = self.b.cursor.at.and_then(|at| at.checked_sub(1)).and_then(|i| self.controls.get(i)) {
             out.push(head(&name(&c.id)));
             out.push(line(format!("Plays now: {}", c.plays())));
@@ -243,7 +300,12 @@ impl Screen {
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) {
         match (request, result) {
             (_, Err(e)) if e.code != 0 => self.b.say(&crate::client::refusal(&e)),
-            (Request::Controls, Ok(r)) => self.controls = r["controls"].as_array().into_iter().flatten().map(read).collect(),
+            (Request::Controls, Ok(r)) => {
+                self.controls = r["controls"].as_array().into_iter().flatten().map(read).collect();
+                // How each part takes a functioned control assigned to it, the live list.
+                self.takes = self.controls.iter().filter(|c| !c.function.is_empty())
+                    .flat_map(|c| c.parts.iter().map(|p| PartTake { part: *p, control: c.id.clone(), function: c.function.clone() }).collect::<Vec<_>>()).collect();
+            }
             (Request::Reset, Ok(_)) => {
                 self.b.say("Back to the default");
                 self.ask();
@@ -253,23 +315,52 @@ impl Screen {
                 self.b.say(&if n == 0 { "Nothing new to take up".to_string() } else { format!("Took up {n} controls") });
                 self.ask();
             }
+            (Request::Take, Ok(_)) => self.ask(),
             _ => {}
         }
         self.show();
     }
 
-    /// The dial on the first row: the next or previous part, the Performance first.
+    /// The dial on a row: the first chooses the next or previous part (the Performance first);
+    /// a part's own row steps how it takes a control assigned to it.
     fn step(&mut self, at: usize, by: i64) {
-        if at != 0 {
+        if at == 0 {
+            let ids: Vec<u64> = std::iter::once(0).chain(self.parts.iter().map(|(id, _)| *id)).collect();
+            let now = ids.iter().position(|&id| id == self.part).unwrap_or(0) as i64;
+            let to = (now + by.signum()).clamp(0, ids.len() as i64 - 1) as usize;
+            if ids[to] != self.part {
+                self.part = ids[to];
+                self.ask();
+            }
+        } else if let Some((id, _)) = at.checked_sub(1 + self.controls.len()).and_then(|i| self.parts.get(i)) {
+            self.part_cycle(*id, by);
+        }
+    }
+
+    /// Steps how a part takes the control assigned to it: Replace, Both, Off, then round, by
+    /// setting the part's `input.receive` for the control's function (`parts.input`).
+    fn part_cycle(&mut self, id: u64, by: i64) {
+        let Some(t) = self.takes.iter().find(|t| t.part == id) else { return }; // no control assigned
+        let current = match self.receive_of(id, &t.function) {
+            "own" => 0,   // Replace
+            "none" => 2,  // Off
+            _ => 1,       // Both
+        };
+        let to = (current + by.signum()).rem_euclid(3);
+        if to == current {
             return;
         }
-        let ids: Vec<u64> = std::iter::once(0).chain(self.parts.iter().map(|(id, _)| *id)).collect();
-        let now = ids.iter().position(|&id| id == self.part).unwrap_or(0) as i64;
-        let to = (now + by.signum()).clamp(0, ids.len() as i64 - 1) as usize;
-        if ids[to] != self.part {
-            self.part = ids[to];
-            self.ask();
+        let Some(input) = self.inputs.iter().find(|(i, _)| *i == id).map(|inp| inp.1.clone()) else { return };
+        let mut input = input;
+        if !input["receive"].is_object() {
+            input["receive"] = json!({});
         }
+        match to {
+            0 => input["receive"][t.function.as_str()] = json!("own"),  // Replace
+            1 => { input["receive"].as_object_mut().map(|r| r.remove(t.function.as_str())); } // Both: all is the default, left out
+            _ => input["receive"][t.function.as_str()] = json!("none"), // Off
+        }
+        self.out.push((Request::Take, "parts.input", json!({"part": id, "input": input})));
     }
 
     fn press(&mut self, at: usize) {

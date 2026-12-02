@@ -33,19 +33,21 @@ Changing either must not change the audio graph, parameters, MIDI assignments or
 - Keep failed scans and load errors visible and copyable. Preserve a working graph when
   preparation or compatibility checks fail. Never silently choose a different plugin.
 
-`hosts/standalone/Theme.h/.cpp` is the shared JUCE look-and-feel and semantic palette.
-`Panel`, `Screen` and `PluginBrowser` use it. First-party and third-party generated
-parameter pages inherit the same styling. A vendor's own native plugin GUI is outside
-this theme contract; future declarative plugin pages will use these tokens, and optional
-plugin branding must leave system navigation/transport consistent.
+The Rust UI reads the theme files and draws every screen from them (ui/src/theme.rs); the JUCE
+look-and-feel and semantic palette they came from (`hosts/standalone/Theme.h`, the `Panel`,
+`Screen` and `PluginBrowser` views) are gone with the JUCE app (#285). First-party and
+third-party generated parameter pages inherit the same styling. A vendor's own native plugin
+GUI is outside this theme contract; future declarative plugin pages will use these tokens, and
+optional plugin branding must leave system navigation/transport consistent.
 
 ## Install and apply
 
-Open **Plugins…** on the panel (or the **Plugins** menu / KICK **BROWSE** button).
-The browser's **System theme** selector applies a theme throughout Oscairn.
-**Install theme…** asks for a theme folder's `theme.json`, validates the theme and its
-fonts, copies the files it names into the user's theme directory, then applies it. The
-**Appearance** menu also lists installed themes. Built-in **Oscairn Dark**, **Oscairn
+The Settings app's **Appearance** page ([ui/SETTINGS-APP.md](../ui/SETTINGS-APP.md), the Rust
+UI's) lists the installed themes with the one in use marked; choosing one validates it,
+applies it throughout Oscairn and keeps the choice; **Install theme…** asks for a theme
+folder's `theme.json`, validates the theme and its fonts, copies the files it names into the
+user's theme directory, then applies it. (The jump to the old plugin browser's **System
+theme** selector and **Plugins** menu is gone with the JUCE app, #285.) Built-in **Oscairn Dark**, **Oscairn
 Light** and **Oscairn Classic** are ordinary theme folders shipped with the app: Dark and
 Light in the soft style below, Classic in the outlined style the app first had, and **Oscairn
 Block** with joined, square sections. An installable example is
@@ -70,25 +72,24 @@ temporary file. A different theme cannot overwrite an installed theme ID; give a
 theme a new ID. If the selected theme is missing or unusable, Oscairn shows an error and
 uses the default built-in theme.
 
-### One format for both UIs
+### One format
 
 The theme format is the toolkit's business nowhere: named color roles, a radius, a font
 scale, font files, a few drawing choices (`style`), the routing views' wire colors and the
-splash. While the UI moves from JUCE to Rust ([rust-ui.md](rust-ui.md)) both read the same
-folders and the same `appearance.txt`, so a theme chosen in either shows in both. What each reads:
+splash. The Rust UI reads the same folders and the same `appearance.txt` (the JUCE app that
+read them with it is gone, #285). What it reads:
 
-| Field | JUCE app | Rust UI |
-| --- | --- | --- |
-| `colors` (the nine roles) | all | all |
-| `colors.warning`, `colors.focus` (optional, added 2026-11-14) | accepted, not used | a meter past 75% (absent: `#A78815`, a yellow that reads 3:1 on the light theme); the cursor's border (absent: `accent`) |
-| `radius`, `fontScale`, `spacing` | all | all (the JUCE app applies `spacing` to the gaps between sections and Play's padding only; ui/THEME.md lists what each does) |
-| `scrollWidth` (optional) | accepted, kept, no such bar | the scroll bar's width |
-| `font.regular`, `font.bold` | all | all (registered at run time) |
-| `style`, `wires`, `splash` | all | not yet: no Rust screen draws them |
+| Field | Rust UI |
+| --- | --- |
+| `colors` (the nine roles) | all |
+| `colors.warning`, `colors.focus` (optional, added 2026-11-14) | a meter past 75% (absent: `#A78815`, a yellow that reads 3:1 on the light theme); the cursor's border (absent: `accent`) |
+| `radius`, `fontScale`, `spacing` | all (ui/THEME.md lists what each does) |
+| `scrollWidth` (optional) | the scroll bar's width |
+| `font.regular`, `font.bold` | all (registered at run time) |
+| `style`, `wires`, `splash` | the `style` choices draw the controls; `wires` and `splash` are read and kept but no Rust screen draws them yet |
 
 Nothing in the format was JUCE-specific, so no field was renamed or converted. The Rust UI
-takes any key a theme lacks, or cannot use, from the default theme, key by key; the JUCE app
-refuses such a theme and shows the default one.
+takes any key a theme lacks, or cannot use, from the default theme, key by key.
 
 ### Built-in themes and instrument builders
 
@@ -115,15 +116,12 @@ and colors, and names it in `default`.
 ## Icons
 
 Icons are [Lucide](https://lucide.dev)'s (ISC; see [CREDITS](../CREDITS.md#interface-icons)),
-kept as SVG files in `hosts/standalone/icons/` and built into the app. `drawIcon` in `Icons.h`
-draws one in a color within a box: each file is read once, drawn in black and recolored to the
-theme's ink, so an icon follows the theme like text does. `IconButton` is an icon on a button,
-with its name as the tooltip and accessible title; a toggle that is on is filled with the accent,
-as a text button is (an icon drawn alone, with no button around it, is tinted). Only plain paths,
-lines, polylines, circles and rectangles are used, which JUCE's SVG reader draws faithfully. To add one,
-copy the file unchanged from the same Lucide release, list it in the `oscairn_standalone_icons`
-target and record its hash in CREDITS. Themes do not carry icons (fonts, data and a splash
-image only).
+kept as SVG files in `hosts/standalone/icons/` and embedded by the Slint screens (`@image-url`),
+so an icon shown on a button has its name as the tooltip and accessible title; a toggle that is
+on is filled with the accent, as a text button is. Only plain paths, lines, polylines, circles
+and rectangles are used. To add one, copy the file unchanged from the same Lucide release, add
+it to `hosts/standalone/icons/` and record its hash in CREDITS. Themes do not carry icons
+(fonts, data and a splash image only).
 
 ### On-screen keyboards
 
@@ -205,7 +203,7 @@ fonts, so text never depends on what a device has installed.
 | `depth` | `flat`, `soft` | A small shadow under buttons, slider thumbs and the selected tab |
 | `sliders` | `filled`, `line`, `cap` | An accent thumb on a thick track, a thin track with a light round thumb, or with a square cap |
 | `tabs` | `folder`, `segmented` | Tabs joined to the view below, or a track with the selected tab lifted out |
-| `tabPlacement` | `auto`, `top`, `side` (optional; absent is `auto`) | Where a screen with two levels of tabs (pages, then tabs) puts them: `top`, two strips with the pages over the tabs; `side`, two columns at the left, the pages and then the tabs beside them; `auto`, by the screen's height (columns on a tall one). The Rust UI follows it; the JUCE app's own layouts do not, but both read and keep it |
+| `tabPlacement` | `auto`, `top`, `side` (optional; absent is `auto`) | Where a screen with two levels of tabs (pages, then tabs) puts them: `top`, two strips with the pages over the tabs; `side`, two columns at the left, the pages and then the tabs beside them; `auto`, by the screen's height (columns on a tall one). The Rust UI follows it |
 | `marks` | `square`, `round` | Mute and solo as squares (rounded up to the theme's radius) or circles |
 | `sections` | `separate`, `joined` | Cards, tiles and mixer strips with gaps between them, or edge to edge with one line between each and square corners, which uses small screens best |
 | `rows` | `left`, `right`, `dot`, `fill` | Where an item's color goes in a list row (the Library, setlists): a short bar at the left or right end, a dot at the left, or the whole row tinted. A tinted row is tinted only as far as primary text keeps 4.5:1 contrast on it, alternate rows less, with a line between rows so neighbors of one color stay apart |
@@ -227,9 +225,9 @@ round marks). Which control is used (a pan knob or a slider) is the surface's, n
 
 `theme.json` is limited to 16 KiB. Unknown fields, malformed colors, unsafe IDs,
 out-of-range metrics, paths leaving the folder, linked files, missing licenses, files
-that are not TrueType/OpenType fonts and splash images JUCE cannot read are rejected before
+that are not TrueType/OpenType fonts and splash images the UI cannot read are rejected before
 installation. Only the files a theme names are copied. Fonts and splash images are parsed in
-the UI process by the platform's font engine and JUCE's image readers, which are not hardened
+the UI process by the platform's font engine and the loader's own form checks, which are not hardened
 against malicious files: install themes only from trusted sources.
 Earlier theme versions are no longer read; rename `colours` to `colors` (American spelling
 throughout), add `wires` if missing, add `style.rows` (`left` draws rows as version 5 did), and

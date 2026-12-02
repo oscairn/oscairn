@@ -43,6 +43,9 @@ add_executable(oscairn-panel-lamp-test tests/panel_lamp_test.cpp src/DeviceReade
 target_include_directories(oscairn-panel-lamp-test PRIVATE src ${PROJECT_SOURCE_DIR}/hosts/audio ${PROJECT_SOURCE_DIR}/devices/roland-fantom0/include)
 target_link_libraries(oscairn-panel-lamp-test PRIVATE oscairn_panel oscairn_control Threads::Threads)
 target_compile_options(oscairn-panel-lamp-test PRIVATE -Wall -Wextra)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(oscairn-panel-lamp-test PRIVATE src/InputKeys.cpp)
+endif()
 add_test(NAME control-panel-lamp COMMAND oscairn-panel-lamp-test ${CMAKE_CURRENT_SOURCE_DIR}/panels/fantom-07.json)
 set_tests_properties(control-panel-lamp PROPERTIES TIMEOUT 30)
 

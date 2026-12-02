@@ -4,6 +4,7 @@
 #include "JsonInput.h"
 #include <algorithm>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -48,6 +49,48 @@ namespace oscairn
             return {};
         }
 
+        // The format is strict: a field it does not define is refused, so a typo is never silently
+        // ignored by the renderer.
+        Opt onlyKeys(V obj, std::initializer_list<const char*> allowed, const std::string& file, const std::string& path)
+        {
+            for(auto* m = static_cast<const json_object_s*>(obj->payload)->start; m; m = m->next)
+            {
+                const std::string name(m->name->string, m->name->string_size);
+                if(std::none_of(allowed.begin(), allowed.end(), [&](const char* k) { return name == k; }))
+                    return problem(file, path + "/" + name, "is a field the format does not define");
+            }
+            return {};
+        }
+
+        // The grid `place` is in cells of: screen.grid, 12 columns by 8 rows when a file gives none.
+        struct Grid { long long columns = 12, rows = 8; };
+
+        // A whole-number member of obj, or the problem.
+        Opt wholeMember(V obj, const char* key, const std::string& file, const std::string& path, long long& out)
+        {
+            double d = 0;
+            if(auto e = numberMember(obj, key, file, path, d); e) return e;
+            if(d != static_cast<double>(static_cast<long long>(d))) return problem(file, path + "/" + key, "is not a whole number");
+            out = static_cast<long long>(d);
+            return {};
+        }
+
+        // An element's `place`: x, y, w, h in grid cells, inside the grid.
+        Opt place(V v, const std::string& file, const std::string& path, const Grid& grid)
+        {
+            if(!v) return {};
+            if(v->type != json_type_object) return problem(file, path, "is not an object");
+            if(auto e = onlyKeys(v, {"x", "y", "w", "h"}, file, path); e) return e;
+            long long x, y, w, h;
+            if(auto e = wholeMember(v, "x", file, path, x); e) return e;
+            if(auto e = wholeMember(v, "y", file, path, y); e) return e;
+            if(auto e = wholeMember(v, "w", file, path, w); e) return e;
+            if(auto e = wholeMember(v, "h", file, path, h); e) return e;
+            if(x < 0 || y < 0 || w < 1 || h < 1) return problem(file, path, "needs x and y of zero or more, w and h of one or more");
+            if(x + w > grid.columns || y + h > grid.rows) return problem(file, path, "does not fit the screen's grid (" + std::to_string(grid.columns) + " by " + std::to_string(grid.rows) + " cells)");
+            return {};
+        }
+
         // A parameter reference: module (a module path), field (an oscairn.ui field name or ""
         // for a plain parameter) and index (an integer, or "{i}" in a table's column or a
         // detail). "index" may be a number (the usual case) or the placeholder string.
@@ -55,6 +98,7 @@ namespace oscairn
         Opt ref(V v, const std::string& file, const std::string& path, Ref& out)
         {
             if(!v || v->type != json_type_object) return problem(file, path, "parameter reference is not an object");
+            if(auto e = onlyKeys(v, {"module", "field", "index"}, file, path); e) return e;
             if(auto e = stringMember(v, "module", file, path, out.module); e) return e;
             const V index = detail::member(v, "index");
             if(!index) return missing(file, path, "index");
@@ -97,10 +141,35 @@ namespace oscairn
             return {};
         }
 
-        Opt visible(V v, const std::string& file, const std::string& path, const std::vector<Control::ParamInfo>& ps)
+        // A visibility rule, one of two forms: a parameter's value (`parameter`, `value`), or the
+        // selected row of one of the page's tables (`table`, `rows`: the row numbers it shows for).
+        Opt visible(V v, const std::string& file, const std::string& path, const std::vector<Control::ParamInfo>& ps,
+                    const std::vector<std::pair<std::string, long long>>& tables)
         {
             if(!v) return {};
             if(v->type != json_type_object) return problem(file, path, "visibility rule is not an object");
+            if(detail::member(v, "table"))
+            {
+                if(auto e = onlyKeys(v, {"table", "rows"}, file, path); e) return e;
+                std::string id;
+                if(auto e = stringMember(v, "table", file, path, id); e) return e;
+                const auto table = std::find_if(tables.begin(), tables.end(), [&](const auto& t) { return t.first == id; });
+                if(table == tables.end()) return problem(file, path + "/table", "points to no table on the page: \"" + id + "\"");
+                const V rows = detail::member(v, "rows");
+                if(!rows || rows->type != json_type_array || !static_cast<const json_array_s*>(rows->payload)->start) return missing(file, path, "rows");
+                std::size_t n = 0;
+                for(auto* r = static_cast<const json_array_s*>(rows->payload)->start; r; r = r->next, ++n)
+                {
+                    const auto* num = r->value->type == json_type_number ? static_cast<const json_number_s*>(r->value->payload) : nullptr;
+                    const std::string text = num ? std::string(num->number, num->number_size) : std::string();
+                    char* end = nullptr;
+                    const long long row = std::strtoll(text.c_str(), &end, 10);
+                    if(!num || end != text.c_str() + text.size() || row < 1 || row > table->second)
+                        return problem(file, path + "/rows/" + std::to_string(n), "is not a row of table \"" + id + "\" (1 to " + std::to_string(table->second) + ")");
+                }
+                return {};
+            }
+            if(auto e = onlyKeys(v, {"parameter", "value"}, file, path); e) return e;
             Ref r;
             if(auto e = ref(detail::member(v, "parameter"), file, path + "/parameter", r); e) return e;
             if(auto e = resolve(r, {}, file, path + "/parameter", ps); e) return e;
@@ -112,7 +181,7 @@ namespace oscairn
         // walking a table's or a detail's children, so "{i}" expands over that range. `tables`
         // holds each page table's id and row count, so a detail's {i} spells its range.
         Opt elements(V list, const std::string& file, const std::string& path, const std::optional<long long>& rows, const std::vector<Control::ParamInfo>& ps,
-                     std::vector<std::pair<std::string, long long>>& tables)
+                     std::vector<std::pair<std::string, long long>>& tables, const Grid& grid)
         {
             if(!list || list->type != json_type_array) return problem(file, path, "is not an array of elements");
             std::vector<const json_value_s*> raw;
@@ -139,11 +208,28 @@ namespace oscairn
                 const std::string here = path + "/" + std::to_string(i);
                 std::string kind;
                 if(auto e = stringMember(el, "element", file, here, kind); e) return e;
+                {
+                    std::vector<const char*> allowed{"element", "label", "id", "place", "visible"};
+                    if(kind == "knob" || kind == "slider" || kind == "switch" || kind == "list") allowed.push_back("parameter");
+                    else if(kind == "label") allowed.push_back("text");
+                    else if(kind == "image") allowed.push_back("source");
+                    else if(kind == "view") allowed.push_back("name");
+                    else if(kind == "table") allowed.insert(allowed.end(), {"rows", "columns"});
+                    else if(kind == "detail") allowed.insert(allowed.end(), {"from", "elements"});
+                    else return problem(file, here, "has an element type the format does not know: \""+ kind + "\"");
+                    for(auto* m = static_cast<const json_object_s*>(el->payload)->start; m; m = m->next)
+                    {
+                        const std::string name(m->name->string, m->name->string_size);
+                        if(std::none_of(allowed.begin(), allowed.end(), [&](const char* k) { return name == k; }))
+                            return problem(file, here + "/" + name, "is a field the format does not define for a " + kind);
+                    }
+                    if(auto e = place(detail::member(el, "place"), file, here + "/place", grid); e) return e;
+                    if(auto e = visible(detail::member(el, "visible"), file, here + "/visible", ps, tables); e) return e;
+                }
                 if(kind == "table")
                 {
                     const V rv = detail::member(el, "rows");
                     const long long count = std::strtoll(std::string(static_cast<const json_number_s*>(rv->payload)->number, static_cast<const json_number_s*>(rv->payload)->number_size).c_str(), nullptr, 10);
-                    if(auto e = visible(detail::member(el, "visible"), file, here, ps); e) return e;
                     const V columns = detail::member(el, "columns");
                     if(!columns || columns->type != json_type_array) return missing(file, here, "columns");
                     std::size_t c = 0;
@@ -151,9 +237,11 @@ namespace oscairn
                     {
                         Ref r;
                         const std::string colPath = here + "/columns/" + std::to_string(c);
-                        if(auto e = ref(detail::member(col->value, "parameter"), file, colPath, r); e) return e;
+                        if(col->value->type != json_type_object) return problem(file, colPath, "is not an object");
+                        if(auto e = onlyKeys(col->value, {"label", "parameter"}, file, colPath); e) return e;
+                        if(auto e = ref(detail::member(col->value, "parameter"), file, colPath + "/parameter", r); e) return e;
                         for(long long k = 1; k <= count; ++k)
-                            if(auto e = resolve(r, {k}, file, colPath, ps); e) return e;
+                            if(auto e = resolve(r, {k}, file, colPath + "/parameter", ps); e) return e;
                     }
                 }
                 else if(kind == "detail")
@@ -163,15 +251,13 @@ namespace oscairn
                     const auto table = std::find_if(tables.begin(), tables.end(), [&](const auto& t) { return t.first == from; });
                     if(table == tables.end()) return problem(file, here, "points to no table on the page: \"" + from + "\"");
                     if(table->second > 64) return problem(file, here, "its table has more than 64 rows");
-                    if(auto e = visible(detail::member(el, "visible"), file, here, ps); e) return e;
                     const V kids = detail::member(el, "elements");
                     if(!kids || kids->type != json_type_array) return missing(file, here, "elements");
                     for(long long k = 1; k <= table->second; ++k)
-                        if(auto e = elements(kids, file, here + "/elements", {k}, ps, tables); e) return e;
+                        if(auto e = elements(kids, file, here + "/elements", {k}, ps, tables, grid); e) return e;
                 }
                 else
                 {
-                    if(auto e = visible(detail::member(el, "visible"), file, here, ps); e) return e;
                     if(kind == "knob" || kind == "slider" || kind == "switch" || kind == "list")
                     {
                         Ref r;
@@ -210,6 +296,7 @@ namespace oscairn
         if(!doc) return fail("", "is not valid JSON");
         const V root = doc.get();
         if(!root || root->type != json_type_object) return fail("", "is not a JSON object");
+        if(auto e = onlyKeys(root, {"format", "version", "screen", "name", "logo", "palette", "pages"}, file, ""); e) return *e;
         std::string f;
         if(auto e = stringMember(root, "format", file, "", f); e) return *e;
         if(f != "oscairn.layout") return fail("", "is not an oscairn.layout file (its \"format\" is not \"oscairn.layout\")");
@@ -219,12 +306,23 @@ namespace oscairn
         // The screen: a mode the RFC defines and a minimum size.
         const V screen = detail::member(root, "screen");
         if(!screen || screen->type != json_type_object) return fail("/screen", "is missing");
+        Grid grid;
         {
+            if(auto e = onlyKeys(screen, {"mode", "min", "grid"}, file, "/screen"); e) return *e;
             std::string mode;
             if(auto e = stringMember(screen, "mode", file, "/screen", mode); e) return *e;
             if(mode != "full" && mode != "compact") return fail("/screen/mode", "is a screen mode the RFC does not define: \"" + mode + "\"");
             const V min = detail::member(screen, "min");
             if(!min || min->type != json_type_object) return fail("/screen/min", "is missing");
+            if(auto e = onlyKeys(min, {"width", "height"}, file, "/screen/min"); e) return *e;
+            if(const V g = detail::member(screen, "grid"))
+            {
+                if(g->type != json_type_object) return fail("/screen/grid", "is not an object");
+                if(auto e = onlyKeys(g, {"columns", "rows"}, file, "/screen/grid"); e) return *e;
+                if(auto e = wholeMember(g, "columns", file, "/screen/grid", grid.columns); e) return *e;
+                if(auto e = wholeMember(g, "rows", file, "/screen/grid", grid.rows); e) return *e;
+                if(grid.columns < 1 || grid.rows < 1 || grid.columns > 64 || grid.rows > 64) return fail("/screen/grid", "needs columns and rows from 1 to 64");
+            }
             double w = 0, h = 0;
             if(auto e = numberMember(min, "width", file, "/screen/min", w); e) return *e;
             if(auto e = numberMember(min, "height", file, "/screen/min", h); e) return *e;
@@ -239,10 +337,11 @@ namespace oscairn
         {
             const std::string path = "/pages/" + std::to_string(n);
             if(!p->value || p->value->type != json_type_object) return fail(path, "is not a page object");
+            if(auto e = onlyKeys(p->value, {"id", "title", "elements"}, file, path); e) return *e;
             const V elementsNode = detail::member(p->value, "elements");
             std::vector<std::pair<std::string, long long>> tables; // this page's tables, for its details
             if(!elementsNode || elementsNode->type != json_type_array) return fail(path + "/elements", "is missing");
-            if(const auto e = elements(elementsNode, file, path + "/elements", {}, parameters, tables); e) return *e;
+            if(const auto e = elements(elementsNode, file, path + "/elements", {}, parameters, tables, grid); e) return *e;
         }
         return {};
     }

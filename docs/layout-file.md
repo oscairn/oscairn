@@ -38,7 +38,8 @@ plugin's build, and installs them with it.
   "version": 1,                             // required, exactly 1
   "screen": {
     "mode": "full",                         // required: a screen mode the RFC defines ("full" or "compact")
-    "min": { "width": 960, "height": 560 }  // required: the smallest screen this file is for
+    "min": { "width": 960, "height": 560 }, // required: the smallest screen this file is for
+    "grid": { "columns": 12, "rows": 8 }    // optional (12 by 8 when absent): the cells `place` counts in
   },
   "logo": "ui/fm.png",                      // optional: a path to an image in the package
   "palette": { "accent": "#d2e026" },       // optional colors, within the theme's rules
@@ -47,7 +48,11 @@ plugin's build, and installs them with it.
 ```
 
 `screen.mode` is `full` or `compact`, the two modes RFC 0048 defines for a plugin's own screen;
-`screen.min` is the smallest surface the file lays out. `palette` maps a name to a color the theme
+`screen.min` is the smallest surface the file lays out; `screen.grid` divides the screen into the
+cells an element's `place` counts in (1 to 64 each way).
+
+The format is **strict**: a field this document does not define, at any level, is refused (a
+typo is an error, never silently ignored). `palette` maps a name to a color the theme
 already allows; the host shows a color it does not know in the theme default. `logo` and an `image`
 element's `source` are paths within the plugin's package.
 
@@ -57,11 +62,15 @@ element's `source` are paths within the plugin's package.
 { "id": "operators", "title": "Operators", "elements": [ /* at least one */ ] }
 ```
 
-`id` and `title` name the page for the host; only `elements` is checked.
+`id` and `title` name the page for the host (a page is a tab: one page shows at a time); `elements`
+is the page's contents. A page has no other field: a visibility rule belongs on an element.
 
 ### Elements
 
-Each element names its kind in `element`. A **parameter reference** `"parameter"` is
+Each element names its kind in `element`. Any element may also carry `id`, `label`, `place` and
+`visible`. `place` is `{ "x", "y", "w", "h" }`, whole grid cells from the top left (`x` and `y` from
+0, `w` and `h` from 1), and must fit `screen.grid`; an element without `place` is flowed by the host.
+A field not listed for the element's kind is refused. A **parameter reference** `"parameter"` is
 
 ```json
 { "module": "OP1",     // the parameter's CLAP module path, exact
@@ -84,7 +93,7 @@ one for each.
 | `label` | (optional `text`) | static text |
 | `image` | `source` | an image from the package |
 | `view` | `name` — `fm`, `envelope`, `keymap` or `waveform` | a rich view, one `oscairn.ui` already draws (an FM operator view, an envelope, a key or velocity map, a waveform) |
-| `table` | `id`, `rows`, `columns` | a table with one row per `rows`-numbered index; each `columns` entry a parameter column bound by `{i}` |
+| `table` | `id`, `rows`, `columns` | a table with one row per `rows`-numbered index (an FM plugin's operators, a sampler's elements or zones); each `columns` entry (`label`, `parameter`) a parameter column bound by `{i}` |
 | `detail` | `from` (a `table`'s `id`), `elements` | a panel for the selected table row, its controls bound to that row's parameters (`{i}`) |
 
 A `table`'s `columns` are parameter references (with `{i}`), one per row. A `detail`'s `elements`
@@ -92,7 +101,8 @@ are elements of any kind, shown for the selected row, their `{i}` naming that ro
 
 ### Visibility rules
 
-Any element may carry `visible`, a rule that shows or hides it by a parameter's value:
+Any element may carry `visible`, a rule that shows or hides it, in one of two forms. By a
+parameter's value:
 
 ```json
 { "element": "knob", "parameter": { "module": "OP1", "field": "operatorLevel", "index": 1 },
@@ -101,7 +111,14 @@ Any element may carry `visible`, a rule that shows or hides it by a parameter's 
 
 `visible.parameter` resolves like any parameter reference (a rule on a page element may use `{i}`
 inside a `table` or `detail`); when `visible.value` is not the referenced parameter's value, the
-element is hidden.
+element is hidden. Or by the selected row of a table on the same page:
+
+```json
+{ "element": "detail", "from": "ops", "visible": { "table": "ops", "rows": [1, 2, 3, 4, 5, 6] }, "elements": [ /* ... */ ] }
+```
+
+shown only while the selected row of table `ops` is one of `rows` (each from 1 to the table's
+`rows`). An element shown for no row at all is a mistake the check refuses (`rows` is not empty).
 
 ## The rich views
 
@@ -124,14 +141,15 @@ Two pages and two screen modes, for a plugin that declares `Algorithm` on the mo
 (a `plain` parameter), each operator's `operatorLevel`, `ratio` and `attack` on the modules
 `OP1`…`OP8` (each operator's parameters in its own module), and a plain `Output` on `Master`. The
 operators page is one row per operator in a table, a detail driven by the selected row, and the FM
-operator view; a visibility rule shows the operators page's controls only while `Output` is on.
+operator view; the `Output` knob shows only while `Output` is on (a value rule), and the detail only
+while one of the first six operators is selected (a selection rule).
 
 `Layouts/panel.json` (`screen.mode` `full`):
 
 ```json
 {
   "format": "oscairn.layout", "version": 1,
-  "screen": { "mode": "full", "min": { "width": 960, "height": 560 } },
+  "screen": { "mode": "full", "min": { "width": 960, "height": 560 }, "grid": { "columns": 12, "rows": 8 } },
   "logo": "ui/fm.png", "palette": { "accent": "#d2e026" },
   "pages": [
     { "id": "patch", "title": "Patch", "elements": [
@@ -142,16 +160,16 @@ operator view; a visibility rule shows the operators page's controls only while 
         { "element": "label", "text": "Output is sent to the main port" },
         { "element": "image", "label": "logo", "source": "ui/fm.png" } ] },
     { "id": "operators", "title": "Operators", "elements": [
-        { "element": "table", "id": "ops", "rows": 8,
+        { "element": "table", "id": "ops", "rows": 8, "place": { "x": 0, "y": 0, "w": 6, "h": 8 },
           "columns": [
             { "label": "Level", "parameter": { "module": "OP{i}", "field": "operatorLevel", "index": "{i}" } },
             { "label": "Ratio", "parameter": { "module": "OP{i}", "field": "ratio", "index": "{i}" } } ] },
-        { "element": "detail", "id": "op-detail", "from": "ops", "elements": [
+        { "element": "detail", "id": "op-detail", "from": "ops", "place": { "x": 6, "y": 0, "w": 6, "h": 8 },
+          "visible": { "table": "ops", "rows": [1, 2, 3, 4, 5, 6] }, "elements": [
             { "element": "slider", "label": "Level",
               "parameter": { "module": "OP{i}", "field": "operatorLevel", "index": "{i}" } },
             { "element": "switch", "label": "Attack",
               "parameter": { "module": "OP{i}", "field": "attack", "index": "{i}" } } ] } ],
-      "visible": { "parameter": { "module": "Master", "field": "", "index": 0 }, "value": 1 } }
   ]
 }
 ```
@@ -170,7 +188,7 @@ the JSON path and the problem, when:
 - `screen` is missing, `screen.mode` is not `full` or `compact`, or `screen.min` has a `width` or
   `height` below one;
 - `pages` is empty or missing, or a page has no `elements`;
-- an element's `kind` is not one of `knob`, `slider`, `switch`, `list`, `label`, `image`, `table`,
+- an element's `element` is not one of `knob`, `slider`, `switch`, `list`, `label`, `image`, `table`,
   `detail`, `view`;
 - a `parameter` misses a `module` or `index`, is not an object, names `field` that is not an
   `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and
@@ -178,7 +196,10 @@ the JSON path and the problem, when:
 - a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
 - a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, or a `detail` points to
   a `from` that is no table on the page;
-- an `image` lacks a nonempty `source`.
+- an `image` lacks a nonempty `source`;
+- any object has a field the format does not define for it;
+- a `place` is not whole cells, has a `w` or `h` below one, or does not fit `screen.grid`;
+- a `visible` rule names a table the page lacks, or a row the table does not have.
 
 The schema below is the same set, machine-readable; the check enforces it directly (and the
 resolution, which the schema cannot, because it depends on the plugin's parameters), so a plugin

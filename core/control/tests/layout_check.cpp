@@ -68,7 +68,7 @@ int main()
     // A valid layout: every element the format has, over the plugin's real modules — an FM operator
     // view, a table with one row per operator (bound by module path, field and index, "{i}" naming
     // the operator), a detail driven by the selected row, a label, an image, and a visibility rule.
-    const std::string valid = R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":960,"height":560}},)"
+    const std::string valid = R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":960,"height":560},"grid":{"columns":12,"rows":8}},)"
         R"("logo":"ui/fm.png","palette":{"accent":"#d2e026"},)"
         R"("pages":[{"id":"patch","title":"Patch","elements":[)"
         R"({"element":"view","label":"Algorithm","name":"fm"},)"
@@ -77,13 +77,14 @@ int main()
         R"({"element":"label","label":"Output is sent to the main port","text":"Output is sent to the main port"},)"
         R"({"element":"image","label":"logo","source":"ui/fm.png"})"
         R"(]},{"id":"operators","title":"Operators","elements":[)"
-        R"({"element":"table","id":"ops","label":"Operators","rows":8,)"
+        R"({"element":"table","id":"ops","label":"Operators","rows":8,"place":{"x":0,"y":0,"w":6,"h":8},)"
         R"("columns":[{"label":"Level","parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}},)"
         R"({"label":"Ratio","parameter":{"module":"OP{i}","field":"ratio","index":"{i}"}}]},)"
-        R"({"element":"detail","id":"op-detail","label":"Selected operator","from":"ops","elements":[)"
+        R"({"element":"detail","id":"op-detail","label":"Selected operator","from":"ops","place":{"x":6,"y":0,"w":6,"h":8},)"
+        R"("visible":{"table":"ops","rows":[1,2,3,4,5,6]},"elements":[)"
         R"({"element":"slider","label":"Level","parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}},)"
         R"({"element":"switch","label":"Attack","parameter":{"module":"OP{i}","field":"attack","index":"{i}"}}]})"
-        R"(],"visible":{"parameter":{"module":"Master","field":"","index":0},"value":1}}]})";
+        R"(]}]})";
     const std::string good = layoutError(valid, "panel.json", ps);
     check(good.empty(), "a valid layout passes" + (good.empty() ? "" : ": " + good));
 
@@ -122,6 +123,20 @@ int main()
     // A table with no columns.
     expect(R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":1,"height":1}},)"
         R"("pages":[{"id":"ops","title":"Ops","elements":[{"element":"table","id":"t","rows":8}]}]})", "c.json", "needs a \"columns\"");
+    // Strict: a field the format does not define is refused, at the root, in an element, in a
+    // parameter reference and in a page (a visibility rule belongs on an element, not a page).
+    const std::string head = R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":1,"height":1}},)";
+    expect(R"({"format":"oscairn.layout","version":1,"colour":"red","screen":{"mode":"full","min":{"width":1,"height":1}},"pages":[]})", "r.json", "/colour is a field the format does not define");
+    expect(layout(R"({"element":"label","txt":"x"})"), "e.json", "/pages/0/elements/0/txt is a field the format does not define for a label");
+    expect(layout(R"({"element":"knob","parameter":{"module":"Master","field":"","index":0,"extra":1}})"), "p.json", "/extra is a field the format does not define");
+    expect(head + R"("pages":[{"elements":[{"element":"label"}],"visible":{"table":"t","rows":[1]}}]})", "pg.json", "/pages/0/visible is a field the format does not define");
+    // Placement: outside the grid, and not whole cells.
+    expect(layout(R"({"element":"label","place":{"x":10,"y":0,"w":4,"h":1}})"), "pl.json", "does not fit the screen's grid (12 by 8 cells)");
+    expect(layout(R"({"element":"label","place":{"x":0,"y":0,"w":0,"h":1}})"), "pl0.json", "needs x and y of zero or more");
+    // Visibility by a table's selected row: a table the page lacks, and a row it lacks.
+    expect(layout(R"({"element":"label","visible":{"table":"none","rows":[1]}})"), "vs.json", "points to no table on the page");
+    expect(head + R"("pages":[{"elements":[{"element":"table","id":"t","rows":2,"columns":[{"parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}}]},)"
+        R"({"element":"label","visible":{"table":"t","rows":[3]}}]}]})", "vr.json", "is not a row of table \"t\" (1 to 2)");
     // Not JSON at all.
     check(layoutError("not json", "x.json", ps).find("not valid JSON") != std::string::npos, "a file that is not JSON is refused");
 

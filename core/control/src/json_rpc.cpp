@@ -1641,12 +1641,33 @@ namespace oscairn
                 std::vector<Control::Lamp> lamps;
                 for( const auto v : array(member(p,"set"),1024) )
                 {
-                    fields(v,{"control","lamp","on"});
+                    fields(v,{"control","lamp","on","level","color"});
                     Control::Lamp l;
                     if( !member(v,"control") ) l.number = uint16_t(integer(member(v,"lamp"),1023));
-                    else if( member(v,"lamp") ) invalid("A lamp is a control or a lamp number, not both");
-                    else l.control = std::string(string(member(v,"control")));
-                    l.on = boolean(member(v,"on"));
+                    else
+                    {
+                        if( member(v,"lamp") ) invalid("A lamp is a control or a lamp number, not both");
+                        l.control = std::string(string(member(v,"control")));
+                    }
+                    if( member(v,"on") )
+                    {
+                        if( member(v,"level") || member(v,"color") ) invalid("A lamp is on/off, a level or a color, not both");
+                        l.on = boolean(member(v,"on"));
+                    }
+                    else if( member(v,"level") )
+                    {
+                        if( member(v,"color") ) invalid("A lamp is on/off, a level or a color, not both");
+                        l.level = uint8_t(integer(member(v,"level"),255));
+                    }
+                    else
+                    {
+                        if( !member(v,"color") ) invalid("A lamp is on/off, a level or a color, not none");
+                        if( l.control.empty() ) invalid("A color names a control's lamps; give its control, not a lamp number");
+                        const auto r = array(member(v,"color"),3,3);
+                        std::array<uint8_t,3> rgb;
+                        for( size_t i = 0; i < 3; ++i ) rgb[i] = uint8_t(integer(r[i],255));
+                        l.color = rgb;
+                    }
                     lamps.push_back(std::move(l));
                 }
                 Control::Lamps r;

@@ -190,10 +190,13 @@ namespace oscairn
         struct AudioSetting { std::optional<std::string> output, input; std::optional<double> sampleRate; std::optional<uint32_t> bufferSize; };
         virtual AudioDevices setAudio(const AudioSetting& setting) = 0;
         // The device panel's button lamps (panel.lamps): each by its control's name in the panel map
-        // (its `lamp`) or by its lamp number, lit or off; only changes are sent. supported false: this
+        // (its `lamp`) or by its lamp number, lit or off; only changes are sent. `on` true lights a
+        // lamp, false off; `level` (0-255) sets one to that brightness instead; `color` (an RGB triple,
+        // each 0-255) sets a control with colored lamps (a pad's red, green and blue) to that color,
+        // by control name only. Exactly one of `on`, `level` or `color` is set. supported false: this
         // engine has no panel lamps, nothing done; unknown: names the map gives no lamp, left alone.
         // std::runtime_error when the lamps change too often, nothing set.
-        struct Lamp { std::string control; std::optional<uint16_t> number; bool on = false; };
+        struct Lamp { std::string control; std::optional<uint16_t> number; bool on = false; std::optional<uint8_t> level = std::nullopt; std::optional<std::array<uint8_t,3>> color = std::nullopt; };
         struct Lamps { bool supported = false; uint32_t sent = 0; std::vector<std::string> unknown; };
         virtual Lamps setLamps(const std::vector<Lamp>&) { return {}; }
         struct GraphState

@@ -505,6 +505,11 @@ target_link_libraries(oscairn-refused-state-test PRIVATE oscairn_control)
 add_test(NAME control-refused-state COMMAND oscairn-refused-state-test $<TARGET_FILE:kick-clap-fixture-normal>)
 add_test(NAME control-refused-state-workers COMMAND oscairn-refused-state-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-plugin-worker>)
 
+add_executable(oscairn-refused-state-restart-test tests/refused_state_restart.cpp)
+target_link_libraries(oscairn-refused-state-restart-test PRIVATE oscairn_control)
+add_test(NAME control-refused-state-restart COMMAND oscairn-refused-state-restart-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-plugin-worker>)
+set_tests_properties(control-refused-state-restart PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+
 add_executable(oscairn-sound-presets-test tests/sound_presets.cpp)
 target_link_libraries(oscairn-sound-presets-test PRIVATE oscairn_control_json)
 add_test(NAME control-sound-presets COMMAND oscairn-sound-presets-test $<TARGET_FILE:oscairn_basic_synth>)

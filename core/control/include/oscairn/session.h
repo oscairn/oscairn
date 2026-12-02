@@ -1038,6 +1038,7 @@ namespace oscairn
         std::deque<Change> history_;
         std::map<Address,double> observed_;
         std::map<NodeId,uint64_t> outputDrops_;
+        std::set<NodeId> stateRefusalNoticed_; // nodes whose worker gave up refusing the state it was given back, already noticed (oscairn#331)
         std::map<NodeId,uint64_t> parameterRevisions_; // each plugin's parameter info as last seen
         std::map<NodeId,uint64_t> valueRevisions_; // each node's valueRevision when service last compared its values; none: at the next tick
         // Each node's parameter info as graphState() gave it: its plugin, that plugin's info revision,

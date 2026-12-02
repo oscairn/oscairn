@@ -186,6 +186,7 @@ namespace oscairn
             std::atomic<uint64_t> restarted{0};
             mutable std::mutex failureMutex;
             std::string failureText, reason; // reason: supervisor thread
+            std::string restartRefusal; // under control: the last restart failed because a plugin refused the state it was given back
             std::atomic<bool> gaveUp{false};
             bool stopping = false;
             bool restarting = false; // under control: the nodes' worker indexes are the old worker's
@@ -2303,7 +2304,10 @@ namespace oscairn
             if(restarts.size() >= maxRestarts && !split)
             {
                 gaveUp = true;
-                report("not restarted: " + std::to_string(maxRestarts) + " restarts within a minute");
+                // A restart that failed because the plugin refused the state it was given back is why it is silent now, not the
+                // crash that began it: say so, as an open does when a plugin refuses its state at a load (oscairn#331).
+                report(restartRefusal.empty() ? "not restarted: " + std::to_string(maxRestarts) + " restarts within a minute"
+                                              : restartRefusal + "; not restarted after " + std::to_string(maxRestarts) + " restarts within a minute");
                 return;
             }
             if(split) restarts.clear();
@@ -2357,10 +2361,14 @@ namespace oscairn
             {
                 if(pid > 0 && !reaped) { kill(pid, SIGKILL); int status = 0; waitpid(pid, &status, 0); reaped = true; }
                 report(std::string("restart failed: ") + e.what()); // tried again on the next check
+                // A plugin that refused the state it was given back will keep refusing: its give-up says so, and the engine
+                // shows it as a silent failed part with a notice (oscairn#331), as an open does.
+                if(std::string(e.what()).find("CLAP state restore failed") != std::string::npos) restartRefusal = "refused the saved state it was given back on restart";
                 return;
             }
             for(auto* n : list) n->recovered();
             { std::lock_guard lock(failureMutex); failureText.clear(); }
+            restartRefusal.clear(); // it played again: a later give-up is its own
             generation.fetch_add(1);
             restarted.fetch_add(1, std::memory_order_relaxed);
             failed.store(false);

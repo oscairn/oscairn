@@ -845,6 +845,14 @@ namespace oscairn
         for( const auto& [node,name] : nodes_ )
         {
             auto& host = graph_.host(node);
+            // A plugin whose worker restarted and refused the state it was given back is left a silent failed part (it gives up
+            // after a few restarts): said once, as the engine says it at an open (oscairn#331). The give-up's failure says it
+            // refused, not that the crash that began it is still going on.
+            if(auto fail = host.failure(); !fail.empty() && fail.find("refused the saved state it was given back on restart") != std::string::npos && stateRefusalNoticed_.insert(node).second)
+            {
+                const auto notice = name + " (" + host.descriptor().id + ") refused the saved state it was given back after its worker restarted, so it is silent and its state is kept as saved: " + fail;
+                notices_.push_back(notice); std::fprintf(stderr, "oscairn: %s\n", notice.c_str());
+            }
             const bool lost = outputDrops_[node] != host.outputEventDrops(); // values whose events were dropped
             if( lost )
             {

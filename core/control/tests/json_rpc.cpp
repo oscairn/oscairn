@@ -130,6 +130,24 @@ namespace
             throw std::runtime_error("panel.lamps did not pass the lamps to the host");
         for( const char* bad : {R"({"set":[{"lamp":1024,"on":true}]})", R"({"set":[{"control":"dec","lamp":5,"on":true}]})", R"({"set":[{"control":"dec"}]})", R"({"set":[]})"} )
             if( ask(bad).find("-32602") == std::string::npos ) throw std::runtime_error(std::string("panel.lamps took ") + bad);
+        // A level and a color (issue 345, item 3) reach the host unchanged, and on/off stays the form
+        // it was; a form with none, two, or an out-of-range or non-integer value is refused.
+        ask(R"({"set":[{"control":"dec","level":60}]})");
+        if( seen.size() != 1 || seen[0].control != "dec" || seen[0].on || seen[0].number || !seen[0].level || *seen[0].level != 60 || seen[0].color )
+            throw std::runtime_error("a lamp level did not reach the host unchanged");
+        if( ask(R"({"set":[{"lamp":55,"level":7}]})").find("-32602") != std::string::npos || seen.size() != 1 || seen[0].number != 55 || seen[0].on || !seen[0].level || *seen[0].level != 7 || !seen[0].control.empty() )
+            throw std::runtime_error("a lamp number's level did not reach the host unchanged");
+        ask(R"({"set":[{"control":"pad:1","color":[12,34,56]}]})");
+        if( seen.size() != 1 || seen[0].control != "pad:1" || seen[0].on || seen[0].level || !seen[0].color || ( *seen[0].color )[0] != 12 || ( *seen[0].color )[1] != 34 || ( *seen[0].color )[2] != 56 )
+            throw std::runtime_error("a control's color did not reach the host unchanged");
+        ask(R"({"set":[{"control":"dec","on":true}]})");
+        if( seen.size() != 1 || seen[0].control != "dec" || !seen[0].on || seen[0].level || seen[0].color || seen[0].number )
+            throw std::runtime_error("the on/off form changed");
+        for( const char* bad : {R"({"set":[{"control":"dec","on":true,"level":5}]})", R"({"set":[{"control":"dec","level":256}]})",
+                                R"({"set":[{"control":"dec","level":3.5}]})", R"({"set":[{"lamp":55,"color":[1,2,3]}]})",
+                                R"({"set":[{"control":"pad:1","color":[1,2]}]})", R"({"set":[{"control":"pad:1","color":[1,2,300]}]})",
+                                R"({"set":[{"control":"pad:1","color":["a","b","c"]}]})"} )
+            if( ask(bad).find("-32602") == std::string::npos ) throw std::runtime_error(std::string("panel.lamps took ") + bad);
         f.session.setLampHost([]( const std::vector<oscairn::Control::Lamp>& ) -> oscairn::Control::Lamps { throw std::runtime_error("Too many lamp changes"); });
         if( ask(R"({"set":[{"lamp":1,"on":true}]})").find("-32005") == std::string::npos ) throw std::runtime_error("a refusal is not -32005");
         std::cout << "ok: panel.lamps\n";

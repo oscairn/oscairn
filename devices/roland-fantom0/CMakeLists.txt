@@ -35,6 +35,17 @@ target_compile_options(oscairn-bmc-link-test PRIVATE -Wall -Wextra)
 add_test(NAME engine-bmc-link COMMAND oscairn-bmc-link-test)
 set_tests_properties(engine-bmc-link PROPERTIES TIMEOUT 30)
 
+# A control set's lamps at the device (issue 345, item 3): the engine's lamp host for the FANTOM
+# (DeviceReaders.h's panelLamps) through a real keyboard reader on a pty in place of /dev/ttyGS0,
+# by the panel map: on/off is the app's level 150 and 0, a level 0-255 lands unchanged, a control's
+# color turns into its colored lamps' levels, and an unknown control sends nothing.
+add_executable(oscairn-panel-lamp-test tests/panel_lamp_test.cpp src/DeviceReaders.cpp src/BmcLink.cpp)
+target_include_directories(oscairn-panel-lamp-test PRIVATE src ${PROJECT_SOURCE_DIR}/hosts/audio ${PROJECT_SOURCE_DIR}/devices/roland-fantom0/include)
+target_link_libraries(oscairn-panel-lamp-test PRIVATE oscairn_panel oscairn_control Threads::Threads)
+target_compile_options(oscairn-panel-lamp-test PRIVATE -Wall -Wextra)
+add_test(NAME control-panel-lamp COMMAND oscairn-panel-lamp-test ${CMAKE_CURRENT_SOURCE_DIR}/panels/fantom-07.json)
+set_tests_properties(control-panel-lamp PROPERTIES TIMEOUT 30)
+
 # oscairn-key-held's bit lookup, everywhere; the tool itself reads Linux input devices.
 add_executable(oscairn-key-held-test tests/key_held_test.c)
 add_test(NAME devices-key-held COMMAND oscairn-key-held-test)

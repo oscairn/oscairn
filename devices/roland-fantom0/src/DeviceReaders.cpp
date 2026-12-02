@@ -79,16 +79,43 @@ namespace oscairn::host
         auto* link = dynamic_cast<Held<BmcLinkReader>*>( &keyboard );
         if( !link ) return {};
         std::map<std::string, uint16_t> named;
-        for( const auto& c : readMap( map ).controls ) if( c.lamp ) named[c.control] = *c.lamp;
+        // A control's lamps by color (its map entry's `lamps`, red, green and blue in that order; the
+        // FANTOM-0's pads): what a color sets. 0xFFFF: the control carries no lamp of that color.
+        std::map<std::string, std::array<uint16_t,3>> colors;
+        for( const auto& c : readMap( map ).controls )
+        {
+            if( c.lamp ) named[c.control] = *c.lamp;
+            std::array<uint16_t,3> rgb{ 0xFFFF, 0xFFFF, 0xFFFF };
+            if( const auto r = c.lamps.find( "red" ); r != c.lamps.end() ) rgb[0] = r->second;
+            if( const auto g = c.lamps.find( "green" ); g != c.lamps.end() ) rgb[1] = g->second;
+            if( const auto b = c.lamps.find( "blue" ); b != c.lamps.end() ) rgb[2] = b->second;
+            colors[c.control] = rgb;
+        }
         auto lamps = std::make_shared<BmcLamps>( [link]( const uint8_t* frame, size_t size ) { return link->reader.send( frame, size ); } );
-        return [named = std::move( named ), lamps]( const std::vector<Control::Lamp>& set ) {
+        return [named = std::move( named ), colors = std::move( colors ), lamps]( const std::vector<Control::Lamp>& set ) {
             Control::Lamps r{ true, 0, {} };
             std::vector<std::pair<uint16_t, uint8_t>> numbers;
             for( const auto& l : set )
             {
+                // A color: the control's lamps by color, each to its component (a pad's three); a
+                // control with no colored lamp of a color leaves that one alone. A level sets one
+                // lamp to that brightness; on/off is level 150 and 0, as before.
+                if( l.color )
+                {
+                    const auto at = colors.find( l.control );
+                    if( at == colors.end() ) r.unknown.push_back( l.control );
+                    else
+                    {
+                        bool any = false;
+                        for( size_t i = 0; i < 3; ++i ) if( at->second[i] != 0xFFFF ) { any = true; numbers.emplace_back( at->second[i], ( *l.color )[i] ); }
+                        if( !any ) r.unknown.push_back( l.control );
+                    }
+                    continue;
+                }
+                const auto level = l.level ? *l.level : uint8_t( l.on ? 150 : 0 );
                 const auto at = l.number ? named.end() : named.find( l.control );
-                if( l.number ) numbers.emplace_back( *l.number, uint8_t( l.on ? 150 : 0 ) );
-                else if( at != named.end() ) numbers.emplace_back( at->second, uint8_t( l.on ? 150 : 0 ) );
+                if( l.number ) numbers.emplace_back( *l.number, level );
+                else if( at != named.end() ) numbers.emplace_back( at->second, level );
                 else r.unknown.push_back( l.control );
             }
             const int sent = lamps->set( numbers );

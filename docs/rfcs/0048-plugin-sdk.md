@@ -17,6 +17,7 @@ Checked when built and tested; the sections below say how. The device shell's Wa
 
 - [ ] 1. Rust UI: Open plugin window on the Part page and in Routing (desktop) (#391)
 - [ ] 2. SDK template in C++: plugin class, parameters and hints declared once, state, generated editors, CI (#392)
+- [ ] 2a. Layout files: a plugin's screen as versioned data, validated at install, rendered by the Rust UI, no code (#427)
 - [ ] 3. UI modes in the package manifest, and the host's choice between the plugin's UI and the generated one (#393)
 - [ ] 4. The UI channel: parameter gestures and the message extension, never blocking audio (#394)
 - [ ] 5. Oscairn elements: the toolkit-neutral spec, the Slint implementation, theme tokens, a plugin UI as its own process on the desktop (#395)
@@ -242,6 +243,30 @@ its package say the same):
   per device in the shell's settings, not in the Performance (a Performance holds sound, not how
   one person looked at it). On the desktop the person resizes freely, so the same rule applies
   live: resize below `min` of every mode and the window offers the generated editor.
+
+### Layout files: a plugin's screen as data
+
+Decided by the owner, 2026-12-01. Between the generated editor and a custom UI, a plugin may ship
+a **layout file**: a declarative layout in its package, as data, with no code. It is the data path
+that [section 1](#1-how-a-plugins-ui-runs-on-a-device) left for later, brought into this RFC. It
+says which parameters appear on which page, their placement, size and element type (knob, slider,
+switch, list, and the rich views such as envelope, FM operator and key map), labels, colors from the
+plugin's own palette within the theme's rules, and a logo image. It uses Oscairn's elements and the
+[theme](#theming). Akai's MPC plugin SDK draws each plugin's screen from JSON skins bound to parameters
+and its 16 knobs, fixed per screen, with no roles and no rich views
+([SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk)); Oscairn's layout files add size
+modes, parameter roles for the physical knobs, the rich views and the theme.
+
+- **One file per screen mode** ([Screen sizes and fallback](#screen-sizes-and-fallback)). A mode the
+  file does not cover gets the generated editor.
+- **Physical knobs** still follow parameter roles and priorities ([Input on devices](#3-input-on-devices))
+  unless the layout assigns them.
+- **Safe by construction:** the file is validated at install. An unknown parameter id or element is
+  refused by the plugin check, so the file cannot crash anything, and it is tiny in memory.
+- **Where it runs:** the shell's Rust UI renders it with the shared components, in the shell's own
+  process, running no plugin code. It works on devices now, without the Wayland compositor of step 7.
+- **Format:** a versioned JSON file with its schema in `docs/` (or the project's existing format
+  conventions where they say otherwise). The reference implementation is the Rust UI.
 
 ### Theming
 
@@ -521,6 +546,7 @@ Each step stands alone and is useful when built; the first three unblock the mos
 | --- | --- | --- |
 | 1. Open plugin window | The Rust UI's button on the Part page and Routing, calling `window.show` (RFC 0019 step 4's control path) | A JUCE plugin's window opens and closes from the Rust app on macOS without stopping audio |
 | 2. SDK template, C++ | The parameter table, hints, state, presets, voice budget, generated editors, `oscairn new`, CI for every platform | A new plugin builds, passes the check, loads in Oscairn with a generated editor and the porting guide's quick start matches it |
+| 2a. Layout files | The layout format and its schema in `docs/`, the check's validation, the Rust UI renderer with the shared components | A plugin with a layout file shows its pages on desktop and on the FANTOM-0 without the device UI host; the check refuses an unknown parameter id or element |
 | 3. UI modes and the choice | The manifest block, the check, the host's pick, the view toggle, the calm fallback line | A plugin with a mode too large for the Compact test layout falls back with the line and switches by button |
 | 4. The UI channel | The extension, the worker and engine paths, rate limits and counters, a test plugin | A plugin floods its channel while audio runs: no late block attributable to it, drops counted |
 | 5. Oscairn elements | The toolkit-neutral spec, the Slint implementation bound to parameters, the theme file, the module as a desktop window of its own | A UI built from the elements edits parameters on desktop in its own process and follows a theme change; one element is also drawn from the spec in a second toolkit |

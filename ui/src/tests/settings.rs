@@ -700,7 +700,7 @@ fn the_audio_devices_are_listed() {
     assert_eq!(value_of(r.ui(), "Input"), "Built-in Microphone ›");
     assert_eq!(value_of(r.ui(), "Sample rate"), "48000 Hz ›");
     assert_eq!(value_of(r.ui(), "Buffer size"), "128 samples (2.7 ms) ›");
-    assert_eq!(value_of(r.ui(), "Capture buffer"), "30 seconds ›");
+    assert_eq!(value_of(r.ui(), "Capture buffer"), "30 s (11 MB) ›");
     assert_eq!(info(r.ui()), [vec!["Output".to_string()], wrapped("The system's default device.")].concat());
     r.e.audio.source = "user".into();
     r.page(Id::Appearance);
@@ -726,18 +726,18 @@ fn the_audio_devices_are_listed() {
 fn the_capture_buffer_is_chosen_from_the_engines_choices() {
     let mut r = Rig::desktop("capture-buffer");
     r.page(Id::Audio);
-    assert_eq!(value_of(r.ui(), "Capture buffer"), "30 seconds ›", "the engine's saved length is what the row shows");
+    assert_eq!(value_of(r.ui(), "Capture buffer"), "30 s (11 MB) ›", "the engine's saved length is what the row shows, with the memory it costs");
     r.e.calls.clear();
     r.press_row("Capture buffer");
-    assert_eq!(r.menu_labels().1, ["Off", "10 seconds", "15 seconds", "30 seconds", "60 seconds", "120 seconds"]);
-    assert_eq!(r.ticked(), ["30 seconds"]);
-    r.choose("60 seconds");
+    assert_eq!(r.menu_labels().1, ["Off", "10 s (4 MB)", "15 s (5 MB)", "30 s (11 MB)", "60 s (22 MB)", "120 s (44 MB)"], "every choice says what its rings cost in memory");
+    assert_eq!(r.ticked(), ["30 s (11 MB)"]);
+    r.choose("60 s (22 MB)");
     assert_eq!(r.e.called("capture.buffer"), [json!({"seconds": 60.0}), json!({})], "a length chosen is one `capture.buffer {{seconds}}`, read back");
-    assert_eq!(value_of(r.ui(), "Capture buffer"), "60 seconds ›");
+    assert_eq!(value_of(r.ui(), "Capture buffer"), "60 s (22 MB) ›");
     // The one already open is no change.
     let n = r.e.called("capture.buffer").len();
     r.press_row("Capture buffer");
-    r.choose("60 seconds");
+    r.choose("60 s (22 MB)");
     assert_eq!(r.e.called("capture.buffer").len(), n);
     // Only the engine's choices are offered: past the device's maximum none is.
     r.e.capture.choices = vec![0., 10., 15., 30., 60.];
@@ -745,8 +745,8 @@ fn the_capture_buffer_is_chosen_from_the_engines_choices() {
     r.page(Id::Appearance);
     r.page(Id::Audio);
     r.press_row("Capture buffer");
-    assert_eq!(r.menu_labels().1, ["Off", "10 seconds", "15 seconds", "30 seconds", "60 seconds"]);
-    assert!(!r.menu_labels().1.iter().any(|l| l == "120 seconds"), "above the device's maximum is not offered");
+    assert_eq!(r.menu_labels().1, ["Off", "10 s (4 MB)", "15 s (5 MB)", "30 s (11 MB)", "60 s (22 MB)"]);
+    assert!(!r.menu_labels().1.iter().any(|l| l == "120 s (44 MB)"), "above the device's maximum is not offered");
 }
 
 // A choice is one `audio.set` of that choice alone: the output, the input, the rate (an integer) and the buffer size;

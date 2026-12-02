@@ -14,6 +14,8 @@ use crate::settings_app::{choice, failed, faint, head, said, Ctx, Page, Step as 
 use crate::{InfoLine, SettingData};
 use serde_json::{json, Value};
 
+const MIB: u64 = 1 << 20;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// audio.devices.
@@ -89,25 +91,41 @@ impl Devices {
     }
 }
 
+/// One discrete capture buffer choice: a length (seconds; 0 is Off) and the memory its rings cost in
+/// bytes at the current rate and channels, as `capture.buffer` answers them (issue #19).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub seconds: f64,
+    pub memory: u64,
+}
+
 /// What `capture.buffer` answers (json_rpc.cpp:785-807, issue #19): the saved length (0: Off) and the discrete choices
-/// — Off (0), 10, 15, 30, 60 and 120, only those up to the device's `max`.
+/// — Off (0), 10, 15, 30, 60 and 120, only those up to the device's `max` — each with the memory its rings cost.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Capture {
     pub seconds: f64,
     pub default: f64,
     pub max: f64,
-    pub choices: Vec<f64>,
+    pub choices: Vec<Choice>,
 }
 
 impl Capture {
     pub fn from_json(v: &Value) -> Capture {
-        let choices = v["choices"].as_array().into_iter().flatten().filter_map(|c| c["seconds"].as_f64()).collect();
+        let choices = v["choices"].as_array().into_iter().flatten().filter_map(|c| {
+            let seconds = c["seconds"].as_f64()?;
+            Some(Choice { seconds, memory: c["memory"].as_u64().unwrap_or(0) })
+        }).collect();
         Capture {
             seconds: v["seconds"].as_f64().unwrap_or(0.),
             default: v["default"].as_f64().unwrap_or(0.),
             max: v["max"].as_f64().unwrap_or(0.),
             choices,
         }
+    }
+
+    /// The memory the saved length's rings cost now, 0 when it is Off (issue #19).
+    fn memory(&self) -> u64 {
+        self.choices.iter().find(|ch| ch.seconds == self.seconds).map(|ch| ch.memory).unwrap_or(0)
     }
 }
 
@@ -145,9 +163,16 @@ pub fn samples(frames: u32, rate: f64) -> String {
     format!("{frames} samples{}", if rate > 0. { format!(" ({:.1} ms)", f64::from(frames) * 1000. / rate) } else { String::new() })
 }
 
-/// "Off" or "30 seconds" — a capture buffer length as a row shows and offers it (0: Off).
-pub fn length(seconds: f64) -> String {
-    if seconds <= 0. { "Off".into() } else { format!("{} seconds", seconds.round() as i64) }
+/// "Off", or "30 s (11 MB)" — a capture buffer length as a row shows and offers it (0: Off, whose
+/// memory is none): the saved length or a choice, with the memory its rings cost (issue #19).
+pub fn length(seconds: f64, memory: u64) -> String {
+    if seconds <= 0. {
+        "Off".into()
+    } else if memory >= MIB {
+        format!("{} s ({} MB)", seconds.round() as i64, (memory as f64 / MIB as f64).round() as u64)
+    } else {
+        format!("{} s ({} KB)", seconds.round() as i64, (memory as f64 / 1024.).round() as u64)
+    }
 }
 
 impl Audio {
@@ -176,7 +201,7 @@ impl Audio {
     /// already only those up to the device's maximum.
     fn options(&self, which: Which) -> Vec<String> {
         match which {
-            Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|s| length(*s)).collect()).unwrap_or_default(),
+            Which::Capture => self.capture.as_ref().map(|c| c.choices.iter().map(|ch| length(ch.seconds, ch.memory)).collect()).unwrap_or_default(),
             _ => {
                 let Some(d) = &self.devices else { return vec![] };
                 match which {
@@ -192,7 +217,7 @@ impl Audio {
 
     fn current(&self, which: Which) -> String {
         if which == Which::Capture {
-            return self.capture.as_ref().map(|c| length(c.seconds)).unwrap_or_else(|| "Reading...".into());
+            return self.capture.as_ref().map(|c| length(c.seconds, c.memory())).unwrap_or_else(|| "Reading...".into());
         }
         let Some(d) = &self.devices else { return "Reading...".into() };
         let text = match which {
@@ -418,7 +443,7 @@ impl Page for Audio {
                 return;
             }
             if which == Which::Capture {
-                let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).copied() else { return };
+                let Some(seconds) = self.capture.as_ref().and_then(|cap| cap.choices.get(id)).map(|ch| ch.seconds) else { return };
                 self.set_buffer(seconds, c);
             } else {
                 self.apply(which, id, c);
@@ -570,6 +595,58 @@ mod tests {
         let a = audio(Some(d));
         assert_eq!(a.current(Which::Rate), "–");
         assert_eq!(a.current(Which::Size), "–");
+    }
+
+    #[test]
+    fn capture_choices_read_their_memory_from_the_reply() {
+        let c = Capture::from_json(&json!({
+            "seconds": 30., "default": 30., "max": 120.,
+            "choices": [
+                {"seconds": 0., "memory": 0},
+                {"seconds": 10., "memory": 3_932_160},
+                {"seconds": 30., "memory": 11_796_480},
+            ],
+        }));
+        assert_eq!(c.seconds, 30.);
+        assert_eq!(c.memory(), 11_796_480, "the saved length's memory is found among the choices");
+        assert_eq!(c.choices, vec![
+            Choice { seconds: 0., memory: 0 },
+            Choice { seconds: 10., memory: 3_932_160 },
+            Choice { seconds: 30., memory: 11_796_480 },
+        ]);
+    }
+
+    #[test]
+    fn capture_missing_memory_is_read_as_none() {
+        let c = Capture::from_json(&json!({
+            "seconds": 0., "default": 30., "max": 120.,
+            "choices": [{"seconds": 10.}, {"seconds": 30., "memory": "many"}],
+        }));
+        assert_eq!(c.choices, vec![Choice { seconds: 10., memory: 0 }, Choice { seconds: 30., memory: 0 }], "a choice with no readable memory is kept, at none");
+        assert_eq!(c.memory(), 0, "a saved Off (or one not offered) costs no memory");
+    }
+
+    #[test]
+    fn length_shows_the_memory_of_a_choice_and_off_plainly() {
+        assert_eq!(length(30., 11_796_480), "30 s (11 MB)");
+        assert_eq!(length(10., 3_932_160), "10 s (4 MB)");
+        assert_eq!(length(0., 0), "Off", "Off has no memory to show");
+    }
+
+    #[test]
+    fn length_under_a_megabyte_shows_kb() {
+        assert_eq!(length(10., 500_000), "10 s (488 KB)");
+    }
+
+    #[test]
+    fn capture_options_carry_the_memory_next_to_each_choice() {
+        let c = Capture { seconds: 0., default: 30., max: 120., choices: vec![
+            Choice { seconds: 0., memory: 0 },
+            Choice { seconds: 10., memory: 3_932_160 },
+        ] };
+        let a = Audio { capture: Some(c), ..Default::default() };
+        assert_eq!(a.options(Which::Capture), vec!["Off".to_string(), "10 s (4 MB)".to_string()]);
+        assert_eq!(a.current(Which::Capture), "Off");
     }
 
     #[test]

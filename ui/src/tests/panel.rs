@@ -61,12 +61,12 @@ fn defaults_and_custom_are_marked_apart() {
     let _p = panel(&mut s);
     let r = rows(&s.ui);
     assert_eq!(r[0], ("Follows".into(), "The Performance".into(), "".into(), false));
-    assert_eq!(r[1], ("Keys".into(), "Replace".into(), "Wheel 2 (modulation)".into(), false), "Keys takes the mod wheel as its own mapping instead of its function");
-    assert_eq!(r[2], ("Lead".into(), "Off".into(), "".into(), false), "Lead takes no control assigned to it");
-    assert_eq!(r[3], ("Knob 1".into(), "Synth: Cutoff".into(), "Default".into(), false), "a default is plain");
-    assert_eq!(r[4], ("Knob 2".into(), "Synth: Drive".into(), "Replaced: Synth: Resonance · +1 more targets".into(), true), "what the Performance replaced, and its stack, in the accent");
-    assert_eq!(r[5], ("Button 1".into(), "Scene by value".into(), "Custom · momentary".into(), true), "a job where the default plays nothing");
-    assert_eq!(r[6], ("Wheel 2 (modulation)".into(), "modulation".into(), "Default · 1 Sound mapping".into(), false), "a function and a Sound's own mapping in a part");
+    assert_eq!(r[1], ("Knob 1".into(), "Synth: Cutoff".into(), "Default".into(), false), "a default is plain");
+    assert_eq!(r[2], ("Knob 2".into(), "Synth: Drive".into(), "Replaced: Synth: Resonance · +1 more targets".into(), true), "what the Performance replaced, and its stack, in the accent");
+    assert_eq!(r[3], ("Button 1".into(), "Scene by value".into(), "Custom · momentary".into(), true), "a job where the default plays nothing");
+    assert_eq!(r[4], ("Wheel 2 (modulation)".into(), "modulation".into(), "Default · 1 Sound mapping".into(), false), "a function and a Sound's own mapping in a part");
+    assert_eq!(r[5], ("Keys".into(), "Replace".into(), "Wheel 2 (modulation)".into(), false), "after the existing rows: Keys takes the mod wheel as its own mapping instead of its function");
+    assert_eq!(r[6], ("Lead".into(), "Off".into(), "".into(), false), "Lead takes no control assigned to it");
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
     let mut p = panel(&mut s);
     // Keys took the mod wheel as its own mapping (Replace, its receive is own). A step goes Both:
     // the engine is asked to set the part's receive (`parts.input`), not the assignment.
-    p.step_row(1, 1);
+    p.step_row(5, 1);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
         json!({"part": 10, "input": keys_input(json!({}))}))], "Replace steps to Both (all is the default, left out), for that part's receive only");
     // The engine's answer now: Keys' receive for modulation is all, so it is shown Both.
@@ -86,15 +86,15 @@ fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
         "default": {"target": target("none", 0), "label": "", "layer": ""}, "target": target("none", 0), "label": "", "layer": "",
         "also": [], "parts": [{"part": 10, "target": target("parameter", 3)}], "passes": false, "unlinked": false, "momentary": false}]})));
     s.frame();
-    assert_eq!(rows(&s.ui)[1].1, "Both", "the row shows what the engine says");
+    assert_eq!(rows(&s.ui)[2].1, "Both", "the row shows what the engine says");
     // A step takes it Off: the part's receive for modulation is none.
     p.out.clear();
-    p.step_row(1, 1);
+    p.step_row(2, 1);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::Take, "parts.input",
         json!({"part": 10, "input": keys_input(json!({"modulation": "none"}))}))], "Both steps to Off");
     // A part that never took a control has nothing to take, so its dial says nothing.
     p.out.clear();
-    p.step_row(2, 1);
+    p.step_row(3, 1);
     assert!(p.out.is_empty(), "an Off part with no control assigned changes nothing");
 }
 
@@ -102,11 +102,11 @@ fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
 fn a_press_on_a_control_goes_back_to_its_default() {
     let mut s = Screen::sized(1280, 900);
     let mut p = panel(&mut s);
-    p.tap(4);
+    p.tap(2);
     assert_eq!(std::mem::take(&mut p.out), vec![(Request::Reset, "assignments.reset", json!({"control": "knob:2"}))], "a replaced control resets");
-    p.tap(3);
+    p.tap(1);
     assert!(p.out.is_empty() && message(&s.ui) == "Already the default", "a default has nothing to reset");
-    p.tap(6);
+    p.tap(4);
     assert_eq!(p.out.len(), 1, "a function with a Sound's own mapping resets too (the Sound's goes)");
     p.out.clear();
     p.reply(Request::Reset, Ok(json!({"accepted": true})));

@@ -226,6 +226,10 @@ impl Screen {
 
     fn rows(&self) -> Vec<SettingData> {
         let mut rows = vec![SettingData { label: "Follows".into(), value: self.follows().into(), kind: 0, ..Default::default() }];
+        rows.extend(self.controls.iter().map(|c| {
+            let label = if c.function.is_empty() { name(&c.id) } else { format!("{} ({})", name(&c.id), c.function) };
+            SettingData { label: label.into(), value: c.plays().into(), detail: c.detail().into(), kind: 2, on: c.custom(), fluid: true, ..Default::default() }
+        }));
         for (id, part_name) in &self.parts {
             rows.push(SettingData {
                 label: part_name.clone().into(),
@@ -235,10 +239,6 @@ impl Screen {
                 ..Default::default()
             });
         }
-        rows.extend(self.controls.iter().map(|c| {
-            let label = if c.function.is_empty() { name(&c.id) } else { format!("{} ({})", name(&c.id), c.function) };
-            SettingData { label: label.into(), value: c.plays().into(), detail: c.detail().into(), kind: 2, on: c.custom(), fluid: true, ..Default::default() }
-        }));
         rows
     }
 
@@ -246,7 +246,7 @@ impl Screen {
         let head = |t: &str| InfoLine { head: true, text: t.into(), ..Default::default() };
         let line = |t: String| InfoLine { head: false, text: t.into(), ..Default::default() };
         let mut out = vec![];
-        if let Some(r) = self.b.cursor.at.and_then(|at| at.checked_sub(1)).and_then(|i| self.parts.get(i)) {
+        if let Some(r) = self.b.cursor.at.and_then(|at| at.checked_sub(1 + self.controls.len())).and_then(|i| self.parts.get(i)) {
             let take = self.takes.iter().find(|t| t.part == r.0);
             out.push(head(&r.1));
             out.push(line(match &take {
@@ -255,7 +255,7 @@ impl Screen {
             }));
             out.push(line("The dial steps how it takes the control: Replace, Both, Off, round. The Sound's own assignment is kept either way.".into()));
         }
-        if let Some(c) = self.b.cursor.at.and_then(|at| at.checked_sub(1 + self.parts.len())).and_then(|i| self.controls.get(i)) {
+        if let Some(c) = self.b.cursor.at.and_then(|at| at.checked_sub(1)).and_then(|i| self.controls.get(i)) {
             out.push(head(&name(&c.id)));
             out.push(line(format!("Plays now: {}", c.plays())));
             let layer = layer_text(&c.layer);
@@ -332,7 +332,7 @@ impl Screen {
                 self.part = ids[to];
                 self.ask();
             }
-        } else if let Some((id, _)) = at.checked_sub(1).and_then(|i| self.parts.get(i)) {
+        } else if let Some((id, _)) = at.checked_sub(1 + self.controls.len()).and_then(|i| self.parts.get(i)) {
             self.part_cycle(*id, by);
         }
     }
@@ -364,7 +364,7 @@ impl Screen {
     }
 
     fn press(&mut self, at: usize) {
-        let Some(c) = at.checked_sub(1 + self.parts.len()).and_then(|i| self.controls.get(i)) else {
+        let Some(c) = at.checked_sub(1).and_then(|i| self.controls.get(i)) else {
             if at == 0 {
                 self.b.editing = true;
             }

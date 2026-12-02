@@ -247,8 +247,8 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] Play, the Performance app's first view ([status](rfcs/0011-performance-ui-and-editors.md#play-status))
    - [ ] the UI in Rust, replacing the JUCE app's screens one at a time ([Rust UI](rust-ui.md)): the
      default interface since 2026-11-25, on the FANTOM bundle (a screen without `"ui"` is rust) and
-     in the desktop app (it starts `oscairn-ui` against its engine); Recordings
-     still hands over to JUCE
+     in the desktop app (it starts `oscairn-ui` against its engine); the Recorder is the Rust UI's
+     app too (Home's Recordings tile opens it, no JUCE handover)
      - [ ] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): their
        `oscairn-session` starts the JUCE app under X and reads no `OSCAIRN_UI`
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):

@@ -31,7 +31,7 @@ unchanged.
 | Sounds chooser | one list with a search | a list and a search row | no | the reference's tags are a filter, several of them chosen at once (all must match), not siblings of which one shows: a Filters row opens a list of Favorites, Recent, Library and Tags, one scrolling list a level down each time, not tabs |
 | Chain: a split's lanes, a lane's plugins and settings | the chain screen's levels: the part's chain, a split's lanes, a lane | rows | no | one scrolling list a level down each time (a press opens, Cancel goes back), as the reference's chain row and panel: the lane's plugins and settings are not alternatives (the reference shows both at once), so they are one list, not tabs |
 | Mixer's paging buttons, the Parts and Setlist views of a long list | which slice of a list | ‹ › buttons | no | paging, not sibling views |
-| Settings pages | Settings is a JUCE app: not in `ui/` | - | n/a | the same component is for it when it is ported |
+| Settings pages | the Settings app's pages, in a strip or a rail by the theme's `tabPlacement` ([ui/SETTINGS-APP.md](SETTINGS-APP.md)) | the Settings app is the Rust UI's (no JUCE app) | **yes**, first level | the Settings pages are siblings of one app, exactly one shown at a time, as the parameter pages' |
 
 So the family has three users today: the parameter pages (two levels), and Play's two-tab column.
 

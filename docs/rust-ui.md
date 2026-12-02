@@ -137,11 +137,11 @@ passes for a profile with a panel (the FANTOM-07 has one).
 
 ## Themes
 
-`theme.rs` reads themes as the JUCE app does ([design-language.md](design-language.md#one-format-for-both-uis)):
+`theme.rs` reads themes in the one format ([design-language.md](design-language.md#one-format)):
 built-in folders beside the program (`share/oscairn/themes`, or `themes/` beside it), installed
 ones in the configuration folder's `themes/<id>/`, the choice in `appearance.txt`, else the
-profile's screen theme, else `themes/default`, else Oscairn Dark. A theme chosen in either UI
-shows in both; the shell reads the choice once a second (a small file; nothing is drawn unless it
+profile's screen theme, else `themes/default`, else Oscairn Dark. A theme chosen here is the one
+the shell shows; the shell reads the choice once a second (a small file; nothing is drawn unless it
 changed) and a switch repaints the window once. Every color, the radius, the type scale and the
 font family on the Rust screens come from the `Theme` global `theme.rs` fills (`slint/theme.slint`
 holds only what shows before that); a key a theme lacks or cannot use is the default theme's.

@@ -551,8 +551,8 @@ consumers, competing controllers, automation, feedback echoes and reconnect/over
 ### Touch
 
 The KICK and the Ignite have touchscreens, and most devices will. UIs handle several
-fingers at once (two pads, or a pad and a fader); JUCE 9 provides multi-touch on Linux
-through XInput2, and any later device UI toolkit must too.
+fingers at once (two pads, or a pad and a fader), and any device UI toolkit must
+too.
 
 ## DJ devices
 

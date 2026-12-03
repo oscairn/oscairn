@@ -197,7 +197,7 @@ namespace oscairn::host
         std::vector<std::string>                      midiNames_; // the inputs' names, in midiSources_' order
         std::map<std::string, uint8_t>                sourceOf_; // by device identifier
 #ifdef __linux__
-        // No ALSA sequencer (a FANTOM-0's kernel): the inputs are raw MIDI devices instead of JUCE's,
+        // No ALSA sequencer (a FANTOM-0's kernel): the inputs are raw MIDI devices instead of midir's,
         // decided once at startup, read by one reader in midiSources_' order.
         bool                                          rawMidi_ = false;
         std::unique_ptr<RawMidiReader>                rawInputs_;
@@ -206,7 +206,7 @@ namespace oscairn::host
         // MIDI outputs (RFC 0012), each numbered by device like the inputs, apart from them. The
         // audio thread queues each message with the wall-clock time it is due (its sample, plus the
         // audio output's latency, so it sounds with the block it belongs to); the sender thread
-        // hands it to JUCE's output, which sends it then. The lock is the sender's and the main
+        // hands it to the MIDI output (midir), which sends it then. The lock is the sender's and the main
         // thread's (reopening), never the audio thread's.
         struct Outgoing { double ms; uint64_t ports; uint8_t size; uint8_t bytes[3]; };
         Fifo                                          outFifo_{ 4096 };

@@ -255,7 +255,7 @@ long as the session runs, not only while something sounds (there is no battery p
 engine moves itself into the partition (`OSCAIRN_AUDIO_CGROUP`) before it starts a thread or a
 worker, so all of its threads and its workers run only there and nothing else does; the app, X
 and the rest run on the housekeeping cores. The priorities follow RFC 0035's table
-(`core/plugin-host/include/oscairn/realtime.h`): the engine's audio thread, JUCE's ALSA thread,
+(`core/plugin-host/include/oscairn/realtime.h`): the engine's audio thread (cpal's ALSA thread),
 takes `SCHED_FIFO` 80 at its first callback, above the workers' and graph helpers' 70, and the
 engine starts graph helpers only for the cores it may use (none with one audio core).
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
-// ALSA raw MIDI input, for a Linux kernel without the ALSA sequencer (a FANTOM-0's), where JUCE's
+// ALSA raw MIDI input, for a Linux kernel without the ALSA sequencer (a FANTOM-0's), where midir's
 // MIDI input, which reads only the sequencer, finds nothing. Linux only.
 
 #include <chrono>
@@ -12,7 +12,7 @@
 
 namespace oscairn::host
 {
-    /// Whether the ALSA sequencer opens (/dev/snd/seq). Where it does, JUCE's inputs are used.
+    /// Whether the ALSA sequencer opens (/dev/snd/seq). Where it does, midir's inputs are used.
     bool alsaSequencer();
 
     /// A raw MIDI input: one input subdevice of a card's raw MIDI device. `identifier` is its

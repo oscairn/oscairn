@@ -7,7 +7,7 @@
 
 namespace oscairn::host
 {
-// Independent of JUCE so channel ordering and isolation can be tested without hardware.
+// Independent of the audio device so channel ordering and isolation can be tested without hardware.
 // Open a contiguous prefix of physical device channels: callback indices then agree
 // with physical indices even on backends which compact active-channel arrays.
 class ChannelMap

@@ -37,7 +37,7 @@ namespace oscairn::repository
     // An HTTP(S) GET of `url` from byte `from` (a Range request when not 0), following
     // redirects; the body goes to `sink` as it arrives, with the status, and it returns false to
     // stop. Returns the status (200, or 206 for a range), or throws when the server cannot be
-    // reached. The core links no TLS: the host provides this (hosts/audio, through JUCE).
+    // reached. The core links no TLS: the host provides this (hosts/audio: libcurl on Linux, NSURLSession on macOS).
     using Transport = std::function<int(const std::string& url, uint64_t from, const std::function<bool(int status, const char* data, size_t size)>& sink)>;
     void setTransport(Transport transport);
     // A repository on the web at `base` (ending in '/'): the root and index from there, the index

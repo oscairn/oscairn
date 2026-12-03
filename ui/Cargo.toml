@@ -1,5 +1,4 @@
-# Oscairn's UI in Rust (docs/rust-ui.md): the shell, its top bar and the screens ported from the
-# JUCE app so far, one program.
+# Oscairn's UI in Rust (docs/rust-ui.md): the shell, its top bar and the screens, one program.
 [package]
 name = "oscairn-ui"
 version = "0.1.0"
@@ -9,7 +8,7 @@ publish = false
 
 [features]
 default = ["desktop"]
-# A window on a computer (winit), as the JUCE app's.
+# A window on a computer (winit).
 desktop = ["slint/backend-winit"]
 # Straight to a device's display (DRM dumb buffers, else /dev/fb), touch and keys through libinput: no X server.
 kms = ["slint/backend-linuxkms-noseat"]

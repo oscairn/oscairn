@@ -66,7 +66,7 @@ check "--engine-only: the engine alone" "[ $status = 0 ] && echo \"\$out\" | gre
 check "and the display left as it is" "! echo \"\$out\" | grep -q -e weston.service -e Xorg"
 check "and the startup Performance, not the one last open" "echo \"\$out\" | grep -q 'oscairn-engine-run --output-device .* --startup-performance'"
 # The Rust UI (docs/rust-ui.md): the engine alone, then oscairn-ui on the display without X,
-# turned by the screen's rotation, touch with it; never the JUCE app at the start.
+# turned by the screen's rotation, touch with it.
 out=$(OSCAIRN_UI_ROTATION=90 OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
 check "the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q 'setsid env oscairn-engine-run --output-device' && echo \"\$out\" | grep -q 'SLINT_KMS_ROTATION=90 /usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
 check "and the engine opens the Performance last open" "! echo \"\$out\" | grep -q -- --startup-performance"

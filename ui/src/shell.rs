@@ -4,7 +4,7 @@
 //!
 //! What it asks the engine and when: on connecting, `subscribe` to `status`,
 //! `graph.changed`, `controllers` and `record`, `memory.shell` (its own memory; the rest of the session's setup is the
-//! engine's, docs/rust-ui.md "Session setup"), `performance.reopen` (the Performance last open, as the JUCE app asks at its
+//! engine's, docs/rust-ui.md "Session setup"), `performance.reopen` (the Performance last open, asked at its
 //! start), `performance.info` and `graph.get`; the first `status` of a connection asks `record.takes`. A `status` (at most 4 a second) that says what the
 //! last said (its load as a whole percent, the figure the bar shows, is compared, not the fraction) costs nothing:
 //! no request, no screen asked, no frame. One that changed moves the meters at most twice a second and then asks
@@ -498,7 +498,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
     strip.on_reset(|| with_app(|a| a.on_chain(|c| c.strip_reset())));
     keys.on_released(|| with_app(|a| a.repeat.stop()));
     keys.on_cancel(|| with_app(|a| a.keyboard_act(Action::Cancel(None))));
-    // The JUCE Setlist app's own state file, so either opens where the other left off.
+    // The Setlist app's state file.
     let state = crate::settings::data_dir().map(|d| d.join("AppData/oscairn.setlist/state.json"));
     APP.with(|a| {
         let mut app = App {
@@ -666,7 +666,7 @@ pub fn act(action: Action) {
     with_app(|a| a.act(action))
 }
 
-/// This process's resident memory, as the JUCE app reads its own for memory.shell; None where it
+/// This process's resident memory, as memory.shell reports it; None where it
 /// cannot be read.
 pub fn resident_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
@@ -815,8 +815,7 @@ impl App {
                     self.on_mixer(|m| m.controls(&params));
                     self.on_controls(|c| c.changed(&params));
                 }
-                // Read always, so the totals stay current; acted on only by the screen shown, and
-                // by none while the display goes to the JUCE app (act drops them then).
+                // Read always, so the totals stay current; acted on only by the screen shown.
                 "controllers" => {
                     self.wake_meters();
                     self.on_play(|p| p.controllers(&params)); // the control moved last, for Learn
@@ -1736,7 +1735,7 @@ impl App {
         }
     }
 
-    /// Play's hint dismissed: kept in the JUCE app's keyboard.txt, so it stays so in either UI.
+    /// Play's hint dismissed: kept in keyboard.txt.
     fn keep_hint_dismissed(&mut self) {
         if let Err(e) = crate::settings::dismiss_keyboard_hint() {
             eprintln!("oscairn-ui: cannot keep the hint dismissed: {e}");
@@ -2704,7 +2703,7 @@ pub fn set_text_on_screen(on: bool) {
 }
 
 thread_local! {
-    /// `--plugins DIR`, where the plugin scanner looks (else beside the program, as the JUCE app).
+    /// `--plugins DIR`, where the plugin scanner looks (else beside the program).
     static PLUGIN_DIR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 

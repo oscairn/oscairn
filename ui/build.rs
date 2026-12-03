@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The screens (slint/), and the JUCE app's built-in profiles and themes, built in as text: the
-//! UI reads the same files the JUCE app does, not copies of them.
+//! The screens (slint/), and the built-in profiles and themes, built in as text: the
+//! UI reads the same files the engine does, not copies of them.
 
 use std::fmt::Write;
 use std::path::Path;

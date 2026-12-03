@@ -8,8 +8,7 @@
 # Headless, when the profile has no screen or the board shows no display: the engine alone.
 # No UI, until the session restarts.
 #
-# The UI runs with no --handover: a screen not yet ported to Rust (the Groovebox, Recordings)
-# says in its tile that it is not here, where the FANTOM bundle hands the display to the JUCE app.
+# A screen not yet ported to Rust says in its tile that it is not here.
 
 [ -f /etc/default/oscairn ] && . /etc/default/oscairn
 [ -f /etc/default/oscairn-engine ] && . /etc/default/oscairn-engine
@@ -77,8 +76,7 @@ else
 	done
 	display || headless="no display (no connected DRM output or framebuffer)"
 fi
-# A profile that asks for the JUCE app ("ui": "juce", OSCAIRN_UI) gets the Rust UI: this session
-# no longer starts the app.
+# A profile that asks for another UI (OSCAIRN_UI) gets the Rust UI: it is the only one.
 [ "${OSCAIRN_UI:-rust}" = rust ] || say "the profile asks for ui $OSCAIRN_UI; the Rust UI runs instead"
 
 # The engine's control socket, in a directory only root can reach, as the engine requires.

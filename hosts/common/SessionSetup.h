@@ -9,8 +9,8 @@ namespace oscairn::standalone
     // The session's setup that holds whichever UI runs (docs/rust-ui.md, "Session setup"), from the
     // device profile and the user's settings: the budget and memory classes (RFC 0025), the
     // always-available apps, the device's package repositories (RFC 0031). The engine applies it
-    // when it starts with the profile (--device-profile, the start script's engine); the JUCE app
-    // applies it to an engine it starts, which has none. `shell`: the applying UI's own resident
+    // when it starts with the profile (--device-profile, the start script's engine); the UI applies it
+    // to an engine it starts, which has none. `shell`: the applying UI's own resident
     // memory, sent as memory.shell, which each UI sends for itself; 0 sends none (the engine's own).
     void setUpSession(Control& c, const Profile& profile, uint64_t shell = 0);
     /// What the engine takes from a profile that is not a device image's (no platform.runtime: `desktop`, or a built-in

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Package repositories on the web (RFC 0031) on macOS: the system's NSURLSession, as JUCE's URL
-// streams use it (WebTransport.cpp, elsewhere), but ephemeral: nothing is kept on disk (no HTTP
+// Package repositories on the web (RFC 0031) on macOS: the system's NSURLSession (WebTransport.cpp
+// does it with libcurl elsewhere), but ephemeral: nothing is kept on disk (no HTTP
 // cache in ~/Library/Caches, no cookie or HSTS store in ~/Library/HTTPStorages), which a fetch
 // has no use for, since every byte fetched is checked by its hash and signature in the core.
 #include "WebTransport.h"
@@ -57,7 +57,7 @@ namespace
     }];
     fetch->changed.notify_all();
 }
-// As many redirects as JUCE's streams were given (release downloads redirect to another host).
+// Up to five redirects, as WebTransport.cpp's libcurl follows (release downloads redirect to another host).
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task willPerformHTTPRedirection:(NSHTTPURLResponse*)response
     newRequest:(NSURLRequest*)request completionHandler:(void (^)(NSURLRequest*))handler
 {
@@ -119,7 +119,7 @@ namespace oscairn::host
                     if(!sink(status, chunk.data(), chunk.size())) break;
                 }
                 std::lock_guard lock(fetch->mutex);
-                // No answer at all (refused, a certificate not trusted): as JUCE's stream, none.
+                // No answer at all (refused, a certificate not trusted): as with libcurl, none.
                 if(!fetch->status) throw std::runtime_error("cannot reach " + url + (fetch->error.empty() ? std::string() : ": " + fetch->error));
                 return fetch->status;
             }

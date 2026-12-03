@@ -1549,6 +1549,11 @@ impl App {
         }
         let Some(act) = self.bar_list.get(stop - lead).cloned() else { return };
         if !act.enabled {
+            // Capture is off while the buffer keeps nothing (issue #19): it says why, as the settings
+            // row's info does, rather than doing nothing.
+            if act.what == topbar::Do::Capture {
+                self.say("Capture is off: the capture buffer keeps nothing");
+            }
             return;
         }
         self.bar_run(act.what);

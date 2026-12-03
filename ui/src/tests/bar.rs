@@ -557,3 +557,15 @@ fn closing_the_window_without_saving_ends_the_ui() {
     ui.global::<crate::NoticeState>().invoke_tapped(1); // Don't Save
     assert!(shell::quit_done());
 }
+
+// Capture is off while the buffer keeps nothing (issue #19): the action is dimmed, and pressing it
+// says why instead of doing nothing.
+#[test]
+fn capture_says_why_it_is_off() {
+    let f = play_on_the_shell("bar-capture-off", json!({"id": "p1", "name": "Grand", "unsaved": false}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    let capture = labels(&f).iter().position(|l| l.0 == "Capture").expect("Capture on the bar");
+    assert!(!labels(&f)[capture].1, "Capture is off while the buffer keeps nothing");
+    ui.global::<Bar>().invoke_action(capture as i32);
+    assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Capture is off: the capture buffer keeps nothing");
+}

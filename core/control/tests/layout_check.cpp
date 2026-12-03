@@ -126,6 +126,9 @@ int main()
     // Strict: a field the format does not define is refused, at the root, in an element, in a
     // parameter reference and in a page (a visibility rule belongs on an element, not a page).
     const std::string head = R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":1,"height":1}},)";
+    // A table's rows is a whole number of one or more: a fraction is refused (the schema says an
+    // integer, and the format a whole number).
+    expect(head + R"("pages":[{"elements":[{"element":"table","id":"t","rows":2.5,"columns":[{"parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}}]}]}]})", "tr.json", "is not a whole number");
     expect(R"({"format":"oscairn.layout","version":1,"colour":"red","screen":{"mode":"full","min":{"width":1,"height":1}},"pages":[]})", "r.json", "/colour is a field the format does not define");
     expect(layout(R"({"element":"label","txt":"x"})"), "e.json", "/pages/0/elements/0/txt is a field the format does not define for a label");
     expect(layout(R"({"element":"knob","parameter":{"module":"Master","field":"","index":0,"extra":1}})"), "p.json", "/extra is a field the format does not define");
@@ -137,6 +140,10 @@ int main()
     expect(layout(R"({"element":"label","visible":{"table":"none","rows":[1]}})"), "vs.json", "points to no table on the page");
     expect(head + R"("pages":[{"elements":[{"element":"table","id":"t","rows":2,"columns":[{"parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}}]},)"
         R"({"element":"label","visible":{"table":"t","rows":[3]}}]}]})", "vr.json", "is not a row of table \"t\" (1 to 2)");
+    // A table inside a detail (a detail's elements are elements of any kind) still needs its rows:
+    // the check refuses it by name, and does not read a missing "rows" as a table of no rows.
+    expect(head + R"("pages":[{"elements":[{"element":"table","id":"t","rows":2,"columns":[{"parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}}]},)"
+        R"({"element":"detail","from":"t","elements":[{"element":"table","id":"n","columns":[{"parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}}]}]}]}]})", "nt.json", "needs a \"rows\"");
     // Not JSON at all.
     check(layoutError("not json", "x.json", ps).find("not valid JSON") != std::string::npos, "a file that is not JSON is refused");
 

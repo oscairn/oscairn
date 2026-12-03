@@ -678,7 +678,7 @@
             "maximum": 240
           },
           "rotation": {
-            "description": "Degrees the picture is turned for the panel, clockwise, where the panel is mounted turned (the FANTOM-07's 90). The start script turns the Rust UI's picture by it (SLINT_KMS_ROTATION) and its touch (a libinput calibration matrix); the X server's own configuration turns it for the JUCE app. Absent: 0",
+            "description": "Degrees the picture is turned for the panel, clockwise, where the panel is mounted turned (the FANTOM-07's 90). The start script turns the Rust UI's picture by it (SLINT_KMS_ROTATION) and its touch (a libinput calibration matrix). Absent: 0",
             "enum": [0, 90, 180, 270]
           },
           "topBar": {

@@ -241,7 +241,7 @@ jobs:
     # The Rust UI (ui/) is built by no other CI job (OSCAIRN_UI is off): its tests, which render headless through Slint's
     # software renderer, and clippy with warnings as errors, as docs/rust-ui.md's gate. Dependencies come from crates.io
     # at ui/Cargo.lock (--locked), the vendored KMS backend by the patch in ui/Cargo.toml. Not run here: the tests that
-    # need the engine (OSCAIRN_ENGINE) or the JUCE app (OSCAIRN_APP) skip themselves without them.
+    # need the engine (OSCAIRN_ENGINE) skip themselves without them.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-24.04

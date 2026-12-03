@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! cpal's devices and streams behind the C table: names as JUCE listed them (an ALSA device by its description,
+//! cpal's devices and streams behind the C table: names as the engine's earlier JUCE layer listed them (an ALSA device by its description,
 //! or its address), a stream per direction opened stopped, errors counted for the engine to read.
 
 use crate::core::{input_block, Core, Process, Ring, Sample, Stats};

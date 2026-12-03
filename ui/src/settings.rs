@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The user's choices the shell reads, in the JUCE app's configuration folder
+//! The user's choices the shell reads, in the configuration folder
 //! (hosts/standalone/Theme.cpp): `appearance.txt`, the theme chosen, and `top-bar.json`, what the
-//! top bar's resource section shows, which the JUCE Settings app's Top bar page writes. Read at
-//! start: the shell starts again after every JUCE screen (docs/rust-ui.md), Settings included.
+//! top bar's resource section shows, which the Settings app's Top bar page writes. Read at
+//! start.
 
 use crate::topbar::{MeterSettings, Show};
 use serde_json::Value;

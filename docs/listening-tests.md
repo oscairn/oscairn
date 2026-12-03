@@ -45,7 +45,7 @@ Earlier automated/live telemetry checks are not a substitute for this response.
 ## 3. Sampler import and playback (RFC 0008 step 2)
 
 Also the first interactive run of the desktop import; automated tests cover the model code
-behind it, not the JUCE menu, file chooser or button state.
+behind it, not the menu, file chooser or button state.
 
 The Legacy Sampler is no longer bundled with the app. To repeat these checks, build it from
 [oscairn/legacy-sampler](https://github.com/oscairn/legacy-sampler) and put `oscairn-legacy-sampler.clap` in a

@@ -282,9 +282,9 @@ namespace oscairn
 #endif
     }
     // Thread stacks under that lock. threadStack: what a thread made without a size of its own gets
-    // from applyMemoryPolicy on (std::thread, JUCE's, libraries', plugins'; the audio threads among
+    // from applyMemoryPolicy on (std::thread, libraries', plugins'; the audio threads among
     // them: the device callback's, the graph's helpers', each worker's), all of it locked and
-    // resident: 512 KiB, what macOS gives a secondary thread, which plugins, JUCE and libcurl run
+    // resident: 512 KiB, what macOS gives a secondary thread, which plugins and libcurl run
     // with there. The deepest stack measured on any thread under the test suite was 96 KiB (a test
     // thread running plugins in its own process); on the engine's and workers' threads, 16 KiB.
     constexpr size_t threadStack = size_t(512) << 10;

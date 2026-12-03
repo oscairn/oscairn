@@ -218,7 +218,7 @@ pub struct Screen {
     pub said: Option<String>,
 }
 
-/// The state the JUCE Setlist app keeps (its AppData/oscairn.setlist/state.json), shared with it:
+/// The state the Setlist app keeps (AppData/oscairn.setlist/state.json):
 /// the setlist open and the slot playing.
 fn read_state(file: &std::path::Path) -> Option<(String, Option<usize>)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;

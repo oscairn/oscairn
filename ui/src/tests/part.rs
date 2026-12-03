@@ -272,7 +272,7 @@ fn part_pedal_receive_round_trip() {
 // Part on the shell through a fake engine: a press on a part in Play opens it (controls.changed
 // stays subscribed), its edits reach the engine, the engine's receive comes back by graph.changed,
 // a refusal is said, touch taps, Back and Cancel return to Play, a tap on a strip's name opens
-// it, the list pages, and the handover row gives the display to the JUCE app.
+// it, the list pages, and the handover row gives the display away.
 #[test]
 fn part_on_the_shell() {
     let mut f = Fixture::new("part");

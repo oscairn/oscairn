@@ -2,8 +2,8 @@
 //! The Settings app's pages for how Oscairn looks (ui/SETTINGS-APP.md A and T): Appearance, the theme chosen from the
 //! installed ones and applied at once (the reference has no such page: its choice is the Performance window's, which
 //! calls `Theme::apply` and `Theme::install`, Theme.cpp), and the Top bar page (TopBarPage.cpp), what the top bar's
-//! CPU and RAM meters show. Both keep their choice in the configuration folder the JUCE app reads
-//! (`appearance.txt`, `top-bar.json`), so the two programs stay in step.
+//! CPU and RAM meters show. Both keep their choice in the configuration folder
+//! (`appearance.txt`, `top-bar.json`).
 
 use crate::library::files::{self, After, Files, Pressed, Want};
 use crate::menu;
@@ -110,7 +110,7 @@ impl Appearance {
         self.refused = shown.refused.unwrap_or_default();
     }
 
-    /// The theme shown changed elsewhere (the JUCE app, another window): the page marks it.
+    /// The theme shown changed elsewhere (another program, another window): the page marks it.
     pub fn shows(&mut self, id: &str) {
         if self.in_use != id && !id.is_empty() {
             self.read();

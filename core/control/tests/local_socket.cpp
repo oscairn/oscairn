@@ -230,8 +230,8 @@ namespace
             bool released = false;
             for(int i = 0; i < 60 && !released; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); released = !reserved(); }
             check(released, "an app gone without memory.closed releases its reservation");
-            // An app a shell launched in its own process (no connection of its own: the JUCE app's
-            // Settings) goes with that shell's connection, a shell killed without memory.closed.
+            // An app a shell launched in its own process (no connection of its own: a settings
+            // program) goes with that shell's connection, a shell killed without memory.closed.
             auto fd2 = pair(); f.adoptFromClient(fd2[0]);
             LocalClient shell; shell.adopt(fd2[1]);
             shell.call("memory.launch", R"({"app":"com.example.settings","reserve":1048576})");

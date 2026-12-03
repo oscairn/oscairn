@@ -1,0 +1,2 @@
+# Bundled third-party sources: left out of GitHub's language statistics.
+core/control/third_party/** linguist-vendored

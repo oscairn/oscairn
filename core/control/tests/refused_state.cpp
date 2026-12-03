@@ -207,6 +207,32 @@ int main(int argc, char** argv)
         s.savePerformance(again.string());
         check(nodeStates(again) == nodeStates(second), "and a save keeps its state byte for byte");
     }
+    // A playing instance taken over at the cue whose saved state the plugin refuses on a fresh load (oscairn#331):
+    // the change opens, that part is a failed stand-in named in the failures with one notice, the rest plays.
+    {
+        const auto change = temp.path / "change";
+        std::filesystem::remove(refuse);
+        Session s(rate, frames);
+        check(refusal([&] { s.loadPerformance(both.string()); }).empty(), "the Performance that plays opens");
+        s.setParameter(s.nodeId("synth"), 7, .3); s.service();
+        // Three seconds of silence: a playing instance nothing sounds through is free to be taken over (RFC 0021).
+        float silentL[frames]{}, silentR[frames]{}; float* silentOut[]{silentL, silentR};
+        for(int i = 0; i < 3 * rate / frames + 1; ++i) s.process(silentOut, frames);
+        s.savePerformance(change.string());
+        std::ofstream(refuse) << "x";
+        const auto why = refusal([&] { s.loadPerformance(change.string()); });
+        check(why.empty(), "a change taking over a playing instance whose saved state is refused opens: " + why);
+        const auto failed = failureOf(s);
+        check(failed.find("synth") != std::string::npos && failed.find("org.kick.test.synth") != std::string::npos && failed.find("Plugin rejected state") != std::string::npos && failed.find("bare") == std::string::npos,
+              "that part is failed and named with the reason, and only it: " + failed);
+        const auto notices = s.sessionStatus().notices;
+        check(notices.size() == 1 && notices[0].find("synth") != std::string::npos && notices[0].find("silent") != std::string::npos,
+              "one notice names it: " + (notices.empty() ? std::string() : notices[0]));
+        check(has(s, "synth") && has(s, "bare"), "both nodes are in the change");
+        float l[frames]{}, r[frames]{}; float* out[]{l, r};
+        s.service(); s.process(out, frames);
+        check(failureOf(s) == failed, "the rest plays on and the failed part stays as it was: " + failureOf(s));
+    }
     // A worker restarted with a state its plugin refuses.
     if(workers)
     {

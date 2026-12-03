@@ -412,6 +412,7 @@ void Session::savePerformance(const std::string& directory) {
     // A root for garbage collection (RFC 0009 step 4): what it uses stays installed.
     assets_.addRoot(directory,assetsOf(fs::path(directory)/"performance.json"));
     remember(directory);
+    openRoot_=directory; // the open Performance's saved files are now here
 }
 
 // The samples a saved Performance's or Sound's plugins use, as its document lists them.
@@ -832,6 +833,11 @@ void Session::loadPerformance(const std::string& directory,bool fresh) {
     catch(const std::exception& e){++refusedLoads_;refusal_=e.what();throw;}
 }
 
+void Session::reloadPerformance() {
+    if(openRoot_.empty())throw std::runtime_error("the open Performance has never been saved, so there is nothing to reload");
+    loadPerformance(openRoot_.string(),true);
+}
+
 void Session::openPerformance(const std::string& directory) {
     const auto began=std::chrono::steady_clock::now();
     // engine.timing (issue 340): the callback's longest block in each phase of this load, from zero. shortcut: a block the audio thread
@@ -924,7 +930,7 @@ void Session::openPerformance(const std::string& directory) {
         else{const auto used=reservedMemory(false)+budget_.margin+committedMemory();const auto room=used<budget_.device?budget_.device-used:0;
             if(const auto bytes=warmMemory();bytes>room)letGoResidents(bytes-room);}}
     evictOpportunistic();
-    if(!keepInstances_)remember(root); // an audition is remembered only once kept
+    if(!keepInstances_){remember(root);openRoot_=root;} // an audition is remembered only once kept, and leaves the open one's folder
     lastOpen_=stats;lastOpen_.total=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
 }
 
@@ -2514,6 +2520,7 @@ std::string Session::savePerformanceToLibrary(const std::string& name,bool asNew
     markSaved();
     l.rescan();l.used(info_.id);
     remember(folder);
+    openRoot_=folder; // the open Performance's saved files are now here
     return info_.id;
 }
 

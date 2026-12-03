@@ -2484,6 +2484,33 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "performance.reload",
+              "description": "The open Performance rebuilt from its saved files, keeping nothing (issue 333); the result's reloaded is true, or it is refused when it has no saved files"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "performance.info"
             },
             "params": {
@@ -8035,6 +8062,9 @@
                   "$ref": "#/$defs/PerformancePrepared"
                 },
                 {
+                  "$ref": "#/$defs/PerformanceReloaded"
+                },
+                {
                   "$ref": "#/$defs/PartResult"
                 },
                 {
@@ -9510,6 +9540,18 @@
       },
       "required": [
         "loaded"
+      ],
+      "additionalProperties": false
+    },
+    "PerformanceReloaded": {
+      "type": "object",
+      "properties": {
+        "reloaded": {
+          "const": true
+        }
+      },
+      "required": [
+        "reloaded"
       ],
       "additionalProperties": false
     },

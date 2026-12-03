@@ -73,6 +73,7 @@ namespace oscairn
         void forgetMeasurements() override;
         std::vector<std::string> exportPerformance(const std::string& file, bool editedSounds = false, const ExportSigning& sign = {}) override;
         void loadPerformance(const std::string& directory, bool fresh = false) override;
+        void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
         PerformanceInfo performanceInfo() const override;
         void setPerformanceInfo(const PerformanceInfo& info) override;

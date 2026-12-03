@@ -903,6 +903,9 @@ namespace oscairn
     void RemoteControl::loadPerformanceFromLibrary(const std::string& id,bool fresh) {
         impl_->call("library.load","{\"id\":"+quote(id)+(fresh?",\"fresh\":true}":"}"),30000);impl_->refresh();
     }
+    void RemoteControl::reloadPerformance() {
+        impl_->call("performance.reload","{}",30000);impl_->refresh();
+    }
     std::string RemoteControl::reopenPerformance() {
         auto d=impl_->call("performance.reopen","{}",30000);impl_->refresh();return string(field(field(d.get(),"result"),"notice"));
     }

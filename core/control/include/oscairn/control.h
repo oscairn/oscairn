@@ -406,6 +406,10 @@ namespace oscairn
         // fresh (issue 333): keep nothing, every node loaded anew from the saved files (no instance kept as it is, taken over, claimed or
         // kept warm reused), so a sound gone wrong in a plugin the host cannot see is rebuilt.
         virtual void loadPerformance(const std::string& directory, bool fresh = false) = 0;
+        // Reload the open Performance from its saved files, keeping nothing (issue 333): as
+        // loadPerformance of the folder it was opened from or last saved to, with fresh, so a
+        // sound gone wrong in a way the host cannot see is rebuilt. Refused when it has none.
+        virtual void reloadPerformance() = 0;
         // The next Performance, read and its plugins loaded off the audio thread while this one
         // plays (RFC 0021), so loading it then only publishes it. False: it would not fit beside
         // what plays now (RFC 0025), and loads when loaded, as a cut; with memory classes it is

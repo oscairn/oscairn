@@ -276,6 +276,40 @@ fn given_up_notes_and_failed_plugins_are_shown() {
     assert_eq!(roles, [("Chorus".to_string(), 2), ("Rhodes".to_string(), 1)]);
 }
 
+// Issue #331's remaining item: the UI shows the failed part at a Performance change and after a
+// worker restart, not only when the failure first arrives. Through the shell: a session.status
+// failure marks the plugin's chip and the message line says why; a graph.changed (the change) and a
+// later status (the restart) leave it failed and named.
+#[test]
+fn a_failed_part_stays_shown_at_a_change_and_after_a_restart() {
+    let mut f = play_on_the_shell("parts-failed-change", json!({"id": "p1", "name": "Grand", "unsaved": false}), parts_graph());
+    let ui = f.screen.ui.clone_strong();
+    let none = json!({"undo": "", "redo": ""});
+    let graph = parts_graph();
+    let failed = |ui: &Shell| ui.global::<PartsState>().get_chips().iter().any(|c| c.name == "Pad" && c.failed);
+    let message = |ui: &Shell| ui.global::<PartsState>().get_message().to_string();
+    ui.global::<Bar>().invoke_action(5); // Edit: the Parts list
+    assert_eq!(ui.get_screen(), 9);
+    let r = request_in(&mut f, "session.status", &none, &graph);
+    f.reply(&r, json!({"result": {"midiInputs": [], "failures": [{"node": 5, "name": "Pad", "reason": "it crashed"}]}}));
+    assert!(f.screen.frame().is_some(), "the failed part is drawn");
+    assert!(failed(&ui), "the plugin that failed is marked");
+    assert_eq!(message(&ui), "Pad is silent: it crashed");
+    // A Performance change: the graph is read again, and the failure is still shown.
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+    f.pump();
+    let r = request_in(&mut f, "graph.get", &none, &graph);
+    f.reply(&r, json!({"result": parts_graph()}));
+    assert!(failed(&ui), "still failed at a Performance change");
+    assert_eq!(message(&ui), "Pad is silent: it crashed");
+    // After a worker restart the engine says the same failure again: the part is still shown failed.
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "status", "params": {"cpuLoad": 0.1, "audioDevice": "null", "failures": [{"node": 5, "name": "Pad", "reason": "it crashed"}]}})));
+    f.pump();
+    assert!(failed(&ui), "still failed after a restart");
+    assert_eq!(message(&ui), "Pad is silent: it crashed");
+    f.screen.frame();
+}
+
 // Touch: a tap on the part's words opens it, the sliders move a level and a send (a tap and a drag), a finger on
 // one keeps the engine's own value for it away, the mute and the buttons tap.
 #[test]

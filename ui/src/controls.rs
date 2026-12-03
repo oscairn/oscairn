@@ -44,6 +44,10 @@ pub enum Request {
     List(u64),
     /// params.get of the parameter a Now... works from: the control, the target and which end.
     Value(u32, usize, bool),
+    /// input.get: whether the Performance's assignable controls play.
+    Input,
+    /// input.set: them switched on (true) or off (false).
+    InputSet(bool),
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -318,6 +322,7 @@ enum Stop {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tool {
     ByScene,
+    Controls,
     AddControl,
 }
 
@@ -364,6 +369,10 @@ pub struct Screen {
     table_cells: Rc<VecModel<TableCellData>>,
     scene_names: Rc<VecModel<SharedString>>,
     tools: Rc<VecModel<ControlToolData>>,
+    /// The Performance's `input.controls`: None until `input.get` answers, and while a set is out.
+    input_controls: Option<bool>,
+    /// `input.get` asked and not yet answered.
+    asking_input: bool,
     /// Requests for the shell to send.
     pub out: Vec<Out>,
 }
@@ -396,6 +405,8 @@ impl Screen {
             table_cells: Rc::new(VecModel::default()),
             scene_names: Rc::new(VecModel::default()),
             tools: Rc::new(VecModel::default()),
+            input_controls: None,
+            asking_input: false,
             out: vec![],
         };
         let state = window.global::<ControlsState>();
@@ -538,6 +549,22 @@ impl Screen {
                 return true;
             }
             (Request::Edit, Ok(_)) => return true,
+            (Request::Input, Ok(r)) => {
+                self.asking_input = false;
+                self.input_controls = Some(r["controls"].as_bool().unwrap_or(true));
+                self.show();
+            }
+            (Request::Input, Err(_)) => {
+                self.asking_input = false;
+                self.show();
+            }
+            (Request::InputSet(_), Ok(_)) => {}
+            (Request::InputSet(_), Err(e)) if e.code != 0 => {
+                // Refused: the page does not know the setting now, and asks again when it is shown.
+                self.input_controls = None;
+                self.said = crate::client::refusal(&e);
+                self.show();
+            }
             _ => {}
         }
         false
@@ -606,6 +633,7 @@ impl Screen {
         if !self.scenes.is_empty() {
             v.push(Tool::ByScene);
         }
+        v.push(Tool::Controls);
         v.push(Tool::AddControl);
         v
     }
@@ -770,9 +798,14 @@ impl Screen {
                 .map(|(i, t)| ControlToolData {
                     label: match t {
                         Tool::ByScene => "By scene".into(),
+                        Tool::Controls => "All controls".into(),
                         Tool::AddControl => "+ Control".into(),
                     },
-                    on: *t == Tool::ByScene && self.by_scene,
+                    on: match t {
+                        Tool::ByScene => self.by_scene,
+                        Tool::Controls => self.input_controls.unwrap_or(true),
+                        Tool::AddControl => false,
+                    },
                     cursor: tool_at == Some(i),
                 })
                 .collect(),
@@ -1138,6 +1171,13 @@ impl Screen {
                     self.editing = false;
                     self.first = 0;
                 }
+                Some(Tool::Controls) => {
+                    let to = !self.input_controls.unwrap_or(true);
+                    self.input_controls = Some(to);
+                    self.asking_input = false;
+                    self.said.clear();
+                    self.out.push((Request::InputSet(to), "input.set", json!({"controls": to})));
+                }
                 Some(Tool::AddControl) => self.add_control(),
                 None => {}
             },
@@ -1374,10 +1414,26 @@ impl Screen {
         self.show();
     }
 
-    /// Shown: the views' sizes may have changed while it was not, and the names of the parameters are asked.
+    /// Shown: the page is the screen now, and the names of the parameters and the Performance's input
+    /// are asked.
     pub fn shown(&mut self) {
         self.want_names();
+        self.ask_input();
         self.show();
+    }
+
+    /// The window was resized: the rows are laid out again, and nothing is asked.
+    pub fn resized(&mut self) {
+        self.show();
+    }
+
+    /// `input.get`, once: the button under the list says whether the Performance's assignable controls
+    /// play, and the page does not know until it answers.
+    fn ask_input(&mut self) {
+        if self.input_controls.is_none() && !self.asking_input {
+            self.asking_input = true;
+            self.out.push((Request::Input, "input.get", json!({})));
+        }
     }
 
     /// Every control's targets by control id, for tests.

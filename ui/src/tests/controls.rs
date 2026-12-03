@@ -65,12 +65,19 @@ fn list_reply() -> serde_json::Value {
     ]})
 }
 
-/// Answers the lists that were asked, as the engine would: the same parameters for every node.
+/// Answers what the page asked as it was shown, as the engine would: the same parameters for every node,
+/// and the Performance's controls playing (the default).
 fn answer(c: &mut Controls) {
     for (request, method, params) in std::mem::take(&mut c.out) {
-        if let (Request::List(node), "params.list") = (&request, method) {
-            let _ = params;
-            c.reply(Request::List(*node), Ok(list_reply()));
+        match (&request, method) {
+            (Request::List(node), "params.list") => {
+                let _ = params;
+                c.reply(Request::List(*node), Ok(list_reply()));
+            }
+            (Request::Input, "input.get") => {
+                c.reply(Request::Input, Ok(json!({})));
+            }
+            _ => {}
         }
     }
 }
@@ -90,7 +97,7 @@ fn cursor(ui: &Shell) -> Option<(usize, i32)> {
 }
 
 fn edits(c: &mut Controls) -> Vec<(&'static str, serde_json::Value)> {
-    std::mem::take(&mut c.out).into_iter().filter(|o| !matches!(o.0, Request::List(_))).map(|(_, m, p)| (m, p)).collect()
+    std::mem::take(&mut c.out).into_iter().filter(|o| !matches!(o.0, Request::List(_) | Request::Input)).map(|(_, m, p)| (m, p)).collect()
 }
 
 fn mv(c: &mut Controls, pane: Option<u8>, by: i32) -> Outcome {
@@ -132,7 +139,7 @@ fn the_page_reads_controls_and_names_what_targets_drive() {
     let ui = &s.ui;
     assert_eq!(rows(ui).iter().map(|r| (r.0, r.1.as_str())).collect::<Vec<_>>(), [(0, "Brightness"), (1, "Rhodes · 7"), (1, "Keys level"), (0, "Space"), (1, "Morph Verse → Chorus"), (1, "→ Brightness")]);
     let asked: Vec<_> = c.out.iter().map(|o| (o.0.clone(), o.1, o.2.clone())).collect();
-    assert_eq!(asked, [(Request::List(1), "params.list", json!({"node": 1}))], "the node a parameter target drives is asked once");
+    assert_eq!(asked, [(Request::List(1), "params.list", json!({"node": 1})), (Request::Input, "input.get", json!({}))], "the node a parameter target drives is asked once, and the Performance's input");
     answer(&mut c);
     assert_eq!(rows(ui)[1].1, "Rhodes · Cutoff");
     c.graph(&graph());
@@ -145,7 +152,7 @@ fn the_page_reads_controls_and_names_what_targets_drive() {
     assert!(!state.get_rows().row_data(4).unwrap().now, "a morph's ends are its scenes: no Now");
     assert!(state.get_rows().row_data(5).unwrap().relative);
     assert_eq!(state.get_rows().row_data(0).unwrap().value, 0.5);
-    assert_eq!(tools(ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "+ Control"]);
+    assert_eq!(tools(ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "All controls", "+ Control"]);
     // A plugin whose parameters changed is read again.
     let mut changed = graph();
     changed["nodes"][0]["parameterRevision"] = json!(2);
@@ -213,7 +220,9 @@ fn the_cursor_moves_along_cells_and_down_rows() {
     mv(&mut c, None, -1);
     assert_eq!(cursor(ui), Some((0, 3)));
     c.act(Action::End(1));
-    assert_eq!(tools(ui).iter().position(|t| t.2), Some(1), "End: the last button");
+    assert_eq!(tools(ui).iter().position(|t| t.2), Some(2), "End: the last button");
+    mv(&mut c, None, -1);
+    assert_eq!(tools(ui).iter().position(|t| t.2), Some(1));
     mv(&mut c, None, -1);
     assert_eq!(tools(ui).iter().position(|t| t.2), Some(0));
     mv(&mut c, None, -1);
@@ -281,7 +290,7 @@ fn controls_are_added_renamed_and_removed_and_targets_removed_and_made_relative(
     c.act(Action::End(1));
     c.act(Action::Confirm(None));
     assert_eq!(edits(&mut c), [("controls.add", json!({"name": "Control 3"}))], "two controls: the third");
-    assert_eq!(c.tap_tool(1), Outcome::Stay);
+    assert_eq!(c.tap_tool(2), Outcome::Stay, "+ Control is the third tool");
     assert_eq!(edits(&mut c)[0].1["name"], json!("Control 3"));
     c.act(Action::End(-1));
     assert_eq!(c.act(Action::Confirm(None)), Outcome::Prompt("Rename Brightness".into(), "Brightness".into()));
@@ -517,8 +526,8 @@ fn by_scene_shows_the_table_and_toggles_a_mapping_in_a_scene() {
     answer(&mut c);
     let ui = &s.ui;
     c.act(Action::End(1));
-    mv(&mut c, None, -1);
-    assert_eq!(tools(ui), [("By scene".into(), false, true), ("+ Control".into(), false, false)]);
+    mv(&mut c, None, -2);
+    assert_eq!(tools(ui), [("By scene".into(), false, true), ("All controls".into(), true, false), ("+ Control".into(), false, false)]);
     c.act(Action::Confirm(None));
     let state = ui.global::<ControlsState>();
     assert!(state.get_table());
@@ -548,7 +557,7 @@ fn by_scene_shows_the_table_and_toggles_a_mapping_in_a_scene() {
     assert_eq!(at(ui), None, "a tap drops the cursor");
     // Leaving the table: the toggle again.
     c.act(Action::End(1));
-    mv(&mut c, None, -1);
+    mv(&mut c, None, -2);
     c.act(Action::Confirm(None));
     assert!(!ui.global::<ControlsState>().get_table());
     assert_eq!(cursor(ui), None);
@@ -590,7 +599,7 @@ fn no_controls_says_so_and_still_adds() {
     g["controls"] = json!([]);
     let mut c = controls_screen(&mut s, &g);
     assert!(s.ui.global::<ControlsState>().get_empty());
-    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "+ Control"]);
+    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "All controls", "+ Control"]);
     s.frame();
     png(&s, "controls-empty");
     c.act(Action::End(1));
@@ -598,7 +607,7 @@ fn no_controls_says_so_and_still_adds() {
     assert_eq!(edits(&mut c)[0].1["name"], json!("Control 1"));
     g["scenes"] = json!([]);
     c.graph(&g);
-    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["+ Control"], "no scenes, no By scene");
+    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["All controls", "+ Control"], "no scenes, no By scene");
 }
 
 fn items(labels: &[&str]) -> Vec<Item> {
@@ -1299,8 +1308,18 @@ fn controls_reachable_from_home_by_panel_moves() {
     let r = walk_expect(&mut f, &g, "controls.add", "+ Control");
     assert!(r["params"]["name"].as_str().is_some(), "+ Control sent the name");
     f.reply(&r, json!({"result": {}}));
+    // The Performance's controls switch: one tool up from + Control, pressed once, sends input.set.
+    walk_nav(&mut f, &mut total, "move", -1);
     walk_settle(&mut f, &g);
-    // What the walk pressed against what the page offered: every cell (and the two tools) the page
+    assert_eq!(tools(&ui).iter().position(|t| t.2), Some(1), "one up from + Control is All controls");
+    assert!(!pressed.contains("tool All controls"), "All controls walked twice");
+    pressed.insert("tool All controls".into());
+    walk_nav(&mut f, &mut total, "confirm", 1);
+    let r = walk_expect(&mut f, &g, "input.set", "All controls");
+    assert!(r["params"]["controls"].as_bool().is_some(), "All controls sent the switch");
+    f.reply(&r, json!({"result": {}}));
+    walk_settle(&mut f, &g);
+    // What the walk pressed against what the page offered: every cell (and the three tools) the page
     // showed was reached, exactly once each -- counted from the page's own rows, table and tools.
     let misses: Vec<String> = expected.iter().filter(|k| !pressed.contains(*k)).cloned().collect();
     assert!(misses.is_empty(), "the page offered cells the walk never pressed: {misses:?}");
@@ -1309,4 +1328,27 @@ fn controls_reachable_from_home_by_panel_moves() {
     let cells = |s: &std::collections::HashSet<String>| s.iter().filter(|k| !k.starts_with("tool ")).count();
     assert_eq!(cells(&pressed), cells(&expected), "the walk pressed {} of the {} cells the page offers", cells(&pressed), cells(&expected));
     assert!(pressed.contains("tool By scene") && pressed.contains("tool + Control"), "the page's tools were walked ({pressed:?})");
+}
+
+// The Performance's own switch (input.get/input.set): the page asks it as it is shown, and the button
+// under the list says whether every assignable control plays; a press sends the other value, and a
+// refusal leaves the page not knowing.
+#[test]
+fn the_page_asks_and_sets_the_performances_controls_switch() {
+    let mut s = Screen::sized(1280, 900);
+    let mut c = controls_screen(&mut s, &graph());
+    let asked: Vec<_> = c.out.iter().map(|o| o.1).collect();
+    assert_eq!(asked, ["params.list", "input.get"], "the page asks the Performance's input as it is shown");
+    let get = std::mem::take(&mut c.out).into_iter().find(|o| o.1 == "input.get").expect("input.get").0;
+    c.reply(get, Ok(json!({"controls": false})));
+    let ui = &s.ui;
+    let labels = |ui: &Shell| tools(ui).iter().map(|t| (t.0.to_string(), t.1)).collect::<Vec<_>>();
+    assert_eq!(labels(ui), [("By scene".to_string(), false), ("All controls".to_string(), false), ("+ Control".to_string(), false)], "off: the button says so");
+    assert_eq!(c.tap_tool(1), Outcome::Stay);
+    let sent: Vec<_> = std::mem::take(&mut c.out).into_iter().map(|o| (o.0, o.1, o.2)).collect();
+    assert_eq!(sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(), [("input.set", json!({"controls": true}))], "a press sends the other value");
+    // Refused: the page does not know the setting now, and says why.
+    c.reply(sent[0].0.clone(), Err(crate::client::Error { code: 4, message: "no".into() }));
+    assert_eq!(labels(ui).iter().map(|t| t.1).collect::<Vec<_>>(), [false, true, false], "unknown again: the default");
+    assert!(!ui.global::<ControlsState>().get_message().is_empty(), "the refusal is said");
 }

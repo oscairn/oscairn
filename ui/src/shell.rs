@@ -437,7 +437,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
     ctl.on_table_press(|i, col| with_app(|a| a.on_controls(|c| c.tap_table(i, col))));
     ctl.on_tool(|i| with_app(|a| a.controls_act(|c| c.tap_tool(i))));
     ctl.on_turn_columns(|by| with_app(|a| a.on_controls(|c| c.turn_columns(by))));
-    ctl.on_resized(|| with_app(|a| a.on_controls(controls::Screen::shown)));
+    ctl.on_resized(|| with_app(|a| a.on_controls(controls::Screen::resized)));
     let rt = ui.global::<RoutingState>();
     rt.on_tapped(|kind, i| with_app(|a| a.routing_act(|r| r.tap(kind, i))));
     rt.on_chevron(|kind, i| with_app(|a| a.on_routing(|r| r.tap_chevron(kind, i))));

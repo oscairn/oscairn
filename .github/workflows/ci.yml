@@ -487,12 +487,43 @@ jobs:
       - name: Test
         run: tools/ci-ctest-shard.sh build-cpp-host 2 ${{ matrix.shard }} "" tools/ci-costs/release.txt "clap-host|kick-clap|worker|plugin-hosts|plugin-clap|control-|engine-|graph-|pressure-|memory"
 
+  windows:
+    # RFC 0041 (#257): what builds with MSVC so far, then its tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST
+    # (the plugin host, worker and scanner, the engine and control libraries and their tests, hosts/, devices/) and
+    # KICK_CLAP_BUILD_TESTS (the CLAP host's fixtures: fork, signals, rlimits); OSCAIRN_LV2, OSCAIRN_STANDALONE,
+    # OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port turns one of these back on; the list only shrinks.
+    # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here links them.
+    name: windows (MSVC, partial)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Ninja
+        shell: bash
+        run: command -v ninja || choco install ninja -y --no-progress
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        shell: bash
+        run: tools/install-rust.sh
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DOSCAIRN_POSIX_HOST=OFF -DKICK_CLAP_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build build
+      - name: Build the Rust libraries
+        run: cmake --build build --target samplepack_build oscairn_engine_core_build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, standalone-launch, thread-sanitizer-build, thread-sanitizer, cpp-reference-host-build, cpp-reference-host]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, cpp-reference-host-build, cpp-reference-host]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

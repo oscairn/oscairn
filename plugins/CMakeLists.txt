@@ -2,7 +2,7 @@
 function(oscairn_add_plugin target output source)
     add_library(${target} MODULE ${source})
     target_link_libraries(${target} PRIVATE oscairn_clap_headers)
-    target_compile_options(${target} PRIVATE -Wall -Wextra)
+    target_compile_options(${target} PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
     set_target_properties(${target} PROPERTIES
         PREFIX ""
         SUFFIX ".clap"

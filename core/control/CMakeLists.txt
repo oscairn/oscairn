@@ -648,10 +648,7 @@ if(NOT OSCAIRN_POSIX_HOST)
     # and the index left open when Python removes the folder (library); the mutation fixture (performance).
     set_tests_properties(control-package control-session control-libraries control-repository control-package-dependencies
         control-package-removal control-preinstall control-plugin-check-note-effect control-plugin-check-note-effect-edit
-        control-plugin-check-audio-effect control-plugin-check-state-from control-plugin-check-state-from-changed
-        control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports
-        control-plugin-check-state-from-silent control-plugin-check-state-from-added control-plugin-check-state-from-added-loud
-        control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
+        control-plugin-check-audio-effect control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
 endif()
 
 if(WIN32) # RFC 0041: the tests' setenv, unsetenv and popen (tests/win32/unistd.h, found for <unistd.h> and included first)

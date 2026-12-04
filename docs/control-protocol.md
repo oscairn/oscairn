@@ -1561,13 +1561,15 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   version of that plugin installed, never offered for removal; `keptBy`: what keeps this version
   installed ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#what-keeps-a-version)),
   each `{kind,name}`: `item` (a library item using it, by name), `open` (the open Performance
-  plays it), `outside` (a Performance saved outside the library uses it, by folder), `move` (a kept
+  plays it), `undo` (a step of the open Performance's undo or redo history holds it, which `edit.undo`
+  or `edit.redo` would put back), `audition` (the Performance or part set aside for an audition, or
+  its undo history, holds it, which `audition.stop` puts back), `outside` (a Performance saved outside the library uses it, by folder), `move` (a kept
   move left items at it, or names it as it settles, by its date), `kept`, and `unreadable` (a source
   that could not be read: an item document unreadable, over 4 MB or whose nodes cannot be read as
   the format says, a library folder the user added that is away or cannot be listed, a saved
   Performance's folder on a drive that is away, an unreadable kept move; it keeps every version, as
   nothing says which it needs). Only Performances and Sounds pin plugin versions; other item types
-  hold none. The open Performance's undo history and an audition's set-aside chain are not counted yet.
+  hold none.
 - `plugins.keep` takes `{format,id,version,keep}` and returns `{"accepted":true}`: marks the
   version to keep (or not), in the store's `plugin.json`.
 - `plugins.removeUnused` (`{}`) returns `{plugins}`: the preview, each version nothing keeps

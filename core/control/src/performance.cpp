@@ -3130,6 +3130,14 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             moved.push_back({text(field(doc.get(),"date")),{text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))}});
         }catch(const std::exception&){unreadable.push_back("kept move "+m.path().filename().string());}
     }}
+    // The builds the undo history and an audition's set-aside Performance hold: edit.undo and audition.stop put them back.
+    std::set<std::string> undoing,setAside;
+    auto held=[](const Model* m,std::set<std::string>& into){
+        if(m)for(const auto& [n,named]:m->nodes)if(named.second.host && named.second.host->failure().empty())into.insert(named.second.host->descriptor().path); // a stand-in holds no build
+    };
+    auto heldBySteps=[&](const std::vector<Step>& steps,std::set<std::string>& into){for(const auto& s:steps){held(s.before.get(),into);held(s.after.get(),into);}};
+    heldBySteps(undo_,undoing);heldBySteps(redo_,undoing);
+    if(audition_){held(audition_->before.get(),setAside);heldBySteps(audition_->undo,setAside);heldBySteps(audition_->redo,setAside);}
     std::vector<InstalledPlugin> out;
     std::error_code e;
     for(const auto* format:{"clap","lv2"})
@@ -3151,6 +3159,9 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             // What keeps it (RFC 0043): the items using it, the open Performance, Performances saved outside the library, kept moves, a keep mark.
             for(const auto& name:p.usedBy)p.keptBy.push_back({"item",name});
             if(p.open)p.keptBy.push_back({"open","the open Performance"});
+            auto among=[&](const std::set<std::string>& paths){return std::any_of(paths.begin(),paths.end(),[&](const auto& x){return x.rfind(here,0)==0;});};
+            if(among(undoing))p.keptBy.push_back({"undo","the open Performance's undo history"});
+            if(among(setAside))p.keptBy.push_back({"audition","the Performance set aside for an audition"});
             for(const auto& [folder,plugins]:outside)if(plugins.count({p.format,p.id,p.version}))p.keptBy.push_back({"outside",folder});
             for(const auto& [date,plugin]:moved)if(plugin==std::make_tuple(p.format,p.id,p.version))p.keptBy.push_back({"move",date});
             if(p.kept)p.keptBy.push_back({"kept",""});

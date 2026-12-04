@@ -469,6 +469,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ctl.on_table_press(move |i, col| with_app(id, |a| a.on_controls(|c| c.tap_table(i, col))));
     ctl.on_tool(move |i| with_app(id, |a| a.controls_act(|c| c.tap_tool(i))));
     ctl.on_turn_columns(move |by| with_app(id, |a| a.on_controls(|c| c.turn_columns(by))));
+    ctl.on_scrolled(move |offset| with_app(id, |a| a.on_controls(|c| c.scroll_to(offset))));
     ctl.on_resized(move || with_app(id, |a| a.on_controls(controls::Screen::resized)));
     let rt = ui.global::<RoutingState>();
     rt.on_tapped(move |kind, i| with_app(id, |a| a.routing_act(|r| r.tap(kind, i))));

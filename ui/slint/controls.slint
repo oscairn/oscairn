@@ -8,6 +8,7 @@
 // fills the height, so the window, the theme's spacing and the type scale reflow it.
 
 import { Theme, Section, Button, Cursor, SliderBar, Mark } from "theme.slint";
+import { ScrollBar } from "part.slint";
 
 export struct ControlRowData {
     kind: int, // 0 a control, 1 one of its targets
@@ -53,6 +54,11 @@ export global ControlsState {
     in property <[ControlToolData]> tools;
     in property <string> view;
     in property <string> message;
+    // The rows' scroll: the list's height in pixels, how far it is scrolled (thousandths of a pixel) and how far the first row
+    // shown is above the view's top.
+    in property <int> total;
+    in property <int> offset;
+    in property <length> shift;
     // What the screen needs to fill the height with rows: set by the screen's component.
     in-out property <length> area-height: 0px;
     in-out property <length> control-pitch: 1px;
@@ -68,6 +74,7 @@ export global ControlsState {
     callback table-press(int, int); // a row and column of the table
     callback tool(int);
     callback turn-columns(int);
+    callback scrolled(int); // the scroll bar asks for the view at an offset (thousandths of a pixel)
 }
 
 // How the rows lay out by the width they have, which the rows and the screen's count of what fits both read.
@@ -401,7 +408,11 @@ export component Controls inherits Rectangle {
     property <length> list-y: Theme.margin;
     property <length> tools-y: self.height - Theme.margin - footer - Theme.gap - tools-height;
     property <length> list-height: max(0px, tools-y - Theme.gap - list-y);
-    property <length> list-width: self.width - 2 * Theme.margin;
+    // The scroll bar, when the rows are longer than the view: its own lane at the list's right edge, the rows narrower by it.
+    property <int> view: round(root.list-height / 1px * 1000);
+    property <bool> long: ControlsState.total * 1000 > root.view;
+    property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
+    property <length> list-width: self.width - 2 * Theme.margin - lane;
     // A control's row, and a target's by the lines it takes (as the row itself works them out).
     property <bool> one-line: ControlsLayout.control-one-line(list-width);
     property <length> control-height: (one-line ? 1 : 2) * Theme.touch + (one-line ? 0px : Theme.pad-tight) + 2 * Theme.pad-tight;
@@ -425,11 +436,14 @@ export component Controls inherits Rectangle {
         ControlsState.columns = fit-columns;
     }
 
-    if !ControlsState.table: VerticalLayout {
+    if !ControlsState.table: Rectangle {
         x: Theme.margin;
         y: root.list-y;
         width: root.list-width;
         height: root.list-height;
+        clip: true;
+        VerticalLayout {
+        y: -ControlsState.shift;
         spacing: root.gap;
         alignment: start;
         for row[i] in ControlsState.rows: Rectangle {
@@ -451,6 +465,18 @@ export component Controls inherits Rectangle {
                 press(cell) => { ControlsState.press(i, cell); }
             }
         }
+        }
+    }
+    ScrollBar {
+        visible: root.long && !ControlsState.table;
+        x: root.width - Theme.margin - Theme.scroll-lane;
+        y: root.list-y;
+        width: Theme.scroll-lane;
+        height: root.list-height;
+        total: ControlsState.total;
+        offset: ControlsState.offset;
+        view: root.view;
+        scrolled(to) => { ControlsState.scrolled(to); }
     }
     if ControlsState.table: Rectangle {
         x: Theme.margin;

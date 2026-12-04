@@ -31,6 +31,7 @@ mod nav;
 mod notice;
 mod palette;
 mod params;
+mod plugin_layout;
 mod tabs;
 mod fm;
 mod piano;

@@ -518,6 +518,18 @@ can declare them correctly:
 The fields and rules in full:
 [ui](https://github.com/oscairn/oscairn-clap/blob/main/docs/ui.md#pages-and-tabs-tab_count-tab-param_tab-draft-6-each-may-be-null).
 
+### Layout files
+
+A plugin can lay out its own pages as data: a JSON file per screen mode in `Layouts/` beside its
+build ([layout-file.md](layout-file.md)), checked at install. The Rust UI draws the first mode whose
+`min` fits the screen (full before compact) in place of the generated editor, and the generated
+editor where no file fits or a file does not read against the plugin's parameters. Drawn today:
+pages, `label` as a heading, `knob`, `slider`, `switch` and `list`, a `table` as a heading per row
+with its columns, and a `visible` rule on a parameter's value; the controls flow on the grid. Not
+yet drawn (#430): `place`, `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and
+an element's own `label`. A plain parameter is referenced as its module with `field` `""` and
+`index` 0, so give each plain parameter a layout names a module of its own.
+
 ### Rich views for Oscairn's engines
 
 What the forks should declare, as worked examples of the views

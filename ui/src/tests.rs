@@ -1823,6 +1823,7 @@ mod routing;
 mod controls;
 mod panel;
 mod layout;
+mod plugin_layout;
 mod light_theme;
 mod chrome;
 mod owner;

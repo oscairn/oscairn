@@ -16,6 +16,14 @@ authoritative.
   and [LV2](https://lv2plug.in/); retain the notices supplied with the versions
   distributed in any binary/image. The independent eg-amp and eg-fifths test
   plugins are upstream LV2 examples, installed separately.
+- **clap-wrapper:** the free-audio contributors ([free-audio/clap-wrapper](https://github.com/free-audio/clap-wrapper),
+  MIT). With `OSCAIRN_DAW_FORMATS`, it carries the DAW plugin's CLAP shell into Oscairn.vst3 and Oscairn.component;
+  fetched at the commit `hosts/plugin-clap/CMakeLists.txt` pins, not vendored.
+- **VST 3 SDK:** Steinberg Media Technologies ([steinbergmedia/vst3sdk](https://github.com/steinbergmedia/vst3sdk),
+  MIT since 3.8). The parts clap-wrapper builds into Oscairn.vst3, and its validator for the plugin-vst3 test; fetched
+  at a pinned commit with `OSCAIRN_DAW_FORMATS`, not vendored. VST is a trademark of Steinberg Media Technologies GmbH.
+- **AudioUnitSDK:** Apple ([apple/AudioUnitSDK](https://github.com/apple/AudioUnitSDK), Apache-2.0). The AU base
+  classes in Oscairn.component (macOS); fetched at a pinned commit with `OSCAIRN_DAW_FORMATS`, not vendored.
 
 ## Signal processing
 

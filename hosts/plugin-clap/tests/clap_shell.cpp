@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A test host for Oscairn.clap (RFC 0047 step 2, #294): it loads the built .clap through the CLAP C API,
 // as a DAW does, and checks the descriptor and ports, activation at two sample rates, notes and MIDI at
-// several block sizes with sound from a test library's Performance, state save and restore, and states that
-// must be refused or kept.
+// several block sizes with sound from a test library's Performance, parameters and their automation, state save
+// and restore, and states that must be refused or kept.
 //
 //   oscairn-clap-shell-test Oscairn.clap basic-synth.clap
 #include "oscairn/session.h"
@@ -12,10 +12,12 @@
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/latency.h>
 #include <clap/ext/note-ports.h>
+#include <clap/ext/params.h>
 #include <clap/ext/state.h>
 #include <clap/ext/tail.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -41,7 +43,12 @@ namespace
     }
 
 
-    const clap_host_t host = {CLAP_VERSION, nullptr, "oscairn-clap-shell-test", "Oscairn", "", "1", [](const clap_host_t*, const char*) -> const void* { return nullptr; }, [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
+    std::atomic<int> valueRescans{0}; // the plugin's requests to reread its parameters' values
+    const clap_host_params_t hostParams = {[](const clap_host_t*, clap_param_rescan_flags flags) { if(flags & CLAP_PARAM_RESCAN_VALUES) ++valueRescans; },
+                                           [](const clap_host_t*, clap_id, clap_param_clear_flags) {}, [](const clap_host_t*) {}};
+    const clap_host_t host = {CLAP_VERSION, nullptr, "oscairn-clap-shell-test", "Oscairn", "", "1",
+                              [](const clap_host_t*, const char* id) -> const void* { return std::strcmp(id, CLAP_EXT_PARAMS) ? nullptr : &hostParams; },
+                              [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
 
     // The events of one block, in the order given (sorted by time).
     union Event
@@ -49,7 +56,14 @@ namespace
         clap_event_header_t header;
         clap_event_note_t note;
         clap_event_midi_t midi;
+        clap_event_param_value_t param;
     };
+    Event paramEvent(uint32_t time, clap_id id, double value)
+    {
+        Event e{};
+        e.param = {{sizeof(clap_event_param_value_t), time, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0}, id, nullptr, -1, -1, -1, -1, value};
+        return e;
+    }
     Event noteEvent(uint16_t type, uint32_t time, int16_t key, double velocity, int16_t channel = 0)
     {
         Event e{};
@@ -257,7 +271,27 @@ int main(int argc, char** argv)
     const auto* tail = static_cast<const clap_plugin_tail_t*>(a.plugin->get_extension(a.plugin, CLAP_EXT_TAIL));
     check(latency && latency->get(a.plugin) == 0, "latency 0");
     check(tail && tail->get(a.plugin) == UINT32_MAX, "an infinite tail");
-    check(a.plugin->get_extension(a.plugin, CLAP_EXT_STATE) != nullptr && a.plugin->get_extension(a.plugin, "clap.params") == nullptr, "state, and no parameters yet");
+    check(a.plugin->get_extension(a.plugin, CLAP_EXT_STATE) != nullptr && a.plugin->get_extension(a.plugin, CLAP_EXT_PARAMS) != nullptr, "state and parameters");
+
+    // Parameters: the universal controls, a fixed list with stable IDs.
+    const auto* params = static_cast<const clap_plugin_params_t*>(a.plugin->get_extension(a.plugin, CLAP_EXT_PARAMS));
+    check(params && params->count(a.plugin) == 19, "19 parameters: 8 knobs, 8 sliders, 2 wheels, the scene");
+    const char* const names[] = {"Knob 1", "Knob 8", "Slider 1", "Slider 8", "Pitch Wheel", "Mod Wheel", "Scene"};
+    const uint32_t ids[] = {0, 7, 8, 15, 16, 17, 18};
+    for(size_t i = 0; params && i < 7; ++i)
+    {
+        clap_param_info_t info;
+        check(params->get_info(a.plugin, ids[i], &info) && info.id == ids[i] && std::string(info.name) == names[i] && (info.flags & CLAP_PARAM_IS_AUTOMATABLE), std::string("parameter ") + names[i] + " at its ID, automatable");
+        check(bool(info.flags & CLAP_PARAM_IS_STEPPED) == (ids[i] == 18), std::string(names[i]) + (ids[i] == 18 ? " is stepped" : " is continuous"));
+    }
+    clap_param_info_t info;
+    check(params && !params->get_info(a.plugin, 19, &info), "no 20th parameter");
+    double value = -1;
+    check(params && params->get_value(a.plugin, 8, &value) && value == 1 && params->get_value(a.plugin, 16, &value) && value == 0.5 && !params->get_value(a.plugin, 99, &value), "defaults: slider 1 up, the pitch wheel centered; an unknown ID has none");
+    char text[64];
+    check(params && params->value_to_text(a.plugin, 0, 0.25, text, sizeof text) && std::string(text) == "25%" && params->text_to_value(a.plugin, 0, "25%", &value) && value == 0.25, "a knob's value as text and back");
+    check(params && params->value_to_text(a.plugin, 18, 3, text, sizeof text) && std::string(text) == "Scene 3" && params->text_to_value(a.plugin, 18, "Scene 3", &value) && value == 3 && params->text_to_value(a.plugin, 18, "Off", &value) && value == 0, "the scene as text and back");
+    check(params && !params->text_to_value(a.plugin, 0, "loud", &value), "text that is no value is refused");
 
     // Two sample rates, blocks of several sizes with notes as CLAP events and as MIDI.
     for(const double rate : {44100.0, 48000.0})
@@ -279,6 +313,28 @@ int main(int argc, char** argv)
     check(a.block(0) >= 0 && a.block(512, {noteEvent(CLAP_EVENT_NOTE_ON, 100000, 60, 0.8)}) >= 0, "an empty block, and an event past the block's end, are taken");
     check(a.play({128, 128}, false) > 0.01f, "and it still sounds");
 
+    // Automation: slider 1 plays part 1's level, as the device's fader does. Values come in process() and play at the
+    // control thread's next tick; the slider is moved from where it rests so its pickup catches.
+    auto ticks = [&] { for(int i = 0; i < 50; ++i) { a.block(128); std::this_thread::sleep_for(std::chrono::milliseconds(2)); } };
+    a.block(128, {paramEvent(0, 8, 1), paramEvent(64, 8, 0)});
+    ticks();
+    check(params && params->get_value(a.plugin, 8, &value) && value == 0, "the automated value is the parameter's");
+    check(a.play({128, 128, 128}, false) < 0.001f, "slider 1 down silences part 1");
+    a.block(128, {paramEvent(0, 8, 1)});
+    ticks();
+    check(a.play({128, 128, 128}, false) > 0.01f, "and up brings it back");
+    a.block(128, {paramEvent(0, 17, 0.7), paramEvent(1, 16, 0.9), paramEvent(2, 0, 0.3), paramEvent(3, 18, 2), paramEvent(4, 99, 1)});
+    ticks();
+    check(a.play({128, 128}, false) > 0.01f, "the wheels, a knob, a scene the Performance does not have and an unknown ID change nothing that silences it");
+    a.block(128, {paramEvent(0, 16, 0.5), paramEvent(1, 17, 0)});
+
+    // flush() sets values outside process(), and the state keeps them.
+    clap_event_param_value_t knob = paramEvent(0, 2, 0.25).param;
+    clap_input_events_t flushed = {&knob, [](const clap_input_events_t*) { return 1u; }, [](const clap_input_events_t* l, uint32_t) { return &static_cast<const clap_event_param_value_t*>(l->ctx)->header; }};
+    clap_output_events_t none = {nullptr, [](const clap_output_events_t*, const clap_event_header_t*) { return false; }};
+    if(params) params->flush(a.plugin, &flushed, &none);
+    check(params && params->get_value(a.plugin, 2, &value) && value == 0.25, "a value flushed is the parameter's");
+
     // State: save, destroy, restore in a new instance (no pick in the environment) and get the Performance.
     bool saved = false;
     const auto state = a.save(&saved);
@@ -288,7 +344,11 @@ int main(int argc, char** argv)
 
     Instance b;
     check(create(module, b), "a second instance is created");
+    const int rescansBefore = valueRescans;
     check(b.load(state), "it takes the saved state");
+    check(valueRescans == rescansBefore + 1, "a load asks the host to reread the parameters' values");
+    const auto* paramsB = static_cast<const clap_plugin_params_t*>(b.plugin->get_extension(b.plugin, CLAP_EXT_PARAMS));
+    check(paramsB && paramsB->get_value(b.plugin, 2, &value) && value == 0.25 && paramsB->get_value(b.plugin, 8, &value) && value == 1, "the parameters' values come back with it, at once");
     check(start(b, 44100), "activates at once after the state, while it loads"); // CLAP hosts activate in either order
     check(b.settle(), "and plays the same Performance");
     saved = false;
@@ -298,7 +358,7 @@ int main(int argc, char** argv)
     // Refused: states that are not ours change nothing and do not crash.
     check(!b.load({}) && !b.load({1, 2, 3}), "an empty state and bytes that are no state are refused");
     auto newer = state;
-    newer[4] = 2;
+    newer[4] = 3;
     check(!b.load(newer), "a state of a later version is refused");
     check(!b.load(std::vector<uint8_t>(state.begin(), state.begin() + long(state.size() / 2))), "a truncated state is refused");
     std::vector<uint8_t> noise(100000);

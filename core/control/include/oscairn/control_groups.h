@@ -40,6 +40,7 @@ namespace oscairn
         std::vector<Row> rows;
         std::vector<std::string> modes;
         bool scenes = false, paged = false, switches = false, panic = false;
+        bool jump = false; // absolute values apply at once, without pickup: a DAW's automation owns the value (RFC 0047)
         std::vector<std::string> functions;
         // Per control (shorter lists leave the rest alone): the logical control it follows by default (an extra input such as a
         // lever's axis drives "wheel:1" unless a Performance unlinks it), and its rest position, 0 to 1 (sprung: it returns there; NaN: unsprung).

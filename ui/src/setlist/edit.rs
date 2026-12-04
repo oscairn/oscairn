@@ -59,7 +59,7 @@ impl Screen {
         let stops = if self.editing {
             vec![
                 stop(0, "Add slot", count < MAX_SLOTS),
-                stop(1, "Delete", filled),
+                stop(1, "Delete", target.is_some()),
                 stop(2, if self.moving.is_some() { "Moving..." } else { "Move" }, filled || self.moving.is_some()),
                 stop(3, "Done", true),
             ]
@@ -146,11 +146,17 @@ impl Screen {
                     Some((page, at))
                 });
             }
-            (1, Some((_, p, i, false))) => {
+            // A filled slot is emptied (the others keep their numbers); an empty one, such as one just added, is removed.
+            (1, Some((_, p, i, empty))) => {
                 self.moving = None;
-                self.save("Slot emptied.", |d| {
-                    manage::slots(d, p)[i] = Value::Null;
-                    Some((p, i))
+                self.save(if empty { "Slot deleted." } else { "Slot emptied." }, |d| {
+                    let list = manage::slots(d, p);
+                    if !empty {
+                        list[i] = Value::Null;
+                        return Some((p, i));
+                    }
+                    list.remove(i);
+                    (!list.is_empty()).then(|| (p, i.min(list.len() - 1)))
                 });
             }
             (2, _) if self.moving.is_some() => self.moving = None,

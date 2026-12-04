@@ -93,7 +93,7 @@ namespace oscairn
             in = {ControlInput::Kind::Relative, relativeSteps(encoding, d2, steps) / 127.0};
         }
         else in = {ControlInput::Kind::Absolute, message == Message::PitchBend ? (d1 | (d2 << 7)) / 16383.0 : message == Message::Pressure ? d1 / 127.0 : d2 / 127.0};
-        return play(*r, group.midi.latch, in, s, value);
+        return play(*r, group.midi.latch, in, s, value, group.jump);
     }
 
     std::vector<ControllerMapping::Action> ControllerMapping::handle(const AssignmentSource& s, const std::vector<ControlGroup>& groups, uint32_t part, GroupPositions& positions,
@@ -102,10 +102,10 @@ namespace oscairn
         const auto resolved = resolveControls(s, groups, part, positions);
         const auto r = std::find_if(resolved.begin(), resolved.end(), [&](const ResolvedControl& c) { return c.control == control; });
         if(r == resolved.end()) return {};
-        return play(*r, false, in, s, value);
+        return play(*r, false, in, s, value, r->group < groups.size() && groups[r->group].jump);
     }
 
-    std::vector<ControllerMapping::Action> ControllerMapping::play(const ResolvedControl& r, bool latch, ControlInput in, const AssignmentSource& s, const std::function<double(const Assignment&)>& value)
+    std::vector<ControllerMapping::Action> ControllerMapping::play(const ResolvedControl& r, bool latch, ControlInput in, const AssignmentSource& s, const std::function<double(const Assignment&)>& value, bool jump)
     {
         // What it plays: its target, or with a function and nothing assigned, each part's Sound's
         // (none: the controller's message reaches the parts on its own).
@@ -147,7 +147,7 @@ namespace oscairn
             auto& p = pickup_[r.control + "/" + std::to_string(t.node) + "." + std::to_string(t.param) + "." + std::to_string(t.id) + "." + std::to_string(int(t.kind))];
             const bool ours = std::any_of(p.sent.begin(), p.sent.begin() + std::min(p.sends, p.sent.size()), [&](double v) { return std::abs(v - now) <= tolerance; });
             if(p.target != t || (p.caught && !ours)) { p.target = t; p.caught = false; p.sends = 0; }
-            if(!p.caught && (std::abs(x - now) <= tolerance || (p.knob >= 0 && (p.knob - now) * (x - now) <= 0))) p.caught = true;
+            if(!p.caught && (jump || std::abs(x - now) <= tolerance || (p.knob >= 0 && (p.knob - now) * (x - now) <= 0))) p.caught = true;
             p.knob = x;
             if(!p.caught) continue;
             p.sent[p.sends++ % p.sent.size()] = x;

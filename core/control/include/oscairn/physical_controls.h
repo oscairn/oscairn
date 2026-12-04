@@ -179,7 +179,7 @@ namespace oscairn
         // action in order. A swept wheel sends a CC a millisecond: applying each in turn falls behind.
         static std::vector<Action> latest(std::vector<Action> actions);
     private:
-        std::vector<Action> play(const ResolvedControl&, bool latch, ControlInput, const AssignmentSource&, const std::function<double(const Assignment&)>& value);
+        std::vector<Action> play(const ResolvedControl&, bool latch, ControlInput, const AssignmentSource&, const std::function<double(const Assignment&)>& value, bool jump = false);
         struct Pickup { Assignment target; bool caught = false; double knob = -1; std::array<double, 32> sent{}; size_t sends = 0; };
         std::map<std::string, Pickup> pickup_;
         std::map<std::string, uint32_t> byValue_; // the scene each control assigned to scene 0 (by value) last chose

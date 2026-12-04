@@ -350,8 +350,10 @@ pub struct Screen {
     stop: Option<Stop>,
     /// The dial changes the slider under the cursor.
     editing: bool,
-    /// The first entry of the view shown; the first scene column.
+    /// The first entry the view shows (in the rows, when `off` is inside it) and, in the rows, how far the list is scrolled in
+    /// pixels (continuous, from 0 to the content less the view); the first scene column.
     first: usize,
+    off: f32,
     col_first: usize,
     said: String,
     /// The slider a finger is on: the control, its target (None the fader) and the cell. The engine's own values for it wait.
@@ -392,6 +394,7 @@ impl Screen {
             stop: None,
             editing: false,
             first: 0,
+            off: 0.,
             col_first: 0,
             said: String::new(),
             held: None,
@@ -669,7 +672,53 @@ impl Screen {
         (s.get_area_height(), s.get_control_pitch().max(1.), s.get_target_pitch().max(1.), s.get_table_pitch().max(1.), s.get_slack(), s.get_columns().max(1) as usize)
     }
 
-    /// The starts of the views the rows are cut into, filling the height (a control's row and a target's
+    /// Where each row entry starts, in pixels from the list's top, and where the content ends (the last has no gap after it).
+    fn tops(&self) -> Vec<f32> {
+        if self.table_shown() {
+            return vec![0.];
+        }
+        let (_, control, target, _, slack, _) = self.geometry();
+        let entries = self.entries();
+        let mut tops = vec![0.];
+        for (i, e) in entries.iter().enumerate() {
+            tops.push(tops[i] + if matches!(e, Entry::Control(_)) { control } else { target });
+        }
+        if let Some(end) = tops.last_mut().filter(|_| !entries.is_empty()) {
+            *end -= slack;
+        }
+        tops
+    }
+
+    /// The entries at least partly in a view `area` tall at `off`: the first and one past the last.
+    fn window(tops: &[f32], off: f32, area: f32) -> (usize, usize) {
+        let n = tops.len() - 1;
+        let first = (0..n).find(|&i| tops[i + 1] > off + 0.01).unwrap_or(n.saturating_sub(1));
+        let end = (first..n).find(|&i| tops[i] >= off + area - 0.01).unwrap_or(n);
+        (first, end.max((first + 1).min(n)))
+    }
+
+    /// The scroll bar's view is `offset` thousandths of a pixel from the top: exactly there, and the cursor, if there is one,
+    /// drops to a row in view (a scroll is not a cursor stop).
+    pub fn scroll_to(&mut self, offset: i32) {
+        self.off = offset.max(0) as f32 / 1000.;
+        self.settle();
+        self.show();
+    }
+
+    /// The offset held inside the content, then the cursor, if there is one, onto the first row wholly in the view (else the
+    /// first partly in it): after a page or a bar drag the view must not be pulled back to the old row.
+    fn settle(&mut self) {
+        let (area, _, _, _, slack, _) = self.geometry();
+        let tops = self.tops();
+        self.off = self.off.clamp(0., (tops.last().copied().unwrap_or(0.) - area).max(0.));
+        let Some(Stop::Cell(_, c)) = self.stop else { return };
+        let n = tops.len() - 1;
+        let whole = (0..n).find(|&i| tops[i] >= self.off - 0.01 && tops[i + 1] - slack <= self.off + area + 0.01);
+        let row = whole.unwrap_or_else(|| Screen::window(&tops, self.off, area).0);
+        self.stop = Some(Stop::Cell(row, self.near(row, c)));
+    }
+
+    /// The starts of the views the table's rows are cut into, filling the height (a control's row and a target's
     /// cost what the component says), at least one row to a view. The table's first row is its heading.
     fn views(&self) -> Vec<usize> {
         let (area, control, target, table, slack, _) = self.geometry();
@@ -695,18 +744,39 @@ impl Screen {
     pub fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let count = self.rows_count();
-        let views = self.views();
-        let view_of = |at: usize| views.iter().rposition(|s| *s <= at).unwrap_or(0);
         if self.stop.is_some_and(|s| matches!(s, Stop::Cell(r, _) if r >= count)) {
             self.stop = None;
             self.editing = false;
         }
-        let view = match self.stop {
-            Some(Stop::Cell(row, _)) => view_of(row),
-            _ => view_of(self.first),
+        let table = self.table_shown();
+        let (area, _, _, _, slack, _) = self.geometry();
+        let tops = self.tops();
+        let content = *tops.last().unwrap_or(&0.);
+        let (end, shift) = if table {
+            let views = self.views();
+            let view_of = |at: usize| views.iter().rposition(|s| *s <= at).unwrap_or(0);
+            let view = match self.stop {
+                Some(Stop::Cell(row, _)) => view_of(row),
+                _ => view_of(self.first),
+            };
+            self.first = views[view];
+            self.off = 0.;
+            (views.get(view + 1).copied().unwrap_or(count), 0.)
+        } else {
+            // The view moves the least that keeps the cursor's row wholly in it, and stays inside the content.
+            if let Some(Stop::Cell(row, _)) = self.stop {
+                let (top, foot) = (tops[row], tops[row + 1] - if row + 1 < count { slack } else { 0. });
+                if top < self.off {
+                    self.off = top;
+                } else if foot > self.off + area {
+                    self.off = foot - area;
+                }
+            }
+            self.off = self.off.clamp(0., (content - area).max(0.));
+            let (first, end) = Screen::window(&tops, self.off, area);
+            self.first = first;
+            (end, self.off - tops[first])
         };
-        self.first = views[view];
-        let end = views.get(view + 1).copied().unwrap_or(count);
         let tool_at = match self.stop {
             Some(Stop::Tool(t)) => Some(t),
             _ => None,
@@ -714,8 +784,11 @@ impl Screen {
         let state = ui.global::<ControlsState>();
         state.set_has_scenes(!self.scenes.is_empty());
         state.set_empty(self.controls.is_empty());
-        let table = self.table_shown();
         state.set_table(table);
+        // The list's height in pixels and how far it is scrolled (thousandths), for the shared scroll bar.
+        state.set_total(if table { 0 } else { content.ceil() as i32 });
+        state.set_offset((self.off * 1000.) as i32);
+        state.set_shift(shift);
         if table {
             let (.., columns) = self.geometry();
             let at_col = match self.stop {
@@ -798,7 +871,7 @@ impl Screen {
                 .map(|(i, t)| ControlToolData {
                     label: match t {
                         Tool::ByScene => "By scene".into(),
-                        Tool::Controls => "All controls".into(),
+                        Tool::Controls => if self.input_controls.unwrap_or(true) { "Controls on" } else { "Controls off" }.into(),
                         Tool::AddControl => "+ Control".into(),
                     },
                     on: match t {
@@ -823,7 +896,11 @@ impl Screen {
         stops.extend((0..self.tool_list().len()).map(Stop::Tool));
         let at = match self.stop {
             Some(s) => stops.iter().position(|x| *x == s)? as i64,
-            None => return stops.iter().find(|s| matches!(s, Stop::Cell(r, _) if *r >= self.first)).or(stops.first()).copied(),
+            None => {
+                // The first row wholly in the view (a row cut at the top is not wholly in it).
+                let skip = usize::from(!self.table_shown() && self.off > self.tops()[self.first] + 0.01);
+                return stops.iter().find(|s| matches!(s, Stop::Cell(r, _) if *r >= self.first + skip)).or(stops.first()).copied();
+            }
         };
         stops.get((at + by).clamp(0, stops.len() as i64 - 1) as usize).copied()
     }
@@ -1170,6 +1247,7 @@ impl Screen {
                     self.stop = None;
                     self.editing = false;
                     self.first = 0;
+                    self.off = 0.;
                 }
                 Some(Tool::Controls) => {
                     let to = !self.input_controls.unwrap_or(true);
@@ -1323,6 +1401,11 @@ impl Screen {
 
     /// A view towards the start (-1) or the end (1): the cursor, if there is one, on its first row.
     fn turn(&mut self, by: i32) {
+        if !self.table_shown() {
+            let (area, ..) = self.geometry();
+            self.off += by as f32 * area;
+            return self.settle();
+        }
         let views = self.views();
         let now = views.iter().rposition(|s| *s <= self.first).unwrap_or(0) as i64;
         let to = (now + i64::from(by)).clamp(0, views.len() as i64 - 1) as usize;

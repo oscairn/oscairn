@@ -152,7 +152,7 @@ fn the_page_reads_controls_and_names_what_targets_drive() {
     assert!(!state.get_rows().row_data(4).unwrap().now, "a morph's ends are its scenes: no Now");
     assert!(state.get_rows().row_data(5).unwrap().relative);
     assert_eq!(state.get_rows().row_data(0).unwrap().value, 0.5);
-    assert_eq!(tools(ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "All controls", "+ Control"]);
+    assert_eq!(tools(ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "Controls on", "+ Control"]);
     // A plugin whose parameters changed is read again.
     let mut changed = graph();
     changed["nodes"][0]["parameterRevision"] = json!(2);
@@ -527,7 +527,7 @@ fn by_scene_shows_the_table_and_toggles_a_mapping_in_a_scene() {
     let ui = &s.ui;
     c.act(Action::End(1));
     mv(&mut c, None, -2);
-    assert_eq!(tools(ui), [("By scene".into(), false, true), ("All controls".into(), true, false), ("+ Control".into(), false, false)]);
+    assert_eq!(tools(ui), [("By scene".into(), false, true), ("Controls on".into(), true, false), ("+ Control".into(), false, false)]);
     c.act(Action::Confirm(None));
     let state = ui.global::<ControlsState>();
     assert!(state.get_table());
@@ -599,7 +599,7 @@ fn no_controls_says_so_and_still_adds() {
     g["controls"] = json!([]);
     let mut c = controls_screen(&mut s, &g);
     assert!(s.ui.global::<ControlsState>().get_empty());
-    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "All controls", "+ Control"]);
+    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["By scene", "Controls on", "+ Control"]);
     s.frame();
     png(&s, "controls-empty");
     c.act(Action::End(1));
@@ -607,7 +607,7 @@ fn no_controls_says_so_and_still_adds() {
     assert_eq!(edits(&mut c)[0].1["name"], json!("Control 1"));
     g["scenes"] = json!([]);
     c.graph(&g);
-    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["All controls", "+ Control"], "no scenes, no By scene");
+    assert_eq!(tools(&s.ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["Controls on", "+ Control"], "no scenes, no By scene");
 }
 
 fn items(labels: &[&str]) -> Vec<Item> {
@@ -1312,8 +1312,8 @@ fn controls_reachable_from_home_by_panel_moves() {
     walk_nav(&mut f, &mut total, "move", -1);
     walk_settle(&mut f, &g);
     assert_eq!(tools(&ui).iter().position(|t| t.2), Some(1), "one up from + Control is All controls");
-    assert!(!pressed.contains("tool All controls"), "All controls walked twice");
-    pressed.insert("tool All controls".into());
+    assert!(!pressed.contains("tool Controls on"), "All controls walked twice");
+    pressed.insert("tool Controls on".into());
     walk_nav(&mut f, &mut total, "confirm", 1);
     let r = walk_expect(&mut f, &g, "input.set", "All controls");
     assert!(r["params"]["controls"].as_bool().is_some(), "All controls sent the switch");
@@ -1343,7 +1343,7 @@ fn the_page_asks_and_sets_the_performances_controls_switch() {
     c.reply(get, Ok(json!({"controls": false})));
     let ui = &s.ui;
     let labels = |ui: &Shell| tools(ui).iter().map(|t| (t.0.to_string(), t.1)).collect::<Vec<_>>();
-    assert_eq!(labels(ui), [("By scene".to_string(), false), ("All controls".to_string(), false), ("+ Control".to_string(), false)], "off: the button says so");
+    assert_eq!(labels(ui), [("By scene".to_string(), false), ("Controls off".to_string(), false), ("+ Control".to_string(), false)], "off: the label and the lit state say so");
     assert_eq!(c.tap_tool(1), Outcome::Stay);
     let sent: Vec<_> = std::mem::take(&mut c.out).into_iter().map(|o| (o.0, o.1, o.2)).collect();
     assert_eq!(sent.iter().map(|o| (o.1, o.2.clone())).collect::<Vec<_>>(), [("input.set", json!({"controls": true}))], "a press sends the other value");
@@ -1351,4 +1351,41 @@ fn the_page_asks_and_sets_the_performances_controls_switch() {
     c.reply(sent[0].0.clone(), Err(crate::client::Error { code: 4, message: "no".into() }));
     assert_eq!(labels(ui).iter().map(|t| t.1).collect::<Vec<_>>(), [false, true, false], "unknown again: the default");
     assert!(!ui.global::<ControlsState>().get_message().is_empty(), "the refusal is said");
+}
+
+// A short screen (the FANTOM's): the rows scroll continuously. The shared scroll bar reaches the last row, the dial and the page keys
+// walk every row into view, and the bar's total and offset follow (#482).
+#[test]
+fn a_short_screen_scrolls_by_the_bar_the_dial_and_the_page_keys() {
+    let mut s = Screen::sized(1280, 300);
+    let mut c = controls_screen(&mut s, &graph());
+    answer(&mut c);
+    let ui = &s.ui;
+    let state = ui.global::<ControlsState>();
+    let names = |ui: &Shell| rows(ui).into_iter().map(|r| r.1).collect::<Vec<_>>();
+    let all: std::collections::BTreeSet<String> = {
+        let mut tall = Screen::sized(1280, 1000);
+        let mut c2 = controls_screen(&mut tall, &graph());
+        answer(&mut c2);
+        names(&tall.ui).into_iter().collect()
+    };
+    assert!(state.get_total() > 0 && state.get_offset() == 0, "the bar has a list to scroll");
+    // The bar to its end: the offset is where it was asked, and back.
+    c.scroll_to(state.get_total() * 1000);
+    assert!(state.get_offset() > 0, "scrolled: {:?}", names(ui));
+    c.scroll_to(0);
+    assert_eq!(state.get_offset(), 0);
+    // The dial walks every row into view.
+    let mut seen: std::collections::BTreeSet<String> = names(ui).into_iter().collect();
+    for _ in 0..200 {
+        c.act(Action::Move { pane: None, by: 1 });
+        seen.extend(names(ui));
+    }
+    assert_eq!(seen, all, "every row came into view by the dial");
+    // The page keys go by a view and back.
+    c.act(Action::End(-1));
+    c.act(Action::Page(1));
+    assert!(state.get_offset() > 0);
+    c.act(Action::Page(-9));
+    assert_eq!(state.get_offset(), 0);
 }

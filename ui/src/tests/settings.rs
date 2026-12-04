@@ -236,14 +236,14 @@ impl Rig {
 // ---- S: the frame ----
 
 // The pages the profile has, as tabs in the order Appearance, Top bar, MIDI controllers, Audio, Package repositories,
-// Signing keys, About; the keyboard's profile fixes its audio device, so it has no Audio page (S2, S3).
+// Signing keys, About; the keyboard's profile fixes its audio device, which its Audio page shows read-only beside the capture length (S2, S3, #19).
 #[test]
 fn the_pages_are_the_profiles_tabs() {
     let r = Rig::desktop("tabs-desktop");
     assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Start", "About"]);
     assert_eq!(r.c.path(), ["Settings", "Appearance"]);
     let r = Rig::new("tabs-fantom", Some("fantom-07"), Fake::null());
-    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Package repositories", "Installed", "Available", "Signing keys", "Start", "About"], "no Audio where the profile fixes the device");
+    assert_eq!(tabs(r.ui()), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Start", "About"], "Audio is there where the profile fixes the device");
     for id in ["ignite", "imx8mm-evk", "kick", "modx-m", "qemu-aarch64"] {
         let r = Rig::new(&format!("tabs-{id}"), Some(id), Fake::new());
         assert!(tabs(r.ui()).contains(&"Audio".to_string()), "{id} leaves the device to the engine: it has the page");
@@ -717,6 +717,21 @@ fn the_audio_devices_are_listed() {
     r.page(Id::Appearance);
     r.page(Id::Audio);
     assert_eq!(labels(r.ui()), ["Output", "Sample rate", "Buffer size", "Capture buffer"]);
+}
+
+// The FANTOM's profile fixes its audio device: its Audio page shows the device read-only and still holds the capture length (#19).
+#[test]
+fn the_capture_buffer_is_reached_on_a_device_that_fixes_the_audio() {
+    let mut e = Fake::null();
+    e.audio.fixed = true;
+    let mut r = Rig::new("capture-fantom", Some("fantom-07"), e);
+    r.page(Id::Audio);
+    assert!(rows(r.ui())[0].off, "the fixed output is faint");
+    assert_eq!(value_of(r.ui(), "Capture buffer"), "30 s (11 MB) ›");
+    r.e.calls.clear();
+    r.press_row("Capture buffer");
+    r.choose("60 s (22 MB)");
+    assert_eq!(r.e.called("capture.buffer"), [json!({"seconds": 60.0}), json!({})]);
 }
 
 // The capture buffer (issue #19) is a row of the Audio page: it shows the engine's saved length, offers exactly the

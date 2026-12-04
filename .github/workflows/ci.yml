@@ -419,6 +419,55 @@ jobs:
         # The scanner tests deliberately crash and hang plugins in child processes.
         run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
 
+  daw-formats:
+    # The DAW plugin as VST3 and, on macOS, AU (RFC 0047 steps 3 and 4), built through clap-wrapper (OSCAIRN_DAW_FORMATS),
+    # then checked without a DAW: Steinberg's validator on Oscairn.vst3 (the plugin-vst3 test) and auval on
+    # Oscairn.component. Windows waits for the plugin core's port (RFC 0041): it is not built there yet. The bundles are
+    # kept as an artifact, unsigned, to try by hand.
+    name: daw-formats (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Configure
+        run: cmake -S . -B build-formats -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DAW_FORMATS=ON
+      - name: Build
+        run: cmake --build build-formats --target oscairn_clap oscairn_vst3 oscairn_vst3_validator ${{ runner.os == 'macOS' && 'oscairn_auv2' || '' }}
+      - name: VST3 validator
+        run: ctest --test-dir build-formats -R "^plugin-vst3$" --output-on-failure
+      - name: auval
+        if: runner.os == 'macOS'
+        # auval finds only installed units; the registrar is restarted so it sees the new folder at once (a throwaway runner)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build-formats/hosts/plugin-clap/Oscairn.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          for i in $(seq 30); do auval -a | grep -q Oscn && break; sleep 2; done
+          auval -strict -v aumu Oscr Oscn
+      - name: Keep the bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: daw-formats-${{ matrix.os }}
+          path: |
+            build-formats/hosts/plugin-clap/Oscairn.clap
+            build-formats/hosts/plugin-clap/Oscairn.vst3
+            build-formats/hosts/plugin-clap/Oscairn.component
+            build-formats/Release/Oscairn.vst3
+          if-no-files-found: ignore
+
   windows:
     # RFC 0041 (#257): what builds with MSVC so far, then its tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST
     # (the plugin host, worker and scanner, the engine and control libraries and their tests, hosts/, devices/) and
@@ -426,7 +475,8 @@ jobs:
     # OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port turns one of these back on; the list only shrinks.
     # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here pulls them
     # in. The Rust host does not link on Windows yet (dlopen, poll, mkdtemp), so the hardware tests that reach it
-    # (hardware-service, hardware-plugin) are with the POSIX parts.
+    # (hardware-service, hardware-plugin) are with the POSIX parts. The control socket's transport (Winsock AF_UNIX) builds
+    # here on its own, with its test (control-local-transport); the server and client over it come with the control library.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -477,7 +527,7 @@ jobs:
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

@@ -225,10 +225,10 @@ int main(int argc, char** argv)
         catch(const std::invalid_argument&) { refused = true; }
         check(refused && instance.status().load == Load::Ready && instance.status().performance.id == withDelay, "bytes that are no state are refused, changing nothing");
         auto newer = saved;
-        newer[4] = 2;
+        newer[4] = 3;
         refused = false;
         try { instance.setState(newer); }
-        catch(const std::invalid_argument& e) { refused = std::string(e.what()).find("version 2") != std::string::npos; }
+        catch(const std::invalid_argument& e) { refused = std::string(e.what()).find("version 3") != std::string::npos; }
         check(refused, "a state of a later version is refused, saying so");
 
         // A Performance that does not open (here: a format version this build does not read) leaves the one

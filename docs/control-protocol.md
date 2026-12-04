@@ -620,6 +620,14 @@ a same-user control interface, including native plugin loading; it is not a sand
 untrusted clients. `adopt(fd)` takes ownership of an already connected stream, allowing
 socket activation and anonymous-stream tests without a pathname listener.
 
+On Windows (RFC 0041) the transport is the same: Winsock's `AF_UNIX` `SOCK_STREAM`
+(Windows 10 1803 and later), at an absolute path, with the same framing and limits
+(`core/control/src/local_transport.h`). In place of the modes, the parent directory must be
+owned by the current user with a DACL that allows only that user and `SYSTEM`, and the
+endpoint gets that DACL of its own, protected from inheritance. The same-user trust boundary
+holds. Not yet on Windows: `apps.connect`, which is refused there, since Windows has no
+descriptor passing (`SCM_RIGHTS`) for the connection riding on its reply.
+
 The control thread calls `LocalServer::poll(monotonicNanoseconds)` regularly; the method
 never waits for socket readiness. There are at most 8 clients (and 16 apps' connections, below), 16 documents dispatched
 per client per tick, roughly 64 KiB read/written per client per tick, and 1 MiB queued

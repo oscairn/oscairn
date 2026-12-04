@@ -2919,6 +2919,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "uds_windows",
 ]
 
 [[package]]

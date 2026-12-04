@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine's control socket (docs/control-protocol.md): one compact JSON-RPC document per
-//! line over a Unix stream, as a trusted client of its path. Unlike the C++ LocalClient, a request
+//! line over a Unix stream (on Windows Winsock's AF_UNIX, as core/control/src/local_transport.h), as a trusted client of its path. Unlike the C++ LocalClient, a request
 //! that takes long never closes the connection: it stays out, the UI shows the engine busy, and its
 //! answer is taken whenever it comes. Only the socket closing ends a connection; it is then made
 //! again each second.
@@ -12,12 +12,15 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use uds_windows::UnixStream;
 
 const MAX_LINE: u64 = 2 << 20; // a setlist is at most 1 MiB; its reply, escaped, a little more
 
@@ -199,7 +202,10 @@ impl<R: Send + 'static> Client<R> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::net::UnixListener;
+    #[cfg(windows)]
+    use uds_windows::UnixListener;
     use std::sync::mpsc::{self, Receiver};
 
     pub const WAIT: Duration = Duration::from_secs(3);

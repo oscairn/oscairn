@@ -69,6 +69,10 @@ for iOS.
 
 ### One process first
 
+Since JUCE's removal this mode is gone: oscairn-ui always starts oscairn-engine and talks to it
+over the control socket, so the local transport comes before the desktop app on Windows (step 5
+of the plan on #257). What follows is the RFC as written.
+
 Steps 1 and 2 run everything in the app's process, which the code already has as a mode: the
 desktop app's engine connection is in-process when given no helper and no socket
 (`hosts/standalone/Engine.h:25`), and the engine keeps `--in-process` as an alternative to
@@ -95,7 +99,7 @@ small internal library (`core/os/`, an `oscairn_os` target) that all four call:
 | Process: spawn, terminate, wait; children die with the parent; a memory limit | `posix_spawn` with the child in its own process group (`hosts/process/EngineProcess.cpp:106`), a stdin pipe the helper watches and ends itself on (`core/clap-host/src/Discovery.cpp:178-188`), `setrlimit(RLIMIT_AS)` (`core/plugin-host/src/worker_main.cpp:29`) | `CreateProcessW`; a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` closes the group-and-pipe trick and gives the limit as the job's per-process memory limit, which covers commit rather than address space — closer to what the supervisor enforces anyway |
 | Shared memory | `shm_open` + `mmap` + `shm_unlink` (`core/plugin-host/src/WorkerHost.cpp:394`) | a page-file `CreateFileMapping` + `MapViewOfFile`; a handle, not an fd |
 | Wait and wake on one shared word | futex / `os_sync_wait_on_address` (`core/plugin-host/src/Worker.cpp:29-58`) | `WaitOnAddress` / `WakeByAddressSingle` / `WakeByAddressAll` on the same 32-bit word in shared memory: the same primitive Windows documents for exactly this |
-| Local IPC with handle passing | `AF_UNIX` `SOCK_STREAM` + `SCM_RIGHTS` (`core/control/src/local_socket.cpp`) | a named pipe under the user's pipe directory, handles passed with `DuplicateHandle` into the peer via the broker's own process, or `AF_UNIX` (which Windows supports but with no descriptor passing) if the passing can move beside the socket rather than inside it |
+| Local IPC with handle passing | `AF_UNIX` `SOCK_STREAM` + `SCM_RIGHTS` (`core/control/src/local_socket.cpp`) | `AF_UNIX` through Winsock (`core/control/src/local_transport.h`, decided below); the handle passing for `apps.connect` moves beside the socket, still to build |
 
 The framing does not change: one compact JSON document plus LF, the byte limits and the client
 cap stay as they are ([control protocol](../control-protocol.md#local-transport-and-client)).
@@ -109,13 +113,22 @@ channel — is the layer's first decision, made with a working probe of both aga
 [control protocol](../control-protocol.md#local-transport-and-client)). The rest of the layer is
 settled.
 
+Decided (#257, #167): `AF_UNIX`. The server is one nonblocking poll loop over sockets, and
+Winsock's `AF_UNIX` keeps it whole: `WSAPoll`, `send`/`recv`, the same path-based endpoint and
+the same framing, with one platform file under `local_socket.cpp` instead of a second, overlapped
+server. The Rust UI's client keeps a socket too (`uds_windows`, already in its lock file), on
+which its reader and writer threads work at once, as they cannot on one synchronous pipe handle.
+What Windows lacks is the descriptor passing and `socketpair()`: the server's wake pair goes
+through a listener of the moment whose peer is checked to be its own process, and `apps.connect`
+is refused on Windows until its connection is handed over beside the socket.
+
 ### The control endpoint's security
 
 The Unix endpoint is 0600 in a directory only the user can enter, and the server refuses an
-existing path (`core/control/include/oscairn/local_socket.h:33-34`,
-`core/control/src/local_socket.cpp:404`). The named pipe matches it with a security descriptor
-that grants read and write to the current user and to `SYSTEM` alone, denies everything else,
-and the same refuse-an-existing-endpoint rule. The same-user trust boundary of the Unix socket
+existing path (`core/control/src/local_transport.cpp`, `listen`). On Windows the parent
+directory must be owned by the current user with a DACL that allows only that user and `SYSTEM`,
+the endpoint gets the same DACL, protected from inheritance, and the same
+refuse-an-existing-endpoint rule holds. The same-user trust boundary of the Unix socket
 is kept exactly: this is a control interface, not a sandbox, and it says so in the protocol
 documentation, which gains a Windows paragraph.
 
@@ -201,8 +214,8 @@ return-what-could-not-be-done shape already handles (`applyMemoryPolicy`,
 
 ## Open questions
 
-- Named pipes with `DuplicateHandle`, or `AF_UNIX` beside a handle-passing channel: the probe
-  in the design's first section decides.
+- Named pipes with `DuplicateHandle`, or `AF_UNIX` beside a handle-passing channel: `AF_UNIX`
+  (the design's first section); how `apps.connect` hands its connection over beside it is open.
 - Whether to enable JUCE's ASIO support in the desktop app (the ASIO SDK has its own license
   terms, to check against the AGPL), and what the Settings app's Audio page shows
   when a device offers both WASAPI and ASIO.

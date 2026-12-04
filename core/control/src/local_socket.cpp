@@ -4,195 +4,36 @@
 #include "oscairn/plugin_host.h" // ServiceThread
 #include "sheredom/json.h"
 #include "JsonInput.h"
+#include "local_transport.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstdio>
-#include <cstring>
 #include <deque>
-#include <filesystem>
 #include <map>
-#include <fcntl.h>
 #include <mutex>
-#include <poll.h>
 #include <set>
 #include <stdexcept>
 #include <thread>
+#ifndef _WIN32
+#include <cstring>
+#include <fcntl.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/uio.h>
-#include <sys/un.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn
 {
     namespace
     {
-        using Clock = std::chrono::steady_clock;
-        [[noreturn]] void systemError(const char* operation)
-        { throw std::system_error(errno,std::generic_category(),operation); }
-        bool again() { return errno == EAGAIN || errno == EWOULDBLOCK; }
-        struct Timeout : std::runtime_error { Timeout() : std::runtime_error("Local RPC timed out; outcome may be unknown") {} };
-        void configure(int fd)
-        {
-            const int status=fcntl(fd,F_GETFL), flags=fcntl(fd,F_GETFD);
-            if(status<0 || flags<0 || fcntl(fd,F_SETFL,status|O_NONBLOCK)<0 || fcntl(fd,F_SETFD,flags|FD_CLOEXEC)<0)
-                systemError("configure socket");
-#ifdef SO_NOSIGPIPE
-            // An accepted socket has it from the listener already. Set again once its client has
-            // closed (which it may do before it is accepted), macOS refuses with EINVAL: what counts is that it is on.
-            int yes=1,on=0;socklen_t size=sizeof(on);
-            if(setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof(yes))<0 && (getsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&on,&size)<0 || !on))
-                systemError("SO_NOSIGPIPE");
-#endif
-        }
-        sockaddr_un address(const std::string& path)
-        {
-            sockaddr_un result{};
-            if(path.empty() || path.front()!='/' || path.find('\0')!=std::string::npos || path.size()>=sizeof(result.sun_path))
-                throw std::invalid_argument("Unix socket requires an absolute path that fits sun_path");
-            result.sun_family=AF_UNIX;
-            std::memcpy(result.sun_path,path.c_str(),path.size()+1);
-            return result;
-        }
-        ssize_t sendBytes(int fd,const char* p,size_t n)
-        {
-#ifdef MSG_NOSIGNAL
-            return ::send(fd,p,n,MSG_NOSIGNAL);
-#else
-            return ::send(fd,p,n,0);
-#endif
-        }
-        void waitFor(int fd,short events,Clock::time_point deadline)
-        {
-            for(;;)
-            {
-                const auto left=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-Clock::now()).count();
-                if(left<0)throw Timeout();
-                pollfd p{fd,events,0};
-                const auto result=::poll(&p,1,static_cast<int>(std::min<int64_t>(left+1,60000)));
-                if(result<0 && errno==EINTR)continue;
-                if(result<0)systemError("poll");
-                if(result==0)continue;
-                // Read buffered data before treating a simultaneous hangup as EOF.
-                if(p.revents&events)return;
-                if(p.revents&(POLLERR|POLLHUP|POLLNVAL))throw std::runtime_error("Local RPC disconnected");
-            }
-        }
-        void closeOnExec(int fd){const int flags=fcntl(fd,F_GETFD);if(flags>=0)fcntl(fd,F_SETFD,flags|FD_CLOEXEC);}
-        // One byte with a descriptor riding on it (SCM_RIGHTS): apps.connect's connection.
-        ssize_t sendDescriptor(int fd,const char* p,int passed)
-        {
-            iovec io{const_cast<char*>(p),1};
-            alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
-            msghdr message{};message.msg_iov=&io;message.msg_iovlen=1;message.msg_control=control;message.msg_controllen=sizeof control;
-            auto* header=CMSG_FIRSTHDR(&message);
-            header->cmsg_level=SOL_SOCKET;header->cmsg_type=SCM_RIGHTS;header->cmsg_len=CMSG_LEN(sizeof(int));
-            std::memcpy(CMSG_DATA(header),&passed,sizeof(int));
-#ifdef MSG_NOSIGNAL
-            return ::sendmsg(fd,&message,MSG_NOSIGNAL);
-#else
-            return ::sendmsg(fd,&message,0);
-#endif
-        }
-        struct Stream
-        {
-            int fd=-1;
-            std::string input,output;
-            size_t sent=0;
-            bool eof=false;
-            bool takesDescriptors=false; // a client's: a server's stream closes any sent to it
-            std::deque<std::pair<size_t,int>> descriptors; // to send, each with output's byte at that offset
-            std::deque<int> received;
-            explicit Stream(int socket,bool takes=false):fd(socket),takesDescriptors(takes)
-            {
-                try { configure(fd); } catch(...) { ::close(fd); fd=-1; throw; }
-            }
-            ~Stream(){close();}
-            void close()
-            {
-                if(fd>=0)::close(fd);
-                fd=-1;input.clear();output.clear();sent=0;
-                for(const auto& d:descriptors)::close(d.second);
-                for(int d:received)::close(d);
-                descriptors.clear();received.clear();
-            }
-            size_t queue(std::string_view line) // where the line starts in output
-            {
-                if(line.size()+1>LocalServer::maxQueuedBytes-(output.size()-sent))
-                    throw std::runtime_error("Local RPC output queue full");
-                if(sent){output.erase(0,sent);for(auto& d:descriptors)d.first-=sent;sent=0;}
-                const auto at=output.size();
-                output.append(line);output+='\n';
-                return at;
-            }
-            void flush()
-            {
-                size_t budget=65536;
-                while(fd>=0 && sent<output.size() && budget)
-                {
-                    size_t n=std::min(budget,output.size()-sent);int passed=-1;
-                    if(!descriptors.empty())
-                    {
-                        if(descriptors.front().first==sent){passed=descriptors.front().second;n=1;}
-                        else n=std::min(n,descriptors.front().first-sent);
-                    }
-                    const auto written=passed<0?sendBytes(fd,output.data()+sent,n):sendDescriptor(fd,output.data()+sent,passed);
-                    if(written<0 && errno==EINTR)continue;
-                    if(written<0 && again())return;
-                    if(written<=0)throw std::runtime_error("Local RPC write disconnected");
-                    if(passed>=0){::close(passed);descriptors.pop_front();}
-                    sent+=static_cast<size_t>(written);budget-=static_cast<size_t>(written);
-                }
-                if(sent==output.size()){output.clear();sent=0;}
-            }
-            // Reads at most one chunk; limit includes the newline delimiter. Callers
-            // consume complete lines before requesting more bytes.
-            bool read(size_t limit)
-            {
-                if(eof)return false;
-                if(input.size()>=limit)throw std::runtime_error("Local RPC message too large");
-                std::array<char,4096> buffer;
-                iovec io{buffer.data(),std::min(buffer.size(),limit-input.size())};
-                alignas(cmsghdr) char control[CMSG_SPACE(4*sizeof(int))];
-                msghdr message{};
-                ssize_t n;
-                do
-                {
-                    message=msghdr{};message.msg_iov=&io;message.msg_iovlen=1;message.msg_control=control;message.msg_controllen=sizeof control;
-#ifdef MSG_CMSG_CLOEXEC
-                    n=::recvmsg(fd,&message,MSG_CMSG_CLOEXEC);
-#else
-                    n=::recvmsg(fd,&message,0);
-#endif
-                } while(n<0 && errno==EINTR);
-                if(n<0 && again())return false;
-                if(n<0)systemError("recv");
-                if(message.msg_controllen>0)
-                    for(auto* header=CMSG_FIRSTHDR(&message);header;header=CMSG_NXTHDR(&message,header))
-                        if(header->cmsg_level==SOL_SOCKET && header->cmsg_type==SCM_RIGHTS)
-                            for(size_t i=0;i<(header->cmsg_len-CMSG_LEN(0))/sizeof(int);++i)
-                            {
-                                int passed;std::memcpy(&passed,CMSG_DATA(header)+i*sizeof(int),sizeof(int));
-                                closeOnExec(passed);
-                                if(takesDescriptors && received.size()<8)received.push_back(passed);else ::close(passed);
-                            }
-                if(n==0){eof=true;return false;}
-                input.append(buffer.data(),static_cast<size_t>(n));return true;
-            }
-            bool line(std::string& result)
-            {
-                const auto newline=input.find('\n');
-                if(newline==std::string::npos)return false;
-                result=input.substr(0,newline);input.erase(0,newline+1);return true;
-            }
-        };
+        using local::Clock;
+        using local::Stream;
+        using local::Timeout;
+        static_assert(local::maxQueuedBytes==LocalServer::maxQueuedBytes);
         using detail::quote;
         using detail::member;
         using Document=std::unique_ptr<json_value_s,decltype(&std::free)>;
@@ -252,9 +93,9 @@ namespace oscairn
     struct LocalServer::Impl
     {
         Control& control;
-        int listener=-1;
+        local::Socket listener=local::none;
         std::string path;
-        dev_t device=0;ino_t inode=0;
+        local::Identity endpoint;
         // Held by the control thread through poll(), but while it runs a request; the helper takes it
         // to answer while that request runs on (help()), as do the relay's calls from either thread.
         std::recursive_mutex transport;
@@ -267,10 +108,10 @@ namespace oscairn
             uint32_t pings=0,answered=0; uint64_t silentSince=0; // a ping unanswered since then, or 0
             std::vector<std::string> notices; // relayed to it, sent with its notifications
             // apps.connect's: a copy of the other end, held until this connection speaks (see connect).
-            int kept=-1; uint64_t keptSince=0; bool spoke=false;
+            local::Socket kept=local::none; uint64_t keptSince=0; bool spoke=false;
             bool held=false; // a line the helper may not answer waits, with the rest after it, for the control thread
-            Peer(int fd,Control& c,uint64_t n):stream(fd),rpc(c),id(n){}
-            ~Peer(){if(kept>=0)::close(kept);}
+            Peer(local::Socket fd,Control& c,uint64_t n):stream(fd),rpc(c),id(n){}
+            ~Peer(){local::closeSocket(kept);}
             void notice(std::string_view method,const std::string& params){notices.push_back("{\"jsonrpc\":\"2.0\",\"method\":"+quote(method)+",\"params\":"+params+'}');}
         };
         std::vector<std::unique_ptr<Peer>> peers;
@@ -285,7 +126,7 @@ namespace oscairn
         std::map<std::string,uint64_t> launchesGone;
         static constexpr uint64_t appGrace=3000000000;
         uint32_t nextRequest=1;
-        int passing=-1; // the descriptor apps.connect is answered with, until it is queued
+        local::Socket passing=local::none; // the descriptor apps.connect is answered with, until it is queued
         struct Pending { uint64_t asker,answerer; };
         std::map<uint32_t,Pending> requests;
         struct Relay final : AppRelay
@@ -300,24 +141,30 @@ namespace oscairn
             Peer* find(const std::function<bool(const Peer&)>& match)
             {
                 Peer* found=nullptr; // the newest: an app restarted replaces its last connection
-                for(auto* list:{&s.peers,&s.joining})for(auto& p:*list)if(p->stream.fd>=0 && match(*p))found=p.get();
+                for(auto* list:{&s.peers,&s.joining})for(auto& p:*list)if(p->stream.open() && match(*p))found=p.get();
                 return found;
             }
             std::string connect(JsonRpc& rpc,const std::string& named,std::optional<uint32_t> permissions) override
             {
+#ifdef _WIN32
+                // shortcut: no SCM_RIGHTS on Windows, so apps.connect is refused there; handing the connection over
+                // (DuplicateHandle, or a second channel) comes with the apps' hosting on Windows (RFC 0041, #167).
+                (void)rpc;(void)named;(void)permissions;
+                throw std::invalid_argument("apps.connect: handing a connection over is not on Windows yet");
+#else
                 std::lock_guard lock(s.transport);
                 auto& from=of(rpc);
                 const auto app=named.empty()?from.app:named; // an app's own, unnamed
                 if(app.empty())throw std::invalid_argument("apps.connect names the app");
                 if(!from.app.empty() && app!=from.app)throw std::invalid_argument("An app asks for connections for itself only");
                 if(!from.app.empty() && permissions)throw std::invalid_argument("An app's connections keep its own permissions");
-                if(s.passing>=0)throw std::invalid_argument("One connection per request");
+                if(s.passing!=local::none)throw std::invalid_argument("One connection per request");
                 size_t apps=0;
                 for(auto* list:{&s.peers,&s.joining})for(auto& p:*list)apps+=!p->app.empty();
                 if(apps>=maxAppClients)throw std::invalid_argument("Too many app connections");
                 int fds[2];
                 if(::socketpair(AF_UNIX,SOCK_STREAM,0,fds)<0)throw std::invalid_argument(std::string("Cannot make a connection: ")+std::strerror(errno));
-                closeOnExec(fds[1]);
+                if(const int flags=::fcntl(fds[1],F_GETFD);flags>=0)::fcntl(fds[1],F_SETFD,flags|FD_CLOEXEC);
                 std::unique_ptr<Peer> peer;
                 try{peer=std::make_unique<Peer>(fds[0],s.control,s.nextPeer++);}catch(...){::close(fds[1]);throw;}
                 peer->app=app;peer->rpc.app(app);peer->main=from.app.empty();peer->host=from.app.empty()?from.id:from.host;
@@ -330,6 +177,7 @@ namespace oscairn
                 peer->rpc.restrict(from.app.empty()?permissions.value_or(0):from.rpc.permissions().value_or(0)); // the host's grant; none when it gives none
                 s.joining.push_back(std::move(peer));s.passing=fds[1];
                 return "{\"app\":"+quote(app)+'}';
+#endif
             }
             std::string request(JsonRpc& rpc,const std::string& app,const std::string& action,const std::string& argument) override
             {
@@ -381,7 +229,7 @@ namespace oscairn
             std::function<void()> wake;
             std::mutex mutex;std::condition_variable armedOrStopping;
             std::vector<pollfd> watched;bool armed=false,stopping=false;
-            int pipe[2]{-1,-1};
+            local::Socket pipe[2]{local::none,local::none};
             ServiceThread thread; // off the audio path, its stack unlocked (RFC 0025)
             void run()
             {
@@ -394,17 +242,17 @@ namespace oscairn
                         fds=watched;
                     }
                     fds.push_back({pipe[0],POLLIN,0});
-                    if(::poll(fds.data(),nfds_t(fds.size()),-1)<0)continue; // EINTR
-                    if(fds.back().revents){char drain[64];while(::read(pipe[0],drain,sizeof drain)>0){}continue;} // the set changed: look again
+                    if(local::poll(fds.data(),fds.size(),-1)<0)continue; // EINTR
+                    if(fds.back().revents){char drain[64];while(::recv(pipe[0],drain,int(sizeof drain),0)>0){}continue;} // the set changed: look again
                     {std::lock_guard lock(mutex);armed=false;}
                     wake();
                 }
             }
-            void signal(){const char byte=0;[[maybe_unused]] const auto n=::write(pipe[1],&byte,1);} // a full pipe has a byte to read already
+            void signal(){const char byte=0;[[maybe_unused]] const auto n=local::sendBytes(pipe[1],&byte,1);} // a full pipe has a byte to read already
             ~Watch()
             {
                 if(thread.joinable()){{std::lock_guard lock(mutex);stopping=true;}armedOrStopping.notify_one();signal();thread.join();}
-                for(int fd:pipe)if(fd>=0)::close(fd);
+                for(auto fd:pipe)local::closeSocket(fd);
             }
         };
         std::unique_ptr<Watch> watch;
@@ -425,11 +273,11 @@ namespace oscairn
         std::timed_mutex gate;bool gateTried=false,gateHeld=false; // the helper's, for one pass of serve()
         void answer(Peer& peer,const std::optional<std::string>& reply)
         {
-            const int passed=std::exchange(passing,-1);
-            if(!reply){if(passed>=0)::close(passed);return;}
+            const auto passed=std::exchange(passing,local::none);
+            if(!reply){local::closeSocket(passed);return;}
             size_t at=0;
-            try{at=peer.stream.queue(*reply);}catch(...){if(passed>=0)::close(passed);throw;}
-            if(passed>=0)peer.stream.descriptors.push_back({at,passed}); // apps.connect's connection, with its reply
+            try{at=peer.stream.queue(*reply);}catch(...){local::closeSocket(passed);throw;}
+            if(passed!=local::none)peer.stream.descriptors.push_back({at,passed}); // apps.connect's connection, with its reply
         }
         // Dispatches one of peer's requests on the control thread, `lock` (transport) let go meanwhile.
         std::optional<std::string> run(Peer& peer,const std::string& line,std::unique_lock<std::recursive_mutex>& lock)
@@ -499,17 +347,17 @@ namespace oscairn
         }
         void accept(std::vector<std::unique_ptr<Peer>>& into)
         {
-            if(listener<0)return;
+            if(listener==local::none)return;
             for(size_t i=0;i<maxClients;++i)
             {
                 const auto fd=::accept(listener,nullptr,nullptr);
-                if(fd<0 && errno==EINTR)continue;
-                if(fd<0 && again())break;
+                if(fd==local::none && local::interrupted())continue;
+                if(fd==local::none && local::again())break;
                 // ECONNABORTED, EMFILE and the like belong to that connection: never stop the engine.
-                if(fd<0){std::fprintf(stderr,"oscairn: accept: %s\n",std::strerror(errno));break;}
+                if(fd==local::none){std::fprintf(stderr,"oscairn: accept: %s\n",local::lastError().message().c_str());break;}
                 try{
-                    auto counts=[](const auto& p){return p->app.empty() && p->stream.fd>=0;}; // a client gone during a long request is not let go of until it ends
-                    if(size_t(std::count_if(peers.begin(),peers.end(),counts)+std::count_if(joining.begin(),joining.end(),counts))>=maxClients){::close(fd);continue;}
+                    auto counts=[](const auto& p){return p->app.empty() && p->stream.open();}; // a client gone during a long request is not let go of until it ends
+                    if(size_t(std::count_if(peers.begin(),peers.end(),counts)+std::count_if(joining.begin(),joining.end(),counts))>=maxClients){local::closeSocket(fd);continue;}
                     into.push_back(std::make_unique<Peer>(fd,control,nextPeer++));into.back()->rpc.relayApps(&relay);}
                 catch(const std::exception& e){std::fprintf(stderr,"oscairn: a new control client: %s\n",e.what());}
             }
@@ -523,7 +371,7 @@ namespace oscairn
             std::map<uint64_t,std::vector<std::string>> status;
             for(auto* list:{&peers,&joining})
                 for(const auto& p:*list)
-                    if(p->main && p->stream.fd>=0)
+                    if(p->main && p->stream.open())
                         status[p->host].push_back("{\"app\":"+quote(p->app)+",\"silent\":"+std::to_string(p->silentSince && !served && now>p->silentSince?(now-p->silentSince)/1000000:0)+'}');
             for(auto* list:{&peers,&joining})
                 for(auto& p:*list)
@@ -552,7 +400,7 @@ namespace oscairn
                 for(size_t i=0;i<list->size();++i) // the relay may add to joining meanwhile
                 {
                     auto& peer=*(*list)[i];auto& stream=peer.stream;
-                    if(&peer==runner || stream.fd<0)continue;
+                    if(&peer==runner || !stream.open())continue;
                     try
                     {
                         size_t requests=0,reads=0;std::string line;
@@ -578,7 +426,7 @@ namespace oscairn
                 for(auto& peer:*list)
                 {
                     auto& stream=peer->stream;
-                    if(stream.fd<0 || peer.get()==runner)continue;
+                    if(!stream.open() || peer.get()==runner)continue;
                     try{if(!stream.eof)for(const auto& n:peer->notices)stream.queue(n);peer->notices.clear();stream.flush();
                         if(stream.eof && stream.input.find('\n')==std::string::npos && stream.output.empty())stream.close();} // gone: its place free for a client connecting meanwhile
                     catch(const std::exception&){stream.close();}
@@ -596,12 +444,12 @@ namespace oscairn
                 {
                     serve();
                     std::vector<pollfd> fds;
-                    if(listener>=0)fds.push_back({listener,POLLIN,0});
+                    if(listener!=local::none)fds.push_back({listener,POLLIN,0});
                     for(auto* list:{&peers,&joining})
                         for(const auto& p:*list)
-                            if(p->stream.fd>=0 && p.get()!=runner)fds.push_back({p->stream.fd,short((p->stream.eof || p->held?0:POLLIN)|(p->stream.output.empty()?0:POLLOUT)),0});
+                            if(p->stream.open() && p.get()!=runner)fds.push_back({p->stream.fd,short((p->stream.eof || p->held?0:POLLIN)|(p->stream.output.empty()?0:POLLOUT)),0});
                     lock.unlock();
-                    ::poll(fds.data(),nfds_t(fds.size()),10); // the pings' clock, and a closed fd, end it too
+                    local::poll(fds.data(),fds.size(),10); // the pings' clock, and a closed fd, end it too
                     lock.lock();
                 }
             }
@@ -619,7 +467,7 @@ namespace oscairn
             const auto* main=relay.find([&](const Peer& p){return p.main && p.app==app;});
             if(!main){ended.push_back(app);return;} // nobody to tell: the host's memory.closed, or the connections' end, is all there is
             std::vector<uint64_t> had;
-            for(auto* list:{&peers,&joining})for(const auto& p:*list)if(p->app==app && p->stream.fd>=0)had.push_back(p->id);
+            for(auto* list:{&peers,&joining})for(const auto& p:*list)if(p->app==app && p->stream.open())had.push_back(p->id);
             endings.push_back({app,main->id,main->host,had});
             advanceEndings();
         }
@@ -655,10 +503,8 @@ namespace oscairn
             {std::lock_guard g(runMutex);stopping=true;}
             runStarted.notify_one();helper.join();
             watch.reset(); // before the sockets it watches close
-            if(listener>=0)::close(listener);
-            struct stat info{};
-            if(!path.empty() && lstat(path.c_str(),&info)==0 && S_ISSOCK(info.st_mode) && info.st_dev==device && info.st_ino==inode)
-                ::unlink(path.c_str());
+            local::closeSocket(listener);
+            local::removeEndpoint(path,endpoint);
         }
     };
     LocalServer::LocalServer(Control& c):impl_(std::make_unique<Impl>(c)){}
@@ -672,33 +518,15 @@ namespace oscairn
     void LocalServer::listen(const std::string& path)
     {
         auto& s=*impl_;
-        if(s.listener>=0 || !s.path.empty())throw std::logic_error("Local server already bound");
-        const auto addr=address(path);
-        struct stat parent{},existing{};
-        const auto directory=std::filesystem::path(path).parent_path().string();
-        if(lstat(directory.c_str(),&parent)<0)systemError("socket parent directory");
-        if(!S_ISDIR(parent.st_mode) || parent.st_uid!=geteuid() || (parent.st_mode&077)!=0)
-            throw std::runtime_error("Socket parent must be a private directory owned by this user: " + directory);
-        if(lstat(path.c_str(),&existing)==0)throw std::runtime_error("Socket path already exists; refusing to replace it: " + path);
-        if(errno!=ENOENT)systemError("socket path");
-        const int fd=::socket(AF_UNIX,SOCK_STREAM,0);
-        if(fd<0)systemError("socket");
-        try
-        {
-            configure(fd);
-            if(::bind(fd,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))<0)throw BindError(errno,path);
-            s.path=path;
-            if(lstat(path.c_str(),&existing)<0)systemError("stat bound socket");
-            s.device=existing.st_dev;s.inode=existing.st_ino;
-            if(::chmod(path.c_str(),0600)<0 || ::listen(fd,static_cast<int>(maxClients))<0)systemError("listen Unix socket");
-            s.listener=fd;
-        }
-        catch(...){::close(fd);throw;}
+        if(s.listener!=local::none || !s.path.empty())throw std::logic_error("Local server already bound");
+        try{s.listener=local::listen(path,static_cast<int>(maxClients),s.endpoint);}
+        catch(const local::BindFailed& e){throw BindError(e.code(),path);}
+        s.path=path;
     }
-    bool LocalServer::adopt(int fd)
+    bool LocalServer::adopt(LocalSocket fd)
     {
         auto& s=*impl_;
-        if(size_t(std::count_if(s.peers.begin(),s.peers.end(),[](const auto& p){return p->app.empty();}))>=maxClients){::close(fd);return false;}
+        if(size_t(std::count_if(s.peers.begin(),s.peers.end(),[](const auto& p){return p->app.empty();}))>=maxClients){local::closeSocket(fd);return false;}
         s.peers.push_back(std::make_unique<Impl::Peer>(fd,s.control,s.nextPeer++));s.peers.back()->rpc.relayApps(&s.relay);return true;
     }
     void LocalServer::watch(std::function<void()> wake)
@@ -706,9 +534,8 @@ namespace oscairn
         auto& s=*impl_;
         if(s.watch)throw std::logic_error("Local server already watched");
         auto w=std::make_unique<Impl::Watch>();w->wake=std::move(wake);
-        if(::socketpair(AF_UNIX,SOCK_STREAM,0,w->pipe)<0)systemError("socketpair");
-        for(int fd:w->pipe)configure(fd);
-        w->watched.push_back({s.listener,POLLIN,0});w->armed=s.listener>=0;
+        local::socketPair(w->pipe);
+        w->watched.push_back({s.listener,POLLIN,0});w->armed=s.listener!=local::none;
         w->thread=ServiceThread([w=w.get()]{w->run();});
         s.watch=std::move(w);
     }
@@ -748,10 +575,10 @@ namespace oscairn
         // so its end closed is seen.
         // shortcut: a host that leaves apps.connect's reply unread past 5 s can still lose the connection; a receipt from the client would close that.
         for(auto& peer:s.peers)
-            if(peer->kept>=0)
+            if(peer->kept!=local::none)
             {
                 if(!peer->keptSince)peer->keptSince=now;
-                else if(peer->spoke || now<peer->keptSince || now-peer->keptSince>=5000000000){::close(peer->kept);peer->kept=-1;}
+                else if(peer->spoke || now<peer->keptSince || now-peer->keptSince>=5000000000){local::closeSocket(peer->kept);peer->kept=local::none;}
             }
         s.advanceEndings();
         s.heartbeat(s.clock()); // past a long request, poll()'s own time is stale
@@ -760,7 +587,7 @@ namespace oscairn
         for(auto& peer:s.peers)
         {
             auto& stream=peer->stream;
-            if(stream.fd<0)continue;
+            if(!stream.open())continue;
             try
             {
                 // End of a write-half: finish queued complete requests/responses first.
@@ -777,10 +604,10 @@ namespace oscairn
             }
             catch(const std::exception&){stream.close();} // failure isolates this client
         }
-        for(const auto& peer:s.peers)if(peer->stream.fd<0 && peer->rpc.attached() && !peer->rpc.released())s.abandoned=true;
+        for(const auto& peer:s.peers)if(!peer->stream.open() && peer->rpc.attached() && !peer->rpc.released())s.abandoned=true;
         // A request to a connection that closed is canceled for its asker (the next poll says so).
         for(const auto& peer:s.peers)
-            if(peer->stream.fd<0)
+            if(!peer->stream.open())
                 std::erase_if(s.requests,[&](const auto& r){
                     if(r.second.answerer==peer->id)
                         if(auto* asker=s.relay.find([&](const Impl::Peer& p){return p.id==r.second.asker;}))
@@ -789,19 +616,19 @@ namespace oscairn
         // Timed by the clock, not poll()'s start: a long request (a load) may have run since, closing a
         // connection on the helper thread meanwhile.
         const auto gone=s.clock();
-        for(const auto& peer:s.peers)if(peer->stream.fd<0)
+        for(const auto& peer:s.peers)if(!peer->stream.open())
         {
             if(!peer->app.empty())s.appsGone.emplace(peer->app,gone);
             for(const auto& app:peer->rpc.launched())s.launchesGone.emplace(app,gone);
         }
-        std::erase_if(s.peers,[](const auto& peer){return peer->stream.fd<0;});
+        std::erase_if(s.peers,[](const auto& peer){return !peer->stream.open();});
         auto release=[&](std::map<std::string,uint64_t>& apps,bool launches)
         {
             for(auto it=apps.begin();it!=apps.end();)
             {
                 const auto& app=it->first;
                 auto holds=[&](const auto& p){return p->app==app || (launches && std::ranges::find(p->rpc.launched(),app)!=p->rpc.launched().end());};
-                auto connected=[&](const auto& list){return std::any_of(list.begin(),list.end(),[&](const auto& p){return holds(p) && p->stream.fd>=0;});};
+                auto connected=[&](const auto& list){return std::any_of(list.begin(),list.end(),[&](const auto& p){return holds(p) && p->stream.open();});};
                 const bool back=connected(s.peers) || connected(s.joining);
                 if(!back && gone>=it->second && gone-it->second<Impl::appGrace){++it;continue;}
                 if(!back)s.control.appClosed(app); // the engine's own thread, as every request's
@@ -889,29 +716,16 @@ namespace oscairn
     void LocalClient::disconnect()noexcept{impl_->stream.reset();impl_->messages.clear();impl_->messageBytes=impl_->notices=0;impl_->unanswered.clear();impl_->abandoned.clear();}
     LocalClient::Waits LocalClient::waits()const{return impl_->waits;}
     bool LocalClient::connected()const{return impl_->stream && !impl_->stream->eof;}
-    void LocalClient::adopt(int fd){disconnect();impl_->stream=std::make_unique<Stream>(fd,true);}
-    int LocalClient::takeDescriptor()
+    void LocalClient::adopt(LocalSocket fd){disconnect();impl_->stream=std::make_unique<Stream>(fd,true);}
+    LocalSocket LocalClient::takeDescriptor()
     {
-        if(!impl_->stream || impl_->stream->received.empty())return -1;
-        const int fd=impl_->stream->received.front();impl_->stream->received.pop_front();return fd;
+        if(!impl_->stream || impl_->stream->received.empty())return local::none;
+        const auto fd=impl_->stream->received.front();impl_->stream->received.pop_front();return fd;
     }
     void LocalClient::connect(const std::string& path,unsigned timeoutMs)
     {
-        disconnect();const auto addr=address(path);
-        const int fd=::socket(AF_UNIX,SOCK_STREAM,0);if(fd<0)systemError("socket");
-        adopt(fd);
-        try
-        {
-            if(::connect(fd,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))<0)
-            {
-                if(errno!=EINPROGRESS && !again())systemError("connect Unix socket");
-                waitFor(fd,POLLOUT,Clock::now()+std::chrono::milliseconds(timeoutMs));
-                int error=0;socklen_t size=sizeof(error);
-                if(getsockopt(fd,SOL_SOCKET,SO_ERROR,&error,&size)<0)systemError("connect status");
-                if(error){errno=error;systemError("connect Unix socket");}
-            }
-        }
-        catch(...){disconnect();throw;}
+        disconnect();
+        adopt(local::connect(path,timeoutMs));
     }
     void LocalClient::poll()
     {
@@ -946,7 +760,7 @@ namespace oscairn
         try
         {
             auto& stream=*impl_->stream;stream.queue(request);impl_->unanswered.insert(id);
-            while(!stream.output.empty()){stream.flush();if(!stream.output.empty())waitFor(stream.fd,POLLOUT,deadline);}
+            while(!stream.output.empty()){stream.flush();if(!stream.output.empty())local::waitFor(stream.fd,POLLOUT,deadline);}
             return id;
         }
         catch(...){disconnect();throw;}
@@ -967,7 +781,7 @@ namespace oscairn
                     {
                         auto result=std::move(*it);impl_->messageBytes-=result.size();impl_->messages.erase(it);return result;
                     }
-                waitFor(impl_->stream->fd,POLLIN,deadline);
+                local::waitFor(impl_->stream->fd,POLLIN,deadline);
             }
         }
         // Slow is not gone: the connection stays, and the reply, should it come, is dropped.

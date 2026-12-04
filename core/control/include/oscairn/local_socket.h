@@ -2,6 +2,7 @@
 #pragma once
 #include "oscairn/control.h"
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -9,7 +10,12 @@
 
 namespace oscairn
 {
-    /// Unix-domain stream transport for JSON-RPC. All methods belong to the control
+#ifdef _WIN32
+    using LocalSocket = std::uintptr_t; // a Winsock SOCKET
+#else
+    using LocalSocket = int;
+#endif
+    /// Unix-domain stream transport for JSON-RPC (on Windows, Winsock's AF_UNIX: src/local_transport.h). All methods belong to the control
     /// thread. poll() never waits; neither audio nor MIDI callbacks call this class.
     /// A request that runs long (a Performance's load) holds the control thread; meanwhile a
     /// thread of the server's own answers the other clients: session.hello and apps.* run, the
@@ -20,12 +26,12 @@ namespace oscairn
     {
     public:
         /// Identifies the bind syscall failure, separately from path validation or
-        /// subsequent permission/listen failures. Preserves the original errno.
+        /// subsequent permission/listen failures. Preserves the original errno (WSAGetLastError() on Windows).
         class BindError : public std::system_error
         {
         public:
-            BindError(int error, const std::string& path)
-                : std::system_error(error, std::generic_category(), "bind Unix socket " + path) {}
+            BindError(std::error_code error, const std::string& path)
+                : std::system_error(error, "bind Unix socket " + path) {}
         };
         static constexpr size_t maxClients = 8;
         static constexpr size_t maxAppClients = 16; // apps' connections (RFC 0022), counted apart
@@ -35,11 +41,12 @@ namespace oscairn
         ~LocalServer();
         LocalServer(const LocalServer&) = delete;
         LocalServer& operator=(const LocalServer&) = delete;
-        /// Parent directory must be owned by this user and private (0700). Never
-        /// replaces an existing endpoint. Socket is 0600; no TCP listener exists.
+        /// Parent directory must be owned by this user and private (0700; on Windows a DACL that allows
+        /// only this user and SYSTEM). Never replaces an existing endpoint. Socket is 0600 (the same
+        /// DACL); no TCP listener exists.
         void listen(const std::string& path);
         /// Takes ownership even on refusal/failure. Also supports socket activation.
-        bool adopt(int connectedSocket);
+        bool adopt(LocalSocket connectedSocket);
         void poll(uint64_t monotonicNanoseconds);
         /// Answer as soon as a request arrives: a thread of the server's own waits on the socket
         /// and calls `wake` (on that thread) when the listener or a client has something for
@@ -68,7 +75,7 @@ namespace oscairn
         LocalClient(const LocalClient&) = delete;
         LocalClient& operator=(const LocalClient&) = delete;
         void connect(const std::string& path, unsigned timeoutMs = 1000);
-        void adopt(int connectedSocket); // takes ownership; drops previous connection
+        void adopt(LocalSocket connectedSocket); // takes ownership; drops previous connection
         void disconnect() noexcept;
         bool connected() const;
         /// params must be an encoded JSON object. Returns the complete response,
@@ -92,8 +99,8 @@ namespace oscairn
         void poll();
         std::vector<std::string> takeNotifications();
         /// A descriptor that came with what was read (apps.connect's connection), or -1. The
-        /// caller owns it; it is close-on-exec.
-        int takeDescriptor();
+        /// caller owns it; it is close-on-exec. Never one on Windows yet (apps.connect is refused there).
+        LocalSocket takeDescriptor();
     private:
         struct Impl;
         std::unique_ptr<Impl> impl_;

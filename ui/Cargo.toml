@@ -24,6 +24,10 @@ libc = "0.2"
 slint = { version = "=1.18.1", default-features = false, features = ["unstable-winit-030"] }
 objc2 = "0.5"
 
+# Windows: the engine's control socket is Winsock's AF_UNIX (core/control/src/local_transport.h), which std does not wrap.
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1"
+
 [build-dependencies]
 slint-build = "=1.18.1"
 

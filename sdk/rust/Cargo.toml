@@ -1,0 +1,9 @@
+# The Rust plugin SDK (RFC 0048's SDK, layer 3; issue 403): the oscairn-plugin crate and its example plugins. Its own
+# workspace and lock, built offline: the only dependencies are the CLAP bindings the Rust host vendors.
+[workspace]
+resolver = "2"
+members = ["oscairn-plugin", "examples/gain", "examples/sine"]
+
+[profile.release]
+lto = true
+codegen-units = 1

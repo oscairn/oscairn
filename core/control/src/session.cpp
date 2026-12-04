@@ -814,6 +814,7 @@ namespace oscairn
         graph_.service();
         tendResidents(); // instances kept warm: serviced once a second, let go when stale or when memory runs short
         if( prepared_ ) prepared_->next->service(); // its plugins' main-thread callbacks while it waits
+        for( const auto& p : preparedMore_ ) p->next->service(); // the further prepared entries' too (issue 475)
         fade(); // a change over the CPU budget: the last Performance's tail fading out fast
         ringOut();
         retireSounds(); // RFC 0021: outgoing sounds beside the incoming ones go once idle
@@ -1035,7 +1036,7 @@ namespace oscairn
         if( rate == sampleRate_ ) return;
         const AudioPause::Hold hold( pause_ );
         // Loaded at the old rate and not playing: let go, loaded again when asked for.
-        prepared_.reset(); preparedOpportunistic_ = false;
+        prepared_.reset(); preparedOpportunistic_ = false; preparedMore_.clear();
         letGo( []( const Free& ) { return true; } );
         transport_.setSampleRate( rate );
         recorder_.setSampleRate( rate );

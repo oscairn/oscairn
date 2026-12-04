@@ -75,6 +75,8 @@ namespace oscairn
         void loadPerformance(const std::string& directory, bool fresh = false) override;
         void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
+        std::vector<bool> preparePerformances(const std::vector<std::string>& directories) override;
+        std::vector<bool> performanceWarmth(const std::vector<std::string>& directories) const override;
         PerformanceInfo performanceInfo() const override;
         void setPerformanceInfo(const PerformanceInfo& info) override;
         LibraryResult libraryQuery(const LibraryQuery& query) override;

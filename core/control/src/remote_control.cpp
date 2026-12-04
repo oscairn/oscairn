@@ -610,6 +610,14 @@ namespace oscairn
     bool RemoteControl::preparePerformance(const std::string& directory) {
         auto d=impl_->call("performance.prepare","{\"directory\":"+quote(directory)+'}',30000);return boolean(field(field(d.get(),"result"),"prepared"));
     }
+    std::vector<bool> RemoteControl::preparePerformances(const std::vector<std::string>& directories) {
+        auto r=impl_->call("performance.prepare","{\"directories\":"+quoted(directories)+'}',30000);auto h=field(field(r.get(),"result"),"held");
+        std::vector<bool> held;for(auto v:array(h))held.push_back(boolean(v));return held;
+    }
+    std::vector<bool> RemoteControl::performanceWarmth(const std::vector<std::string>& directories) const {
+        auto r=impl_->call("performance.warmth","{\"directories\":"+quoted(directories)+'}',30000);auto w=field(field(r.get(),"result"),"warm");
+        std::vector<bool> warm;for(auto v:array(w))warm.push_back(boolean(v));return warm;
+    }
     namespace {
         std::vector<std::string> strings(V v){std::vector<std::string> out;for(auto e:array(v))out.push_back(string(e));return out;}
         std::string quoted(const std::vector<std::string>& values){std::string out="[";for(const auto& v:values){if(out.size()>1)out+=',';out+=quote(v);}return out+']';}

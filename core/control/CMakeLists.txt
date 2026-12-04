@@ -418,6 +418,12 @@ set_tests_properties(control-performance PROPERTIES TIMEOUT 60)
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set_tests_properties(control-performance PROPERTIES TIMEOUT 600) # 58 to 59 s in CI's ThreadSanitizer job
 endif()
+# Issue 475, engine part: Performances prepared ahead in a list, used by the open that matches them.
+add_executable(oscairn-warmth-test tests/warmth.cpp)
+target_include_directories(oscairn-warmth-test PRIVATE ../clap-host/tests)
+target_link_libraries(oscairn-warmth-test PRIVATE oscairn_control_json)
+add_test(NAME control-warmth COMMAND oscairn-warmth-test $<TARGET_FILE:oscairn_basic_synth>)
+set_tests_properties(control-warmth PROPERTIES TIMEOUT 60)
 # The Performance-switch tests load and render many instances; a sanitizer slows that several
 # times over (control-performance-switch-workers took 183 s in a local ThreadSanitizer build).
 set(switch_timeout 120)

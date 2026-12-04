@@ -416,6 +416,21 @@ namespace oscairn
         // still prepared, as opportunistic data let go first, when free memory allows. Empty: lets go of the
         // prepared one; preparing another or loading any other Performance does too.
         virtual bool preparePerformance(const std::string& directory) = 0;
+        // Several Performances prepared ahead at once (issue 475), the list the UI gives, nearest
+        // first: the first is the committed next entry as above, the rest are held as opportunistic
+        // data, the farthest given up first. The list is the neighbor set: an entry it does not name
+        // is no longer a neighbor and is let go, and an open takes the entry that matches it. An
+        // entry that would not fit beside what is committed and held so far is not prepared, nor any
+        // after it. Returns, for each, whether it is held prepared. Default: one at a time.
+        virtual std::vector<bool> preparePerformances(const std::vector<std::string>& directories) {
+            std::vector<bool> held; for(const auto& d : directories) held.push_back(preparePerformance(d)); return held;
+        }
+        // Whether each Performance is warm (issue 475): held prepared above, or the open one, whose
+        // instances are resident while it plays. Only what an open would really reuse: a prepared
+        // entry read from a folder saved over since is not warm, and an open of it reads it again.
+        virtual std::vector<bool> performanceWarmth(const std::vector<std::string>& directories) const {
+            (void)directories; return std::vector<bool>(directories.size(), false);
+        }
         // The Performance's own details (format 3's info block, RFC 0021): saved with it, read
         // by the library. The ID is made on the first save and kept.
         // color: "#rrggbb", or empty for none; how lists and setlists show it.

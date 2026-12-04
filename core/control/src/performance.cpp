@@ -900,6 +900,12 @@ void Session::openPerformance(const std::string& directory) {
     // Prepared ahead (RFC 0021), the cue only publishes it; another one prepared is let go first.
     auto prepared=std::move(prepared_);preparedOpportunistic_=false;
     if(prepared && (fresh_ || prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset(); // a fresh load reads its own
+    // Issue 475: the further entries are the list the UI gave, nearest first; the open takes the
+    // first that matches it, so a switch back is no slower than the next slot. The rest were prepared
+    // for the open that was, and one of them for this folder would only be read again: they go.
+    if(!prepared)for(auto it=preparedMore_.begin();it!=preparedMore_.end();++it)
+        if(!fresh_ && (*it)->root==root && (*it)->stamp==stamp(root)){prepared=std::move(*it);preparedMore_.erase(it);break;}
+    std::erase_if(preparedMore_,[&](const auto& p){return p->root==root;});
     // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
     if(prepared && std::any_of(prepared->held.begin(),prepared->held.end(),[&](const auto& h){return unsaved() || edited_.count(h.first) || !nodes_.count(h.first);}))prepared.reset();
     // Issue 330 (C): what it lets go while it sounds fades out first (the memory case too, which was a cut of about 1 ms on the
@@ -1177,7 +1183,13 @@ void Session::unfade() { graph_.setLiveGain(releaseSlot,1);graph_.unfade(release
 
 // Plays a Performance prepared ahead at the next loadPerformance of the same folder. One that
 // would not fit beside what plays now is not prepared (false): it loads at the cue, as a cut.
+// A single prepare is the whole list (issue 475): the further entries prepared ahead go with it.
 bool Session::preparePerformance(const std::string& directory) {
+    preparedMore_.clear();
+    return prepareNext(directory);
+}
+
+bool Session::prepareNext(const std::string& directory) {
     // The one prepared already, unchanged since, is kept: preparing it again would only read it again.
     if(prepared_ && !directory.empty() && prepared_->root==performanceRoot(directory) && prepared_->stamp==stamp(prepared_->root))return !preparedOpportunistic_;
     prepared_.reset();preparedOpportunistic_=false;
@@ -1194,6 +1206,75 @@ bool Session::preparePerformance(const std::string& directory) {
     prepared_=readTaking(root,false,false,0,shares);preparedOpportunistic_=opportunistic;
     graph_.reserveIds(*prepared_->next); // so plugins added meanwhile cannot take its IDs
     return !opportunistic;
+}
+
+// Several Performances prepared ahead at once (issue 475), the list the UI gives, nearest first: the
+// first is the committed next entry (prepareNext), the rest are held as opportunistic data. The list
+// is the neighbor set, so an entry it does not name is no longer a neighbor and is let go; one it
+// names and that is already held is kept, not read again. An entry that would not fit beside what is
+// committed and the entries held so far is not prepared, nor any after it (the list stays a prefix of
+// the neighbors, nearest first). Returns, for each, whether it is held prepared.
+std::vector<bool> Session::preparePerformances(const std::vector<std::string>& directories) {
+    std::vector<bool> held(directories.size(),false);
+    size_t first=directories.size();
+    for(size_t i=0;i<directories.size();++i)if(!directories[i].empty()){first=i;break;}
+    if(first==directories.size())return held; // nothing named: nothing is held
+    const auto firstRoot=performanceRoot(directories[first]);
+    // The first is the committed next entry: kept when it is already held unchanged, else read again.
+    if(!prepared_ || prepared_->root!=firstRoot || prepared_->stamp!=stamp(firstRoot))prepareNext(directories[first]);
+    held[first]=prepared_ && prepared_->root==firstRoot;
+    // The rest, in the list's order; one already held is kept where it is, not read again.
+    std::vector<std::unique_ptr<Prepared>> keep;
+    bool fits=true; // once one does not fit, the ones after it are not prepared either
+    for(size_t i=first+1;i<directories.size();++i){
+        if(directories[i].empty())continue;
+        const auto root=performanceRoot(directories[i]);
+        auto it=std::find_if(preparedMore_.begin(),preparedMore_.end(),[&](const auto& p){return p->root==root;});
+        if(it!=preparedMore_.end()){keep.push_back(std::move(*it));preparedMore_.erase(it);held[i]=true;continue;}
+        if(!fits)continue;
+        auto p=prepareMore(directories[i]);
+        held[i]=p!=nullptr;
+        if(!p)fits=false;
+        else keep.push_back(std::move(p));
+    }
+    preparedMore_=std::move(keep);
+    return held;
+}
+
+// Reads one Performance into a prepared entry of its own (opportunistic), if the memory budget leaves
+// room beside what is committed and the entries held so far. Null: it would not fit, or is held already.
+std::unique_ptr<Session::Prepared> Session::prepareMore(const std::string& directory) {
+    if(directory.empty())return nullptr;
+    const auto root=performanceRoot(directory);
+    for(const auto& p:preparedMore_)if(p->root==root)return nullptr;
+    if(prepared_ && prepared_->root==root)return nullptr;
+    Sharing shares;shares.share=sharesParts();
+    if(budget_.cpu>0){shares=sharing(root.string());const auto& e=shares.estimate;if(!e.fits)bad("this Performance "+tooMuch(e));
+        // Held beside what is committed and the entries held so far, as opportunistic data.
+        const auto used=reservedMemory(false)+budget_.margin+committedMemory()+preparedMoreMemory();
+        if(used+e.memory>budget_.device){std::fprintf(stderr,"oscairn: not prepared: beside the open Performance and the entries held it would not fit; it opens at the cue\n");return nullptr;}}
+    auto p=readTaking(root,false,false,0,shares);
+    graph_.reserveIds(*p->next); // so plugins added meanwhile cannot take its IDs
+    return p;
+}
+
+// Whether each Performance is warm (issue 475): held prepared (prepared_ or preparedMore_), or the
+// open one, whose instances are resident while it plays. Only what an open would really reuse: an
+// entry whose folder was saved over since it was read is not warm (an open reads it again), and
+// neither is one named by no list. Read live, so it follows prepares and give-ups.
+std::vector<bool> Session::performanceWarmth(const std::vector<std::string>& directories) const {
+    std::vector<bool> warm;
+    for(const auto& d:directories){
+        if(d.empty()){warm.push_back(false);continue;}
+        std::error_code e;const auto root=fs::canonical(d,e);
+        if(e){warm.push_back(false);continue;}
+        bool held=opened_ && openRoot_==root;
+        std::error_code when;const auto now=fs::last_write_time(root/"performance.json",when);
+        if(!held && !when && prepared_ && prepared_->root==root && prepared_->stamp==now)held=true;
+        if(!held && !when)for(const auto& p:preparedMore_)if(p->root==root && p->stamp==now){held=true;break;}
+        warm.push_back(held);
+    }
+    return warm;
 }
 
 // Reads a Performance and loads its plugins with their state into a replacement graph, without

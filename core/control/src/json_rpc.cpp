@@ -646,7 +646,7 @@ namespace oscairn
                 {"library.rescan",Library},{"library.contents",Library},{"library.install",Library},{"library.libraries",Library},{"library.uninstall",Library},
                 {"library.delete",Library},{"library.save",Library},{"library.load",Library},
                 {"versions.plan",Library},{"versions.move",Library},{"versions.job",Library},{"versions.moves",Library},{"versions.undo",Library},{"versions.forget",Library},
-                {"performance.save",Library},{"performance.load",Library},{"performance.reload",Library},{"performance.prepare",Library},{"performance.export",Library},{"performance.info",Library},
+                {"performance.save",Library},{"performance.load",Library},{"performance.reload",Library},{"performance.prepare",Library},{"performance.warmth",Library},{"performance.export",Library},{"performance.info",Library},
                 {"performance.setInfo",Library},{"performance.contents",Library},{"performance.import",Library},{"budget.estimate",Library},
                 {"audition.start",Library},{"audition.stop",Library},{"audition.switch",Library},{"audition.get",Library},
                 {"assets.register",Library},{"assets.import",Library},{"assets.libraries",Library},{"assets.uninstall",Library},{"assets.collect",Library},
@@ -684,7 +684,7 @@ namespace oscairn
                     if( const auto topic = e->value->type == json_type_string ? table.find(string(e->value)) : table.end(); topic != table.end() && topic->second && !(topic->second & granted) )
                         refuse(topic->first,topic->second);
             static const std::map<std::string_view,std::string_view> paths{
-                {"performance.save","directory"},{"performance.load","directory"},{"performance.prepare","directory"},{"budget.estimate","directory"},
+                {"performance.save","directory"},{"performance.load","directory"},{"performance.prepare","directory"},{"performance.warmth","directories"},{"budget.estimate","directory"},
                 {"performance.contents","directory"},{"performance.import","directory"},{"performance.export","file"},{"library.export","file"},{"library.exportLibrary","file"},{"library.addFolder","folder"},
                 {"library.contents","file"},{"library.install","file"},{"plugins.addBuild","path"},{"assets.register","folder"},{"assets.import","file"},
                 {"state.save","directory"},{"sounds.prepare","state"},{"graph.add","path"},{"graph.replace","path"},
@@ -692,11 +692,18 @@ namespace oscairn
             const auto field = paths.find(method);
             const auto v = field == paths.end() ? nullptr : member(p,field->second);
             const auto text = v && v->type == json_type_string ? std::string(string(v)) : std::string();
-            const bool reads = method == "performance.load" || method == "performance.prepare" || method == "budget.estimate" || method == "performance.contents" || method == "performance.import";
+            // A list of folders (performance.prepare's `directories`, performance.warmth's, issue 475):
+            // each is read, so each must be in the library's own storage, as the single `directory` is.
+            std::vector<std::string> listed;
+            if(v && v->type == json_type_array)for(auto e:array(v,64))if(e->type==json_type_string)listed.emplace_back(string(e));
+            const bool reads = method == "performance.load" || method == "performance.prepare" || method == "performance.warmth" || method == "budget.estimate" || method == "performance.contents" || method == "performance.import";
             const bool web = method.starts_with("packages.") && (text.starts_with("https://") || text.starts_with("http://"));
             const auto preset = method == "sounds.prepare" ? member(p,"preset") : nullptr; // a preset's URI may name a file
             const auto type = method == "properties.set" ? member(member(p,"value"),"type") : nullptr;
-            if( (v && !web && !(reads && c.inLibrary(text))) || preset || (type && type->type == json_type_string && string(type) == "path") )
+            const bool inLibrary = v && v->type == json_type_array
+                ? std::all_of(listed.begin(),listed.end(),[&](const auto& m){return c.inLibrary(m);})
+                : reads && c.inLibrary(text);
+            if( (v && !web && !inLibrary) || preset || (type && type->type == json_type_string && string(type) == "path") )
                 throw Failure{ -32008, std::string(method) + " takes no file path from an app", R"({"permissions":[]})" };
         }
 
@@ -706,7 +713,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -774,9 +781,27 @@ namespace oscairn
                 return R"({"reloaded":true})";
             }
             if(method=="performance.prepare") {
-                fields(p,{"directory"});
-                try{return c.preparePerformance(std::string(string(member(p,"directory"))))?R"({"prepared":true})":R"({"prepared":false})";}
+                // A single `directory` (as before) or a `directories` list (issue 475), nearest first.
+                fields(p,{"directory","directories"});
+                try{
+                    if(member(p,"directories")){
+                        std::vector<std::string> dirs;for(auto d:array(member(p,"directories"),64))dirs.push_back(std::string(string(d)));
+                        const auto held=c.preparePerformances(dirs);
+                        std::string out="{\"prepared\":"+(held.empty()?std::string("false"):held.front()?"true":"false")+",\"held\":[";
+                        for(size_t i=0;i<held.size();++i){if(i)out+=',';out+=held[i]?"true":"false";}
+                        return out+"]}";
+                    }
+                    return c.preparePerformance(member(p,"directory")?std::string(string(member(p,"directory"))):std::string())?R"({"prepared":true})":R"({"prepared":false})";
+                }
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
+            }
+            if(method=="performance.warmth") {
+                fields(p,{"directories"});
+                std::vector<std::string> dirs;for(auto d:array(member(p,"directories"),64))dirs.push_back(std::string(string(d)));
+                const auto warm=c.performanceWarmth(dirs);
+                std::string out="{\"warm\":[";
+                for(size_t i=0;i<warm.size();++i){if(i)out+=',';out+=warm[i]?"true":"false";}
+                return out+"]}";
             }
             // Resource budgets (RFC 0025).
             if(method=="budget.set") {

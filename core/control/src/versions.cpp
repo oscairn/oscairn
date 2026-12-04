@@ -24,13 +24,17 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
-#include <fcntl.h>
 #include <fstream>
 #include <mutex>
 #include <set>
+#ifdef _WIN32
+#include "../../plugin-host/src/posix_win32.h"
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -157,11 +161,19 @@ namespace oscairn
 #ifdef __APPLE__
             char path[4096]; uint32_t size = sizeof path;
             if(_NSGetExecutablePath(path, &size) == 0) self = path;
+#elif defined(_WIN32)
+            wchar_t path[32768];
+            if(const DWORD n = GetModuleFileNameW(nullptr, path, DWORD(std::size(path))); n > 0 && n < std::size(path)) self = path;
 #else
             std::error_code unread; self = fs::read_symlink("/proc/self/exe", unread);
 #endif
+#ifdef _WIN32
+            const char* program = "oscairn-plugin-worker.exe";
+#else
+            const char* program = "oscairn-plugin-worker";
+#endif
             std::error_code e;
-            if(!self.empty() && fs::is_regular_file(self.parent_path() / "oscairn-plugin-worker", e)) return (self.parent_path() / "oscairn-plugin-worker").string();
+            if(!self.empty() && fs::is_regular_file(self.parent_path() / program, e)) return (self.parent_path() / program).string();
 #ifdef OSCAIRN_VERSIONS_WORKER
             if(fs::is_regular_file(OSCAIRN_VERSIONS_WORKER, e)) return OSCAIRN_VERSIONS_WORKER;
 #endif
@@ -269,8 +281,14 @@ namespace oscairn
             {
                 // The item as it was is kept under Moves/ by a rename, so it must be on the data folder's drive, and inside the
                 // data folder, so a kept move names it relative to it (a data folder copied elsewhere still finds its items).
+#ifdef _WIN32
+                std::error_code unread;
+                const auto drive = fs::canonical(folder.parent_path(), unread).root_name();
+                if(unread || drive != fs::canonical(dataHome(), unread).root_name() || unread)
+#else
                 struct stat a{}, b{};
                 if(::stat(folder.parent_path().c_str(), &a) != 0 || ::stat(dataHome().c_str(), &b) != 0 || a.st_dev != b.st_dev)
+#endif
                     throw std::runtime_error("its folder is on another drive than the data folder, where a move keeps the item as it was");
                 out.inside = insideData(folder);
                 if(out.inside.empty()) throw std::runtime_error("its folder is outside the data folder, where a move keeps the item as it was");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// RFC 0041: the POSIX file calls the plugin host's sources make, one for one over the Windows CRT and Win32, for MSVC.
-// Included in place of <fcntl.h>, <sys/file.h> and <unistd.h> on Windows only; what has no one-for-one counterpart
+// RFC 0041: the POSIX file and process calls the plugin host's and the control library's sources make, one for one over
+// the Windows CRT and Win32, for MSVC. Included in place of <fcntl.h>, <sys/file.h> and <unistd.h> on Windows only; what has no one-for-one counterpart
 // (mmap, lstat, mkdtemp) is a Windows branch where it is called.
 #pragma once
 #ifndef _WIN32
@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <cerrno>
 #include <cstdint>
+#include <ctime>
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
@@ -28,8 +29,14 @@
 #define O_CLOEXEC (_O_NOINHERIT | _O_BINARY)
 #endif
 #define LOCK_EX 2
+#define LOCK_NB 4
+#define LOCK_UN 8
+#ifndef SIGKILL
+#define SIGKILL 9
+#endif
 #define _SC_PAGESIZE 1
 using ssize_t = std::intptr_t;
+using pid_t = int;
 
 // fs::path::c_str() is wide on Windows.
 inline int open(const wchar_t* path, int flags, int mode = 0) { return _wopen(path, flags, mode & (_S_IREAD | _S_IWRITE)); }
@@ -54,14 +61,27 @@ namespace oscairn::posix_win32
 // Positioned reads and writes, as pread and pwrite (the file's own position is not used by these sources).
 inline ssize_t pread(int fd, void* data, size_t size, int64_t at) { return oscairn::posix_win32::positioned(fd, data, size, at, false); }
 inline ssize_t pwrite(int fd, const void* data, size_t size, int64_t at) { return oscairn::posix_win32::positioned(fd, const_cast<void*>(data), size, at, true); }
-// flock(fd, LOCK_EX): the whole file locked against every other handle, waiting for it; released when the descriptor closes.
-inline int flock(int fd, int)
+// flock(fd, LOCK_EX[|LOCK_NB]) and flock(fd, LOCK_UN): the whole file locked against every other handle, waiting for it
+// unless LOCK_NB (then EWOULDBLOCK); released at LOCK_UN or when the descriptor closes.
+inline int flock(int fd, int operation)
 {
     const auto file = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
     OVERLAPPED whole{};
-    if(file != INVALID_HANDLE_VALUE && LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &whole)) return 0;
-    errno = EIO;
+    if(file == INVALID_HANDLE_VALUE) { errno = EBADF; return -1; }
+    if(operation & LOCK_UN) { if(UnlockFileEx(file, 0, MAXDWORD, MAXDWORD, &whole)) return 0; errno = EIO; return -1; }
+    if(LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | (operation & LOCK_NB ? LOCKFILE_FAIL_IMMEDIATELY : 0), 0, MAXDWORD, MAXDWORD, &whole)) return 0;
+    errno = GetLastError() == ERROR_LOCK_VIOLATION ? EWOULDBLOCK : EIO;
     return -1;
 }
-// shortcut: callers pass offsets as off_t, 32 bits under MSVC: right for sample packs (at most SP_PACK_MAX_BYTES, 1 GiB), wrong
+// kill(pid, 0): whether the process is there; kill(pid, SIGKILL), or any other signal: ended at once (TerminateProcess).
+inline int kill(pid_t pid, int signal)
+{
+    const HANDLE process = OpenProcess(signal ? PROCESS_TERMINATE : SYNCHRONIZE, FALSE, DWORD(pid));
+    if(!process) { errno = GetLastError() == ERROR_ACCESS_DENIED ? EPERM : ESRCH; return -1; }
+    const bool done = signal ? TerminateProcess(process, 128 + UINT(signal)) != 0 : WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+    CloseHandle(process);
+    if(!done) { errno = ESRCH; return -1; }
+    return 0;
+}
+inline std::tm* gmtime_r(const std::time_t* time, std::tm* out) { return gmtime_s(out, time) ? nullptr : out; }// shortcut: callers pass offsets as off_t, 32 bits under MSVC: right for sample packs (at most SP_PACK_MAX_BYTES, 1 GiB), wrong
 // for a source file past 2 GiB; take int64_t in the callers if one can be.

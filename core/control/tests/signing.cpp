@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <fstream>
 #include <random>
+#ifndef _WIN32
 #include <sys/stat.h>
+#endif
 
 using namespace oscairn;
 namespace fs = std::filesystem;
@@ -41,8 +43,13 @@ int main()
 
         // A new key: only the user can read it, and it cannot be made over another.
         const auto made = signing::makeKey(root / "Keys/mine.key");
+#ifdef _WIN32
+        { std::ofstream(root / "Keys/open.key") << "oscairn-key-1\n" << std::string(64, 'a') << '\n'; } // the folder's inherited DACL
+        check(throws([&] { signing::loadKey(root / "Keys/open.key"); }), "a key file others may read is refused"); // the new key's DACL: loadKey below
+#else
         struct stat st{};
         check(::stat((root / "Keys/mine.key").c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, "a new key file is readable only by the user");
+#endif
         check(throws([&] { signing::makeKey(root / "Keys/mine.key"); }), "a key is not made over another");
         check(signing::loadKey(root / "Keys/mine.key").publicKey == made.publicKey && made.publicKey != k.publicKey, "a key loads as it was made");
 

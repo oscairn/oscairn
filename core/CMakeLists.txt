@@ -312,14 +312,16 @@ set_tests_properties(note-routing PROPERTIES TIMEOUT 30)
 if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set_tests_properties(note-routing PROPERTIES TIMEOUT 120) # its work is CPU, which a sanitizer multiplies (26 of 30 s under ThreadSanitizer on CI); the limit is for a hang
 endif()
-# What follows still needs POSIX (RFC 0041): the control library and what uses it, the plugin worker, the CLAP tools.
-# OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
+# The control library builds with MSVC too (RFC 0041 step 4); its tests that still need POSIX or the plugin worker are
+# behind OSCAIRN_POSIX_HOST there.
+add_subdirectory(control)
+
+# What follows still needs POSIX (RFC 0041): the tests that use the control library with the plugin worker or the
+# fixtures below, the CLAP tools. OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)
     return()
 endif()
 
-
-add_subdirectory(control)
 
 # The Rust CLAP host (clap-host/rust) against its deleted C++ reference's recorded vectors for this target
 # (clap-host/tests/vectors, recorded from kick::clap::Host before its deletion; skipped where none is committed), through

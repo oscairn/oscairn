@@ -6,12 +6,17 @@
 #include "oscairn/assets.h"
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#ifdef _WIN32
+#include "local_transport.h" // writePrivateFile, privateFile
+#include <bcrypt.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn::signing
 {
@@ -68,18 +73,28 @@ namespace oscairn::signing
     Key makeKey(const fs::path& file)
     {
         uint8_t seed[32];
+#ifdef _WIN32
+        if(BCryptGenRandom(nullptr, seed, 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) throw std::runtime_error("no source of randomness for a key");
+#else
         {
             std::ifstream random("/dev/urandom", std::ios::binary);
             if(!random.read(reinterpret_cast<char*>(seed), 32)) throw std::runtime_error("no source of randomness for a key");
         }
+#endif
         const std::string line = hex(seed, 32);
         auto key = fromSeed(seed);
         const std::string contents = header + line + '\n';
         if(!file.parent_path().empty()) fs::create_directories(file.parent_path());
+#ifdef _WIN32
+        const int made = local::writePrivateFile(file.wstring(), contents);
+        if(made < 0) throw std::runtime_error("cannot make the key " + file.string() + " (it may exist already)");
+        const bool written = made > 0;
+#else
         const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
         if(fd < 0) throw std::runtime_error("cannot make the key " + file.string() + " (it may exist already)");
         const bool written = ::write(fd, contents.data(), contents.size()) == ssize_t(contents.size());
         ::close(fd);
+#endif
         std::string wipe = contents; crypto_wipe(wipe.data(), wipe.size());
         if(!written) { fs::remove(file); throw std::runtime_error("cannot write the key " + file.string()); }
         return key;
@@ -87,9 +102,15 @@ namespace oscairn::signing
 
     Key loadKey(const fs::path& file)
     {
+#ifdef _WIN32
+        std::error_code e;
+        if(!fs::is_regular_file(file, e)) throw std::runtime_error("no key " + file.string());
+        if(!local::privateFile(file.wstring())) throw std::runtime_error("the key " + file.string() + " can be read by others; make it readable only by you (its permissions: you and SYSTEM only)");
+#else
         struct stat st{};
         if(::stat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) throw std::runtime_error("no key " + file.string());
         if(st.st_mode & 077) throw std::runtime_error("the key " + file.string() + " can be read by others; make it readable only by you (chmod 600)");
+#endif
         std::string contents(256, '\0');
         {
             std::ifstream in(file, std::ios::binary);

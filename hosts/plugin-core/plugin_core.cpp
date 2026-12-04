@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <condition_variable>
@@ -29,17 +31,57 @@ namespace oscairn::plugin
     namespace
     {
         // The state: "OSPS", its version, the Performance's ID and name, then the files of the Performance's
-        // folder as Session::savePerformance writes it, each by its path in the folder and its bytes.
+        // folder as Session::savePerformance writes it, each by its path in the folder and its bytes, then the
+        // parameters' values, each by its ID and its value as a float's bits.
         // Numbers are 32-bit little-endian; a string is its length and its bytes.
         constexpr char magic[4] = {'O', 'S', 'P', 'S'};
-        constexpr uint32_t stateVersion = 1;
+        constexpr uint32_t stateVersion = 2;
         constexpr uint32_t maxFiles = 65536;
 
         struct State
         {
             Performance performance;
             std::vector<std::pair<std::string, std::string>> files; // path in the folder, contents
+            std::vector<std::pair<uint32_t, float>> values;          // parameter ID, value
         };
+
+        // The universal logical controls as the DAW's parameters, and the panel control each plays (its identity, as
+        // Session::controllerControl takes it). The scene has no panel control: it selects the Performance's Nth scene.
+        // A value plays at once, with no pickup: the DAW's automation owns it (ControlGroup::jump).
+        constexpr uint32_t knobs = 8, sliders = 8;
+        constexpr uint32_t sceneSlots = 16;
+        struct Slot { Parameter parameter; std::string control; };
+        const std::vector<Slot>& slots()
+        {
+            static const std::vector<Slot> all = [] {
+                std::vector<Slot> v;
+                auto add = [&](std::string name, std::string group, double value, std::string control) {
+                    v.push_back({{uint32_t(v.size()), std::move(name), std::move(group), 0, 1, value, false}, std::move(control)});
+                };
+                for(uint32_t i = 1; i <= knobs; ++i) add("Knob " + std::to_string(i), "Knobs", 0.5, "knob:" + std::to_string(i));
+                for(uint32_t i = 1; i <= sliders; ++i) add("Slider " + std::to_string(i), "Sliders", 1, "fader:" + std::to_string(i));
+                add("Pitch Wheel", "Wheels", 0.5, "wheel:1");
+                add("Mod Wheel", "Wheels", 0, "wheel:2");
+                add("Scene", "Scenes", 0, {});
+                v.back().parameter.max = sceneSlots;
+                v.back().parameter.stepped = true;
+                return v;
+            }();
+            return all;
+        }
+        constexpr size_t slotCount = knobs + sliders + 3;
+
+        // The panel the slots play: what a device profile's controls give Session (Session::setControllers).
+        std::vector<ControlGroup> panel()
+        {
+            ControlGroup k, f, pitch, mod;
+            k.jump = f.jump = pitch.jump = mod.jump = true;
+            k.kind = "knobs", k.count = knobs;
+            f.kind = "faders", f.count = sliders, f.modes = {"part"};
+            pitch.kind = mod.kind = "wheels", pitch.count = mod.count = 1;
+            pitch.functions = {"pitchBend"}, mod.functions = {"modulation"};
+            return {k, f, pitch, mod};
+        }
 
         void put(std::vector<uint8_t>& out, uint32_t n) { for(int i = 0; i < 4; ++i) out.push_back(uint8_t(n >> (8 * i))); }
         void put(std::vector<uint8_t>& out, const std::string& s)
@@ -57,6 +99,8 @@ namespace oscairn::plugin
             put(out, state.performance.name);
             put(out, uint32_t(state.files.size()));
             for(const auto& [path, contents] : state.files) { put(out, path); put(out, contents); }
+            put(out, uint32_t(state.values.size()));
+            for(const auto& [id, value] : state.values) { put(out, id); put(out, std::bit_cast<uint32_t>(value)); }
             return out;
         }
 
@@ -96,6 +140,13 @@ namespace oscairn::plugin
                     throw bad("a file outside its folder");
                 state.files.emplace_back(std::move(path), string());
             }
+            const auto values = number();
+            if(values > maxFiles) throw bad("too many parameters");
+            for(uint32_t i = 0; i < values; ++i)
+            {
+                const auto id = number();
+                state.values.emplace_back(id, std::bit_cast<float>(number()));
+            }
             if(at != in.size()) throw bad("bytes after its end");
             return state;
         }
@@ -126,6 +177,8 @@ namespace oscairn::plugin
         std::unique_ptr<Session> session; // made, used and destroyed on the control thread; process() on the audio thread
         std::atomic<bool> active{false};
         std::array<kick::clap::Event, Session::maxInputEvents> events{}; // audio thread only
+        std::array<std::atomic<double>, slotCount> values; // the parameters, from any thread
+        std::array<std::atomic<bool>, slotCount> moved{};  // set by setParameter, played by the control thread
 
         std::thread thread;
         std::mutex mutex;
@@ -143,6 +196,7 @@ namespace oscairn::plugin
 
         explicit Impl(const Config& c) : config(c)
         {
+            for(size_t i = 0; i < slotCount; ++i) values[i] = slots()[i].parameter.defaultValue;
             thread = std::thread([this] { run(); });
         }
 
@@ -159,7 +213,20 @@ namespace oscairn::plugin
                     else if(stopping) return;
                 }
                 if(task) task();
-                else if(session) try { session->service(); } catch(const std::exception& e) { std::fprintf(stderr, "oscairn plugin: %s\n", e.what()); }
+                else if(session) try { play(); session->service(); } catch(const std::exception& e) { std::fprintf(stderr, "oscairn plugin: %s\n", e.what()); }
+            }
+        }
+
+        // Control thread: the parameters the DAW moved since the last tick, played as their panel controls.
+        void play()
+        {
+            for(size_t i = 0; i < slotCount; ++i)
+            {
+                if(!moved[i].exchange(false, std::memory_order_acq_rel)) continue;
+                const double v = values[i].load(std::memory_order_relaxed);
+                if(!slots()[i].control.empty()) { session->controllerControl(slots()[i].control, {ControlInput::Kind::Absolute, v}); continue; }
+                const auto scenes = session->graphState().scenes; // the scene slot: 0 selects none
+                if(const auto n = size_t(std::lround(v)); n > 0 && n <= scenes.size()) session->selectScene(scenes[n - 1].id);
             }
         }
 
@@ -241,6 +308,7 @@ namespace oscairn::plugin
                     setPlacementPolicy(policy);
                 }
                 impl_->session = std::make_unique<Session>(config.sampleRate, config.maxFrames);
+                impl_->session->setControllers(panel(), {});
                 if(!config.bundledPlugins.empty()) impl_->session->setBundledPlugins(config.bundledPlugins);
                 fs::create_directories(impl_->work);
             });
@@ -299,6 +367,29 @@ namespace oscairn::plugin
         return d.session->process(block.main, block.frames, {d.events.data(), n});
     }
 
+    const std::vector<Parameter>& Instance::parameters()
+    {
+        static const std::vector<Parameter> all = [] {
+            std::vector<Parameter> v;
+            for(const auto& s : slots()) v.push_back(s.parameter);
+            return v;
+        }();
+        return all;
+    }
+
+    void Instance::setParameter(uint32_t id, double value) noexcept
+    {
+        if(id >= slotCount || std::isnan(value)) return;
+        const auto& p = slots()[id].parameter;
+        impl_->values[id].store(std::clamp(value, p.min, p.max), std::memory_order_relaxed);
+        impl_->moved[id].store(true, std::memory_order_release);
+    }
+
+    double Instance::parameter(uint32_t id) const noexcept
+    {
+        return id < slotCount ? impl_->values[id].load(std::memory_order_relaxed) : std::numeric_limits<double>::quiet_NaN();
+    }
+
     std::vector<Item> Instance::library()
     {
         return impl_->call([this] {
@@ -330,6 +421,7 @@ namespace oscairn::plugin
             const auto folder = d.saveFolder();
             State state;
             state.performance = d.status().performance;
+            for(size_t i = 0; i < slotCount; ++i) state.values.emplace_back(uint32_t(i), float(d.values[i].load()));
             try
             {
                 d.session->savePerformance(folder.string());
@@ -347,6 +439,13 @@ namespace oscairn::plugin
     void Instance::setState(const std::vector<uint8_t>& bytes)
     {
         auto state = std::make_shared<State>(unpack(bytes));
+        for(const auto& [id, value] : state->values)
+            if(id < slotCount)
+            {
+                const auto& p = slots()[id].parameter;
+                impl_->moved[id] = false;
+                impl_->values[id] = std::isfinite(value) ? std::clamp(double(value), p.min, p.max) : p.defaultValue;
+            }
         impl_->loading();
         impl_->post([this, state, bytes] {
             auto& d = *impl_;

@@ -13,7 +13,7 @@ of u-he and Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Wrapper core around one Performance (#293)
-- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, no parameters); automation waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
+- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); a run in a real CLAP host and clap-validator are left; learn waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
 - [ ] 3. VST3 format (#295)
 - [ ] 4. AU format (#296)
 - [ ] 5. AAX format, after the first public release if need be (#297)
@@ -60,7 +60,10 @@ stable IDs:
   so reaching a plugin parameter from the DAW stays one step.
 - Learned slots are saved with the Performance.
 
-The pool size is fixed in step 6 (the first proposal was 256).
+The pool size is fixed in step 6 (the first proposal was 256). Built so far (#294): 19 slots, IDs 0 to 18:
+Knob 1 to 8, Slider 1 to 8 (the faders: part levels by default), the pitch and mod wheels, and Scene (stepped,
+0 for none, N for the Performance's Nth scene). The DAW's value plays at once, without the panel controls'
+pickup, and the values are saved in the state.
 
 ### Switching Performances
 

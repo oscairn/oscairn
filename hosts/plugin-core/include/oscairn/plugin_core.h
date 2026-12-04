@@ -56,6 +56,16 @@ namespace oscairn::plugin
         std::string id, name;
     };
 
+    // A parameter the DAW sees and automates. The list is fixed and its IDs stable, whatever Performance plays: the
+    // universal logical controls, which every Performance has (RFC 0047's first slots; learned slots follow in #298).
+    struct Parameter
+    {
+        uint32_t id = 0;
+        std::string name, group;
+        double min = 0, max = 1, defaultValue = 0;
+        bool stepped = false;
+    };
+
     enum class Load { None, Loading, Ready, Failed };
 
     // Where the last pick or restore is. Ready: performance plays; missing lists what it uses that is
@@ -93,8 +103,17 @@ namespace oscairn::plugin
         void pick(const std::string& id);         // loads it from the library; returns at once (status())
         Status status() const;
 
-        // The instance's state for the DAW's project, versioned: the Performance's identity and the whole
-        // Performance as the engine saves it, packages and samples by reference, not embedded. A restore
+        static const std::vector<Parameter>& parameters();
+        // Any thread, the audio thread included (no locks, no allocation): the DAW's value for a parameter, clamped to
+        // its range. The control thread plays it as the device's panel control would, with its pickup; an ID not in
+        // parameters() is ignored. parameter() is the last value set, or the default; NaN for an unknown ID.
+        void setParameter(uint32_t id, double value) noexcept;
+        double parameter(uint32_t id) const noexcept;
+
+        // The instance's state for the DAW's project, versioned: the Performance's identity, the whole
+        // Performance as the engine saves it, packages and samples by reference, not embedded, and the
+        // parameters' values (setState sets them at once, without playing them: the Performance holds what
+        // they did). A restore
         // that did not open is kept and given back as it came, so saving the project loses nothing.
         std::vector<uint8_t> state();
         // Loads a state as pick() does, returning at once; throws std::invalid_argument for bytes that

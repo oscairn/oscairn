@@ -408,6 +408,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     let lists = ui.global::<SetlistState>();
     lists.on_tapped_slot(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
+    lists.on_tapped_editor(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_editor(i.max(0) as usize))));
     lists.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::shown)));
     lists.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
@@ -1685,6 +1686,7 @@ impl App {
     fn run_tool(&mut self, i: usize) {
         match self.screen {
             Screen::Setlist if i == 0 => self.go(Screen::Play),
+            Screen::Setlist if i == 1 => self.on_setlist(setlist::Screen::toggle_editor),
             Screen::Setlist => self.on_setlist(setlist::Screen::manage_menu),
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
@@ -2353,6 +2355,7 @@ impl App {
     fn go_back(&mut self) {
         match self.screen {
             Screen::Home => {}
+            Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
             Screen::Part => self.part_act(|p| p.back()),

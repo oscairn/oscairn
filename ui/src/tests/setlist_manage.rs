@@ -426,6 +426,31 @@ fn step_follows_a_slot_moved_removed_or_banked() {
     plays_then_step(&mut f, "remap-to-bank-1", "Slots", "Move to bank...>Bank 2", -1, "p7"); // p1 at the end of the second bank: Previous is the slot before it there
 }
 
+// A slot tapped while another opens is queued by index, and the opening slot is named by index: a Manage edit that changes
+// the document moves both with the slot they pointed at, so the queued load opens the Performance chosen and the loading
+// chip names it, not whatever slot now sits at the old index (issue #489).
+#[test]
+fn a_queued_slot_follows_a_manage_edit() {
+    let mut f = on_setlist("queue-edit", 2, "list", 1, 6);
+    shell::set_text_on_screen(false);
+    // Slot 5 (p4) is tapped twice: it opens, and the second tap queues it.
+    state(&f).invoke_tapped_slot(4);
+    let load = f.engine.request();
+    assert_eq!(load["params"]["id"], "p4", "{load}");
+    state(&f).invoke_tapped_slot(4);
+    // A slot before it is removed while the load is still unanswered.
+    cursor_on(&f, &song(1));
+    manage_touch(&mut f, "Slots", "Remove");
+    saved(&mut f, "queue-edit-1");
+    assert_eq!(f.screen.ui.global::<Bar>().get_loading(), "Loading Song 4", "the chip names the slot opening");
+    // The load answers: the queued slot opens, which is p4, not the slot that took its index (p5).
+    f.reply(&load, json!({"result": {}}));
+    let next = f.engine.request();
+    assert_eq!(next["params"]["id"], "p4", "{next}");
+    f.reply(&next, json!({"result": {}}));
+    quiet(&mut f);
+}
+
 // A refusal of the save is said in the top bar and nothing else changes.
 #[test]
 fn a_refused_save_is_said() {

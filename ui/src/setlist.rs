@@ -204,6 +204,9 @@ pub struct Screen {
     current: Option<usize>,
     /// The slot `current` pointed at when the document was last saved (a Manage edit), to follow it through the change.
     slot_was: Option<String>,
+    /// What the slot opening (`opening_index`) and the one waiting (`queued`) pointed at when the document was last saved.
+    opening_was: Option<String>,
+    queued_was: Option<String>,
     /// The file chooser, open over the screen (a setlist being exported as a library item).
     files: Option<files::Files>,
     /// The folder the file chooser starts in (the user's Documents; tests set a folder).
@@ -312,6 +315,8 @@ impl Screen {
             offered: vec![],
             current: None,
             slot_was: None,
+            opening_was: None,
+            queued_was: None,
             files: None,
             files_dir: None,
             open: None,
@@ -386,25 +391,29 @@ impl Screen {
     /// After a Manage edit changed the document, `current` (the slot stepped from) follows the slot it pointed at when the
     /// edit began: if that slot is still in the setlist (its Performance), it moves to its new place; if the slot was
     /// removed, it goes to where the engine's open Performance is, else none. Without this, Previous/Next would step from a
-    /// stale position until the engine happened to reassert the open Performance.
+    /// stale position until the engine happened to reassert the open Performance. The slot opening and the one waiting are
+    /// indices too: they follow the slot they pointed at in the same way, or nothing opens or waits.
     fn remap(&mut self) {
-        let Some(was) = self.slot_was.take() else { return };
-        if was.is_empty() {
-            return;
-        }
+        let (was, opening_was, queued_was) = (self.slot_was.take(), self.opening_was.take(), self.queued_was.take());
         let Some(s) = self.setlist.as_ref() else { return };
         let holds = |i: usize, id: &str| s.slot(i).is_some_and(|x| x.id == id);
-        if self.current.is_some_and(|i| holds(i, &was)) {
-            return;
+        let at = |id: Option<String>| id.filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, &id)));
+        if let Some(was) = was.filter(|was| !was.is_empty()) {
+            if !self.current.is_some_and(|i| holds(i, &was)) {
+                let mut now = at(Some(was));
+                if now.is_none() {
+                    now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+                }
+                if now != self.current {
+                    self.current = now;
+                    self.keep();
+                }
+            }
         }
-        let mut now = (0..s.count()).find(|i| holds(*i, &was));
-        if now.is_none() {
-            now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+        if opening_was.is_some() {
+            self.opening_index = at(opening_was);
         }
-        if now != self.current {
-            self.current = now;
-            self.keep();
-        }
+        self.queued = at(queued_was);
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) {

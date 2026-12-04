@@ -38,7 +38,7 @@ fn a_dots_centroid_is_on_its_line() {
     for (size, scale) in [((1280, 720), 1.), ((1920, 1080), 2.), ((1920, 1080), 1.)] {
         let (mut shot, mut p) = view_shot(&fm_n(&[shared()]), &fm_n_values(0., false), &fm_n_text, 0, size, scale);
         let line = |n: usize| -> Vec<(f32, f32)> {
-            let s = shot.panel.shapes.iter().filter(|s| s.ink == 16 + n as i32 && !s.fill).last().expect("the line");
+            let s = shot.panel.shapes.iter().filter(|s| (s.ink == 16 + n as i32 || s.ink == 32 + n as i32) && !s.fill).last().expect("the line");
             super::envelope::vertices(&s.commands).into_iter().map(|(x, y)| (x as f32, y as f32)).collect()
         };
         let cases = [(1, Along::Segment(2, 0.5)), (2, Along::Path(0.7)), (3, Along::Segment(3, 0.4)), (4, Along::Path(0.45))];

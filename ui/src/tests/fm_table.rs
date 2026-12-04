@@ -617,45 +617,6 @@ fn times_show_only_where_the_plugin_gives_them() {
     assert_eq!(crate::grid::seconds_text(14.2), "14 s");
 }
 
-// Each control of the rows is under the stage it moves: its point lies in its control's span (the stage's slot) within a
-// node's radius, wherever the values put it, when the width allows (the slots are as wide as a compact control at least).
-#[test]
-fn each_stage_control_is_under_its_point() {
-    for env in [Env::Engine { seconds: true }, Env::Numbered { seconds: true }, Env::Named { seconds: false }] {
-        for (size, scale) in [((1280, 720), 1.55f32), ((1280, 720), 1.), ((800, 480), 1.)] {
-            let spec = Spec { ops: 4, env, ..ENGINE };
-            let (s, _p) = open_at(spec, size, scale, &dark(), Side, 1);
-            let panel = &panels(&s.ui)[2];
-            let points: Vec<(f32, f32)> = panel.points.iter().map(|p| (p.x, p.y)).collect();
-            assert!(!points.is_empty(), "the detail's graph has its handles at {env:?} {size:?}@{scale}");
-            let (time, level) = stage_tiles(&s);
-            // Time cell k is under point k; a level cell under the point of its stage (the ones with a level, in order).
-            let tol = crate::grid::NODE_RADIUS;
-            let ends: Vec<f32> = points.iter().map(|p| p.0).collect();
-            // The handles are one per point, in the envelope's order; the time cells are the points that have a time.
-            let with_time: Vec<usize> = match env {
-                Env::Engine { .. } => vec![0, 1, 2, 3, 4],
-                Env::Numbered { .. } => vec![0, 1, 2, 3],
-                Env::Named { .. } => vec![0, 1, 2, 3],
-            };
-            assert_eq!(time.len(), with_time.len());
-            for (t, &k) in time.iter().zip(&with_time) {
-                assert!(ends[k] >= t.x - tol && ends[k] <= t.x + t.w + tol, "{env:?} {size:?}@{scale}: {} cell {}..{} and its point at {}", t.name, t.x, t.x + t.w, ends[k]);
-            }
-            let with_level: Vec<usize> = match env {
-                Env::Engine { .. } => vec![1, 2, 3, 4],
-                Env::Numbered { .. } => vec![0, 1, 2, 3],
-                Env::Named { .. } => vec![2],
-            };
-            assert_eq!(level.len(), with_level.len());
-            for (t, &k) in level.iter().zip(&with_level) {
-                assert!(ends[k] >= t.x - tol && ends[k] <= t.x + t.w + tol, "{env:?} {size:?}@{scale}: level {} cell {}..{} and its point at {}", t.name, t.x, t.x + t.w, ends[k]);
-            }
-            // The graph's own geometry: the cell's left edge is the slot's, so editing a value cannot move a control.
-        }
-    }
-}
-
 // The compact control's size is defined once, from the touch size, the spacing and the type scale: the Rust layout and the
 // theme's sizes agree in every theme, never below the touch height, and the controls are that size.
 #[test]
@@ -712,16 +673,9 @@ fn the_screens_hold_all_rows_the_stage_rows_and_a_row_of_controls() {
                 let compact = tl.iter().filter(|t| t.compact).count();
                 let (time, level) = stage_tiles(&s);
                 assert_eq!((time.len(), level.len()), (5, 4), "the Time and Level rows {at}");
-                let graph = all.get(2).map_or(0., |p| if p.points.row_count() == 0 { 0. } else { p.h });
-                // The selected operator's envelope is drawn above its Time and Level rows at eight operators too, wherever the
-                // two levels of tabs do not take the height (the strips over the page at the keyboard's size and under).
-                if name != "strips over" {
-                    let first_row = time.iter().map(|t| t.y).fold(f32::MAX, f32::min);
-                    let room = first_row - all[2].y;
-                    assert!(all[2].points.row_count() > 0 && room >= 3. * small - 0.5, "the detail's graph above the Time row at {at}: {room}");
-                    assert!(all[2].points.iter().all(|q| all[2].y + q.y < first_row), "its handles are above the Time row at {at}");
-                }
-                report += &format!("{at}: area {w:.0}x{h:.0}; overview {:.0} (rows {:.1}), detail graph {}, rows 2, controls {compact} compact of {:.0}x{:.0}; block ends {bottom:.0}\n", top.h, chips[0].h, if graph > 0. { format!("{:.0}", graph) } else { "none".into() }, tl.iter().find(|t| t.compact).map_or(0., |t| t.w), tl.iter().find(|t| t.compact).map_or(0., |t| t.h));
+                // The detail has no graph of its own: the overview's combined one is the graph, with the rows under the heading.
+                assert!(all.get(2).is_none_or(|p| p.points.row_count() == 0), "no second graph at {at}");
+                report += &format!("{at}: area {w:.0}x{h:.0}; overview {:.0} (rows {:.1}), rows 2, controls {compact} compact of {:.0}x{:.0}; block ends {bottom:.0}\n", top.h, chips[0].h, tl.iter().find(|t| t.compact).map_or(0., |t| t.w), tl.iter().find(|t| t.compact).map_or(0., |t| t.h));
             }
         }
     }
@@ -769,20 +723,20 @@ fn touch_switches_a_mark_selects_a_row_and_explains_a_disabled_cell() {
     assert!(labels_of(&s, 0).iter().any(|t| t.starts_with("This plugin has no solo")), "the readout: {:?}", labels_of(&s, 0));
 }
 
-// The detail's graph: a handle is dragged by touch (its stage's time or rate across its slot, its level up), for the
+// The overview's combined graph: a handle is dragged by touch (its stage's time or rate along its line, its level up), for the
 // selected operator only, inside one gesture.
 #[test]
-fn the_detail_graphs_handles_are_dragged_by_touch() {
+fn the_overview_graphs_handles_are_dragged_by_touch() {
     let (s, mut p) = open_at(Spec { ops: 4, ..ENGINE }, (1280, 720), 1.55, &dark(), Side, 1);
-    let panel = panels(&s.ui)[2].clone();
+    let panel = panels(&s.ui)[0].clone();
     let points: Vec<(f32, f32)> = panel.points.iter().map(|q| (q.x, q.y)).collect();
     assert_eq!(points.len(), 5, "hold, attack, two decays, release");
     // The attack's handle (the second): across and down.
     let (x, y) = points[1];
     sent(&mut p.out);
-    assert!(p.view_down(2, x, y));
-    p.view_move(2, x + 14., y + 9.);
-    p.view_up(2, x + 14., y + 9.);
+    assert!(p.view_down(0, x, y));
+    p.view_move(0, x + 14., y + 9.);
+    p.view_up(0, x + 14., y + 9.);
     let out = sent(&mut p.out);
     let mut ids: Vec<u64> = sets(&out).iter().map(|q| q.0).collect();
     ids.sort_unstable();
@@ -791,9 +745,9 @@ fn the_detail_graphs_handles_are_dragged_by_touch() {
     assert!(out.iter().any(|o| o.0 == "params.gesture" && o.1["begin"] == true) && out.iter().any(|o| o.0 == "params.gesture" && o.1["begin"] == false));
     // The hold's handle has a time and no level.
     let (x, y) = points[0];
-    assert!(p.view_down(2, x, y));
-    p.view_move(2, x + 10., y + 30.);
-    p.view_up(2, x + 10., y + 30.);
+    assert!(p.view_down(0, x, y));
+    p.view_move(0, x + 10., y + 30.);
+    p.view_up(0, x + 10., y + 30.);
     let ids: Vec<u64> = sets(&sent(&mut p.out)).iter().map(|q| q.0).collect();
     assert!(!ids.is_empty() && ids.iter().all(|&i| i == u64::from(id(1, ENV))), "the hold's time only: {ids:?}");
 }
@@ -860,13 +814,13 @@ fn a_compact_knob_too_small_to_be_one_is_a_value_cell() {
 #[test]
 fn a_handle_drag_is_one_request_with_both_values() {
     let (s, mut p) = open_at(Spec { ops: 4, ..ENGINE }, (1280, 720), 1.55, &dark(), Side, 1);
-    let points: Vec<(f32, f32)> = panels(&s.ui)[2].points.iter().map(|q| (q.x, q.y)).collect();
+    let points: Vec<(f32, f32)> = panels(&s.ui)[0].points.iter().map(|q| (q.x, q.y)).collect();
     let (x, y) = points[1];
     sent(&mut p.out);
-    assert!(p.view_down(2, x, y));
-    p.view_move(2, x + 14., y + 9.);
-    p.view_move(2, x + 20., y + 12.);
-    p.view_up(2, x + 20., y + 12.);
+    assert!(p.view_down(0, x, y));
+    p.view_move(0, x - 3., y + 9.);
+    p.view_move(0, x - 6., y + 12.);
+    p.view_up(0, x - 6., y + 12.);
     let out = sent(&mut p.out);
     let requests: Vec<&(&str, Value)> = out.iter().filter(|o| o.0 == "params.set").collect();
     assert_eq!(requests.len(), 2, "one request for each move of the handle, not one for each value: {out:?}");

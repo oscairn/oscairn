@@ -606,27 +606,18 @@ fn master_block(out: &mut Laid, params: &[Param], members: &[usize], view: u64, 
     // The detail under the overview: the heading, the stages (their graph over the two rows), the other controls.
     let detail_h = |graph: f32, r: usize| DETAIL_HEAD + if env_rows > 0 { cg + stages_h(graph) } else { 0. } + if r > 0 { cg + params_h(r) } else { 0. };
     let area = (master.height - y).max(0.);
-    let (least, pref, greatest) = (crate::fm::least_height(count, scale, spacing), crate::fm::preferred_height(count, scale, spacing), crate::fm::greatest_height(count, scale, spacing));
-    let (gmin, gmax) = (3. * small, 9. * small);
-    // Rows of the other controls: one, and more while the overview keeps what it prefers and the graph its least.
+    let (least, pref) = (crate::fm::least_height(count, scale, spacing), crate::fm::preferred_height(count, scale, spacing));
+    // Rows of the other controls: one, and more while the overview keeps what it prefers.
     let mut per = rest_rows.min(1);
     for r in 2..=rest_rows {
-        if area - gap - detail_h(if has_stages { gmin } else { 0. }, r) >= pref {
+        if area - gap - detail_h(0., r) >= pref {
             per = r;
         }
     }
-    let room = area - gap - detail_h(0., per);
-    let (top, graph) = if env_rows > 0 && room - cg - least >= gmin {
-        let mut top = (room - cg - gmin).clamp(least, pref);
-        let mut graph = room - cg - top;
-        if graph > gmax {
-            top = (room - cg - gmax).min(greatest).max(top);
-            graph = room - cg - top;
-        }
-        (top, graph)
-    } else {
-        (room.max(least), 0.)
-    };
+    // The detail has no graph of its own: the overview's combined envelope graph, with the selected operator in front, is
+    // the one, and it takes the room (the table and the diagram stay the size their rows give them).
+    let graph = 0.;
+    let top = (area - gap - detail_h(graph, per)).max(least);
     let row = master.row.min(rest_rows.saturating_sub(per));
     let title = master.names.iter().find(|n| n.0 == index).map_or_else(|| format!("Operator {index}"), |n| n.1.clone());
     out.panels.push(Panel { rect: Rect { x: 0., y, w: width, h: top }, view: View::Fm(fm.clone()), params: vec![] });

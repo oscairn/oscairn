@@ -684,12 +684,6 @@ pub fn preferred_height(count: usize, scale: f32, spacing: f32) -> f32 {
     (m.body_top + count as f32 * m.row_pref + count.saturating_sub(1) as f32 * m.gap + m.foot).max(m.small * 11.)
 }
 
-/// The most the overview's rows can use: past it the table's rows stay as high as they are.
-pub fn greatest_height(count: usize, scale: f32, spacing: f32) -> f32 {
-    let m = metrics(scale, spacing);
-    m.body_top + count as f32 * m.row_max + count.saturating_sub(1) as f32 * m.gap + m.foot
-}
-
 /// The algorithm's routing at its value, when the plugin gives one.
 fn route_of(f: &FmShape, c: &Ctx) -> Option<[u8; 11]> {
     let a = &c.params[f.algorithm?];
@@ -1014,7 +1008,8 @@ pub fn draw(f: &FmShape, c: &Ctx) -> Drawn {
         let mut tags: Vec<(usize, f32, f32)> = vec![];
         for &n in dim_first(f, c, &order).iter() {
             let Some(line) = &g.lines[n] else { continue };
-            d.shapes.push(Shape { ink: ink_of(n), fill: false, width: if n == g.selected { 2 } else { 1 }, commands: line.layout.line.clone() });
+            // The selected operator's line is last, in its own color; the others stay behind, dimmed.
+            d.shapes.push(Shape { ink: if n == g.selected { Ink::operator(n) } else { Ink::dim_operator(n) }, fill: false, width: if n == g.selected { 2 } else { 1 }, commands: line.layout.line.clone() });
             if let Some(&(x, y)) = line.layout.points.last() {
                 tags.push((n, x, y));
             }

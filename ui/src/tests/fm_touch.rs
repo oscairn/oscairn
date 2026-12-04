@@ -70,7 +70,7 @@ fn a_tap_on_a_box_a_cell_or_a_line_chooses_the_operator_and_sets_nothing() {
     let second = nodes(&panels(&s.ui)[0]);
     assert!(second != first && second != third);
     // A tap on another operator's line in the graph chooses that one: operator 1's, at its first node's neighbor.
-    let line = panels(&s.ui)[0].shapes.iter().filter(|s| s.ink == 16 && !s.fill).last().expect("operator 1's line").commands.to_string();
+    let line = panels(&s.ui)[0].shapes.iter().filter(|s| (s.ink == 16 || s.ink == 32) && !s.fill).last().expect("operator 1's line").commands.to_string();
     let v = super::envelope::vertices(&line);
     let mid = ((v[1].0 + v[2].0) / 2., (v[1].1 + v[2].1) / 2.);
     assert!(p.view_down(0, mid.0 as f32, mid.1 as f32));
@@ -272,3 +272,43 @@ fn an_operator_at_level_zero_is_dimmed_and_missing_data_leaves_the_rest_whole() 
     assert!(wide > narrow, "the diagram is wider ({wide}) than beside a graph ({narrow})");
 }
 
+
+// The overview's combined envelope graph is the only one: the chosen operator's line is drawn last, in its own color, the
+// others behind it dimmed, and its nodes are edited there.
+#[test]
+fn the_chosen_operators_line_is_in_front_on_the_combined_graph_and_is_edited_there() {
+    fit_to_window();
+    let mut s = Screen::sized(1280, 720);
+    theme::apply(&s.ui, &all_themes()[0]);
+    let mut p = open_with(&mut s, fm_plugin(), &fm_values(1.), &fm_text);
+    sent(&mut p.out);
+    let choose = |s: &Screen, p: &mut crate::params::Screen, n: usize| {
+        let at = box_of(&panels(&s.ui)[0], n);
+        assert!(p.view_down(0, at.0, at.1));
+        p.view_up(0, at.0, at.1);
+        sent(&mut p.out);
+    };
+    let drag_second_node = |s: &Screen, p: &mut crate::params::Screen| -> Vec<u64> {
+        let (x, y) = nodes(&panels(&s.ui)[0])[1];
+        assert!(p.view_down(0, x, y));
+        p.view_move(0, x - 3., y + 8.);
+        p.view_up(0, x - 3., y + 8.);
+        let mut ids = set_ids(&sent(&mut p.out));
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    choose(&s, &mut p, 3);
+    let top = panels(&s.ui)[0].clone();
+    let frame = top.shapes.iter().position(|x| x.ink == 5).expect("the graph's frame");
+    let inks: Vec<i32> = top.shapes.iter().skip(frame).filter(|x| !x.fill && ((16..24).contains(&x.ink) || (32..40).contains(&x.ink))).map(|x| x.ink).collect();
+    assert_eq!(inks.last(), Some(&18), "operator 3's line, in its own color, last: {inks:?}");
+    assert!(inks[..inks.len() - 1].iter().all(|i| (32..40).contains(i)), "the others behind it, dimmed: {inks:?}");
+    assert!(panels(&s.ui).iter().skip(1).all(|q| q.points.row_count() == 0), "no second graph");
+    // Its nodes are the handles: one dragged sets operator 3's envelope, and operator 1's, once chosen, sets its own.
+    let third = drag_second_node(&s, &mut p);
+    assert!(!third.is_empty(), "the node edits");
+    choose(&s, &mut p, 1);
+    let first = drag_second_node(&s, &mut p);
+    assert!(!first.is_empty() && first.iter().all(|i| !third.contains(i)), "each operator's own parameters: {third:?} and {first:?}");
+}

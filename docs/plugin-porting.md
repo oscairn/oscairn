@@ -528,9 +528,17 @@ with its columns, a `visible` rule on a parameter's value, an element's own `lab
 name) and `place` (a control at its cells of `screen.grid`, 12 by 8 where the file gives none; a
 cell is at least a tile, so a page that does not fit scrolls; controls without a `place` flow under
 the placed ones, and a `table`'s `place` is not used). Where no file fits the screen the generated
-editor draws, with a calm line that the plugin's own layout needs a larger display. Not yet drawn
-(#430): `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and layout-assigned
-screen knobs. A plain parameter is referenced as its module with `field` `""` and
+editor draws, with a calm line that the plugin's own layout needs a larger display. A `detail`
+shows, under a heading of its own (its `label`, else the table's name, the row and "detail"), the
+controls of the table row that is selected: the selection follows the cursor (the dial or the arrow
+keys) onto a tile of a table row, and a `visible` rule by `table` and `rows` shows a control only
+for those rows; the device's screen knobs play the selected row and its detail first. A `view`
+adds the parameters of its family (`fm`, `envelope`, `keymap`) to the page, which the generated
+editor's rich view then draws (a plugin without any is refused as unreadable; `waveform` is not
+drawn). The top bar's "Generated editor" toggle switches a plugin with a layout to the generated
+editor and back, for the time the screen is open (not yet remembered per device). Not yet drawn
+(#430): `image`, `logo`, `palette`, a detail's elements that are not controls, and layout-assigned
+screen knobs beyond that order. A plain parameter is referenced as its module with `field` `""` and
 `index` 0; where two plain parameters share a module that is ambiguous and the install check refuses
 it, so name one by its CLAP parameter id instead (`{ "id": 42 }`).
 

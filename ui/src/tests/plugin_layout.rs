@@ -42,8 +42,10 @@ fn list() -> serde_json::Value {
         param(4, "Mode", "Filter/Mode", "", 0, 3., true),
         param(11, "Level 1", "OP1", "operatorLevel", 1, 1., false),
         param(12, "Ratio 1", "OP1", "ratio", 1, 1., false),
+        param(13, "Attack 1", "OP1", "attack", 1, 1., false),
         param(21, "Level 2", "OP2", "operatorLevel", 2, 1., false),
         param(22, "Ratio 2", "OP2", "ratio", 2, 1., false),
+        param(23, "Attack 2", "OP2", "attack", 2, 1., false),
     ]})
 }
 
@@ -86,13 +88,17 @@ fn compact() -> String {
 }
 
 fn open(s: &mut Screen, layouts: Vec<String>) -> crate::params::Screen {
+    open_list(s, layouts, list())
+}
+
+fn open_list(s: &mut Screen, layouts: Vec<String>, list: serde_json::Value) -> crate::params::Screen {
     s.ui.set_screen(7);
     let mut p = crate::params::Screen::new(&s.ui);
     p.open(2, "FM");
     p.set_layouts(layouts);
     p.shown();
     sent(&mut p.out);
-    p.reply(Request::List, Ok(list()));
+    p.reply(Request::List, Ok(list));
     p.reply(Request::Values, Ok(json!({"values": [{"node": 2, "param": 2, "value": 1.0}]})));
     s.frame();
     p.shown();
@@ -259,4 +265,102 @@ fn a_place_must_fit_the_grid() {
     assert_eq!(err(placed_at(json!({"x": 3, "y": 0, "w": 2, "h": 1}))), "a place does not fit screen.grid");
     assert_eq!(err(placed_at(json!({"x": 2, "y": 0, "w": 0, "h": 1}))), "place.w is not whole cells");
     assert_eq!(crate::plugin_layout::parse(&placed(), &params).unwrap().grid, (4, 2));
+}
+
+fn detailed() -> String {
+    let attack = reference("OP{i}", "attack", json!("{i}"));
+    json!({
+        "format": "oscairn.layout", "version": 1,
+        "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [{"id": "ops", "title": "Operators", "elements": [
+            {"element": "table", "id": "ops", "label": "Operator", "rows": 2, "columns": [
+                {"label": "Level", "parameter": reference("OP{i}", "operatorLevel", json!("{i}"))},
+                {"label": "Ratio", "parameter": reference("OP{i}", "ratio", json!("{i}"))}]},
+            {"element": "detail", "from": "ops", "elements": [
+                {"element": "knob", "label": "Attack time", "parameter": attack},
+                {"element": "slider", "parameter": reference("OP{i}", "operatorLevel", json!("{i}"))}]},
+            {"element": "knob", "label": "Solo", "parameter": reference("Master", "", json!(0)), "visible": {"table": "ops", "rows": [1]}}]}]
+    })
+    .to_string()
+}
+
+// A detail shows the selected row of its table, and the selection follows the cursor onto a table's tiles (the dial and
+// the buttons: no touch); a rule by the selected row shows or hides a control; the screen knobs follow the row.
+#[test]
+fn a_detail_follows_the_selected_table_row() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![detailed()]);
+    for (w, h, shot) in [(1280, 720, "plugin-layout-detail"), (640, 360, "plugin-layout-detail-small"), (320, 180, "plugin-layout-detail-least")] {
+        s.resize(w, h);
+        s.frame();
+        p.shown();
+        s.frame();
+        assert_eq!(names(ui), ["Level 1", "Ratio 1", "Level 2", "Ratio 2", "Attack time", "Level 1", "Solo"], "{w}: row 1 selected: its detail, and the rule's control");
+        assert_eq!(headings(ui), ["Operator 1", "Operator 2", "Operator 1 detail"], "{w}");
+        // Without touch: the dial onto Level 2 selects row 2.
+        p.act(Action::Move { pane: None, by: 1 });
+        assert_eq!(cursor(ui).as_deref(), Some("Level 1"));
+        p.act(Action::Move { pane: None, by: 2 });
+        assert_eq!(cursor(ui).as_deref(), Some("Level 2"), "{w}: the cursor stays on its parameter");
+        assert_eq!(names(ui), ["Level 1", "Ratio 1", "Level 2", "Ratio 2", "Attack time", "Level 2"], "{w}: row 2: its detail, and Solo hidden by its rule");
+        assert_eq!(headings(ui), ["Operator 1", "Operator 2", "Operator 2 detail"], "{w}");
+        // The screen knobs: the selected row first, then its detail.
+        let out = sent(&mut p.out);
+        let view = out.iter().rev().find(|o| o.0 == "controllers.view").expect("published");
+        let ids: Vec<u64> = view.1["screen"]["params"].as_array().unwrap().iter().map(|a| a["param"].as_u64().unwrap()).collect();
+        assert_eq!(ids[..3], [21, 22, 23], "{w}: {ids:?}");
+        s.frame();
+        png(&s, shot);
+        // Back to row 1 for the next size.
+        p.act(Action::Move { pane: None, by: -2 });
+        assert_eq!(cursor(ui).as_deref(), Some("Level 1"));
+        p.act(Action::Cancel(None));
+    }
+}
+
+// The view toggle of the top bar: the generated editor in place of the layout, and back.
+#[test]
+fn the_view_toggle_switches_to_the_generated_editor() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![detailed()]);
+    assert_eq!(pages(ui), ["Operators"]);
+    let tools = p.bar_tools();
+    assert_eq!((tools.len(), tools[0].label.as_str(), tools[0].on), (1, "Generated editor", false));
+    p.tool(0);
+    assert_eq!(pages(ui), ["Master", "Out", "Filter", "OP1", "OP2"]);
+    assert!(p.bar_tools()[0].on);
+    assert_eq!(ui.global::<crate::GridState>().get_message(), "", "chosen, not a fault: no line");
+    p.tool(0);
+    assert_eq!(pages(ui), ["Operators"]);
+}
+
+fn envelope_list() -> serde_json::Value {
+    let mut l = list();
+    for (k, f) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
+        let mut e = param(31 + k as u32, f, "Env", f, 1, 1., false);
+        e["view"] = json!(1);
+        l["parameters"].as_array_mut().unwrap().push(e);
+    }
+    l
+}
+
+// A `view` element draws the rich view of the plugin's parameters in its family; a plugin without any refuses it.
+#[test]
+fn a_view_element_draws_the_rich_view() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let text = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [{"id": "e", "title": "Envelope", "elements": [{"element": "view", "name": "envelope", "label": "Amp"},
+            {"element": "knob", "parameter": reference("Master", "", json!(0))}]}]})
+    .to_string();
+    let _p = open_list(&mut s, vec![text.clone()], envelope_list());
+    assert_eq!(pages(ui), ["Envelope"]);
+    assert_eq!(ui.global::<crate::GridState>().get_panels().iter().count(), 1, "the envelope's view");
+    png(&s, "plugin-layout-view");
+    let err = crate::plugin_layout::parse(&text, &crate::grid::parse(&list())).unwrap_err();
+    assert_eq!(err, "the plugin has no parameters for the envelope view");
 }

@@ -281,6 +281,10 @@ pub struct Screen {
     layout_texts: Vec<String>,
     layouts: Vec<plugin_layout::Layout>,
     picked: Option<usize>,
+    /// The view toggle: the generated editor though a layout fits (RFC 0048 "The pick").
+    generated: bool,
+    /// The selected row of each table of the layout drawn, by the table's id (1 where none was chosen).
+    selected: HashMap<String, u64>,
     /// What the plugin declares of its pages and tabs, for the generated editor.
     declared: Option<tabs::Declared>,
 }
@@ -355,6 +359,8 @@ impl Screen {
             layout_texts: vec![],
             layouts: vec![],
             picked: None,
+            generated: false,
+            selected: HashMap::new(),
             declared: None,
         }
     }
@@ -380,7 +386,8 @@ impl Screen {
         let mut groups = self.model.groups(e.page, e.tab);
         if let Some(l) = self.picked.map(|k| &self.layouts[k]) {
             for g in &mut groups {
-                g.1.retain(|&i| l.shown(e.page, i, &|q| self.value(&self.params[q])));
+                let heading = g.0.clone();
+                g.1.retain(|&i| l.shown(e.page, &heading, i, &|q| self.value(&self.params[q]), &|t| self.selected_row(t)));
             }
             groups.retain(|g| !g.1.is_empty());
         }
@@ -393,9 +400,39 @@ impl Screen {
         self.layout_texts = texts;
     }
 
+    /// The selected row (from 1) of a table of the layout.
+    fn selected_row(&self, table: &str) -> u64 {
+        self.selected.get(table).copied().unwrap_or(1)
+    }
+
+    /// The table row the cursor is on, with its table: the row selected follows the cursor onto a table's tile, and stays
+    /// where it was while the cursor is elsewhere. The page is laid out again where the selection changed.
+    fn follow_row(&mut self) {
+        let Some(k) = self.picked else { return };
+        let page = self.entries.get(self.entry).map_or(0, |e| e.page);
+        let Some(param) = self.cursor.and_then(|c| self.laid.tiles.get(c)).map(|t| t.param) else { return };
+        let Some((table, row)) = self.layouts[k].pages.get(page).and_then(|p| p.items.iter().find(|i| i.param == param && i.table.is_some())).and_then(|i| i.table.clone()) else { return };
+        if self.selected_row(&table) != row {
+            self.selected.insert(table, row);
+            self.relayout();
+            // The tiles after the table changed: the cursor stays on its parameter.
+            self.cursor = self.laid.tiles.iter().position(|t| t.param == param);
+        }
+    }
+
+    /// The view toggle of the top bar: the layout, or the generated editor.
+    fn toggle_view(&mut self) {
+        self.generated = !self.generated;
+        self.cursor = None;
+        self.scroll = 0.;
+        self.relayout();
+        self.ask_values();
+        self.show();
+    }
+
     /// The layout for the screen's size, or the generated editor: the pages built again when the choice changes.
     fn pick_layout(&mut self) {
-        let pick = plugin_layout::pick(&self.layouts, self.width, if self.height > 0. { self.height } else { 405. });
+        let pick = plugin_layout::pick(&self.layouts, self.width, if self.height > 0. { self.height } else { 405. }).filter(|_| !self.generated);
         if pick == self.picked && !self.model.pages.is_empty() {
             return;
         }
@@ -578,6 +615,14 @@ impl Screen {
         let detail = self.laid.detail.as_ref().map_or(0, |d| d.tiles);
         let mut shown: Vec<usize> = self.laid.tiles.iter().skip(detail).map(|t| t.param).collect();
         by_priority(&self.params, &mut shown);
+        // A layout's selected table row and its detail come first, so the knobs play the row in view.
+        if let Some(l) = self.picked.map(|k| &self.layouts[k]) {
+            let page = self.entries.get(self.entry).map_or(0, |e| e.page);
+            let first: Vec<usize> = l.pages.get(page).map_or(vec![], |p| p.items.iter().filter(|i| i.table.as_ref().is_some_and(|(t, r)| self.selected_row(t) == *r) || i.detail.as_ref().is_some_and(|(t, r)| self.selected_row(t) == *r)).map(|i| i.param).collect());
+            shown.sort_by_key(|i| !first.contains(i)); // stable: the order within each part stays
+            let mut seen = vec![];
+            shown.retain(|i| !seen.contains(i) && { seen.push(*i); true });
+        }
         // The selected one's parameters, all of them in the plugin's priority order, then the view's own, then the rest.
         if let Some(d) = &self.laid.detail {
             // The table's row of the selected operator first, its columns left to right (level, coarse, fine, ratio,
@@ -952,6 +997,7 @@ impl Screen {
             self.gap = gap;
             self.relayout();
         }
+        self.follow_row();
         self.follow(g.get_view_height());
         g.set_name(self.name.as_str().into());
         self.side = g.get_layout() == 1;
@@ -1001,7 +1047,7 @@ impl Screen {
         g.set_content(self.laid.height);
         let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() {
             "Reading the parameters...".to_string()
-        } else if self.message.is_empty() && self.picked.is_none() && !self.layouts.is_empty() {
+        } else if self.message.is_empty() && self.picked.is_none() && !self.generated && !self.layouts.is_empty() {
             // The plugin has a layout, for a larger display than this: the generated editor is no fault.
             "This plugin's own layout needs a larger display.".to_string()
         } else {
@@ -1693,10 +1739,24 @@ impl Screen {
     /// The screen's own action, which the top bar carries: the search, for a plugin of more than 24 parameters; the
     /// text searched for while one is on.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
-        if !self.search_shown() {
-            return vec![];
+        let mut tools = vec![];
+        if self.search_shown() {
+            tools.push(crate::topbar::Tool::new(if self.search.is_empty() { "Search".to_string() } else { format!("Search: {}", self.search) }));
         }
-        vec![crate::topbar::Tool::new(if self.search.is_empty() { "Search".to_string() } else { format!("Search: {}", self.search) })]
+        // The view toggle, where the plugin has a layout: on while the generated editor is shown.
+        if !self.layouts.is_empty() {
+            tools.push(crate::topbar::Tool { on: self.generated, ..crate::topbar::Tool::new("Generated editor") });
+        }
+        tools
+    }
+
+    /// The bar's action `i` of `bar_tools`.
+    pub fn tool(&mut self, i: usize) -> Outcome {
+        if self.search_shown() && i == 0 {
+            return self.search_tap();
+        }
+        self.toggle_view();
+        Outcome::Stay
     }
 
     /// The cursor is on the first stop, whichever it is: moving up leaves for the top bar.

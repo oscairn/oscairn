@@ -2171,8 +2171,10 @@ impl App {
             chain::Outcome::Back => self.go(Screen::Part),
             chain::Outcome::Params(node, name) => {
                 self.params.open(node, &name);
-                let shared = self.last_graph["nodes"].as_array().is_some_and(|n| n.iter().any(|n| n["id"].as_u64() == Some(node) && n["shared"].is_object()));
-                self.params.set_shared(shared);
+                let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
+                self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
+                // Its layout files, beside its build on this machine (RFC 0048 tier 2); none: the generated editor.
+                self.params.set_layouts(found.and_then(|n| n["plugin"]["path"].as_str()).map(crate::plugin_layout::files).unwrap_or_default());
                 self.go(Screen::Params);
             }
             chain::Outcome::Routing(node) => {

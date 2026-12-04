@@ -22,6 +22,7 @@
 use crate::fm;
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
 use crate::nav::{Action, Cursor};
+use crate::plugin_layout;
 use crate::tabs::{self, Entry, Model};
 use crate::views;
 use crate::{GridBox, GridCard, GridHeading, GridLabel, GridPanel, GridPoint, GridShape, GridState, GridTile, Shell};
@@ -275,6 +276,13 @@ pub struct Screen {
     due: bool,
     drag_at: Option<(i32, i32, f32)>,
     settle_timer: slint::Timer,
+    /// The plugin's layout files as read (docs/layout-file.md), those that read against its parameters, and the one
+    /// shown for the screen's size (None: the generated editor).
+    layout_texts: Vec<String>,
+    layouts: Vec<plugin_layout::Layout>,
+    picked: Option<usize>,
+    /// What the plugin declares of its pages and tabs, for the generated editor.
+    declared: Option<tabs::Declared>,
 }
 
 /// The most values a parameter has to be asked the text of all of them at once (a switch's or buttons'; a longer list's
@@ -341,6 +349,10 @@ impl Screen {
             due: false,
             drag_at: None,
             settle_timer: slint::Timer::default(),
+            layout_texts: vec![],
+            layouts: vec![],
+            picked: None,
+            declared: None,
         }
     }
 
@@ -361,10 +373,36 @@ impl Screen {
             }
             return groups;
         }
-        match self.entries.get(self.entry) {
-            Some(e) => self.model.groups(e.page, e.tab),
-            None => vec![],
+        let Some(e) = self.entries.get(self.entry) else { return vec![] };
+        let mut groups = self.model.groups(e.page, e.tab);
+        if let Some(l) = self.picked.map(|k| &self.layouts[k]) {
+            for g in &mut groups {
+                g.1.retain(|&i| l.shown(e.page, i, &|q| self.value(&self.params[q])));
+            }
+            groups.retain(|g| !g.1.is_empty());
         }
+        groups
+    }
+
+    /// The layout files of the plugin opened (read beside its build): drawn instead of the generated editor for the
+    /// screen modes they cover.
+    pub fn set_layouts(&mut self, texts: Vec<String>) {
+        self.layout_texts = texts;
+    }
+
+    /// The layout for the screen's size, or the generated editor: the pages built again when the choice changes.
+    fn pick_layout(&mut self) {
+        let pick = plugin_layout::pick(&self.layouts, self.width, if self.height > 0. { self.height } else { 405. });
+        if pick == self.picked && !self.model.pages.is_empty() {
+            return;
+        }
+        self.picked = pick;
+        self.model = match pick {
+            Some(k) => self.layouts[k].model(),
+            None => Model::build(&self.params, self.declared.as_ref()),
+        };
+        self.entries = self.model.entries();
+        self.entry = self.entry.min(self.entries.len().saturating_sub(1));
     }
 
     /// The value texts of a stepped parameter's values: the plugin's where known, else the numbers;
@@ -386,10 +424,18 @@ impl Screen {
     fn control(&self, i: usize) -> Control {
         let p = &self.params[i];
         let (labels, known) = self.labels(p);
-        grid::control(p, if known { &labels } else { &[] }, &self.params)
+        let labels = if known { &labels[..] } else { &[] };
+        // A layout's element names the control (shortcut: a parameter in two elements of a page takes the first's).
+        let page = self.entries.get(self.entry).map_or(0, |e| e.page);
+        let named = self.picked.and_then(|k| self.layouts[k].pages.get(page)?.items.iter().find(|x| x.param == i && !x.widget.is_empty()));
+        match named {
+            Some(x) => grid::control(&Param { widget: x.widget.into(), ..p.clone() }, labels, &self.params),
+            None => grid::control(p, labels, &self.params),
+        }
     }
 
     fn relayout(&mut self) {
+        self.pick_layout();
         let groups = self.groups();
         let (scale, spacing) = self.ui.upgrade().map_or((1., 1.), |ui| {
             let theme = ui.global::<crate::Theme>();
@@ -554,8 +600,11 @@ impl Screen {
                 p.flags |= grid::FLAG_READONLY;
             }
         }
-        self.model = Model::build(&self.params, tabs::declared_in(list).as_ref());
-        self.entries = self.model.entries();
+        self.declared = tabs::declared_in(list);
+        // A file that does not read against these parameters is left out: its mode gets the generated editor.
+        self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &self.params).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).collect();
+        self.model = Model::default();
+        self.picked = None;
         self.entry = 0;
         self.relayout();
         self.ask_values();
@@ -611,6 +660,10 @@ impl Screen {
         }
         self.values.insert(param, value);
         self.ask_text(param, value);
+        // A layout's visibility rule on it: the page shows what it now says.
+        if self.picked.is_some_and(|k| self.params.iter().position(|p| p.id == param).is_some_and(|i| self.layouts[k].watches(i))) {
+            self.relayout();
+        }
     }
 
     fn ask_text(&mut self, param: u32, value: f64) {

@@ -641,7 +641,7 @@ endif()
 if(NOT OSCAIRN_POSIX_HOST)
     # RFC 0041: built on Windows but failing there, each for a cause of its own not yet looked into (#257); disabled, so
     # they show as such in the Windows job. The plugin store opens a build from its first path, not the store's
-    # (plugin-check's "opens from the plugin store"); state-from moves need the plugin worker (step 7); a repository's
+    # (plugin-check's "opens from the plugin store"); state-from-state, not yet looked into; a repository's
     # index key is refused as unsigned (repository, package-dependencies, package-removal, preinstall), and repository.py
     # imports pwd; a 610-byte path past MAX_PATH (package); the last Performance's reopening, then an abort (session);
     # oscairn-sign quoted for sh, not cmd (libraries); backslashed paths in JSON strings (recording); the key file's mode

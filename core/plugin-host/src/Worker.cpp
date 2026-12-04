@@ -219,14 +219,17 @@ namespace oscairn::worker
     {
 #ifdef _WIN32
         // The futex's contract over an auto-reset event: the word checked, then a wait for the time left. A wake that found
-        // no one waiting leaves the event set, which costs the next wait a spurious pass, not a missed wake.
+        // no one waiting leaves the event set, which costs the next wait a spurious pass, not a missed wake. The timeout is
+        // whole milliseconds and runs up to one late even at 1 ms timer resolution: so the wait ends a millisecond early and
+        // the rest is spun, or a wait to a block's deadline would overrun it.
         const auto until = std::chrono::steady_clock::now() + timeout;
         while(word.load(std::memory_order_acquire) == value)
         {
             const auto left = until - std::chrono::steady_clock::now();
             if(left <= std::chrono::nanoseconds::zero()) return false;
-            const auto ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(left).count());
-            WaitForSingleObject(event, DWORD(std::min<uint64_t>((ns + 999'999) / 1'000'000, INFINITE - 1)));
+            const auto ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(left).count());
+            if(ms >= 2) WaitForSingleObject(event, DWORD(std::min<uint64_t>(ms - 1, INFINITE - 1)));
+            else relax();
         }
         return true;
 #else

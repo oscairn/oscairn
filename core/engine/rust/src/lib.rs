@@ -713,7 +713,8 @@ mod tests {
     // bindings.rs was generated from these headers as they are (the engine core's and the engine-worker shared block's) (core/engine/rust/bindgen regenerates it).
     #[test]
     fn engine_core_h_unchanged() {
-        let fnv = |b: &[u8]| b.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+        // Carriage returns left out: a Windows checkout may end the headers' lines with them.
+        let fnv = |b: &[u8]| b.iter().filter(|&&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
         let now = [
             fnv(include_bytes!("../../src/engine_core.h")),
             fnv(include_bytes!("../../../clap-ext/include/oscairn-clap/voice-budget.h")),

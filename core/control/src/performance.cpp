@@ -1395,14 +1395,17 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     // A plugin that refuses its saved state does not refuse the Performance: it stands in its place silent, as one that is not
     // here does, the state kept as saved and written back by a save; a notice names it (#331). Not for a damaged document
     // (a state file missing, ports that differ), nor when a worker died meanwhile (readTaking reads again for that).
-    auto restoreOrStandIn=[&](NodeId& runtime,V node,uint64_t room,const std::function<void()>& restoring){
+    auto restoreOrStandIn=[&](NodeId& runtime,V node,uint64_t room,const std::function<void()>& restoring,bool inplace=false){
         const auto failed=workerFailures();
         try{restoring();}
         catch(const std::exception& e){
             if(memoryRefusal(e) || (!stateRefusal(e) && !stateFileMissing(e)) || workerFailures()!=failed)throw;
             const auto key=text(field(node,"key"));
-            next->remove(runtime);origins.erase(runtime);
-            runtime=next->add(standIn(node,root/"nodes"/key,refs[key],e.what(),true));
+            const auto host=standIn(node,root/"nodes"/key,refs[key],e.what(),true);
+            // A node already in the plan (a playing instance taken over at the cue) keeps its ID, which its wires,
+            // parts and name hold; one just added is replaced by a new node, as before.
+            if(inplace)next->setHost(runtime,host);else{next->remove(runtime);runtime=next->add(host);}
+            origins.erase(runtime);
             const auto name=text(field(node,"name")),id=text(field(field(node,"plugin"),"id"));
             if(stateFileMissing(e)) notices.push_back(name+" ("+id+") is silent as a stand-in: its saved state is missing (a state file is gone), the rest plays as saved: "+e.what());
             else notices.push_back(name+" ("+id+") refused its saved state, so it is silent and its state is kept as saved: "+e.what());
@@ -1749,12 +1752,16 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     if(const V in=member(d,"input")){fields(in,{"aftertouch","controls"});if(const V a=member(in,"aftertouch")){const auto mode=text(a);if(mode!="channel" && mode!="poly")bad("input.aftertouch is channel or poly");polyAftertouch=mode=="poly";}if(const V c=member(in,"controls"))controls=boolean(c);}
     std::set<std::pair<NodeId,uint32_t>> mappings;
     for(auto m:array(field(d,"mappings"),4096)){fields(m,{"from","lane","to","param"});const auto from=node(field(m,"from")),lane=integer(field(m,"lane"));if(!mappings.emplace(from,lane).second)bad("duplicate parameter mapping");next->mapParamTarget(from,lane,node(field(m,"to")),integer(field(m,"param")));}
-    // Last, once the whole document has been read: the playing instances taken over get their state.
+    // Last, once the whole document has been read: the playing instances taken over get their state. A plugin that refuses
+    // it, or whose state file is gone, stands in its place silent as one loaded fresh does (#331): the change opens, that
+    // part failed and named, the rest plays.
     try{
         for(const auto& l:later){
             const V n=definitions.at(l.key);
             std::vector<NodeId> loaded;for(const auto& [id,x]:names)if(id!=l.runtime)loaded.push_back(id);
-            try{restoreTaken(l.runtime,n,memoryRoom(*next,loaded),l.free);}
+            const auto room=memoryRoom(*next,loaded);
+            NodeId runtime=l.runtime;
+            try{restoreOrStandIn(runtime,n,room,[&]{restoreTaken(runtime,n,room,l.free);},true);}
             catch(const std::exception& e){bad("cannot restore "+text(field(n,"name"))+" ("+text(field(field(n,"plugin"),"id"))+"): "+e.what());}
         }
     }catch(...){for(const auto& s:saved)putBack(s);throw;}

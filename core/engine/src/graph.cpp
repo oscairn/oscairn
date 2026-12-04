@@ -618,6 +618,13 @@ namespace oscairn
         node.host=preparedInstrument(std::move(loaded),sampleRate_,maxFrames_,mode_,lv2Buffers_);node.host->setAssets(assets_);
         node.audioInputs=countChannels(node.host->inputPorts());node.audioOutputs=countChannels(node.host->outputPorts());
     }
+    void Graph::setHost( NodeId id, std::shared_ptr<PluginHost> host )
+    {
+        auto& node=nodes_.at(id);
+        if(!host)throw std::invalid_argument("no plugin host");
+        node.host=std::move(host);
+        node.audioInputs=countChannels(node.host->inputPorts());node.audioOutputs=countChannels(node.host->outputPorts());
+    }
     bool Graph::idle( NodeId node, uint64_t quietFrames, uint64_t limitFrames, uint64_t heldLimitFrames ) const
     {
         const auto& a=*nodes_.at(node).activity;

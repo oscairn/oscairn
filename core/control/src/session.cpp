@@ -682,7 +682,7 @@ namespace oscairn
     void Session::dropNode( NodeId node )
     {
         graph_.remove(node);
-        nodes_.erase(node); roles_.erase(node);
+        nodes_.erase(node); roles_.erase(node); offModes_.erase(node);
         disabled_.erase(node); rungOut_.erase(node); loadedBytes_.erase(node);
         std::erase_if(untouched_, [&](const SceneParameter& at) { return at.node == node; });
         outputDrops_.erase(node); parameterRevisions_.erase(node); valueRevisions_.erase(node);

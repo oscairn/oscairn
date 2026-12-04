@@ -2,8 +2,10 @@
 //! A helper program run isolated (the scan helper, the library's extractors): its own process group, its output
 //! bounded, the last of its stderr kept, killed at a timeout, on request, or past a memory limit; and the helper's side,
 //! which ends it when the process that started it dies.
+#![cfg_attr(not(unix), allow(unused))] // the POSIX run's imports and calls, where it is not built
 use std::ffi::c_int;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -47,6 +49,7 @@ extern "C" {
     fn kill(pid: c_int, signal: c_int) -> c_int;
     fn _exit(status: c_int) -> !;
 }
+#[cfg(unix)]
 /// Whether `fd` can be read without waiting (data, or its end), waiting up to `milliseconds` for that.
 fn ready(fd: &impl AsRawFd, milliseconds: c_int) -> bool {
     let mut p = PollFd { fd: fd.as_raw_fd(), events: POLLIN, revents: 0 };
@@ -54,6 +57,7 @@ fn ready(fd: &impl AsRawFd, milliseconds: c_int) -> bool {
     unsafe { poll(&mut p, 1, milliseconds) > 0 && p.revents != 0 }
 }
 
+#[cfg(unix)]
 /// A pipe read as far as it goes without waiting; false once it ended.
 fn drain(pipe: &mut impl Read, ready: impl Fn() -> bool, mut take: impl FnMut(&[u8]) -> bool) -> bool {
     let mut buffer = [0u8; 4096];
@@ -72,6 +76,7 @@ fn drain(pipe: &mut impl Read, ready: impl Fn() -> bool, mut take: impl FnMut(&[
 /// It is killed with its group at the timeout, when `canceled`, when its output passes `max_output`, or when
 /// `memory_of(its pid)`, read every 10 ms or so, passes `memory_limit` (0: none; a spike between two readings is not
 /// seen). Exited: it ended with status 0. Off any thread that must keep answering.
+#[cfg(unix)]
 pub fn run_isolated(
     arguments: &[String],
     timeout: Duration,
@@ -160,7 +165,9 @@ pub fn run_isolated(
     };
     run
 }
+#[cfg(unix)]
 struct Fd(c_int);
+#[cfg(unix)]
 impl AsRawFd for Fd {
     fn as_raw_fd(&self) -> c_int {
         self.0
@@ -169,6 +176,7 @@ impl AsRawFd for Fd {
 
 /// The helper's side: when the stdin pipe its launcher holds ends (the launcher died), the helper exits at once, so a
 /// hung plugin never leaves it running alone. Nothing when stdin is not a pipe (a run by hand keeps its input).
+#[cfg(unix)]
 pub fn watch_parent_pipe() {
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::FileTypeExt;
@@ -189,6 +197,14 @@ pub fn watch_parent_pipe() {
         }
     });
 }
+
+// Isolated runs are POSIX's so far (process groups, pipes polled), as the C++ discovery's were (RFC 0041).
+#[cfg(not(unix))]
+pub fn run_isolated(_: &[String], _: Duration, _: usize, _: Option<&AtomicBool>, _: u64, _: Option<&dyn Fn(u32) -> u64>) -> Isolated {
+    Isolated { outcome: Outcome::NoLaunch, output: Vec::new(), stderr_tail: "Isolated runs currently support Linux and macOS".into() }
+}
+#[cfg(not(unix))]
+pub fn watch_parent_pipe() {}
 
 #[cfg(test)]
 mod tests {

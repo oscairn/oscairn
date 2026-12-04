@@ -17,7 +17,6 @@
 #pragma once
 #include <clap/entry.h>
 #include <clap/events.h>
-#include <kick_clap/bridge.h>
 #include <oscairn-clap/assets.h>
 #include <oscairn-clap/hardware.h>
 #include <oscairn-clap/effect-contexts.h>
@@ -238,6 +237,9 @@ void rust_clap_watch_parent_pipe(void);
  * activation with what the plugin declared (null: nothing), which returns null to go on, else why it is refused. */
 void rust_clap_set_hardware(const oscairn_clap_hardware* hardware);
 void rust_clap_observe_activations(const char* (*activating)(void* context, const oscairn_memory_t* declared), void* context);
+
+/* kick::clap::runWindowEvents (core/clap-host/rust/src/window.rs). */
+bool rust_clap_run_window_events(int descriptor, int milliseconds);
 
 #ifdef __cplusplus
 }

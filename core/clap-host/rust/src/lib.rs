@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The CLAP host in Rust: core/plugin-host/src/clap_host.h's rust_clap_* functions, kick::clap::Host's behavior
-//! (core/clap-host/src/Host.cpp, the reference) call for call. Being written in stages (agent-notes/rust-host.md);
-//! the functions defined so far are the ones core/engine/tests/clap_host_rust.cpp compares with cpp_clap_*.
+//! The CLAP host in Rust: core/plugin-host/src/clap_host.h's rust_clap_* functions, with the behavior of the C++ host
+//! it replaced (kick::clap::Host, deleted), which core/engine/tests/clap_host_rust.cpp replays from recorded vectors.
 
 #[rustfmt::skip] // generated (core/engine/rust/bindgen), checked by clap_host_h_unchanged
 mod bindings;
@@ -14,6 +13,7 @@ pub mod services;
 mod more;
 mod queue;
 mod state;
+mod window;
 
 use bindings::*;
 pub use host::Host;
@@ -394,13 +394,19 @@ exports! {
     }
 }
 
+/// kick::clap::runWindowEvents: a plugin worker's window events, on its main thread.
+#[no_mangle]
+pub extern "C" fn rust_clap_run_window_events(descriptor: c_int, milliseconds: c_int) -> bool {
+    window::run_events(descriptor, milliseconds)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn clap_host_h_unchanged() {
         let fnv = |b: &[u8]| b.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-        let now = [fnv(include_bytes!("../../../plugin-host/src/clap_host.h")), fnv(include_bytes!("../../include/kick_clap/bridge.h"))];
-        assert_eq!(now, crate::bindings::MADE_FROM, "clap_host.h or kick_clap/bridge.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
+        let now = [fnv(include_bytes!("../../../plugin-host/src/clap_host.h"))];
+        assert_eq!(now, crate::bindings::MADE_FROM, "clap_host.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
     }
     /// The vendored oscairn-clap-sys was generated from oscairn-clap's headers as core/clap-ext holds them.
     #[test]

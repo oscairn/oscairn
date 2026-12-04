@@ -72,9 +72,11 @@ add_custom_target(oscairn_engine_core_build ${engine_core_cmds} BYPRODUCTS ${eng
 add_library(oscairn_engine_core STATIC IMPORTED GLOBAL)
 set_target_properties(oscairn_engine_core PROPERTIES IMPORTED_LOCATION "${engine_core_lib}")
 add_dependencies(oscairn_engine_core oscairn_engine_core_build)
-# The staticlib holds the Rust CLAP host, which calls the host's windows (clap-host/src, kick_clap/window.h). A GNU linker reads archives
-# once, in order, so they must come after this library in every consumer's link line; this edge makes CMake put them there.
-set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES oscairn_clap_windows)
+# The staticlib holds the Rust CLAP host, whose windows for plugins' editors are Cocoa's on macOS (clap-host/rust/src/window.rs):
+# a staticlib does not carry its #[link] attributes, so its consumers link AppKit and the Objective-C runtime.
+if(APPLE)
+    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
+endif()
 
 # What follows still needs POSIX (RFC 0041); OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)

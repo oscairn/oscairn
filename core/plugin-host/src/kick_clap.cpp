@@ -75,6 +75,7 @@ void Host::observeActivations(ActivationObserver observer, void* context) noexce
     rust_clap_observe_activations(observer ? activating : nullptr, nullptr);
 }
 void Host::setHardware(HardwareAccess* hardware) noexcept { hardwareAccess.store(hardware); rust_clap_set_hardware(hardware ? &hardwareTable : nullptr); }
+bool runWindowEvents(int descriptor, int milliseconds) { return rust_clap_run_window_events(descriptor, milliseconds); }
 
 std::vector<std::filesystem::path> defaultSearchPaths() {
     std::vector<std::filesystem::path> paths;

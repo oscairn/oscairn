@@ -10,6 +10,7 @@ use crate::isolated::{poll, PollFd, POLLIN};
 use crate::event::{self, Event, BEAT_SPACE, HARMONY_SPACE, PARAM_TARGET_SPACE};
 use crate::library::{self, Library};
 use crate::queue::Queue;
+use crate::window;
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
@@ -422,7 +423,7 @@ pub struct Host {
     asset_dependencies: Ext<oscairn_plugin_asset_dependencies_t>,
     asset_optional: Owned<bool>,
     pub assets: Owned<Option<crate::bindings::oscairn_clap_assets>>,
-    window: Owned<*mut crate::bindings::kick_clap_window>,
+    window: Owned<*mut crate::window::Window>,
     plugin_latency: Ext<clap_plugin_latency>,
     timer_support: Ext<clap_plugin_timer_support>,
     fd_support: Ext<clap_plugin_posix_fd_support>,
@@ -1002,7 +1003,7 @@ unsafe extern "C" fn gui_request_resize(h: *const clap_host, width: u32, height:
         return false;
     }
     // SAFETY: the host's own window.
-    unsafe { bridge::kick_clap_window_size(window, width, height) };
+    unsafe { window::size(window, width, height) };
     true
 }
 unsafe extern "C" fn gui_request_show(h: *const clap_host) -> bool {
@@ -1072,7 +1073,6 @@ fn publish_harmony(s: &Host, h: Option<&oscairn_harmony_t>) {
     s.harmony_sequence.store(n + 2, Release);
 }
 // oscairn.hardware: the process's (services.rs), with this host as the owner of its plugin's leases.
-use crate::bindings as bridge;
 use crate::services::hardware;
 use oscairn_clap_sys::oscairn_hardware_status::{OSCAIRN_HARDWARE_INVALID, OSCAIRN_HARDWARE_UNAVAILABLE};
 const INVALID: i32 = OSCAIRN_HARDWARE_INVALID as i32;
@@ -1509,9 +1509,8 @@ fn find_gui(s: H) {
         return;
     }
     let p = s.live();
-    // SAFETY: a plain call; the API name is static, NUL-terminated.
-    let api = unsafe { bridge::kick_clap_window_api() };
-    // SAFETY: as above.
+    let api = window::api();
+    // SAFETY: the API name is static, NUL-terminated.
     let window: Option<&CStr> = (!api.is_null()).then(|| unsafe { CStr::from_ptr(api) });
     let platform = if cfg!(target_os = "macos") {
         CLAP_WINDOW_API_COCOA
@@ -1549,8 +1548,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     }
     let (p, g) = (s.live(), s.gui.get().expect("the plugin's gui"));
     if !s.gui_created.load(SeqCst) {
-        // SAFETY: a plain call.
-        unsafe { bridge::kick_clap_start_windows() };
+        window::start();
         if !p.call(g.create, (s.gui_api.get(), s.gui_floating.get())) {
             return Err("Plugin could not open its window".into());
         }
@@ -1562,10 +1560,10 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
             }
             let resizable = g.can_resize.is_some_and(|f| p.call(f, ()));
             // SAFETY: the title NUL-terminated; the window calls back with this host, which outlives it (destroy_gui frees it).
-            let window = unsafe { bridge::kick_clap_window_create(title.as_ptr(), width, height, resizable, s.ptr().cast(), Some(closing), Some(resized)) };
+            let window = unsafe { window::create(title.as_ptr(), width, height, resizable, s.ptr().cast(), closing, resized) };
             s.window.set(window);
             // SAFETY: the host's own window (each window call below says the same).
-            let parent = clap_window { api: s.gui_api.get(), specific: clap_window_handle { ptr: unsafe { bridge::kick_clap_window_view(window) } } };
+            let parent = clap_window { api: s.gui_api.get(), specific: clap_window_handle { ptr: unsafe { window::view(window) } } };
             if !p.call(g.set_parent, (&parent,)) {
                 return Err("Plugin could not open its window in the host's".into());
             }
@@ -1574,7 +1572,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     let window = s.window.get();
     if !window.is_null() {
         // SAFETY: as above.
-        unsafe { bridge::kick_clap_window_title(window, title.as_ptr()) };
+        unsafe { window::title(window, title.as_ptr()) };
     } else if let Some(suggest) = g.suggest_title {
         p.call(suggest, (title.as_ptr(),));
     }
@@ -1584,7 +1582,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     }
     if !window.is_null() {
         // SAFETY: as above.
-        unsafe { bridge::kick_clap_window_show(window, true) };
+        unsafe { window::show(window, true) };
     }
     Ok(())
 }
@@ -1596,7 +1594,7 @@ pub fn destroy_gui(s: H) {
     let window = s.window.get();
     if !window.is_null() {
         // SAFETY: the host's own window, freed once.
-        unsafe { bridge::kick_clap_window_free(window) };
+        unsafe { window::free(window) };
         s.window.set(null_mut());
     }
     for f in [&s.gui_show, &s.gui_hide, &s.gui_gone, &s.gui_hints] {
@@ -1618,27 +1616,27 @@ fn service_gui(s: H) {
     let size = s.gui_size.swap(0, SeqCst);
     if size != 0 && !w.is_null() {
         // SAFETY: the host's own window (and so below).
-        unsafe { bridge::kick_clap_window_size(w, (size >> 32) as u32, size as u32) };
+        unsafe { window::size(w, (size >> 32) as u32, size as u32) };
     }
     if s.gui_hints.swap(false, SeqCst) && !w.is_null() {
         if let Some(f) = g.can_resize {
             let resizable = p.call(f, ());
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_resizable(w, resizable) };
+            unsafe { window::resizable(w, resizable) };
         }
     }
     if s.gui_hide.swap(false, SeqCst) {
         p.call(g.hide, ());
         if !w.is_null() {
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_show(w, false) };
+            unsafe { window::show(w, false) };
         }
     }
     if s.gui_show.swap(false, SeqCst) {
         p.call(g.show, ());
         if !w.is_null() {
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_show(w, true) };
+            unsafe { window::show(w, true) };
         }
     }
 }

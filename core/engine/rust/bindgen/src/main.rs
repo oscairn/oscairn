@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Generates core/engine/rust/src/bindings.rs from core/engine/src/engine_core.h and core/plugin-host/src/worker_shared.h,
-// and core/clap-host/rust/src/bindings.rs from core/plugin-host/src/clap_host.h and kick_clap/bridge.h, on a machine with libclang:
+// and core/clap-host/rust/src/bindings.rs from core/plugin-host/src/clap_host.h, on a machine with libclang:
 //   LIBCLANG_PATH=<its folder> cargo run --manifest-path core/engine/rust/bindgen/Cargo.toml -- <repo root>
 // The output is checked in; each crate's test (engine_core_h_unchanged, clap_host_h_unchanged) fails when its headers move under it.
 fn main() {
@@ -10,7 +10,6 @@ fn main() {
         bindgen::Builder::default()
             .clang_arg(format!("-I{root}/core/clap-ext/include"))
             .clang_arg(format!("-I{root}/core/clap-host/third_party/clap/include"))
-            .clang_arg(format!("-I{root}/core/clap-host/include"))
             .derive_default(false)
             .derive_debug(false)
             .derive_partialeq(true)
@@ -57,11 +56,9 @@ fn main() {
     out += &b.generate().expect("bindgen").to_string();
     std::fs::write(format!("{root}/core/engine/rust/src/bindings.rs"), out).expect("write");
 
-    // The CLAP host's C interface, and what it reaches in kick_clap (bridge.h, whose calls it makes). CLAP's types are
-    // clap-sys's, Oscairn's extensions' oscairn-clap-sys's (both vendored in core/clap-host/rust/vendor), so only what these
-    // two headers declare is generated; the host's own functions (rust_clap_*, and the reference's) are not.
+    // The CLAP host's C interface. CLAP's types are clap-sys's, Oscairn's extensions' oscairn-clap-sys's (both vendored in
+    // core/clap-host/rust/vendor), so only what this header declares is generated; the host's own functions (rust_clap_*) are not.
     let clap = format!("{root}/core/plugin-host/src/clap_host.h");
-    let bridge = format!("{root}/core/clap-host/include/kick_clap/bridge.h");
     let own = [
         ("oscairn_clap_host", "crate::Host"),
         ("oscairn_clap_event", "crate::event::Event"),
@@ -70,8 +67,7 @@ fn main() {
     let mut b = builder()
         .header(&clap)
         .allowlist_file(&clap)
-        .allowlist_file(&bridge)
-        .blocklist_function("(cpp|rust)_clap_.*")
+        .blocklist_function("rust_clap_.*")
         .blocklist_file(".*/clap-ext/include/.*")
         .blocklist_file(".*/third_party/clap/include/.*");
     for c in own.iter().map(|o| o.0) {
@@ -86,7 +82,7 @@ fn main() {
     for (c, r) in own {
         out += &format!("pub type {c} = {r};\n");
     }
-    out += &format!("pub const MADE_FROM: [u64; 2] = [{:#x}, {:#x}];\n", fnv(&clap), fnv(&bridge));
+    out += &format!("pub const MADE_FROM: [u64; 1] = [{:#x}];\n", fnv(&clap));
     out += &b.generate().expect("bindgen").to_string();
     std::fs::write(format!("{root}/core/clap-host/rust/src/bindings.rs"), out).expect("write");
 }

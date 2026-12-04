@@ -915,3 +915,23 @@ fn the_stage_rows_have_no_empty_column_and_follow_the_selected_operators_color()
         assert!(compact(&s).iter().all(|&o| o == 2), "operator 3's color: {:?}", compact(&s));
     }
 }
+
+// The selected operator's controls under the stage rows spread across the whole width, and the overview's handles are
+// drawn in the operator's color.
+#[test]
+fn the_controls_row_fills_the_width_and_the_handles_take_the_operators_color() {
+    let (s, mut p) = open_at(Spec { ops: 4, ..ENGINE }, (1280, 720), 1.55, &dark(), Side, 1);
+    let all = tiles(&s);
+    let lowest = all.iter().filter(|t| t.compact).map(|t| t.y).fold(0., f32::max);
+    let row: Vec<&crate::GridTile> = all.iter().filter(|t| t.compact && t.y == lowest).collect();
+    assert!(row.len() >= 2, "the operator's controls");
+    let right = row.iter().map(|t| t.x + t.w).fold(0., f32::max);
+    let stages_right = all.iter().filter(|t| t.compact).map(|t| t.x + t.w).fold(0., f32::max);
+    assert!((right - stages_right).abs() < 1., "the row ends where the stage rows do: {right} against {stages_right}");
+    assert_eq!(panels(&s.ui)[0].node, 16, "operator 1's handles");
+    let chip = panels(&s.ui)[0].boxes.iter().filter(|b| b.edge == -1 && b.text == "3").last().expect("operator 3's chip").clone();
+    let (x, y) = (chip.x + chip.w / 2., chip.y + chip.h / 2.);
+    assert!(p.view_down(0, x, y));
+    p.view_up(0, x, y);
+    assert_eq!(panels(&s.ui)[0].node, 18, "operator 3's handles");
+}

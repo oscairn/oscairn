@@ -593,6 +593,8 @@ fn master_block(out: &mut Laid, params: &[Param], members: &[usize], view: u64, 
     let rest: Vec<usize> = list.iter().copied().filter(|i| !in_stages.contains(i) && !matches!(params[*i].field.as_str(), "operatorMute" | "operatorSolo")).collect();
     let has_levels = stage_tiles.iter().any(|t| t.3);
     let env_rows = if !has_stages { 0 } else if has_levels { 2 } else { 1 };
+    // Few controls spread across the whole width rather than leave the row's end empty.
+    let cols = cols.min(rest.len().max(2));
     let rows_of = |n: usize| n.div_ceil(cols);
     let rest_rows = rows_of(rest.len());
     let stages_h = |graph: f32| -> f32 {

@@ -102,7 +102,7 @@ fn sync_panels(current: ModelRc<GridPanel>, new: Vec<GridPanel>) -> Option<Model
     let Some(m) = current.as_any().downcast_ref::<VecModel<GridPanel>>().filter(|m| m.row_count() == new.len()) else { return Some(Rc::new(VecModel::from(new)).into()) };
     for (k, mut row) in new.into_iter().enumerate() {
         let Some(old) = m.row_data(k) else { continue };
-        if (old.x, old.y, old.w, old.h) != (row.x, row.y, row.w, row.h) || old.title != row.title {
+        if (old.x, old.y, old.w, old.h) != (row.x, row.y, row.w, row.h) || old.title != row.title || old.node != row.node {
             m.set_row_data(k, row);
             continue;
         }
@@ -969,6 +969,8 @@ impl Screen {
             points: ModelRc::new(VecModel::from(points)),
             labels: ModelRc::new(VecModel::from(labels)),
             boxes: ModelRc::new(VecModel::from(boxes)),
+            // The FM overview's handles are the operator in front's, in its color.
+            node: if matches!(panel.view, views::View::Fm(_)) { views::Ink::operator(self.operator).0 } else { 0 },
         }
     }
 

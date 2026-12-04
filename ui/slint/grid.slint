@@ -103,6 +103,7 @@ export struct GridPanel {
     points: [GridPoint],
     labels: [GridLabel],
     boxes: [GridBox],
+    node: int, // the ink of the handles' edge (src/views.rs `Ink`): the accent, or the operator in front's color
 }
 
 export global GridState {
@@ -636,7 +637,7 @@ component ViewPanel inherits Section {
         border-radius: Theme.node / 2;
         background: Theme.text;
         border-width: p.lit || p.held ? 1.5 * Theme.cursor-width : Theme.cursor-width;
-        border-color: p.lit ? Theme.focus : Theme.accent;
+        border-color: p.lit ? Theme.focus : root.ink(data.node);
     }
     // Touch: a handle is taken and dragged; a drag elsewhere scrolls the page.
     TouchArea {

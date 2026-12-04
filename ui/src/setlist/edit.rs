@@ -12,10 +12,11 @@ use crate::library::setlist::MAX_SLOTS;
 pub const STOPS: usize = 4;
 
 impl Screen {
-    /// The slot an edit acts on, as its index in the setlist: the one under the cursor, else the last one selected.
+    /// The slot an edit acts on, as its index in the setlist: the one under the cursor, else the last one selected, in the
+    /// bank shown (a bank turn leaves the last one behind).
     pub(super) fn target_index(&self) -> Option<usize> {
         let s = self.setlist.as_ref()?;
-        self.slots.at.map(|a| s.first(self.page) + a).or(self.picked).filter(|i| *i < s.count())
+        self.slots.at.map(|a| s.first(self.page) + a).or_else(|| self.picked()).filter(|i| *i < s.count())
     }
 
     pub fn toggle_editor(&mut self) {

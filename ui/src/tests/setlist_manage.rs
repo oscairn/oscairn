@@ -370,6 +370,25 @@ fn a_slot_moves_to_another_bank() {
     assert!(offered(&f).iter().all(|r| r.0 != "Move to bank..."), "{:?}", offered(&f));
 }
 
+// A bank turn leaves the slot the cursor was on behind (issue #490): the cursor drops, and Manage's Slots act on the bank
+// shown, never on a slot of another bank nothing shows. The cursor on the second slot of the first bank, Next shows the
+// second, and Remove (by touch, which does not need the row to be enabled) removes nothing and asks the engine nothing.
+#[test]
+fn manage_slots_act_on_the_bank_shown_after_a_turn() {
+    let mut f = fixture("manage-turn", 2);
+    cursor_on(&f, "Song 1");
+    let first = titles(&f);
+    state(&f).invoke_tapped_stop(3); // Next: the second bank
+    let shown = titles(&f);
+    assert_eq!(stops(&f)[1].text, "Bank 2  2/2", "the second bank is shown");
+    assert!(!shown.contains(&"Song 1".to_string()), "the first bank is not shown: {shown:?}");
+    manage_touch(&mut f, "Slots", "Remove");
+    asks_nothing(&mut f, "Remove with the cursor left in another bank");
+    assert_eq!(titles(&f), shown, "the bank shown is unchanged: {:?}", titles(&f));
+    state(&f).invoke_tapped_stop(2); // Previous: the first bank again
+    assert_eq!(titles(&f), first, "the first bank is as it was: {:?}", titles(&f));
+}
+
 // The Manage Edit by touch (a tap on the bar's Manage, then the group and entry): unlike the panel's bar cursor, the touch
 // path leaves the top bar's cursor clear, so a Page after it reaches the slots (the panel's cursor would swallow it).
 fn manage_touch(f: &mut Fixture, group: &str, entry: &str) {

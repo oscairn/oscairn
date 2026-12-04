@@ -601,6 +601,14 @@ impl Screen {
         }
     }
 
+    /// The slot `picked` points at, when it is in the bank shown: the last the cursor or a tap was on. A bank turn drops
+    /// the cursor and leaves it behind, and nothing the screen does not show is acted on (issue #490).
+    fn picked(&self) -> Option<usize> {
+        let s = self.setlist.as_ref()?;
+        let index = self.picked.filter(|i| *i < s.count())?;
+        (s.find(index).map(|(p, _)| p) == Some(self.page)).then_some(index)
+    }
+
     /// The window's view of it, each row set only when it changed.
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };

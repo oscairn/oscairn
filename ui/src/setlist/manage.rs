@@ -124,10 +124,11 @@ impl Screen {
         self.menu = Some(("Manage".into(), vec![Item::sub("Setlist", setlist), Item::sub("Bank", bank), Item::sub("Slots", slot)], 0));
     }
 
-    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap was on.
+    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap
+    /// was on, in the bank shown (a bank turn leaves the last one behind).
     fn target(&self) -> Option<(usize, usize)> {
         let s = self.setlist.as_ref()?;
-        let index = self.slots.at.map(|a| s.first(self.page) + a).or(self.picked).filter(|i| *i < s.count())?;
+        let index = self.slots.at.map(|a| s.first(self.page) + a).or_else(|| self.picked()).filter(|i| *i < s.count())?;
         let (page, _) = s.find(index)?;
         Some((page, index - s.first(page)))
     }

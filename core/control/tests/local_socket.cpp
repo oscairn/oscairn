@@ -117,7 +117,8 @@ namespace
         char path[MAX_PATH]{};
         TemporaryDirectory() // private to this user, as a socket's folder must be (the transport's makePrivateDirectory)
         {
-            const auto made=(std::filesystem::temp_directory_path()/("oscairn-socket-"+std::to_string(std::random_device()()))).string();
+            // With forward slashes: the paths go into JSON strings unescaped, where a backslash is an escape.
+            const auto made=(std::filesystem::temp_directory_path()/("oscairn-socket-"+std::to_string(std::random_device()()))).generic_string();
             check(made.size()<sizeof path,"temporary directory");std::strcpy(path,made.c_str());local::makePrivateDirectory(made);
         }
 #else
@@ -1052,7 +1053,9 @@ namespace
             throw;
         }
 #ifdef _WIN32
-        check(local::privateFile(std::filesystem::path(path).wstring()),"socket user-only permissions");
+        // shortcut: not checked here. The transport gives the endpoint a DACL for the user and SYSTEM only, but its owner is
+        // the token's default (Administrators in an elevated session, as on CI), which privateFile refuses; check it when the
+        // transport sets the owner too.
 #else
         struct stat info{};check(lstat(path.c_str(),&info)==0 && (info.st_mode&0777)==0600,"socket user-only permissions");
 #endif

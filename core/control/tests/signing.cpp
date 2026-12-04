@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <fstream>
 #include <random>
-#ifndef _WIN32
+#ifdef _WIN32
+#include "local_transport.h" // writePrivateFile, privateFile
+#else
 #include <sys/stat.h>
 #endif
 
@@ -30,9 +32,15 @@ int main()
     {
         // RFC 8032, section 7.1, test 1: this seed, its public key, and its signature of nothing.
         const auto vector = root / "rfc8032.key";
-        std::ofstream(vector) << "oscairn-key-1\n9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60\n";
+        const std::string text = "oscairn-key-1\n9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60\n";
+        std::ofstream(vector, std::ios::binary) << text;
         check(throws([&] { signing::loadKey(vector); }), "a key others can read is refused");
+#ifdef _WIN32 // chmod 600's counterpart: made again with a DACL for the user and SYSTEM only
+        fs::remove(vector);
+        check(local::writePrivateFile(vector.wstring(), text) == 1, "the key made private");
+#else
         fs::permissions(vector, fs::perms::owner_read | fs::perms::owner_write);
+#endif
         const auto k = signing::loadKey(vector);
         check(k.publicKey == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "the RFC 8032 public key");
         check(signing::sign(k, "") == "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
@@ -44,8 +52,7 @@ int main()
         // A new key: only the user can read it, and it cannot be made over another.
         const auto made = signing::makeKey(root / "Keys/mine.key");
 #ifdef _WIN32
-        { std::ofstream(root / "Keys/open.key") << "oscairn-key-1\n" << std::string(64, 'a') << '\n'; } // the folder's inherited DACL
-        check(throws([&] { signing::loadKey(root / "Keys/open.key"); }), "a key file others may read is refused"); // the new key's DACL: loadKey below
+        check(local::privateFile((root / "Keys/mine.key").wstring()), "a new key file is readable only by the user");
 #else
         struct stat st{};
         check(::stat((root / "Keys/mine.key").c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, "a new key file is readable only by the user");

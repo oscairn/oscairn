@@ -13,9 +13,9 @@ of u-he and Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Wrapper core around one Performance (#293)
-- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); a run in a real CLAP host and clap-validator are left; learn waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
-- [ ] 3. VST3 format (#295)
-- [ ] 4. AU format (#296)
+- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
+- [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, passing the VST 3 SDK's validator; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
+- [ ] 4. AU format (#296): Oscairn.component (AU v2) through clap-wrapper on macOS, checked by auval in CI; a run in Logic Pro is left
 - [ ] 5. AAX format, after the first public release if need be (#297)
 - [ ] 6. Parameter slots and learn (#298)
 - [ ] 7. Performance switching with slot handling (#299)

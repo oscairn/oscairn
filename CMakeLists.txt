@@ -103,16 +103,20 @@ set(oscairn_test_home "${CMAKE_BINARY_DIR}/test-home")
 set(oscairn_test_data "${CMAKE_BINARY_DIR}/test-data")
 # Rust's tools keep their toolchains and crate registry under HOME: point them at the real ones, resolved
 # here (configure runs with the real HOME), offline and never installing a toolchain, so a test that
-# runs cargo finds them and writes nothing into the fake home.
+# runs cargo finds them and writes nothing into the fake home. Windows has no HOME: rustup's home is the user's profile there.
+set(oscairn_user_home "$ENV{HOME}")
+if(WIN32 AND oscairn_user_home STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{USERPROFILE}" oscairn_user_home)
+endif()
 if(DEFINED ENV{CARGO_HOME} AND NOT "$ENV{CARGO_HOME}" STREQUAL "")
     set(oscairn_cargo_home "$ENV{CARGO_HOME}")
 else()
-    set(oscairn_cargo_home "$ENV{HOME}/.cargo")
+    set(oscairn_cargo_home "${oscairn_user_home}/.cargo")
 endif()
 if(DEFINED ENV{RUSTUP_HOME} AND NOT "$ENV{RUSTUP_HOME}" STREQUAL "")
     set(oscairn_rustup_home "$ENV{RUSTUP_HOME}")
 else()
-    set(oscairn_rustup_home "$ENV{HOME}/.rustup")
+    set(oscairn_rustup_home "${oscairn_user_home}/.rustup")
 endif()
 function(oscairn_isolate_tests dir)
     get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)

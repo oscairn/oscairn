@@ -282,6 +282,35 @@ add_test(NAME engine-cost-budget-core COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOO
     ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" cost_budget -- --nocapture
     WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-cost-budget-core PROPERTIES TIMEOUT 300)
+add_library(oscairn-lifecycle-fixture MODULE engine/tests/lifecycle_fixture.cpp)
+target_link_libraries(oscairn-lifecycle-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-lifecycle-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+add_executable(oscairn-sound-contexts-test engine/tests/sound_contexts.cpp)
+target_link_libraries(oscairn-sound-contexts-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-sound-contexts-test PRIVATE clap-host/tests)
+add_dependencies(oscairn-sound-contexts-test oscairn_basic_synth)
+add_test(NAME sound-contexts COMMAND oscairn-sound-contexts-test $<TARGET_FILE:oscairn_basic_synth>)
+set_tests_properties(sound-contexts PROPERTIES TIMEOUT 30)
+
+add_executable(oscairn-assets-test engine/tests/assets.cpp)
+target_link_libraries(oscairn-assets-test PRIVATE oscairn_plugin_host)
+add_test(NAME assets COMMAND oscairn-assets-test)
+add_executable(oscairn-samplepack-test engine/tests/samplepack.cpp)
+target_link_libraries(oscairn-samplepack-test PRIVATE samplepack::samplepack)
+add_test(NAME samplepack COMMAND oscairn-samplepack-test "${samplepack_SOURCE_DIR}/tests/data/colored-mono-b1024-l4-r44100")
+# samplepack's command-line tool, for the tests to make sample packs from synthetic audio.
+set(SAMPLEPACK_CLI "${CMAKE_BINARY_DIR}/samplepack-cargo/cli/release/samplepack")
+add_custom_target(samplepack_cli ALL ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/samplepack-cargo/cli"
+    ${SAMPLEPACK_CARGO} build --release --locked --offline -p samplepack-cli
+    BYPRODUCTS "${SAMPLEPACK_CLI}" WORKING_DIRECTORY "${samplepack_SOURCE_DIR}" VERBATIM)
+add_executable(oscairn-note-routing-test engine/tests/note_routing.cpp)
+target_link_libraries(oscairn-note-routing-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-note-routing-test PRIVATE clap-host/tests)
+add_test(NAME note-routing COMMAND oscairn-note-routing-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-lifecycle-fixture> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(note-routing PROPERTIES TIMEOUT 30)
+if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set_tests_properties(note-routing PROPERTIES TIMEOUT 120) # its work is CPU, which a sanitizer multiplies (26 of 30 s under ThreadSanitizer on CI); the limit is for a hang
+endif()
 # What follows still needs POSIX (RFC 0041): the control library and what uses it, the plugin worker, the CLAP tools.
 # OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)
@@ -400,9 +429,6 @@ add_executable(oscairn-midi-stream-test ../hosts/audio/midi_stream_test.cpp)
 target_compile_options(oscairn-midi-stream-test PRIVATE -Wall -Wextra)
 add_test(NAME engine-midi-stream COMMAND oscairn-midi-stream-test)
 
-add_library(oscairn-lifecycle-fixture MODULE engine/tests/lifecycle_fixture.cpp)
-target_link_libraries(oscairn-lifecycle-fixture PRIVATE oscairn_clap_headers)
-set_target_properties(oscairn-lifecycle-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 add_executable(oscairn-graph-lifecycle-test engine/tests/graph_lifecycle.cpp)
 target_link_libraries(oscairn-graph-lifecycle-test PRIVATE oscairn_control)
 target_include_directories(oscairn-graph-lifecycle-test PRIVATE clap-host/tests)
@@ -410,24 +436,6 @@ add_dependencies(oscairn-graph-lifecycle-test oscairn-lifecycle-fixture)
 add_test(NAME graph-lifecycle COMMAND oscairn-graph-lifecycle-test $<TARGET_FILE:oscairn-lifecycle-fixture>)
 set_tests_properties(graph-lifecycle PROPERTIES TIMEOUT 30)
 
-add_executable(oscairn-sound-contexts-test engine/tests/sound_contexts.cpp)
-target_link_libraries(oscairn-sound-contexts-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-sound-contexts-test PRIVATE clap-host/tests)
-add_dependencies(oscairn-sound-contexts-test oscairn_basic_synth)
-add_test(NAME sound-contexts COMMAND oscairn-sound-contexts-test $<TARGET_FILE:oscairn_basic_synth>)
-set_tests_properties(sound-contexts PROPERTIES TIMEOUT 30)
-
-add_executable(oscairn-assets-test engine/tests/assets.cpp)
-target_link_libraries(oscairn-assets-test PRIVATE oscairn_plugin_host)
-add_test(NAME assets COMMAND oscairn-assets-test)
-add_executable(oscairn-samplepack-test engine/tests/samplepack.cpp)
-target_link_libraries(oscairn-samplepack-test PRIVATE samplepack::samplepack)
-add_test(NAME samplepack COMMAND oscairn-samplepack-test "${samplepack_SOURCE_DIR}/tests/data/colored-mono-b1024-l4-r44100")
-# samplepack's command-line tool, for the tests to make sample packs from synthetic audio.
-set(SAMPLEPACK_CLI "${CMAKE_BINARY_DIR}/samplepack-cargo/cli/release/samplepack")
-add_custom_target(samplepack_cli ALL ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/samplepack-cargo/cli"
-    ${SAMPLEPACK_CARGO} build --release --locked --offline -p samplepack-cli
-    BYPRODUCTS "${SAMPLEPACK_CLI}" WORKING_DIRECTORY "${samplepack_SOURCE_DIR}" VERBATIM)
 add_executable(oscairn-sample-store-test engine/tests/sample_store.cpp)
 target_link_libraries(oscairn-sample-store-test PRIVATE oscairn_plugin_host)
 add_dependencies(oscairn-sample-store-test samplepack_cli)
@@ -488,14 +496,6 @@ target_include_directories(oscairn-reset-notes-test PRIVATE clap-host/tests)
 add_dependencies(oscairn-reset-notes-test oscairn-plugin-worker)
 add_test(NAME reset-notes COMMAND oscairn-reset-notes-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(reset-notes PROPERTIES TIMEOUT 60 ENVIRONMENT OSCAIRN_WORKER_BUDGET_US=50000)
-add_executable(oscairn-note-routing-test engine/tests/note_routing.cpp)
-target_link_libraries(oscairn-note-routing-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-note-routing-test PRIVATE clap-host/tests)
-add_test(NAME note-routing COMMAND oscairn-note-routing-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-lifecycle-fixture> $<TARGET_FILE:kick-clap-fixture-normal>)
-set_tests_properties(note-routing PROPERTIES TIMEOUT 30)
-if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    set_tests_properties(note-routing PROPERTIES TIMEOUT 120) # its work is CPU, which a sanitizer multiplies (26 of 30 s under ThreadSanitizer on CI); the limit is for a hang
-endif()
 # The engine side's counters compiled into copies of the plugin host and the engine for that test alone
 # (OSCAIRN_COST_COUNTERS): the engine and the worker carry none.
 foreach(lib oscairn_plugin_host oscairn_engine)

@@ -497,7 +497,7 @@ unsafe extern "C" fn process<P: Plugin>(p: *const clap_plugin, pr: *const clap_p
         let (events, out) = unsafe { (Events::new(pr.in_events), pr.out_events.as_ref()) };
         // SAFETY: the host's transport for this block, or null.
         let transport = unsafe { pr.transport.as_ref() };
-        let mut block = Block { inputs, outputs, out, transport, params: &s.params, start: 0, end: 0, rate, steady_time: pr.steady_time };
+        let mut block = Block { inputs, outputs, out, transport, params: &s.params, start: 0, end: 0, rate, steady_time: pr.steady_time, frames };
         let (mut next, mut at) = (0, 0);
         loop {
             while let Some(h) = (next < events.1).then(|| events.get(next)).flatten().filter(|h| h.time <= at) {
@@ -686,7 +686,7 @@ unsafe extern "C" fn params_flush<P: Plugin>(p: *const clap_plugin, input: *cons
         // Never concurrent with process (CLAP), so the lock is free; were it not, the values are still stored.
         let mut g = s.try_lock();
         let rate = g.as_ref().map_or(48000.0, |g| g.rate);
-        let mut block = Block { inputs: &[], outputs: &[], out, transport: None, params: &s.params, start: 0, end: 0, rate, steady_time: -1 };
+        let mut block = Block { inputs: &[], outputs: &[], out, transport: None, params: &s.params, start: 0, end: 0, rate, steady_time: -1, frames: 0 };
         for i in 0..events.1 {
             // SAFETY: a host event, whole.
             let Some(e) = events.get(i).and_then(|h| unsafe { decode(h, &s.params) }) else { continue };

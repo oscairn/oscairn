@@ -328,6 +328,7 @@ pub struct Block<'a> {
     end: u32,
     rate: f64,
     steady_time: i64,
+    frames: u32, // the host's whole block
 }
 
 impl<'a> Block<'a> {
@@ -420,7 +421,7 @@ impl<'a> Block<'a> {
         let event = clap_sys::events::clap_event_note {
             header: clap_sys::events::clap_event_header {
                 size: std::mem::size_of::<clap_sys::events::clap_event_note>() as u32,
-                time: (self.start + at).min(self.end.saturating_sub(1).max(self.start)),
+                time: (self.start + at).min(self.end.saturating_sub(1).max(self.start)).min(self.frames.saturating_sub(1)),
                 space_id: clap_sys::events::CLAP_CORE_EVENT_SPACE_ID,
                 type_: clap_sys::events::CLAP_EVENT_NOTE_END,
                 flags: 0,

@@ -419,80 +419,14 @@ jobs:
         # The scanner tests deliberately crash and hang plugins in child processes.
         run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
 
-  cpp-reference-host-build:
-    # The Rust CLAP host is the default and the jobs above build it; this builds the C++ reference host
-    # (-DOSCAIRN_CLAP_HOST=cpp) and runs the tests that go through the engine, the worker and the host.
-    name: cpp-reference-host build
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ccache ninja-build libsndfile1-dev libsamplerate0-dev
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-      - name: Restore the build caches
-        uses: ./.github/actions/cache-build
-        with:
-          phase: restore
-          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
-          name: ci-cpp-reference-host
-          variant: release-cpp-host
-          ccache-size: 300M
-
-      - name: Configure
-        run: cmake -S . -B build-cpp-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_CLAP_HOST=cpp
-      - name: Build
-        run: cmake --build build-cpp-host
-
-      - name: Save the build caches
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/cache-build
-        with:
-          phase: save
-          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
-          name: ci-cpp-reference-host
-          variant: release-cpp-host
-
-      - name: Hand the build to the test jobs
-        uses: ./.github/actions/tree-handoff
-        with:
-          phase: pack
-          name: cpp-reference-host
-          dir: build-cpp-host
-
-  cpp-reference-host:
-    name: cpp-reference-host (shard ${{ matrix.shard }} of 2)
-    needs: cpp-reference-host-build
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the test tools
-        run: sudo apt-get update && sudo apt-get install -y libsndfile1-dev libsamplerate0-dev
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-
-      - name: Take the build from the build job
-        uses: ./.github/actions/tree-handoff
-        with:
-          phase: unpack
-          name: cpp-reference-host
-          dir: build-cpp-host
-
-      - name: Test
-        run: tools/ci-ctest-shard.sh build-cpp-host 2 ${{ matrix.shard }} "" tools/ci-costs/release.txt "clap-host|kick-clap|worker|plugin-hosts|plugin-clap|control-|engine-|graph-|pressure-|memory"
-
   windows:
     # RFC 0041 (#257): what builds with MSVC so far, then its tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST
     # (the plugin host, worker and scanner, the engine and control libraries and their tests, hosts/, devices/) and
     # KICK_CLAP_BUILD_TESTS (the CLAP host's fixtures: fork, signals, rlimits); OSCAIRN_LV2, OSCAIRN_STANDALONE,
     # OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port turns one of these back on; the list only shrinks.
-    # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here links them.
+    # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here pulls them
+    # in. The Rust host does not link on Windows yet (dlopen, poll, mkdtemp), so the hardware tests that reach it
+    # (hardware-service, hardware-plugin) are with the POSIX parts.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -518,12 +452,32 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  clap-host-replay-arm:
+    # The Rust CLAP host against the deleted C++ host's recorded vectors for Linux-aarch64 (core/clap-host/tests/vectors),
+    # the device's target: only the replay test and its fixtures are built.
+    name: clap-host replay (ubuntu-24.04-arm)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target oscairn-clap-host-rust-test kick-clap-fixture-normal
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -R '^clap-host-rust'
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, cpp-reference-host-build, cpp-reference-host]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

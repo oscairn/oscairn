@@ -114,8 +114,8 @@ Needs CMake 3.21+, Ninja and a C++20 compiler (on macOS: Xcode command line tool
 configuring says so when it is missing). Every build needs Rust: the sample pack library and the
 engine core, which holds the engine thread's note routing and voice budget, the graph's audio
 (buffers, mixing, output guard, meters) and its run loop, are Rust. The CLAP host
-is Rust too (`core/clap-host/rust`); its C++ reference is built too, and `-DOSCAIRN_CLAP_HOST=cpp` makes the engine and
-the plugin worker use it. The plugin worker's process is C++.
+is Rust too (`core/clap-host/rust`); the C++ host it replaced is deleted, its behavior kept as recorded vectors
+that the Rust host is tested against. The plugin worker's process is C++.
 
 ### The desktop app
 

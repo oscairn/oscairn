@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The CLAP host in Rust: core/plugin-host/src/clap_host.h's rust_clap_* functions, kick::clap::Host's behavior
-//! (core/clap-host/src/Host.cpp, the reference) call for call. Being written in stages (agent-notes/rust-host.md);
-//! the functions defined so far are the ones core/engine/tests/clap_host_rust.cpp compares with cpp_clap_*.
+//! The CLAP host in Rust: core/plugin-host/src/clap_host.h's rust_clap_* functions, with the behavior of the C++ host
+//! it replaced (kick::clap::Host, deleted), which core/engine/tests/clap_host_rust.cpp replays from recorded vectors.
 
 #[rustfmt::skip] // generated (core/engine/rust/bindgen), checked by clap_host_h_unchanged
 mod bindings;
+pub mod discovery;
 pub mod event;
 mod host;
+pub mod isolated;
 mod library;
+pub mod services;
 mod more;
 mod queue;
 mod state;
+mod window;
 
 use bindings::*;
 pub use host::Host;
@@ -35,43 +38,15 @@ unsafe fn arg<'a>(p: *const c_char) -> &'a str {
     unsafe { CStr::from_ptr(p) }.to_str().unwrap_or_default()
 }
 
-/// kick::clap::inspect's part that loading uses: the binary's plugins, as its scan reads them.
-fn inspect(path: &str) -> Result<Vec<CString>, String> {
-    let library = library::open(path)?;
-    // SAFETY: an initialized entry; the factories it gives live as long as the library.
-    unsafe {
-        let get = (*library.entry).get_factory.unwrap();
-        let _discovery = !get(clap_sys::factory::preset_discovery::CLAP_PRESET_DISCOVERY_FACTORY_ID.as_ptr()).is_null()
-            || !get(clap_sys::factory::preset_discovery::CLAP_PRESET_DISCOVERY_FACTORY_ID_COMPAT.as_ptr()).is_null();
-        let factory = library.factory().ok_or("No plugin factory")?;
-        let count = factory.get_plugin_count.unwrap()(factory);
-        if count == 0 || count > 4096 {
-            return Err("Invalid factory descriptor count".into());
-        }
-        let mut ids: Vec<CString> = Vec::new();
-        for i in 0..count {
-            let d = factory.get_plugin_descriptor.unwrap()(factory, i);
-            let bad = |p: *const c_char| p.is_null() || *p == 0;
-            if d.is_null() || bad((*d).id) || bad((*d).name) || !clap_sys::version::clap_version_is_compatible((*d).clap_version) {
-                return Err("Invalid or incompatible plugin descriptor".into());
-            }
-            let id = CStr::from_ptr((*d).id).to_owned();
-            if ids.contains(&id) {
-                return Err("Duplicate plugin ID in factory".into());
-            }
-            ids.push(id);
-        }
-        Ok(ids)
-    }
-}
-
 /// What loading a CLAP plugin in this process did (clap_host_cpp.cpp's cpp_clap_new).
 fn new(path: String, id: &CStr, rate: f64, frames: u32, offline: bool, memory_room: u64) -> *mut Host {
-    let found = match inspect(&path) {
-        Ok(ids) => ids.into_iter().find(|p| id.is_empty() || p.as_c_str() == id),
-        Err(e) => return failed(e, null_mut()),
+    let scan = discovery::inspect(std::path::Path::new(&path), false, None);
+    let wanted = id.to_string_lossy();
+    let Some(found) = scan.plugins.into_iter().find(|p| wanted.is_empty() || p.id == wanted) else {
+        let why = scan.failures.into_iter().next().map_or_else(|| format!("No matching CLAP plugin in {path}"), |f| f.message);
+        return failed(why, null_mut());
     };
-    let Some(found) = found else { return failed(format!("No matching CLAP plugin in {path}"), null_mut()) };
+    let found = CString::new(found.id).unwrap_or_default();
     // A new host on this thread, its main one.
     let host = Host::create();
     host.memory_room.set(memory_room);
@@ -191,18 +166,16 @@ exports! {
     fn rust_clap_presets(h, each: Option<unsafe extern "C" fn(*mut c_void, *const oscairn_clap_preset)>, context: *mut c_void) -> bool {
         let Some(library) = h.library.with(|l| l.clone()) else { return true };
         if !main(&h) || library.entry.is_null() { return true }
-        struct To { each: unsafe extern "C" fn(*mut c_void, *const oscairn_clap_preset), context: *mut c_void }
-        unsafe extern "C" fn one(c: *mut c_void, name: *const c_char, kind: u32, location: *const c_char, key: *const c_char) {
-            // SAFETY: the To below, alive for the call; the strings kick_clap's.
-            unsafe { let t = &*c.cast::<To>(); (t.each)(t.context, &oscairn_clap_preset { name, kind, location, load_key: key }) }
+        let id = h.info.with(|i| i.id.to_string_lossy().into_owned());
+        // SAFETY: the library's initialized entry, alive as long as it.
+        let index = discovery::index_presets(unsafe { &*library.entry }, std::slice::from_ref(&id), std::time::Duration::from_secs(10), h.assets.get().as_ref());
+        let c = |s: &str| CString::new(s).unwrap_or_default();
+        for p in index.presets.get(&id).into_iter().flatten() {
+            let (name, location, key) = (c(&p.name), c(&p.location), c(&p.load_key));
+            // SAFETY: the caller's callback, given values alive for the call.
+            unsafe { each.unwrap()(context, &oscairn_clap_preset { name: name.as_ptr(), kind: p.kind, location: location.as_ptr(), load_key: key.as_ptr() }) }
         }
-        let mut to = To { each: each.unwrap(), context };
-        let assets = h.assets.get();
-        let id = h.info.with(|i| i.id.as_ptr());
-        // SAFETY: the library's initialized entry; the plugin's ID, kept by the host meanwhile; the table and To alive for the call.
-        let failure = unsafe { kick_clap_presets(library.entry.cast(), id, assets.as_ref().map_or(std::ptr::null(), |a| a), Some(one), std::ptr::from_mut(&mut to).cast()) };
-        // SAFETY: kick_clap's NUL-terminated message.
-        if failure.is_null() { true } else { failed(unsafe { CStr::from_ptr(failure) }.to_string_lossy().into_owned(), false) }
+        true
     }
     fn rust_clap_declared_memory(h, memory: *mut oscairn_clap_sys::oscairn_memory_t) -> c_int {
         if h.plugin.get().is_null() || !h.has_declared.get() { return 0 }
@@ -421,13 +394,19 @@ exports! {
     }
 }
 
+/// kick::clap::runWindowEvents: a plugin worker's window events, on its main thread.
+#[no_mangle]
+pub extern "C" fn rust_clap_run_window_events(descriptor: c_int, milliseconds: c_int) -> bool {
+    window::run_events(descriptor, milliseconds)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn clap_host_h_unchanged() {
         let fnv = |b: &[u8]| b.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-        let now = [fnv(include_bytes!("../../../plugin-host/src/clap_host.h")), fnv(include_bytes!("../../include/kick_clap/bridge.h"))];
-        assert_eq!(now, crate::bindings::MADE_FROM, "clap_host.h or kick_clap/bridge.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
+        let now = [fnv(include_bytes!("../../../plugin-host/src/clap_host.h"))];
+        assert_eq!(now, crate::bindings::MADE_FROM, "clap_host.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
     }
     /// The vendored oscairn-clap-sys was generated from oscairn-clap's headers as core/clap-ext holds them.
     #[test]
@@ -440,6 +419,35 @@ mod tests {
             fnv, 0x6aef_0be2_50cd_8224,
             "core/clap-ext/include/oscairn-clap changed: re-vendor oscairn-clap-sys (vendor/README.md) and update this hash"
         );
+    }
+    /// The host's limits and event spaces are this crate's; Host.h, where the engine and the worker read them in C++,
+    /// must say the same.
+    #[test]
+    fn host_h_limits_are_the_hosts() {
+        let h = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin-host/include/kick_clap/Host.h")).unwrap();
+        let value = |name: &str| {
+            let line = h.lines().find(|l| l.contains(&format!(" {name} = "))).unwrap_or_else(|| panic!("Host.h has no {name}"));
+            line.split(" = ").nth(1).unwrap().split(';').next().unwrap().trim().to_owned()
+        };
+        use crate::{event::*, host::*};
+        let ours = [
+            ("maxEvents", MAX_EVENTS.to_string()),
+            ("maxAudioChannels", MAX_AUDIO_CHANNELS.to_string()),
+            ("maxBlockEvents", MAX_BLOCK_EVENTS.to_string()),
+            ("maxProcessEvents", "2 * maxBlockEvents + 1 + 32".to_owned()),
+            ("paramTargetSpace", PARAM_TARGET_SPACE.to_string()),
+            ("beatSpace", BEAT_SPACE.to_string()),
+            ("harmonySpace", HARMONY_SPACE.to_string()),
+            ("maxStateBytes", "64 * 1024 * 1024".to_owned()),
+            ("maxPatchBytes", "1024 * 1024".to_owned()),
+            ("maxMessage", "64 * 1024".to_owned()),
+            ("maxBlock", "256 * 1024".to_owned()),
+        ];
+        for (name, expected) in ours {
+            assert_eq!(value(name), expected, "Host.h's {name}");
+        }
+        assert_eq!(MAX_PROCESS_EVENTS, 2 * MAX_BLOCK_EVENTS + 1 + 32);
+        assert_eq!((crate::more::MAX_STATE_BYTES, crate::more::MAX_PATCH_BYTES, MAX_SYSEX, SYSEX_BLOCK), (64 << 20, 1 << 20, 64 << 10, 256 << 10));
     }
     /// The CLAP version the host announces is the vendored headers' (clap-sys 0.5.0's own is older).
     #[test]

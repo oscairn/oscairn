@@ -4,8 +4,7 @@ audio-routing 6
 audio-routing-hosts 6
 audio-routing-lv2 6
 audio-routing-workers 7
-clap-host-rust 40
-clap-host-rust-null-importance 40
+clap-host-rust-null-importance-replay 51
 clap-host-rust-replay 51
 control-archives 59
 control-chain-placement 4

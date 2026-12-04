@@ -46,7 +46,7 @@ stage=$build/stage
 root=$stage/$folder
 mkdir -p "$root/bin"
 # The Rust UI is the app's interface (docs/rust-ui.md), the Rust CLAP host is linked into the engine and
-# the worker (core/CMakeLists.txt, OSCAIRN_CLAP_HOST): a tarball without oscairn-ui is not the product.
+# the worker (core/CMakeLists.txt): a tarball without oscairn-ui is not the product.
 [ -x "$build/hosts/standalone/app/oscairn-ui" ] || fail "the build left no oscairn-ui"
 [ -x "$build/hosts/standalone/app/oscairn-engine" ] || fail "the build left no oscairn-engine"
 cp -R "$build/hosts/standalone/app/." "$root/bin/"

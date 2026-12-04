@@ -6,9 +6,11 @@
 //! the shared Host only; each field is an atomic, a queue, or an Owned that one thread at a time reads and writes, as
 //! the groups on Host say (the C++ Impl's main-thread, gated, audio-thread and atomic state), and no reference into a
 //! field lives across a call into the plugin.
+use crate::isolated::{poll, PollFd, POLLIN};
 use crate::event::{self, Event, BEAT_SPACE, HARMONY_SPACE, PARAM_TARGET_SPACE};
 use crate::library::{self, Library};
 use crate::queue::Queue;
+use crate::window;
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::events::*;
 use clap_sys::ext::audio_ports::*;
@@ -51,7 +53,7 @@ pub const MAX_AUDIO_CHANNELS: u32 = 64;
 pub const MAX_BLOCK_EVENTS: usize = 512;
 pub const MAX_PROCESS_EVENTS: usize = 2 * MAX_BLOCK_EVENTS + 1 + 32;
 const RENDER_EVENTS: usize = 2 * MAX_BLOCK_EVENTS + MAX_PROCESS_EVENTS;
-const SYSEX_BLOCK: u32 = 256 * 1024; // SysexPool::maxBlock
+const SYSEX_BLOCK: u32 = event::SYSEX_BLOCK as u32;
 /// The CLAP version Oscairn's vendored headers are (clap-sys 0.5.0 says 1.2.2); what the host tells plugins it speaks.
 pub const CLAP_VERSION: clap_version = clap_version { major: 1, minor: 2, revision: 10 };
 
@@ -114,18 +116,29 @@ struct Fd {
     flags: u32,
 }
 
-/// TransportWatch (Host.h): whether a transport moved other than by playing on.
-#[derive(Default)]
+/// Whether a transport moved other than by playing on since the last call: its flags, tempo or time signature changed,
+/// it jumped, its loop or bar moved, or it came or went; the first call counts as moved. What wakes a plugin asleep, here
+/// and in the engine's graph, which holds one as kick::clap::TransportWatch (Host.h, the same layout: asserted there).
+#[repr(C)]
 pub struct TransportWatch {
     observed: bool,
     had: bool,
-    previous: Option<clap_event_transport>,
+    has_previous: bool,
     previous_frames: u32,
+    previous: clap_event_transport,
+}
+const _: () = assert!(size_of::<TransportWatch>() == 8 + size_of::<clap_event_transport>() && align_of::<TransportWatch>() == 8);
+impl Default for TransportWatch {
+    fn default() -> Self {
+        // SAFETY: plain old data, all zeros valid.
+        unsafe { std::mem::zeroed() }
+    }
 }
 impl TransportWatch {
     pub fn changed(&mut self, current: Option<&clap_event_transport>, frames: u32, rate: f64) -> bool {
         let mut changed = !self.observed || self.had != current.is_some();
-        if let (Some(c), true, true, Some(old)) = (current, self.had, self.observed, self.previous.as_ref()) {
+        if let (Some(c), true, true, true) = (current, self.had, self.observed, self.has_previous) {
+            let old = &self.previous;
             changed |= c.flags != old.flags;
             if c.flags & CLAP_TRANSPORT_HAS_TEMPO != 0 {
                 changed |= c.tempo != old.tempo || c.tempo_inc != old.tempo_inc;
@@ -150,7 +163,7 @@ impl TransportWatch {
             }
         }
         if let Some(c) = current {
-            self.previous = Some(*c);
+            (self.previous, self.has_previous) = (*c, true);
         }
         self.had = current.is_some();
         self.observed = true;
@@ -410,7 +423,7 @@ pub struct Host {
     asset_dependencies: Ext<oscairn_plugin_asset_dependencies_t>,
     asset_optional: Owned<bool>,
     pub assets: Owned<Option<crate::bindings::oscairn_clap_assets>>,
-    window: Owned<*mut crate::bindings::kick_clap_window>,
+    window: Owned<*mut crate::window::Window>,
     plugin_latency: Ext<clap_plugin_latency>,
     timer_support: Ext<clap_plugin_timer_support>,
     fd_support: Ext<clap_plugin_posix_fd_support>,
@@ -990,7 +1003,7 @@ unsafe extern "C" fn gui_request_resize(h: *const clap_host, width: u32, height:
         return false;
     }
     // SAFETY: the host's own window.
-    unsafe { bridge::kick_clap_window_size(window, width, height) };
+    unsafe { window::size(window, width, height) };
     true
 }
 unsafe extern "C" fn gui_request_show(h: *const clap_host) -> bool {
@@ -1059,19 +1072,22 @@ fn publish_harmony(s: &Host, h: Option<&oscairn_harmony_t>) {
     }
     s.harmony_sequence.store(n + 2, Release);
 }
-// oscairn.hardware: the process's, through kick_clap (bridge.h), with this host as the owner of its plugin's leases.
-use crate::bindings as bridge;
+// oscairn.hardware: the process's (services.rs), with this host as the owner of its plugin's leases.
+use crate::services::hardware;
+use oscairn_clap_sys::oscairn_hardware_status::{OSCAIRN_HARDWARE_INVALID, OSCAIRN_HARDWARE_UNAVAILABLE};
+const INVALID: i32 = OSCAIRN_HARDWARE_INVALID as i32;
+const UNAVAILABLE: i32 = OSCAIRN_HARDWARE_UNAVAILABLE as i32;
 unsafe extern "C" fn hardware_count(_: *const clap_host) -> u32 {
-    // SAFETY: a plain call.
-    unsafe { bridge::kick_clap_hardware_count() }
+    // SAFETY: the table's call.
+    hardware().map_or(0, |t| t.count.map_or(0, |f| unsafe { f(t.context) }))
 }
 unsafe extern "C" fn hardware_get(_: *const clap_host, index: u32, out: *mut oscairn_hardware_accelerator_t) -> bool {
-    // SAFETY: the plugin's pointer, checked there.
-    unsafe { bridge::kick_clap_hardware_get(index, out) }
+    // SAFETY: the table's call, given the plugin's pointer, checked.
+    !out.is_null() && hardware().is_some_and(|t| t.get.is_some_and(|f| unsafe { f(t.context, index, out) }))
 }
 unsafe extern "C" fn hardware_supports(_: *const clap_host, index: u32, operation: *const c_char) -> bool {
     // SAFETY: as hardware_get.
-    unsafe { bridge::kick_clap_hardware_supports(index, operation) }
+    !operation.is_null() && hardware().is_some_and(|t| t.supports.is_some_and(|f| unsafe { f(t.context, index, operation) }))
 }
 unsafe extern "C" fn hardware_reserve(
     h: *const clap_host,
@@ -1079,27 +1095,39 @@ unsafe extern "C" fn hardware_reserve(
     request: *const oscairn_hardware_request_t,
     lease: *mut oscairn_hardware_lease_t,
 ) -> i32 {
-    // SAFETY: as hardware_get; the plugin's own host.
-    unsafe { bridge::kick_clap_hardware_reserve(me(h).ptr().cast(), index, request, lease) }
+    // SAFETY: the plugin's request, or null.
+    if request.is_null() || lease.is_null() || unsafe { (*request).operation }.is_null() {
+        return INVALID;
+    }
+    // SAFETY: the plugin's own host.
+    let owner = unsafe { me(h) }.ptr().cast();
+    // SAFETY: the table's call, given the plugin's pointers.
+    hardware().and_then(|t| t.reserve.map(|f| unsafe { f(t.context, owner, index, request, lease) })).unwrap_or(UNAVAILABLE)
 }
 unsafe extern "C" fn hardware_release(h: *const clap_host, lease: u32) {
     // SAFETY: as hardware_reserve.
-    unsafe { bridge::kick_clap_hardware_release(me(h).ptr().cast(), lease) }
+    let owner = unsafe { me(h) }.ptr().cast();
+    if let Some((t, f)) = hardware().and_then(|t| Some((t, t.release?))) {
+        // SAFETY: the table's call.
+        unsafe { f(t.context, owner, lease) };
+    }
 }
 unsafe extern "C" fn hardware_submit(h: *const clap_host, lease: u32, job: *const oscairn_hardware_job_t) -> i32 {
     // SAFETY: as hardware_reserve.
     let s = unsafe { me(h) };
-    // SAFETY: as hardware_get.
-    unsafe { bridge::kick_clap_hardware_submit(s.ptr().cast(), s.hardware_epoch.load(Relaxed), lease, job) }
+    let epoch = s.hardware_epoch.load(Relaxed);
+    // SAFETY: the table's call, given the plugin's job, checked.
+    hardware().filter(|_| !job.is_null()).and_then(|t| t.submit.map(|f| unsafe { f(t.context, s.ptr().cast(), epoch, lease, job) })).unwrap_or(INVALID)
 }
 unsafe extern "C" fn hardware_collect(h: *const clap_host, lease: u32, result: *mut oscairn_hardware_result_t) -> i32 {
     // SAFETY: as hardware_reserve.
     let s = unsafe { me(h) };
-    // SAFETY: as hardware_get.
-    unsafe { bridge::kick_clap_hardware_collect(s.ptr().cast(), s.hardware_epoch.load(Relaxed), lease, result) }
+    let epoch = s.hardware_epoch.load(Relaxed);
+    // SAFETY: as hardware_submit.
+    hardware().filter(|_| !result.is_null()).and_then(|t| t.collect.map(|f| unsafe { f(t.context, s.ptr().cast(), epoch, lease, result) })).unwrap_or(INVALID)
 }
 
-struct Table<T>(T);
+pub(crate) struct Table<T>(pub T);
 // SAFETY: tables of function pointers, never written.
 unsafe impl<T> Sync for Table<T> {}
 static THREADS: Table<clap_host_thread_check> = Table(clap_host_thread_check { is_main_thread: Some(is_main), is_audio_thread: Some(is_audio) });
@@ -1244,7 +1272,10 @@ pub fn close(s: H) {
         }
     }
     // SAFETY: this host as the owner of its leases.
-    unsafe { bridge::kick_clap_hardware_release_all(s.ptr().cast()) }; // what the plugin did not release
+    if let Some((t, f)) = hardware().and_then(|t| Some((t, t.release_all?))) {
+        // SAFETY: the table's call.
+        unsafe { f(t.context, s.ptr().cast()) }; // what the plugin did not release
+    }
     s.plugin.set(null());
     s.params.set(null());
     s.state.set(null());
@@ -1478,9 +1509,8 @@ fn find_gui(s: H) {
         return;
     }
     let p = s.live();
-    // SAFETY: a plain call; the API name is static, NUL-terminated.
-    let api = unsafe { bridge::kick_clap_window_api() };
-    // SAFETY: as above.
+    let api = window::api();
+    // SAFETY: the API name is static, NUL-terminated.
     let window: Option<&CStr> = (!api.is_null()).then(|| unsafe { CStr::from_ptr(api) });
     let platform = if cfg!(target_os = "macos") {
         CLAP_WINDOW_API_COCOA
@@ -1518,8 +1548,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     }
     let (p, g) = (s.live(), s.gui.get().expect("the plugin's gui"));
     if !s.gui_created.load(SeqCst) {
-        // SAFETY: a plain call.
-        unsafe { bridge::kick_clap_start_windows() };
+        window::start();
         if !p.call(g.create, (s.gui_api.get(), s.gui_floating.get())) {
             return Err("Plugin could not open its window".into());
         }
@@ -1531,10 +1560,10 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
             }
             let resizable = g.can_resize.is_some_and(|f| p.call(f, ()));
             // SAFETY: the title NUL-terminated; the window calls back with this host, which outlives it (destroy_gui frees it).
-            let window = unsafe { bridge::kick_clap_window_create(title.as_ptr(), width, height, resizable, s.ptr().cast(), Some(closing), Some(resized)) };
+            let window = unsafe { window::create(title.as_ptr(), width, height, resizable, s.ptr().cast(), closing, resized) };
             s.window.set(window);
             // SAFETY: the host's own window (each window call below says the same).
-            let parent = clap_window { api: s.gui_api.get(), specific: clap_window_handle { ptr: unsafe { bridge::kick_clap_window_view(window) } } };
+            let parent = clap_window { api: s.gui_api.get(), specific: clap_window_handle { ptr: unsafe { window::view(window) } } };
             if !p.call(g.set_parent, (&parent,)) {
                 return Err("Plugin could not open its window in the host's".into());
             }
@@ -1543,7 +1572,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     let window = s.window.get();
     if !window.is_null() {
         // SAFETY: as above.
-        unsafe { bridge::kick_clap_window_title(window, title.as_ptr()) };
+        unsafe { window::title(window, title.as_ptr()) };
     } else if let Some(suggest) = g.suggest_title {
         p.call(suggest, (title.as_ptr(),));
     }
@@ -1553,7 +1582,7 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
     }
     if !window.is_null() {
         // SAFETY: as above.
-        unsafe { bridge::kick_clap_window_show(window, true) };
+        unsafe { window::show(window, true) };
     }
     Ok(())
 }
@@ -1565,7 +1594,7 @@ pub fn destroy_gui(s: H) {
     let window = s.window.get();
     if !window.is_null() {
         // SAFETY: the host's own window, freed once.
-        unsafe { bridge::kick_clap_window_free(window) };
+        unsafe { window::free(window) };
         s.window.set(null_mut());
     }
     for f in [&s.gui_show, &s.gui_hide, &s.gui_gone, &s.gui_hints] {
@@ -1587,27 +1616,27 @@ fn service_gui(s: H) {
     let size = s.gui_size.swap(0, SeqCst);
     if size != 0 && !w.is_null() {
         // SAFETY: the host's own window (and so below).
-        unsafe { bridge::kick_clap_window_size(w, (size >> 32) as u32, size as u32) };
+        unsafe { window::size(w, (size >> 32) as u32, size as u32) };
     }
     if s.gui_hints.swap(false, SeqCst) && !w.is_null() {
         if let Some(f) = g.can_resize {
             let resizable = p.call(f, ());
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_resizable(w, resizable) };
+            unsafe { window::resizable(w, resizable) };
         }
     }
     if s.gui_hide.swap(false, SeqCst) {
         p.call(g.hide, ());
         if !w.is_null() {
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_show(w, false) };
+            unsafe { window::show(w, false) };
         }
     }
     if s.gui_show.swap(false, SeqCst) {
         p.call(g.show, ());
         if !w.is_null() {
             // SAFETY: as above.
-            unsafe { bridge::kick_clap_window_show(w, true) };
+            unsafe { window::show(w, true) };
         }
     }
 }
@@ -2037,12 +2066,7 @@ pub fn activate(s: H) -> R<()> {
             }
         }
     }
-    // SAFETY: the declaration the host's own, read during the call; the refusal kick_clap's NUL-terminated text.
-    let refused = unsafe { bridge::kick_clap_activating(if s.has_declared.get() { s.declared.as_ptr() } else { null() }) };
-    if !refused.is_null() {
-        // SAFETY: as above.
-        return Err(unsafe { CStr::from_ptr(refused) }.to_string_lossy().into_owned());
-    }
+    crate::services::activating(s.has_declared.get().then(|| s.declared.get()).as_ref())?;
     s.hardware_epoch.fetch_add(1, SeqCst); // jobs from an earlier activation collect as stale
     s.applied_told.set(false);
     apply_outputs(s); // deactivated: told every port again
@@ -2328,20 +2352,10 @@ fn service_inner(s: H) -> R<()> {
     }
     Ok(())
 }
-#[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
-}
-const POLLIN: i16 = 0x1;
 const POLLOUT: i16 = 0x4;
 const POLLERR: i16 = 0x8;
 const POLLHUP: i16 = 0x10;
 const POLLNVAL: i16 = 0x20;
-extern "C" {
-    fn poll(fds: *mut PollFd, n: u64, timeout: i32) -> i32;
-}
 
 /// Host::enqueue. Any thread.
 pub fn enqueue(s: &Host, e: &Event) -> bool {

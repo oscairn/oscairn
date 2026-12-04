@@ -59,7 +59,13 @@ endif()
 add_test(NAME ui-rust COMMAND ${CMAKE_COMMAND} -E env ${ui_env} ${ui_test_env}
     ${SAMPLEPACK_CARGO} test --release --locked ${ui_options} ${ui_features} --target-dir "${ui_dir}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
+# On Windows the test build compiles the UI's ~450 crates again, as a test profile, in 15 minutes on a hosted
+# runner (CI run 47384395388) before one test runs; the tests themselves take seconds.
+if(WIN32)
+    set_tests_properties(ui-rust PROPERTIES TIMEOUT 3600)
+else()
+    set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
+endif()
 # The device bundle's list of the crates (os/buildroot/package/oscairn-ui-crates) matches Cargo.lock.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

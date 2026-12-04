@@ -5,7 +5,14 @@
 #include <stdexcept>
 #include <vector>
 #include <cstdlib>
+#ifdef _WIN32
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#else
 #include <unistd.h>
+#endif
 
 namespace oscairn::state_files
 {
@@ -16,9 +23,24 @@ public:
     fs::path path;
     explicit TemporaryDirectory(const fs::path& parent=fs::temp_directory_path())
     {
+#ifdef _WIN32
+        // Windows has no mkdtemp: create_directory makes only a folder that was not there, so another's is never taken.
+        static std::atomic<unsigned> count{0};
+        const auto seed=unsigned(std::chrono::steady_clock::now().time_since_epoch().count());
+        for(int attempt=0;attempt<100&&path.empty();++attempt)
+        {
+            char name[32];
+            std::snprintf(name,sizeof name,".oscairn-state-%06x",(seed+count.fetch_add(1)*0x9e3779b9u)&0xffffffu);
+            std::error_code error;
+            if(fs::create_directory(parent/name,error))path=fs::canonical(parent/name);
+            else if(error)break;
+        }
+        if(path.empty())throw std::runtime_error("Cannot create state working directory");
+#else
         auto pattern=(parent/".oscairn-state-XXXXXX").string();
         if(!::mkdtemp(pattern.data()))throw std::runtime_error("Cannot create state working directory");
         path=fs::canonical(pattern);
+#endif
     }
     ~TemporaryDirectory(){std::error_code error;if(!path.empty())fs::remove_all(path,error);}
     TemporaryDirectory(const TemporaryDirectory&)=delete;

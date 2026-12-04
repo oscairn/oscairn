@@ -9,10 +9,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <cerrno>
+#ifdef _WIN32
+#include "posix_win32.h"
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
 #endif
@@ -108,6 +112,11 @@ namespace oscairn::assets
         fs::path defaultRoot()
         {
             if(const char* home = std::getenv("OSCAIRN_DATA_HOME"); home && *home) return fs::path(home) / "assets";
+#ifdef _WIN32
+            // The roaming application data folder (RFC 0041), as Windows names it for this user.
+            if(const wchar_t* data = _wgetenv(L"APPDATA"); data && *data) return fs::path(data) / "Oscairn" / "assets";
+            fail("cannot find the user's application data folder (APPDATA) for sound assets");
+#endif
             const char* user = std::getenv("HOME");
             if(!user || !*user) fail("cannot find the user's home directory for sound assets");
 #ifdef __APPLE__
@@ -358,11 +367,26 @@ namespace oscairn::assets
         size_t count = 0; uint64_t bytes = 0; std::error_code e;
         for(const auto& entry : fs::directory_iterator(root() / "store", e))
         {
+#ifdef _WIN32
+            // A plain file (no link of any kind) with no other name: lstat's S_ISREG and st_nlink, through the file's handle.
+            const HANDLE file = CreateFileW(entry.path().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if(file == INVALID_HANDLE_VALUE) continue;
+            BY_HANDLE_FILE_INFORMATION about{};
+            const bool read = GetFileInformationByHandle(file, &about);
+            CloseHandle(file);
+            if(!read) continue;
+            const bool partial = entry.path().filename().string().front() == '.';
+            const bool plain = !(about.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+            if(!partial && (!plain || about.nNumberOfLinks > 1)) continue;
+            ++count; bytes += uint64_t(about.nFileSizeHigh) << 32 | about.nFileSizeLow;
+#else
             struct stat info{};
             if(::lstat(entry.path().c_str(), &info) != 0) continue;
             const bool partial = entry.path().filename().string().front() == '.';
             if(!partial && (!S_ISREG(info.st_mode) || info.st_nlink > 1)) continue;
             ++count; bytes += uint64_t(info.st_size);
+#endif
             if(remove) fs::remove_all(entry.path(), e);
         }
         return {count, bytes};

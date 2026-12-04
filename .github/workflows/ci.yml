@@ -420,14 +420,13 @@ jobs:
         run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
 
   windows:
-    # RFC 0041 (#257): what builds with MSVC so far, then its tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST
-    # (the plugin host, worker and scanner, the engine and control libraries and their tests, hosts/, devices/) and
-    # KICK_CLAP_BUILD_TESTS (the CLAP host's fixtures: fork, signals, rlimits); OSCAIRN_LV2, OSCAIRN_STANDALONE,
-    # OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port turns one of these back on; the list only shrinks.
-    # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here pulls them
-    # in. The Rust host does not link on Windows yet (dlopen, poll, mkdtemp), so the hardware tests that reach it
-    # (hardware-service, hardware-plugin) are with the POSIX parts. The control socket's transport (Winsock AF_UNIX) builds
-    # here on its own, with its test (control-local-transport); the server and client over it come with the control library.
+    # RFC 0041 (#257): what builds with MSVC so far, then its tests. The Rust CLAP host (LoadLibraryExW), the plugin host and
+    # the engine build, every plugin in the engine's process, with their in-process tests, the engine core's (engine-core-cargo
+    # among them) and the CLAP host's fixtures. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the plugin worker
+    # and scanner, the control library and its tests, the CLAP tools and kick-clap-host, hosts/, devices/); OSCAIRN_LV2,
+    # OSCAIRN_STANDALONE, OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port moves a part out of
+    # OSCAIRN_POSIX_HOST; the list only shrinks. The control socket's transport (Winsock AF_UNIX) builds here with its test
+    # (control-local-transport); the server and client over it come with the control library.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -445,7 +444,7 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DOSCAIRN_POSIX_HOST=OFF -DKICK_CLAP_BUILD_TESTS=OFF
+          -DOSCAIRN_POSIX_HOST=OFF
       - name: Build
         run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries

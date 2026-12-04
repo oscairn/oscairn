@@ -18,7 +18,12 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#ifdef _WIN32
+#include "posix_win32.h"
+#include <psapi.h>
+#else
 #include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <libproc.h>
 #endif
@@ -322,7 +327,14 @@ namespace oscairn
     uint64_t residentBytes(long pid)
     {
         if(pid == 0) pid = long(getpid());
-#ifdef __APPLE__
+#ifdef _WIN32
+        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+        if(!process) return 0;
+        PROCESS_MEMORY_COUNTERS counters{};
+        const bool read = K32GetProcessMemoryInfo(process, &counters, sizeof counters);
+        CloseHandle(process);
+        return read ? uint64_t(counters.WorkingSetSize) : 0;
+#elif defined(__APPLE__)
         proc_taskinfo info{};
         if(proc_pidinfo(int(pid), PROC_PIDTASKINFO, 0, &info, sizeof(info)) != int(sizeof(info))) return 0;
         return info.pti_resident_size;
@@ -493,26 +505,34 @@ namespace oscairn
     ServiceThread::ServiceThread(std::function<void()> run)
     {
         auto f = std::make_unique<std::function<void()>>(std::move(run));
+#ifdef _WIN32
+        thread_ = std::thread(serve, f.get()); // std::system_error when it cannot start, as below
+#else
         pthread_attr_t a;
         int e = pthread_attr_init(&a);
         if(!e) e = pthread_attr_setstacksize(&a, threadStack);
         if(!e) e = pthread_create(&thread_, &a, serve, f.get());
         pthread_attr_destroy(&a);
         if(e) throw std::system_error(e, std::generic_category(), "Cannot start a thread");
+#endif
         f.release(); running_ = true;
     }
 
     ServiceThread& ServiceThread::operator=(ServiceThread&& o) noexcept
     {
         if(running_) std::terminate();
-        thread_ = o.thread_; running_ = std::exchange(o.running_, false);
+        thread_ = std::move(o.thread_); running_ = std::exchange(o.running_, false);
         return *this;
     }
 
     void ServiceThread::join()
     {
         if(!running_) throw std::system_error(EINVAL, std::generic_category(), "No thread to join");
+#ifdef _WIN32
+        thread_.join();
+#else
         if(const int e = pthread_join(thread_, nullptr)) throw std::system_error(e, std::generic_category(), "Cannot join a thread");
+#endif
         running_ = false;
     }
 

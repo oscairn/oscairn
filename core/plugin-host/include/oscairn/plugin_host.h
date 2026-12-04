@@ -14,7 +14,11 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#ifdef _WIN32
+#include <thread>
+#else
 #include <pthread.h>
+#endif
 
 namespace oscairn
 {
@@ -297,13 +301,17 @@ namespace oscairn
     public:
         ServiceThread() = default;
         explicit ServiceThread(std::function<void()> run);
-        ServiceThread(ServiceThread&& o) noexcept : thread_(o.thread_), running_(std::exchange(o.running_, false)) {}
+        ServiceThread(ServiceThread&& o) noexcept : thread_(std::move(o.thread_)), running_(std::exchange(o.running_, false)) {}
         ServiceThread& operator=(ServiceThread&& o) noexcept;
         ~ServiceThread() { if(running_) std::terminate(); }
         bool joinable() const noexcept { return running_; }
         void join();
     private:
+#ifdef _WIN32
+        std::thread thread_; // Windows commits a thread's stack as it is touched, so a plain thread already costs what it uses
+#else
         pthread_t thread_{};
+#endif
         bool running_ = false;
     };
     // Linux only, a no-op elsewhere: the process (and the processes it starts) never has its memory backed

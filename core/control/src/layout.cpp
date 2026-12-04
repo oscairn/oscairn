@@ -94,10 +94,20 @@ namespace oscairn
         // A parameter reference: module (a module path), field (an oscairn.ui field name or ""
         // for a plain parameter) and index (an integer, or "{i}" in a table's column or a
         // detail). "index" may be a number (the usual case) or the placeholder string.
-        struct Ref { std::string module, field, index; };
+        // Or {"id": N}, the plugin's CLAP parameter id alone: the way to tell apart plain parameters that share a module.
+        struct Ref { std::string module, field, index; std::optional<uint32_t> id; };
         Opt ref(V v, const std::string& file, const std::string& path, Ref& out)
         {
             if(!v || v->type != json_type_object) return problem(file, path, "parameter reference is not an object");
+            if(detail::member(v, "id"))
+            {
+                if(auto e = onlyKeys(v, {"id"}, file, path); e) return e;
+                long long n = 0;
+                if(auto e = wholeMember(v, "id", file, path, n); e) return e;
+                if(n < 0 || n > 0xFFFFFFFFll) return problem(file, path, "\"id\" is not a parameter id");
+                out.id = uint32_t(n);
+                return {};
+            }
             if(auto e = onlyKeys(v, {"module", "field", "index"}, file, path); e) return e;
             if(auto e = stringMember(v, "module", file, path, out.module); e) return e;
             const V index = detail::member(v, "index");
@@ -118,6 +128,12 @@ namespace oscairn
         // plugin declares with the same module, field and index.
         Opt resolve(const Ref& in, const std::optional<long long>& row, const std::string& file, const std::string& path, const std::vector<Control::ParamInfo>& ps)
         {
+            if(in.id)
+            {
+                if(std::none_of(ps.begin(), ps.end(), [&](const Control::ParamInfo& p) { return p.id == *in.id; }))
+                    return problem(file, path, "resolves to no parameter with id " + std::to_string(*in.id));
+                return {};
+            }
             Ref r = in;
             const auto own = [&](std::string& s) -> Opt {
                 if(s.find("{i}") == std::string::npos) return {};
@@ -134,9 +150,12 @@ namespace oscairn
             if(end != r.index.c_str() + r.index.size() || idx < 0) return problem(file, path, "\"index\" is not a whole number");
             const uint32_t field = fieldNamed(r.field);
             if(!r.field.empty() && field == OSCAIRN_FIELD_NONE) return problem(file, path, "\"field\" \"" + r.field + "\" is not an oscairn.ui field");
-            const bool found = std::any_of(ps.begin(), ps.end(), [&](const Control::ParamInfo& p) {
-                return p.module == r.module && p.field == field && p.index == uint64_t(idx);
-            });
+            std::string names;
+            int found = 0;
+            for(const auto& p : ps)
+                if(p.module == r.module && p.field == field && p.index == uint64_t(idx))
+                    names += (found++ ? ", " : "") + std::string("\"") + p.name + "\" (id " + std::to_string(p.id) + ")";
+            if(found > 1) return problem(file, path, "matches " + std::to_string(found) + " parameters, " + names + "; refer to one by {\"id\": N}");
             if(!found) return problem(file, path, "resolves to no parameter \"" + (r.module.empty() ? "" : r.module) + "\"/" + (r.field.empty() ? "plain" : r.field) + "/" + std::to_string(idx));
             return {};
         }

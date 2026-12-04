@@ -31,12 +31,15 @@ export struct SlotData {
     playing: bool,
     opening: bool, // the engine is opening it now: a bar along the tile's foot
     cursor: bool,
+    armed: bool, // editor mode: the slot a Move is armed on
 }
 
 // What the Setlist shows, set by setlist.rs.
 export global SetlistState {
     in property <[BarStop]> bar;
     in property <[SlotData]> slots;
+    in property <[BarStop]> editor; // editor mode: the editor bar's buttons, none otherwise
+    in property <bool> editing;
     in property <string> name;
     in property <int> count; // the slots of the bank shown
     in property <string> view; // which of them show: "1–12 of 30", drawn when they are not all in view
@@ -52,6 +55,7 @@ export global SetlistState {
     callback scrolled(int); // a finger drag or the scroll bar asks for the view at an offset, in thousandths of a row
     callback tapped-slot(int);
     callback tapped-stop(int);
+    callback tapped-editor(int);
     callback resized(); // the view's size changed (the window, or the theme's paddings): shown again
 }
 
@@ -67,7 +71,8 @@ export component Setlist inherits Rectangle {
     property <length> drop-width: (root.row-width - 2 * root.step-width - 3 * Theme.margin) / 2;
     property <length> slots-y: Theme.margin + Theme.tall-row + Theme.gap;
     // The line under the slots that says which of the bank's show: only when they are not all in view.
-    property <length> room: self.height - slots-y - Theme.margin;
+    property <length> editor-h: SetlistState.editing ? Theme.tall-row + Theme.gap : 0px;
+    property <length> room: self.height - slots-y - Theme.margin - editor-h;
     property <length> line: Theme.footer(true);
     property <bool> long: SetlistState.count > (SetlistState.grid ? SetlistState.columns * SetlistState.rows : max(1, floor((room + gap) / (slot-row + gap))));
     property <length> slots-height: root.long ? room - line - Theme.gap : room;
@@ -280,6 +285,20 @@ export component Setlist inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
+            // Editor mode: an empty slot offers the picker with a plus; the slot a Move is armed on has an accent frame.
+            if slot.empty && SetlistState.editing: Image {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: Theme.icon;
+                height: Theme.icon;
+                source: @image-url("icons/plus.svg");
+                colorize: Theme.muted;
+            }
+            if slot.armed: Rectangle {
+                border-width: Theme.mark;
+                border-color: Theme.accent;
+                border-radius: Theme.section-radius;
+            }
             if slot.opening: Loading {
                 x: Theme.pad-wide;
                 y: parent.height - self.height - Theme.pad-tight;
@@ -354,5 +373,23 @@ export component Setlist inherits Rectangle {
         font-size: Theme.small;
         color: Theme.muted;
         text: SetlistState.view;
+    }
+    // The editor bar along the bottom: its buttons share the width equally; the cursor is a border as on the setlist bar.
+    for stop[i] in SetlistState.editor: Rectangle {
+        property <length> cell: (root.row-width - (SetlistState.editor.length - 1) * Theme.margin) / SetlistState.editor.length;
+        x: Theme.margin + i * (self.cell + Theme.margin);
+        y: root.height - Theme.margin - Theme.tall-row;
+        width: self.cell;
+        height: Theme.tall-row;
+        Button {
+            text: stop.text;
+            size: Theme.title;
+            enabled: stop.enabled;
+            clicked => { SetlistState.tapped-editor(i); }
+        }
+        Cursor {
+            corner: Theme.button-radius(parent.height);
+            shown: stop.cursor;
+        }
     }
 }

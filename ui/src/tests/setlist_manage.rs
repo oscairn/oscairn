@@ -13,7 +13,7 @@ use std::time::Duration;
 
 /// The engine answers a save with `id`, then gives back what the app asks to read again: the setlists (the one saved) and the
 /// setlist. Returns the document the save carried.
-fn saved(f: &mut Fixture, id: &str) -> Value {
+pub(super) fn saved(f: &mut Fixture, id: &str) -> Value {
     let save = f.engine.request();
     assert_eq!(save["method"], "setlists.save", "{save}");
     let sent = save["params"]["setlist"].clone();
@@ -37,7 +37,7 @@ fn read_again(f: &mut Fixture, docs: &[Value]) {
 }
 
 /// The top bar's cursor onto the action `label`, by the third pane, and a press; then the cursor is left where it was.
-fn bar_press(f: &mut Fixture, label: &str) {
+pub(super) fn bar_press(f: &mut Fixture, label: &str) {
     let at = |ui: &Shell| ui.global::<Bar>().get_actions().iter().find(|a| a.cursor).map(|a| a.label.to_string());
     let ui = &f.screen.ui;
     shell::act(Action::Move { pane: Some(2), by: 1 });
@@ -52,7 +52,7 @@ fn bar_press(f: &mut Fixture, label: &str) {
 }
 
 /// Past the bar's last stop is the screen's own cursor again.
-fn leave_bar(f: &Fixture) {
+pub(super) fn leave_bar(f: &Fixture) {
     let mut moves = 0;
     while f.screen.ui.global::<Bar>().get_actions().iter().any(|a| a.cursor) || f.screen.ui.global::<Bar>().get_back_cursor() {
         shell::act(Action::Move { pane: Some(2), by: 1 });
@@ -62,7 +62,7 @@ fn leave_bar(f: &Fixture) {
 }
 
 /// The row `label` of the open menu chosen: the dial to it, a press. A disabled row cannot be reached, which the loop reports.
-fn choose(f: &mut Fixture, label: &str) {
+pub(super) fn choose(f: &mut Fixture, label: &str) {
     for _ in 0..400 {
         let rows: Vec<_> = menu(f).get_rows().iter().collect();
         let (at, to) = (rows.iter().position(|r| r.cursor), rows.iter().position(|r| r.label == label));
@@ -107,7 +107,7 @@ fn type_text(f: &Fixture, text: &str) {
 
 /// The slot titled `title` has the cursor, by the dial over the slots (the second pane): the first move shows the cursor, then
 /// the distance to the slot.
-fn cursor_on(f: &Fixture, title: &str) {
+pub(super) fn cursor_on(f: &Fixture, title: &str) {
     leave_bar(f);
     if !slots(f).iter().any(|s| s.cursor) {
         shell::act(Action::Move { pane: Some(1), by: 1 });
@@ -122,7 +122,7 @@ fn titles(f: &Fixture) -> Vec<String> {
     slots(f).iter().map(|s| s.title.to_string()).collect()
 }
 
-fn names_of(setlist: &Value, bank: usize) -> Vec<String> {
+pub(super) fn names_of(setlist: &Value, bank: usize) -> Vec<String> {
     setlist["pages"][bank]["slots"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap_or("(empty)").to_string()).collect()
 }
 

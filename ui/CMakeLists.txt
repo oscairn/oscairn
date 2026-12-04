@@ -59,10 +59,11 @@ endif()
 add_test(NAME ui-rust COMMAND ${CMAKE_COMMAND} -E env ${ui_env} ${ui_test_env}
     ${SAMPLEPACK_CARGO} test --release --locked ${ui_options} ${ui_features} --target-dir "${ui_dir}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-# On Windows the test build compiles the UI's ~450 crates again, as a test profile, in about 15 minutes on a hosted
-# runner (CI runs 47384395388, 47396382140: 14m56s, 14m36s), so it gets more than the 900 s the tests need elsewhere.
+# On Windows the build of the tests (~450 crates, 13 to 16 minutes on a hosted runner) and the 1150 tests (10 minutes on a
+# four-core Linux runner, which the ui-rust CI job shards three ways) run in this one entry; CI run 47415288586 had
+# 726 of them done after 27 minutes of tests when 2400 s ended it.
 if(WIN32)
-    set_tests_properties(ui-rust PROPERTIES TIMEOUT 2400)
+    set_tests_properties(ui-rust PROPERTIES TIMEOUT 5400)
 else()
     set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
 endif()

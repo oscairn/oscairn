@@ -851,7 +851,10 @@ the fourth end (status 1), a second launch finding the engine and starting none,
 The window structure first (the owner, 2026-11-25: "make sure the things that are missing are on
 the todo list, including window structure"); none of this is built:
 
-1. **Separate windows**, each resizable and responsive, in place of one Rust window: the JUCE app's were Plugins and
+1. **Separate windows**, each resizable and responsive, in place of one Rust window. Done so far: Settings (#25), on a
+   computer in a window of its own, one at a time, from Home's tile and the macOS app menu's Settings... (Command-comma);
+   the window is a second `Shell` with an app and an engine connection of its own (`settings_window.rs`; `shell.rs` keeps an
+   app per window), and a device keeps Settings as a screen in its one shell. The JUCE app's were Plugins and
    appearance and Recordings, which are gone (#285); the Rust Settings has theme choice and install, but not the plugin folders
    to scan (`plugin-folders.txt`) or the demo graph's slot editor.
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the

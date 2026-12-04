@@ -23,6 +23,53 @@ extern "C" fn should_terminate(_this: &AnyObject, _cmd: Sel, _app: &AnyObject) -
     terminate_reply(up)
 }
 
+extern "C" fn open_settings(_this: &AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+    // From the event loop, not inside AppKit's menu handling: the window is made there.
+    let _ = slint::invoke_from_event_loop(|| {
+        crate::settings_window::open();
+    });
+}
+
+/// The app menu's "Settings…" (Command-comma), after About and its separator: the Settings window. The delegate the winit
+/// event loop made takes the action; false until the menu and the delegate are there.
+pub fn install_menu() -> bool {
+    // SAFETY: AppKit's shared application, its main menu and delegate on the main thread (a Slint timer's); the method added has
+    // the signature of an action, `void (id, SEL, id)`; the title and key are autoreleased NSStrings AppKit copies.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return false;
+        }
+        let (delegate, menu): (*mut AnyObject, *mut AnyObject) = (msg_send![app, delegate], msg_send![app, mainMenu]);
+        if delegate.is_null() || menu.is_null() {
+            return false;
+        }
+        let app_item: *mut AnyObject = msg_send![menu, itemAtIndex: 0isize];
+        let app_menu: *mut AnyObject = if app_item.is_null() { std::ptr::null_mut() } else { msg_send![app_item, submenu] };
+        let count: isize = if app_menu.is_null() { 0 } else { msg_send![app_menu, numberOfItems] };
+        if count < 2 {
+            return false;
+        }
+        let class = (*delegate).class();
+        let imp: unsafe extern "C" fn() = std::mem::transmute(open_settings as extern "C" fn(&AnyObject, Sel, *mut AnyObject));
+        if !objc2::ffi::class_addMethod(class as *const _ as *mut _, sel!(openSettings:).as_ptr(), Some(imp), c"v@:@".as_ptr())
+            && !class.responds_to(sel!(openSettings:))
+        {
+            return false;
+        }
+        let title: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: c"Settings…".as_ptr()];
+        let key: *mut AnyObject = msg_send![class!(NSString), stringWithUTF8String: c",".as_ptr()];
+        let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+        let item: *mut AnyObject = msg_send![item, initWithTitle: title, action: sel!(openSettings:), keyEquivalent: key];
+        let _: () = msg_send![item, setTarget: delegate];
+        let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
+        // Command is the key equivalent's default modifier.
+        let _: () = msg_send![app_menu, insertItem: item, atIndex: 2isize];
+        let _: () = msg_send![app_menu, insertItem: separator, atIndex: 3isize];
+        true
+    }
+}
+
 /// Adds the hook to the application's delegate (it exists once the event loop runs); false if there is none yet.
 pub fn install() -> bool {
     // SAFETY: AppKit's shared application and its delegate on the main thread (a Slint timer's); the method added has the

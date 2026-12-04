@@ -1895,7 +1895,7 @@ impl Screen {
 
     fn settle_later(&mut self) {
         if !self.settle_timer.running() {
-            self.settle_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(16), || crate::shell::with_app(|a| a.on_params(|p| p.settle())));
+            self.settle_timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(16), crate::shell::later(|a| a.on_params(|p| p.settle())));
         }
     }
 

@@ -1835,6 +1835,7 @@ mod controls;
 mod panel;
 mod layout;
 mod plugin_layout;
+mod fm_layout;
 mod light_theme;
 mod chrome;
 mod owner;

@@ -426,7 +426,8 @@ jobs:
     # OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port turns one of these back on; the list only shrinks.
     # The Rust libraries (samplepack, the engine core with the Rust CLAP host) are named targets: nothing built here pulls them
     # in. The Rust host does not link on Windows yet (dlopen, poll, mkdtemp), so the hardware tests that reach it
-    # (hardware-service, hardware-plugin) are with the POSIX parts.
+    # (hardware-service, hardware-plugin) are with the POSIX parts. The control socket's transport (Winsock AF_UNIX) builds
+    # here on its own, with its test (control-local-transport); the server and client over it come with the control library.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'

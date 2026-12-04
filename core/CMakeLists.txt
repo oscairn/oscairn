@@ -78,6 +78,21 @@ if(APPLE)
     set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
 endif()
 
+# The local transport under the control socket (RFC 0041 step 5): the endpoint, who may connect, the line framing.
+# A Unix-domain socket, on Windows Winsock's AF_UNIX; control/src/local_transport.h.
+add_library(oscairn_local_transport STATIC control/src/local_transport.cpp)
+target_include_directories(oscairn_local_transport PUBLIC control/src)
+target_compile_features(oscairn_local_transport PUBLIC cxx_std_17)
+target_compile_options(oscairn_local_transport PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
+if(WIN32)
+    target_link_libraries(oscairn_local_transport PUBLIC ws2_32 advapi32)
+endif()
+add_executable(oscairn-local-transport-test control/tests/local_transport.cpp)
+target_link_libraries(oscairn-local-transport-test PRIVATE oscairn_local_transport)
+target_compile_options(oscairn-local-transport-test PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
+add_test(NAME control-local-transport COMMAND oscairn-local-transport-test)
+set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
+
 # What follows still needs POSIX (RFC 0041); OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)
     return()

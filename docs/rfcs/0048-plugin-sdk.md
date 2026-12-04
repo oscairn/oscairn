@@ -323,7 +323,10 @@ Layers, each usable alone:
    [clack](https://github.com/prokopyl/clack) (safe Rust wrappers over the CLAP C API, host and
    plugin sides) over writing our own, with nih-plug as the alternative whose VST3 export
    carries its own license terms; **unverified**: clack's current license, maintenance and
-   extension support are read at step 12 before it is chosen.
+   extension support are read at step 12 before it is chosen. Step 12's first slice (`sdk/rust`, issue 403)
+   is on clap-sys 0.5.0 directly, the binding the Rust host already vendors, so an offline build gains no
+   dependency; its parameter table is a `const` array rather than a derive macro, for the same reason. clack was
+   not evaluated.
 4. **Elements and runner (Rust, Slint implementation):** components bound to parameters. A UI
    module is `fn main() { oscairn_ui::run(App) }`. Elements built with it get responsive layout
    helpers, the focus map, theming and the desktop window for free. A C++ plugin with a Rust UI

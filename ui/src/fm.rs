@@ -83,12 +83,12 @@ impl Column {
             Column::Mute => "M",
             Column::Solo => "S",
             Column::Level => "Level",
-            Column::Coarse => "Coarse",
+            Column::Coarse => "Crs",
             Column::Fine => "Fine",
             Column::Ratio if f.operators.iter().any(|o| o.fixed.is_some()) => "Ratio/Hz",
             Column::Ratio => "Ratio",
-            Column::Mode => "Mode",
-            Column::Detune => "Detune",
+            Column::Mode => "Mod",
+            Column::Detune => "Det",
         }
     }
     /// The parameter an operator's cell in this column edits.
@@ -684,12 +684,6 @@ pub fn preferred_height(count: usize, scale: f32, spacing: f32) -> f32 {
     (m.body_top + count as f32 * m.row_pref + count.saturating_sub(1) as f32 * m.gap + m.foot).max(m.small * 11.)
 }
 
-/// The most the overview's rows can use: past it the table's rows stay as high as they are.
-pub fn greatest_height(count: usize, scale: f32, spacing: f32) -> f32 {
-    let m = metrics(scale, spacing);
-    m.body_top + count as f32 * m.row_max + count.saturating_sub(1) as f32 * m.gap + m.foot
-}
-
 /// The algorithm's routing at its value, when the plugin gives one.
 fn route_of(f: &FmShape, c: &Ctx) -> Option<[u8; 11]> {
     let a = &c.params[f.algorithm?];
@@ -715,7 +709,7 @@ fn column_width(column: Column, small: f32, row: f32) -> f32 {
         Column::Level => 5. * small,
         Column::Coarse | Column::Fine => 3.7 * small,
         Column::Ratio => 5. * small,
-        Column::Mode => 3.6 * small,
+        Column::Mode => 4. * small,
         Column::Detune => 3.7 * small,
     }
 }
@@ -775,16 +769,17 @@ fn geometry(f: &FmShape, c: &Ctx) -> Geometry {
     // over it) need side by side.
     let texts: Vec<(usize, String)> = f.own.iter().map(|&p| (p, format!("{} {}", c.params[p].name, (c.text)(p)))).collect();
     let head_widths: Vec<f32> = texts.iter().map(|(_, t)| bold_width(t, small) + 1.).collect();
-    let min_diagram = (9. * small).max(head_widths.iter().sum::<f32>() + 12. * sp * head_widths.len().saturating_sub(1) as f32) + 2.;
+    let min_diagram = (9. * small).max(head_widths.iter().sum::<f32>() + 4. * sp * head_widths.len().saturating_sub(1) as f32) + 2.;
     let min_pane = 9. * small;
-    // The graph gets at least a third of the overview and at least what the diagram has: the diagram shrinks first (to its
+    // The graph gets at least two fifths of the overview and at least what the diagram has: the diagram shrinks first (to its
     // least), then the table's columns are tightened (to 0.7 of their widths), and only then does the graph give up width.
-    let graph_least = (avail / 3.).max(min_pane);
-    let graph_shown = has_graph && avail - (fixed + flexible * 0.7) - 2. * pane_gap >= min_pane + min_diagram;
-    let stretch = if graph_shown { ((avail - 2. * pane_gap - graph_least - min_diagram - fixed) / flexible.max(1.)).clamp(0.7, 1.) } else { ((avail - pane_gap - min_diagram - fixed) / flexible.max(1.)).clamp(0.8, 1.) };
+    let graph_least = (avail * 0.4).max(min_pane);
+    let graph_shown = has_graph && avail - (fixed + flexible * 0.62) - 2. * pane_gap >= min_pane + min_diagram;
+    let stretch = if graph_shown { ((avail - 2. * pane_gap - graph_least - min_diagram - fixed) / flexible.max(1.)).clamp(0.62, 1.) } else { ((avail - pane_gap - min_diagram - fixed) / flexible.max(1.)).clamp(0.8, 1.) };
     let table_w = fixed + flexible * stretch;
     let rest = (avail - table_w - if graph_shown { 2. } else { 1. } * pane_gap).max(0.);
-    let graph_w = if graph_shown { (rest / 2.).max(graph_least.min(rest - min_diagram)).max(min_pane).min(rest) } else { 0. };
+    // The graph is the one envelope picture of the view: it takes three fifths of what the table leaves, the diagram its least at most.
+    let graph_w = if graph_shown { (rest * 0.6).max(graph_least.min(rest - min_diagram)).min(rest - min_diagram).max(min_pane).min(rest) } else { 0. };
     let table_x = left + if graph_shown { graph_w + pane_gap } else { 0. };
     let diagram_x = table_x + table_w + pane_gap;
     let diagram_area = (diagram_x.min(right), top, right, bottom);
@@ -1014,7 +1009,8 @@ pub fn draw(f: &FmShape, c: &Ctx) -> Drawn {
         let mut tags: Vec<(usize, f32, f32)> = vec![];
         for &n in dim_first(f, c, &order).iter() {
             let Some(line) = &g.lines[n] else { continue };
-            d.shapes.push(Shape { ink: ink_of(n), fill: false, width: if n == g.selected { 2 } else { 1 }, commands: line.layout.line.clone() });
+            // The selected operator's line is last, in its own color; the others stay behind, dimmed.
+            d.shapes.push(Shape { ink: if n == g.selected { Ink::operator(n) } else { Ink::dim_operator(n) }, fill: false, width: if n == g.selected { 2 } else { 1 }, commands: line.layout.line.clone() });
             if let Some(&(x, y)) = line.layout.points.last() {
                 tags.push((n, x, y));
             }

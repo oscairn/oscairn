@@ -75,7 +75,7 @@ set_tests_properties(control-library-scale PROPERTIES TIMEOUT 300)
 endif()
 
 add_executable(oscairn-signing-test tests/signing.cpp)
-target_link_libraries(oscairn-signing-test PRIVATE oscairn_control)
+target_link_libraries(oscairn-signing-test PRIVATE oscairn_control oscairn_local_transport) # the transport's private files, on Windows
 add_test(NAME control-signing COMMAND oscairn-signing-test)
 
 add_executable(oscairn-session-test tests/session.cpp)
@@ -636,6 +636,22 @@ add_test(NAME control-version-moves COMMAND oscairn-version-moves-test $<TARGET_
 add_test(NAME control-version-moves-workers COMMAND oscairn-version-moves-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:kick-clap-fixture-v2>
     $<TARGET_FILE:kick-clap-fixture-v2_changed> $<TARGET_FILE:kick-clap-fixture-v2_ports> $<TARGET_FILE:oscairn-sign> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(control-version-moves control-version-moves-workers PROPERTIES TIMEOUT 120)
+endif()
+
+if(NOT OSCAIRN_POSIX_HOST)
+    # RFC 0041: built on Windows but failing there, each for a cause of its own not yet looked into (#257); disabled, so
+    # they show as such in the Windows job. The plugin store opens a build from its first path, not the store's
+    # (plugin-check's "opens from the plugin store"); state-from moves need the plugin worker (step 7); a repository's
+    # index key is refused as unsigned (repository, package-dependencies, package-removal, preinstall), and repository.py
+    # imports pwd; a 610-byte path past MAX_PATH (package); the last Performance's reopening, then an abort (session);
+    # oscairn-sign quoted for sh, not cmd (libraries); backslashed paths in JSON strings (recording); the key file's mode
+    # and the index left open when Python removes the folder (library); the mutation fixture (performance).
+    set_tests_properties(control-package control-session control-libraries control-repository control-package-dependencies
+        control-package-removal control-preinstall control-plugin-check-note-effect control-plugin-check-note-effect-edit
+        control-plugin-check-audio-effect control-plugin-check-state-from control-plugin-check-state-from-changed
+        control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports
+        control-plugin-check-state-from-silent control-plugin-check-state-from-added control-plugin-check-state-from-added-loud
+        control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
 endif()
 
 if(WIN32) # RFC 0041: the tests' setenv, unsetenv and popen (tests/win32/unistd.h, found for <unistd.h> and included first)

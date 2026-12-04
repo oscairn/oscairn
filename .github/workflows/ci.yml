@@ -512,7 +512,7 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DOSCAIRN_POSIX_HOST=OFF -DKICK_CLAP_BUILD_TESTS=OFF
       - name: Build
-        run: cmake --build build
+        run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries
         run: cmake --build build --target samplepack_build oscairn_engine_core_build
       - name: Test

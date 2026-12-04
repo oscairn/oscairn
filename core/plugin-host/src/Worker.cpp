@@ -39,14 +39,27 @@
 
 namespace oscairn::worker
 {
+#ifdef _WIN32
+    double secondsPerCycle() noexcept
+    {
+        // The TSC against the performance counter over 5 ms, once. shortcut: Windows says not to turn cycle counts into
+        // time; they are the invariant TSC's on the x86-64 machines Oscairn runs on. Check again for ARM64 Windows.
+        static const double seconds = [] {
+            LARGE_INTEGER frequency, from, to; QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&from);
+            const auto start = __rdtsc();
+            do QueryPerformanceCounter(&to); while(to.QuadPart - from.QuadPart < frequency.QuadPart / 200);
+            return double(to.QuadPart - from.QuadPart) / double(frequency.QuadPart) / double(__rdtsc() - start);
+        }();
+        return seconds;
+    }
+#endif
     // The calling thread's CPU time in nanoseconds (0 if the clock fails).
     static int64_t threadCpuNanoseconds() noexcept
     {
 #ifdef _WIN32
-        FILETIME created, exited, kernel, user; // 100 ns units
-        if(!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0;
-        const auto ticks = [](const FILETIME& t) { return int64_t(uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime); };
-        return (ticks(kernel) + ticks(user)) * 100;
+        // GetThreadTimes moves only at the clock tick (15.6 ms): a block's time is the thread's cycles.
+        ULONG64 cycles = 0;
+        return QueryThreadCycleTime(GetCurrentThread(), &cycles) ? int64_t(double(cycles) * secondsPerCycle() * 1e9) : 0;
 #else
         timespec t{};
         return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec : 0;
@@ -829,6 +842,7 @@ namespace oscairn::worker
 #ifdef _WIN32
         for(const int signal : {SIGABRT, SIGSEGV, SIGILL, SIGFPE}) std::signal(signal, crashed);
         SetUnhandledExceptionFilter(unhandled);
+        secondsPerCycle(); // measured here, not in the audio thread's first block
 #else
         for(const int signal : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) std::signal(signal, crashed);
 #endif

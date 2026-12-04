@@ -173,6 +173,7 @@ namespace oscairn::worker
     unsigned long crashStatus(int signal) noexcept;
     int crashSignal(unsigned long status) noexcept; // 0: not a crash
     int connectEngine(const char* path);            // the worker's end, its command line's path
+    double secondsPerCycle() noexcept;              // QueryThreadCycleTime's and QueryProcessCycleTime's; measured at the first call (5 ms)
 #endif
 
     // The worker process: hosts the plugins loaded into it and their effect contexts, serving control

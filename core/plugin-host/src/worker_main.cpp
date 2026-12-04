@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <csignal>
 #include <cstdlib>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <timeapi.h>
+#else
 #include <sys/resource.h>
 #endif
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -27,6 +29,9 @@ int main(int argc, char** argv)
 #ifdef _WIN32
     // No error dialog for a crash or a missing file: the engine sees the exit and restarts the worker.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    // The system timer at 1 ms for this process's life (Windows 10 2004 on: per process), not 15.6: a worker only renders,
+    // and its waits and its plugins' sleeps otherwise round up to the tick, several block periods.
+    timeBeginPeriod(1);
 #else
     std::signal(SIGPIPE, SIG_IGN);
 #endif

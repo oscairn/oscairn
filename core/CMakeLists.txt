@@ -111,7 +111,7 @@ target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>
 if(WIN32)
     # MMCSS for the audio threads (avrt), WaitOnAddress (synchronization), the process's memory (psapi's, in kernel32);
     # the worker's socket (local_transport, public: the test workers build Worker.cpp themselves).
-    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization PUBLIC oscairn_local_transport)
+    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization winmm PUBLIC oscairn_local_transport) # winmm: the worker's timer resolution
 endif()
 if(OSCAIRN_LV2)
     find_package(PkgConfig REQUIRED)

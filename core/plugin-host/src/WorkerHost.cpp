@@ -190,16 +190,15 @@ namespace oscairn
             u.memory = ri.ri_phys_footprint;
             u.cpu = double(ri.ri_user_time + ri.ri_system_time) * base.numer / base.denom * 1e-9;
 #elif defined(_WIN32)
-            // Its private commit (what it allocated, mapped files and the shared blocks not), as macOS's footprint; CPU in
-            // 100 ns units.
+            // Its private commit (what it allocated, mapped files and the shared blocks not), as macOS's footprint; CPU from its
+            // cycles (GetProcessTimes moves only at the 15.6 ms clock tick).
+            const double perCycle = secondsPerCycle(); // measured before the lock: the first call takes 5 ms
             std::lock_guard lock(children); // the handle stays open while it is read (waitpid closes it under the same lock)
             const auto at = childHandles.find(pid);
             if(at == childHandles.end()) return u;
             PROCESS_MEMORY_COUNTERS_EX m{}; m.cb = sizeof m;
             if(GetProcessMemoryInfo(at->second, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m)) u.memory = m.PrivateUsage;
-            FILETIME created, exited, kernel, user;
-            const auto ticks = [](const FILETIME& t) { return double(uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime); };
-            if(GetProcessTimes(at->second, &created, &exited, &kernel, &user)) u.cpu = (ticks(kernel) + ticks(user)) * 1e-7;
+            if(ULONG64 cycles = 0; QueryProcessCycleTime(at->second, &cycles)) u.cpu = double(cycles) * perCycle;
 #else
             u.memory = workerOwnBytes(procText(pid, "statm"), startFile, uint64_t(sysconf(_SC_PAGESIZE)));
             // Nanoseconds; /proc's clock ticks are too coarse for a light plugin.

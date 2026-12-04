@@ -228,8 +228,12 @@ namespace oscairn
                 }
                 if(kind == "table")
                 {
-                    const V rv = detail::member(el, "rows");
-                    const long long count = std::strtoll(std::string(static_cast<const json_number_s*>(rv->payload)->number, static_cast<const json_number_s*>(rv->payload)->number_size).c_str(), nullptr, 10);
+                    // A table's rows is a whole number of one or more, here as in the page's first
+                    // pass: a table inside a detail is checked the same way, and a missing "rows"
+                    // is refused by name rather than read as a table of no rows.
+                    long long count = 0;
+                    if(auto e = wholeMember(el, "rows", file, here, count); e) return e;
+                    if(count < 1) return problem(file, here, "\"rows\" is not a whole number of rows");
                     const V columns = detail::member(el, "columns");
                     if(!columns || columns->type != json_type_array) return missing(file, here, "columns");
                     std::size_t c = 0;

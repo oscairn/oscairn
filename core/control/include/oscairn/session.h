@@ -233,6 +233,7 @@ namespace oscairn
         uint32_t connectPorts(const Wire& wire) override;
         void disconnectWire(uint32_t wire) override;
         void setNodeEnabled(NodeId node, bool enabled) override;
+        void setNodeOffMode(NodeId node, OffMode mode) override;
         void setWireEnabled(uint32_t wire, bool enabled) override;
         // A source's level, pan, mute and solo in its destination input's implicit Mix.
         void setMix(uint32_t wire, double level, double pan, bool mute, bool solo) override;
@@ -444,7 +445,7 @@ namespace oscairn
             std::set<std::pair<uint32_t, uint32_t>> staticSends;
             bool staticMaster = false;
         };
-        static void compileWires(Graph& graph, std::vector<Wire>& wires, const std::set<NodeId>& off, const std::set<NodeId>& rungOut, const std::set<NodeId>& leaving, double masterLevel, double masterPan, Live* live = nullptr);
+        static void compileWires(Graph& graph, std::vector<Wire>& wires, const std::set<NodeId>& off, const std::set<NodeId>& rungOut, const std::set<NodeId>& leaving, double masterLevel, double masterPan, const std::map<NodeId, OffMode>& offModes, Live* live = nullptr);
         void compileWires(); // the open Performance's, live
         // Live gains (RFC 0011's instant controls): each part's slot in the graph's table (from
         // firstPartSlot; the master's left and right are 1 and 2), the parts whose wires could not
@@ -471,6 +472,8 @@ namespace oscairn
         template<class Edit> void editMix(bool compile, Edit&& edit);
         bool liveOnly(const std::vector<Part>& before, const std::vector<Wire>& wiresBefore, double masterLevel, double masterPan) const;
         void enable(NodeId node, bool enabled);  // the flags and the graph's retiring count; wires are the caller's
+        // The mode a node is off with: its own (offModes_), or the default where it is placed.
+        OffMode offMode(NodeId node) const;
         void ringOut();                          // service(): an off plugin that has rung out stops sounding
         bool enqueue(const kick::clap::Event& event, uint8_t source = builtInSource);
         void syncWires();
@@ -610,6 +613,7 @@ namespace oscairn
             std::vector<Graph::Mapping> mappings;
             std::map<NodeId, std::pair<std::string, Graph::Node>> nodes;
             std::set<NodeId> disabled;
+            std::map<NodeId, OffMode> offModes; // each node's stored mode when off (setNodeOffMode); absent: the default where it is placed
             MusicalKey key;
             std::pair<double, double> master{1, 0};
             std::map<NodeId, std::string> roles;
@@ -793,6 +797,7 @@ namespace oscairn
         std::vector<Part> parts_;
         std::vector<Wire> wires_;
         std::set<NodeId> disabled_, rungOut_; // plugins switched off, and those of them done sounding
+        std::map<NodeId, OffMode> offModes_; // each node's stored mode when off (setNodeOffMode); absent: the default where it is placed
         std::set<NodeId> leaving_;            // the last Performance's plugins, ringing out after a change; not part of this one
         uint64_t reused_ = 0;                 // reusedInstances()
         uint64_t keptStates_ = 0;             // keptStates()
@@ -900,6 +905,7 @@ namespace oscairn
             double tempo = 120;
             Transport::ClockSource clock = Transport::ClockSource::Internal;
             std::set<NodeId> disabled;
+            std::map<NodeId,OffMode> offModes; // each node's stored mode when off; absent: the default where it is placed
             std::map<NodeId,std::string> names;
             std::vector<Wire> wires;
             std::vector<Part> parts;

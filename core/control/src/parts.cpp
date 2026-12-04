@@ -211,12 +211,17 @@ namespace oscairn
     // Compiles the wires into the graph's routes, changing only what differs, and marks each
     // wire connected or not. Off wires and wires into an off plugin carry no new notes (their
     // connection drains when no other wire on it is on) and no sound; sound from an off plugin goes
-    // on until it has rung out, and its notes out drain too.
-    void Session::compileWires(Graph& g, std::vector<Wire>& wires, const std::set<NodeId>& off, const std::set<NodeId>& rungOut, const std::set<NodeId>& leaving, double masterLevel, double masterPan, Live* liveGains)
+    // on until it has rung out, and its notes out drain too. An off plugin with OffMode::BypassNoTrails
+    // is cut at once: its output is structural, as a rung-out one's, whatever its tail.
+    void Session::compileWires(Graph& g, std::vector<Wire>& wires, const std::set<NodeId>& off, const std::set<NodeId>& rungOut, const std::set<NodeId>& leaving, double masterLevel, double masterPan, const std::map<NodeId, OffMode>& offModes, Live* liveGains)
     {
         const auto layout = g.describe().audioLayout;
-        // The Performance's level and pan, on whatever plays into its main output: baked, or with
-        // live gains its slot (left, or right on a stereo output).
+        // Whether a wire from this node is cut: it has rung out, or it is off with no trails.
+        const auto cut = [&](NodeId n) {
+            if(rungOut.count(n)) return true;
+            const auto mode = offModes.find(n);
+            return off.count(n) && mode != offModes.end() && mode->second == OffMode::BypassNoTrails;
+        };
         const auto mainOut = [&](const Wire& w) { return w.to == graphOutput && !layout.outputs.empty() && w.toPort == layout.outputs.front().id; };
         const auto master = [&](const Wire& w, const Pair& p) {
             if(!mainOut(w)) return p.gain;
@@ -279,7 +284,7 @@ namespace oscairn
                 if(liveWire && used + 2 <= slots.size() && liveGains->sends && at != liveGains->sends->end()) sendSlot = at->second;
                 else liveGains->staticSends.insert({w.part, w.send});
             }
-            const bool structural = (soloed.count({w.to, w.toPort}) && !w.solo) || !w.enabled || off.count(w.to) || rungOut.count(w.from);
+            const bool structural = (soloed.count({w.to, w.toPort}) && !w.solo) || !w.enabled || off.count(w.to) || cut(w.from);
             // A part's send at level 0 carries nothing: it is left out, and raising it compiles it back (a static send).
             const bool unsentSend = own && w.send && w.level == 0;
             if(unsentSend && liveGains) liveGains->staticSends.insert({w.part, w.send});
@@ -333,7 +338,7 @@ namespace oscairn
     {
         assignSlots();
         Live live{&faderSlots_, &panSlots_, &sendSlots_};
-        compileWires(graph_, wires_, disabled_, rungOut_, leaving_, masterLevel_, masterPan_, &live);
+        compileWires(graph_, wires_, disabled_, rungOut_, leaving_, masterLevel_, masterPan_, offModes_, &live);
         staticFaders_ = std::move(live.staticFaders); staticMaster_ = live.staticMaster;
         staticPans_ = std::move(live.staticPans); staticSends_ = std::move(live.staticSends);
         staticPans_.insert(live.passed.begin(), live.passed.end());
@@ -530,6 +535,37 @@ namespace oscairn
         catch(...) { enable(node, !enabled); throw; }
     }
 
+    // The mode a node is off with: its own, or the default where it is placed (issue 477). A node in
+    // no part (a user wire branch), in a split lane, or in a part other parts play into or send to (a
+    // bus) is Silent; a node in a series chain is BypassTrails.
+    OffMode Session::offMode(NodeId node) const
+    {
+        if(const auto mode = offModes_.find(node); mode != offModes_.end()) return mode->second;
+        for(const auto& part : parts_)
+        {
+            bool lane = false;
+            for(const auto& split : part.splits) for(const auto& l : split.lanes)
+                if(std::find(l.chain.begin(), l.chain.end(), node) != l.chain.end()) lane = true;
+            if(lane || std::find(part.chain.begin(), part.chain.end(), node) != part.chain.end())
+            {
+                if(lane) return OffMode::Silent;
+                for(const auto& other : parts_)
+                    if(other.id != part.id && (other.bus == part.id ||
+                        std::any_of(other.sends.begin(), other.sends.end(), [&](const Send& s) { return s.bus == part.id; })))
+                        return OffMode::Silent;
+                return OffMode::BypassTrails;
+            }
+        }
+        return OffMode::Silent; // in no part: a user wire branch
+    }
+
+    void Session::setNodeOffMode(NodeId node, OffMode mode)
+    {
+        if(!graph_.contains(node)) throw std::invalid_argument("unknown node");
+        if(offModes_.count(node) && offMode(node) == mode) return;
+        editWires([&] { offModes_[node] = mode; buildParts(); });
+    }
+
     void Session::setWireEnabled(uint32_t id, bool enabled)
     {
         editWires([&] {
@@ -664,7 +700,18 @@ namespace oscairn
             for(size_t i = 0; i < rest.size(); ++i)
             {
                 const auto entry = rest[i];
-                if(!isSplit(entry)) { if(takesAudio(graph_, layout, entry)) return {{entry, mainPort(graph_, layout, entry, true)}}; continue; }
+                if(!isSplit(entry))
+                {
+                    // An off box does what its OffMode says (issue 477): silent, nothing enters the
+                    // bus at all; bypass, what reached it goes on past it to the next box.
+                    if(disabled_.count(entry))
+                    {
+                        if(offMode(entry) == OffMode::Silent) return {};
+                        continue;
+                    }
+                    if(takesAudio(graph_, layout, entry)) return {{entry, mainPort(graph_, layout, entry, true)}};
+                    continue;
+                }
                 const auto& split = *std::find_if(bus.splits.begin(), bus.splits.end(), [&](const Split& s) { return s.id == (entry & ~splitMark); });
                 if(split.kind == Split::Kind::Ports) { if(takesAudio(graph_, layout, split.splitter)) return {{split.splitter, mainPort(graph_, layout, split.splitter, true)}}; continue; }
                 if(split.splitter) return {{split.splitter, mainPort(graph_, layout, split.splitter, true)}};
@@ -763,8 +810,13 @@ namespace oscairn
             }
             End next; next.node = node; next.audio = sendsAudio(graph_, layout, node); next.notes = sendsNotes(graph_, node);
             if(next.audio) next.port = mainPort(graph_, layout, node, false);
-            // An off plugin is passed around: what reached it goes on, beside its own sound ringing out.
-            if(disabled_.count(node)) { auto on = ends; on.push_back(next); return on; }
+            // An off plugin does what its OffMode says (issue 477): what reached it passes around it
+            // (with its tail ringing out on top, or cut at once by compileWires), or nothing does.
+            if(disabled_.count(node))
+            {
+                if(offMode(node) == OffMode::Silent) return std::vector<End>{next};
+                auto on = ends; on.push_back(next); return on;
+            }
             return std::vector<End>{next};
         };
         std::function<std::vector<End>(const std::vector<NodeId>&, std::vector<End>)> walk = [&](const std::vector<NodeId>& chain, std::vector<End> ends) {

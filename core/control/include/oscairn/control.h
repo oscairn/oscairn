@@ -215,6 +215,7 @@ namespace oscairn
             std::set<NodeId> ringing;  // those of them still sounding out: notes held, a tail
             double masterLevel = 1, masterPan = 0; // the Performance's main output (setMaster)
             std::map<NodeId,std::string> roles; // nodes' roles (setNodeRole); a node without one is not listed
+            std::map<NodeId,OffMode> offModes; // each node's mode when off (setNodeOffMode), effective: its own or the default where it is placed
             std::map<NodeId,uint64_t> parameterRevisions; // each node's parameter info's: another when its plugin or that info changes
             // RFC 0021 slice 3: the nodes playing sounds of a shared instance: its first node (the
             // engine, as a saved Performance names it), and each node's MIDI channel and output bus on it.
@@ -869,10 +870,13 @@ namespace oscairn
         virtual void disconnectWire( uint32_t wire ) = 0;
         // Switching plugins and wires off and on, as scenes do (RFC 0011). An off plugin takes no
         // new notes and no sound: notes it holds play on until released, with their releases and
-        // pedal, and its sound rings out, then stops. In a part's chain, what reached an off plugin
-        // also passes around it, so an effect off is bypassed. An off note wire takes no new notes;
-        // an off audio wire is silent. Edits, like a level; staged until commit.
+        // pedal, and its sound rings out, then stops. What an off plugin does with what reached it
+        // is its OffMode (parts.h), by default BypassTrails in a series chain and Silent in a split
+        // lane, on a bus or send, or on a user wire branch; setNodeOffMode changes it, scenes leave
+        // it alone. An off note wire takes no new notes; an off audio wire is silent. Edits, like a
+        // level; staged until commit.
         virtual void setNodeEnabled( NodeId node, bool enabled ) = 0;
+        virtual void setNodeOffMode( NodeId node, OffMode mode ) = 0;
         virtual void setWireEnabled( uint32_t wire, bool enabled ) = 0;
         virtual void setMix( uint32_t wire, double level, double pan, bool mute, bool solo ) = 0;
         virtual void setZones( uint32_t wire, const std::vector<NoteZone>& zones ) = 0; // a note wire's zones

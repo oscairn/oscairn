@@ -201,6 +201,11 @@ namespace oscairn::assets
         }
         // The test suite stops a process in the middle of an append here (OSCAIRN_TEST_KILL_SAMPLE_APPEND=records|trailer).
         bool killAt(const char* point) { const char* at = std::getenv("OSCAIRN_TEST_KILL_SAMPLE_APPEND"); return at && !std::strcmp(at, point); }
+#ifdef _WIN32
+        void killNow() { TerminateProcess(GetCurrentProcess(), 9); } // Windows has no SIGKILL: ended at once all the same
+#else
+        void killNow() { std::raise(SIGKILL); }
+#endif
     }
 
     bool contentRef(const std::string& path, std::string& handler, std::string& id)
@@ -318,13 +323,13 @@ namespace oscairn::assets
             std::vector<uint8_t> buffer(size_t(1) << 20);
             for(auto& r : records) { r.entry.offset = at; copyAt(*r.file, r.from, r.entry.length, fd.fd, at, pack.path, buffer); at += r.entry.length; }
             sync(fd.fd, pack.path);
-            if(killAt("records")) std::raise(SIGKILL);
+            if(killAt("records")) killNow();
             auto live = pack.index;
             for(const auto& r : records) live.push_back(r.entry);
             std::sort(live.begin(), live.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
             const auto t = trailer(live, at);
             writeAt(fd.fd, t.data(), killAt("trailer") ? t.size() / 2 : t.size(), at, pack.path);
-            if(killAt("trailer")) std::raise(SIGKILL);
+            if(killAt("trailer")) killNow();
             sync(fd.fd, pack.path);
             Mapping m(pack.path);
             sp_pack_info info{};

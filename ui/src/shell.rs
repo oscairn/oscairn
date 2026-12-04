@@ -358,7 +358,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
     let bar_rows = Rc::new(VecModel::<BarAction>::default());
     ui.global::<Bar>().set_actions(bar_rows.clone().into());
     ui.global::<Bar>().on_action(|i| with_app(|a| a.bar_tap(i.max(0) as usize)));
-    ui.global::<Bar>().on_more_tapped(|| with_app(|a| a.bar_tap(0)));
+    ui.global::<Bar>().on_more_tapped(|| with_app(|a| a.bar_tap(if a.bar_more { 0 } else { a.bar_visible() })));
     ui.global::<Bar>().on_more_changed(|| with_app(|a| a.show_bar()));
     ui.global::<Bar>().on_pill_tapped(|| with_app(|a| a.bar_pill()));
     ui.global::<Bar>().on_back_tapped(|| with_app(|a| a.bar_back()));
@@ -1406,7 +1406,17 @@ impl App {
     /// The stops the top bar's cursor visits: Back, the Performance's name (Save As New) when it is the
     /// title, then each action, or "More" alone when the bar folds them into it.
     fn bar_stops(&self) -> usize {
-        self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_list.len() }
+        self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_visible() + usize::from(self.bar_extra()) }
+    }
+
+    /// How many of the bar's actions are buttons (the menu-only ones come last).
+    fn bar_visible(&self) -> usize {
+        self.bar_list.iter().filter(|a| !a.menu_only).count()
+    }
+
+    /// The bar has actions only "More" holds, so it has a "More" button as well as its own.
+    fn bar_extra(&self) -> bool {
+        self.bar_list.iter().any(|a| a.menu_only)
     }
 
     /// The parts of the path of what is open, from the outermost: what the bar's title says. Play's is the
@@ -1485,17 +1495,21 @@ impl App {
     /// The top bar: its title, Back, the actions for the screen shown and the cursor on them, each set only when it changed.
     fn show_bar(&mut self) {
         let learn = (self.screen == Screen::Play && self.play.can_learn()).then(|| self.play.learning());
-        let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on }).collect();
+        let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on, menu_only: false }).collect();
         if has_actions(self.screen) {
             let then = topbar::then(self.screen == Screen::Play, matches!(self.screen, Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel), learn);
             // The scene's setup needs a scene playing: none is (the engine says 0) after an undone `scenes.add` left none selected.
             let scene = self.last_graph["scenes"].as_array().is_some_and(|s| s.iter().any(|s| s["id"] == self.last_graph["scene"]));
-            list.extend(topbar::actions(&self.history, then).into_iter().map(|(what, label, enabled)| topbar::Act { what, label, enabled: enabled && (what != topbar::Do::Scene || scene), on: false }));
+            list.extend(topbar::actions(&self.history, then).into_iter().map(|(what, label, enabled)| topbar::Act { what, label, enabled: enabled && (what != topbar::Do::Scene || scene), on: false, menu_only: false }));
         }
         // Record and Capture, on every screen as the JUCE bar has them over every app: icons, and in More as words.
         let recording = self.shown.recording.clone();
-        list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some() });
-        list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false });
+        list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some(), menu_only: false });
+        list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false, menu_only: false });
+        // Reload fresh is only in "More", never a button, whatever the width.
+        if has_actions(self.screen) {
+            list.push(topbar::Act { what: topbar::Do::Reload, label: "Reload fresh".into(), enabled: true, on: false, menu_only: true });
+        }
         self.bar_list = list;
         let path = topbar::path_options(&self.path());
         let (back, field, home) = (self.back_shown(), self.screen == Screen::Play, self.screen != Screen::Home);
@@ -1510,6 +1524,7 @@ impl App {
             .bar_list
             .iter()
             .enumerate()
+            .filter(|(_, a)| !a.menu_only)
             .map(|(i, a)| BarAction {
                 label: a.label.as_str().into(),
                 enabled: a.enabled,
@@ -1540,7 +1555,11 @@ impl App {
         if bar.get_home_button() != home {
             bar.set_home_button(home);
         }
-        bar.set_more_cursor(more && self.bar_at == Some(lead));
+        let extra = self.bar_extra();
+        if bar.get_extra() != extra {
+            bar.set_extra(extra);
+        }
+        bar.set_more_cursor(self.bar_at == Some(lead + if more { 0 } else { self.bar_visible() }) && (more || extra));
         let on_back = back && self.bar_at == Some(0);
         if bar.get_back_cursor() != on_back {
             bar.set_back_cursor(on_back);
@@ -1561,9 +1580,11 @@ impl App {
             return self.save(true);
         }
         let lead = self.bar_lead();
-        if self.bar_more {
-            // "More" is the one stop: a menu of the actions, those that cannot be done now dimmed.
-            let items = self.bar_list.iter().enumerate().map(|(i, a)| menu::Item { enabled: a.enabled, ..menu::Item::choice(a.label.as_str(), i) }).collect();
+        // "More" is the one stop when the bar is folded (a menu of the actions, those that cannot be done now dimmed), else the
+        // stop after the buttons when some actions are menu-only (a menu of those).
+        if self.bar_more || (self.bar_extra() && stop == lead + self.bar_visible()) {
+            let all = self.bar_more;
+            let items = self.bar_list.iter().enumerate().filter(|(_, a)| all || a.menu_only).map(|(i, a)| menu::Item { enabled: a.enabled, ..menu::Item::choice(a.label.as_str(), i) }).collect();
             self.bar_menu = true;
             return self.open_menu(self.screen, "More", items);
         }

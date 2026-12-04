@@ -59,7 +59,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     let mut f = play_on_the_shell("bar", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
     let ui = f.screen.ui.clone_strong();
     let none = json!({"undo": "", "redo": ""});
-    assert_eq!(labels(&f), [("Undo Volume of Keys".into(), true, false), ("Redo".into(), false, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Reload fresh".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
+    assert_eq!(labels(&f), [("Undo Volume of Keys".into(), true, false), ("Redo".into(), false, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
     f.screen.frame();
     f.screen.save("bar-actions");
     png(&f.screen, "bar-actions");
@@ -67,7 +67,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     ui.global::<Bar>().invoke_action(0);
     let r = request(&mut f, "edit.undo", &none);
     f.reply(&r, json!({"result": {"undo": "", "redo": "Volume of Keys"}}));
-    assert_eq!(labels(&f), [("Undo".into(), false, false), ("Redo Volume of Keys".into(), true, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Reload fresh".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
+    assert_eq!(labels(&f), [("Undo".into(), false, false), ("Redo Volume of Keys".into(), true, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
     // A disabled one does nothing.
     ui.global::<Bar>().invoke_action(0);
     // The third pane enters the bar at Back; the cursor then goes to the name (Save As New) and along the actions.
@@ -76,7 +76,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 });
     assert!(ui.global::<Bar>().get_pill_cursor() && !ui.global::<Bar>().get_back_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [true, false, false, false, false, false, false, false, false]);
+    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [true, false, false, false, false, false, false, false]);
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None)); // Redo
     let r = request(&mut f, "edit.redo", &none);
@@ -94,15 +94,18 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 }); // Scene
     shell::act(Action::Move { pane: None, by: 1 }); // Learn
     shell::act(Action::Move { pane: None, by: 1 }); // Edit
-    shell::act(Action::Move { pane: None, by: 1 }); // Reload fresh
     shell::act(Action::Move { pane: None, by: 1 }); // Record
     shell::act(Action::Move { pane: None, by: 1 }); // Capture
+    shell::act(Action::Move { pane: None, by: 1 }); // More
+    assert!(ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert!(labels(&f).iter().all(|l| !l.2));
+    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_more_cursor());
     // The dial moving up out of the first scene reaches the last stop; Tab reaches the first and gives it back.
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: None, by: -1 });
-    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, false, true]);
+    assert!(ui.global::<Bar>().get_more_cursor(), "the last stop is More, which holds Reload fresh");
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, true]);
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));
     assert!(shell::key("\t") && ui.global::<Bar>().get_back_cursor(), "Tab enters at the first stop, Back");
     shell::act(Action::Move { pane: None, by: 1 });
@@ -558,6 +561,10 @@ fn closing_the_window_without_saving_ends_the_ui() {
     ui.global::<crate::NoticeState>().invoke_tapped(1); // Don't Save
     assert!(shell::quit_done());
 }
+fn open_reload(ui: &crate::Shell) {
+    ui.global::<Bar>().invoke_more_tapped();
+    ui.global::<crate::MenuState>().invoke_tapped(0); // the only row: Reload fresh
+}
 
 // Reload fresh (issue 333): with unsaved edits it asks first (Cancel sends nothing, Reload sends performance.reload) and
 // the chip, not the banner, names the wait; with none it sends at once.
@@ -565,13 +572,13 @@ fn closing_the_window_without_saving_ends_the_ui() {
 fn reload_fresh_asks_about_unsaved_edits_and_shows_the_load_calmly() {
     let mut f = play_on_the_shell("reload-asks", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
     let ui = f.screen.ui.clone_strong();
-    assert_eq!(labels(&f)[6].0, "Reload fresh");
-    ui.global::<Bar>().invoke_action(6);
+    assert!(labels(&f).iter().all(|l| l.0 != "Reload fresh"), "never a button of the bar");
+    open_reload(&ui);
     let r = next_for(&mut f, "performance.info");
     f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
     assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Reload fresh?");
     ui.global::<crate::NoticeState>().invoke_tapped(1); // Cancel
-    ui.global::<Bar>().invoke_action(6);
+    open_reload(&ui);
     let r = next_for(&mut f, "performance.info");
     f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
     ui.global::<crate::NoticeState>().invoke_tapped(0); // Reload
@@ -588,7 +595,17 @@ fn reload_fresh_asks_about_unsaved_edits_and_shows_the_load_calmly() {
 fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_one() {
     let mut f = play_on_the_shell("reload-untitled", json!({"id": "", "name": "", "unsaved": false}), play_graph());
     let ui = f.screen.ui.clone_strong();
-    ui.global::<Bar>().invoke_action(6);
+    // By buttons: Tab enters the bar, Next moves along the stops to "More", Confirm opens it and Confirm chooses the row.
+    assert!(shell::key("\t"));
+    for _ in 0..20 {
+        if ui.global::<Bar>().get_more_cursor() {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    assert!(ui.global::<Bar>().get_more_cursor(), "the cursor reaches More");
+    shell::act(Action::Confirm(None));
+    shell::act(Action::Confirm(None));
     let r = next_for(&mut f, "performance.info");
     f.reply(&r, json!({"result": {"id": "", "name": "", "unsaved": false}}));
     assert!(!ui.global::<crate::NoticeState>().get_open());

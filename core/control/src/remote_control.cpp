@@ -1160,6 +1160,8 @@ namespace oscairn
     {try{impl_->call("pads.pressure","{\"pad\":"+std::to_string(pad)+",\"pressure\":"+encode(pressure)+'}');return true;}catch(const RpcError& e){if(e.code==-32005)return false;throw;}}
     void RemoteControl::setPlaying(bool playing){impl_->call("transport.set",std::string("{\"playing\":")+(playing?"true":"false")+'}');}
     void RemoteControl::setTempo(double bpm){impl_->call("transport.set","{\"tempo\":"+encode(bpm)+'}');}
+    void RemoteControl::rampTempo(double bpm,double length,Transport::TempoCurve curve)
+    {impl_->call("transport.set","{\"tempo\":"+encode(bpm)+",\"ramp\":"+std::string(length<0?"{\"beats\":":"{\"seconds\":")+encode(length<0?-length:length)+",\"curve\":"+quote(tempoCurves[size_t(curve)])+"}}");}
     void RemoteControl::setClockSource(Transport::ClockSource source)
     {impl_->call("transport.set","{\"clockSource\":"+quote(source==Transport::ClockSource::Internal?"internal":"midi")+'}');impl_->clock=source;}
     Transport::ClockSource RemoteControl::clockSource()const{return impl_->clock;}
@@ -1266,6 +1268,13 @@ namespace oscairn
     {
         impl_->call("scenes.transition","{\"scene\":"+std::to_string(scene)+",\"glide\":"+std::to_string(glide)+",\"curve\":"+quote(sceneCurves[size_t(curve)])+",\"launch\":"+quote(sceneLaunches[size_t(launch)])+'}');impl_->refresh();
     }
+    void RemoteControl::setSceneTempo(uint32_t scene,std::optional<double> tempo,double length,Transport::TempoCurve curve)
+    {
+        std::string body="{\"scene\":"+std::to_string(scene);
+        if(tempo)body+=",\"tempo\":"+encode(*tempo);
+        if(length!=0)body+=",\""+std::string(length<0?"beats":"seconds")+"\":"+encode(length<0?-length:length)+",\"curve\":"+quote(tempoCurves[size_t(curve)]);
+        impl_->call("scenes.tempo",body+'}');impl_->refresh();
+    }
     void RemoteControl::setSceneScope(uint32_t scene,uint32_t scope)
     {
         std::string list="[";
@@ -1366,6 +1375,8 @@ namespace oscairn
     void RemoteControl::recordDelete(uint32_t take){impl_->call("record.delete","{\"take\":"+std::to_string(take)+'}',30000);}
     void RemoteControl::recordRename(uint32_t take,const std::string& name){impl_->call("record.rename","{\"take\":"+std::to_string(take)+",\"name\":"+quote(name)+'}',30000);}
     void RemoteControl::recordPlay(uint32_t take){impl_->call("record.play","{\"take\":"+std::to_string(take)+'}',30000);}
+    void RemoteControl::setKeepTempo(bool keep){impl_->call("settings.keepTempo",std::string("{\"keep\":")+(keep?"true":"false")+'}');}
+    bool RemoteControl::keepTempo()const{auto r=impl_->call("settings.keepTempo","{}");return boolean(field(r.get(),"keep"));}
     void RemoteControl::recordStop(uint32_t take){impl_->call("record.stop","{\"take\":"+std::to_string(take)+'}');}
     namespace { std::vector<Control::Take> takesFrom(V r)
     {

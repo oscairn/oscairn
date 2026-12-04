@@ -785,7 +785,8 @@ Control::PerformanceInfo Session::writeDocument(const std::string& directory,Per
             for(const auto& m:s.wires)if(here(m.wire))mixes.push_back("{"+ref(m.wire)+",\"level\":"+numeric(m.level)+",\"pan\":"+numeric(m.pan)+",\"mute\":"+(m.mute?"true":"false")+",\"solo\":"+(m.solo?"true":"false")+'}');
             for(const auto& v:s.values)if(keys.count(v.at.node))values.push_back("{\"node\":"+quote(keys.at(v.at.node))+",\"param\":"+std::to_string(v.at.param)+",\"value\":"+numeric(v.value)+'}');
             for(const auto& [m,v]:s.macros)sc.push_back("{\"control\":"+std::to_string(m)+",\"value\":"+numeric(v)+'}');
-            scenes.push_back("{\"id\":"+std::to_string(s.id)+",\"name\":"+quote(s.name)+",\"scope\":"+join(scope)+",\"glide\":"+std::to_string(s.glide)+",\"curve\":"+quote(sceneCurves[size_t(s.curve)])+",\"launch\":"+quote(sceneLaunches[size_t(s.launch)])+",\"off\":"+join(off)+",\"offWires\":"+join(offWires)+",\"parts\":"+join(sp)+",\"wires\":"+join(mixes)+",\"values\":"+join(values)+",\"controls\":"+join(sc)+",\"master\":"+masterText(s.masterLevel,s.masterPan)+'}');
+            scenes.push_back("{\"id\":"+std::to_string(s.id)+",\"name\":"+quote(s.name)+",\"scope\":"+join(scope)+",\"glide\":"+std::to_string(s.glide)+",\"curve\":"+quote(sceneCurves[size_t(s.curve)])+",\"launch\":"+quote(sceneLaunches[size_t(s.launch)])+",\"off\":"+join(off)+",\"offWires\":"+join(offWires)+",\"parts\":"+join(sp)+",\"wires\":"+join(mixes)+",\"values\":"+join(values)+",\"controls\":"+join(sc)+",\"master\":"+masterText(s.masterLevel,s.masterPan)
+                +(s.tempo?",\"tempo\":"+numeric(*s.tempo)+(s.tempoLength?",\"tempoLength\":"+numeric(s.tempoLength)+",\"tempoCurve\":"+quote(tempoCurves[size_t(s.tempoCurve)]):std::string()):std::string())+'}');
         }
         // Physical controls' overrides, while what they name is here.
         std::vector<std::string> assigned;
@@ -1640,7 +1641,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             const auto& all=next->host(at.node).parameters();if(std::none_of(all.begin(),all.end(),[&](const auto& p){return p.id==at.param;}))bad("unknown scene parameter");return at;};
         for(auto at:array(field(d,"sceneUntouched"),65536)){fields(at,{"node","param"});const auto p=parameterAt(at);if(std::find(untouched.begin(),untouched.end(),p)!=untouched.end())bad("duplicate untouched parameter");untouched.push_back(p);}
         for(auto s:array(field(d,"scenes"),256)){
-            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));
+            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));
             sceneTransition(s,scene);
             if(!scene.id || !sceneIds.insert(scene.id).second)bad("invalid or duplicate scene");
             scene.scope=sceneScope(field(s,"scope"));
@@ -1663,6 +1664,10 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             for(auto v:array(field(s,"values"),65536)){fields(v,{"node","param","value"});scene.values.push_back({parameterAt(v),number(field(v,"value"))});}
             for(auto c:array(field(s,"controls"),4096)){fields(c,{"control","value"});const auto v=number(field(c,"value"));if(v<0 || v>1)bad("invalid scene control value");scene.macros.push_back({integer(field(c,"control")),v});}
             std::tie(scene.masterLevel,scene.masterPan)=masterFrom(field(s,"master"));
+            if(member(s,"tempo")){scene.tempo=number(field(s,"tempo"));if(*scene.tempo<1 || *scene.tempo>1000)bad("invalid scene tempo");
+                if(member(s,"tempoLength"))scene.tempoLength=number(field(s,"tempoLength"));
+                if(scene.tempoLength!=0){const auto name=text(field(s,"tempoCurve"));const auto at=std::find(tempoCurves.begin(),tempoCurves.end(),name);if(at==tempoCurves.end())bad("invalid scene tempo curve");scene.tempoCurve=Transport::TempoCurve(at-tempoCurves.begin());}}
+            else if(member(s,"tempoLength") || member(s,"tempoCurve"))bad("a scene tempo change needs a tempo");
             nextScene=std::max(nextScene,scene.id+1);scenes.push_back(std::move(scene));
         }
         const auto selected=integer(field(d,"scene"));if(selected && !sceneIds.count(selected))bad("unknown selected scene");
@@ -1872,7 +1877,8 @@ void Session::open(Prepared& p,bool seamless,bool fades,const std::set<NodeId>& 
             catch(const std::exception& e){std::fprintf(stderr,"oscairn: an incoming shared sound not selected: %s\n",e.what());}
         p.claimed.sounds.clear();
         nodes_.swap(p.names);stateOf_.swap(p.states);observed_.swap(observed);parts_.swap(p.parts);wires_.swap(wires);disabled_.swap(disabled);rungOut_.swap(rungOut);leaving_.swap(leaving);nextPart_=p.nextPart;nextWire_=p.nextWire;padMap_=p.pads;key_=p.key;masterLevel_=p.masterLevel;masterPan_=p.masterPan;roles_.swap(p.roles);notices_.swap(p.notices);heldPads_={};scenes_.swap(p.scenes);untouched_.swap(p.untouched);scene_=p.selectedScene;mappingScene_=p.mappingScene;transition_.reset();pendingScene_.reset();nextScene_=p.nextScene;macros_.swap(p.macros);assignments_.swap(p.assignments);unlinked_=p.unlinked;syncUnlinked();momentary_=p.momentary;polyAftertouch_.store(p.polyAftertouch);controls_.store(p.controls);nextMacro_=p.nextMacro;edited_.clear();pending_.clear();commandCount_=0;outputDrops_.clear();parameterRevisions_.clear();valueRevisions_.clear();staged_=false;
-        tempo_.store(p.tempo);clockSource_.store(p.clock);playing_.store(false);loaded_.swap(loaded);reused_+=p.reused;keptStates_+=p.kept;
+        // The Performance's tempo is the default; with keep-tempo (issue #471) a switch keeps the tempo now.
+        tempo_.store(keepTempo_ ? tempo_.load() : p.tempo);clockSource_.store(p.clock);playing_.store(false);loaded_.swap(loaded);reused_+=p.reused;keptStates_+=p.kept;
         ++revision_;sequence_+=2;history_.swap(history);
     });
     std::erase_if(loaded_,[&](const auto& l){return !graph_.contains(l.first);});

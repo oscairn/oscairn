@@ -215,6 +215,10 @@ add_executable(oscairn-transport-tempo-test engine/tests/transport_tempo.cpp)
 target_link_libraries(oscairn-transport-tempo-test PRIVATE oscairn_engine)
 add_test(NAME transport-tempo COMMAND oscairn-transport-tempo-test)
 
+add_executable(oscairn-transport-tempo-ramp-test engine/tests/transport_tempo_ramp.cpp)
+target_link_libraries(oscairn-transport-tempo-ramp-test PRIVATE oscairn_engine)
+add_test(NAME transport-tempo-ramp COMMAND oscairn-transport-tempo-ramp-test)
+
 add_executable(oscairn-choke-fade-test engine/tests/choke_fade.cpp)
 target_link_libraries(oscairn-choke-fade-test PRIVATE oscairn_engine)
 target_include_directories(oscairn-choke-fade-test PRIVATE clap-host/tests)

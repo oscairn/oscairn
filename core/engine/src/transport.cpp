@@ -21,11 +21,69 @@ namespace oscairn
 
     void Transport::setTempo( double bpm ) noexcept
     {
+        ramping_ = false;
         if( bpm == tempo_ )
             return;
         anchorBeats_  = anchorBeats_ + (double)( position_ - anchorSample_ ) / sampleRate_ * tempo_ / 60.0;
         anchorSample_ = position_;
         tempo_        = bpm;
+    }
+
+    void Transport::rampTempo( double bpm, double seconds, TempoCurve curve ) noexcept
+    {
+        ramp_    = Ramp{ tempo_, bpm, seconds, 0, curve, false };
+        ramping_ = ramp_.total > 0 && ramp_.from != ramp_.to;
+    }
+
+    void Transport::rampTempoBeats( double bpm, double beats, TempoCurve curve ) noexcept
+    {
+        ramp_    = Ramp{ tempo_, bpm, beats, 0, curve, true };
+        ramping_ = ramp_.total > 0 && ramp_.from != ramp_.to;
+    }
+
+    double Transport::rampValue( double u ) const noexcept
+    {
+        const double d = ramp_.to - ramp_.from;
+        switch( ramp_.curve )
+        {
+            case TempoCurve::Exponential: return ramp_.from * std::pow( ramp_.to / ramp_.from, u );
+            case TempoCurve::SCurve:      return ramp_.from + d * u * u * ( 3 - 2 * u );
+            default:                      return ramp_.from + d * u;
+        }
+    }
+
+    double Transport::rampSlope( double u ) const noexcept
+    {
+        const double d = ramp_.to - ramp_.from;
+        switch( ramp_.curve )
+        {
+            case TempoCurve::Exponential: return rampValue( u ) * std::log( ramp_.to / ramp_.from );
+            case TempoCurve::SCurve:      return d * 6 * u * ( 1 - u );
+            default:                      return d;
+        }
+    }
+
+    double Transport::tempoInc() const noexcept
+    {
+        if( !ramping_ || source_ != ClockSource::Internal )
+            return 0.0;
+        const double u  = ramp_.done / ramp_.total;
+        const double du = ramp_.beats ? ( tempo_ / 60.0 / sampleRate_ ) / ramp_.total : ( 1.0 / sampleRate_ ) / ramp_.total;
+        return rampSlope( u ) * du;
+    }
+
+    void Transport::stepRamp( uint32_t frames ) noexcept
+    {
+        if( !ramping_ )
+            return;
+        ramp_.done += ramp_.beats ? (double)frames / sampleRate_ * tempo_ / 60.0 : (double)frames / sampleRate_;
+        if( ramp_.done >= ramp_.total )
+        {
+            tempo_   = ramp_.to;
+            ramping_ = false;
+            return;
+        }
+        tempo_ = rampValue( ramp_.done / ramp_.total );
     }
 
     void Transport::setSampleRate( double rate ) noexcept
@@ -35,6 +93,7 @@ namespace oscairn
         anchorSample_  = std::llround( (double)anchorSample_ * scale );
         sampleRate_    = rate;
         intervalCount_ = intervalNext_ = 0;
+        ramping_       = false; // the ramp's length was in seconds or beats at the old rate
     }
 
     void Transport::setClockSource( ClockSource source ) noexcept
@@ -43,6 +102,7 @@ namespace oscairn
         clockRunning_ = false;
         pulses_       = -1;
         intervalCount_ = intervalNext_ = 0;
+        ramping_       = false; // a ramp only runs on the internal clock
     }
 
     double Transport::tempo() const noexcept
@@ -127,7 +187,7 @@ namespace oscairn
         t.song_pos_beats   = (clap_beattime)std::llround( beats * (double)CLAP_BEATTIME_FACTOR );
         t.song_pos_seconds = (clap_sectime)std::llround( seconds * (double)CLAP_SECTIME_FACTOR );
         t.tempo            = bpm;
-        t.tempo_inc        = 0.0;
+        t.tempo_inc        = tempoInc();
         t.bar_number       = bar;
         t.bar_start        = (clap_beattime)bar * tsigNum_ * CLAP_BEATTIME_FACTOR;
         t.tsig_num         = tsigNum_;
@@ -138,7 +198,21 @@ namespace oscairn
     void Transport::advance( uint32_t frames ) noexcept
     {
         now_ += frames;
-        if( source_ == ClockSource::Internal && playing_ )
-            position_ += frames;
+        if( source_ != ClockSource::Internal )
+            return;
+        if( playing_ )
+        {
+            if( ramping_ )
+            {
+                // The beats the block adds at the tempo it starts at; the anchor moves to the
+                // block's end so current() reads the beats the ramp has reached.
+                anchorBeats_  += (double)frames / sampleRate_ * tempo_ / 60.0;
+                position_     += frames;
+                anchorSample_  = position_;
+            }
+            else
+                position_ += frames;
+        }
+        stepRamp( frames );
     }
 }

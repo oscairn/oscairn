@@ -245,6 +245,7 @@ namespace oscairn
         void setSceneUntouched(const std::vector<SceneParameter>& parameters) override;
         void setSceneScope(uint32_t scene, uint32_t scope) override;
         void setSceneTransition(uint32_t scene, uint32_t glide, Scene::Curve curve, Scene::Launch launch) override;
+        void setSceneTempo(uint32_t scene, std::optional<double> tempo, double length, Transport::TempoCurve curve) override;
         uint32_t addMacro(const std::string& name, uint32_t part = 0) override;
         void removeMacro(uint32_t macro) override;
         void setMacroName(uint32_t macro, const std::string& name) override;
@@ -291,6 +292,7 @@ namespace oscairn
         enum class StopNoteEffects { Release, Cut };
         void setStopNoteEffects( StopNoteEffects policy ) noexcept { stopPolicy_ = policy; }
         void setTempo( double bpm ) override;
+        void rampTempo( double bpm, double length, Transport::TempoCurve curve ) override;
         void setClockSource( Transport::ClockSource source ) override { clockSource_.store( source ); }
         Transport::ClockSource clockSource() const override { return clockSource_.load(); }
         void setClockOutputs( const std::vector<DeviceRule>& devices ) override;
@@ -310,6 +312,8 @@ namespace oscairn
         void recordDelete( uint32_t take ) override;
         void recordRename( uint32_t take, const std::string& name ) override;
         void recordPlay( uint32_t take ) override;
+        void setKeepTempo( bool keep ) override;
+        bool keepTempo() const override;
         Recorder& recorder() noexcept { return recorder_; } // its ring length, disk reserve and test hooks
         bool note( bool on, int key, double velocity, int channel = 0, const std::string& input = {} ) override;
         bool controller( int controller, int value, int channel = 0, const std::string& input = {} ) override;
@@ -778,6 +782,9 @@ namespace oscairn
         // length (0: Off), the device default and maximum, and the discrete choices (Off or up to
         // the maximum; the buffer's memory at the current sample rate per choice in the answer).
         double captureBuffer_ = 30, captureBufferDefault_ = 30, captureBufferMax_ = 120;
+        // A Settings-level option (issue #471), saved in the engine's config: keep the current
+        // tempo when switching Performances.
+        bool keepTempo_ = false;
         AudioPause pause_; // see setSampleRate
         assets::Store assets_; // outlives the graph whose plugins resolve through it
         Graph graph_;
@@ -1084,6 +1091,12 @@ namespace oscairn
         StopNoteEffects stopPolicy_ = StopNoteEffects::Release;
         void stopNoteEffects();
         std::atomic<double> tempo_{ 120.0 };
+        // A tempo ramp the control thread asks for (issue #471): the target, its length in
+        // seconds, or negative for beats, and the curve; 0 target: none waiting. The audio
+        // thread takes it at the next block.
+        std::atomic<double> rampTarget_{ 0.0 }, rampLength_{ 0.0 };
+        std::atomic<int> rampCurve_{ 0 };
+        double followingTempo_ = 120.0; // audio thread: the tempo last handed to the transport
         std::atomic<Transport::ClockSource> clockSource_{ Transport::ClockSource::Internal };
         // engine.timing's callback histograms (blockTimes, audio thread) and the last callback's start.
         BlockTiming callbackTiming_, latenessTiming_;

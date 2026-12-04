@@ -190,6 +190,8 @@ pub struct App {
     client: Arc<Client<Request>>,
     device_memory: u64,
     shown: Shown,
+    /// What the bar of the screen's knobs says now (issue #473), as last set: only a change is written.
+    knobs: Rc<slint::VecModel<SharedString>>,
     last_meters: Option<Instant>,
     /// The app last told to the engine as in front (apps.front).
     front: Option<&'static str>,
@@ -310,12 +312,14 @@ thread_local! {
     static CURRENT: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Runs `f` on window `id`'s app, if it is made.
+/// Runs `f` on window `id`'s app, if it is made, and then shows the bar of what the screen's knobs do
+/// (issue #473) as the screen now stands.
 pub(crate) fn with_app(id: usize, f: impl FnOnce(&mut App)) {
     APPS.with(|a| {
         if let Some(app) = a[id].borrow_mut().as_mut() {
             let before = CURRENT.replace(id);
             f(app);
+            app.show_knobs();
             CURRENT.set(before);
         }
     })
@@ -330,6 +334,18 @@ pub(crate) fn me() -> usize {
 pub(crate) fn later(f: impl Fn(&mut App) + 'static) -> impl FnMut() {
     let id = me();
     move || with_app(id, &f)
+}
+
+/// The labels of a screen whose list scrolls: the up and down arrows above the first two knobs, and
+/// nothing above the rest, when the list is longer than its view; nothing at all when it fits.
+fn scroll_knobs(long: bool, count: usize) -> Vec<String> {
+    let mut labels = vec![String::new(); count];
+    if long {
+        for (i, arrow) in ["↑", "↓"].into_iter().enumerate().take(count) {
+            labels[i] = arrow.into();
+        }
+    }
+    labels
 }
 
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
@@ -559,6 +575,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             watchdog: slint::Timer::default(),
             wait: wait_glue::Wait::default(),
             screen: Screen::Home,
+            knobs: Rc::new(slint::VecModel::default()),
             home,
             tiles,
             totals: nav::Totals::default(),
@@ -612,6 +629,12 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         app.routing.set_collapsed(crate::settings::routing_collapsed());
         app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
+        // The bar of what the screen's knobs do (issue #473): the profile's count and edge, and the
+        // labels the first screen gives them.
+        let knobs = ui.global::<crate::ScreenKnobs>();
+        knobs.set_count(profile.screen_knobs.map_or(0, |k| k.count as i32));
+        knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
+        knobs.set_labels(app.knobs.clone().into());
         app.show_home();
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
@@ -675,6 +698,12 @@ pub fn key(text: &str) -> bool {
 /// A key typed in window `id`.
 pub fn key_in(id: usize, text: &str) -> bool {
     APPS.with(|a| a[id].borrow_mut().as_mut().is_some_and(|app| app.key(text)))
+}
+
+/// Tests: the bar of what the screen's knobs do shown again as the screen now stands.
+#[cfg(test)]
+pub fn knobs_again() {
+    with_app(0, |_| {})
 }
 
 /// Shows `screen` at once, with whatever state it has: for the tests of what every screen has in common.
@@ -1251,6 +1280,48 @@ impl App {
                 self.show(|s| *if sounds { &mut s.sounds } else { &mut s.performances } = total)
             }
             Request::Subscribe | Request::Shell | Request::Front | Request::View | Request::Notes | Request::Lamps | Request::Setlist(_) | Request::Play(_) | Request::Part(_) | Request::Parts(_) | Request::Mixer(_) | Request::Controls(_) | Request::Routing(_) | Request::Chain(_) | Request::Sounds(_) | Request::Params(_) | Request::Scene(_) | Request::Panel(_) | Request::LibraryApp(_) | Request::SettingsApp(_) | Request::RecorderApp(_) => {}
+        }
+    }
+
+    /// The bar of what the screen's knobs do (issue #473): what the screen shown gives each of the
+    /// device's screen knobs, written only when it changed. A screen with no list and no parameters
+    /// leaves every knob blank; a knob with nothing to do is blank, never a dash.
+    fn show_knobs(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let count = ui.global::<crate::ScreenKnobs>().get_count().max(0) as usize;
+        let want: Vec<String> = match self.screen {
+            // The lists: the up and down arrows above the knobs that scroll them, nothing above the rest.
+            Screen::Library | Screen::Settings => {
+                let list = ui.global::<crate::PartState>();
+                scroll_knobs(list.get_total() * 1000 > list.get_rows_view(), count)
+            }
+            Screen::Setlist => {
+                let list = ui.global::<crate::SetlistState>();
+                scroll_knobs(list.get_count() * 1000 > list.get_rows_view(), count)
+            }
+            Screen::Controls => {
+                let list = ui.global::<crate::ControlsState>();
+                scroll_knobs(list.get_total() as f32 * list.get_control_pitch() > list.get_area_height(), count)
+            }
+            Screen::Params => self.params.knob_labels(count),
+            _ => vec![String::new(); count],
+        };
+        if self.knobs.row_count() == want.len() && (0..want.len()).all(|i| self.knobs.row_data(i).as_ref() == Some(&want[i].as_str().into())) {
+            return;
+        }
+        while self.knobs.row_count() > want.len() {
+            self.knobs.remove(self.knobs.row_count() - 1);
+        }
+        for (i, label) in want.into_iter().enumerate() {
+            let label: SharedString = label.into();
+            if self.knobs.row_data(i).as_ref() == Some(&label) {
+                continue;
+            }
+            if i < self.knobs.row_count() {
+                self.knobs.set_row_data(i, label);
+            } else {
+                self.knobs.push(label);
+            }
         }
     }
 

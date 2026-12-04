@@ -11,6 +11,21 @@ mod built_in {
 }
 pub use built_in::{DEFAULT_THEME, THEMES};
 
+/// Which edge of the screen the bar of what the screen's knobs do sits on (the profile's `screenKnobs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Bottom,
+    Right,
+}
+
+/// The knobs beside the screen (`screenKnobs`): how many there are, and the edge the bar that names
+/// what each does sits on. None on a device without them (and on a computer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenKnobs {
+    pub count: usize,
+    pub edge: Edge,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     pub id: String,
@@ -40,6 +55,9 @@ pub struct Profile {
     pub panel_map: String,
     /// The device's control groups (`controls`): what the knob row follows (knobs.rs).
     pub controls: Vec<crate::knobs::Group>,
+    /// `screens[0].screenKnobs`: the knobs beside the screen and the edge the bar that names what they
+    /// do sits on; None: the device has none (and a computer never does).
+    pub screen_knobs: Option<ScreenKnobs>,
     /// `audio.device`: the profile fixes the audio device and its channels, so Settings has no Audio page to offer.
     pub audio_fixed: bool,
     /// `rolandNextBoot`: the device can start Roland's own system at the next power-on (the FANTOM's), so About asks
@@ -74,6 +92,10 @@ impl Profile {
             return Err("not an Oscairn profile".into());
         }
         let screen = &doc["screens"][0];
+        let screen_knobs = screen["screenKnobs"].as_object().map(|k| ScreenKnobs {
+            count: k.get("count").and_then(Value::as_u64).unwrap_or(0) as usize,
+            edge: if k.get("edge").and_then(Value::as_str) == Some("right") { Edge::Right } else { Edge::Bottom },
+        });
         Ok(Profile {
             id: doc["id"].as_str().unwrap_or_default().into(),
             on_device: doc["platform"]["runtime"].as_str().is_some_and(|r| !r.is_empty()),
@@ -88,6 +110,7 @@ impl Profile {
             on_screen_keyboard: doc["onScreenKeyboard"].as_bool().unwrap_or_else(|| !doc["controls"].as_array().is_some_and(|c| c.iter().any(|c| c["kind"] == "keys" && c["role"] == "notes"))),
             panel_map: doc["panel"]["map"].as_str().unwrap_or_default().into(),
             controls: doc["controls"].as_array().into_iter().flatten().map(crate::knobs::Group::from_profile).collect(),
+            screen_knobs,
             audio_fixed: doc["audio"]["device"].is_object(),
             roland_next_boot: doc["rolandNextBoot"].as_bool().unwrap_or(false),
         })

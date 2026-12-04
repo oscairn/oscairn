@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The bar of what the device's screen knobs do (issue #473): one cell per knob the profile's
+// `screenKnobs` says the device has, along the edge they are on (bottom, right), drawn from the
+// theme. A screen names what its knobs do in `ScreenKnobs.labels`; a knob with nothing to do is
+// left blank (never a dash). It is a display, not a touch target: the knobs themselves are the
+// device's own, and the dial scrolls the lists with a border cursor.
+
+import { Theme, FitText } from "theme.slint";
+
+// Which edge the bar sits on, matching where the device's knobs are.
+export enum KnobEdge { bottom, right }
+
+export global ScreenKnobs {
+    // How many knobs the device has beside the screen; 0: none, and no bar is shown.
+    in property <int> count;
+    // Which edge the bar sits on.
+    in property <KnobEdge> edge;
+    // What each knob does on the screen shown, one entry per knob; empty: nothing.
+    in property <[string]> labels;
+}
+
+// The bar: a cell per knob, in a row along the bottom edge or a column along the right one. The
+// shell gives it its rectangle; the cells share it evenly, and each draws its label centered in the
+// theme's small type, or nothing at all when the screen gave it none.
+export component KnobBar inherits Rectangle {
+    in property <int> count;
+    in property <KnobEdge> edge;
+    in property <[string]> labels;
+    background: Theme.surface;
+    // A hairline on the side away from the edge, so the bar reads as a strip of the screen's own.
+    Rectangle {
+        x: root.edge == KnobEdge.right ? 0px : 0px;
+        y: root.edge == KnobEdge.bottom ? 0px : 0px;
+        width: root.edge == KnobEdge.right ? Theme.hair : parent.width;
+        height: root.edge == KnobEdge.bottom ? Theme.hair : parent.height;
+        background: Theme.rule;
+    }
+    for cell[i] in root.count: Rectangle {
+        // The cell's rectangle: across the bottom, or down the right edge.
+        x: root.edge == KnobEdge.right ? parent.width - Theme.touch : i * (parent.width / root.count);
+        y: root.edge == KnobEdge.bottom ? parent.height - Theme.touch : i * (parent.height / root.count);
+        width: root.edge == KnobEdge.right ? Theme.touch : parent.width / root.count;
+        height: root.edge == KnobEdge.bottom ? Theme.touch : parent.height / root.count;
+        if root.labels.length > i && root.labels[i] != "": FitText {
+            x: Theme.pad-tight;
+            y: Theme.pad-tight;
+            width: parent.width - 2 * Theme.pad-tight;
+            height: parent.height - 2 * Theme.pad-tight;
+            text: root.labels[i];
+            ink: Theme.muted;
+            size: Theme.small;
+        }
+    }
+}

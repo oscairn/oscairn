@@ -695,6 +695,25 @@ as proportions of the width, not fixed pixels.
   request: every setting above has one. (The sound picker and plugin insertion go through the
   JUCE app's own scanner and library views, not tried here.)
 
+## The bar of what the screen's knobs do
+
+`ui/slint/knobbar.slint`, `ScreenKnobs` in `ui/src/shell.rs`: a bar along one edge of the screen
+that names what each of the device's screen knobs (the knobs or encoders beside the display) does on
+the screen shown, so the player never has to guess. The profile's `screens[0].screenKnobs` says how
+many there are and which edge the bar sits on (the FANTOM-07's six under the screen, `bottom`; the
+Kick's four at the right, `right`); a profile without it shows no bar, as a computer does. It is a
+display, not a touch target: the knobs are the device's own, and the dial scrolls the lists with a
+border cursor.
+
+Each screen fills it: the Library, the Settings lists, the Setlist and the Controls show the up and
+down arrows above the knobs that scroll their lists and nothing above the unused ones; a parameter
+page (the generated editor) names the parameter each knob would change and the value it has now,
+live; a screen with nothing for the knobs to do leaves every knob blank (never a dash). The bar is
+drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
+
+Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements,
+the labels per screen at both placements, and a parameter page's name and live value).
+
 ## Library
 
 The Library app (`ui/src/library/`, `ui/slint/library.slint`, `ui/LIBRARY-APP.md` is the checklist, 45 rows) is ported

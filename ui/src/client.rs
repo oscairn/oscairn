@@ -240,19 +240,10 @@ pub mod tests {
         pub fn new(stream: UnixStream) -> FakeEngine {
             FakeEngine { lamps: vec![], fronts: vec![], reader: BufReader::new(stream.try_clone().unwrap()), writer: stream }
         }
+        /// The next request, which a test knows is coming; one that does not in a minute (or a connection that ends) fails the
+        /// test, not the whole run: a blocked read here once held every test thread on Windows.
         pub fn request(&mut self) -> Value {
-            loop {
-                let mut l = String::new();
-                self.reader.read_line(&mut l).unwrap();
-                let r: Value = serde_json::from_str(&l).unwrap();
-                if r["method"] == "apps.front" {
-                    self.fronts.push(r["params"]["app"].as_str().unwrap_or_default().to_string());
-                } else if r["method"] != "panel.lamps" {
-                    return r;
-                } else {
-                    self.lamps.push(r["params"]["set"].clone());
-                }
-            }
+            self.try_request(Duration::from_secs(60)).expect("no request came in a minute, or the connection ended")
         }
         /// The next request if one comes within `wait`, else None (for a test that answers what it is asked until the shell is quiet).
         pub fn try_request(&mut self, wait: Duration) -> Option<Value> {

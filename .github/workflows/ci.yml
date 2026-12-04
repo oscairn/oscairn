@@ -452,12 +452,32 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  clap-host-replay-arm:
+    # The Rust CLAP host against the deleted C++ host's recorded vectors for Linux-aarch64 (core/clap-host/tests/vectors),
+    # the device's target: only the replay test and its fixtures are built.
+    name: clap-host replay (ubuntu-24.04-arm)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target oscairn-clap-host-rust-test kick-clap-fixture-normal
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -R '^clap-host-rust'
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

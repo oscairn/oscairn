@@ -8,6 +8,9 @@
 #include <mutex>
 #include <stdexcept>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX // windows.h's min and max macros break std::min and std::max
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>

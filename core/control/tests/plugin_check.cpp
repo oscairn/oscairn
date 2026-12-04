@@ -356,7 +356,7 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
         if(addedOnly) check(true, what + ": opens in " + version + " with every parameter as " + oldVersion + " reads it");
         // The old render came after a first one on the same instance (the parameters set above), so a plugin whose sound runs on
         // (a random source, an LFO phase) is compared from the same point: this one is played once first, the same as that.
-        render(s, notes);
+        render(s, synth);
         const auto after = render(s, notes);
         if(noteEffect)
         {

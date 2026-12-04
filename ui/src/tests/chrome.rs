@@ -147,7 +147,7 @@ fn a_long_path_is_shortened_from_the_left_shrunk_to_seventy_percent_and_then_cut
     f.reopened();
     let deep = ["Rhodes Stage Piano", "Insert effects", "Split: frequency bands", "Band 2"];
     let whole = deep.join(" › ");
-    let (at_1280, shrunk, cut) = shown(&mut f, &deep, 1280.);
+    let (at_1280, shrunk, cut) = shown(&mut f, &deep, 1500.);
     assert_eq!((at_1280.as_str(), shrunk, cut), (whole.as_str(), false, false), "room enough: the whole path");
     let (at_826, shrunk, cut) = shown(&mut f, &deep, 826.);
     assert!(at_826.starts_with("… › ") && at_826.ends_with("Band 2") && !shrunk && !cut, "826: shortened from the left, whole type: {at_826:?}");

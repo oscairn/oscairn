@@ -59,7 +59,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     let mut f = play_on_the_shell("bar", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
     let ui = f.screen.ui.clone_strong();
     let none = json!({"undo": "", "redo": ""});
-    assert_eq!(labels(&f), [("Undo Volume of Keys".into(), true, false), ("Redo".into(), false, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
+    assert_eq!(labels(&f), [("Undo Volume of Keys".into(), true, false), ("Redo".into(), false, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Reload fresh".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
     f.screen.frame();
     f.screen.save("bar-actions");
     png(&f.screen, "bar-actions");
@@ -67,7 +67,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     ui.global::<Bar>().invoke_action(0);
     let r = request(&mut f, "edit.undo", &none);
     f.reply(&r, json!({"result": {"undo": "", "redo": "Volume of Keys"}}));
-    assert_eq!(labels(&f), [("Undo".into(), false, false), ("Redo Volume of Keys".into(), true, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
+    assert_eq!(labels(&f), [("Undo".into(), false, false), ("Redo Volume of Keys".into(), true, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Reload fresh".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
     // A disabled one does nothing.
     ui.global::<Bar>().invoke_action(0);
     // The third pane enters the bar at Back; the cursor then goes to the name (Save As New) and along the actions.
@@ -76,7 +76,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 });
     assert!(ui.global::<Bar>().get_pill_cursor() && !ui.global::<Bar>().get_back_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [true, false, false, false, false, false, false, false]);
+    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [true, false, false, false, false, false, false, false, false]);
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None)); // Redo
     let r = request(&mut f, "edit.redo", &none);
@@ -94,6 +94,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 }); // Scene
     shell::act(Action::Move { pane: None, by: 1 }); // Learn
     shell::act(Action::Move { pane: None, by: 1 }); // Edit
+    shell::act(Action::Move { pane: None, by: 1 }); // Reload fresh
     shell::act(Action::Move { pane: None, by: 1 }); // Record
     shell::act(Action::Move { pane: None, by: 1 }); // Capture
     shell::act(Action::Move { pane: None, by: 1 });
@@ -101,7 +102,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     // The dial moving up out of the first scene reaches the last stop; Tab reaches the first and gives it back.
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: None, by: -1 });
-    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, true]);
+    assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, false, true]);
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));
     assert!(shell::key("\t") && ui.global::<Bar>().get_back_cursor(), "Tab enters at the first stop, Back");
     shell::act(Action::Move { pane: None, by: 1 });
@@ -556,4 +557,44 @@ fn closing_the_window_without_saving_ends_the_ui() {
     f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
     ui.global::<crate::NoticeState>().invoke_tapped(1); // Don't Save
     assert!(shell::quit_done());
+}
+
+// Reload fresh (issue 333): with unsaved edits it asks first (Cancel sends nothing, Reload sends performance.reload) and
+// the chip, not the banner, names the wait; with none it sends at once.
+#[test]
+fn reload_fresh_asks_about_unsaved_edits_and_shows_the_load_calmly() {
+    let mut f = play_on_the_shell("reload-asks", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    assert_eq!(labels(&f)[6].0, "Reload fresh");
+    ui.global::<Bar>().invoke_action(6);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Reload fresh?");
+    ui.global::<crate::NoticeState>().invoke_tapped(1); // Cancel
+    ui.global::<Bar>().invoke_action(6);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    ui.global::<crate::NoticeState>().invoke_tapped(0); // Reload
+    let r = next_for(&mut f, "performance.reload");
+    assert_eq!(r["params"], json!({}), "Cancel sent nothing; this is the one request");
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "Reloading Grand");
+    assert_eq!(ui.get_engine().as_str(), "", "a wait is no warning");
+    f.reply(&r, json!({"result": {"reloaded": true}}));
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "");
+    assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Performance reloaded.");
+}
+
+#[test]
+fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_one() {
+    let mut f = play_on_the_shell("reload-untitled", json!({"id": "", "name": "", "unsaved": false}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    ui.global::<Bar>().invoke_action(6);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "", "name": "", "unsaved": false}}));
+    assert!(!ui.global::<crate::NoticeState>().get_open());
+    let r = next_for(&mut f, "performance.reload");
+    let said = "The open Performance was never saved; there is nothing to reload.";
+    f.reply(&r, json!({"error": {"code": -32005, "message": said}}));
+    assert!(ui.global::<Bar>().get_notice().as_str().ends_with(said), "the engine's message is shown as a notice");
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "");
 }

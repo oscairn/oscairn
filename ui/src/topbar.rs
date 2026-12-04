@@ -117,6 +117,8 @@ pub enum Do {
     Redo,
     /// Save to the library; the Performance's name on the bar is Save As New.
     Save,
+    /// Reload fresh: the open Performance rebuilt from its saved files (`performance.reload`), asked about first when it has unsaved edits.
+    Reload,
     /// The playing scene's setup (Play's only).
     Scene,
     /// Learn (Play's, on a device with knobs): a control moved on the panel plays what is touched next.
@@ -199,6 +201,7 @@ pub fn actions(history: &History, then: Vec<(Do, String)>) -> Vec<(Do, String, b
     let named = |what: &str, name: &str| if name.is_empty() { what.to_string() } else { format!("{what} {name}") };
     let mut list = vec![(Do::Undo, named("Undo", &history.undo), !history.undo.is_empty()), (Do::Redo, named("Redo", &history.redo), !history.redo.is_empty()), (Do::Save, "Save".into(), true)];
     list.extend(then.into_iter().map(|(what, label)| (what, label, true)));
+    list.push((Do::Reload, "Reload fresh".into(), true));
     list
 }
 
@@ -320,10 +323,10 @@ mod tests {
     fn undo_redo_save_come_before_the_screens_own_actions() {
         use Do::*;
         let cut = actions(&History::default(), vec![]);
-        assert_eq!(cut, vec![(Undo, "Undo".into(), false), (Redo, "Redo".into(), false), (Save, "Save".into(), true)], "nothing to undo or redo is named plain and dead");
+        assert_eq!(cut, vec![(Undo, "Undo".into(), false), (Redo, "Redo".into(), false), (Save, "Save".into(), true), (Reload, "Reload fresh".into(), true)], "nothing to undo or redo is named plain and dead");
         let history = History { undo: "Volume of Keys".into(), redo: "Mute".into() };
-        assert_eq!(actions(&history, vec![]), vec![(Undo, "Undo Volume of Keys".into(), true), (Redo, "Redo Mute".into(), true), (Save, "Save".into(), true)]);
-        assert_eq!(actions(&History::default(), then(true, false, None)), vec![(Undo, "Undo".into(), false), (Redo, "Redo".into(), false), (Save, "Save".into(), true), (Scene, "Scene".into(), true), (Edit, "Edit".into(), true)], "Scene and Edit follow Save");
+        assert_eq!(actions(&history, vec![]), vec![(Undo, "Undo Volume of Keys".into(), true), (Redo, "Redo Mute".into(), true), (Save, "Save".into(), true), (Reload, "Reload fresh".into(), true)]);
+        assert_eq!(actions(&History::default(), then(true, false, None)), vec![(Undo, "Undo".into(), false), (Redo, "Redo".into(), false), (Save, "Save".into(), true), (Scene, "Scene".into(), true), (Edit, "Edit".into(), true), (Reload, "Reload fresh".into(), true)], "Scene and Edit follow Save, Reload fresh is last");
     }
 
     #[test]

@@ -64,6 +64,10 @@ pub enum Request {
     /// apps.front: the app now in front, so the engine knows which was used last.
     Front,
     Reopen,
+    /// performance.info, asked by Reload fresh: are there unsaved edits to ask about.
+    ReloadCheck,
+    /// performance.reload: the open Performance rebuilt from its saved files.
+    Reload,
     Info,
     Graph,
     Transport,
@@ -109,7 +113,7 @@ impl Request {
     /// The engine taking long over it is shown: the musician waits on it.
     fn waited_on(&self) -> bool {
         match self {
-            Request::Reopen => true,
+            Request::Reopen | Request::Reload => true,
             Request::Setlist(r) => setlist::Screen::waits(r),
             Request::LibraryApp(r) => library::Screen::waits(r),
             Request::SettingsApp(c) => settings_app::Screen::waits(c),
@@ -235,6 +239,8 @@ pub struct App {
     recorder: recorder::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
+    /// The question up is "Reload fresh?".
+    reload_asking: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
@@ -544,6 +550,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
             settings: settings_app::Screen::new(ui, profile),
             recorder: recorder::Screen::new(ui),
             question: None,
+            reload_asking: false,
             memory_override: None,
             scan_started: false,
             keyboard: None,
@@ -1083,6 +1090,7 @@ impl App {
                         self.ask(Request::Record, "record.get");
                     }
                     Request::History if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::Reload | Request::ReloadCheck if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
                     _ => {}
@@ -1104,6 +1112,18 @@ impl App {
                 if self.quit == Quit::Saving {
                     self.quit_now();
                 }
+            }
+            Request::ReloadCheck => {
+                if r["unsaved"] == true {
+                    self.reload_asking = true;
+                    self.open_notice(self.screen, "Reload fresh?", "Your unsaved changes will be lost.", &["Reload", "Cancel"]);
+                } else {
+                    self.send(Request::Reload, "performance.reload", json!({}));
+                }
+            }
+            Request::Reload => {
+                self.say("Performance reloaded.");
+                self.ask_performance();
             }
             Request::Quit => {
                 if r["unsaved"] == true {
@@ -1566,6 +1586,7 @@ impl App {
                 }
             }
             topbar::Do::Save => self.save(false),
+            topbar::Do::Reload => self.send(Request::ReloadCheck, "performance.info", json!({})),
             topbar::Do::Record => match self.shown.recording.as_ref().map(|r| r.take) {
                 Some(take) => self.send(Request::RecordDo("stop"), "record.stop", json!({"take": take})),
                 None => self.send(Request::RecordDo("start"), "record.start", json!({})),

@@ -156,7 +156,7 @@ the screens' .slint for one). The bar's left side is Home, Back and the title: t
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest (the last of them "Reload fresh": `performance.reload`, asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice), then the recording mark, the tempo and the meters. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.

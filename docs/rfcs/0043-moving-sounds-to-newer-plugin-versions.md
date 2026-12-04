@@ -39,6 +39,10 @@ Checked when built and tested; the sections below say how.
       line is not, nor the line for a part loaded from a locked Sound; a node sharing an instance
       is refused rather than moved)
 - [ ] 4. Comparing the two versions by audition (`audition.start`'s `versions`, `audition.switch`) (#181)
+      (the engine's part built 2026-12-03: side `b` is the tried item moved as `parts.useVersion`
+      moves it, the claim needed; side `a` what it set aside; keeping on side `a` stops; the budget
+      check counts the tried item at its saved versions. Not built: A/B in the UI, offering one part
+      when a Performance's compare does not fit, and the offline render)
 - [ ] 5. Checking the claim by machine: `oscairn-plugin-check --state-from`, the import
       workflow's state check in oscairn/packages, then the repository's Loading check (#183)
       (`oscairn-plugin-check --state-from` built 2026-11-27: the defaults and the `--param` state,

@@ -727,9 +727,17 @@ namespace oscairn
         // (a Sound's load one step to undo). Edits made meanwhile go with the tried one. Starting
         // another stops this one; opening a Performance keeps it. A Performance is refused when
         // the two together would not fit the budget (RFC 0025).
+        // Comparing versions (RFC 0043): with `versions`, the tried item's nodes of each plugin at
+        // `from` move to the installed newer `to` as useVersion moves them (the claim needed), so
+        // side b is the item at the new versions and side a what was set aside; refused, naming
+        // both, when the two would not fit the budget. auditionSwitch makes the other side take the
+        // notes, the same instances, neither loaded again. Keeping on side b is the move; on side a
+        // it is stopping.
         struct Audition { std::string id, kind; uint32_t part = 0; }; // id empty: none
-        virtual void auditionStart(const std::string& id, uint32_t part = 0) = 0;
+        struct Compared { std::string format, id, from, to; };
+        virtual void auditionStart(const std::string& id, uint32_t part = 0, const std::vector<Compared>& versions = {}) = 0;
         virtual void auditionStop(bool keep = false) = 0;
+        virtual void auditionSwitch(const std::string& side) = 0; // "a" or "b"
         virtual Audition audition() const = 0;
         // Importing a Performance (RFC 0021): all of it, or chosen parts and scenes, added to the
         // open one in one step. performanceContents lists what a Performance folder holds, by

@@ -9,11 +9,15 @@
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#ifdef _WIN32
+#include "posix_win32.h"
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn::assets
 {
@@ -57,6 +61,17 @@ namespace oscairn::assets
             {
                 const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
                 if(fd < 0) failErrno("cannot read " + file.string());
+#ifdef _WIN32
+                const int64_t length = _filelengthi64(fd);
+                if(length < 0) { ::close(fd); failErrno("cannot read " + file.string()); }
+                size = size_t(length);
+                // A view of the file's pages, read as they are touched; nothing locks them (Windows locks only on request).
+                const HANDLE mapping = size ? CreateFileMappingW(reinterpret_cast<HANDLE>(_get_osfhandle(fd)), nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+                void* p = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : nullptr;
+                if(mapping) CloseHandle(mapping); // the view keeps the mapping
+                ::close(fd);
+                if(size && !p) { errno = EIO; failErrno("cannot map " + file.string()); }
+#else
                 struct stat info{};
                 if(::fstat(fd, &info) != 0) { ::close(fd); failErrno("cannot read " + file.string()); }
                 size = size_t(info.st_size);
@@ -71,11 +86,16 @@ namespace oscairn::assets
 #endif
                 ::close(fd);
                 if(p == MAP_FAILED) failErrno("cannot map " + file.string());
+#endif
                 data = static_cast<const uint8_t*>(p);
             }
             Mapping(Mapping&& o) noexcept : data(o.data), size(o.size) { o.data = nullptr; o.size = 0; }
             Mapping(const Mapping&) = delete;
+#ifdef _WIN32
+            ~Mapping() { if(data) UnmapViewOfFile(data); }
+#else
             ~Mapping() { if(data) ::munmap(const_cast<uint8_t*>(data), size); }
+#endif
         };
 
         // Durable on the storage itself: macOS's fsync leaves data in the drive's cache.
@@ -88,9 +108,13 @@ namespace oscairn::assets
         }
         void syncFolder(const fs::path& folder)
         {
+#ifdef _WIN32
+            (void)folder; // NTFS journals a folder's entries itself; Windows cannot open a folder to flush it
+#else
             const int fd = ::open(folder.c_str(), O_RDONLY | O_CLOEXEC);
             if(fd < 0) failErrno("cannot open " + folder.string());
             ::fsync(fd); ::close(fd);
+#endif
         }
         void writeAt(int fd, const uint8_t* data, size_t size, uint64_t at, const fs::path& file)
         {
@@ -177,6 +201,11 @@ namespace oscairn::assets
         }
         // The test suite stops a process in the middle of an append here (OSCAIRN_TEST_KILL_SAMPLE_APPEND=records|trailer).
         bool killAt(const char* point) { const char* at = std::getenv("OSCAIRN_TEST_KILL_SAMPLE_APPEND"); return at && !std::strcmp(at, point); }
+#ifdef _WIN32
+        void killNow() { TerminateProcess(GetCurrentProcess(), 9); } // Windows has no SIGKILL: ended at once all the same
+#else
+        void killNow() { std::raise(SIGKILL); }
+#endif
     }
 
     bool contentRef(const std::string& path, std::string& handler, std::string& id)
@@ -294,13 +323,13 @@ namespace oscairn::assets
             std::vector<uint8_t> buffer(size_t(1) << 20);
             for(auto& r : records) { r.entry.offset = at; copyAt(*r.file, r.from, r.entry.length, fd.fd, at, pack.path, buffer); at += r.entry.length; }
             sync(fd.fd, pack.path);
-            if(killAt("records")) std::raise(SIGKILL);
+            if(killAt("records")) killNow();
             auto live = pack.index;
             for(const auto& r : records) live.push_back(r.entry);
             std::sort(live.begin(), live.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
             const auto t = trailer(live, at);
             writeAt(fd.fd, t.data(), killAt("trailer") ? t.size() / 2 : t.size(), at, pack.path);
-            if(killAt("trailer")) std::raise(SIGKILL);
+            if(killAt("trailer")) killNow();
             sync(fd.fd, pack.path);
             Mapping m(pack.path);
             sp_pack_info info{};

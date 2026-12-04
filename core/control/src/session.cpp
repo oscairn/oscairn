@@ -1179,7 +1179,11 @@ namespace oscairn
         {
             const auto now = std::chrono::system_clock::to_time_t( std::chrono::system_clock::now() );
             std::tm local{};
+#ifdef _WIN32
+            localtime_s( &local, &now );
+#else
             localtime_r( &now, &local );
+#endif
             std::strftime( stamp, sizeof stamp, "%Y-%m-%d %H-%M-%S", &local );
         }
         else

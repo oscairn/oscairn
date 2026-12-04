@@ -16,6 +16,9 @@
 #include <set>
 #include <stdexcept>
 #include <sys/stat.h>
+#ifndef S_IFLNK // MSVC: an entry's Unix file type in a zip's external attributes, the same on every host
+#define S_IFLNK 0120000
+#endif
 
 namespace oscairn
 {

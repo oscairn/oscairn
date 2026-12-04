@@ -8,6 +8,9 @@
 #include <chrono>
 #include <climits>
 #include <cstdint>
+#ifdef _MSC_VER
+#include <intrin.h> // relax()'s pause
+#endif
 
 namespace oscairn::worker
 {
@@ -60,6 +63,10 @@ namespace oscairn::worker
         __asm__ __volatile__("yield");
 #elif defined(__x86_64__) || defined(__i386__)
         __builtin_ia32_pause();
+#elif defined(_M_X64)
+        _mm_pause();
+#elif defined(_M_ARM64)
+        __yield();
 #endif
     }
     // RFC 0045: the time by which the audio callback running on this thread must be done with its

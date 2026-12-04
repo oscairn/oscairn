@@ -10,3 +10,7 @@ build-asan/
 .cache/
 __pycache__/
 *.pyc
+
+# Local gate output (notes/scripts/gate.sh) and stray cargo targets: never committed.
+gate-logs/
+core/target/

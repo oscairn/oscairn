@@ -6,11 +6,15 @@
 #ifndef _WIN32
 #error "tests/win32/unistd.h is for Windows"
 #endif
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <process.h> // getpid
 #include <string>
+#include <thread>
+
+inline int usleep(unsigned microseconds) { std::this_thread::sleep_for(std::chrono::microseconds(microseconds)); return 0; }
 
 // Setting a variable to "" removes it on Windows; no test here sets one empty.
 inline int setenv(const char* name, const char* value, int overwrite) { return !overwrite && std::getenv(name) ? 0 : _putenv_s(name, value); }

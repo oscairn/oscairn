@@ -585,6 +585,12 @@ namespace oscairn::worker
         // loop of one running value scalar, which on the A53 cost about 14 us a block over an instrument's 18 channels.
         uint32_t magnitude(const std::vector<float*>& out, uint32_t channels, uint32_t frames)
         {
+#ifdef _MSC_VER // no vector extensions: the plain loop, which MSVC vectorizes itself
+            uint32_t most = 0;
+            for(uint32_t c = 0; c < channels; ++c)
+                for(uint32_t i = 0; i < frames; ++i) most = std::max(most, std::bit_cast<uint32_t>(out[c][i]) & 0x7fffffffu);
+            return most;
+#else
             using Lanes = uint32_t __attribute__((vector_size(16)));
             Lanes a{}, b{};
             uint32_t most = 0;
@@ -597,6 +603,7 @@ namespace oscairn::worker
             }
             for(int l = 0; l < 4; ++l) most = std::max({most, a[l], b[l]});
             return most;
+#endif
         }
         void guard(Node& n)
         {

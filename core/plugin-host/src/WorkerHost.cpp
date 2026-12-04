@@ -2333,9 +2333,14 @@ namespace oscairn
         }
         uint64_t Process::sum(uint64_t a, uint64_t b)
         {
+#ifdef _MSC_VER
+            if(b > UINT64_MAX - a) throw std::runtime_error("Plugin's memory declaration is not credible");
+            return a + b;
+#else
             uint64_t s = 0;
             if(__builtin_add_overflow(a, b, &s)) throw std::runtime_error("Plugin's memory declaration is not credible");
             return s;
+#endif
         }
         // A declaration no worker could hold is refused before the plugin allocates, never taken as
         // its limit: over four times the policy's limit (the worker's address space on Linux), over

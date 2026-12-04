@@ -903,6 +903,8 @@ impl Screen {
             linked: t.linked,
             cell: t.control == Control::Knob && t.compact && grid::knob_is_cell(t.rect.w, t.rect.h, scale, spacing),
             compact: t.compact,
+            // A master's detail follows the operator in front: its controls fill in that operator's color.
+            op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
         }
     }
 

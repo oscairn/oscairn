@@ -701,6 +701,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         linked: false,
         cell: false,
         compact: false,
+        op: -1,
     }
 }
 
@@ -1123,18 +1124,10 @@ fn norm_or(p: Option<usize>, fixed: f64, norm: &dyn Fn(usize) -> f64) -> f64 {
 /// The slots of an envelope's stages in a plot from `left` to `right`: stage k's slot, `envelope_layout_slots` and the
 /// controls under the plot go by it.
 pub fn stage_slots(e: &Envelope, left: f32, right: f32) -> Vec<(f32, f32)> {
-    let aw = right - left;
-    let hold = if e.points.iter().any(|p| p.sustain) { aw * 0.14 } else { 0. };
-    let segment = (aw - hold) / e.points.len().max(1) as f32;
-    let mut slot = left;
-    e.points
-        .iter()
-        .map(|p| {
-            let at = (slot, slot + segment);
-            slot += segment + if p.sustain { hold } else { 0. };
-            at
-        })
-        .collect()
+    // Every slot as wide and none between them: the controls under the plot make one continuous row (there is no graph
+    // above them to leave a hold's gap for).
+    let segment = (right - left) / e.points.len().max(1) as f32;
+    (0..e.points.len()).map(|k| (left + k as f32 * segment, left + (k + 1) as f32 * segment)).collect()
 }
 
 /// An envelope laid out in slots, as the master's detail draws it: stage k has the slot k of the plot, every slot as

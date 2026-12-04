@@ -368,16 +368,21 @@ fn the_tables_columns_follow_the_data() {
     assert_eq!(shape_of(&without(&["fine", "fixed"])).columns(), [Mute, Solo, Level, Ratio, Detune], "no fine of its own: the ratio is one column");
     assert_eq!(shape_of(&without(&["operatorLevel", "detune", "fixed"])).columns(), [Mute, Solo, Coarse, Fine]);
     // The headings are drawn once, in the overview.
-    for (l, absent) in [(list(ENGINE), None), (without(&["detune"]), Some("Detune"))] {
+    for (l, absent) in [(list(ENGINE), None), (without(&["detune"]), Some("Det"))] {
         fit_to_window();
         let mut s = Screen::sized(1280, 720);
         theme::apply(&s.ui, &dark());
         let _p = open_with(&mut s, l, &values(ENGINE), &text);
         s.frame();
         let labels = labels_of(&s, 0);
-        for h in ["Level", "Coarse", "Fine", "Mode", "Detune"] {
+        let small = s.ui.global::<crate::Theme>().get_small();
+        for h in ["Level", "Crs", "Fine", "Mod", "Det"] {
             let n = labels.iter().filter(|t| *t == h).count();
             assert_eq!(n, usize::from(absent != Some(h)), "{h} heading drawn once, or not at all where the data has no such field");
+            // One size for all: every heading fits its column unshrunk (the labels shrink to 70% when too wide, unevenly).
+            for l in panels(&s.ui)[0].labels.iter().filter(|l| l.text == h) {
+                assert!(h.len() as f32 * 0.6 * small <= l.w, "{h} fits its {:.0} px column at {small} px type", l.w);
+            }
         }
     }
 }
@@ -882,4 +887,31 @@ fn the_page_reads_its_values_again_after_an_undo() {
     let asked: Vec<usize> = out.iter().filter(|o| o.0 == "params.get").map(|o| o.1["values"].as_array().unwrap().len()).collect();
     assert!(!asked.is_empty() && asked.iter().all(|&n| n <= 128), "{asked:?}");
     assert_eq!(asked.iter().sum::<usize>(), list(Spec { ops: 4, ..ENGINE })["parameters"].as_array().unwrap().len());
+}
+
+// The Time and Level rows are one continuous row of columns: no empty slot between two stages (a sustain's hold had left
+// one), and the rows' bars and knobs take the selected operator's color, not the accent.
+#[test]
+fn the_stage_rows_have_no_empty_column_and_follow_the_selected_operators_color() {
+    for env in [Env::Engine { seconds: true }, Env::Numbered { seconds: true }, Env::Named { seconds: false }] {
+        let (s, mut p) = open_at(Spec { ops: 4, env, ..ENGINE }, (1280, 720), 1.55, &dark(), Side, 1);
+        let (time, level) = stage_tiles(&s);
+        for row in [&time, &level] {
+            let mut xs: Vec<(f32, f32)> = row.iter().map(|t| (t.x, t.x + t.w)).collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let widest = xs.iter().map(|x| x.1 - x.0).fold(0., f32::max);
+            for pair in xs.windows(2) {
+                assert!(pair[1].0 - pair[0].1 < widest / 3., "no empty column between {pair:?} at {env:?}");
+            }
+        }
+        // Operator 1 in front: the detail's controls are in its color (the palette's first); operator 3's after a tap on its row.
+        let compact = |s: &Screen| -> Vec<i32> { tiles(s).iter().filter(|t| t.compact).map(|t| t.op).collect() };
+        assert!(compact(&s).iter().all(|&o| o == 0), "operator 1's color: {:?}", compact(&s));
+        assert!(tiles(&s).iter().filter(|t| !t.compact).all(|t| t.op == -1), "the others keep the accent");
+        let chip = panels(&s.ui)[0].boxes.iter().filter(|b| b.edge == -1 && b.text == "3").last().expect("operator 3's chip").clone();
+        let (x, y) = (chip.x + chip.w / 2., chip.y + chip.h / 2.);
+        assert!(p.view_down(0, x, y));
+        p.view_up(0, x, y);
+        assert!(compact(&s).iter().all(|&o| o == 2), "operator 3's color: {:?}", compact(&s));
+    }
 }

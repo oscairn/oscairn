@@ -470,12 +470,13 @@ jobs:
 
   windows:
     # RFC 0041 (#257): what builds with MSVC so far, then its tests. The Rust CLAP host (LoadLibraryExW), the plugin host and
-    # the engine build, every plugin in the engine's process, with their in-process tests, the engine core's (engine-core-cargo
-    # among them) and the CLAP host's fixtures. The control library, its JSON layer and the control socket (LocalServer and
-    # LocalClient over Winsock's AF_UNIX) build too, with their tests that need no plugin worker. Not ported yet, and
-    # switched off here: OSCAIRN_POSIX_HOST (the plugin worker and scanner, the control tests that use them or POSIX
-    # processes, the CLAP tools and kick-clap-host, hosts/, devices/); OSCAIRN_LV2, OSCAIRN_STANDALONE, OSCAIRN_ENGINE
-    # and OSCAIRN_UI stay at their default, off. Each port moves a part out of OSCAIRN_POSIX_HOST; the list only shrinks.
+    # the engine build, with their in-process tests, the engine core's (engine-core-cargo among them) and the CLAP host's
+    # fixtures. The plugin worker builds and runs (a Job Object, page-file mappings, events), with its own tests and the
+    # control tests that time it. The control library, its JSON layer and the control socket (LocalServer and LocalClient
+    # over Winsock's AF_UNIX) build too, with their tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the
+    # scanner, the other tests that use the worker or POSIX processes, the CLAP tools and kick-clap-host, hosts/, devices/);
+    # OSCAIRN_LV2, OSCAIRN_STANDALONE, OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port moves a part out
+    # of OSCAIRN_POSIX_HOST; the list only shrinks.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'

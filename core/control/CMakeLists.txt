@@ -94,11 +94,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME control-tick-signal COMMAND oscairn-tick-signal-test)
     set_tests_properties(control-tick-signal PROPERTIES TIMEOUT 30)
 endif()
-if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
+if(OSCAIRN_POSIX_HOST) # RFC 0041: mlock and /proc (Windows: VirtualLock, step 8)
 add_executable(oscairn-memory-lock-test tests/memory_lock.cpp)
 target_link_libraries(oscairn-memory-lock-test PRIVATE oscairn_control)
 add_test(NAME control-memory-lock COMMAND oscairn-memory-lock-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-memory-lock PROPERTIES TIMEOUT 60)
+endif()
 add_executable(oscairn-worker-timing-test tests/worker_timing.cpp)
 target_link_libraries(oscairn-worker-timing-test PRIVATE oscairn_control_json oscairn_control)
 add_test(NAME control-worker-timing COMMAND oscairn-worker-timing-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth> ${worker_timing})
@@ -116,7 +117,6 @@ add_executable(oscairn-worker-deadline-test tests/worker_deadline.cpp)
 target_link_libraries(oscairn-worker-deadline-test PRIVATE oscairn_control)
 add_test(NAME control-worker-deadline COMMAND oscairn-worker-deadline-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> ${worker_timing})
 set_tests_properties(control-worker-deadline PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
-endif()
 
 add_executable(oscairn-json-rpc-test tests/json_rpc.cpp)
 target_include_directories(oscairn-json-rpc-test PRIVATE ../clap-host/tests)
@@ -641,17 +641,14 @@ endif()
 if(NOT OSCAIRN_POSIX_HOST)
     # RFC 0041: built on Windows but failing there, each for a cause of its own not yet looked into (#257); disabled, so
     # they show as such in the Windows job. The plugin store opens a build from its first path, not the store's
-    # (plugin-check's "opens from the plugin store"); state-from moves need the plugin worker (step 7); a repository's
+    # (plugin-check's "opens from the plugin store"); state-from-state, not yet looked into; a repository's
     # index key is refused as unsigned (repository, package-dependencies, package-removal, preinstall), and repository.py
     # imports pwd; a 610-byte path past MAX_PATH (package); the last Performance's reopening, then an abort (session);
     # oscairn-sign quoted for sh, not cmd (libraries); backslashed paths in JSON strings (recording); the key file's mode
     # and the index left open when Python removes the folder (library); the mutation fixture (performance).
     set_tests_properties(control-package control-session control-libraries control-repository control-package-dependencies
         control-package-removal control-preinstall control-plugin-check-note-effect control-plugin-check-note-effect-edit
-        control-plugin-check-audio-effect control-plugin-check-state-from control-plugin-check-state-from-changed
-        control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports
-        control-plugin-check-state-from-silent control-plugin-check-state-from-added control-plugin-check-state-from-added-loud
-        control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
+        control-plugin-check-audio-effect control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
 endif()
 
 if(WIN32) # RFC 0041: the tests' setenv, unsetenv and popen (tests/win32/unistd.h, found for <unistd.h> and included first)

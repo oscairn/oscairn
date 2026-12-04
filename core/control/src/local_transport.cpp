@@ -377,14 +377,62 @@ namespace oscairn::local
         return fd;
     }
 
+#ifdef _WIN32
+    namespace
+    {
+        // A fresh endpoint path of this process's in this user's temporary folder.
+        std::string temporaryEndpoint()
+        {
+            wchar_t folder[MAX_PATH+1];
+            const DWORD length=GetTempPathW(MAX_PATH+1,folder);
+            if(!length || length>MAX_PATH)win32Error("temporary folder");
+            static std::atomic<unsigned> serial{0};
+            return narrow(folder)+"oscairn-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(serial++)+"-"+std::to_string(GetTickCount64())+".sock";
+        }
+    }
+
+    Socket listenForChild(std::string& path)
+    {
+        path=temporaryEndpoint();
+        const auto addr=address(path);
+        const Socket listener=newSocket();
+        try
+        {
+            if(::bind(listener,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))!=0 || ::listen(listener,4)!=0)systemError("child listener");
+            configure(listener);
+        }
+        catch(...){closeSocket(listener);DeleteFileW(wide(path).c_str());throw;}
+        return listener;
+    }
+
+    Socket acceptChild(Socket listener,const std::string& path,unsigned long pid,void* process,unsigned timeoutMs)
+    {
+        struct Gone { Socket listener; const std::string& path; ~Gone(){closeSocket(listener);DeleteFileW(wide(path).c_str());} } gone{listener,path};
+        const auto deadline=Clock::now()+std::chrono::milliseconds(timeoutMs);
+        for(;;)
+        {
+            if(WaitForSingleObject(process,0)==WAIT_OBJECT_0)throw std::runtime_error("the child process exited before it connected");
+            if(Clock::now()>deadline)throw Timeout();
+            pollfd p{listener,POLLIN,0};
+            if(local::poll(&p,1,20)<=0)continue;
+            const Socket accepted=::accept(listener,nullptr,nullptr);
+            if(accepted==none)continue;
+            // Another process of this user could connect first: only the child's connection is taken.
+            ULONG peer=0;DWORD bytes=0;
+            if(::WSAIoctl(accepted,SIO_AF_UNIX_GETPEERPID,nullptr,0,&peer,sizeof peer,&bytes,nullptr,nullptr)==0 && peer==pid)
+            {
+                try{configure(accepted);}catch(...){closeSocket(accepted);throw;}
+                return accepted;
+            }
+            closeSocket(accepted);
+        }
+    }
+#endif
+
     void socketPair(Socket (&ends)[2])
     {
 #ifdef _WIN32
-        wchar_t folder[MAX_PATH+1];
-        const DWORD length=GetTempPathW(MAX_PATH+1,folder);
-        if(!length || length>MAX_PATH)win32Error("temporary folder");
-        static std::atomic<unsigned> serial{0};
-        const auto path=narrow(folder)+"oscairn-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(serial++)+"-"+std::to_string(GetTickCount64())+".sock";
+        const auto path=temporaryEndpoint();
         const auto addr=address(path);
         const Socket listener=newSocket();
         Socket client=none,accepted=none;

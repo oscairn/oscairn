@@ -25,6 +25,18 @@
 #include <string>
 #include <thread>
 #include "../../test-support/relaxed.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <timeapi.h>
+#undef near // windows.h's, a name here
+#undef far
+#endif
 
 namespace
 {
@@ -100,6 +112,9 @@ int main(int argc, char** argv)
 {
     if(argc != 3 && !(argc == 4 && !std::strcmp(argv[3], "--no-timing"))) return 2;
     const bool timing = argc == 3 && !oscairn::test::relaxed();
+#ifdef _WIN32
+    timeBeginPeriod(1); // the callbacks paced a period apart, as an audio device would, not at the 15.6 ms clock tick
+#endif
     setenv("OSCAIRN_PLUGIN_WORKER", argv[1], 1);
     setenv("OSCAIRN_WORKER_BUDGET_US", "200000", 1);
     const auto deadline = std::chrono::microseconds(int64_t(2667 * (1 - oscairn::worker::mixingReserve)));

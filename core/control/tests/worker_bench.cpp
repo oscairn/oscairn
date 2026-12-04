@@ -29,6 +29,15 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h> // GetThreadTimes
+#endif
 
 int main(int argc, char** argv)
 {
@@ -59,7 +68,16 @@ int main(int argc, char** argv)
     }
     session.commit();
     float l[frames], r[frames]; float* out[]{l, r};
+#ifdef _WIN32
+    auto cpuNow = [] {
+        FILETIME created, exited, kernel, user; // 100 ns units
+        if(!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return 0.0;
+        const auto ticks = [](const FILETIME& t) { return double(uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime); };
+        return (ticks(kernel) + ticks(user)) * 1e-7;
+    };
+#else
     auto cpuNow = [] { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) + t.tv_nsec * 1e-9; };
+#endif
     // The main thread's work, every 5 ms; made before this thread turns real-time, so it does not inherit that.
     std::atomic<bool> stop{false}, measuring{false};
     std::atomic<double> serviceCpu{0}; std::atomic<uint64_t> services{0};

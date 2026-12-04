@@ -100,17 +100,18 @@ target_compile_options(oscairn-local-transport-test PRIVATE "$<IF:$<CXX_COMPILER
 add_test(NAME control-local-transport COMMAND oscairn-local-transport-test)
 set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 
-# The plugin host and the engine build with MSVC too (RFC 0041 step 3), every plugin in the engine's process there: the
-# plugin worker (WorkerHost.cpp, worker_main.cpp) and the scan helper are POSIX's so far (no_workers.cpp in their place).
+# The plugin host and the engine build with MSVC too (RFC 0041 steps 3 and 7), the plugin worker with them; the scan
+# helper is POSIX's so far.
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp $<IF:$<BOOL:${WIN32}>,plugin-host/src/no_workers.cpp,plugin-host/src/WorkerHost.cpp>)
+    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp plugin-host/src/WorkerHost.cpp)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
 target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 if(WIN32)
-    # MMCSS for the audio threads (avrt), WaitOnAddress (synchronization), the process's memory (psapi's, in kernel32).
-    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization)
+    # MMCSS for the audio threads (avrt), WaitOnAddress (synchronization), the process's memory (psapi's, in kernel32);
+    # the worker's socket (local_transport, public: the test workers build Worker.cpp themselves).
+    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization winmm PUBLIC oscairn_local_transport) # winmm: the worker's timer resolution
 endif()
 if(OSCAIRN_LV2)
     find_package(PkgConfig REQUIRED)
@@ -134,15 +135,18 @@ add_test(NAME hardware-plugin COMMAND oscairn-hardware-plugin-test $<TARGET_FILE
     "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json")
 set_tests_properties(hardware-plugin PROPERTIES TIMEOUT 30)
 
-if(NOT WIN32) # RFC 0041 step 7
 # RFC 0010: hosts one plugin in its own process for the engine.
 add_executable(oscairn-plugin-worker plugin-host/src/worker_main.cpp)
 target_link_libraries(oscairn-plugin-worker PRIVATE oscairn_plugin_host)
 # Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
 # one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
-target_link_options(oscairn-plugin-worker PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+# MSVC's release link does so already (/OPT:REF).
+if(NOT MSVC)
+    target_link_options(oscairn-plugin-worker PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+endif()
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
+if(NOT WIN32) # RFC 0041 step 9
 add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp plugin-host/src/extract.cpp)
 target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
 install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
@@ -316,6 +320,53 @@ endif()
 # behind OSCAIRN_POSIX_HOST there.
 add_subdirectory(control)
 
+# The plugin worker's own tests, which run on Windows too (RFC 0041 step 7).
+add_library(oscairn-audio-fixture MODULE engine/tests/audio_fixture.cpp)
+target_link_libraries(oscairn-audio-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-audio-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+add_executable(oscairn-worker-host-test engine/tests/worker_host.cpp)
+target_link_libraries(oscairn-worker-host-test PRIVATE oscairn_plugin_host)
+# A worker writing huge sizes into the shared block: the engine keeps its own.
+add_executable(oscairn-size-hostile-worker plugin-host/src/worker_main.cpp plugin-host/src/Worker.cpp engine/tests/hostile_sizes.cpp)
+target_compile_definitions(oscairn-size-hostile-worker PRIVATE OSCAIRN_HOSTILE_SIZES)
+target_include_directories(oscairn-size-hostile-worker PRIVATE plugin-host/src)
+target_link_libraries(oscairn-size-hostile-worker PRIVATE oscairn_plugin_host)
+add_test(NAME worker-host COMMAND oscairn-worker-host-test $<TARGET_FILE:oscairn-plugin-worker>
+    $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-audio-fixture> $<TARGET_FILE:oscairn_transpose>
+    $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:oscairn-size-hostile-worker>)
+set_tests_properties(worker-host PROPERTIES TIMEOUT 60)
+add_executable(oscairn-worker-reader-test engine/tests/worker_reader.cpp)
+target_include_directories(oscairn-worker-reader-test PRIVATE plugin-host/src)
+target_link_libraries(oscairn-worker-reader-test PRIVATE oscairn_plugin_host)
+add_test(NAME worker-reader COMMAND oscairn-worker-reader-test)
+add_executable(oscairn-worker-memory-env-test engine/tests/worker_memory_env.cpp)
+target_link_libraries(oscairn-worker-memory-env-test PRIVATE oscairn_plugin_host)
+add_test(NAME worker-memory-env COMMAND oscairn-worker-memory-env-test 512 512)
+add_test(NAME worker-memory-env-not-a-number COMMAND oscairn-worker-memory-env-test abc 4096)
+add_test(NAME worker-memory-env-negative COMMAND oscairn-worker-memory-env-test -5 4096)
+add_executable(oscairn-worker-own-memory-test engine/tests/worker_own_memory.cpp)
+target_link_libraries(oscairn-worker-own-memory-test PRIVATE oscairn_plugin_host)
+add_test(NAME worker-own-memory COMMAND oscairn-worker-own-memory-test)
+add_executable(oscairn-worker-failures-test engine/tests/worker_failures.cpp)
+target_link_libraries(oscairn-worker-failures-test PRIVATE oscairn_engine)
+add_test(NAME worker-failures COMMAND oscairn-worker-failures-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal>
+    $<TARGET_FILE:kick-clap-fixture-process_crash> $<TARGET_FILE:kick-clap-fixture-process_hang> $<TARGET_FILE:kick-clap-fixture-slow>
+    $<TARGET_FILE:kick-clap-fixture-leak> ${worker_timing})
+set_tests_properties(worker-failures PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+# RFC 0045: a worker that answered nothing for a while is serviced less often.
+add_executable(oscairn-worker-service-test engine/tests/worker_service.cpp)
+target_link_libraries(oscairn-worker-service-test PRIVATE oscairn_engine)
+add_test(NAME worker-service COMMAND oscairn-worker-service-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(worker-service PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+if(WIN32) # the tests' setenv and unsetenv (control/tests/win32/unistd.h, found for <unistd.h> and included first)
+    foreach(target IN ITEMS oscairn-worker-host-test oscairn-worker-memory-env-test oscairn-worker-failures-test)
+        target_include_directories(${target} BEFORE PRIVATE control/tests/win32)
+        get_target_property(sources ${target} SOURCES)
+        set_property(SOURCE ${sources} APPEND PROPERTY COMPILE_OPTIONS /FIunistd.h)
+    endforeach()
+endif()
+
 # What follows still needs POSIX (RFC 0041): the tests that use the control library with the plugin worker or the
 # fixtures below, the CLAP tools. OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
 if(NOT OSCAIRN_POSIX_HOST)
@@ -407,9 +458,6 @@ if(OSCAIRN_LV2)
     add_subdirectory(lv2-host/tests)
 endif()
 
-add_library(oscairn-audio-fixture MODULE engine/tests/audio_fixture.cpp)
-target_link_libraries(oscairn-audio-fixture PRIVATE oscairn_clap_headers)
-set_target_properties(oscairn-audio-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 add_executable(oscairn-audio-routing-test engine/tests/audio_routing.cpp)
 target_link_libraries(oscairn-audio-routing-test PRIVATE oscairn_control_json)
 target_include_directories(oscairn-audio-routing-test PRIVATE clap-host/tests)
@@ -603,19 +651,6 @@ target_include_directories(oscairn-parallel-render-test PRIVATE clap-host/tests)
 add_test(NAME parallel-render COMMAND oscairn-parallel-render-test $<TARGET_FILE:oscairn_transpose> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
 set_tests_properties(parallel-render PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_AUDIO_HELPERS=3;OSCAIRN_HELPERS_WORTH_US=0") # every wave on the helpers
 
-add_executable(oscairn-worker-host-test engine/tests/worker_host.cpp)
-target_link_libraries(oscairn-worker-host-test PRIVATE oscairn_plugin_host)
-# A worker writing huge sizes into the shared block: the engine keeps its own.
-add_executable(oscairn-size-hostile-worker plugin-host/src/worker_main.cpp plugin-host/src/Worker.cpp engine/tests/hostile_sizes.cpp)
-target_compile_definitions(oscairn-size-hostile-worker PRIVATE OSCAIRN_HOSTILE_SIZES)
-target_include_directories(oscairn-size-hostile-worker PRIVATE plugin-host/src)
-target_link_libraries(oscairn-size-hostile-worker PRIVATE oscairn_plugin_host)
-add_test(NAME worker-host COMMAND oscairn-worker-host-test $<TARGET_FILE:oscairn-plugin-worker>
-    $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-audio-fixture> $<TARGET_FILE:oscairn_transpose>
-    $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
-    $<TARGET_FILE:oscairn-size-hostile-worker>)
-set_tests_properties(worker-host PROPERTIES TIMEOUT 60)
-
 # Phase 4: a new sample rate activates every plugin again at it, in the engine and in workers.
 add_executable(oscairn-sample-rate-test engine/tests/sample_rate.cpp)
 target_link_libraries(oscairn-sample-rate-test PRIVATE oscairn_control ${CMAKE_DL_LIBS})
@@ -792,26 +827,8 @@ add_executable(oscairn-worker-wake-test engine/tests/worker_wake.cpp)
 target_link_libraries(oscairn-worker-wake-test PRIVATE oscairn_engine)
 add_test(NAME worker-wake COMMAND oscairn-worker-wake-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> 10 260 128 5 off)
 set_tests_properties(worker-wake PROPERTIES TIMEOUT 120)
-add_executable(oscairn-worker-reader-test engine/tests/worker_reader.cpp)
-target_include_directories(oscairn-worker-reader-test PRIVATE plugin-host/src)
-target_link_libraries(oscairn-worker-reader-test PRIVATE oscairn_plugin_host)
-add_test(NAME worker-reader COMMAND oscairn-worker-reader-test)
-add_executable(oscairn-worker-memory-env-test engine/tests/worker_memory_env.cpp)
-target_link_libraries(oscairn-worker-memory-env-test PRIVATE oscairn_plugin_host)
-add_test(NAME worker-memory-env COMMAND oscairn-worker-memory-env-test 512 512)
-add_test(NAME worker-memory-env-not-a-number COMMAND oscairn-worker-memory-env-test abc 4096)
-add_test(NAME worker-memory-env-negative COMMAND oscairn-worker-memory-env-test -5 4096)
-add_executable(oscairn-worker-own-memory-test engine/tests/worker_own_memory.cpp)
-target_link_libraries(oscairn-worker-own-memory-test PRIVATE oscairn_plugin_host)
-add_test(NAME worker-own-memory COMMAND oscairn-worker-own-memory-test)
 add_executable(oscairn-peak-fmax-test engine/tests/peak_fmax.cpp)
 add_test(NAME peak-fmax COMMAND oscairn-peak-fmax-test)
-add_executable(oscairn-worker-failures-test engine/tests/worker_failures.cpp)
-target_link_libraries(oscairn-worker-failures-test PRIVATE oscairn_engine)
-add_test(NAME worker-failures COMMAND oscairn-worker-failures-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal>
-    $<TARGET_FILE:kick-clap-fixture-process_crash> $<TARGET_FILE:kick-clap-fixture-process_hang> $<TARGET_FILE:kick-clap-fixture-slow>
-    $<TARGET_FILE:kick-clap-fixture-leak> ${worker_timing})
-set_tests_properties(worker-failures PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 # RFC 0045's plugin hosts: placement by cost, the same sound as in the engine, a host killed while playing, a
 # plugin crashing a shared host moved to a worker of its own, instances loaded and unloaded beside one playing.
 # RFC 0045's plugin groups: every routing case grouped renders as ungrouped, under each rest mode.
@@ -835,11 +852,6 @@ target_link_libraries(oscairn-worker-timing-events-test PRIVATE oscairn_engine o
 add_dependencies(oscairn-worker-timing-events-test oscairn-follower-fixture)
 add_test(NAME worker-timing-events COMMAND oscairn-worker-timing-events-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-follower-fixture>)
 set_tests_properties(worker-timing-events PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_WORKER_BUDGET_US=${worker_budget}") # it counts events, not time: a slow block is not a failure
-# RFC 0045: a worker that answered nothing for a while is serviced less often.
-add_executable(oscairn-worker-service-test engine/tests/worker_service.cpp)
-target_link_libraries(oscairn-worker-service-test PRIVATE oscairn_engine)
-add_test(NAME worker-service COMMAND oscairn-worker-service-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal>)
-set_tests_properties(worker-service PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
 
 add_executable(oscairn-plugin-hosts-test engine/tests/plugin_hosts.cpp)
 target_link_libraries(oscairn-plugin-hosts-test PRIVATE oscairn_engine)

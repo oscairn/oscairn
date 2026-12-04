@@ -12,6 +12,8 @@
 #include <thread>
 #ifdef _WIN32
 #include "posix_win32.h"
+#include "local_transport.h"
+#include <afunix.h>
 #include <avrt.h>
 #include <climits>
 #else
@@ -37,14 +39,32 @@
 
 namespace oscairn::worker
 {
-#ifndef _WIN32 // the worker's own, which Windows does not build yet (RFC 0041 step 7)
+#ifdef _WIN32
+    double secondsPerCycle() noexcept
+    {
+        // The TSC against the performance counter over 5 ms, once. shortcut: Windows says not to turn cycle counts into
+        // time; they are the invariant TSC's on the x86-64 machines Oscairn runs on. Check again for ARM64 Windows.
+        static const double seconds = [] {
+            LARGE_INTEGER frequency, from, to; QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&from);
+            const auto start = __rdtsc();
+            do QueryPerformanceCounter(&to); while(to.QuadPart - from.QuadPart < frequency.QuadPart / 200);
+            return double(to.QuadPart - from.QuadPart) / double(frequency.QuadPart) / double(__rdtsc() - start);
+        }();
+        return seconds;
+    }
+#endif
     // The calling thread's CPU time in nanoseconds (0 if the clock fails).
     static int64_t threadCpuNanoseconds() noexcept
     {
+#ifdef _WIN32
+        // GetThreadTimes moves only at the clock tick (15.6 ms): a block's time is the thread's cycles.
+        ULONG64 cycles = 0;
+        return QueryThreadCycleTime(GetCurrentThread(), &cycles) ? int64_t(double(cycles) * secondsPerCycle() * 1e9) : 0;
+#else
         timespec t{};
         return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec : 0;
-    }
 #endif
+    }
 
     bool waitWhileEqual(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout) noexcept
     {
@@ -195,14 +215,103 @@ namespace oscairn::worker
 #endif
     }
 
-#ifndef _WIN32 // the worker process (RFC 0010), not on Windows yet (RFC 0041 step 7)
+    bool waitShared(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout, [[maybe_unused]] void* event) noexcept
+    {
+#ifdef _WIN32
+        // The futex's contract over an auto-reset event: the word checked, then a wait for the time left. A wake that found
+        // no one waiting leaves the event set, which costs the next wait a spurious pass, not a missed wake. The timeout is
+        // whole milliseconds and runs up to one late even at 1 ms timer resolution: so the wait ends a millisecond early and
+        // the rest is spun, or a wait to a block's deadline would overrun it.
+        const auto until = std::chrono::steady_clock::now() + timeout;
+        while(word.load(std::memory_order_acquire) == value)
+        {
+            const auto left = until - std::chrono::steady_clock::now();
+            if(left <= std::chrono::nanoseconds::zero()) return false;
+            const auto ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(left).count());
+            if(ms >= 2) WaitForSingleObject(event, DWORD(std::min<uint64_t>(ms - 1, INFINITE - 1)));
+            else relax();
+        }
+        return true;
+#else
+        return waitWhileEqual(word, value, timeout);
+#endif
+    }
+    void wakeShared(std::atomic<uint32_t>& word, [[maybe_unused]] void* event) noexcept
+    {
+#ifdef _WIN32
+        (void)word; SetEvent(event);
+#else
+        wake(word);
+#endif
+    }
+    int pollIn(int socket, int timeoutMs) noexcept
+    {
+        pollfd p{}; p.fd = decltype(p.fd)(socket); p.events = POLLIN;
+#ifdef _WIN32
+        return WSAPoll(&p, 1, timeoutMs);
+#else
+        return poll(&p, 1, timeoutMs);
+#endif
+    }
+#ifdef _WIN32
+    void closeSocket(int socket) noexcept { closesocket(SOCKET(socket)); }
+    int newMapping(size_t bytes) noexcept
+    {
+        // Committed now (SEC_COMMIT), so a full page file refuses the plugin here rather than faulting at a first write, as
+        // posix_fallocate guards on Linux. Not inherited: another worker started meanwhile must not hold it.
+        const HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, DWORD(uint64_t(bytes) >> 32), DWORD(bytes), nullptr);
+        return h ? int(intptr_t(h)) : -1;
+    }
+    void* mapView(int mapping, size_t& bytes) noexcept
+    {
+        void* view = MapViewOfFile(handleOf(mapping), FILE_MAP_ALL_ACCESS, 0, 0, bytes);
+        if(view && !bytes) { MEMORY_BASIC_INFORMATION about{}; bytes = VirtualQuery(view, &about, sizeof about) ? about.RegionSize : 0; }
+        return view;
+    }
+    void unmapView(void* view) noexcept { if(view) UnmapViewOfFile(view); }
+    void* newEvent() noexcept { return CreateEventW(nullptr, FALSE, FALSE, nullptr); }
+    void closeHandle(int handle) noexcept { if(handle >= 0) CloseHandle(handleOf(handle)); }
+    unsigned long crashStatus(int signal) noexcept
+    {
+        switch(signal)
+        {
+        case SIGSEGV: return 0xC0000005; // STATUS_ACCESS_VIOLATION
+        case SIGILL: return 0xC000001D;  // STATUS_ILLEGAL_INSTRUCTION
+        case SIGFPE: return 0xC0000090;  // STATUS_FLOAT_INVALID_OPERATION
+        default: return 0xC0000409;      // STATUS_STACK_BUFFER_OVERRUN: abort's, and a fast fail's
+        }
+    }
+    int crashSignal(unsigned long status) noexcept
+    {
+        if(!(status & 0x80000000)) return 0; // an exit code, or our own TerminateProcess (posix_win32.h's kill)
+        switch(status)
+        {
+        case 0xC0000005: case 0xC0000006: case 0xC00000FD: case 0xC000008C: return SIGSEGV; // access, in-page, stack, bounds
+        case 0xC000001D: case 0xC0000096: return SIGILL;
+        case 0xC000008D: case 0xC000008E: case 0xC000008F: case 0xC0000090: case 0xC0000091: case 0xC0000092: case 0xC0000093:
+        case 0xC0000094: case 0xC0000095: return SIGFPE;
+        default: return SIGABRT;
+        }
+    }
+    int connectEngine(const char* path)
+    {
+        const auto socket = local::connect(path, 10'000);
+        u_long blocking = 0; ioctlsocket(socket, FIONBIO, &blocking); // a blocking socket, as the socketpair end on POSIX
+        return int(socket);
+    }
+#else
+    void closeSocket(int socket) noexcept { ::close(socket); }
+#endif
+
     namespace
     {
         void writeAll(int socket, const char* data, size_t size)
         {
             while(size)
             {
-#ifdef MSG_NOSIGNAL
+#ifdef _WIN32
+                const auto n = ::send(SOCKET(socket), data, int(std::min<size_t>(size, INT_MAX)), 0);
+#elif defined(MSG_NOSIGNAL)
                 const auto n = ::send(socket, data, size, MSG_NOSIGNAL);
 #else
                 const auto n = ::send(socket, data, size, 0); // SO_NOSIGPIPE is set on the socket
@@ -216,9 +325,14 @@ namespace oscairn::worker
         {
             while(size)
             {
+#ifdef _WIN32
+                const auto n = ::recv(SOCKET(socket), data, int(std::min<size_t>(size, INT_MAX)), 0);
+                if(n < 0 && WSAGetLastError() == WSAETIMEDOUT) throw WorkerTimeout(); // SO_RCVTIMEO's
+#else
                 const auto n = ::recv(socket, data, size, 0);
                 if(n < 0 && errno == EINTR) continue;
                 if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) throw WorkerTimeout();
+#endif
                 if(n <= 0) throw std::runtime_error(n == 0 ? "Plugin worker connection closed" : "Plugin worker connection lost");
                 data += n; size -= size_t(n);
             }
@@ -240,6 +354,29 @@ namespace oscairn::worker
         return data;
     }
 
+#ifdef _WIN32
+    // The handle's value in the engine, which the worker duplicates from the engine's process (its socket's peer).
+    void sendDescriptor(int socket, int fd)
+    {
+        const int64_t value = fd;
+        writeAll(socket, reinterpret_cast<const char*>(&value), sizeof value);
+    }
+
+    int receiveDescriptor(int socket)
+    {
+        static const HANDLE engine = [&] {
+            ULONG peer = 0; DWORD bytes = 0;
+            if(WSAIoctl(SOCKET(socket), SIO_AF_UNIX_GETPEERPID, nullptr, 0, &peer, sizeof peer, &bytes, nullptr, nullptr) != 0) return HANDLE(nullptr);
+            return OpenProcess(PROCESS_DUP_HANDLE, FALSE, peer);
+        }();
+        int64_t value = 0;
+        readAll(socket, reinterpret_cast<char*>(&value), sizeof value);
+        HANDLE own = nullptr;
+        if(!engine || !DuplicateHandle(engine, handleOf(int(value)), GetCurrentProcess(), &own, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            throw std::runtime_error("No shared memory from the engine");
+        return int(intptr_t(own));
+    }
+#else
     void sendDescriptor(int socket, int fd)
     {
         char byte = 0; iovec io{&byte, 1};
@@ -261,6 +398,7 @@ namespace oscairn::worker
         int fd; std::memcpy(&fd, CMSG_DATA(c), sizeof(int));
         return fd;
     }
+#endif
 
 #ifdef OSCAIRN_HOSTILE_WORKER
     void hostileReport(Shared& s) noexcept; // a test's worker only: overwrites what the plugin reported
@@ -333,9 +471,26 @@ namespace oscairn::worker
             if(auto* b = faultBell.load())
                 b->faulted.store(role == Role::Audio ? b->rendering.load(std::memory_order_relaxed) : role == Role::Control ? b->serving.load(std::memory_order_relaxed) : UINT32_MAX);
             for(auto& m : mapped) if(auto* s = m.load()) s->crashed.store(uint32_t(signal));
+#ifdef _WIN32
+            // Ended with the status Windows gives the exception (the engine reads the signal back from it): a CRT signal
+            // left to its default would exit with 3, an exit, not a crash.
+            TerminateProcess(GetCurrentProcess(), UINT(crashStatus(signal)));
+#endif
             std::signal(signal, SIG_DFL);
             std::raise(signal);
         }
+#ifdef _WIN32
+        // An exception no one handled, on any thread (the CRT's signals reach only the threads it started).
+        LONG WINAPI unhandled(EXCEPTION_POINTERS* e)
+        {
+            const auto status = e && e->ExceptionRecord ? e->ExceptionRecord->ExceptionCode : 0xC0000005;
+            if(auto* b = faultBell.load())
+                b->faulted.store(role == Role::Audio ? b->rendering.load(std::memory_order_relaxed) : role == Role::Control ? b->serving.load(std::memory_order_relaxed) : UINT32_MAX);
+            for(auto& m : mapped) if(auto* s = m.load()) s->crashed.store(uint32_t(crashSignal(status) ? crashSignal(status) : SIGSEGV));
+            TerminateProcess(GetCurrentProcess(), UINT(status));
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+#endif
 
         // The plugin's sound assets resolve through the engine's store: a request to the engine,
         // answered before the worker's reply to the request it is serving.
@@ -399,6 +554,7 @@ namespace oscairn::worker
         {
             std::shared_ptr<PluginHost> host;
             Shared* shared = nullptr; size_t bytes = 0;
+            void* done = nullptr; // Windows: the event the engine waits on for done (waitShared)
             uint64_t revision = 0; // the parameter info the engine has
             std::vector<const float*> in; std::vector<float*> out; std::vector<clap_id> ids;
             uint64_t reported = 0; uint32_t seen = 0;
@@ -416,6 +572,9 @@ namespace oscairn::worker
                 const auto& params = host->parameters();
                 for(uint32_t i = 0; i < shared->parameterCount; ++i) shared->parameterValues[i].store(host->parameterValue(params[i].id), std::memory_order_relaxed);
             }
+#ifdef _WIN32
+            ~Node() { if(done) CloseHandle(done); }
+#endif
         };
 
         // The worker's one audio thread and what the control thread shares with it: the nodes with a
@@ -424,6 +583,7 @@ namespace oscairn::worker
         struct Audio
         {
             Doorbell* bell = nullptr;
+            void* ring = nullptr; // Windows: the doorbell's event (waitShared)
             std::atomic<Node*> live[maxNodes]{};
             std::atomic<uint32_t> count{0}, passes{0};
             std::atomic<uint32_t> rendered{0}; // passes that rendered a block: whether the control thread has values to refresh
@@ -441,6 +601,12 @@ namespace oscairn::worker
         // loop of one running value scalar, which on the A53 cost about 14 us a block over an instrument's 18 channels.
         uint32_t magnitude(const std::vector<float*>& out, uint32_t channels, uint32_t frames)
         {
+#ifdef _MSC_VER // no vector extensions: the plain loop, which MSVC vectorizes itself
+            uint32_t most = 0;
+            for(uint32_t c = 0; c < channels; ++c)
+                for(uint32_t i = 0; i < frames; ++i) most = std::max(most, std::bit_cast<uint32_t>(out[c][i]) & 0x7fffffffu);
+            return most;
+#else
             using Lanes = uint32_t __attribute__((vector_size(16)));
             Lanes a{}, b{};
             uint32_t most = 0;
@@ -453,6 +619,7 @@ namespace oscairn::worker
             }
             for(int l = 0; l < 4; ++l) most = std::max({most, a[l], b[l]});
             return most;
+#endif
         }
         void guard(Node& n)
         {
@@ -587,7 +754,7 @@ namespace oscairn::worker
             // The engine's thread is woken only when it said it sleeps on done (Shared::waiting): the
             // fence orders the store above before that read, as the engine's orders its flag before its read of done.
             std::atomic_thread_fence(std::memory_order_seq_cst);
-            if(s.waiting.load(std::memory_order_relaxed)) wake(s.done);
+            if(s.waiting.load(std::memory_order_relaxed)) wakeShared(s.done, n.done);
         }
 
         // The worker's audio thread: every node with a block pending, in node order, behind the one
@@ -610,7 +777,7 @@ namespace oscairn::worker
             Node* rendered[maxNodes];
             auto sleep = [&](uint32_t rung, std::chrono::nanoseconds timeout) {
                 bell.sleeping.store(1, std::memory_order_seq_cst);
-                if(bell.ring.load(std::memory_order_seq_cst) == rung) waitWhileEqual(bell.ring, rung, timeout);
+                if(bell.ring.load(std::memory_order_seq_cst) == rung) waitShared(bell.ring, rung, timeout, a.ring);
                 bell.sleeping.store(0, std::memory_order_relaxed);
             };
             for(;;)
@@ -675,7 +842,13 @@ namespace oscairn::worker
     {
         setPlacementPolicy({}); // the worker hosts the plugin itself
         role = Role::Control;
+#ifdef _WIN32
+        for(const int signal : {SIGABRT, SIGSEGV, SIGILL, SIGFPE}) std::signal(signal, crashed);
+        SetUnhandledExceptionFilter(unhandled);
+        secondsPerCycle(); // measured here, not in the audio thread's first block
+#else
         for(const int signal : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE}) std::signal(signal, crashed);
+#endif
         std::vector<std::unique_ptr<Node>> nodes; // by index; null once destroyed, and the index then given to the next node
         Audio sound; std::thread audioThread;
         EngineAssets assets; assets.socket = socket;
@@ -698,6 +871,16 @@ namespace oscairn::worker
             if(r.u8())
             {
                 const int fd = receiveDescriptor(socket);
+#ifdef _WIN32
+                n->done = handleOf(receiveDescriptor(socket)); // its done's event, which the engine sends after the block
+                size_t bytes = 0;
+                void* memory = mapView(fd, bytes);
+                closeHandle(fd);
+                if(!memory) throw std::runtime_error("Cannot map shared memory");
+                if(bytes < Shared::bytes(channels(n->host->inputPorts()), channels(n->host->outputPorts()), frames))
+                    { unmapView(memory); throw std::runtime_error("Shared memory is too small"); }
+                n->bytes = bytes;
+#else
                 struct stat info{};
                 if(fstat(fd, &info) != 0 || size_t(info.st_size) < Shared::bytes(channels(n->host->inputPorts()), channels(n->host->outputPorts()), frames))
                     { close(fd); throw std::runtime_error("Shared memory is too small"); }
@@ -705,6 +888,7 @@ namespace oscairn::worker
                 void* memory = mmap(nullptr, n->bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
                 close(fd);
                 if(memory == MAP_FAILED) throw std::runtime_error("Cannot map shared memory");
+#endif
                 dirtyPages(memory, n->bytes); // before the audio thread writes it (the engine waits for this reply)
                 auto& s = *(n->shared = static_cast<Shared*>(memory));
                 // Its SysEx pools where the engine put them: inside the block, after its audio.
@@ -756,7 +940,7 @@ namespace oscairn::worker
             if(audioThread.joinable())
             {
                 sound.stop.store(true, std::memory_order_release);
-                sound.bell->ring.fetch_add(1, std::memory_order_seq_cst); wake(sound.bell->ring);
+                sound.bell->ring.fetch_add(1, std::memory_order_seq_cst); wakeShared(sound.bell->ring, sound.ring);
                 audioThread.join();
             }
             for(uint32_t i = 0; i < nodes.size(); ++i) if(nodes[i]) detach(i);
@@ -771,10 +955,9 @@ namespace oscairn::worker
             // instance kept warm, a Performance not playing) this thread sleeps until the engine asks: nothing
             // the audio thread does depends on it (it serves the socket; the audio thread its doorbell).
             const uint32_t rendered = sound.rendered.load(std::memory_order_relaxed);
-            pollfd p{socket, POLLIN, 0};
-            int ready = poll(&p, 1, windows ? 0 : rendered != refreshed ? 10 : -1);
-            if(ready == 0 && windows && kick::clap::runWindowEvents(socket, 10)) ready = poll(&p, 1, 0);
-            else if(ready == 0 && windows) ready = poll(&p, 1, 10); // a platform whose plugins run their windows themselves
+            int ready = pollIn(socket, windows ? 0 : rendered != refreshed ? 10 : -1);
+            if(ready == 0 && windows && kick::clap::runWindowEvents(socket, 10)) ready = pollIn(socket, 0);
+            else if(ready == 0 && windows) ready = pollIn(socket, 10); // a platform whose plugins run their windows themselves
             // The plugin is serviced only when the engine asks, as in the engine; values are refreshed meanwhile.
             if(ready == 0) { if(rendered != refreshed) { refreshed = rendered; for(const auto& n : nodes) if(n) n->publish(); } continue; }
             if(ready < 0) { if(errno == EINTR) continue; break; }
@@ -788,11 +971,21 @@ namespace oscairn::worker
                 if(op == Op::Init)
                 {
                     const int fd = receiveDescriptor(socket);
+#ifdef _WIN32
+                    const int ring = receiveDescriptor(socket); // the doorbell's event
+                    size_t bytes = sizeof(Doorbell); // a view past the mapping's end fails
+                    void* memory = mapView(fd, bytes);
+                    closeHandle(fd);
+                    if(!memory) { closeHandle(ring); throw std::runtime_error("Cannot map the worker's doorbell"); }
+                    if(audioThread.joinable()) closeHandle(ring);
+                    else sound.ring = handleOf(ring);
+#else
                     void* memory = MAP_FAILED;
                     if(struct stat info{}; fstat(fd, &info) == 0 && size_t(info.st_size) >= sizeof(Doorbell))
                         memory = mmap(nullptr, sizeof(Doorbell), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
                     close(fd);
                     if(memory == MAP_FAILED) throw std::runtime_error("Cannot map the worker's doorbell");
+#endif
                     if(audioThread.joinable()) { munmap(memory, sizeof(Doorbell)); throw std::runtime_error("Worker already started"); }
                     dirtyPages(memory, sizeof(Doorbell));
                     rate = r.f64(); frames = r.u32(); mode = r.u8() ? ProcessingMode::Offline : ProcessingMode::Realtime;
@@ -916,5 +1109,4 @@ namespace oscairn::worker
         kick::clap::Host::observeActivations(nullptr, nullptr);
         return 0;
     }
-#endif
 }

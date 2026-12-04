@@ -13,8 +13,16 @@
 #include <string>
 #include <vector>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h> // before windows.h (posix_win32.h's)
 #include "posix_win32.h"
 #else
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -144,6 +152,29 @@ namespace oscairn::worker
     std::string receive(int socket, size_t maxBytes = 64u << 20); // throws WorkerTimeout, or runtime_error when the connection is gone
     void sendDescriptor(int socket, int fd);
     int receiveDescriptor(int socket);
+    // A wait on a word the other process wakes (the doorbell's ring, a block's done): the futex or address wait, which reach
+    // another process on Linux and macOS; on Windows through the pair's event, as WaitOnAddress is one process's.
+    bool waitShared(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout, void* event) noexcept;
+    void wakeShared(std::atomic<uint32_t>& word, void* event) noexcept;
+    int pollIn(int socket, int timeoutMs) noexcept; // poll() for POLLIN on one socket, as poll returns
+    void closeSocket(int socket) noexcept;
+#ifdef _WIN32
+    // RFC 0041: what crosses to a worker on Windows, a page-file mapping and an event, as ints (a handle's value fits in 32
+    // bits, by Windows' rule for 32-bit interop). sendDescriptor passes the value; the worker takes its own handle from the
+    // engine (DuplicateHandle), as SCM_RIGHTS gives it one.
+    int newMapping(size_t bytes) noexcept;              // -1: not made
+    void* mapView(int mapping, size_t& bytes) noexcept; // bytes 0: the whole mapping, then set to the view's size; nullptr: failed
+    void unmapView(void* view) noexcept;
+    inline int munmap(void* view, size_t) noexcept { unmapView(view); return 0; } // a whole view, as every munmap of the worker's unmaps
+    void* newEvent() noexcept;                          // auto-reset; null: not made
+    void closeHandle(int handle) noexcept;
+    inline void* handleOf(int handle) noexcept { return reinterpret_cast<void*>(intptr_t(handle)); }
+    // A worker's crash as its exit status and back: the status Windows gives the exception, and the signal it is on POSIX.
+    unsigned long crashStatus(int signal) noexcept;
+    int crashSignal(unsigned long status) noexcept; // 0: not a crash
+    int connectEngine(const char* path);            // the worker's end, its command line's path
+    double secondsPerCycle() noexcept;              // QueryThreadCycleTime's and QueryProcessCycleTime's; measured at the first call (5 ms)
+#endif
 
     // The worker process: hosts the plugins loaded into it and their effect contexts, serving control
     // requests on `socket`, every node's blocks rendered by one audio thread.

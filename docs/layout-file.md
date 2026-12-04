@@ -87,6 +87,11 @@ selected row): inside a `table`'s `columns` or a `detail`'s `elements`, `{i}` is
 (1 to the table's `rows`), and the reference must resolve for **every** row, because the table has
 one for each.
 
+A reference that module, field and index do not single out (two plain parameters on one module) is
+refused at install: the message names each candidate's name and id. Name one by its CLAP parameter
+id alone, `{ "id": 42 }`, which takes no `module`, `field` or `index` and must be a parameter the
+plugin declares.
+
 | `element` | fields | draws |
 | --- | --- | --- |
 | `knob`, `slider`, `switch`, `list` | `parameter` (+ optional `label`) | a control of the parameter |
@@ -192,7 +197,8 @@ the JSON path and the problem, when:
   `detail`, `view`;
 - a `parameter` misses a `module` or `index`, is not an object, names `field` that is not an
   `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and
-  index, or (with `{i}`) one of the table's rows misses it;
+  index, or (with `{i}`) one of the table's rows misses it; more than one parameter has that
+  module, field and index; or an `{ "id" }` reference has other members or an id the plugin lacks;
 - a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
 - a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, or a `detail` points to
   a `from` that is no table on the page;

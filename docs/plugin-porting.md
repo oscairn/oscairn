@@ -527,7 +527,8 @@ pages, `label` as a heading, `knob`, `slider`, `switch` and `list`, a `table` as
 with its columns, and a `visible` rule on a parameter's value; the controls flow on the grid. Not
 yet drawn (#430): `place`, `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and
 an element's own `label`. A plain parameter is referenced as its module with `field` `""` and
-`index` 0, so give each plain parameter a layout names a module of its own.
+`index` 0; where two plain parameters share a module that is ambiguous and the install check refuses
+it, so name one by its CLAP parameter id instead (`{ "id": 42 }`).
 
 ### Rich views for Oscairn's engines
 

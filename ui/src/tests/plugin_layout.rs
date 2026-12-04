@@ -186,3 +186,21 @@ fn reading_a_layout_names_what_is_wrong() {
     assert_eq!(crate::plugin_layout::pick(&both, 500., 300.), Some(0));
     assert_eq!(crate::plugin_layout::pick(&both, 200., 100.), None);
 }
+
+#[test]
+fn two_plain_parameters_in_one_module_are_told_apart_by_id() {
+    let params = crate::grid::parse(&json!({"parameters": [
+        param(5, "Left", "Pair", "", 0, 1., false),
+        param(6, "Right", "Pair", "", 0, 1., false),
+    ]}));
+    let one = |parameter: serde_json::Value| {
+        let text = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 1, "height": 1}},
+            "pages": [{"id": "p", "title": "P", "elements": [{"element": "knob", "parameter": parameter}]}]})
+        .to_string();
+        crate::plugin_layout::parse(&text, &params).map(|l| l.pages[0].items[0].param)
+    };
+    assert_eq!(one(reference("Pair", "", json!(0))).unwrap_err(), "parameter Pair/plain/0 is ambiguous: refer to it by id");
+    assert_eq!(one(json!({"id": 6})), Ok(1));
+    assert_eq!(one(json!({"id": 5})), Ok(0));
+    assert_eq!(one(json!({"id": 7})).unwrap_err(), "no parameter with id 7");
+}

@@ -632,7 +632,7 @@ namespace oscairn
                 {"state.info",Play|Edit},{"window.info",Play|Edit},{"presets.list",Play|Edit},{"properties.list",Play|Edit},{"properties.get",Play|Edit},
                 {"transport",Play|Edit},{"params.changed",Play|Edit},{"graph.changed",Play|Edit},{"controls.changed",Play|Edit},
                 {"graph.add",Edit},{"graph.remove",Edit},{"graph.replace",Edit},{"graph.connect",Edit},{"graph.disconnect",Edit},{"graph.map",Edit},{"graph.unmap",Edit},
-                {"graph.commit",Edit},{"graph.enable",Edit},{"graph.role",Edit},{"master.set",Edit},{"effects.create",Edit},{"instruments.share",Edit},{"harmony.set",Edit},
+                {"graph.commit",Edit},{"graph.enable",Edit},{"graph.offMode",Edit},{"graph.role",Edit},{"master.set",Edit},{"effects.create",Edit},{"instruments.share",Edit},{"harmony.set",Edit},
                 {"params.set",Edit},{"params.gesture",Edit},{"properties.set",Edit},{"properties.request",Edit},{"state.save",Edit},{"window.show",Edit},
                 {"sounds.prepare",Edit},{"sounds.select",Edit},{"sounds.discard",Edit},{"pads.set",Edit},{"assignments.set",Edit},
                 {"edit.undo",Edit},{"edit.redo",Edit},{"edit.history",Edit},
@@ -1747,6 +1747,7 @@ namespace oscairn
                         ",\"noteInputs\":" + std::to_string(n.noteInputs) + ",\"noteOutputs\":" + std::to_string(n.noteOutputs) +
                         ",\"enabled\":" + (graph.disabled.count(n.id) ? "false" : "true") + ",\"ringing\":" + (graph.ringing.count(n.id) ? "true" : "false") +
                         ",\"role\":" + (graph.roles.count(n.id) ? quote(graph.roles.at(n.id)) : std::string("null")) +
+                        ",\"offMode\":" + (graph.offModes.count(n.id) ? quote(offModeNames[size_t(graph.offModes.at(n.id))]) : std::string("null")) +
                         ",\"shared\":" + (graph.shared.count(n.id) ? "{\"engine\":" + std::to_string(graph.shared.at(n.id).engine) + ",\"channel\":" + std::to_string(graph.shared.at(n.id).channel) +
                                          ",\"bus\":" + std::to_string(graph.shared.at(n.id).bus) + '}' : std::string("null")) +
                         ",\"parameterRevision\":" + std::to_string(graph.parameterRevisions.at(n.id)) + '}');
@@ -1798,6 +1799,7 @@ namespace oscairn
             }
             if( method == "graph.enable" ) { fields(p,{"node","enabled"}); c.setNodeEnabled(node(c,member(p,"node")),boolean(member(p,"enabled"))); return R"({"accepted":true})"; }
             if( method == "graph.role" ) { fields(p,{"node","role"}); const auto r = member(p,"role"); c.setNodeRole(node(c,member(p,"node")), r && r->type == json_type_null ? std::string() : std::string(string(r))); return R"({"accepted":true})"; }
+            if( method == "graph.offMode" ) { fields(p,{"node","mode"}); const auto m=std::string(string(member(p,"mode"))); if(!validOffMode(m))invalid("Invalid off mode"); c.setNodeOffMode(node(c,member(p,"node")),offModeNamed(m)); return R"({"accepted":true})"; }
             if( method == "master.set" ) { fields(p,{"level","pan"}); c.setMaster(number(member(p,"level")),number(member(p,"pan"))); return R"({"accepted":true})"; }
             if(method=="graph.replace")
             {

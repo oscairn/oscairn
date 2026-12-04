@@ -1457,6 +1457,7 @@ namespace oscairn
     void RemoteControl::disconnectWire(uint32_t wire){impl_->call("wires.disconnect","{\"wire\":"+std::to_string(wire)+'}');impl_->refresh();}
     void RemoteControl::setWireEnabled(uint32_t wire,bool enabled){impl_->call("wires.enable","{\"wire\":"+std::to_string(wire)+",\"enabled\":"+(enabled?"true":"false")+'}');impl_->refresh();}
     void RemoteControl::setNodeEnabled(NodeId node,bool enabled){impl_->call("graph.enable","{\"node\":"+std::to_string(node)+",\"enabled\":"+(enabled?"true":"false")+'}');impl_->refresh();}
+    void RemoteControl::setNodeOffMode(NodeId node,OffMode mode){impl_->call("graph.offMode","{\"node\":"+std::to_string(node)+",\"mode\":"+quote(offModeNames[size_t(mode)])+'}');impl_->refresh();}
     void RemoteControl::setMix(uint32_t wire,double level,double pan,bool mute,bool solo)
     {impl_->call("wires.mix","{\"wire\":"+std::to_string(wire)+",\"level\":"+encode(level)+",\"pan\":"+encode(pan)+",\"mute\":"+(mute?"true":"false")+",\"solo\":"+(solo?"true":"false")+'}');impl_->refresh();}
     void RemoteControl::connectAudio(NodeId a,NodeId b){impl_->edge("graph.connect","audio",a,b);}

@@ -469,7 +469,9 @@ namespace oscairn
         std::map<NodeId,GraphState::Shared> shared;
         for(const auto& n : topology.nodes)
             if(const auto* c = dynamic_cast<const SoundContext*>(&graph_.host(n.id))) shared[n.id] = {graph_.effectSource(n.id, leaving_), c->channel(), c->bus()};
-        return {topology,nodes_,revision_,staged_,parts_,wires_,scenes_,untouched_,scene_,macros_,disabled_,ringing,masterLevel_,masterPan_,roles_,std::move(revisions),std::move(shared)};
+        std::map<NodeId,OffMode> offModes;
+        for(const auto& n : topology.nodes) offModes[n.id] = offMode(n.id);
+        return {topology,nodes_,revision_,staged_,parts_,wires_,scenes_,untouched_,scene_,macros_,disabled_,ringing,masterLevel_,masterPan_,roles_,std::move(offModes),std::move(revisions),std::move(shared)};
     }
 
     // Revisions are given only up to a reservation kept in the data folder, so the next engine
@@ -680,7 +682,7 @@ namespace oscairn
     void Session::dropNode( NodeId node )
     {
         graph_.remove(node);
-        nodes_.erase(node); roles_.erase(node);
+        nodes_.erase(node); roles_.erase(node); offModes_.erase(node);
         disabled_.erase(node); rungOut_.erase(node); loadedBytes_.erase(node);
         std::erase_if(untouched_, [&](const SceneParameter& at) { return at.node == node; });
         outputDrops_.erase(node); parameterRevisions_.erase(node); valueRevisions_.erase(node);

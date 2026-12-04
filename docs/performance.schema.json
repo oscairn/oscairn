@@ -664,7 +664,11 @@
         },
         "enabled": {
           "type": "boolean",
-          "description": "false: switched off (RFC 0011 scenes): it takes no notes and no sound, and a part passes what reaches it around it"
+          "description": "false: switched off (RFC 0011 scenes): it takes no notes and no sound"
+        },
+        "offMode": {
+          "enum": ["bypassTrails", "bypassNoTrails", "silent"],
+          "description": "Optional; absent: the default where the node is placed (bypassTrails in a series chain, silent in a split lane, on a bus or send, or on a user wire branch). What the node does when off (issue 477): bypassTrails, what reached it passes around it and its tail rings out on top; bypassNoTrails, what reached it passes around and its output is cut at once; silent, nothing passes and its tail rings out"
         },
         "role": {
           "$ref": "#/$defs/NodeRole",

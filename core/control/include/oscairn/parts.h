@@ -361,6 +361,16 @@ namespace oscairn
     inline constexpr std::array<const char*, 8> nodeRoles{"insertion-a", "insertion-b", "part-eq", "reverb", "variation", "master-effect", "master-eq", "arpeggiator"};
     inline bool validNodeRole(const std::string& role) { for(const auto* r : nodeRoles) if(role == r) return true; return false; }
 
+    // What an off plugin does (issue 477), stored per node and applied by the graph. Bypass with
+    // trails (a series chain's default): what reaches it passes around it, it gets silence as its
+    // input, and its tail rings out on top. Bypass, no trails: what reaches it passes around and its
+    // output is cut at once. Silent (a split lane's, a bus or send's, a user wire branch's default):
+    // nothing passes and its tail rings out. An empty lane stays a dry path.
+    enum class OffMode { BypassTrails, BypassNoTrails, Silent };
+    inline constexpr std::array<const char*, 3> offModeNames{"bypassTrails", "bypassNoTrails", "silent"};
+    inline bool validOffMode(const std::string& mode) { for(const auto* m : offModeNames) if(mode == m) return true; return false; }
+    inline OffMode offModeNamed(const std::string& mode) { for(size_t i = 0; i < offModeNames.size(); ++i) if(mode == offModeNames[i]) return OffMode(i); return OffMode::Silent; }
+
     // What removing a node does with the user wires on it.
     enum class UserWires { Remove, Reconnect }; // Reconnect joins its user sources to its user destinations
 }

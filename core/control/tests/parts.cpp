@@ -2259,6 +2259,156 @@ namespace
         check(near(y.l[0], 0), "and the input off: nothing sounds: " + std::to_string(y.l[0]));
     }
 
+    // Issue 477: what an off plugin does is its own mode (OffMode), not decided by the wiring.
+    // Bypass with trails (a series chain's default) passes what reached it around and lets its tail
+    // ring out; bypass, no trails, passes around and cuts its output at once; silent (a split
+    // lane's, a bus or send's, a user wire branch's default) passes nothing and its tail rings out.
+    // An empty lane stays dry. The mode is stored per node and kept by the Performance.
+    void offModes(const char* fixture, const char* delay, const fs::path& root)
+    {
+        // A series chain's default is bypass with trails: off, the dry signal passes around.
+        {
+            Session s(48000, frames);
+            const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", fixture, "org.kick.test.effect");
+            s.setParameter(synth, 7, .25); s.setParameter(fx, 7, .5);
+            const auto part = s.addPart("A");
+            s.insertIntoPart(part, 0, synth); s.insertIntoPart(part, 1, fx); s.commit();
+            check(s.graphState().offModes.at(synth) == OffMode::BypassTrails && s.graphState().offModes.at(fx) == OffMode::BypassTrails,
+                  "a series chain's default is bypass with trails");
+            Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+            check(near(x.l[0], .125), "the series effect on: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .25), "off in a series chain: what reached it passes around it: " + std::to_string(x.l[0]));
+            s.setNodeOffMode(fx, OffMode::Silent); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], 0), "silent in a series chain: nothing passes: " + std::to_string(x.l[0]));
+            s.setNodeOffMode(fx, OffMode::BypassNoTrails); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .25), "bypass, no trails, in a series chain: the dry signal passes: " + std::to_string(x.l[0]));
+            s.note(false, 60, 0); x.run(s);
+        }
+        // A series wet/dry delay off in each mode: with trails the tail rings out on top of the dry;
+        // no trails cuts at once; silent passes nothing and the tail rings out.
+        {
+            const auto wetOnly = [&](Session& s, NodeId fx) { s.setParameter(fx, 1, .75); s.setParameter(fx, 2, 0); s.setParameter(fx, 3, 1); };
+            const auto tail = [&](Session& s) {
+                Audio x; double peak = 0;
+                for(int i = 0; i < int(48000 * .6 / frames); ++i) { x.run(s); peak = std::max(peak, double(std::abs(x.l[0]))); }
+                return peak;
+            };
+            {
+                Session s(48000, frames);
+                const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", delay);
+                s.setParameter(synth, 7, .25); wetOnly(s, fx);
+                const auto part = s.addPart("A");
+                s.insertIntoPart(part, 0, synth); s.insertIntoPart(part, 1, fx); s.commit();
+                Audio x; s.note(true, 60, 1); x.run(s); x.run(s); s.note(false, 60, 0); x.run(s);
+                check(near(x.l[0], 0), "the delay's dry note has ended: " + std::to_string(x.l[0]));
+                s.setNodeEnabled(fx, false); s.commit();
+                check(tail(s) > 1e-4, "off with trails: the tail rings out");
+            }
+            {
+                Session s(48000, frames);
+                const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", delay);
+                s.setParameter(synth, 7, .25); wetOnly(s, fx);
+                const auto part = s.addPart("A");
+                s.insertIntoPart(part, 0, synth); s.insertIntoPart(part, 1, fx); s.commit();
+                s.setNodeOffMode(fx, OffMode::BypassNoTrails); s.commit();
+                Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+                check(near(x.l[0], .25), "bypass, no trails: the dry signal passes around: " + std::to_string(x.l[0]));
+                s.note(false, 60, 0); x.run(s); s.setNodeEnabled(fx, false); s.commit();
+                check(tail(s) == 0, "bypass, no trails: the output is cut at once, no tail: " + std::to_string(tail(s)));
+            }
+            {
+                Session s(48000, frames);
+                const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", delay);
+                s.setParameter(synth, 7, .25); wetOnly(s, fx);
+                const auto part = s.addPart("A");
+                s.insertIntoPart(part, 0, synth); s.insertIntoPart(part, 1, fx); s.commit();
+                Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+                s.setNodeOffMode(fx, OffMode::Silent); s.commit(); s.setNodeEnabled(fx, false); s.commit(); x.run(s);
+                check(near(x.l[0], 0), "silent: nothing passes, the dry signal does not: " + std::to_string(x.l[0]));
+                s.note(false, 60, 0); x.run(s);
+                check(tail(s) > 1e-4, "silent: the tail rings out");
+            }
+        }
+        // A split lane's default is silent: one lane off leaves the other; all off leaves nothing;
+        // an off plugin before an on one passes it nothing; an empty lane stays dry.
+        {
+            Session s(48000, frames);
+            const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx1 = s.add("fx1", fixture, "org.kick.test.effect"), fx2 = s.add("fx2", fixture, "org.kick.test.effect");
+            s.setParameter(synth, 7, .25); s.setParameter(fx1, 7, .5); s.setParameter(fx2, 7, .5);
+            const auto part = s.addPart("A");
+            const auto split = s.addSplit(part, 0);
+            s.insertIntoPart(part, 0, synth);
+            s.insertIntoPart(part, 0, fx1, {split, 0}); s.insertIntoPart(part, 0, fx2, {split, 1});
+            s.commit();
+            check(s.graphState().offModes.at(fx1) == OffMode::Silent && s.graphState().offModes.at(fx2) == OffMode::Silent,
+                  "a split lane's default is silent");
+            Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+            check(near(x.l[0], .25), "both lanes on: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx1, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .125), "one lane off: only the other lane sounds: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx2, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], 0), "all lanes off: nothing sounds: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx1, true); s.setNodeEnabled(fx2, true); s.commit();
+            s.setNodeEnabled(fx1, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .125), "an off plugin before an on one in a lane: the on one is fed nothing: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx1, false); s.commit();
+            s.removeFromPart(part, fx2); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .25), "an empty lane stays a dry path: " + std::to_string(x.l[0]));
+            s.note(false, 60, 0); x.run(s);
+        }
+        // A user wire branch's default is silent: one branch off leaves the other and the part.
+        {
+            Session s(48000, frames);
+            const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx1 = s.add("fx1", fixture, "org.kick.test.effect"), fx2 = s.add("fx2", fixture, "org.kick.test.effect");
+            s.setParameter(synth, 7, .25); s.setParameter(fx1, 7, .5); s.setParameter(fx2, 7, .5);
+            const auto part = s.addPart("A");
+            s.insertIntoPart(part, 0, synth);
+            s.connectAudio(synth, fx1); s.connectAudio(fx1, graphOutput);
+            s.connectAudio(synth, fx2); s.connectAudio(fx2, graphOutput);
+            s.commit();
+            check(s.graphState().offModes.at(fx1) == OffMode::Silent && s.graphState().offModes.at(fx2) == OffMode::Silent,
+                  "a user wire branch's default is silent");
+            Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+            check(near(x.l[0], .5), "both branches on: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx1, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .375), "one branch off: the other and the part sound: " + std::to_string(x.l[0]));
+            s.note(false, 60, 0); x.run(s);
+        }
+        // A bus's default is silent: the send to it contributes nothing when its effect is off.
+        {
+            Session s(48000, frames);
+            const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", fixture, "org.kick.test.effect");
+            s.setParameter(synth, 7, .25); s.setParameter(fx, 7, .5);
+            const auto part = s.addPart("A"), room = s.addPart("Room", {PartInput::Kind::Bus});
+            s.insertIntoPart(part, 0, synth); s.insertIntoPart(room, 0, fx);
+            s.setSend(part, room, .5); s.commit();
+            check(s.graphState().offModes.at(fx) == OffMode::Silent, "a bus's default is silent");
+            Audio x; s.note(true, 60, 1); x.run(s); x.run(s);
+            check(near(x.l[0], .3125), "the send on: " + std::to_string(x.l[0]));
+            s.setNodeEnabled(fx, false); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .25), "the bus's effect off: only the part sounds: " + std::to_string(x.l[0]));
+            s.setNodeOffMode(fx, OffMode::BypassTrails); s.commit(); x.run(s); x.run(s);
+            check(near(x.l[0], .375), "the bus's effect off with trails: the send passes around it: " + std::to_string(x.l[0]));
+            s.note(false, 60, 0); x.run(s);
+        }
+        // The mode is stored per node and kept by the Performance.
+        {
+            Session s(48000, frames);
+            const auto synth = s.add("synth", fixture, "org.kick.test.synth"), fx = s.add("fx", fixture, "org.kick.test.effect");
+            s.setParameter(synth, 7, .25); s.setParameter(fx, 7, .5);
+            const auto part = s.addPart("A");
+            s.insertIntoPart(part, 0, synth); s.insertIntoPart(part, 1, fx); s.commit();
+            s.setNodeOffMode(fx, OffMode::Silent); s.setNodeEnabled(fx, false); s.commit();
+            s.savePerformance((root / "off-modes").string());
+            Session t(48000, frames);
+            t.loadPerformance((root / "off-modes").string());
+            check(t.graphState().offModes.at(fx) == OffMode::Silent, "the mode round-trips");
+            Audio y; t.note(true, 60, 1); y.run(t); y.run(t);
+            check(near(y.l[0], 0), "and the loaded Performance applies it: " + std::to_string(y.l[0]));
+        }
+    }
+
     // The control tree: a Super control drives an Assign control, which drives a gain and (reversed)
     // a part's level; the Super also moves another gain around where it was. Values, loops,
     // last-moved-wins, scenes and saving.
@@ -2985,6 +3135,7 @@ int main(int argc, char** argv)
         sceneSwitching(argv[1], temp.path);
         onOff(argv[1], temp.path);
         partStates(argv[1], temp.path);
+        offModes(argv[1], argv[3], temp.path);
         performanceChange(argv[1], temp.path);
         stuckRingOut(temp.path);
         hardwarePanic(argv[1], temp.path);

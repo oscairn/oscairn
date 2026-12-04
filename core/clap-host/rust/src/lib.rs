@@ -404,7 +404,8 @@ pub extern "C" fn rust_clap_run_window_events(descriptor: c_int, milliseconds: c
 mod tests {
     #[test]
     fn clap_host_h_unchanged() {
-        let fnv = |b: &[u8]| b.iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+        // Carriage returns left out: a Windows checkout may end the header's lines with them.
+        let fnv = |b: &[u8]| b.iter().filter(|&&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
         let now = [fnv(include_bytes!("../../../plugin-host/src/clap_host.h"))];
         assert_eq!(now, crate::bindings::MADE_FROM, "clap_host.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
     }
@@ -414,7 +415,7 @@ mod tests {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clap-ext/include/oscairn-clap");
         let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "h")).collect();
         names.sort();
-        let fnv = names.iter().flat_map(|p| std::fs::read(p).unwrap()).fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+        let fnv = names.iter().flat_map(|p| std::fs::read(p).unwrap()).filter(|&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
         assert_eq!(
             fnv, 0x6aef_0be2_50cd_8224,
             "core/clap-ext/include/oscairn-clap changed: re-vendor oscairn-clap-sys (vendor/README.md) and update this hash"

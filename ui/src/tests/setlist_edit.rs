@@ -84,7 +84,26 @@ fn delete_empties_the_selected_slot() {
     assert!(sent["pages"][0]["slots"][1].is_null());
     assert_eq!(names_of(&sent, 0)[2], song(2), "the next slot did not move");
     assert!(slots(&f)[1].empty);
-    assert!(!editor(&f)[1].1, "Delete is off on an empty slot");
+    assert!(editor(&f)[1].1, "Delete stays on for an empty slot: it removes it");
+}
+
+// A slot just added is empty: Delete removes it. Done leaves editor mode and the top bar's Edit is not lit any more (#353).
+#[test]
+fn an_added_slot_can_be_deleted_and_done_clears_edit() {
+    let mut f = fixture("edit-added");
+    let edit_lit = |f: &Fixture| f.screen.ui.global::<Bar>().get_actions().iter().find(|a| a.label == "Edit").is_some_and(|a| a.on);
+    edit_on(&mut f);
+    assert!(edit_lit(&f));
+    button(&f, "Add slot");
+    saved(&mut f, "edit-added-1");
+    assert_eq!(slots(&f).len(), 5);
+    button(&f, "Delete");
+    let sent = saved(&mut f, "edit-added-1");
+    assert_eq!(sent["pages"][0]["slots"].as_array().unwrap().len(), 4, "the empty slot is gone");
+    assert_eq!(slots(&f).len(), 4);
+    button(&f, "Done");
+    assert!(!state(&f).get_editing());
+    assert!(!edit_lit(&f), "Edit is not left lit");
 }
 
 // Move armed, then another slot: a taken target swaps; across banks too; EXIT leaves the armed Move first.

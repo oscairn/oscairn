@@ -1919,6 +1919,10 @@ impl App {
         }
         self.follow();
         self.refresh_wait();
+        // The bar's Edit shows whether editor mode is on, however it was changed (the editor's Done, EXIT).
+        if self.screen == Screen::Setlist {
+            self.show_bar();
+        }
         // DEC and INC step the banks: lit where a bank lies that way (the engine does nothing for a map with no lamp for them).
         let (p, n) = self.setlist.banks_around();
         self.light(Screen::Setlist, &[("dec", p), ("inc", n)]);

@@ -10,7 +10,9 @@
 //  - a version 2 that refuses the state, or has other ports, refuses that item and moves the rest;
 //  - a parameter version 2 reads differently is listed, and the state written is version 2's;
 //  - without the claim, more than one item is refused and one moves with withoutClaim;
-//  - at instrument, a move is refused while the transport runs.
+//  - at instrument, a move is refused while the transport runs;
+//  - comparing by audition (step 4): switching sides loads neither again, keeping side b equals the
+//    move, and over the budget the compare is refused naming both.
 //   oscairn-version-moves-test FIXTURE-V1 FIXTURE-V2 FIXTURE-V2-CHANGED FIXTURE-V2-PORTS OSCAIRN-SIGN [WORKER]
 #include "oscairn/session.h"
 #include "oscairn/package.h"
@@ -400,6 +402,56 @@ int main(int argc, char** argv)
         check(s.removeUnusedPlugins().empty(), "nothing offered for removal while it is set aside");
         s.auditionStop(false);
         check(has("1", "open"), "audition.stop plays it again: " + kinds("1"));
+    }
+    // Comparing by audition (step 4): side b is the Sound at version 2 in the part's place, side a the part's own
+    // chain; switching loads neither again; keeping b equals parts.useVersion; over the budget, refused naming both.
+    {
+        home("h");
+        Session s(rate, frames);
+        install(s, fixture, "1", false);
+        install(s, v2, "2", true);
+        const auto a = save(s, "Alpha");
+        const auto p = s.addPart("One");
+        s.commit(); s.loadSound(p, a.sound); s.service();
+        const auto chain = [&] { return s.graphState().parts.front().chain; };
+        const auto version = [&](NodeId n) { for(const auto& x : s.graphState().topology.nodes) if(x.id == n) return x.plugin.version; return std::string(); };
+        const auto own = chain(); const auto history = s.history().undo;
+        const std::vector<Control::Compared> to2{{"clap", id, "1", "2"}};
+        check(refusal([&] { s.auditionSwitch("b"); }).find("no versions") != std::string::npos, "switching with nothing compared is refused");
+        s.auditionStart(a.sound, p, to2); s.service();
+        const auto b = chain();
+        check(b.size() == 1 && b != own && version(b[0]) == "2" && std::abs(s.parameter(b[0], 7) - .8) < 1e-9 && s.sessionStatus().failures.empty(), "side b: the Sound at version 2, its setting kept");
+        s.setParameter(b[0], 7, .6); s.service();
+        s.auditionSwitch("a"); s.service();
+        check(chain() == own && version(own[0]) == "1" && std::abs(s.parameter(own[0], 7) - .8) < 1e-9, "side a: the part's own plugin at version 1");
+        s.auditionSwitch("b"); s.service();
+        check(chain() == b && version(b[0]) == "2" && std::abs(s.parameter(b[0], 7) - .6) < 1e-9, "side b again: the same instance, as it was left");
+        s.auditionSwitch("a"); s.auditionStop(true); s.service();
+        check(chain() == own && s.audition().id.empty() && version(own[0]) == "1" && s.history().undo == history, "keeping side a is stopping: the history as it was");
+        check(refusal([&] { s.auditionStart(a.sound, p, {{"clap", id, "3", "4"}}); }).find("does not play") != std::string::npos && chain() == own && s.audition().id.empty(),
+              "a version the item does not play is refused, the part as it was");
+        // Keeping side b is the move: as the Sound loaded and moved with parts.useVersion, one step to undo.
+        s.auditionStart(a.sound, p, to2); s.auditionStop(true); s.service();
+        const auto kept = chain();
+        Session t(rate, frames);
+        const auto q = t.addPart("One");
+        t.commit(); t.loadSound(q, a.sound); t.useVersion(v1, "2"); t.service();
+        const auto moved = t.graphState().parts.front().chain;
+        check(kept.size() == 1 && moved.size() == 1 && version(kept[0]) == "2" && t.graphState().topology.nodes.at(0).plugin.version == "2" &&
+                  std::abs(s.parameter(kept[0], 7) - t.parameter(moved[0], 7)) < 1e-9 && s.sessionStatus().failures.empty(),
+              "kept, side b equals the move");
+        check(s.undo() && chain() == own && version(own[0]) == "1", "undone in one step, the part's own plugin back");
+        // Over the budget: the Sound alone fits, the two together do not.
+        s.setBudget({.9, 1ull << 40});
+        const auto path = pathOf(s, a.sound).string();
+        const auto sound = s.estimate(path).memory;
+        uint64_t lo = 0, hi = 1ull << 40;
+        while(hi - lo > (1u << 16)) { const auto mid = lo + (hi - lo) / 2; s.setBudget({.9, mid}); (s.estimate(path).fits ? hi : lo) = mid; }
+        s.setBudget({.9, hi + sound / 2});
+        const auto why = refusal([&] { s.auditionStart(a.sound, p, to2); });
+        check(why.find("comparing Alpha Sound with " + id + " 1 and 2") != std::string::npos && why.find("MiB more than is free") != std::string::npos && chain() == own && s.audition().id.empty(),
+              "over the budget, refused naming both, nothing changed: " + why);
+        s.setBudget({});
     }
     std::printf("%s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;

@@ -1455,6 +1455,20 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   undo). Edits made meanwhile go with the tried item. Starting another stops the one before;
   opening a Performance keeps it. With a budget set, a Performance that would not fit beside the
   open one is refused.
+- Comparing versions ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#comparing-old-against-new)):
+  `audition.start` takes optional `versions`, each `{format,id,from,to}`. The tried item's nodes
+  playing `id` at `from` then move to the installed newer `to` as `parts.useVersion` moves them
+  (state, ports and the publisher's claim checked; there is no `withoutClaim` here), so side `b`,
+  playing, is the item at the new versions and side `a` is what it set aside. `audition.switch`
+  takes `{side}`, `a` or `b`, and returns `{side}`: the other side takes the notes, the same
+  instances as before, neither loaded again; the side switched from rings out. `audition.stop`
+  with `keep` on side `b` keeps the item at the new versions, one step to undo, as the move would
+  leave it; on side `a` it stops. With a budget set, a compare whose two sides would not fit
+  together is refused before anything loads, naming both versions and the memory short ("needs
+  both loaded at once, 4 MiB more than is free"); nothing is evicted for it. Refused (`-32602`)
+  for an item that does not play `id` at `from`, a version not newer or not installed, or without
+  the claim; `audition.switch` with no compare running. A refused compare leaves nothing
+  auditioned. A compared Performance's info, tempo and scene are side `b`'s on both sides.
 - `library.export` takes `{id,file}` and optional `editedSounds` and `sign`, and returns the same: a
   library item as it is saved, without opening it. A Performance comes with its parts' Sounds
   by the same rule (from what its file records), a Sound alone, a setlist with every Performance

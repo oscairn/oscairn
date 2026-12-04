@@ -820,9 +820,12 @@ namespace oscairn
     void RemoteControl::libraryEdit(const std::string& id,const PerformanceInfo& info) {
         impl_->call("library.edit","{\"id\":"+quote(id)+",\"name\":"+quote(info.name)+",\"description\":"+quote(info.description)+",\"tags\":"+quoted(info.tags)+",\"color\":"+quote(info.color)+'}',30000);
     }
-    void RemoteControl::auditionStart(const std::string& id,uint32_t part) {
-        impl_->call("audition.start","{\"id\":"+quote(id)+",\"part\":"+std::to_string(part)+'}',120000);
+    void RemoteControl::auditionStart(const std::string& id,uint32_t part,const std::vector<Compared>& versions) {
+        std::string list;
+        for(const auto& v:versions)list+=std::string(list.empty()?"":",")+"{\"format\":"+quote(v.format)+",\"id\":"+quote(v.id)+",\"from\":"+quote(v.from)+",\"to\":"+quote(v.to)+'}';
+        impl_->call("audition.start","{\"id\":"+quote(id)+",\"part\":"+std::to_string(part)+(versions.empty()?std::string():",\"versions\":["+list+']')+'}',120000);
     }
+    void RemoteControl::auditionSwitch(const std::string& side) { impl_->call("audition.switch","{\"side\":"+quote(side)+'}',30000); }
     void RemoteControl::auditionStop(bool keep) { impl_->call("audition.stop",std::string("{\"keep\":")+(keep?"true":"false")+'}',30000); }
     namespace { Control::Audition auditionFrom(V r){return {string(field(r,"id")),string(field(r,"kind")),static_cast<uint32_t>(integer(field(r,"part")))};} }
     Control::Audition RemoteControl::audition() const {

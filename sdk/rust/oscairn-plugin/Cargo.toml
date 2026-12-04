@@ -1,0 +1,18 @@
+[package]
+name = "oscairn-plugin"
+description = "Write a CLAP instrument or effect for Oscairn in safe Rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.95"
+
+[dependencies]
+# The bindings the Rust CLAP host uses (core/clap-host/rust/vendor/README.md): clap-sys 0.5.0 and oscairn-clap-sys.
+clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
+oscairn-clap-sys = { path = "../../../core/clap-host/rust/vendor/oscairn-clap-sys" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

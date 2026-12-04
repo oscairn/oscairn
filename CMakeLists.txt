@@ -81,6 +81,9 @@ add_subdirectory(plugins)
 if(OSCAIRN_POSIX_HOST)
     add_subdirectory(hosts)
 endif()
+if(OSCAIRN_POSIX_HOST AND NOT CMAKE_CROSSCOMPILING)
+    add_subdirectory(sdk/rust) # the Rust plugin SDK's tests and examples, for this computer (its check needs core/control)
+endif()
 # The UI in Rust (docs/rust-ui.md), the desktop app and the device's screens. Off by default:
 # cargo downloads its crates (Slint) on the first build.
 option(OSCAIRN_UI "Build the Rust UI, oscairn-ui (downloads its crates)" OFF)

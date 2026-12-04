@@ -1,0 +1,14 @@
+{
+  "format": "oscairn.layout",
+  "version": 1,
+  "screen": { "mode": "compact", "min": { "width": 320, "height": 240 }, "grid": { "columns": 4, "rows": 2 } },
+  "pages": [
+    {
+      "id": "main",
+      "title": "Gain",
+      "elements": [
+        { "element": "knob", "label": "Gain", "parameter": { "module": "Output", "field": "", "index": 0 }, "place": { "x": 0, "y": 0, "w": 2, "h": 2 } }
+      ]
+    }
+  ]
+}

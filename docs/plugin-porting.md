@@ -12,7 +12,7 @@ with the same behavior), `core/plugin-host/` and `core/control/` unless it says 
 
 ## Start here
 
-Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md).
+Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate's first slice exists: [The Rust SDK](#the-rust-sdk).
 
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
@@ -1260,6 +1260,41 @@ package repository's checks refuse, and `oscairn-plugin-check` reports it. The l
 the newest versions are in `core/control/src/libraries.cpp`, tested by `control-libraries`;
 raise the versions with the image's Buildroot, never ahead of it.
 
+## The Rust SDK
+
+New Oscairn plugins are written in Rust ([RFC 0048](rfcs/0048-plugin-sdk.md#4-the-sdk)) on the `oscairn-plugin`
+crate in `sdk/rust` (MIT; [its README](../sdk/rust/README.md) has the whole API). A plugin is a type implementing
+`Plugin` and exported with `oscairn_plugin::entry!(MyPlugin)`; the crate does the CLAP side, and so most of this
+page:
+
+- **Parameters** are one table (`const PARAMS: &[Param]`): id, name, module path, range, default, unit, stepped or
+  named values, flags and the `oscairn.ui` hint (widget, priority, group, role, rich view field and index). From it
+  come `clap.params` with value texts and the hints. Values are atomics, set by the host's events before the plugin
+  sees them.
+- **Processing** is split at every event: `event` at its sample, `render` for each run of samples between two
+  events, with the input copied into the output port of the same index first, so an effect works in place. MIDI
+  notes arrive as CLAP note events. `block.note_end` sends NOTE_END; `status` returning `Status::Sleep` is
+  [asleep means not called](#behaving-well). Nothing the crate does on the audio thread allocates or locks; the
+  plugin's own `render` and `event` must keep it so.
+- **State** is the parameter values by id and the plugin's own body, with its `STATE_VERSION`: `load` is told which
+  version wrote the body, a newer one than the build reads is refused, and `load_foreign` takes a state an earlier,
+  non-SDK build saved, so a port keeps its users' sounds. That is what a release's
+  [claim](#packages-and-signing) (`--opens-state-from`) promises; check it with `oscairn-plugin-check --state-from`.
+- **Oscairn extensions** by a constant each: `oscairn.memory` (`DECLARES_MEMORY`), `oscairn.asset-dependencies`
+  draft 2 (`LISTS_ASSETS`, and `Host::resolve` for `oscairn.assets`), and `oscairn.voice-budget` draft 1
+  (`VOICE_BUDGET`, `HONORS_VOLUME`) or draft 2 (`VOICE_IMPORTANCE`). A [layout file](layout-file.md) ships in
+  `Layouts/` beside the build and binds the table's module paths, fields and indexes.
+- **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
+  and `sdk/rust/examples/sine` (an instrument with chokes, the volume expression and the voice budget). ctest's
+  `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument` run `oscairn-plugin-check` on them,
+  and `rust-sdk-cargo` the crate's own tests, which load plugins through their `clap_entry` with the crate's test
+  host (`oscairn_plugin::testing::Harness`).
+
+Not in the crate yet (issue 403 lists them): native sound contexts and snapshots, native effect contexts, the
+voice-importance order helper, latency, tail and preset discovery, `oscairn.ui` tabs and icons, parameter-target
+lanes, beat and harmony. A plugin needing one now writes that extension against `oscairn_plugin::sys` itself, or
+stays on the C++ helpers for the moment.
+
 ## Testing
 
 Copy the reference plugins' tests in `core/engine/tests/` and `plugins/`: deterministic
@@ -1330,6 +1365,9 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
   `resources` with its tail), the state extension, and Wet declared as its `mix` role.
 - **Step Sequencer** (`plugins/step-sequencer/step_sequencer.cpp`): a note-only plugin with
   parameter-target lanes.
+- **Example Gain and Example Sine** (`sdk/rust/examples/`): the [Rust SDK](#the-rust-sdk)'s effect (a
+  parameter smoothed per sample, asleep on silent input, a layout file) and instrument (sixteen voices, NOTE_END,
+  3 ms chokes, the volume expression, the voice budget's draft 1).
 - **LFO** (`plugins/lfo/lfo.cpp`): a modulator with no audio or note output, a MODULATE lane
   sent every 32 samples or closer at high rates (to 1,357 Hz), a log-scaled rate with value texts
   in Hz, transport sync, and `oscairn.ui` hints.

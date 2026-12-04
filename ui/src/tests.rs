@@ -166,6 +166,10 @@ pub fn at_fantom_scale(s: &mut Screen, name: &str, refresh: impl FnOnce()) {
 impl Screen {
     /// The window `w` x `h` physical pixels (a device's screen, a desktop window).
     pub fn resize(&mut self, w: usize, h: usize) {
+        // The same size keeps its picture: the renderer repaints only what changed, so a blank buffer would stay black.
+        if (w, h) == (self.w, self.h) {
+            return;
+        }
         self.w = w;
         self.h = h;
         self.pixels = vec![Rgb8Pixel::default(); w * h];

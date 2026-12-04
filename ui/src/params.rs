@@ -292,6 +292,9 @@ const BUTTONS_MOST: usize = 8;
 /// How many params.text requests a page has out at once.
 const TEXTS_AT_ONCE: usize = 32;
 
+/// A heading and the parameters under it.
+type Group = (String, Vec<usize>);
+
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
         Screen { ui: ui.as_weak(), ..Screen::new_detached() }
@@ -443,15 +446,16 @@ impl Screen {
         });
         self.names = self.entries.get(self.entry).and_then(|e| self.model.pages[e.page].indexed.as_ref()).map(|i| i.names.clone()).unwrap_or_default();
         let master = grid::Master { height: if self.height > 0. { self.height } else { 405. }, selected: self.operator, row: self.detail_row, scale, spacing, names: &self.names };
+        let (placed, groups) = self.split_placed(groups);
         // The page can be taller than the view: the shared scroll bar shows, in the lane the tiles leave by the
         // theme's scroll gap (issue #269). Laid out first at the width given, to know; if it overflows, again
         // narrower by the lane so the bar never draws over a tile.
-        self.laid = grid::layout_with(&self.params, &groups, self.width, self.gap, &|i| self.control(i), &master);
+        self.laid = self.lay(&groups, &placed, self.width, &master);
         let view = if self.height > 0. { self.height } else { 405. };
         let lane = self.scroll_lane();
         self.long = lane > 0. && self.laid.height > view;
         if self.long {
-            self.laid = grid::layout_with(&self.params, &groups, (self.width - lane).max(0.), self.gap, &|i| self.control(i), &master);
+            self.laid = self.lay(&groups, &placed, (self.width - lane).max(0.), &master);
         }
         if let Some(d) = &self.laid.detail {
             self.detail_row = d.row;
@@ -460,6 +464,59 @@ impl Screen {
             self.cursor = None;
         }
         self.publish();
+    }
+
+    /// The page's controls with a `place` (the parameter and its cells), and the groups without them. While searching
+    /// nothing is placed.
+    fn split_placed(&self, groups: Vec<Group>) -> (Vec<(usize, plugin_layout::Place)>, Vec<Group>) {
+        let (Some(l), true) = (self.picked.map(|k| &self.layouts[k]), self.search.is_empty()) else { return (vec![], groups) };
+        let page = self.entries.get(self.entry).map_or(0, |e| e.page);
+        let mut placed: Vec<(usize, plugin_layout::Place)> = vec![];
+        for i in groups.iter().flat_map(|g| g.1.iter().copied()) {
+            if let Some(at) = l.pages.get(page).and_then(|p| p.items.iter().find(|x| x.param == i)).and_then(|x| x.place) {
+                placed.push((i, at));
+            }
+        }
+        placed.sort_by_key(|p| (p.1.y, p.1.x)); // the dial walks them in reading order
+        let groups = groups.into_iter().map(|(h, m)| (h, m.into_iter().filter(|i| !placed.iter().any(|p| p.0 == *i)).collect::<Vec<_>>())).filter(|g| !g.1.is_empty()).collect();
+        (placed, groups)
+    }
+
+    /// The groups flowed on the grid, the placed controls at their cells of the layout's grid above them (a cell is the
+    /// view's height over the grid's rows, never less than a tile: a page that does not fit scrolls).
+    fn lay(&self, groups: &[(String, Vec<usize>)], placed: &[(usize, plugin_layout::Place)], width: f32, master: &grid::Master) -> grid::Laid {
+        let mut flowed = grid::layout_with(&self.params, groups, width, self.gap, &|i| self.control(i), master);
+        let Some(l) = self.picked.map(|k| &self.layouts[k]).filter(|_| !placed.is_empty()) else { return flowed };
+        let (columns, rows) = (l.grid.0 as f32, l.grid.1 as f32);
+        let knobs = placed.iter().any(|p| self.control(p.0) == Control::Knob);
+        let least = if knobs { grid::TILE + grid::KNOB_EXTRA } else { grid::TILE };
+        let cell = ((width - self.gap * (columns - 1.)) / columns, ((if self.height > 0. { self.height } else { 405. }) - self.gap * (rows - 1.)) / rows);
+        let cell = (cell.0.max(1.), cell.1.max(least));
+        let tiles: Vec<grid::Tile> = placed
+            .iter()
+            .map(|&(param, at)| {
+                let rect = grid::Rect { x: at.x as f32 * (cell.0 + self.gap), y: at.y as f32 * (cell.1 + self.gap), w: at.w as f32 * cell.0 + (at.w - 1) as f32 * self.gap, h: at.h as f32 * cell.1 + (at.h - 1) as f32 * self.gap };
+                grid::Tile { param, rect, control: self.control(param), linked: false, compact: false, stage: None }
+            })
+            .collect();
+        let bottom = tiles.iter().map(|t| t.rect.y + t.rect.h).fold(0., f32::max);
+        if flowed.tiles.is_empty() && flowed.panels.is_empty() && flowed.headings.is_empty() {
+            return grid::Laid { tiles, height: bottom.max(1.), ..Default::default() };
+        }
+        // What the page flows goes under the placed controls.
+        let down = bottom + self.gap;
+        flowed.headings.iter_mut().for_each(|h| h.0 += down);
+        flowed.cards.iter_mut().for_each(|c| c.y += down);
+        flowed.panels.iter_mut().for_each(|p| p.rect.y += down);
+        flowed.tiles.iter_mut().for_each(|t| t.rect.y += down);
+        flowed.height += down;
+        // A master's detail counts the first of the tiles: the placed ones come after it.
+        if flowed.detail.is_some() {
+            flowed.tiles.extend(tiles);
+        } else {
+            flowed.tiles.splice(0..0, tiles);
+        }
+        flowed
     }
 
     /// The shared scroll bar's lane: its own width and the gap the tiles leave between them and it.
@@ -732,7 +789,7 @@ impl Screen {
             (theme.get_font_scale(), theme.get_spacing())
         });
         let mut value = self.value_text(p);
-        let mut name = p.name.clone();
+        let mut name = self.picked.and_then(|k| self.layouts[k].pages.get(self.entries.get(self.entry)?.page)?.items.iter().find(|x| x.param == t.param && x.label.is_some())?.label.clone()).unwrap_or_else(|| p.name.clone());
         // Under the heading "Operator 5" a control's own name does not say the number again; the cursor's readout and the
         // knobs keep the full name.
         if let (true, Some(d)) = (t.compact, &self.laid.detail) {
@@ -942,7 +999,14 @@ impl Screen {
         }
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
-        let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() { "Reading the parameters...".to_string() } else { self.message.clone() };
+        let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() {
+            "Reading the parameters...".to_string()
+        } else if self.message.is_empty() && self.picked.is_none() && !self.layouts.is_empty() {
+            // The plugin has a layout, for a larger display than this: the generated editor is no fault.
+            "This plugin's own layout needs a larger display.".to_string()
+        } else {
+            self.message.clone()
+        };
         g.set_message(message.into());
         match self.edit {
             Edit::List(k) => {

@@ -524,9 +524,13 @@ build ([layout-file.md](layout-file.md)), checked at install. The Rust UI draws 
 `min` fits the screen (full before compact) in place of the generated editor, and the generated
 editor where no file fits or a file does not read against the plugin's parameters. Drawn today:
 pages, `label` as a heading, `knob`, `slider`, `switch` and `list`, a `table` as a heading per row
-with its columns, and a `visible` rule on a parameter's value; the controls flow on the grid. Not
-yet drawn (#430): `place`, `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and
-an element's own `label`. A plain parameter is referenced as its module with `field` `""` and
+with its columns, a `visible` rule on a parameter's value, an element's own `label` (the tile's
+name) and `place` (a control at its cells of `screen.grid`, 12 by 8 where the file gives none; a
+cell is at least a tile, so a page that does not fit scrolls; controls without a `place` flow under
+the placed ones, and a `table`'s `place` is not used). Where no file fits the screen the generated
+editor draws, with a calm line that the plugin's own layout needs a larger display. Not yet drawn
+(#430): `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and layout-assigned
+screen knobs. A plain parameter is referenced as its module with `field` `""` and
 `index` 0; where two plain parameters share a module that is ambiguous and the install check refuses
 it, so name one by its CLAP parameter id instead (`{ "id": 42 }`).
 

@@ -153,6 +153,7 @@ fn a_layout_file_draws_its_pages_and_walks_at_three_sizes() {
     p.shown();
     s.frame();
     assert_eq!(pages(ui), ["Master", "Out", "Filter", "OP1", "OP2"]);
+    assert_eq!(ui.global::<crate::GridState>().get_message(), "This plugin's own layout needs a larger display.", "a calm line, the generated editor is no fault");
     s.frame();
     png(&s, "plugin-layout-none");
 }
@@ -203,4 +204,59 @@ fn two_plain_parameters_in_one_module_are_told_apart_by_id() {
     assert_eq!(one(json!({"id": 6})), Ok(1));
     assert_eq!(one(json!({"id": 5})), Ok(0));
     assert_eq!(one(json!({"id": 7})).unwrap_err(), "no parameter with id 7");
+}
+
+fn placed() -> String {
+    placed_at(json!({"x": 2, "y": 0, "w": 2, "h": 1}))
+}
+
+fn placed_at(right: serde_json::Value) -> String {
+    json!({
+        "format": "oscairn.layout", "version": 1,
+        "screen": {"mode": "full", "min": {"width": 100, "height": 50}, "grid": {"columns": 4, "rows": 2}},
+        "pages": [{"id": "p", "title": "Patch", "elements": [
+            {"element": "slider", "label": "Flowed", "parameter": reference("Filter", "", json!(0))},
+            {"element": "switch", "label": "Right", "parameter": reference("Out", "", json!(0)), "place": right},
+            {"element": "knob", "label": "Main level", "parameter": reference("Master", "", json!(0)), "place": {"x": 0, "y": 0, "w": 2, "h": 2}}]}]
+    })
+    .to_string()
+}
+
+fn rects(ui: &Shell) -> Vec<(String, [f32; 4])> {
+    ui.global::<crate::GridState>().get_tiles().iter().map(|t| (t.name.to_string(), [t.x, t.y, t.w, t.h])).collect()
+}
+
+// `place` puts a control at its cells of the grid, an element's `label` names its tile, and what has no place flows
+// under the placed ones: at the three sizes.
+#[test]
+fn place_puts_controls_at_their_cells_and_a_label_names_the_tile() {
+    fit_to_window();
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![placed()]);
+    for (w, h, name) in [(1280, 720, "plugin-layout-place"), (640, 360, "plugin-layout-place-small"), (320, 180, "plugin-layout-place-least")] {
+        s.resize(w, h);
+        s.frame();
+        p.shown();
+        s.frame();
+        let r = rects(ui);
+        let at = |n: &str| r.iter().find(|t| t.0 == n).unwrap_or_else(|| panic!("no tile {n}: {r:?}")).1;
+        let (left, right, flowed) = (at("Main level"), at("Right"), at("Flowed"));
+        assert_eq!(left[0], 0., "{w}: the left column");
+        assert!(right[0] > left[0] + left[2] - 1. && right[1] == left[1], "{w}: the switch right of the knob, on its row: {r:?}");
+        assert!((left[0] + left[2] + 0.5..=left[0] + left[2] + 20.).contains(&right[0]), "{w}: two cells wide each: {r:?}");
+        assert!(left[3] > right[3], "{w}: the knob two rows high, the switch one");
+        assert!(flowed[1] >= left[1] + left[3], "{w}: the flowed slider under the placed: {r:?}");
+        assert_eq!(r[0].0, "Main level", "the placed ones come first in the dial's walk");
+        png(&s, name);
+    }
+}
+
+#[test]
+fn a_place_must_fit_the_grid() {
+    let params = crate::grid::parse(&list());
+    let err = |text: String| crate::plugin_layout::parse(&text, &params).unwrap_err();
+    assert_eq!(err(placed_at(json!({"x": 3, "y": 0, "w": 2, "h": 1}))), "a place does not fit screen.grid");
+    assert_eq!(err(placed_at(json!({"x": 2, "y": 0, "w": 0, "h": 1}))), "place.w is not whole cells");
+    assert_eq!(crate::plugin_layout::parse(&placed(), &params).unwrap().grid, (4, 2));
 }

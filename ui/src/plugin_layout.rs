@@ -7,8 +7,9 @@
 //!
 //! Drawn: pages; `label` (a heading over the controls after it); `knob`, `slider`, `switch`, `list` (the tile's
 //! control); `table` (a heading per row, its columns' parameters under it); a `visible` rule on a parameter's value.
-//! shortcut: `place`, `view`, `image`, `detail`, a table-selection rule, `logo`, `palette` and an element's own
-//! `label` are not drawn yet (the host flows the controls, the tile shows the parameter's name); #430 lists them.
+//! `place` puts a control at its cells of the screen grid (a table is flowed: its `place` is not used); an element's
+//! own `label` names its tile.
+//! shortcut: `view`, `image`, `detail`, a table-selection rule, `logo` and `palette` are not drawn yet; #430 lists them.
 
 use crate::grid::Param;
 use crate::tabs::{Model, Page, Placed};
@@ -20,6 +21,8 @@ pub struct Layout {
     /// `full` or `compact`.
     pub mode: String,
     pub min: (f32, f32),
+    /// The cells `place` counts in: columns and rows (12 by 8 when the file gives none).
+    pub grid: (u32, u32),
     pub pages: Vec<LayoutPage>,
 }
 
@@ -38,6 +41,18 @@ pub struct Item {
     pub param: usize,
     pub widget: &'static str,
     pub visible: Option<(usize, f64)>,
+    /// The element's own `label`: the tile's name in place of the parameter's.
+    pub label: Option<String>,
+    /// Its `place`, whole cells from the top left.
+    pub place: Option<Place>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
 }
 
 /// The layout files beside a plugin's build: `Layouts/*.json` in the build folder, or in the folder holding a build
@@ -69,6 +84,11 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
     if w < 1. || h < 1. {
         return Err("screen.min is missing or below one".into());
     }
+    let cells = |k: &str, d: u32| match &doc["screen"]["grid"][k] {
+        Value::Null => Ok(d),
+        v => v.as_u64().filter(|n| (1..=64).contains(n)).map(|n| n as u32).ok_or(format!("screen.grid.{k} is not from 1 to 64")),
+    };
+    let grid = (cells("columns", 12)?, cells("rows", 8)?);
     let mut pages = Vec::new();
     for page in doc["pages"].as_array().filter(|p| !p.is_empty()).ok_or("no pages")? {
         let mut out = LayoutPage { title: page["title"].as_str().unwrap_or_default().to_string(), items: vec![] };
@@ -80,7 +100,8 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
             };
             match e["element"].as_str().unwrap_or_default() {
                 kind @ ("knob" | "slider" | "switch" | "list") => {
-                    out.items.push(Item { heading: heading.clone(), param: resolve(&e["parameter"], None, params)?, widget: widget(kind), visible });
+                    let label = e["label"].as_str().filter(|l| !l.is_empty()).map(String::from);
+                    out.items.push(Item { heading: heading.clone(), param: resolve(&e["parameter"], None, params)?, widget: widget(kind), visible, label, place: place(&e["place"], grid)? });
                 }
                 "label" => heading = e["text"].as_str().or(e["label"].as_str()).unwrap_or_default().to_string(),
                 "table" => {
@@ -88,7 +109,7 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
                     let name = e["label"].as_str().or(e["id"].as_str()).unwrap_or_default();
                     for row in 1..=rows {
                         for c in e["columns"].as_array().ok_or("a table has no columns")? {
-                            out.items.push(Item { heading: format!("{name} {row}"), param: resolve(&c["parameter"], Some(row), params)?, widget: "", visible });
+                            out.items.push(Item { heading: format!("{name} {row}"), param: resolve(&c["parameter"], Some(row), params)?, widget: "", visible, label: None, place: None });
                         }
                     }
                 }
@@ -98,7 +119,20 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
         }
         pages.push(out);
     }
-    Ok(Layout { mode: mode.into(), min: (w as f32, h as f32), pages })
+    Ok(Layout { mode: mode.into(), min: (w as f32, h as f32), grid, pages })
+}
+
+/// An element's `place` ({x, y, w, h} whole cells), which must fit the screen's grid.
+fn place(v: &Value, grid: (u32, u32)) -> Result<Option<Place>, String> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let n = |k: &str, least: u64| v[k].as_u64().filter(|&n| n >= least && n <= 64).map(|n| n as u32).ok_or(format!("place.{k} is not whole cells"));
+    let p = Place { x: n("x", 0)?, y: n("y", 0)?, w: n("w", 1)?, h: n("h", 1)? };
+    if p.x + p.w > grid.0 || p.y + p.h > grid.1 {
+        return Err("a place does not fit screen.grid".into());
+    }
+    Ok(Some(p))
 }
 
 fn widget(kind: &str) -> &'static str {

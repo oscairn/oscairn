@@ -18,8 +18,8 @@ const MAX_LISTED: usize = 64;
 /// Sizes in the shell's logical pixels, the JUCE grid's in touch mode (RFC 0019: a control 44 high).
 /// The gap between sections when they are apart; a theme whose sections join has none (`theme::section_gap`).
 pub const SECTION_GAP: f32 = 6.;
-const TILE: f32 = 84.;
-const KNOB_EXTRA: f32 = 36.;
+pub const TILE: f32 = 84.;
+pub const KNOB_EXTRA: f32 = 36.;
 const HEADING: f32 = 30.;
 /// The views' heights in touch mode (ParameterGrid.cpp build): envelope, LFO, filter, key map. The FM operator
 /// view has no fixed one: it is the top pane of a master and detail block that fills the area.

@@ -1060,7 +1060,7 @@ namespace
         struct stat info{};check(lstat(path.c_str(),&info)==0 && (info.st_mode&0777)==0600,"socket user-only permissions");
 #endif
         bool refused=false;try{LocalServer other(f.session);other.listen(path);}catch(const std::runtime_error&){refused=true;}
-        check(refused && std::filesystem::exists(path),"live endpoint never replaced");
+        check(refused && std::filesystem::exists(std::filesystem::symlink_status(path)),"live endpoint never replaced"); // symlink_status: Windows cannot follow a socket's reparse point
         clientWhileRendering(f,[&]{LocalClient client;client.connect(path);check(client.call("session.hello").find("protocolVersion")!=std::string::npos,"pathname connect and accept");});
         {
             // A client that sends its requests and closes before it is accepted is still served,
@@ -1079,7 +1079,7 @@ namespace
         }
         const std::string temporary=directory.child("temporary.sock");
         {LocalServer other(f.session);other.listen(temporary);}
-        check(!std::filesystem::exists(temporary),"server removes its own endpoint");
+        check(!std::filesystem::exists(std::filesystem::symlink_status(temporary)),"server removes its own endpoint");
         {LocalServer other(f.session);other.listen(temporary);std::filesystem::remove(temporary);std::ofstream file(temporary);file<<"replacement";}
         check(std::filesystem::is_regular_file(temporary),"cleanup preserves replacement file");
         controllerCrash(plugin,executable,directory.child("crash.sock"));

@@ -6,6 +6,7 @@
 //! the shared Host only; each field is an atomic, a queue, or an Owned that one thread at a time reads and writes, as
 //! the groups on Host say (the C++ Impl's main-thread, gated, audio-thread and atomic state), and no reference into a
 //! field lives across a call into the plugin.
+#[cfg(unix)]
 use crate::isolated::{poll, PollFd, POLLIN};
 use crate::event::{self, Event, BEAT_SPACE, HARMONY_SPACE, PARAM_TARGET_SPACE};
 use crate::library::{self, Library};
@@ -1142,6 +1143,7 @@ static LOGGING: Table<clap_host_log> = Table(clap_host_log { log: Some(log) });
 static REGISTRY: Table<clap_host_event_registry> = Table(clap_host_event_registry { query: Some(query_event_space) });
 static TIMER: Table<clap_host_timer_support> =
     Table(clap_host_timer_support { register_timer: Some(register_timer), unregister_timer: Some(unregister_timer) });
+#[cfg_attr(not(unix), allow(dead_code))] // posix-fd-support is POSIX's: not offered on Windows
 static DESCRIPTORS: Table<clap_host_posix_fd_support> =
     Table(clap_host_posix_fd_support { register_fd: Some(register_fd), modify_fd: Some(modify_fd), unregister_fd: Some(unregister_fd) });
 static ASSETS: Table<oscairn_host_assets_t> = Table(oscairn_host_assets_t {
@@ -1212,7 +1214,7 @@ unsafe extern "C" fn extension(_: *const clap_host, id: *const c_char) -> *const
         p(&TIMER)
     } else if id == ids::OSCAIRN_EXT_HARDWARE {
         p(&ACCELERATORS)
-    } else if id == CLAP_EXT_POSIX_FD_SUPPORT {
+    } else if cfg!(unix) && id == CLAP_EXT_POSIX_FD_SUPPORT {
         p(&DESCRIPTORS)
     } else {
         null()
@@ -2293,7 +2295,9 @@ fn service_inner(s: H) -> R<()> {
             }
         }
     }
+    #[cfg(unix)]
     let fds = s.fds.with(|f| f.clone());
+    #[cfg(unix)]
     if let Some(on_fd) = s.fd_support.get().and_then(|f| f.on_fd) {
         for item in &fds {
             let mut fd = PollFd { fd: item.fd, events: 0, revents: 0 };
@@ -2352,9 +2356,13 @@ fn service_inner(s: H) -> R<()> {
     }
     Ok(())
 }
+#[cfg(unix)]
 const POLLOUT: i16 = 0x4;
+#[cfg(unix)]
 const POLLERR: i16 = 0x8;
+#[cfg(unix)]
 const POLLHUP: i16 = 0x10;
+#[cfg(unix)]
 const POLLNVAL: i16 = 0x20;
 
 /// Host::enqueue. Any thread.

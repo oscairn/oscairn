@@ -330,6 +330,21 @@ namespace oscairn::local
 #endif
     }
 
+#ifdef _WIN32
+    int writePrivateFile(const std::wstring& path,std::string_view contents)
+    {
+        const auto user=userSddl();
+        const Descriptor only(L"O:"+user+L"D:P(A;;FA;;;"+user+L")(A;;FA;;;SY)");
+        SECURITY_ATTRIBUTES attributes{sizeof attributes,only.sd.p,FALSE};
+        Handle file;
+        file.h=CreateFileW(path.c_str(),GENERIC_WRITE,0,&attributes,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file.h==INVALID_HANDLE_VALUE)return -1;
+        DWORD written=0;
+        return WriteFile(file.h,contents.data(),DWORD(contents.size()),&written,nullptr) && written==contents.size() && FlushFileBuffers(file.h)?1:0;
+    }
+    bool privateFile(const std::wstring& path){return privateToUser(path);}
+#endif
+
     Socket connect(const std::string& path,unsigned timeoutMs)
     {
         const auto addr=address(path);

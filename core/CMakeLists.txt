@@ -76,6 +76,13 @@ add_dependencies(oscairn_engine_core oscairn_engine_core_build)
 # a staticlib does not carry its #[link] attributes, so its consumers link AppKit and the Objective-C runtime.
 if(APPLE)
     set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
+elseif(WIN32)
+    # Rust's standard library on windows-msvc (rustc --print native-static-libs).
+    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp")
+endif()
+if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES) # M_PI and the rest, which the tests use, as <cmath> gives them elsewhere
+    add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:/STACK:8388608>) # a main thread's 8 MiB, as Linux gives it: the tests keep routes and graphs on it
 endif()
 
 # The local transport under the control socket (RFC 0041 step 5): the endpoint, who may connect, the line framing.
@@ -93,17 +100,18 @@ target_compile_options(oscairn-local-transport-test PRIVATE "$<IF:$<CXX_COMPILER
 add_test(NAME control-local-transport COMMAND oscairn-local-transport-test)
 set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 
-# What follows still needs POSIX (RFC 0041); OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
-if(NOT OSCAIRN_POSIX_HOST)
-    return()
-endif()
-
+# The plugin host and the engine build with MSVC too (RFC 0041 step 3), every plugin in the engine's process there: the
+# plugin worker (WorkerHost.cpp, worker_main.cpp) and the scan helper are POSIX's so far (no_workers.cpp in their place).
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp plugin-host/src/WorkerHost.cpp)
+    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp $<IF:$<BOOL:${WIN32}>,plugin-host/src/no_workers.cpp,plugin-host/src/WorkerHost.cpp>)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
-target_compile_options(oscairn_plugin_host PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
+if(WIN32)
+    # MMCSS for the audio threads (avrt), WaitOnAddress (synchronization), the process's memory (psapi's, in kernel32).
+    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization)
+endif()
 if(OSCAIRN_LV2)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(LILV REQUIRED IMPORTED_TARGET lilv-0>=0.24)
@@ -126,6 +134,7 @@ add_test(NAME hardware-plugin COMMAND oscairn-hardware-plugin-test $<TARGET_FILE
     "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json")
 set_tests_properties(hardware-plugin PROPERTIES TIMEOUT 30)
 
+if(NOT WIN32) # RFC 0041 step 7
 # RFC 0010: hosts one plugin in its own process for the engine.
 add_executable(oscairn-plugin-worker plugin-host/src/worker_main.cpp)
 target_link_libraries(oscairn-plugin-worker PRIVATE oscairn_plugin_host)
@@ -137,6 +146,7 @@ install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp plugin-host/src/extract.cpp)
 target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
 install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
+endif()
 
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp
@@ -151,11 +161,11 @@ add_library(oscairn_engine STATIC
     engine/src/recorder.cpp)
 target_include_directories(oscairn_engine PUBLIC engine/include)
 target_link_libraries(oscairn_engine PUBLIC oscairn_plugin_host oscairn_engine_core)
-target_compile_options(oscairn_engine PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_engine PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 # Rust never fuses a multiply and an add unless it says mul_add; nor does the recorder, whose taps redo the core's mix of a
 # connection (live gains ramped) and must sum to what plays exactly; nor a worker, which mixes a plugin group's routes as the
 # core does (RFC 0045).
-set_source_files_properties(engine/src/recorder.cpp plugin-host/src/Worker.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+set_source_files_properties(engine/src/recorder.cpp plugin-host/src/Worker.cpp PROPERTIES COMPILE_OPTIONS $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>) # MSVC contracts only under /fp:contract
 
 # Sanitizers slow rendering several times over; there the paced tests check containment, not timing.
 # CI's virtual machines cannot keep real time either (GitHub sets CI): the tests read that themselves when they run
@@ -164,7 +174,154 @@ if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set(worker_timing --no-timing)
 endif()
 
+add_executable(oscairn-sequencer-timing-test engine/tests/sequencer_timing.cpp)
+target_link_libraries(oscairn-sequencer-timing-test PRIVATE oscairn_engine)
+add_test(NAME sequencer-timing COMMAND oscairn-sequencer-timing-test $<TARGET_FILE:oscairn_step_sequencer>)
+
+add_executable(oscairn-sequencer-tracks-test engine/tests/sequencer_tracks.cpp)
+target_link_libraries(oscairn-sequencer-tracks-test PRIVATE oscairn_engine)
+add_test(NAME sequencer-tracks COMMAND oscairn-sequencer-tracks-test $<TARGET_FILE:oscairn_step_sequencer>)
+
+add_executable(oscairn-host-policy-test engine/tests/host_policy.cpp)
+target_link_libraries(oscairn-host-policy-test PRIVATE oscairn_plugin_host)
+add_test(NAME host-policy COMMAND oscairn-host-policy-test $<TARGET_FILE:oscairn_basic_synth>)
+
+add_executable(oscairn-chain-mono-test engine/tests/chain_mono.cpp)
+target_link_libraries(oscairn-chain-mono-test PRIVATE oscairn_engine)
+add_test(NAME chain-mono COMMAND oscairn-chain-mono-test $<TARGET_FILE:kick-clap-fixture-normal>)
+
+add_executable(oscairn-midi-clock-test engine/tests/midi_clock.cpp)
+target_link_libraries(oscairn-midi-clock-test PRIVATE oscairn_engine)
+add_test(NAME midi-clock COMMAND oscairn-midi-clock-test $<TARGET_FILE:oscairn_step_sequencer>)
+
+add_executable(oscairn-graph-test engine/tests/graph_test.cpp)
+target_link_libraries(oscairn-graph-test PRIVATE oscairn_engine)
+add_test(NAME graph COMMAND oscairn-graph-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
+
+add_executable(oscairn-param-target-test engine/tests/param_target.cpp)
+target_link_libraries(oscairn-param-target-test PRIVATE oscairn_engine)
+add_test(NAME param-target COMMAND oscairn-param-target-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
+
+add_executable(oscairn-sequencer-params-test engine/tests/sequencer_params.cpp)
+target_link_libraries(oscairn-sequencer-params-test PRIVATE oscairn_engine)
+add_test(NAME sequencer-params COMMAND oscairn-sequencer-params-test $<TARGET_FILE:oscairn_step_sequencer>)
+
+add_executable(oscairn-transport-tempo-test engine/tests/transport_tempo.cpp)
+target_link_libraries(oscairn-transport-tempo-test PRIVATE oscairn_engine)
+add_test(NAME transport-tempo COMMAND oscairn-transport-tempo-test)
+
+add_executable(oscairn-choke-fade-test engine/tests/choke_fade.cpp)
+target_link_libraries(oscairn-choke-fade-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-choke-fade-test PRIVATE clap-host/tests)
+add_test(NAME choke-fade COMMAND oscairn-choke-fade-test $<TARGET_FILE:oscairn_basic_synth>)
+
+add_executable(oscairn-splitters-test engine/tests/splitters.cpp)
+target_link_libraries(oscairn-splitters-test PRIVATE oscairn_engine)
+add_test(NAME splitters COMMAND oscairn-splitters-test $<TARGET_FILE:oscairn_splitters>)
+
+add_executable(oscairn-delay-glide-test engine/tests/delay_glide.cpp)
+target_link_libraries(oscairn-delay-glide-test PRIVATE oscairn_engine)
+add_test(NAME delay-glide COMMAND oscairn-delay-glide-test $<TARGET_FILE:oscairn_delay>)
+
+add_executable(oscairn-midi-input-test engine/tests/midi_input.cpp)
+target_link_libraries(oscairn-midi-input-test PRIVATE oscairn_engine)
+add_test(NAME midi-input COMMAND oscairn-midi-input-test)
+
+add_executable(oscairn-note-zones-test engine/tests/note_zones.cpp)
+target_link_libraries(oscairn-note-zones-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-note-zones-test PRIVATE clap-host/tests)
+add_test(NAME note-zones COMMAND oscairn-note-zones-test $<TARGET_FILE:oscairn_transpose>)
+
+add_executable(oscairn-pressure-test engine/tests/pressure.cpp)
+target_link_libraries(oscairn-pressure-test PRIVATE oscairn_engine)
+add_test(NAME pressure COMMAND oscairn-pressure-test $<TARGET_FILE:oscairn_basic_synth>)
+
+add_executable(oscairn-wheels-test engine/tests/wheels.cpp)
+target_link_libraries(oscairn-wheels-test PRIVATE oscairn_engine)
+add_test(NAME wheels COMMAND oscairn-wheels-test $<TARGET_FILE:oscairn_basic_synth>)
+
+# The engine core: bit for bit against the outputs recorded in engine/tests/vectors (vectors.h; its C++ reference's, until a
+# reviewed change records new ones: docs/developer-guide.md); and the crate's own tests. The tests and vectors_math.c (the
+# core's exp, log1p and pow there, so the vectors hold no libm's rounding) are built -ffp-contract=off.
+# engine-core-diff: the notes core; engine-audio-diff: a plan's audio (buffers, mixing, output guard, meters; `bench` times
+# it); engine-run-diff: a plan's block (the step loop, events merged and passed on, harmonies, taps, the plugins' calls).
+set(engine_diff_size_core)
+set(engine_diff_size_audio) # under a sanitizer the same 200 plans for 700 blocks, not 2000: the whole took 280 of its 300 s under ThreadSanitizer on CI
+set(engine_diff_size_run) # under a sanitizer its 150 plans of 1500 blocks take longer than the limit; the same plans, a third of the blocks (the rest of the matrix runs in the builds without one)
+if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set(engine_diff_size_audio 200 700)
+    set(engine_diff_size_run 150 500)
+endif()
+foreach(diff IN ITEMS core audio run)
+    if(MSVC) # shortcut: the vectors' harness is GNU C (compound literals, __VERSION__, its own exp and pow); port it to MSVC with the vectors checked there
+        break()
+    endif()
+    add_executable(oscairn-${diff}-diff-test engine/tests/${diff}_diff.cpp engine/tests/vectors_math.c)
+    target_link_libraries(oscairn-${diff}-diff-test PRIVATE oscairn_engine)
+    target_compile_options(oscairn-${diff}-diff-test PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
+    target_compile_definitions(oscairn-${diff}-diff-test PRIVATE OSCAIRN_VECTORS_BUILD="${CMAKE_BUILD_TYPE}")
+    add_test(NAME engine-${diff}-diff COMMAND oscairn-${diff}-diff-test replay "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/vectors/engine-${diff}.vec" ${engine_diff_size_${diff}})
+    set_tests_properties(engine-${diff}-diff PROPERTIES TIMEOUT 300)
+endforeach()
+add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
+target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
+add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)
+# RFC 0046: voice importance across parts in every placement, the plugins modeled (no clock).
+add_executable(oscairn-core-importance-test engine/tests/core_importance.cpp)
+target_link_libraries(oscairn-core-importance-test PRIVATE oscairn_engine)
+add_test(NAME engine-core-importance COMMAND oscairn-core-importance-test)
+add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
+target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
+add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
+add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
+# The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
+# slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.
+add_test(NAME engine-cost-budget-core COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" cost_budget -- --nocapture
+    WORKING_DIRECTORY "${engine_core_crate}")
+set_tests_properties(engine-cost-budget-core PROPERTIES TIMEOUT 300)
+add_library(oscairn-lifecycle-fixture MODULE engine/tests/lifecycle_fixture.cpp)
+target_link_libraries(oscairn-lifecycle-fixture PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-lifecycle-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
+add_executable(oscairn-sound-contexts-test engine/tests/sound_contexts.cpp)
+target_link_libraries(oscairn-sound-contexts-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-sound-contexts-test PRIVATE clap-host/tests)
+add_dependencies(oscairn-sound-contexts-test oscairn_basic_synth)
+add_test(NAME sound-contexts COMMAND oscairn-sound-contexts-test $<TARGET_FILE:oscairn_basic_synth>)
+set_tests_properties(sound-contexts PROPERTIES TIMEOUT 30)
+
+add_executable(oscairn-assets-test engine/tests/assets.cpp)
+target_link_libraries(oscairn-assets-test PRIVATE oscairn_plugin_host)
+add_test(NAME assets COMMAND oscairn-assets-test)
+add_executable(oscairn-samplepack-test engine/tests/samplepack.cpp)
+target_link_libraries(oscairn-samplepack-test PRIVATE samplepack::samplepack)
+add_test(NAME samplepack COMMAND oscairn-samplepack-test "${samplepack_SOURCE_DIR}/tests/data/colored-mono-b1024-l4-r44100")
+# samplepack's command-line tool, for the tests to make sample packs from synthetic audio.
+set(SAMPLEPACK_CLI "${CMAKE_BINARY_DIR}/samplepack-cargo/cli/release/samplepack")
+add_custom_target(samplepack_cli ALL ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/samplepack-cargo/cli"
+    ${SAMPLEPACK_CARGO} build --release --locked --offline -p samplepack-cli
+    BYPRODUCTS "${SAMPLEPACK_CLI}" WORKING_DIRECTORY "${samplepack_SOURCE_DIR}" VERBATIM)
+add_executable(oscairn-note-routing-test engine/tests/note_routing.cpp)
+target_link_libraries(oscairn-note-routing-test PRIVATE oscairn_engine)
+target_include_directories(oscairn-note-routing-test PRIVATE clap-host/tests)
+add_test(NAME note-routing COMMAND oscairn-note-routing-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-lifecycle-fixture> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(note-routing PROPERTIES TIMEOUT 30)
+if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set_tests_properties(note-routing PROPERTIES TIMEOUT 120) # its work is CPU, which a sanitizer multiplies (26 of 30 s under ThreadSanitizer on CI); the limit is for a hang
+endif()
+# The control library builds with MSVC too (RFC 0041 step 4); its tests that still need POSIX or the plugin worker are
+# behind OSCAIRN_POSIX_HOST there.
 add_subdirectory(control)
+
+# What follows still needs POSIX (RFC 0041): the tests that use the control library with the plugin worker or the
+# fixtures below, the CLAP tools. OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
+if(NOT OSCAIRN_POSIX_HOST)
+    return()
+endif()
+
 
 # The Rust CLAP host (clap-host/rust) against its deleted C++ reference's recorded vectors for this target
 # (clap-host/tests/vectors, recorded from kick::clap::Host before its deletion; skipped where none is committed), through
@@ -242,76 +399,9 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(kick-clap-benchmark-cli PROPERTIES TIMEOUT 30)
 endif()
 
-add_executable(oscairn-sequencer-timing-test engine/tests/sequencer_timing.cpp)
-target_link_libraries(oscairn-sequencer-timing-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-timing COMMAND oscairn-sequencer-timing-test $<TARGET_FILE:oscairn_step_sequencer>)
-
-add_executable(oscairn-sequencer-tracks-test engine/tests/sequencer_tracks.cpp)
-target_link_libraries(oscairn-sequencer-tracks-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-tracks COMMAND oscairn-sequencer-tracks-test $<TARGET_FILE:oscairn_step_sequencer>)
-
-add_executable(oscairn-host-policy-test engine/tests/host_policy.cpp)
-target_link_libraries(oscairn-host-policy-test PRIVATE oscairn_plugin_host)
-add_test(NAME host-policy COMMAND oscairn-host-policy-test $<TARGET_FILE:oscairn_basic_synth>)
-
-add_executable(oscairn-chain-mono-test engine/tests/chain_mono.cpp)
-target_link_libraries(oscairn-chain-mono-test PRIVATE oscairn_engine)
-add_test(NAME chain-mono COMMAND oscairn-chain-mono-test $<TARGET_FILE:kick-clap-fixture-normal>)
-
-add_executable(oscairn-midi-clock-test engine/tests/midi_clock.cpp)
-target_link_libraries(oscairn-midi-clock-test PRIVATE oscairn_engine)
-add_test(NAME midi-clock COMMAND oscairn-midi-clock-test $<TARGET_FILE:oscairn_step_sequencer>)
-
-add_executable(oscairn-graph-test engine/tests/graph_test.cpp)
-target_link_libraries(oscairn-graph-test PRIVATE oscairn_engine)
-add_test(NAME graph COMMAND oscairn-graph-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
-    $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
-
-add_executable(oscairn-param-target-test engine/tests/param_target.cpp)
-target_link_libraries(oscairn-param-target-test PRIVATE oscairn_engine)
-add_test(NAME param-target COMMAND oscairn-param-target-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
-
-add_executable(oscairn-sequencer-params-test engine/tests/sequencer_params.cpp)
-target_link_libraries(oscairn-sequencer-params-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-params COMMAND oscairn-sequencer-params-test $<TARGET_FILE:oscairn_step_sequencer>)
-
-add_executable(oscairn-transport-tempo-test engine/tests/transport_tempo.cpp)
-target_link_libraries(oscairn-transport-tempo-test PRIVATE oscairn_engine)
-add_test(NAME transport-tempo COMMAND oscairn-transport-tempo-test)
-
-add_executable(oscairn-choke-fade-test engine/tests/choke_fade.cpp)
-target_link_libraries(oscairn-choke-fade-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-choke-fade-test PRIVATE clap-host/tests)
-add_test(NAME choke-fade COMMAND oscairn-choke-fade-test $<TARGET_FILE:oscairn_basic_synth>)
-
-add_executable(oscairn-splitters-test engine/tests/splitters.cpp)
-target_link_libraries(oscairn-splitters-test PRIVATE oscairn_engine)
-add_test(NAME splitters COMMAND oscairn-splitters-test $<TARGET_FILE:oscairn_splitters>)
-
-add_executable(oscairn-delay-glide-test engine/tests/delay_glide.cpp)
-target_link_libraries(oscairn-delay-glide-test PRIVATE oscairn_engine)
-add_test(NAME delay-glide COMMAND oscairn-delay-glide-test $<TARGET_FILE:oscairn_delay>)
-
-add_executable(oscairn-midi-input-test engine/tests/midi_input.cpp)
-target_link_libraries(oscairn-midi-input-test PRIVATE oscairn_engine)
-add_test(NAME midi-input COMMAND oscairn-midi-input-test)
-
 add_executable(oscairn-clap-presets-test engine/tests/clap_presets.cpp)
 target_link_libraries(oscairn-clap-presets-test PRIVATE oscairn_engine)
 add_test(NAME clap-presets COMMAND oscairn-clap-presets-test $<TARGET_FILE:kick-clap-fixture-normal>)
-
-add_executable(oscairn-note-zones-test engine/tests/note_zones.cpp)
-target_link_libraries(oscairn-note-zones-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-note-zones-test PRIVATE clap-host/tests)
-add_test(NAME note-zones COMMAND oscairn-note-zones-test $<TARGET_FILE:oscairn_transpose>)
-
-add_executable(oscairn-pressure-test engine/tests/pressure.cpp)
-target_link_libraries(oscairn-pressure-test PRIVATE oscairn_engine)
-add_test(NAME pressure COMMAND oscairn-pressure-test $<TARGET_FILE:oscairn_basic_synth>)
-
-add_executable(oscairn-wheels-test engine/tests/wheels.cpp)
-target_link_libraries(oscairn-wheels-test PRIVATE oscairn_engine)
-add_test(NAME wheels COMMAND oscairn-wheels-test $<TARGET_FILE:oscairn_basic_synth>)
 
 if(OSCAIRN_LV2)
     add_subdirectory(lv2-host/tests)
@@ -342,9 +432,6 @@ add_executable(oscairn-midi-stream-test ../hosts/audio/midi_stream_test.cpp)
 target_compile_options(oscairn-midi-stream-test PRIVATE -Wall -Wextra)
 add_test(NAME engine-midi-stream COMMAND oscairn-midi-stream-test)
 
-add_library(oscairn-lifecycle-fixture MODULE engine/tests/lifecycle_fixture.cpp)
-target_link_libraries(oscairn-lifecycle-fixture PRIVATE oscairn_clap_headers)
-set_target_properties(oscairn-lifecycle-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 add_executable(oscairn-graph-lifecycle-test engine/tests/graph_lifecycle.cpp)
 target_link_libraries(oscairn-graph-lifecycle-test PRIVATE oscairn_control)
 target_include_directories(oscairn-graph-lifecycle-test PRIVATE clap-host/tests)
@@ -352,24 +439,6 @@ add_dependencies(oscairn-graph-lifecycle-test oscairn-lifecycle-fixture)
 add_test(NAME graph-lifecycle COMMAND oscairn-graph-lifecycle-test $<TARGET_FILE:oscairn-lifecycle-fixture>)
 set_tests_properties(graph-lifecycle PROPERTIES TIMEOUT 30)
 
-add_executable(oscairn-sound-contexts-test engine/tests/sound_contexts.cpp)
-target_link_libraries(oscairn-sound-contexts-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-sound-contexts-test PRIVATE clap-host/tests)
-add_dependencies(oscairn-sound-contexts-test oscairn_basic_synth)
-add_test(NAME sound-contexts COMMAND oscairn-sound-contexts-test $<TARGET_FILE:oscairn_basic_synth>)
-set_tests_properties(sound-contexts PROPERTIES TIMEOUT 30)
-
-add_executable(oscairn-assets-test engine/tests/assets.cpp)
-target_link_libraries(oscairn-assets-test PRIVATE oscairn_plugin_host)
-add_test(NAME assets COMMAND oscairn-assets-test)
-add_executable(oscairn-samplepack-test engine/tests/samplepack.cpp)
-target_link_libraries(oscairn-samplepack-test PRIVATE samplepack::samplepack)
-add_test(NAME samplepack COMMAND oscairn-samplepack-test "${samplepack_SOURCE_DIR}/tests/data/colored-mono-b1024-l4-r44100")
-# samplepack's command-line tool, for the tests to make sample packs from synthetic audio.
-set(SAMPLEPACK_CLI "${CMAKE_BINARY_DIR}/samplepack-cargo/cli/release/samplepack")
-add_custom_target(samplepack_cli ALL ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/samplepack-cargo/cli"
-    ${SAMPLEPACK_CARGO} build --release --locked --offline -p samplepack-cli
-    BYPRODUCTS "${SAMPLEPACK_CLI}" WORKING_DIRECTORY "${samplepack_SOURCE_DIR}" VERBATIM)
 add_executable(oscairn-sample-store-test engine/tests/sample_store.cpp)
 target_link_libraries(oscairn-sample-store-test PRIVATE oscairn_plugin_host)
 add_dependencies(oscairn-sample-store-test samplepack_cli)
@@ -430,53 +499,6 @@ target_include_directories(oscairn-reset-notes-test PRIVATE clap-host/tests)
 add_dependencies(oscairn-reset-notes-test oscairn-plugin-worker)
 add_test(NAME reset-notes COMMAND oscairn-reset-notes-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(reset-notes PROPERTIES TIMEOUT 60 ENVIRONMENT OSCAIRN_WORKER_BUDGET_US=50000)
-add_executable(oscairn-note-routing-test engine/tests/note_routing.cpp)
-target_link_libraries(oscairn-note-routing-test PRIVATE oscairn_engine)
-target_include_directories(oscairn-note-routing-test PRIVATE clap-host/tests)
-add_test(NAME note-routing COMMAND oscairn-note-routing-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-lifecycle-fixture> $<TARGET_FILE:kick-clap-fixture-normal>)
-set_tests_properties(note-routing PROPERTIES TIMEOUT 30)
-if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    set_tests_properties(note-routing PROPERTIES TIMEOUT 120) # its work is CPU, which a sanitizer multiplies (26 of 30 s under ThreadSanitizer on CI); the limit is for a hang
-endif()
-# The engine core: bit for bit against the outputs recorded in engine/tests/vectors (vectors.h; its C++ reference's, until a
-# reviewed change records new ones: docs/developer-guide.md); and the crate's own tests. The tests and vectors_math.c (the
-# core's exp, log1p and pow there, so the vectors hold no libm's rounding) are built -ffp-contract=off.
-# engine-core-diff: the notes core; engine-audio-diff: a plan's audio (buffers, mixing, output guard, meters; `bench` times
-# it); engine-run-diff: a plan's block (the step loop, events merged and passed on, harmonies, taps, the plugins' calls).
-set(engine_diff_size_core)
-set(engine_diff_size_audio) # under a sanitizer the same 200 plans for 700 blocks, not 2000: the whole took 280 of its 300 s under ThreadSanitizer on CI
-set(engine_diff_size_run) # under a sanitizer its 150 plans of 1500 blocks take longer than the limit; the same plans, a third of the blocks (the rest of the matrix runs in the builds without one)
-if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-    set(engine_diff_size_audio 200 700)
-    set(engine_diff_size_run 150 500)
-endif()
-foreach(diff IN ITEMS core audio run)
-    add_executable(oscairn-${diff}-diff-test engine/tests/${diff}_diff.cpp engine/tests/vectors_math.c)
-    target_link_libraries(oscairn-${diff}-diff-test PRIVATE oscairn_engine)
-    target_compile_options(oscairn-${diff}-diff-test PRIVATE -ffp-contract=off)
-    target_compile_definitions(oscairn-${diff}-diff-test PRIVATE OSCAIRN_VECTORS_BUILD="${CMAKE_BUILD_TYPE}")
-    add_test(NAME engine-${diff}-diff COMMAND oscairn-${diff}-diff-test replay "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/vectors/engine-${diff}.vec" ${engine_diff_size_${diff}})
-    set_tests_properties(engine-${diff}-diff PROPERTIES TIMEOUT 300)
-endforeach()
-add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
-target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
-add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)
-# RFC 0046: voice importance across parts in every placement, the plugins modeled (no clock).
-add_executable(oscairn-core-importance-test engine/tests/core_importance.cpp)
-target_link_libraries(oscairn-core-importance-test PRIVATE oscairn_engine)
-add_test(NAME engine-core-importance COMMAND oscairn-core-importance-test)
-add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
-target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
-add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
-add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
-set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
-# The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
-# slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.
-add_test(NAME engine-cost-budget-core COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" cost_budget -- --nocapture
-    WORKING_DIRECTORY "${engine_core_crate}")
-set_tests_properties(engine-cost-budget-core PROPERTIES TIMEOUT 300)
 # The engine side's counters compiled into copies of the plugin host and the engine for that test alone
 # (OSCAIRN_COST_COUNTERS): the engine and the worker carry none.
 foreach(lib oscairn_plugin_host oscairn_engine)

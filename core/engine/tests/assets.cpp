@@ -55,7 +55,7 @@ int main() { try {
     // A data home reached through a link (macOS's /var is /private/var) still resolves.
     {
         fs::create_directories(temp.path / "real home");
-        fs::create_symlink(temp.path / "real home", temp.path / "linked");
+        fs::create_directory_symlink(temp.path / "real home", temp.path / "linked"); // a folder's link (Windows tells the two apart)
         assets::Store linked(temp.path / "linked");
         write(temp.path / "take 2.wav", "take two");
         auto ref = linked.import(temp.path / "take 2.wav");

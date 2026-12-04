@@ -8,16 +8,71 @@ use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(unix)]
 extern "C" {
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlclose(handle: *mut c_void) -> c_int;
 }
+#[cfg(unix)]
 const RTLD_NOW: c_int = 2;
 #[cfg(target_os = "macos")]
 const RTLD_LOCAL: c_int = 4;
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const RTLD_LOCAL: c_int = 0;
+
+/// The binary loaded, its initializers run (null when it cannot be).
+#[cfg(unix)]
+fn load(binary: &Path) -> Result<*mut c_void, String> {
+    let binary = CString::new(binary.to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
+    // SAFETY: a NUL-terminated string; the library's initializers run, as loading a plugin means.
+    Ok(unsafe { dlopen(binary.as_ptr(), RTLD_NOW | RTLD_LOCAL) })
+}
+#[cfg(unix)]
+/// SAFETY: `handle` is load's, not yet closed.
+unsafe fn symbol(handle: *mut c_void, name: &std::ffi::CStr) -> *mut c_void {
+    // SAFETY: as the caller promises.
+    unsafe { dlsym(handle, name.as_ptr()) }
+}
+#[cfg(unix)]
+/// SAFETY: `handle` is load's, closed once.
+unsafe fn close(handle: *mut c_void) {
+    // SAFETY: as the caller promises.
+    unsafe { dlclose(handle) };
+}
+
+// kernel32's, which every Windows program links (a staticlib carries no #[link]).
+#[cfg(windows)]
+extern "system" {
+    fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn FreeLibrary(module: *mut c_void) -> i32;
+}
+/// The DLLs the plugin depends on are looked for in its own folder first, as other CLAP hosts load them.
+#[cfg(windows)]
+const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
+#[cfg(windows)]
+fn load(binary: &Path) -> Result<*mut c_void, String> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = binary.as_os_str().encode_wide().chain([0]).collect();
+    if wide[..wide.len() - 1].contains(&0) {
+        return Err("path holds a NUL".into());
+    }
+    // SAFETY: a NUL-terminated wide string; the DLL's initializers run, as loading a plugin means.
+    Ok(unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) })
+}
+#[cfg(windows)]
+/// SAFETY: `handle` is load's, not yet freed.
+unsafe fn symbol(handle: *mut c_void, name: &std::ffi::CStr) -> *mut c_void {
+    // SAFETY: as the caller promises.
+    unsafe { GetProcAddress(handle, name.as_ptr()) }
+}
+#[cfg(windows)]
+/// SAFETY: `handle` is load's, freed once.
+unsafe fn close(handle: *mut c_void) {
+    // SAFETY: as the caller promises.
+    unsafe { FreeLibrary(handle) };
+}
 
 pub struct Library {
     handle: *mut c_void,
@@ -52,11 +107,9 @@ fn executable(path: &Path) -> PathBuf {
 impl Library {
     fn open(source: &str) -> Result<Library, String> {
         let cpath = CString::new(source).map_err(|e| e.to_string())?;
-        let binary = CString::new(executable(Path::new(source)).to_string_lossy().into_owned()).map_err(|e| e.to_string())?;
-        // SAFETY: NUL-terminated strings; the library's initializers run, as loading a plugin means.
-        let handle = unsafe { dlopen(binary.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
-        // SAFETY: a handle dlopen gave.
-        let entry = if handle.is_null() { std::ptr::null() } else { unsafe { dlsym(handle, c"clap_entry".as_ptr()) }.cast::<clap_plugin_entry>() };
+        let handle = load(&executable(Path::new(source)))?;
+        // SAFETY: a handle load gave.
+        let entry = if handle.is_null() { std::ptr::null() } else { unsafe { symbol(handle, c"clap_entry") }.cast::<clap_plugin_entry>() };
         let mut library = Library { handle, entry: std::ptr::null(), path: source.to_owned(), cpath };
         // SAFETY: clap_entry, when found, is the plugin's entry structure.
         let usable = !entry.is_null()
@@ -89,8 +142,8 @@ impl Drop for Library {
             unsafe { ((*self.entry).deinit.unwrap())() };
         }
         if !self.handle.is_null() {
-            // SAFETY: dlopen's handle, closed once.
-            unsafe { dlclose(self.handle) };
+            // SAFETY: load's handle, closed once.
+            unsafe { close(self.handle) };
         }
     }
 }

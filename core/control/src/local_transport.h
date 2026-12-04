@@ -56,6 +56,13 @@ namespace oscairn::local
     void removeEndpoint(const std::string& path, const Identity& identity);
     /// A directory private to this user, as listen() requires of an endpoint's parent.
     void makePrivateDirectory(const std::string& path);
+#ifdef _WIN32
+    /// Windows' 0600 for a file of secrets (a signing key): a new file whose DACL allows only this user and SYSTEM, holding
+    /// `contents`. -1: not made (it exists, or the folder refuses); 0: made, not all written; 1: written.
+    int writePrivateFile(const std::wstring& path, std::string_view contents);
+    /// Owned by this user, and nobody but it and SYSTEM allowed anything: Windows' "mode & 077 == 0".
+    bool privateFile(const std::wstring& path);
+#endif
     /// A connected, configured socket to the endpoint at `path`.
     Socket connect(const std::string& path, unsigned timeoutMs);
     /// Two connected, configured sockets. On Windows, which has no socketpair(), through a listener of the moment in

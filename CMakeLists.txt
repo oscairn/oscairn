@@ -36,11 +36,11 @@ option(OSCAIRN_ROLAND_FANTOM0 "Read a Roland FANTOM-0's panel and keys in the en
 # over the toolchain's -O2: the device's cores run the engine thread's code about 2.4 times faster. The app's
 # own sources and the plugins keep the build's level; no floating-point option changes.
 option(OSCAIRN_AUDIO_O3 "Compile the audio path at -O3" OFF)
-# Everything that still needs POSIX (RFC 0041): the plugin host, its worker and scanner, the engine and control libraries
-# with their tests and tools, hosts/ and devices/. Off, the build is the CLAP host (core/clap-host), the hardware
-# services, the Rust engine core and samplepack, and the first-party plugins: what builds with MSVC so far, as the
-# Windows CI job builds it. On by default; off only until RFC 0041 step 1 ports these.
-option(OSCAIRN_POSIX_HOST "Build the parts not yet ported to Windows (RFC 0041): the plugin host, engine, control, hosts/ and devices/" ON)
+# Everything that still needs POSIX (RFC 0041): the plugin worker and scanner, the control library with its tests and
+# tools, the CLAP tools, hosts/ and devices/. Off, the build is what builds with MSVC so far, as the Windows CI job builds
+# it: the Rust CLAP host and engine core, the plugin host and engine (plugins in the engine's process) with their tests,
+# the hardware services, samplepack and the first-party plugins. On by default; off only until RFC 0041 ports these.
+option(OSCAIRN_POSIX_HOST "Build the parts not yet ported to Windows (RFC 0041): the plugin worker, control, hosts/ and devices/" ON)
 set(OSCAIRN_LV2_EXAMPLE_DIR "" CACHE PATH "Optional upstream LV2 example bundles for integration tests")
 set(OSCAIRN_LV2_SOURCE_DIR "" CACHE PATH "Optional LV2 source checkout for unmodified eg-sampler Worker tests")
 
@@ -103,16 +103,20 @@ set(oscairn_test_home "${CMAKE_BINARY_DIR}/test-home")
 set(oscairn_test_data "${CMAKE_BINARY_DIR}/test-data")
 # Rust's tools keep their toolchains and crate registry under HOME: point them at the real ones, resolved
 # here (configure runs with the real HOME), offline and never installing a toolchain, so a test that
-# runs cargo finds them and writes nothing into the fake home.
+# runs cargo finds them and writes nothing into the fake home. Windows has no HOME: rustup's home is the user's profile there.
+set(oscairn_user_home "$ENV{HOME}")
+if(WIN32 AND oscairn_user_home STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{USERPROFILE}" oscairn_user_home)
+endif()
 if(DEFINED ENV{CARGO_HOME} AND NOT "$ENV{CARGO_HOME}" STREQUAL "")
     set(oscairn_cargo_home "$ENV{CARGO_HOME}")
 else()
-    set(oscairn_cargo_home "$ENV{HOME}/.cargo")
+    set(oscairn_cargo_home "${oscairn_user_home}/.cargo")
 endif()
 if(DEFINED ENV{RUSTUP_HOME} AND NOT "$ENV{RUSTUP_HOME}" STREQUAL "")
     set(oscairn_rustup_home "$ENV{RUSTUP_HOME}")
 else()
-    set(oscairn_rustup_home "$ENV{HOME}/.rustup")
+    set(oscairn_rustup_home "${oscairn_user_home}/.rustup")
 endif()
 function(oscairn_isolate_tests dir)
     get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)

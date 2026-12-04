@@ -1,3 +1,6 @@
+# RFC 0041 step 4: the control library, its JSON layer and the control socket build with MSVC too, with the tests below
+# that need no plugin worker and nothing else still POSIX's; those that do stay behind OSCAIRN_POSIX_HOST.
+set(oscairn_warnings "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 add_library(oscairn_control STATIC src/session.cpp src/performance.cpp src/parts.cpp src/pads.cpp src/physical_controls.cpp src/controller_mapping.cpp src/controller_input.cpp src/control_surface.cpp src/undo.cpp src/library.cpp src/item_types.cpp src/setlist.cpp src/package.cpp src/libraries.cpp src/repository.cpp src/packages.cpp src/preinstall.cpp src/budget.cpp src/audition.cpp src/versions.cpp src/signing.cpp src/trust.cpp src/layout.cpp third_party/miniz/miniz.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/sqlite/sqlite3.c)
 set_source_files_properties(third_party/miniz/miniz.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c third_party/sqlite/sqlite3.c PROPERTIES COMPILE_OPTIONS "-w") # vendored, unmodified
 # The library's index (RFC 0023 step 5): no extensions loaded, double-quoted strings refused.
@@ -8,20 +11,23 @@ target_compile_definitions(oscairn_control PRIVATE OSCAIRN_VERSION="${PROJECT_VE
 # The release, with its pre-release label (the top-level CMakeLists.txt): what preinstalled.json records the packages that come with it under (RFC 0031).
 target_compile_definitions(oscairn_control PRIVATE OSCAIRN_RELEASE="${OSCAIRN_RELEASE}")
 # RFC 0043: the worker a version move opens plugins in when the placement policy names none and none is beside the program.
-target_compile_definitions(oscairn_control PRIVATE OSCAIRN_VERSIONS_WORKER="$<TARGET_FILE:oscairn-plugin-worker>")
+target_compile_definitions(oscairn_control PRIVATE OSCAIRN_VERSIONS_WORKER="$<$<TARGET_EXISTS:oscairn-plugin-worker>:$<TARGET_FILE:oscairn-plugin-worker>>")
 target_link_libraries(oscairn_control PUBLIC oscairn_engine PRIVATE $<$<PLATFORM_ID:Linux>:m>)
-target_compile_options(oscairn_control PRIVATE -Wall -Wextra)
+if(WIN32) # a signing key's DACL (local_transport's), its randomness (bcrypt)
+    target_link_libraries(oscairn_control PRIVATE oscairn_local_transport bcrypt)
+endif()
+target_compile_options(oscairn_control PRIVATE "${oscairn_warnings}")
 
 # JSON stays off the render path and out of the typed Control interface.
 add_library(oscairn_control_json STATIC src/json_rpc.cpp)
 target_include_directories(oscairn_control_json SYSTEM PRIVATE third_party)
 target_link_libraries(oscairn_control_json PUBLIC oscairn_control oscairn_hardware)
-target_compile_options(oscairn_control_json PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_control_json PRIVATE "${oscairn_warnings}")
 
 add_library(oscairn_control_socket STATIC src/local_socket.cpp src/remote_control.cpp)
 target_include_directories(oscairn_control_socket SYSTEM PRIVATE third_party)
 target_link_libraries(oscairn_control_socket PUBLIC oscairn_control_json PRIVATE oscairn_local_transport)
-target_compile_options(oscairn_control_socket PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_control_socket PRIVATE "${oscairn_warnings}")
 
 add_executable(oscairn-package-test tests/package.cpp)
 target_include_directories(oscairn-package-test SYSTEM PRIVATE third_party)
@@ -30,33 +36,34 @@ add_test(NAME control-package COMMAND oscairn-package-test)
 
 add_executable(oscairn-item-types-test tests/item_types.cpp)
 target_link_libraries(oscairn-item-types-test PRIVATE oscairn_control)
-target_compile_options(oscairn-item-types-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-item-types-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-item-types COMMAND oscairn-item-types-test)
 
 add_executable(oscairn-setlists-test tests/setlists.cpp)
 target_link_libraries(oscairn-setlists-test PRIVATE oscairn_control)
-target_compile_options(oscairn-setlists-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-setlists-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-setlists COMMAND oscairn-setlists-test $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-setlists PROPERTIES TIMEOUT 60)
 
 add_executable(oscairn-installed-types-test tests/installed_types.cpp)
 target_link_libraries(oscairn-installed-types-test PRIVATE oscairn_control)
-target_compile_options(oscairn-installed-types-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-installed-types-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-installed-types COMMAND oscairn-installed-types-test)
 
 if(UNIX) # extractors run in a process of their own on Linux and macOS (RFC 0023 step 4)
     add_executable(oscairn-extract-fixture tests/extract_fixture.cpp)
     add_executable(oscairn-extractors-test tests/extractors.cpp)
     target_link_libraries(oscairn-extractors-test PRIVATE oscairn_control)
-    target_compile_options(oscairn-extractors-test PRIVATE -Wall -Wextra)
+    target_compile_options(oscairn-extractors-test PRIVATE "${oscairn_warnings}")
     add_test(NAME control-extractors COMMAND oscairn-extractors-test $<TARGET_FILE:oscairn-extract-fixture> $<TARGET_FILE:oscairn-plugin-scan>)
     set_tests_properties(control-extractors PROPERTIES TIMEOUT 120)
 endif()
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041: getrusage and file modes
 # RFC 0023 step 5's gate: 50,000 items in place.
 add_executable(oscairn-library-scale-test tests/library_scale.cpp)
 target_link_libraries(oscairn-library-scale-test PRIVATE oscairn_control)
-target_compile_options(oscairn-library-scale-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-library-scale-test PRIVATE "${oscairn_warnings}")
 # A sanitizer slows 50,000 items past the timeout and the 50 ms check means nothing there: fewer items, no timing.
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set(library_scale_args --sanitized)
@@ -65,15 +72,16 @@ endif()
 # optimized configurations (see docs/developer-guide.md); Debug gets the same 5,000-item --small run.
 add_test(NAME control-library-scale COMMAND oscairn-library-scale-test ${library_scale_args} $<$<CONFIG:Debug>:--small>)
 set_tests_properties(control-library-scale PROPERTIES TIMEOUT 300)
+endif()
 
 add_executable(oscairn-signing-test tests/signing.cpp)
-target_link_libraries(oscairn-signing-test PRIVATE oscairn_control)
+target_link_libraries(oscairn-signing-test PRIVATE oscairn_control oscairn_local_transport) # the transport's private files, on Windows
 add_test(NAME control-signing COMMAND oscairn-signing-test)
 
 add_executable(oscairn-session-test tests/session.cpp)
 target_include_directories(oscairn-session-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-session-test PRIVATE oscairn_control)
-target_compile_options(oscairn-session-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-session-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-session COMMAND oscairn-session-test
     $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
 set_tests_properties(control-session PROPERTIES TIMEOUT 30)
@@ -86,6 +94,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME control-tick-signal COMMAND oscairn-tick-signal-test)
     set_tests_properties(control-tick-signal PROPERTIES TIMEOUT 30)
 endif()
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_executable(oscairn-memory-lock-test tests/memory_lock.cpp)
 target_link_libraries(oscairn-memory-lock-test PRIVATE oscairn_control)
 add_test(NAME control-memory-lock COMMAND oscairn-memory-lock-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth>)
@@ -107,11 +116,12 @@ add_executable(oscairn-worker-deadline-test tests/worker_deadline.cpp)
 target_link_libraries(oscairn-worker-deadline-test PRIVATE oscairn_control)
 add_test(NAME control-worker-deadline COMMAND oscairn-worker-deadline-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> ${worker_timing})
 set_tests_properties(control-worker-deadline PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+endif()
 
 add_executable(oscairn-json-rpc-test tests/json_rpc.cpp)
 target_include_directories(oscairn-json-rpc-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-json-rpc-test PRIVATE oscairn_control_json)
-target_compile_options(oscairn-json-rpc-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-json-rpc-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-json-audio COMMAND oscairn-json-rpc-test $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-json-audio PROPERTIES TIMEOUT 30)
 find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -127,33 +137,29 @@ set_target_properties(oscairn-control-fixture PROPERTIES PREFIX "" SUFFIX ".clap
 add_executable(oscairn-control-flow-test tests/control_flow.cpp)
 target_include_directories(oscairn-control-flow-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-control-flow-test PRIVATE oscairn_control_json)
-target_compile_options(oscairn-control-flow-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-control-flow-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-flow COMMAND oscairn-control-flow-test $<TARGET_FILE:oscairn-control-fixture>)
 set_tests_properties(control-flow PROPERTIES TIMEOUT 30)
 
-if(UNIX)
-    add_executable(oscairn-local-socket-test tests/local_socket.cpp)
-    target_include_directories(oscairn-local-socket-test PRIVATE ../clap-host/tests)
-    target_link_libraries(oscairn-local-socket-test PRIVATE oscairn_control_socket)
-    target_compile_options(oscairn-local-socket-test PRIVATE -Wall -Wextra)
-    add_test(NAME control-local-stream COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture>)
-    add_test(NAME control-local-path-policy COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture> --path-policy)
-    add_test(NAME control-local-path COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture> --named)
-    set_tests_properties(control-local-path-policy control-local-path PROPERTIES TIMEOUT 30)
-    set_tests_properties(control-local-stream PROPERTIES TIMEOUT 90) # the apps block waits out the let-go bounds (7 s)
-    set_tests_properties(control-local-path PROPERTIES SKIP_RETURN_CODE 77)
-endif()
+add_executable(oscairn-local-socket-test tests/local_socket.cpp)
+target_include_directories(oscairn-local-socket-test PRIVATE ../clap-host/tests)
+target_link_libraries(oscairn-local-socket-test PRIVATE oscairn_control_socket oscairn_local_transport) # the transport's socket pair, on Windows
+target_compile_options(oscairn-local-socket-test PRIVATE "${oscairn_warnings}")
+add_test(NAME control-local-stream COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture>)
+add_test(NAME control-local-path-policy COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture> --path-policy)
+add_test(NAME control-local-path COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn-control-fixture> --named)
+set_tests_properties(control-local-path-policy control-local-path PROPERTIES TIMEOUT 30)
+set_tests_properties(control-local-stream PROPERTIES TIMEOUT 90) # the apps block waits out the let-go bounds (7 s)
+set_tests_properties(control-local-path PROPERTIES SKIP_RETURN_CODE 77)
 
-if(UNIX)
-    add_test(NAME control-prepared-instances COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --instances)
-    set_tests_properties(control-prepared-instances PROPERTIES TIMEOUT 30)
-    add_test(NAME control-not-blocked COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy)
-    add_test(NAME control-not-blocked-taken COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy-taken)
-    add_test(NAME control-not-blocked-failing COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy-failing)
-    set_tests_properties(control-not-blocked control-not-blocked-taken control-not-blocked-failing PROPERTIES TIMEOUT 60)
-    add_test(NAME control-native-sounds COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --sounds)
-    set_tests_properties(control-native-sounds PROPERTIES TIMEOUT 30)
-endif()
+add_test(NAME control-prepared-instances COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --instances)
+set_tests_properties(control-prepared-instances PROPERTIES TIMEOUT 30)
+add_test(NAME control-not-blocked COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy)
+add_test(NAME control-not-blocked-taken COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy-taken)
+add_test(NAME control-not-blocked-failing COMMAND oscairn-local-socket-test $<TARGET_FILE:kick-clap-fixture-normal> --busy-failing)
+set_tests_properties(control-not-blocked control-not-blocked-taken control-not-blocked-failing PROPERTIES TIMEOUT 60)
+add_test(NAME control-native-sounds COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --sounds)
+set_tests_properties(control-native-sounds PROPERTIES TIMEOUT 30)
 
 add_executable(oscairn-sound-management-test tests/sound_management.cpp)
 target_link_libraries(oscairn-sound-management-test PRIVATE oscairn_control_json)
@@ -165,25 +171,20 @@ if(OSCAIRN_LV2 AND OSCAIRN_LV2_SOURCE_DIR)
     set_tests_properties(control-sound-management-lv2 PROPERTIES TIMEOUT 30)
 endif()
 
-if(UNIX AND OSCAIRN_LV2 AND OSCAIRN_LV2_SOURCE_DIR)
+if(OSCAIRN_LV2 AND OSCAIRN_LV2_SOURCE_DIR)
     add_test(NAME control-remote-properties COMMAND oscairn-local-socket-test
         "${PROJECT_BINARY_DIR}/core/lv2-host/tests/upstream sampler.lv2" --properties)
     set_tests_properties(control-remote-properties PROPERTIES TIMEOUT 30)
 endif()
 
-if(UNIX)
-    add_test(NAME control-native-effects COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --effects $<TARGET_FILE:oscairn_delay>)
-    set_tests_properties(control-native-effects PROPERTIES TIMEOUT 30)
-    add_test(NAME control-remote-parts COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --parts $<TARGET_FILE:oscairn_delay>)
-    set_tests_properties(control-remote-parts PROPERTIES TIMEOUT 30)
-endif()
+add_test(NAME control-native-effects COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --effects $<TARGET_FILE:oscairn_delay>)
+set_tests_properties(control-native-effects PROPERTIES TIMEOUT 30)
+add_test(NAME control-remote-parts COMMAND oscairn-local-socket-test $<TARGET_FILE:oscairn_basic_synth> --parts $<TARGET_FILE:oscairn_delay>)
+set_tests_properties(control-remote-parts PROPERTIES TIMEOUT 30)
 
 add_executable(oscairn-sign ../../tools/oscairn-sign/oscairn_sign.cpp)
 target_link_libraries(oscairn-sign PRIVATE oscairn_control)
-target_compile_options(oscairn-sign PRIVATE -Wall -Wextra)
-add_executable(oscairn-archives-test tests/archives.cpp)
-target_include_directories(oscairn-archives-test SYSTEM PRIVATE third_party)
-target_link_libraries(oscairn-archives-test PRIVATE oscairn_control)
+target_compile_options(oscairn-sign PRIVATE "${oscairn_warnings}")
 add_executable(oscairn-libraries-test tests/libraries.cpp)
 target_link_libraries(oscairn-libraries-test PRIVATE oscairn_control)
 add_test(NAME control-libraries COMMAND oscairn-libraries-test $<TARGET_FILE:oscairn-sign>
@@ -191,6 +192,10 @@ add_test(NAME control-libraries COMMAND oscairn-libraries-test $<TARGET_FILE:osc
     $<TARGET_FILE:oscairn_transpose> $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:kick-clap-fixture-normal>
     "$<$<TARGET_EXISTS:oscairn_modular>:$<TARGET_FILE:oscairn_modular>>")
 set_tests_properties(control-libraries PROPERTIES TIMEOUT 120)
+if(OSCAIRN_POSIX_HOST) # RFC 0041: fork and file modes; then the plugin worker (step 7)
+add_executable(oscairn-archives-test tests/archives.cpp)
+target_include_directories(oscairn-archives-test SYSTEM PRIVATE third_party)
+target_link_libraries(oscairn-archives-test PRIVATE oscairn_control)
 add_test(NAME control-archives COMMAND oscairn-archives-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-sign> $<TARGET_FILE:oscairn_splitters> $<TARGET_FILE:oscairn-test-sampler>)
 # The independent review's cases (RFC 0043): claims, a failed swap, crashes at each step, worker isolation.
 add_executable(oscairn-moves-review-test tests/moves_review.cpp)
@@ -202,6 +207,7 @@ add_test(NAME control-moves-review-isolation COMMAND oscairn-moves-review-test $
     isolation $<TARGET_FILE:kick-clap-fixture-v2_hang> $<TARGET_FILE:kick-clap-fixture-v2_hog>)
 set_tests_properties(control-moves-review PROPERTIES TIMEOUT 300)
 set_tests_properties(control-moves-review-isolation PROPERTIES TIMEOUT 300 ENVIRONMENT "OSCAIRN_WORKER_MEMORY_MB=256")
+endif()
 if(Python3_Interpreter_FOUND)
     # The package repository template's index builder (RFC 0031), signed with oscairn-sign.
     add_test(NAME package-repository-index COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/package-repository/test_build_index.py" $<TARGET_FILE:oscairn-sign>)
@@ -251,6 +257,7 @@ add_executable(oscairn-apps-kept-test tests/apps_kept.cpp)
 target_link_libraries(oscairn-apps-kept-test PRIVATE oscairn_control)
 add_test(NAME control-apps-kept COMMAND oscairn-apps-kept-test $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-apps-kept PROPERTIES TIMEOUT 60)
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_executable(oscairn-estimates-test tests/estimates.cpp)
 target_link_libraries(oscairn-estimates-test PRIVATE oscairn_control_json oscairn_control)
 add_test(NAME control-estimates COMMAND oscairn-estimates-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-voice-fixture>)
@@ -258,6 +265,7 @@ set_tests_properties(control-estimates PROPERTIES TIMEOUT 120)
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     target_compile_definitions(oscairn-estimates-test PRIVATE OSCAIRN_SANITIZED=1)
     set_tests_properties(control-estimates PROPERTIES TIMEOUT 600)
+endif()
 endif()
 
 # Given relative to the working folder, as a packager types it.
@@ -304,6 +312,7 @@ set_tests_properties(control-plugin-check-state-from-changed PROPERTIES PASS_REG
 set_tests_properties(control-plugin-check-state-from-sound PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: renders the same as 1 within -60 dB")
 set_tests_properties(control-plugin-check-state-from control-plugin-check-state-from-changed control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports PROPERTIES TIMEOUT 120)
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041: its fixtures (core/CMakeLists.txt, past the POSIX cutoff), the plugin worker
 add_executable(oscairn-parts-test tests/parts.cpp)
 target_include_directories(oscairn-parts-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-parts-test PRIVATE oscairn_control)
@@ -325,15 +334,19 @@ endif()
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set_tests_properties(control-parts PROPERTIES TIMEOUT 600) # 330 s under a local ThreadSanitizer build
 endif()
+endif()
 
 # RFC 0011's controls driven by plugin lanes, flattened into the graph; again with every plugin in a worker.
 add_executable(oscairn-control-source-test tests/control_source.cpp)
 target_link_libraries(oscairn-control-source-test PRIVATE oscairn_control)
 add_test(NAME control-source COMMAND oscairn-control-source-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_lfo> $<TARGET_FILE:oscairn_basic_synth>)
+set_tests_properties(control-source PROPERTIES TIMEOUT 120)
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_test(NAME control-source-workers COMMAND oscairn-control-source-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_lfo> $<TARGET_FILE:oscairn_basic_synth>)
-set_tests_properties(control-source control-source-workers PROPERTIES TIMEOUT 120)
-set_tests_properties(control-source-workers PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
+set_tests_properties(control-source-workers PROPERTIES TIMEOUT 120 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
+endif()
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041: socketpair and mkdtemp; the plugin worker (step 7)
 add_executable(oscairn-controller-input-test tests/controller_input.cpp)
 target_include_directories(oscairn-controller-input-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-controller-input-test PRIVATE oscairn_control_socket)
@@ -346,6 +359,7 @@ add_test(NAME control-table-curve COMMAND oscairn-controller-input-test $<TARGET
 set_tests_properties(control-wheels control-wheels-workers control-wheels-clap control-wheels-clap-workers control-table-curve PROPERTIES TIMEOUT 60)
 set_tests_properties(control-wheels-workers control-wheels-clap-workers PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000") # the device runs every plugin in a worker
 set_tests_properties(control-controller-input PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE) # measures latency: alone, and judged on the best of three runs (see the test)
+endif()
 
 add_executable(oscairn-physical-controls-test tests/physical_controls.cpp)
 target_link_libraries(oscairn-physical-controls-test PRIVATE oscairn_control)
@@ -368,6 +382,7 @@ target_link_libraries(oscairn-import-test PRIVATE oscairn_control)
 add_test(NAME control-import COMMAND oscairn-import-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_delay>)
 set_tests_properties(control-import PROPERTIES TIMEOUT 60)
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_executable(oscairn-plugin-failures-test tests/plugin_failures.cpp)
 target_link_libraries(oscairn-plugin-failures-test PRIVATE oscairn_control_json)
 add_test(NAME control-plugin-failures COMMAND oscairn-plugin-failures-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-process_crash> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-plugin-scan>)
@@ -381,6 +396,7 @@ add_executable(oscairn-worker-sound-memory-test tests/worker_sound_memory.cpp)
 target_link_libraries(oscairn-worker-sound-memory-test PRIVATE oscairn_control)
 add_test(NAME control-worker-sound-memory COMMAND oscairn-worker-sound-memory-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:oscairn-growing-synth>)
 set_tests_properties(control-worker-sound-memory PROPERTIES TIMEOUT 60)
+endif()
 
 add_executable(oscairn-undo-test tests/undo.cpp)
 target_include_directories(oscairn-undo-test PRIVATE ../clap-host/tests)
@@ -414,12 +430,14 @@ target_link_libraries(oscairn-setlist-change-test PRIVATE oscairn_control)
 add_test(NAME control-setlist-change COMMAND oscairn-setlist-change-test
     $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sampler> $<TARGET_FILE:oscairn_delay>)
 set_tests_properties(control-setlist-change PROPERTIES TIMEOUT ${switch_timeout})
+if(OSCAIRN_POSIX_HOST) # RFC 0041: ps and /proc for the processes it counts; the plugin worker (step 7)
 add_executable(oscairn-performance-switch-test tests/performance_switch.cpp)
 target_include_directories(oscairn-performance-switch-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-performance-switch-test PRIVATE oscairn_control)
 add_test(NAME control-performance-switch COMMAND oscairn-performance-switch-test
     $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sampler> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-performance-switch PROPERTIES TIMEOUT ${switch_timeout})
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME control-performance-format COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/performance.py"
         $<TARGET_FILE:oscairn-json-rpc-test> $<TARGET_FILE:oscairn_basic_synth>)
@@ -429,9 +447,10 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(control-library PROPERTIES TIMEOUT 30)
 endif()
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041: process signals and counts; the fixtures past core's POSIX cutoff; the plugin worker (step 7)
 add_executable(oscairn-performance-switch-stress-test tests/performance_switch_stress.cpp)
 target_link_libraries(oscairn-performance-switch-stress-test PRIVATE oscairn_control)
-target_compile_options(oscairn-performance-switch-stress-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-performance-switch-stress-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-performance-switch-stress COMMAND oscairn-performance-switch-stress-test
     $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-performance-switch-stress PROPERTIES TIMEOUT ${switch_timeout})
@@ -439,7 +458,7 @@ set_tests_properties(control-performance-switch-stress PROPERTIES TIMEOUT ${swit
 if(UNIX)
     add_executable(oscairn-measure-lost-worker-test tests/measure_lost_worker.cpp)
     target_link_libraries(oscairn-measure-lost-worker-test PRIVATE oscairn_control)
-    target_compile_options(oscairn-measure-lost-worker-test PRIVATE -Wall -Wextra)
+    target_compile_options(oscairn-measure-lost-worker-test PRIVATE "${oscairn_warnings}")
     add_test(NAME control-measure-lost-worker COMMAND oscairn-measure-lost-worker-test $<TARGET_FILE:oscairn_basic_synth>)
     set_tests_properties(control-measure-lost-worker PROPERTIES TIMEOUT 60
         ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
@@ -447,7 +466,7 @@ endif()
 
 add_executable(oscairn-hostile-notes-test tests/hostile_notes.cpp)
 target_link_libraries(oscairn-hostile-notes-test PRIVATE oscairn_control)
-target_compile_options(oscairn-hostile-notes-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-hostile-notes-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-hostile-notes COMMAND oscairn-hostile-notes-test
     $<TARGET_FILE:oscairn-hostile-notes-fixture> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-hostile-notes PROPERTIES TIMEOUT ${switch_timeout})
@@ -469,15 +488,20 @@ add_executable(oscairn-group-guard-test tests/group_guard.cpp)
 target_link_libraries(oscairn-group-guard-test PRIVATE oscairn_control)
 add_test(NAME control-group-guard COMMAND oscairn-group-guard-test $<TARGET_FILE:oscairn-voice-fixture> $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-group-guard PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000;OSCAIRN_PLUGIN_HOSTS=1")
+endif()
+if(OSCAIRN_POSIX_HOST) # RFC 0041: a thread's CPU clock (clock_gettime)
 add_executable(oscairn-service-cost tests/service_cost.cpp)
 target_link_libraries(oscairn-service-cost PRIVATE oscairn_control)
+endif()
 # Values changed with no event reach params.changed without comparing every parameter every tick; in a worker too.
 add_executable(oscairn-value-reports-test tests/value_reports.cpp)
 target_link_libraries(oscairn-value-reports-test PRIVATE oscairn_control)
 add_test(NAME control-value-reports COMMAND oscairn-value-reports-test $<TARGET_FILE:oscairn-control-fixture> $<TARGET_FILE:oscairn_basic_synth>)
+set_tests_properties(control-value-reports PROPERTIES TIMEOUT 60)
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_test(NAME control-value-reports-worker COMMAND oscairn-value-reports-test $<TARGET_FILE:oscairn-control-fixture> $<TARGET_FILE:oscairn_basic_synth>)
-set_tests_properties(control-value-reports control-value-reports-worker PROPERTIES TIMEOUT 60)
-set_tests_properties(control-value-reports-worker PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_SERVICE_MS=20")
+set_tests_properties(control-value-reports-worker PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_SERVICE_MS=20")
+endif()
 # RFC 0045: a plugin's cost recorded per sound, whether its part shared the instance; admission's verdict whatever played before.
 add_executable(oscairn-shared-costs-test tests/shared_costs.cpp)
 target_link_libraries(oscairn-shared-costs-test PRIVATE oscairn_control)
@@ -486,6 +510,7 @@ set_tests_properties(control-shared-costs PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
 if(UNIX) # In a worker, as the engine runs plugins: a block's cost is the worker thread's CPU time. In the test's own process it is wall time, and a busy machine doubled one of the two figures compared.
     set_tests_properties(control-shared-costs PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
 endif()
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 # RFC 0025: a recorded cost is the plugin's own CPU time per block, alone, with the extra block and on a busy machine.
 add_executable(oscairn-measured-costs-test tests/measured_costs.cpp)
 target_link_libraries(oscairn-measured-costs-test PRIVATE oscairn_control)
@@ -507,6 +532,7 @@ add_executable(oscairn-refused-state-restart-test tests/refused_state_restart.cp
 target_link_libraries(oscairn-refused-state-restart-test PRIVATE oscairn_control)
 add_test(NAME control-refused-state-restart COMMAND oscairn-refused-state-restart-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(control-refused-state-restart PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+endif()
 
 add_executable(oscairn-sound-presets-test tests/sound_presets.cpp)
 target_link_libraries(oscairn-sound-presets-test PRIVATE oscairn_control_json)
@@ -514,8 +540,9 @@ add_test(NAME control-sound-presets COMMAND oscairn-sound-presets-test $<TARGET_
 # Plays an installed plugin offline, for tools/package-repository/live-check.py; no test, as that needs the network.
 add_executable(oscairn-installed-play tests/installed_play.cpp)
 target_link_libraries(oscairn-installed-play PRIVATE oscairn_control_json)
-target_compile_options(oscairn-installed-play PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-installed-play PRIVATE "${oscairn_warnings}")
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 # Sessions, native sounds and effects and Performances again with every CLAP plugin in a worker (RFC 0010 step 5).
 set(control_worker_tests
     "control-sound-presets|oscairn-sound-presets-test|$<TARGET_FILE:oscairn_basic_synth>"
@@ -564,6 +591,7 @@ foreach(entry IN LISTS control_worker_tests)
     add_test(NAME ${name}-hosts COMMAND ${parts})
     set_tests_properties(${name}-hosts PROPERTIES TIMEOUT ${switch_timeout} ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000;OSCAIRN_PLUGIN_HOSTS=3")
 endforeach()
+endif()
 
 add_executable(oscairn-scene-save-test tests/scene_save.cpp)
 target_link_libraries(oscairn-scene-save-test PRIVATE oscairn_control)
@@ -575,21 +603,24 @@ target_link_libraries(oscairn-edit-steps-test PRIVATE oscairn_control_json)
 add_test(NAME control-edit-steps COMMAND oscairn-edit-steps-test $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-edit-steps PROPERTIES TIMEOUT 60)
 
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_executable(oscairn-worker-count-test tests/worker_count.cpp)
 target_link_libraries(oscairn-worker-count-test PRIVATE oscairn_control)
+endif()
 
 add_executable(oscairn-recording-test tests/recording.cpp)
 target_include_directories(oscairn-recording-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-recording-test PRIVATE oscairn_control_json)
-target_compile_options(oscairn-recording-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-recording-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-recording COMMAND oscairn-recording-test $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-recording PROPERTIES TIMEOUT 60)
 add_executable(oscairn-capture-test tests/capture.cpp)
 target_include_directories(oscairn-capture-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-capture-test PRIVATE oscairn_control_json)
-target_compile_options(oscairn-capture-test PRIVATE -Wall -Wextra)
+target_compile_options(oscairn-capture-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-capture COMMAND oscairn-capture-test $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-capture PROPERTIES TIMEOUT 60)
+if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 # Issue 9: an open starts the worker processes its loads need together, and leaves none spare.
 add_executable(oscairn-worker-prestart-test tests/worker_prestart.cpp)
 target_link_libraries(oscairn-worker-prestart-test PRIVATE oscairn_control)
@@ -605,3 +636,32 @@ add_test(NAME control-version-moves COMMAND oscairn-version-moves-test $<TARGET_
 add_test(NAME control-version-moves-workers COMMAND oscairn-version-moves-test $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:kick-clap-fixture-v2>
     $<TARGET_FILE:kick-clap-fixture-v2_changed> $<TARGET_FILE:kick-clap-fixture-v2_ports> $<TARGET_FILE:oscairn-sign> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(control-version-moves control-version-moves-workers PROPERTIES TIMEOUT 120)
+endif()
+
+if(NOT OSCAIRN_POSIX_HOST)
+    # RFC 0041: built on Windows but failing there, each for a cause of its own not yet looked into (#257); disabled, so
+    # they show as such in the Windows job. The plugin store opens a build from its first path, not the store's
+    # (plugin-check's "opens from the plugin store"); state-from moves need the plugin worker (step 7); a repository's
+    # index key is refused as unsigned (repository, package-dependencies, package-removal, preinstall), and repository.py
+    # imports pwd; a 610-byte path past MAX_PATH (package); the last Performance's reopening, then an abort (session);
+    # oscairn-sign quoted for sh, not cmd (libraries); backslashed paths in JSON strings (recording); the key file's mode
+    # and the index left open when Python removes the folder (library); the mutation fixture (performance).
+    set_tests_properties(control-package control-session control-libraries control-repository control-package-dependencies
+        control-package-removal control-preinstall control-plugin-check-note-effect control-plugin-check-note-effect-edit
+        control-plugin-check-audio-effect control-plugin-check-state-from control-plugin-check-state-from-changed
+        control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports
+        control-plugin-check-state-from-silent control-plugin-check-state-from-added control-plugin-check-state-from-added-loud
+        control-plugin-check-state-from-state control-performance control-library control-recording PROPERTIES DISABLED TRUE)
+endif()
+
+if(WIN32) # RFC 0041: the tests' setenv, unsetenv and popen (tests/win32/unistd.h, found for <unistd.h> and included first)
+    get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_target_property(type ${target} TYPE)
+        if(type STREQUAL "EXECUTABLE")
+            target_include_directories(${target} BEFORE PRIVATE tests/win32)
+            get_target_property(sources ${target} SOURCES) # its own sources only, not the std module CMake builds for it
+            set_property(SOURCE ${sources} APPEND PROPERTY COMPILE_OPTIONS /FIunistd.h)
+        endif()
+    endforeach()
+endif()

@@ -17,6 +17,7 @@
 #include <clap/ext/tail.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -42,7 +43,12 @@ namespace
     }
 
 
-    const clap_host_t host = {CLAP_VERSION, nullptr, "oscairn-clap-shell-test", "Oscairn", "", "1", [](const clap_host_t*, const char*) -> const void* { return nullptr; }, [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
+    std::atomic<int> valueRescans{0}; // the plugin's requests to reread its parameters' values
+    const clap_host_params_t hostParams = {[](const clap_host_t*, clap_param_rescan_flags flags) { if(flags & CLAP_PARAM_RESCAN_VALUES) ++valueRescans; },
+                                           [](const clap_host_t*, clap_id, clap_param_clear_flags) {}, [](const clap_host_t*) {}};
+    const clap_host_t host = {CLAP_VERSION, nullptr, "oscairn-clap-shell-test", "Oscairn", "", "1",
+                              [](const clap_host_t*, const char* id) -> const void* { return std::strcmp(id, CLAP_EXT_PARAMS) ? nullptr : &hostParams; },
+                              [](const clap_host_t*) {}, [](const clap_host_t*) {}, [](const clap_host_t*) {}};
 
     // The events of one block, in the order given (sorted by time).
     union Event
@@ -338,7 +344,9 @@ int main(int argc, char** argv)
 
     Instance b;
     check(create(module, b), "a second instance is created");
+    const int rescansBefore = valueRescans;
     check(b.load(state), "it takes the saved state");
+    check(valueRescans == rescansBefore + 1, "a load asks the host to reread the parameters' values");
     const auto* paramsB = static_cast<const clap_plugin_params_t*>(b.plugin->get_extension(b.plugin, CLAP_EXT_PARAMS));
     check(paramsB && paramsB->get_value(b.plugin, 2, &value) && value == 0.25 && paramsB->get_value(b.plugin, 8, &value) && value == 1, "the parameters' values come back with it, at once");
     check(start(b, 44100), "activates at once after the state, while it loads"); // CLAP hosts activate in either order

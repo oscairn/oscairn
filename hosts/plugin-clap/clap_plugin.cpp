@@ -8,8 +8,9 @@
 //    State save waits for the control thread, except while a load runs: it then writes the state that load
 //    came from. init waits for the engine to start; destroy for a load in progress to end.
 //  - Notes are played as MIDI by channel, as on the device; note expressions are not used yet.
-//  - Parameters: the core's fixed list (the universal controls), automatable, IDs stable; never rescanned. A value
-//    from process() or flush() is played by the core's control thread at its next tick (5 ms), not at its frame.
+//  - Parameters: the core's fixed list (the universal controls), automatable, IDs stable. Only their values are
+//    rescanned, after a state load. A value from process() or flush() is played by the core's control thread at its
+//    next tick (5 ms), not at its frame.
 //  - Temporary, until the GUI (#304): OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at
 //    init, and a state loaded after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder
 //    (Config::bundledPlugins).
@@ -47,6 +48,8 @@ namespace
     struct Shell
     {
         clap_plugin_t plugin{};
+        const clap_host_t* host = nullptr;
+        const clap_host_params_t* hostParams = nullptr; // asked for at init: CLAP allows no host calls in create
         std::unique_ptr<Instance> instance;
         std::vector<uint8_t> loading;              // main thread: the state a load in progress came from
         std::array<MidiEvent, maxEvents> events{}; // audio thread: the block's events, then a slice's
@@ -104,6 +107,7 @@ namespace
     bool init(const clap_plugin_t* p)
     {
         auto& s = shell(p);
+        s.hostParams = static_cast<const clap_host_params_t*>(s.host->get_extension(s.host, CLAP_EXT_PARAMS));
         try
         {
             Config config;
@@ -286,6 +290,7 @@ namespace
         try { s.instance->setState(bytes); } // returns at once; bytes that are not a state throw, and nothing changes
         catch(const std::exception& e) { std::fprintf(stderr, "oscairn: %s\n", e.what()); return false; }
         s.loading = std::move(bytes);
+        if(s.hostParams) s.hostParams->rescan(s.host, CLAP_PARAM_RESCAN_VALUES); // setState set the values at once
         return true;
     }
     const clap_plugin_state_t stateExt = {stateSave, stateLoad};
@@ -303,10 +308,11 @@ namespace
 
     uint32_t factoryCount(const clap_plugin_factory_t*) { return 1; }
     const clap_plugin_descriptor_t* factoryDescriptor(const clap_plugin_factory_t*, uint32_t index) { return index == 0 ? &descriptor : nullptr; }
-    const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host_t*, const char* id)
+    const clap_plugin_t* factoryCreate(const clap_plugin_factory_t*, const clap_host_t* host, const char* id)
     {
-        if(!id || std::strcmp(id, descriptor.id)) return nullptr;
+        if(!host || !id || std::strcmp(id, descriptor.id)) return nullptr;
         auto* s = new Shell;
+        s->host = host;
         s->plugin = {&descriptor, s, init, destroy, activate, deactivate, startProcessing, stopProcessing, reset, process, extension, onMainThread};
         return &s->plugin;
     }

@@ -419,31 +419,6 @@ jobs:
         # The scanner tests deliberately crash and hang plugins in child processes.
         run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
 
-  clap-host-vectors:
-    # Until the C++ CLAP host's vectors for Linux are committed (core/clap-host/tests/vectors), this records them.
-    name: clap-host-vectors (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-      - name: Record
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target clap-host-vectors
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clap-host-vectors-${{ matrix.os }}
-          path: core/clap-host/tests/vectors/Linux-*
-
   cpp-reference-host-build:
     # The Rust CLAP host is the default and the jobs above build it; this builds the C++ reference host
     # (-DOSCAIRN_CLAP_HOST=cpp) and runs the tests that go through the engine, the worker and the host.

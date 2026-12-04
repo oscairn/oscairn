@@ -319,7 +319,7 @@ namespace oscairn
     private:
         bool open()
         {
-            if(sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) return false;
+            if(sqlite3_open_v2(reinterpret_cast<const char*>(file.u8string().c_str()), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) return false;
             sqlite3_busy_timeout(db, 2000); // another session's library on the same data folder (tests)
             auto single = [&](const char* sql) {
                 std::string out;

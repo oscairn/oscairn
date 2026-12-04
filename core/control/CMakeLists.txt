@@ -642,7 +642,8 @@ if(WIN32) # RFC 0041: the tests' setenv, unsetenv and popen (tests/win32/unistd.
         get_target_property(type ${target} TYPE)
         if(type STREQUAL "EXECUTABLE")
             target_include_directories(${target} BEFORE PRIVATE tests/win32)
-            target_compile_options(${target} PRIVATE /FIunistd.h)
+            get_target_property(sources ${target} SOURCES) # its own sources only, not the std module CMake builds for it
+            set_property(SOURCE ${sources} APPEND PROPERTY COMPILE_OPTIONS /FIunistd.h)
         endif()
     endforeach()
 endif()

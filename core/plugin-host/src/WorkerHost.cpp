@@ -24,15 +24,19 @@
 #include <map>
 #include <set>
 #include <mutex>
-#include <poll.h>
+#include <thread>
+#include <string_view>
+#include <unordered_map>
+#ifdef _WIN32
+#include "local_transport.h"
+#include <psapi.h>
+#else
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
-#include <string_view>
-#include <unordered_map>
+#endif
 #ifdef __APPLE__
 #include <libproc.h>
 #include <mach/mach_time.h>
@@ -40,7 +44,16 @@
 #include <ctime>
 #endif
 
+#ifdef _WIN32
+// RFC 0041: waitpid's status on Windows is the worker's exit code. A crash is an exception's status (crashSignal reads the
+// signal back), a kill ours (TerminateProcess with 128 + the signal, as posix_win32.h's kill), anything else an exit.
+#define WNOHANG 1
+#define WIFSIGNALED(status) (oscairn::worker::crashSignal(static_cast<unsigned long>(unsigned(status))) != 0 || (status) == 128 + SIGKILL)
+#define WTERMSIG(status) ((status) == 128 + SIGKILL ? SIGKILL : oscairn::worker::crashSignal(static_cast<unsigned long>(unsigned(status))))
+#define WEXITSTATUS(status) (status)
+#else
 extern char** environ;
+#endif
 
 // The engine side's work per block (WorkerTiming's handed, copied, wakes, sleeps), counted only in the copy of the plugin
 // host engine-cost-budget builds (OSCAIRN_COST_COUNTERS): the engine carries no counting.
@@ -67,6 +80,85 @@ namespace oscairn
         // OSCAIRN_WORKER_REST (realtime.h's workerRest), read as the engine starts: 0 calls every worker every block, as
         // before resting; which of the others may rest, the graph says (Graph's rest call).
         const bool workerRest = worker::workerRest() != WorkerRest::never;
+
+#ifdef _WIN32
+        // RFC 0041: the workers started here by process ID, each with its handle, which waitpid, kill and usage go through
+        // (so an ID is never taken for another process's once reaped); waitpid closes it.
+        std::mutex children;
+        std::map<pid_t, HANDLE> childHandles; // under children
+        HANDLE childHandle(pid_t pid) { std::lock_guard lock(children); const auto at = childHandles.find(pid); return at == childHandles.end() ? nullptr : at->second; }
+        pid_t waitpid(pid_t pid, int* status, int options)
+        {
+            const HANDLE process = childHandle(pid);
+            if(!process) return -1;
+            if(WaitForSingleObject(process, options & WNOHANG ? 0 : INFINITE) != WAIT_OBJECT_0) return 0;
+            std::lock_guard lock(children);
+            DWORD code = 0; GetExitCodeProcess(process, &code); *status = int(code);
+            childHandles.erase(pid); CloseHandle(process);
+            return pid;
+        }
+        int kill(pid_t pid, int signal)
+        {
+            std::lock_guard lock(children);
+            const auto at = childHandles.find(pid);
+            if(at == childHandles.end()) return ::kill(pid, signal);
+            return TerminateProcess(at->second, 128 + UINT(signal)) ? 0 : -1;
+        }
+        // Every worker in one Job Object, which ends them as the engine ends (its handle, never closed, closes with the engine).
+        HANDLE workerJob()
+        {
+            static const HANDLE job = [] {
+                HANDLE j = CreateJobObjectW(nullptr, nullptr);
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if(j && !SetInformationJobObject(j, JobObjectExtendedLimitInformation, &limits, sizeof limits)) { CloseHandle(j); j = nullptr; }
+                if(!j) std::fprintf(stderr, "oscairn: no Job Object for the plugin workers (error %lu): they outlive the engine until their socket closes\n", GetLastError());
+                return j;
+            }();
+            return job;
+        }
+        // Started suspended, put in the job, then let go; its first argument the path it connects to (local::acceptChild).
+        // Inherits only its standard handles. shortcut: the paths go through the ANSI code page (std::filesystem's), as the
+        // worker's argv comes back: an ASCII install and temporary folder until a non-ASCII one is tried.
+        PROCESS_INFORMATION startWorker(const std::string& program, const std::string& path, const std::string& limit, const std::string& slot)
+        {
+            std::wstring line = L"\"" + std::filesystem::path(program).wstring() + L"\" \"" + std::filesystem::path(path).wstring() + L"\" " +
+                                std::filesystem::path(limit).wstring() + L" " + std::filesystem::path(slot).wstring();
+            STARTUPINFOEXW info{}; info.StartupInfo.cb = sizeof info;
+            std::vector<HANDLE> inherited;
+            HANDLE* standard[3]{&info.StartupInfo.hStdInput, &info.StartupInfo.hStdOutput, &info.StartupInfo.hStdError};
+            const DWORD which[3]{STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+            for(int i = 0; i < 3; ++i)
+                if(const HANDLE h = GetStdHandle(which[i]); h && h != INVALID_HANDLE_VALUE && DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), standard[i], 0, TRUE, DUPLICATE_SAME_ACCESS))
+                    inherited.push_back(*standard[i]);
+            if(!inherited.empty()) info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            SIZE_T size = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+            std::vector<char> attributes(size);
+            info.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+            const bool listed = InitializeProcThreadAttributeList(info.lpAttributeList, 1, 0, &size);
+            PROCESS_INFORMATION started{};
+            const bool ok = listed && (inherited.empty() || UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.data(), inherited.size() * sizeof(HANDLE), nullptr, nullptr))
+                && CreateProcessW(std::filesystem::path(program).c_str(), line.data(), nullptr, nullptr, !inherited.empty(),
+                                  CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | (GetConsoleWindow() ? 0 : CREATE_NO_WINDOW), nullptr, nullptr, &info.StartupInfo, &started);
+            const DWORD error = GetLastError();
+            if(listed) DeleteProcThreadAttributeList(info.lpAttributeList);
+            for(const HANDLE h : inherited) CloseHandle(h);
+            if(!ok) throw std::runtime_error("CreateProcess failed (error " + std::to_string(error) + ")");
+            if(const HANDLE job = workerJob(); job && !AssignProcessToJobObject(job, started.hProcess))
+                std::fprintf(stderr, "oscairn: plugin worker %lu not in the workers' Job Object (error %lu)\n", started.dwProcessId, GetLastError());
+            ResumeThread(started.hThread); CloseHandle(started.hThread);
+            return started;
+        }
+#endif
+        // SO_RCVTIMEO in seconds: a timeval, on Windows a DWORD of milliseconds.
+        void receiveTimeout(int socket, long seconds)
+        {
+#ifdef _WIN32
+            const DWORD ms = DWORD(seconds) * 1000; setsockopt(SOCKET(socket), SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&ms), sizeof ms);
+#else
+            timeval t{seconds, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+#endif
+        }
 
         uint32_t channels(const std::vector<kick::clap::Port>& ports) { uint32_t n = 0; for(const auto& p : ports) n += p.channels; return n; }
 
@@ -97,6 +189,17 @@ namespace oscairn
             mach_timebase_info_data_t base; mach_timebase_info(&base); // the times are in Mach ticks on Apple silicon
             u.memory = ri.ri_phys_footprint;
             u.cpu = double(ri.ri_user_time + ri.ri_system_time) * base.numer / base.denom * 1e-9;
+#elif defined(_WIN32)
+            // Its private commit (what it allocated, mapped files and the shared blocks not), as macOS's footprint; CPU in
+            // 100 ns units.
+            std::lock_guard lock(children); // the handle stays open while it is read (waitpid closes it under the same lock)
+            const auto at = childHandles.find(pid);
+            if(at == childHandles.end()) return u;
+            PROCESS_MEMORY_COUNTERS_EX m{}; m.cb = sizeof m;
+            if(GetProcessMemoryInfo(at->second, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m)) u.memory = m.PrivateUsage;
+            FILETIME created, exited, kernel, user;
+            const auto ticks = [](const FILETIME& t) { return double(uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime); };
+            if(GetProcessTimes(at->second, &created, &exited, &kernel, &user)) u.cpu = (ticks(kernel) + ticks(user)) * 1e-7;
 #else
             u.memory = workerOwnBytes(procText(pid, "statm"), startFile, uint64_t(sysconf(_SC_PAGESIZE)));
             // Nanoseconds; /proc's clock ticks are too coarse for a light plugin.
@@ -146,6 +249,7 @@ namespace oscairn
             static inline std::atomic<int> slots{0};
             bool alone = false; // a pool's host holding a group placed alone (RFC 0045's plugin groups); under the pool's mutex
             int bellFd = -1; Doorbell* bell = nullptr;
+            void* bellEvent = nullptr; // Windows: the doorbell's event (waitShared)
             // The worker's index of the node a crash or hang is put down to (UINT32_MAX: none), read as it failed.
             uint32_t blamed = UINT32_MAX; // under failureMutex
             const Engine* making = nullptr; // under control: the engine an effect context is being made from (reserve)
@@ -207,6 +311,12 @@ namespace oscairn
                 hangLimit = mode == ProcessingMode::Offline ? std::chrono::nanoseconds(std::chrono::seconds(10)) : std::chrono::nanoseconds(std::chrono::milliseconds(250));
                 setRate(rate);
                 records = std::filesystem::temp_directory_path() / ("oscairn-worker-" + std::to_string(getpid()) + "-" + std::to_string(counter.fetch_add(1)));
+#ifdef _WIN32
+                bellFd = newMapping(sizeof(Doorbell)); bellEvent = newEvent();
+                size_t bytes = sizeof(Doorbell);
+                void* memory = bellFd >= 0 && bellEvent ? mapView(bellFd, bytes) : nullptr;
+                if(!memory) { closeHandle(bellFd); if(bellEvent) CloseHandle(bellEvent); throw std::runtime_error("Cannot map a worker's doorbell"); }
+#else
                 const std::string name = "/osc-" + std::to_string(getpid()) + "-bell-" + std::to_string(counter.fetch_add(1));
                 {
                     std::lock_guard descriptors(descriptorMutex());
@@ -217,6 +327,7 @@ namespace oscairn
                 shm_unlink(name.c_str());
                 void* memory = ftruncate(bellFd, off_t(sizeof(Doorbell))) == 0 ? mmap(nullptr, sizeof(Doorbell), PROT_READ | PROT_WRITE, MAP_SHARED, bellFd, 0) : MAP_FAILED;
                 if(memory == MAP_FAILED) { close(bellFd); throw std::runtime_error("Cannot map a worker's doorbell"); }
+#endif
                 dirtyPages(memory, sizeof(Doorbell)); // no first write faults on the audio thread (Worker.h)
                 bell = new(memory) Doorbell();
             }
@@ -261,10 +372,10 @@ namespace oscairn
                 const bool asked = socket >= 0 && !failed.load();
                 if(asked)
                 {
-                    timeval t{1, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+                    receiveTimeout(socket, 1);
                     try { std::lock_guard lock(control); exchange(Writer().u8(uint8_t(Op::Shutdown)).data); } catch(const std::exception&) {}
                 }
-                if(socket >= 0) { close(socket); socket = -1; }
+                if(socket >= 0) { closeSocket(socket); socket = -1; }
                 if(pid > 0 && !reaped)
                 {
                     int status = 0;
@@ -275,7 +386,11 @@ namespace oscairn
                 leaveCgroup();
                 std::error_code ignored;
                 std::filesystem::remove_all(records, ignored);
+#ifdef _WIN32
+                munmap(bell, sizeof(Doorbell)); closeHandle(bellFd); CloseHandle(bellEvent);
+#else
                 munmap(bell, sizeof(Doorbell)); close(bellFd);
+#endif
             }
 
             // Starts a worker process with no plugin in it, its audio thread waiting at the doorbell. Under control.
@@ -284,6 +399,28 @@ namespace oscairn
             // start at once (prestartWorkers). Under control.
             void spawn()
             {
+#ifdef _WIN32
+                // No socketpair end to hand down: the worker connects to a listener of the moment, which takes it alone.
+                try
+                {
+                    std::string path;
+                    const auto listener = local::listenForChild(path);
+                    PROCESS_INFORMATION started{};
+                    try
+                    {
+                        std::lock_guard descriptors(descriptorMutex());
+                        started = startWorker(program, path, std::to_string(policyLimit), std::to_string(slot));
+                    }
+                    catch(...) { local::closeSocket(listener); DeleteFileW(std::filesystem::path(path).c_str()); throw; }
+                    try { socket = int(local::acceptChild(listener, path, started.dwProcessId, started.hProcess, 30'000)); }
+                    catch(...) { TerminateProcess(started.hProcess, 128 + SIGKILL); WaitForSingleObject(started.hProcess, INFINITE); CloseHandle(started.hProcess); throw; }
+                    u_long blocking = 0; ioctlsocket(SOCKET(socket), FIONBIO, &blocking); // SO_RCVTIMEO's timeouts are a blocking socket's
+                    pid = pid_t(started.dwProcessId);
+                    std::lock_guard lock(children);
+                    childHandles[pid] = started.hProcess;
+                }
+                catch(const std::exception& e) { socket = -1; pid = 0; throw std::runtime_error("Cannot start plugin worker " + program + ": " + e.what()); }
+#else
                 int pair[2];
                 int spawned = 0;
                 {
@@ -314,13 +451,17 @@ namespace oscairn
                     close(pair[1]);
                 }
                 if(spawned != 0) { close(socket); socket = -1; pid = 0; throw std::runtime_error("Cannot start plugin worker " + program); }
+#endif
                 reaped = false;
                 joinCgroup(); // before it loads anything, so the plugin is charged to its own cgroup
-                timeval t{replySeconds, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+                receiveTimeout(socket, replySeconds);
                 broken.store(false);
                 bell->sleeping.store(0); bell->rendering.store(UINT32_MAX); bell->serving.store(UINT32_MAX); bell->faulted.store(UINT32_MAX);
                 send(socket, Writer().u8(uint8_t(Op::Init)).f64(rate).u32(frames).u8(uint8_t(mode)).data);
                 sendDescriptor(socket, bellFd);
+#ifdef _WIN32
+                sendDescriptor(socket, int(intptr_t(bellEvent)));
+#endif
             }
             void started()
             {
@@ -333,8 +474,8 @@ namespace oscairn
             // then attaches it. A load gets the full 30 s, whatever the requests' timeout. Under control.
             Reader load(const std::string& path, const std::string& id, uint64_t memoryRoom)
             {
-                timeval start{std::max(30L, replySeconds), 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &start, sizeof start);
-                struct Shorter { int socket; long seconds; ~Shorter() { timeval t{seconds, 0}; setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t); } } shorter{socket, replySeconds};
+                receiveTimeout(socket, std::max(30L, replySeconds));
+                struct Shorter { int socket; long seconds; ~Shorter() { receiveTimeout(socket, seconds); } } shorter{socket, replySeconds};
                 return exchange(Writer().u8(uint8_t(Op::Load)).str(path).str(id).u64(memoryRoom).data, false);
             }
             // The worker's index of the node a failure is put down to (UINT32_MAX: none known), from its doorbell:
@@ -369,8 +510,7 @@ namespace oscairn
                 auto still = began; double cpu = usage(pid, 0).cpu;
                 for(;;)
                 {
-                    pollfd p{socket, POLLIN, 0};
-                    const int n = poll(&p, 1, 20);
+                    const int n = pollIn(socket, 20);
                     if(n > 0 || (n < 0 && errno != EINTR)) return; // a reply, the connection closed or an error: receive says which
                     const auto now = std::chrono::steady_clock::now();
                     bool moving = false;
@@ -578,6 +718,14 @@ namespace oscairn
                 const std::string name = "/osc-" + std::to_string(getpid()) + "-" + std::to_string(Process::counter.fetch_add(1));
                 try
                 {
+#ifdef _WIN32
+                    (void)name;
+                    shm_ = newMapping(bytes_); doneEvent_ = newEvent();
+                    if(shm_ < 0 || !doneEvent_) throw std::runtime_error("Cannot create worker shared memory");
+                    size_t mapped = bytes_;
+                    void* memory = mapView(shm_, mapped);
+                    if(!memory) throw std::runtime_error("Cannot map worker shared memory");
+#else
                     {
                         std::lock_guard descriptors(descriptorMutex());
                         shm_ = shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -594,6 +742,7 @@ namespace oscairn
 #endif
                     void* memory = mmap(nullptr, bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, shm_, 0);
                     if(memory == MAP_FAILED) throw std::runtime_error("Cannot map worker shared memory");
+#endif
                     dirtyPages(memory, bytes_); // no first write faults on the audio thread (Worker.h)
                     shared_ = new(memory) Shared();
                     inChannels_ = channels(inputs_); outChannels_ = channels(outputs_) + ring;
@@ -1389,12 +1538,20 @@ namespace oscairn
             {
                 send(process()->socket, Writer().u8(1).data);
                 sendDescriptor(process()->socket, shm_);
+#ifdef _WIN32
+                sendDescriptor(process()->socket, int(intptr_t(doneEvent_)));
+#endif
                 Process::expect(receive(process()->socket));
             }
             void release() noexcept
             {
                 if(shared_) { munmap(shared_, bytes_); shared_ = nullptr; }
+#ifdef _WIN32
+                closeHandle(shm_); shm_ = -1;
+                if(doneEvent_) { CloseHandle(doneEvent_); doneEvent_ = nullptr; }
+#else
                 if(shm_ >= 0) { close(shm_); shm_ = -1; }
+#endif
                 std::error_code ignored;
                 if(!record_.empty()) std::filesystem::remove_all(record_, ignored);
             }
@@ -1518,7 +1675,7 @@ namespace oscairn
                 // One doorbell for all the worker's nodes (RFC 0045): a system call only while its audio thread sleeps.
                 auto& bell = *process()->bell;
                 bell.ring.fetch_add(1, std::memory_order_seq_cst);
-                if(bell.sleeping.load(std::memory_order_seq_cst)) { wake(bell.ring); OSCAIRN_COUNT(wakes, 1); }
+                if(bell.sleeping.load(std::memory_order_seq_cst)) { wakeShared(bell.ring, process()->bellEvent); OSCAIRN_COUNT(wakes, 1); }
                 startedOutputs_ = outputs; startedChannels_ = no; startedFrames_ = frames; startedOffset_ = offset;
                 return true;
             }
@@ -1563,7 +1720,7 @@ namespace oscairn
                     OSCAIRN_COUNT(sleeps, 1);
                     s.waiting.store(1, std::memory_order_relaxed);
                     std::atomic_thread_fence(std::memory_order_seq_cst);
-                    const bool woke = waitWhileEqual(s.done, sequence_ - 1, left);
+                    const bool woke = waitShared(s.done, sequence_ - 1, left, doneEvent_);
                     s.waiting.store(0, std::memory_order_relaxed);
                     return woke;
                 };
@@ -1928,6 +2085,7 @@ namespace oscairn
             std::string windowTitle_; // the window the engine last opened, for a restarted worker; under control
             std::optional<uint64_t> activeOutputs_; // the output ports the engine last said it takes sound from, for a restarted worker
             int shm_ = -1;
+            void* doneEvent_ = nullptr; // Windows: done's event (waitShared)
             Shared* shared_ = nullptr; size_t bytes_ = 0;
             uint32_t capacity_ = 0;
             // The block's channel counts, the engine's own: the worker may write anything into the
@@ -2327,7 +2485,7 @@ namespace oscairn
             {
                 // A worker failed by a lost reply was killed but not yet reaped.
                 if(pid > 0 && !reaped) { kill(pid, SIGKILL); int status = 0; waitpid(pid, &status, 0); reaped = true; }
-                if(socket >= 0) { close(socket); socket = -1; }
+                if(socket >= 0) { closeSocket(socket); socket = -1; }
                 cpuBefore.store(cpuBefore.load() + cpu.exchange(0)); memory.store(0);
                 restarting = true;
                 struct Restarting { bool& flag; ~Restarting() { flag = false; } } guard{restarting};

@@ -18,12 +18,14 @@
 #include <thread>
 #include <vector>
 #include "../../test-support/relaxed.h"
+#ifndef _WIN32
 #include <sys/resource.h>
+#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
-#else
+#elif !defined(_WIN32)
 #include <pthread.h>
 #include <sched.h>
 #endif
@@ -31,8 +33,13 @@
 namespace
 {
     int failures = 0;
-    // Involuntary context switches of this process so far: the machine taking the processor from a thread of it.
+    // Involuntary context switches of this process so far: the machine taking the processor from a thread of it. Not counted
+    // on Windows, where the timing checks run only off CI (relaxed.h).
+#ifdef _WIN32
+    long switched() { return 0; }
+#else
     long switched() { rusage u{}; getrusage(RUSAGE_SELF, &u); return u.ru_nivcsw; }
+#endif
     void check(bool ok, const std::string& what) { if(!ok) { std::fprintf(stderr, "FAIL: %s\n", what.c_str()); ++failures; } }
 
     // The test thread plays the audio thread, with its real-time scheduling.
@@ -43,6 +50,8 @@ namespace
         const auto ticks = [&](double us) { return uint32_t(us * 1000.0 * base.denom / base.numer); };
         thread_time_constraint_policy_data_t policy{ticks(periodUs), ticks(periodUs * .5), ticks(periodUs * .9), 1};
         thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY, reinterpret_cast<thread_policy_t>(&policy), THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+#elif defined(_WIN32)
+        (void)periodUs; // its timing checked only off CI (relaxed.h)
 #else
         (void)periodUs; sched_param p{}; p.sched_priority = 70; pthread_setschedparam(pthread_self(), SCHED_FIFO, &p);
 #endif

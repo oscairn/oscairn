@@ -68,6 +68,14 @@ namespace oscairn::local
     /// Two connected, configured sockets. On Windows, which has no socketpair(), through a listener of the moment in
     /// this user's temporary folder whose accepted end is checked to be this process's.
     void socketPair(Socket (&ends)[2]);
+#ifdef _WIN32
+    /// A connection to a child process, which Windows cannot hand an end of a socket pair to: a listener of the moment at
+    /// `path` (made here, in this user's temporary folder) that the child, told the path, connects to. acceptChild takes
+    /// only a connection whose peer is `pid`, and gives up when `process` (its handle) exits or `timeoutMs` passes
+    /// (Timeout); the listener and its file are gone after it either way.
+    Socket listenForChild(std::string& path);
+    Socket acceptChild(Socket listener, const std::string& path, unsigned long pid, void* process, unsigned timeoutMs);
+#endif
     std::ptrdiff_t sendBytes(Socket socket, const char* bytes, size_t size);
     /// poll() over sockets; entries that are `none` are passed over. With no socket to look at it sleeps `timeoutMs`.
     int poll(pollfd* sockets, size_t count, int timeoutMs);

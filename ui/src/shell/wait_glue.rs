@@ -139,7 +139,7 @@ impl App {
         // The watchdog ticks only while something is out or being waited on, so the shell does not wake at rest.
         let needed = expected.is_some() || self.client.waiting(Request::waited_on).is_some();
         if needed && !self.watchdog.running() {
-            self.watchdog.start(slint::TimerMode::Repeated, Duration::from_millis(250), || with_app(|a| a.watch()));
+            self.watchdog.start(slint::TimerMode::Repeated, Duration::from_millis(250), later(|a| a.watch()));
         } else if !needed && self.watchdog.running() {
             self.watchdog.stop();
         }

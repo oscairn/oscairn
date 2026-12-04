@@ -335,7 +335,7 @@ impl Fixture {
         let (tx, events) = mpsc::channel();
         // The shell reads routing-view.txt as it starts; the test that toggles it (and puts it back) holds this meanwhile.
         let _routing_file = ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
-        shell::start(&screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
+        shell::start(0, &screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
@@ -1379,7 +1379,7 @@ fn against_the_real_engine() {
     };
     let screen = Screen::new();
     let (tx, events) = mpsc::channel();
-    shell::start(&screen.ui, engine.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
+    shell::start(0, &screen.ui, engine.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
         let _ = tx.send(e);
     })
     .unwrap();
@@ -1425,7 +1425,7 @@ fn session_setup_is_the_fantom_07s() {
     };
     let screen = Screen::new();
     let (tx, events) = mpsc::channel();
-    shell::start(&screen.ui, rust.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
+    shell::start(0, &screen.ui, rust.socket.clone(), &crate::profile::Profile::load(Some("fantom-07")).unwrap(), move |e| {
         let _ = tx.send(e);
     })
     .unwrap();

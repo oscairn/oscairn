@@ -118,6 +118,50 @@ fn the_tile_opens_the_rust_app() {
     assert_eq!(ui.get_screen(), 0);
 }
 
+// On a computer the tile opens Settings in a window of its own, once; closing it leaves the program running; a device has the
+// screen in its one shell. (The macOS menu's Settings... item calls the same `settings_window::open`; AppKit's menu is not headless.)
+#[test]
+fn settings_opens_in_its_own_window_once() {
+    let same = |a: &Shell, b: &Shell| std::ptr::eq(a.window(), b.window());
+    let mut s = Shelf::on("settings-window", None, Fake::new());
+    let ui = s.ui();
+    let none = std::env::temp_dir().join(format!("oscairn-ui-no-engine-{}.sock", std::process::id()));
+    crate::settings_window::set_up(none, &crate::profile::Profile::load(None).unwrap());
+    let tap = |s: &mut Shelf| {
+        ui.global::<crate::HomeState>().invoke_tapped(tile_of(&ui, "Settings"));
+        s.serve();
+    };
+    tap(&mut s);
+    let window = crate::settings_window::window().expect("the window was made");
+    assert_eq!((ui.get_screen(), window.get_screen(), window.window().is_visible()), (0, 14, true), "main stays on Home, the window shows Settings");
+    // A second request brings the same window forward; it is not made again.
+    tap(&mut s);
+    assert!(same(&crate::settings_window::window().unwrap(), &window));
+    assert_eq!((ui.get_screen(), window.get_screen(), window.window().is_visible()), (0, 14, true));
+    // The close box hides it; the program is not asked to end, and the main window is as it was.
+    window.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+    assert!(!window.window().is_visible() && !shell::quit_done());
+    assert_eq!(ui.get_screen(), 0);
+    // Opened again, from the first page, in the same window; Back (Escape) closes it the same way.
+    tap(&mut s);
+    assert!(same(&crate::settings_window::window().unwrap(), &window) && window.window().is_visible() && window.get_screen() == 14);
+    assert!(window.invoke_key(slint::SharedString::from(slint::platform::Key::Escape)));
+    assert!(!window.window().is_visible() && !shell::quit_done());
+}
+
+// A device is one shell: set up for a device, there is no window, and the tile shows the screen.
+#[test]
+fn a_device_keeps_settings_a_screen() {
+    let mut s = Shelf::new("settings-no-window");
+    let ui = s.ui();
+    crate::settings_window::set_up(std::env::temp_dir().join("oscairn-ui-none.sock"), &crate::profile::Profile::load(Some("fantom-07")).unwrap());
+    assert!(!crate::settings_window::open());
+    ui.global::<crate::HomeState>().invoke_tapped(tile_of(&ui, "Settings"));
+    s.serve();
+    assert_eq!(ui.get_screen(), 14);
+    assert!(crate::settings_window::window().is_none());
+}
+
 // A choice is a list over the screen: the dial and a press choose, the bar and the file follow (T1, T4).
 #[test]
 fn a_choice_is_a_menu_over_the_screen() {

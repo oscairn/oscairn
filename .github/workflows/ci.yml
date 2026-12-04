@@ -487,6 +487,55 @@ jobs:
       - name: Test
         run: tools/ci-ctest-shard.sh build-cpp-host 2 ${{ matrix.shard }} "" tools/ci-costs/release.txt "clap-host|kick-clap|worker|plugin-hosts|plugin-clap|control-|engine-|graph-|pressure-|memory"
 
+  daw-formats:
+    # The DAW plugin as VST3 and, on macOS, AU (RFC 0047 steps 3 and 4), built through clap-wrapper (OSCAIRN_DAW_FORMATS),
+    # then checked without a DAW: Steinberg's validator on Oscairn.vst3 (the plugin-vst3 test) and auval on
+    # Oscairn.component. Windows waits for the plugin core's port (RFC 0041): it is not built there yet. The bundles are
+    # kept as an artifact, unsigned, to try by hand.
+    name: daw-formats (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Configure
+        run: cmake -S . -B build-formats -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_DAW_FORMATS=ON
+      - name: Build
+        run: cmake --build build-formats --target oscairn_clap oscairn_vst3 oscairn_vst3_validator ${{ runner.os == 'macOS' && 'oscairn_auv2' || '' }}
+      - name: VST3 validator
+        run: ctest --test-dir build-formats -R "^plugin-vst3$" --output-on-failure
+      - name: auval
+        if: runner.os == 'macOS'
+        # auval finds only installed units; the registrar is restarted so it sees the new folder at once (a throwaway runner)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build-formats/hosts/plugin-clap/Oscairn.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          for i in $(seq 30); do auval -a | grep -q Oscn && break; sleep 2; done
+          auval -strict -v aumu Oscr Oscn
+      - name: Keep the bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: daw-formats-${{ matrix.os }}
+          path: |
+            build-formats/hosts/plugin-clap/Oscairn.clap
+            build-formats/hosts/plugin-clap/Oscairn.vst3
+            build-formats/hosts/plugin-clap/Oscairn.component
+            build-formats/Release/Oscairn.vst3
+          if-no-files-found: ignore
+
   windows:
     # RFC 0041 (#257): what builds with MSVC so far, then its tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST
     # (the plugin host, worker and scanner, the engine and control libraries and their tests, hosts/, devices/) and
@@ -523,7 +572,7 @@ jobs:
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, thread-sanitizer-build, thread-sanitizer, cpp-reference-host-build, cpp-reference-host]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, cpp-reference-host-build, cpp-reference-host]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

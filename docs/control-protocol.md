@@ -1116,6 +1116,15 @@ bytes), opened from that state and changed by nothing since (no edit of the Perf
 moved included, and no edit in its plugin's own editor, a gesture; values a plugin reports for a sound it now plays, as one claimed beside another's does, are not edits), keeps that instance while it sounds (one whose earlier sounds still ring out of it is not kept; a silent one is taken over as before, its state saved and compared with the file, then reset or given the state again):
 nothing is loaded beside it, it is not reset, and the notes it holds go on through the new node
 (issue 330; `engine.timing`'s `open` counts it in `kept`). An effect that offers effect contexts is kept so too, sounding or silent (it is never taken over, so a silent one loaded afresh at every reload), its tail going on rather than ringing out beside a new one, when it is alone in its engine (no other node a context of it) and opened from that very file, not a later save of it (issue 340); otherwise it becomes a context of a playing engine or loads, as before.
+`performance.reload` takes `{}` and returns `{"reloaded":true}`: the open Performance is rebuilt
+from its saved files as a fresh load does (nothing kept, taken over or reused, as `"fresh":true`
+above), without the folder named. It is for a sound that went wrong in a way the engine cannot
+see, when the open Performance may not be the one the library lists: it reads the folder the open
+Performance was opened from or last saved to (`performance.load`, `library.load`, `performance.save`
+or `library.save`; a kept audition leaves it), and the saved files are read again, so unsaved edits
+are gone. An open Performance with no saved files (Untitled) is refused (-32005); a folder gone or
+no longer readable fails as a load does, the playing graph left intact. It holds the control thread
+as a load does ([Long requests](#long-requests)).
 `performance.prepare` takes the same `{"directory":...}` and returns `{"prepared":true}`: the
 Performance is read and its plugins loaded with their state while the open one plays, so the
 next `performance.load` (or `library.load`) of that folder only publishes it. It returns

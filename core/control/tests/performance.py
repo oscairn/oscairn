@@ -34,6 +34,8 @@ try:
     with tempfile.TemporaryDirectory(prefix='oscairn-performance-') as temporary:
         root = Path(temporary)
         saved = root / 'saved'
+        # Nothing is open from a saved file yet: a fresh reload has nothing to rebuild (issue 333).
+        rpc('performance.reload', expect_error=True)
         # Save all eight native contexts, including a selection not rendered yet.
         for i in range(1, 8):
             context = rpc('sounds.prepare', {'node': 'synth', 'name': f'Patch {i}',
@@ -44,6 +46,9 @@ try:
         assert manifest['format'] == 'oscairn.performance' and manifest['version'] == 13
         assert manifest['nodes'][0]['key'] == 'node-1'
         assert manifest['nodes'][0]['plugin']['id'] == 'org.oscairn.basic-synth'
+        # A deliberate fresh reload of the open Performance (issue 333): it rebuilds from the saved
+        # files, keeping nothing, and does not need the folder named.
+        assert rpc('performance.reload')['result'] == {'reloaded': True}
         schema = Path(__file__).resolve().parents[3] / 'docs/performance.schema.json'
         try:
             import jsonschema

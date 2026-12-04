@@ -90,6 +90,7 @@ namespace oscairn
         std::vector<SigningKey> signingKeys() override;
         SigningKey makeSigningKey(const std::string& name) override;
         void loadPerformance(const std::string& directory, bool fresh = false) override;
+        void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
         PerformanceInfo performanceInfo() const override {auto i=info_;i.unsaved=unsaved();return i;}
         void setPerformanceInfo(const PerformanceInfo& info) override;
@@ -821,6 +822,9 @@ namespace oscairn
         // so tests and tools that never ask never write the user's data folder. Control thread.
         std::filesystem::path last_;
         std::string remembered_; // what last_ holds, as read or last written
+        // The folder the open Performance was opened from or last saved to; empty when it has none
+        // (Untitled, never saved). reloadPerformance reads it again. Control thread.
+        std::filesystem::path openRoot_;
         std::filesystem::path bundledPlugins_; // setBundledPlugins
         bool opened_ = false; // a Performance opened or saved in this engine
         void remember(const std::filesystem::path& folder);

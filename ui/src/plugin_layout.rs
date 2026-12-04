@@ -112,6 +112,10 @@ fn widget(kind: &str) -> &'static str {
 
 /// A parameter reference ({module, field, index}, `{i}` the table row) to the one editor parameter it names.
 fn resolve(r: &Value, row: Option<u64>, params: &[Param]) -> Result<usize, String> {
+    if let Some(id) = r.get("id") {
+        let id = id.as_u64().ok_or("a parameter id is not a whole number")?;
+        return params.iter().position(|p| u64::from(p.id) == id).ok_or_else(|| format!("no parameter with id {id}"));
+    }
     let fill = |s: &str| -> Result<String, String> {
         match row {
             Some(n) => Ok(s.replace("{i}", &n.to_string())),
@@ -125,10 +129,13 @@ fn resolve(r: &Value, row: Option<u64>, params: &[Param]) -> Result<usize, Strin
         Value::String(s) => fill(s)?.parse::<u64>().map_err(|_| "index is not a whole number")?,
         v => v.as_u64().ok_or("a parameter has no index")?,
     };
-    params
-        .iter()
-        .position(|p| p.module == module && p.field == field && p.index == index)
-        .ok_or_else(|| format!("no parameter {module}/{}/{index}", if field.is_empty() { "plain" } else { &field }))
+    let key = format!("{module}/{}/{index}", if field.is_empty() { "plain" } else { &field });
+    let mut found = params.iter().enumerate().filter(|(_, p)| p.module == module && p.field == field && p.index == index);
+    match (found.next(), found.next()) {
+        (Some((at, _)), None) => Ok(at),
+        (None, _) => Err(format!("no parameter {key}")),
+        _ => Err(format!("parameter {key} is ambiguous: refer to it by id")),
+    }
 }
 
 impl Layout {

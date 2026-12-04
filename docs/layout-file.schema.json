@@ -113,32 +113,51 @@
   },
   "$defs": {
     "parameter": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "module",
-        "field",
-        "index"
-      ],
-      "properties": {
-        "module": {
-          "type": "string"
-        },
-        "field": {
-          "type": "string"
-        },
-        "index": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 0
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "module",
+            "field",
+            "index"
+          ],
+          "properties": {
+            "module": {
+              "type": "string"
             },
-            {
-              "const": "{i}"
+            "field": {
+              "type": "string"
+            },
+            "index": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "const": "{i}"
+                }
+              ]
             }
-          ]
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "The plugin's CLAP parameter id: the one way to name a parameter that module, field and index do not single out."
+            }
+          }
         }
-      }
+      ]
     },
     "visible": {
       "oneOf": [

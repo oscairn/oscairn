@@ -267,6 +267,9 @@ modes, parameter roles for the physical knobs, the rich views and the theme.
   refused by the plugin check, so the file cannot crash anything, and it is tiny in memory.
 - **Where it runs:** the shell's Rust UI renders it with the shared components, in the shell's own
   process, running no plugin code. It works on devices now, without the Wayland compositor of step 7.
+- **Parameter references:** by module, `oscairn.ui` field and index, or by CLAP parameter id alone
+  (`{ "id": 42 }`). A module, field and index that match more than one parameter are refused at
+  install, the message naming the candidates; the id form picks one.
 - **Format:** a versioned JSON file with its schema in `docs/` (or the project's existing format
   conventions where they say otherwise). The reference implementation is the Rust UI.
 

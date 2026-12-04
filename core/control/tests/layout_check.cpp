@@ -104,6 +104,23 @@ int main()
     // module does not have (with its operator's field and index).
     expect(layout(knob("OP9", "operatorLevel", "1")), "mod.json", "resolves to no parameter");
     expect(layout(knob("OP1", "operatorLevel", "2")), "idx.json", "resolves to no parameter");
+    // Two plain parameters in one module: a reference by module/field/index is ambiguous and refused,
+    // naming both candidates; {"id": N} picks one, and an id the plugin lacks (or mixed with module) is refused.
+    {
+        auto two = ps;
+        Control::ParamInfo a = param(90, "Pair", 0, 0), b = param(91, "Pair", 0, 0);
+        a.name = "Left"; b.name = "Right";
+        two.push_back(a); two.push_back(b);
+        const auto err = [&](const std::string& element) { return layoutError(layout(element), "amb.json", two); };
+        const std::string amb = err(knob("Pair", "", "0"));
+        check(amb.find("matches 2 parameters") != std::string::npos && amb.find("\"Left\" (id 90)") != std::string::npos
+              && amb.find("\"Right\" (id 91)") != std::string::npos, "an ambiguous reference names its candidates (got: " + amb + ")");
+        check(err(R"({"element":"knob","label":"K","parameter":{"id":91}})").empty(), "a reference by id passes");
+        const std::string no = err(R"({"element":"knob","label":"K","parameter":{"id":5000}})");
+        check(no.find("resolves to no parameter with id 5000") != std::string::npos, "an unknown id is refused (got: " + no + ")");
+        const std::string mix = err(R"({"element":"knob","label":"K","parameter":{"id":91,"module":"Pair"}})");
+        check(mix.find("/module is a field the format does not define") != std::string::npos, "id with module is refused (got: " + mix + ")");
+    }
     // The table's rows: a column whose {i} misses one operator is refused (here OP5 is missing).
     {
         auto many = fms();

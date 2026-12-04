@@ -106,6 +106,12 @@ impl App {
             _ => return,
         };
         if let Some((screen, _)) = self.question.take() {
+            if std::mem::take(&mut self.reload_asking) {
+                if choice == Some(0) {
+                    self.send(super::Request::Reload, "performance.reload", serde_json::json!({}));
+                }
+                return;
+            }
             if self.quit == super::Quit::Asking {
                 return self.quit_answered(choice);
             }

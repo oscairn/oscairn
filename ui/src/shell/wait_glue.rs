@@ -90,6 +90,10 @@ impl App {
         if self.client.waiting(|r| matches!(r, Request::Reopen)).is_some() {
             return Some(("Loading the last Performance".into(), "Opening the last Performance".into()));
         }
+        if self.client.waiting(|r| matches!(r, Request::Reload)).is_some() {
+            let n = if self.performance_name.is_empty() { "the Performance".to_string() } else { self.performance_name.clone() };
+            return Some((format!("Reloading {n}"), format!("Reloading {n}")));
+        }
         if let Some((method, _)) = self.wait.busy.as_ref().filter(|(_, at)| at.elapsed() < BUSY_STALE) {
             return Some(if crate::client::is_load(method) { ("Loading a Performance".into(), "Opening a Performance".into()) } else { ("Working".into(), "What the engine is doing".into()) });
         }

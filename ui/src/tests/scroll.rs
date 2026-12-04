@@ -132,8 +132,8 @@ fn the_playback_menu_scrolled_to_the_end_shows_undo_in_part_and_capture_whole() 
     f.screen.frame();
     let ms = ui.global::<MenuState>();
     assert_eq!(ms.get_first() * 1000 + ms.get_shift(), total * 1000 - view, "exactly the content less the view");
-    assert!(labels()[0].starts_with("Redo") && !labels().iter().any(|l| l.starts_with("Undo")), "Undo is scrolled off the top: {:?}", labels());
-    assert_eq!(labels().last().map(String::as_str), Some("Capture"), "Capture whole at the bottom");
+    assert!(!labels().iter().any(|l| l.starts_with("Undo")), "Undo is scrolled off the top: {:?}", labels());
+    assert_eq!(labels().last().map(String::as_str), Some("Reload fresh"), "the last row whole at the bottom");
     // And the dial to the last row that can be chosen keeps the cursor row whole.
     ms.invoke_scrolled(0);
     f.screen.frame();

@@ -96,10 +96,14 @@ fn undo_redo_and_save_on_the_top_bar() {
     shell::act(Action::Move { pane: None, by: 1 }); // Edit
     shell::act(Action::Move { pane: None, by: 1 }); // Record
     shell::act(Action::Move { pane: None, by: 1 }); // Capture
+    shell::act(Action::Move { pane: None, by: 1 }); // More
+    assert!(ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
-    assert!(labels(&f).iter().all(|l| !l.2));
+    assert!(labels(&f).iter().all(|l| !l.2) && !ui.global::<Bar>().get_more_cursor());
     // The dial moving up out of the first scene reaches the last stop; Tab reaches the first and gives it back.
     shell::act(Action::Move { pane: Some(0), by: 1 });
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert!(ui.global::<Bar>().get_more_cursor(), "the last stop is More, which holds Reload fresh");
     shell::act(Action::Move { pane: None, by: -1 });
     assert_eq!(labels(&f).iter().map(|l| l.2).collect::<Vec<_>>(), [false, false, false, false, false, false, false, true]);
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));
@@ -568,4 +572,59 @@ fn capture_says_why_it_is_off() {
     assert!(!labels(&f)[capture].1, "Capture is off while the buffer keeps nothing");
     ui.global::<Bar>().invoke_action(capture as i32);
     assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Capture is off: the capture buffer keeps nothing");
+}
+
+fn open_reload(ui: &crate::Shell) {
+    ui.global::<Bar>().invoke_more_tapped();
+    ui.global::<crate::MenuState>().invoke_tapped(0); // the only row: Reload fresh
+}
+
+// Reload fresh (issue 333): with unsaved edits it asks first (Cancel sends nothing, Reload sends performance.reload) and
+// the chip, not the banner, names the wait; with none it sends at once.
+#[test]
+fn reload_fresh_asks_about_unsaved_edits_and_shows_the_load_calmly() {
+    let mut f = play_on_the_shell("reload-asks", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    assert!(labels(&f).iter().all(|l| l.0 != "Reload fresh"), "never a button of the bar");
+    open_reload(&ui);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Reload fresh?");
+    ui.global::<crate::NoticeState>().invoke_tapped(1); // Cancel
+    open_reload(&ui);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    ui.global::<crate::NoticeState>().invoke_tapped(0); // Reload
+    let r = next_for(&mut f, "performance.reload");
+    assert_eq!(r["params"], json!({}), "Cancel sent nothing; this is the one request");
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "Reloading Grand");
+    assert_eq!(ui.get_engine().as_str(), "", "a wait is no warning");
+    f.reply(&r, json!({"result": {"reloaded": true}}));
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "");
+    assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Performance reloaded.");
+}
+
+#[test]
+fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_one() {
+    let mut f = play_on_the_shell("reload-untitled", json!({"id": "", "name": "", "unsaved": false}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    // By buttons: Tab enters the bar, Next moves along the stops to "More", Confirm opens it and Confirm chooses the row.
+    assert!(shell::key("\t"));
+    for _ in 0..20 {
+        if ui.global::<Bar>().get_more_cursor() {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    assert!(ui.global::<Bar>().get_more_cursor(), "the cursor reaches More");
+    shell::act(Action::Confirm(None));
+    shell::act(Action::Confirm(None));
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "", "name": "", "unsaved": false}}));
+    assert!(!ui.global::<crate::NoticeState>().get_open());
+    let r = next_for(&mut f, "performance.reload");
+    let said = "The open Performance was never saved; there is nothing to reload.";
+    f.reply(&r, json!({"error": {"code": -32005, "message": said}}));
+    assert!(ui.global::<Bar>().get_notice().as_str().ends_with(said), "the engine's message is shown as a notice");
+    assert_eq!(ui.global::<Bar>().get_loading().as_str(), "");
 }

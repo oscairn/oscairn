@@ -1116,6 +1116,15 @@ bytes), opened from that state and changed by nothing since (no edit of the Perf
 moved included, and no edit in its plugin's own editor, a gesture; values a plugin reports for a sound it now plays, as one claimed beside another's does, are not edits), keeps that instance while it sounds (one whose earlier sounds still ring out of it is not kept; a silent one is taken over as before, its state saved and compared with the file, then reset or given the state again):
 nothing is loaded beside it, it is not reset, and the notes it holds go on through the new node
 (issue 330; `engine.timing`'s `open` counts it in `kept`). An effect that offers effect contexts is kept so too, sounding or silent (it is never taken over, so a silent one loaded afresh at every reload), its tail going on rather than ringing out beside a new one, when it is alone in its engine (no other node a context of it) and opened from that very file, not a later save of it (issue 340); otherwise it becomes a context of a playing engine or loads, as before.
+`performance.reload` takes `{}` and returns `{"reloaded":true}`: the open Performance is rebuilt
+from its saved files as a fresh load does (nothing kept, taken over or reused, as `"fresh":true`
+above), without the folder named. It is for a sound that went wrong in a way the engine cannot
+see, when the open Performance may not be the one the library lists: it reads the folder the open
+Performance was opened from or last saved to (`performance.load`, `library.load`, `performance.save`
+or `library.save`; a kept audition leaves it), and the saved files are read again, so unsaved edits
+are gone. An open Performance with no saved files (Untitled) is refused (-32005); a folder gone or
+no longer readable fails as a load does, the playing graph left intact. It holds the control thread
+as a load does ([Long requests](#long-requests)).
 `performance.prepare` takes the same `{"directory":...}` and returns `{"prepared":true}`: the
 Performance is read and its plugins loaded with their state while the open one plays, so the
 next `performance.load` (or `library.load`) of that folder only publishes it. It returns
@@ -1446,6 +1455,20 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   undo). Edits made meanwhile go with the tried item. Starting another stops the one before;
   opening a Performance keeps it. With a budget set, a Performance that would not fit beside the
   open one is refused.
+- Comparing versions ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#comparing-old-against-new)):
+  `audition.start` takes optional `versions`, each `{format,id,from,to}`. The tried item's nodes
+  playing `id` at `from` then move to the installed newer `to` as `parts.useVersion` moves them
+  (state, ports and the publisher's claim checked; there is no `withoutClaim` here), so side `b`,
+  playing, is the item at the new versions and side `a` is what it set aside. `audition.switch`
+  takes `{side}`, `a` or `b`, and returns `{side}`: the other side takes the notes, the same
+  instances as before, neither loaded again; the side switched from rings out. `audition.stop`
+  with `keep` on side `b` keeps the item at the new versions, one step to undo, as the move would
+  leave it; on side `a` it stops. With a budget set, a compare whose two sides would not fit
+  together is refused before anything loads, naming both versions and the memory short ("needs
+  both loaded at once, 4 MiB more than is free"); nothing is evicted for it. Refused (`-32602`)
+  for an item that does not play `id` at `from`, a version not newer or not installed, or without
+  the claim; `audition.switch` with no compare running. A refused compare leaves nothing
+  auditioned. A compared Performance's info, tempo and scene are side `b`'s on both sides.
 - `library.export` takes `{id,file}` and optional `editedSounds` and `sign`, and returns the same: a
   library item as it is saved, without opening it. A Performance comes with its parts' Sounds
   by the same rule (from what its file records), a Sound alone, a setlist with every Performance
@@ -1552,13 +1575,15 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   version of that plugin installed, never offered for removal; `keptBy`: what keeps this version
   installed ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#what-keeps-a-version)),
   each `{kind,name}`: `item` (a library item using it, by name), `open` (the open Performance
-  plays it), `outside` (a Performance saved outside the library uses it, by folder), `move` (a kept
+  plays it), `undo` (a step of the open Performance's undo or redo history holds it, which `edit.undo`
+  or `edit.redo` would put back), `audition` (the Performance or part set aside for an audition, or
+  its undo history, holds it, which `audition.stop` puts back), `outside` (a Performance saved outside the library uses it, by folder), `move` (a kept
   move left items at it, or names it as it settles, by its date), `kept`, and `unreadable` (a source
   that could not be read: an item document unreadable, over 4 MB or whose nodes cannot be read as
   the format says, a library folder the user added that is away or cannot be listed, a saved
   Performance's folder on a drive that is away, an unreadable kept move; it keeps every version, as
   nothing says which it needs). Only Performances and Sounds pin plugin versions; other item types
-  hold none. The open Performance's undo history and an audition's set-aside chain are not counted yet.
+  hold none.
 - `plugins.keep` takes `{format,id,version,keep}` and returns `{"accepted":true}`: marks the
   version to keep (or not), in the store's `plugin.json`.
 - `plugins.removeUnused` (`{}`) returns `{plugins}`: the preview, each version nothing keeps

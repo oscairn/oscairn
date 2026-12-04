@@ -1,44 +1,5 @@
 add_subdirectory(clap-host)
 
-find_package(Threads REQUIRED)
-add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/clap_host_cpp.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp plugin-host/src/WorkerHost.cpp)
-target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
-target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
-target_compile_options(oscairn_plugin_host PRIVATE -Wall -Wextra)
-# The CLAP host the engine and the plugin worker use (plugin-host/src/clap_host.h): the Rust one (clap-host/rust), or its
-# C++ reference (kick::clap::Host). Rust is the default (the owner's decision after the keyboard comparison). Both are
-# always built: the C++ host stays as the reference the comparison tests run against, until it is deleted after recorded
-# transcripts replace it; -DOSCAIRN_CLAP_HOST=cpp makes the engine and the worker use it.
-set(OSCAIRN_CLAP_HOST rust CACHE STRING "The CLAP host plugins load in: cpp (kick::clap::Host), or rust (clap-host/rust)")
-set_property(CACHE OSCAIRN_CLAP_HOST PROPERTY STRINGS cpp rust)
-if(OSCAIRN_CLAP_HOST STREQUAL "rust")
-    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_CLAP_HOST_RUST=1)
-elseif(NOT OSCAIRN_CLAP_HOST STREQUAL "cpp")
-    message(FATAL_ERROR "OSCAIRN_CLAP_HOST is cpp or rust, not ${OSCAIRN_CLAP_HOST}")
-endif()
-if(OSCAIRN_LV2)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(LILV REQUIRED IMPORTED_TARGET lilv-0>=0.24)
-    find_package(Threads REQUIRED)
-    target_sources(oscairn_plugin_host PRIVATE lv2-host/Host.cpp lv2-host/Worker.cpp)
-    target_link_libraries(oscairn_plugin_host PRIVATE PkgConfig::LILV Threads::Threads)
-    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_LV2=1)
-    install(FILES lv2-host/third_party/jalv/ISC.txt DESTINATION share/licenses/oscairn RENAME jalv-worker-ISC.txt)
-endif()
-
-# RFC 0010: hosts one plugin in its own process for the engine.
-add_executable(oscairn-plugin-worker plugin-host/src/worker_main.cpp)
-target_link_libraries(oscairn-plugin-worker PRIVATE oscairn_plugin_host)
-# Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
-# one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
-target_link_options(oscairn-plugin-worker PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
-install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
-
-add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp plugin-host/src/extract.cpp)
-target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
-install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
-
 # CLAP API headers for first-party plugins (vendored in clap-host).
 add_library(oscairn_clap_headers INTERFACE)
 target_include_directories(oscairn_clap_headers INTERFACE clap-host/third_party/clap/include clap-ext/include)
@@ -50,7 +11,7 @@ add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/s
 target_include_directories(oscairn_hardware PUBLIC hardware/include)
 target_include_directories(oscairn_hardware SYSTEM PRIVATE control/third_party)
 target_link_libraries(oscairn_hardware PUBLIC kick_clap_host)
-target_compile_options(oscairn_hardware PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_hardware PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 # The simulated accelerator is for tests only: linked into the tests, nothing installed.
 add_library(oscairn_hardware_sim STATIC hardware/tests/simulated.cpp)
 target_link_libraries(oscairn_hardware_sim PUBLIC oscairn_hardware)
@@ -115,6 +76,50 @@ add_dependencies(oscairn_engine_core oscairn_engine_core_build)
 # The staticlib holds the Rust CLAP host, which calls C symbols of kick_clap_host (Bridge.cpp, WindowBridge.cpp). A GNU linker reads archives
 # once, in order, so kick_clap_host must come after this library in every consumer's link line; this edge makes CMake put it there.
 set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES kick_clap_host)
+
+# What follows still needs POSIX (RFC 0041); OSCAIRN_POSIX_HOST off (the Windows CI job) stops here.
+if(NOT OSCAIRN_POSIX_HOST)
+    return()
+endif()
+
+find_package(Threads REQUIRED)
+add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/clap_host_cpp.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
+    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp plugin-host/src/WorkerHost.cpp)
+target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
+target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
+target_compile_options(oscairn_plugin_host PRIVATE -Wall -Wextra)
+# The CLAP host the engine and the plugin worker use (plugin-host/src/clap_host.h): the Rust one (clap-host/rust), or its
+# C++ reference (kick::clap::Host). Rust is the default (the owner's decision after the keyboard comparison). Both are
+# always built: the C++ host stays as the reference the comparison tests run against, until it is deleted after recorded
+# transcripts replace it; -DOSCAIRN_CLAP_HOST=cpp makes the engine and the worker use it.
+set(OSCAIRN_CLAP_HOST rust CACHE STRING "The CLAP host plugins load in: cpp (kick::clap::Host), or rust (clap-host/rust)")
+set_property(CACHE OSCAIRN_CLAP_HOST PROPERTY STRINGS cpp rust)
+if(OSCAIRN_CLAP_HOST STREQUAL "rust")
+    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_CLAP_HOST_RUST=1)
+elseif(NOT OSCAIRN_CLAP_HOST STREQUAL "cpp")
+    message(FATAL_ERROR "OSCAIRN_CLAP_HOST is cpp or rust, not ${OSCAIRN_CLAP_HOST}")
+endif()
+if(OSCAIRN_LV2)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LILV REQUIRED IMPORTED_TARGET lilv-0>=0.24)
+    find_package(Threads REQUIRED)
+    target_sources(oscairn_plugin_host PRIVATE lv2-host/Host.cpp lv2-host/Worker.cpp)
+    target_link_libraries(oscairn_plugin_host PRIVATE PkgConfig::LILV Threads::Threads)
+    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_LV2=1)
+    install(FILES lv2-host/third_party/jalv/ISC.txt DESTINATION share/licenses/oscairn RENAME jalv-worker-ISC.txt)
+endif()
+
+# RFC 0010: hosts one plugin in its own process for the engine.
+add_executable(oscairn-plugin-worker plugin-host/src/worker_main.cpp)
+target_link_libraries(oscairn-plugin-worker PRIVATE oscairn_plugin_host)
+# Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
+# one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
+target_link_options(oscairn-plugin-worker PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
+
+add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp plugin-host/src/extract.cpp)
+target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
+install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
 
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp

@@ -15,7 +15,8 @@ impl App {
             match send.after {
                 None => self.send(request, method, params),
                 Some(after) => {
-                    slint::Timer::single_shot(after, move || with_app(|a| a.send(request, method, params)));
+                    let id = me();
+                    slint::Timer::single_shot(after, move || with_app(id, |a| a.send(request, method, params)));
                 }
             }
         }

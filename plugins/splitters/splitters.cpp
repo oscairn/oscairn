@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <locale>
+#include <numbers>
 #include <sstream>
 #include <string>
 
@@ -51,7 +52,7 @@ namespace
         enum class Kind { Low, High, All };
         void set(Kind kind, double frequency, double rate)
         {
-            const double w = 2 * M_PI * std::clamp(frequency, 1.0, rate * .49) / rate, c = std::cos(w), alpha = std::sin(w) / (2 * M_SQRT1_2);
+            const double w = 2 * std::numbers::pi * std::clamp(frequency, 1.0, rate * .49) / rate, c = std::cos(w), alpha = std::sin(w) / std::numbers::sqrt2; // std::numbers: MSVC has no M_PI; sqrt2 is 2 * M_SQRT1_2 to the bit
             const double a0 = 1 + alpha;
             switch(kind)
             {

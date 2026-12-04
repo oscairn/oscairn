@@ -31,6 +31,7 @@ mod nav;
 mod notice;
 mod palette;
 mod params;
+mod plugin_layout;
 mod tabs;
 mod fm;
 mod piano;
@@ -53,6 +54,7 @@ mod settings_controllers;
 mod settings_keys;
 mod settings_available;
 mod settings_installed;
+mod settings_window;
 mod settings_look;
 mod settings_repos;
 mod shell;
@@ -127,7 +129,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let timer = slint::Timer::default();
         timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(100), || {
             static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !DONE.load(std::sync::atomic::Ordering::Relaxed) && macos::install() {
+            if !DONE.load(std::sync::atomic::Ordering::Relaxed) && macos::install() && macos::install_menu() {
                 DONE.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         });
@@ -135,7 +137,7 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     let weak = ui.as_weak();
     let post = move |event| {
-        let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch(event));
+        let _ = weak.upgrade_in_event_loop(move |_| shell::dispatch_in(0, event));
     };
     shell::set_plugin_dir(arg("--plugins"));
     // On a computer this program starts the engine beside it; with --socket, or on a device (its start script starts the
@@ -158,7 +160,8 @@ fn main() -> Result<(), slint::PlatformError> {
             socket
         }
     };
-    shell::start(&ui, socket, &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    settings_window::set_up(socket.clone(), &profile);
+    shell::start(0, &ui, socket, &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     let result = ui.run();
     #[cfg(unix)]
     drop(asked);

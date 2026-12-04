@@ -412,6 +412,7 @@ void Session::savePerformance(const std::string& directory) {
     // A root for garbage collection (RFC 0009 step 4): what it uses stays installed.
     assets_.addRoot(directory,assetsOf(fs::path(directory)/"performance.json"));
     remember(directory);
+    openRoot_=directory; // the open Performance's saved files are now here
 }
 
 // The samples a saved Performance's or Sound's plugins use, as its document lists them.
@@ -832,6 +833,11 @@ void Session::loadPerformance(const std::string& directory,bool fresh) {
     catch(const std::exception& e){++refusedLoads_;refusal_=e.what();throw;}
 }
 
+void Session::reloadPerformance() {
+    if(openRoot_.empty())throw std::runtime_error("the open Performance has never been saved, so there is nothing to reload");
+    loadPerformance(openRoot_.string(),true);
+}
+
 void Session::openPerformance(const std::string& directory) {
     const auto began=std::chrono::steady_clock::now();
     // engine.timing (issue 340): the callback's longest block in each phase of this load, from zero. shortcut: a block the audio thread
@@ -924,7 +930,7 @@ void Session::openPerformance(const std::string& directory) {
         else{const auto used=reservedMemory(false)+budget_.margin+committedMemory();const auto room=used<budget_.device?budget_.device-used:0;
             if(const auto bytes=warmMemory();bytes>room)letGoResidents(bytes-room);}}
     evictOpportunistic();
-    if(!keepInstances_)remember(root); // an audition is remembered only once kept
+    if(!keepInstances_){remember(root);openRoot_=root;} // an audition is remembered only once kept, and leaves the open one's folder
     lastOpen_=stats;lastOpen_.total=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-began).count();
 }
 
@@ -1395,14 +1401,17 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     // A plugin that refuses its saved state does not refuse the Performance: it stands in its place silent, as one that is not
     // here does, the state kept as saved and written back by a save; a notice names it (#331). Not for a damaged document
     // (a state file missing, ports that differ), nor when a worker died meanwhile (readTaking reads again for that).
-    auto restoreOrStandIn=[&](NodeId& runtime,V node,uint64_t room,const std::function<void()>& restoring){
+    auto restoreOrStandIn=[&](NodeId& runtime,V node,uint64_t room,const std::function<void()>& restoring,bool inplace=false){
         const auto failed=workerFailures();
         try{restoring();}
         catch(const std::exception& e){
             if(memoryRefusal(e) || (!stateRefusal(e) && !stateFileMissing(e)) || workerFailures()!=failed)throw;
             const auto key=text(field(node,"key"));
-            next->remove(runtime);origins.erase(runtime);
-            runtime=next->add(standIn(node,root/"nodes"/key,refs[key],e.what(),true));
+            const auto host=standIn(node,root/"nodes"/key,refs[key],e.what(),true);
+            // A node already in the plan (a playing instance taken over at the cue) keeps its ID, which its wires,
+            // parts and name hold; one just added is replaced by a new node, as before.
+            if(inplace)next->setHost(runtime,host);else{next->remove(runtime);runtime=next->add(host);}
+            origins.erase(runtime);
             const auto name=text(field(node,"name")),id=text(field(field(node,"plugin"),"id"));
             if(stateFileMissing(e)) notices.push_back(name+" ("+id+") is silent as a stand-in: its saved state is missing (a state file is gone), the rest plays as saved: "+e.what());
             else notices.push_back(name+" ("+id+") refused its saved state, so it is silent and its state is kept as saved: "+e.what());
@@ -1749,12 +1758,16 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
     if(const V in=member(d,"input")){fields(in,{"aftertouch","controls"});if(const V a=member(in,"aftertouch")){const auto mode=text(a);if(mode!="channel" && mode!="poly")bad("input.aftertouch is channel or poly");polyAftertouch=mode=="poly";}if(const V c=member(in,"controls"))controls=boolean(c);}
     std::set<std::pair<NodeId,uint32_t>> mappings;
     for(auto m:array(field(d,"mappings"),4096)){fields(m,{"from","lane","to","param"});const auto from=node(field(m,"from")),lane=integer(field(m,"lane"));if(!mappings.emplace(from,lane).second)bad("duplicate parameter mapping");next->mapParamTarget(from,lane,node(field(m,"to")),integer(field(m,"param")));}
-    // Last, once the whole document has been read: the playing instances taken over get their state.
+    // Last, once the whole document has been read: the playing instances taken over get their state. A plugin that refuses
+    // it, or whose state file is gone, stands in its place silent as one loaded fresh does (#331): the change opens, that
+    // part failed and named, the rest plays.
     try{
         for(const auto& l:later){
             const V n=definitions.at(l.key);
             std::vector<NodeId> loaded;for(const auto& [id,x]:names)if(id!=l.runtime)loaded.push_back(id);
-            try{restoreTaken(l.runtime,n,memoryRoom(*next,loaded),l.free);}
+            const auto room=memoryRoom(*next,loaded);
+            NodeId runtime=l.runtime;
+            try{restoreOrStandIn(runtime,n,room,[&]{restoreTaken(runtime,n,room,l.free);},true);}
             catch(const std::exception& e){bad("cannot restore "+text(field(n,"name"))+" ("+text(field(field(n,"plugin"),"id"))+"): "+e.what());}
         }
     }catch(...){for(const auto& s:saved)putBack(s);throw;}
@@ -2514,6 +2527,7 @@ std::string Session::savePerformanceToLibrary(const std::string& name,bool asNew
     markSaved();
     l.rescan();l.used(info_.id);
     remember(folder);
+    openRoot_=folder; // the open Performance's saved files are now here
     return info_.id;
 }
 
@@ -3116,6 +3130,14 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             moved.push_back({text(field(doc.get(),"date")),{text(field(plugin,"format")),text(field(plugin,"id")),text(field(plugin,"version"))}});
         }catch(const std::exception&){unreadable.push_back("kept move "+m.path().filename().string());}
     }}
+    // The builds the undo history and an audition's set-aside Performance hold: edit.undo and audition.stop put them back.
+    std::set<std::string> undoing,setAside;
+    auto held=[](const Model* m,std::set<std::string>& into){
+        if(m)for(const auto& [n,named]:m->nodes)if(named.second.host && named.second.host->failure().empty())into.insert(named.second.host->descriptor().path); // a stand-in holds no build
+    };
+    auto heldBySteps=[&](const std::vector<Step>& steps,std::set<std::string>& into){for(const auto& s:steps){held(s.before.get(),into);held(s.after.get(),into);}};
+    heldBySteps(undo_,undoing);heldBySteps(redo_,undoing);
+    if(audition_){held(audition_->before.get(),setAside);heldBySteps(audition_->undo,setAside);heldBySteps(audition_->redo,setAside);}
     std::vector<InstalledPlugin> out;
     std::error_code e;
     for(const auto* format:{"clap","lv2"})
@@ -3137,6 +3159,9 @@ std::vector<Control::InstalledPlugin> Session::installedPlugins() {
             // What keeps it (RFC 0043): the items using it, the open Performance, Performances saved outside the library, kept moves, a keep mark.
             for(const auto& name:p.usedBy)p.keptBy.push_back({"item",name});
             if(p.open)p.keptBy.push_back({"open","the open Performance"});
+            auto among=[&](const std::set<std::string>& paths){return std::any_of(paths.begin(),paths.end(),[&](const auto& x){return x.rfind(here,0)==0;});};
+            if(among(undoing))p.keptBy.push_back({"undo","the open Performance's undo history"});
+            if(among(setAside))p.keptBy.push_back({"audition","the Performance set aside for an audition"});
             for(const auto& [folder,plugins]:outside)if(plugins.count({p.format,p.id,p.version}))p.keptBy.push_back({"outside",folder});
             for(const auto& [date,plugin]:moved)if(plugin==std::make_tuple(p.format,p.id,p.version))p.keptBy.push_back({"move",date});
             if(p.kept)p.keptBy.push_back({"kept",""});

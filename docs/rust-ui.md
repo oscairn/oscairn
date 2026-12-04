@@ -156,7 +156,7 @@ the screens' .slint for one). The bar's left side is Home, Back and the title: t
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
@@ -851,7 +851,10 @@ the fourth end (status 1), a second launch finding the engine and starting none,
 The window structure first (the owner, 2026-11-25: "make sure the things that are missing are on
 the todo list, including window structure"); none of this is built:
 
-1. **Separate windows**, each resizable and responsive, in place of one Rust window: the JUCE app's were Plugins and
+1. **Separate windows**, each resizable and responsive, in place of one Rust window. Done so far: Settings (#25), on a
+   computer in a window of its own, one at a time, from Home's tile and the macOS app menu's Settings... (Command-comma);
+   the window is a second `Shell` with an app and an engine connection of its own (`settings_window.rs`; `shell.rs` keeps an
+   app per window), and a device keeps Settings as a screen in its one shell. The JUCE app's were Plugins and
    appearance and Recordings, which are gone (#285); the Rust Settings has theme choice and install, but not the plugin folders
    to scan (`plugin-folders.txt`) or the demo graph's slot editor.
 2. **Plugin editor windows**: a plugin's own GUI. The Rust UI opens it through `window.show` (#408); the

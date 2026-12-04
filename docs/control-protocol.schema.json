@@ -2484,6 +2484,33 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "performance.reload",
+              "description": "The open Performance rebuilt from its saved files, keeping nothing (issue 333); the result's reloaded is true, or it is refused when it has no saved files"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "performance.info"
             },
             "params": {
@@ -3320,10 +3347,74 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 4294967295
+                },
+                "versions": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "format": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "format",
+                      "id",
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
                 "id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "audition.switch",
+              "description": "Comparing versions (RFC 0043): which side of the compare takes the notes, a (what was set aside) or b (the tried item at the newer versions); returns {side}"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "side": {
+                  "enum": [
+                    "a",
+                    "b"
+                  ]
+                }
+              },
+              "required": [
+                "side"
               ],
               "additionalProperties": false
             }
@@ -8035,6 +8126,9 @@
                   "$ref": "#/$defs/PerformancePrepared"
                 },
                 {
+                  "$ref": "#/$defs/PerformanceReloaded"
+                },
+                {
                   "$ref": "#/$defs/PartResult"
                 },
                 {
@@ -9510,6 +9604,18 @@
       },
       "required": [
         "loaded"
+      ],
+      "additionalProperties": false
+    },
+    "PerformanceReloaded": {
+      "type": "object",
+      "properties": {
+        "reloaded": {
+          "const": true
+        }
+      },
+      "required": [
+        "reloaded"
       ],
       "additionalProperties": false
     },

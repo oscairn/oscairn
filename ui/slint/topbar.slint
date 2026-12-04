@@ -247,6 +247,8 @@ export global Bar {
     callback action(int);
     // A bar too narrow for its actions folds them into one "More" (a menu of them): set by the bar, which the shell reads.
     in-out property <bool> more;
+    // Some actions are only in "More" (never buttons), so a "More" button follows the bar's own actions.
+    in property <bool> extra;
     in property <bool> more-cursor;
     callback more-tapped();
     callback more-changed();
@@ -315,7 +317,7 @@ export component TopBar inherits Rectangle {
     property <bool> any-bar: Bar.cpu-bar || Bar.ram-bar;
     property <bool> any-percent: Bar.cpu-percent || Bar.ram-percent;
     property <bool> any: any-bar || any-percent;
-    property <int> n-actions: Bar.actions.length;
+    property <int> n-actions: Bar.actions.length + (Bar.extra ? 1 : 0);
     // The items' spacing: a bar narrow for the type (a roomy theme on a small screen) spaces them by the least.
     property <length> gap: root.width < 48 * Theme.small ? Theme.pad-tight : Theme.pad-narrow;
     property <length> label-w: meters-mode == 0 ? Columns.label : 0px;
@@ -373,6 +375,9 @@ export component TopBar inherits Rectangle {
                 data: action;
                 cap: min(Columns.action-max, root.width * 0.16);
             }
+            if Bar.extra: ActionButton {
+                data: { label: "More", enabled: true, cursor: false, icon: 5, on: false };
+            }
         }
         icons := HorizontalLayout {
             spacing: root.gap;
@@ -380,6 +385,9 @@ export component TopBar inherits Rectangle {
                 data: action;
                 compact: true;
                 cap: min(Columns.action-max, root.width * 0.16);
+            }
+            if Bar.extra: ActionButton {
+                data: { label: "More", enabled: true, cursor: false, icon: 5, on: false };
             }
         }
     }
@@ -451,6 +459,10 @@ export component TopBar inherits Rectangle {
                 compact: root.actions-mode == 1;
                 cap: min(Columns.action-max, root.width * 0.16); // a narrow bar elides a long name sooner
                 clicked => { Bar.action(i); }
+            }
+            if Bar.extra: ActionButton {
+                data: { label: "More", enabled: true, cursor: Bar.more-cursor, icon: 5, on: false };
+                clicked => { Bar.more-tapped(); }
             }
         }
         if Bar.recording: RecordingMark {

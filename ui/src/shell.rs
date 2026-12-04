@@ -41,7 +41,7 @@ use crate::topbar::{self, Level, Meter, MeterSettings};
 use crate::{Bar, BarAction, GridState, HomeState, ControlsState, KeyboardState, MenuState, MixerState, RoutingState, PartState, PartsState, PianoState, PlayState, SetlistState, Shell, TileData};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, SharedString, VecModel};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -64,6 +64,10 @@ pub enum Request {
     /// apps.front: the app now in front, so the engine knows which was used last.
     Front,
     Reopen,
+    /// performance.info, asked by Reload fresh: are there unsaved edits to ask about.
+    ReloadCheck,
+    /// performance.reload: the open Performance rebuilt from its saved files.
+    Reload,
     Info,
     Graph,
     Transport,
@@ -109,7 +113,7 @@ impl Request {
     /// The engine taking long over it is shown: the musician waits on it.
     fn waited_on(&self) -> bool {
         match self {
-            Request::Reopen => true,
+            Request::Reopen | Request::Reload => true,
             Request::Setlist(r) => setlist::Screen::waits(r),
             Request::LibraryApp(r) => library::Screen::waits(r),
             Request::SettingsApp(c) => settings_app::Screen::waits(c),
@@ -178,6 +182,10 @@ pub enum Screen {
 }
 
 pub struct App {
+    /// The window this app is: 0 the main one, 1 the Settings window (settings_window.rs).
+    id: usize,
+    /// A device's own shell: Settings is a screen in it, not a window.
+    on_device: bool,
     ui: slint::Weak<Shell>,
     client: Arc<Client<Request>>,
     device_memory: u64,
@@ -235,6 +243,8 @@ pub struct App {
     recorder: recorder::Screen,
     /// A question over the screen that asked it (notice.rs).
     question: Option<(Screen, notice::Notice)>,
+    /// The question up is "Reload fresh?".
+    reload_asking: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
@@ -291,14 +301,35 @@ enum Quit {
     Done,
 }
 
-thread_local! { static APP: RefCell<Option<App>> = const { RefCell::new(None) }; }
+/// The windows' apps: 0 is the main window's, 1 the Settings window's (settings_window.rs); each a client of the engine of its own.
+const WINDOWS: usize = 2;
 
-pub(crate) fn with_app(f: impl FnOnce(&mut App)) {
-    APP.with(|a| {
-        if let Some(app) = a.borrow_mut().as_mut() {
-            f(app)
+thread_local! {
+    static APPS: [RefCell<Option<App>>; WINDOWS] = const { [RefCell::new(None), RefCell::new(None)] };
+    /// The app now running (what `with_app` set), for what it starts to run later: a timer, a thread's answer.
+    static CURRENT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f` on window `id`'s app, if it is made.
+pub(crate) fn with_app(id: usize, f: impl FnOnce(&mut App)) {
+    APPS.with(|a| {
+        if let Some(app) = a[id].borrow_mut().as_mut() {
+            let before = CURRENT.replace(id);
+            f(app);
+            CURRENT.set(before);
         }
     })
+}
+
+/// The window whose app is running now.
+pub(crate) fn me() -> usize {
+    CURRENT.get()
+}
+
+/// A timer's callback for the app that starts the timer.
+pub(crate) fn later(f: impl Fn(&mut App) + 'static) -> impl FnMut() {
+    let id = me();
+    move || with_app(id, &f)
 }
 
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
@@ -338,67 +369,67 @@ pub fn show_settings(ui: &Shell, settings: MeterSettings) {
     bar.set_ram_percent(settings.ram.percent());
 }
 
-/// Starts the shell on `ui`, a client of the engine's socket at `socket`. `post` takes each of the
+/// Starts the shell of window `id` on `ui`, a client of the engine's socket at `socket`. `post` takes each of the
 /// client's events, on its reader thread, to the UI thread, which hands it to `dispatch`.
-pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event<Request>) + Send + 'static) -> std::io::Result<()> {
+pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event<Request>) + Send + 'static) -> std::io::Result<()> {
     let client = Client::start(socket, post)?;
     ui.set_engine("connecting".into());
     let home = Home::new(&profile.apps, ui.get_home_columns().max(1) as usize);
     let tiles = Rc::new(VecModel::<TileData>::default());
     ui.global::<HomeState>().set_tiles(tiles.clone().into());
-    ui.global::<HomeState>().on_tapped(|i| with_app(|a| a.tap(i)));
-    ui.global::<HomeState>().on_scrolled(|first| with_app(|a| a.scroll_home(first)));
-    ui.global::<Bar>().on_home(|| with_app(|a| a.go(Screen::Home)));
+    ui.global::<HomeState>().on_tapped(move |i| with_app(id, |a| a.tap(i)));
+    ui.global::<HomeState>().on_scrolled(move |first| with_app(id, |a| a.scroll_home(first)));
+    ui.global::<Bar>().on_home(move || with_app(id, |a| a.go(Screen::Home)));
     let bar_rows = Rc::new(VecModel::<BarAction>::default());
     ui.global::<Bar>().set_actions(bar_rows.clone().into());
-    ui.global::<Bar>().on_action(|i| with_app(|a| a.bar_tap(i.max(0) as usize)));
-    ui.global::<Bar>().on_more_tapped(|| with_app(|a| a.bar_tap(0)));
-    ui.global::<Bar>().on_more_changed(|| with_app(|a| a.show_bar()));
-    ui.global::<Bar>().on_pill_tapped(|| with_app(|a| a.bar_pill()));
-    ui.global::<Bar>().on_back_tapped(|| with_app(|a| a.bar_back()));
-    ui.on_key(|text| key(&text));
-    ui.on_key_released(|text| {
-        with_app(|a| {
+    ui.global::<Bar>().on_action(move |i| with_app(id, |a| a.bar_tap(i.max(0) as usize)));
+    ui.global::<Bar>().on_more_tapped(move || with_app(id, |a| a.bar_tap(if a.bar_more { 0 } else { a.bar_visible() })));
+    ui.global::<Bar>().on_more_changed(move || with_app(id, |a| a.show_bar()));
+    ui.global::<Bar>().on_pill_tapped(move || with_app(id, |a| a.bar_pill()));
+    ui.global::<Bar>().on_back_tapped(move || with_app(id, |a| a.bar_back()));
+    ui.on_key(move |text| key_in(id, &text));
+    ui.on_key_released(move |text| {
+        with_app(id, |a| {
             let _ = a.on_piano(|p| p.typed(&text, false));
         })
     });
     let keys = ui.global::<PianoState>();
-    keys.on_key_down(|i, y| {
-        with_app(|a| {
+    keys.on_key_down(move |i, y| {
+        with_app(id, |a| {
             let _ = a.on_piano(|p| p.touch(i.max(0) as usize, true, y as f64));
         })
     });
-    keys.on_key_up(|i| {
-        with_app(|a| {
+    keys.on_key_up(move |i| {
+        with_app(id, |a| {
             let _ = a.on_piano(|p| p.touch(i.max(0) as usize, false, 0.));
         })
     });
-    keys.on_control(|i| with_app(|a| a.piano_control(i.max(0) as usize)));
+    keys.on_control(move |i| with_app(id, |a| a.piano_control(i.max(0) as usize)));
     let lists = ui.global::<SetlistState>();
-    lists.on_tapped_slot(|i| with_app(|a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
-    lists.on_tapped_stop(|i| with_app(|a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
-    lists.on_resized(|| with_app(|a| a.on_setlist(setlist::Screen::shown)));
-    lists.on_scrolled(|offset| with_app(|a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
+    lists.on_tapped_slot(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
+    lists.on_tapped_stop(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
+    lists.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::shown)));
+    lists.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
-    play.on_scene_tapped(|i| with_app(|a| a.on_play(|p| p.tap_scene(i))));
-    play.on_mute_tapped(|i| with_app(|a| a.on_play(|p| p.tap_mute(i))));
-    play.on_solo_tapped(|i| with_app(|a| a.on_play(|p| p.tap_solo(i))));
-    play.on_level(|i, f| with_app(|a| a.on_play(|p| p.level(i, f))));
-    play.on_held(|i, down| with_app(|a| a.on_play(|p| p.hold(i, down))));
-    play.on_step(|by| with_app(|a| a.on_setlist(|s| s.step_by(by as i64))));
-    play.on_resized(|| with_app(|a| a.on_play(play::Screen::shown)));
-    play.on_hint_keys(|| with_app(|a| a.hint_tap(0)));
-    play.on_hint_dismiss(|| with_app(|a| a.hint_tap(1)));
-    play.on_knob_grab(|t, _| with_app(|a| a.on_play(|p| p.knob_grab(t))));
-    play.on_knob_drag(|t, _, n| with_app(|a| a.on_play(|p| p.knob_drag(t, n))));
-    play.on_knob_release(|_| with_app(|a| a.on_play(|p| p.knob_release())));
-    play.on_knob_tap(|t, _| with_app(|a| a.on_play(|p| p.knob_tap(t))));
-    play.on_knob_resized(|| with_app(|a| a.on_play(play::Screen::shown)));
-    play.on_knob_button(|i| with_app(|a| a.on_play(|p| p.knob_button(i))));
-    play.on_learn_reset(|| with_app(|a| a.on_play(|p| p.learn_button(crate::row::Stop::Default))));
-    play.on_learn_done(|| with_app(|a| a.on_play(|p| p.learn_button(crate::row::Stop::Done))));
-    play.on_part_tapped(|i| {
-        with_app(|a| {
+    play.on_scene_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_scene(i))));
+    play.on_mute_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_mute(i))));
+    play.on_solo_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_solo(i))));
+    play.on_level(move |i, f| with_app(id, |a| a.on_play(|p| p.level(i, f))));
+    play.on_held(move |i, down| with_app(id, |a| a.on_play(|p| p.hold(i, down))));
+    play.on_step(move |by| with_app(id, |a| a.on_setlist(|s| s.step_by(by as i64))));
+    play.on_resized(move || with_app(id, |a| a.on_play(play::Screen::shown)));
+    play.on_hint_keys(move || with_app(id, |a| a.hint_tap(0)));
+    play.on_hint_dismiss(move || with_app(id, |a| a.hint_tap(1)));
+    play.on_knob_grab(move |t, _| with_app(id, |a| a.on_play(|p| p.knob_grab(t))));
+    play.on_knob_drag(move |t, _, n| with_app(id, |a| a.on_play(|p| p.knob_drag(t, n))));
+    play.on_knob_release(move |_| with_app(id, |a| a.on_play(|p| p.knob_release())));
+    play.on_knob_tap(move |t, _| with_app(id, |a| a.on_play(|p| p.knob_tap(t))));
+    play.on_knob_resized(move || with_app(id, |a| a.on_play(play::Screen::shown)));
+    play.on_knob_button(move |i| with_app(id, |a| a.on_play(|p| p.knob_button(i))));
+    play.on_learn_reset(move || with_app(id, |a| a.on_play(|p| p.learn_button(crate::row::Stop::Default))));
+    play.on_learn_done(move || with_app(id, |a| a.on_play(|p| p.learn_button(crate::row::Stop::Done))));
+    play.on_part_tapped(move |i| {
+        with_app(id, |a| {
             let mut id = None;
             a.on_play(|p| id = p.tap_open(i));
             if let Some(id) = id {
@@ -407,101 +438,103 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
         })
     });
     let part = ui.global::<PartState>();
-    part.on_tapped(|i| with_app(|a| a.list_tap(i)));
-    part.on_scrolled(|first| with_app(|a| a.list_scroll_to(first)));
-    part.on_step(|i, by| with_app(|a| a.list_step(i, by)));
-    part.on_info_scroll(|by| with_app(|a| a.list_scroll(by)));
-    part.on_resized(|| with_app(|a| a.refit()));
+    part.on_tapped(move |i| with_app(id, |a| a.list_tap(i)));
+    part.on_scrolled(move |first| with_app(id, |a| a.list_scroll_to(first)));
+    part.on_step(move |i, by| with_app(id, |a| a.list_step(i, by)));
+    part.on_info_scroll(move |by| with_app(id, |a| a.list_scroll(by)));
+    part.on_resized(move || with_app(id, |a| a.refit()));
     let list = ui.global::<PartsState>();
-    list.on_open(|i| with_app(|a| a.parts_act(|p| p.tap_open(i))));
-    list.on_mute(|i| with_app(|a| a.on_parts(|p| p.tap_mute(i))));
-    list.on_level(|i, f| with_app(|a| a.on_parts(|p| p.level(i, f))));
-    list.on_send(|i, k, f| with_app(|a| a.on_parts(|p| p.send(i, k, f))));
-    list.on_held(|i, cell, down| with_app(|a| a.on_parts(|p| p.hold(i, cell, down))));
-    list.on_tool(|i| with_app(|a| a.parts_act(|p| p.tap_tool(i))));
-    list.on_scrolled(|first| with_app(|a| a.on_parts(|p| p.scroll_to(first))));
-    list.on_resized(|| with_app(|a| a.on_parts(parts::Screen::shown)));
+    list.on_open(move |i| with_app(id, |a| a.parts_act(|p| p.tap_open(i))));
+    list.on_mute(move |i| with_app(id, |a| a.on_parts(|p| p.tap_mute(i))));
+    list.on_level(move |i, f| with_app(id, |a| a.on_parts(|p| p.level(i, f))));
+    list.on_send(move |i, k, f| with_app(id, |a| a.on_parts(|p| p.send(i, k, f))));
+    list.on_held(move |i, cell, down| with_app(id, |a| a.on_parts(|p| p.hold(i, cell, down))));
+    list.on_tool(move |i| with_app(id, |a| a.parts_act(|p| p.tap_tool(i))));
+    list.on_scrolled(move |first| with_app(id, |a| a.on_parts(|p| p.scroll_to(first))));
+    list.on_resized(move || with_app(id, |a| a.on_parts(parts::Screen::shown)));
     let mix = ui.global::<MixerState>();
-    mix.on_level(|i, f| with_app(|a| a.on_mixer(|m| m.level(i, f))));
-    mix.on_pan(|i, f| with_app(|a| a.on_mixer(|m| m.pan(i, f))));
-    mix.on_send(|i, j, f| with_app(|a| a.on_mixer(|m| m.send(i, j, f))));
-    mix.on_mute(|i| with_app(|a| a.on_mixer(|m| m.tap_mute(i))));
-    mix.on_solo(|i| with_app(|a| a.on_mixer(|m| m.tap_solo(i))));
-    mix.on_held(|i, control, down| with_app(|a| a.on_mixer(|m| m.hold(i, control, down))));
-    mix.on_resized(|| with_app(|a| a.on_mixer(mixer::Screen::shown)));
+    mix.on_level(move |i, f| with_app(id, |a| a.on_mixer(|m| m.level(i, f))));
+    mix.on_pan(move |i, f| with_app(id, |a| a.on_mixer(|m| m.pan(i, f))));
+    mix.on_send(move |i, j, f| with_app(id, |a| a.on_mixer(|m| m.send(i, j, f))));
+    mix.on_mute(move |i| with_app(id, |a| a.on_mixer(|m| m.tap_mute(i))));
+    mix.on_solo(move |i| with_app(id, |a| a.on_mixer(|m| m.tap_solo(i))));
+    mix.on_held(move |i, control, down| with_app(id, |a| a.on_mixer(|m| m.hold(i, control, down))));
+    mix.on_resized(move || with_app(id, |a| a.on_mixer(mixer::Screen::shown)));
     let ctl = ui.global::<ControlsState>();
-    ctl.on_level(|i, f| with_app(|a| a.on_controls(|c| c.level(i, f))));
-    ctl.on_range(|i, end, f| with_app(|a| a.on_controls(|c| c.range(i, end, f))));
-    ctl.on_held(|i, cell, down| with_app(|a| a.on_controls(|c| c.hold(i, cell, down))));
-    ctl.on_press(|i, cell| with_app(|a| a.controls_act(|c| c.tap(i, cell))));
-    ctl.on_table_press(|i, col| with_app(|a| a.on_controls(|c| c.tap_table(i, col))));
-    ctl.on_tool(|i| with_app(|a| a.controls_act(|c| c.tap_tool(i))));
-    ctl.on_turn_columns(|by| with_app(|a| a.on_controls(|c| c.turn_columns(by))));
-    ctl.on_resized(|| with_app(|a| a.on_controls(controls::Screen::resized)));
+    ctl.on_level(move |i, f| with_app(id, |a| a.on_controls(|c| c.level(i, f))));
+    ctl.on_range(move |i, end, f| with_app(id, |a| a.on_controls(|c| c.range(i, end, f))));
+    ctl.on_held(move |i, cell, down| with_app(id, |a| a.on_controls(|c| c.hold(i, cell, down))));
+    ctl.on_press(move |i, cell| with_app(id, |a| a.controls_act(|c| c.tap(i, cell))));
+    ctl.on_table_press(move |i, col| with_app(id, |a| a.on_controls(|c| c.tap_table(i, col))));
+    ctl.on_tool(move |i| with_app(id, |a| a.controls_act(|c| c.tap_tool(i))));
+    ctl.on_turn_columns(move |by| with_app(id, |a| a.on_controls(|c| c.turn_columns(by))));
+    ctl.on_resized(move || with_app(id, |a| a.on_controls(controls::Screen::resized)));
     let rt = ui.global::<RoutingState>();
-    rt.on_tapped(|kind, i| with_app(|a| a.routing_act(|r| r.tap(kind, i))));
-    rt.on_chevron(|kind, i| with_app(|a| a.on_routing(|r| r.tap_chevron(kind, i))));
-    rt.on_panel_press(|row, cell| with_app(|a| a.routing_act(|r| r.tap_cell(row, cell))));
-    rt.on_panel_moved(|row, cell, f| with_app(|a| a.on_routing(|r| r.level(row, cell, f))));
-    rt.on_panel_held(|row, cell, down| with_app(|a| a.on_routing(|r| r.hold(row, cell, down))));
-    rt.on_turn_panel(|by| with_app(|a| a.on_routing(|r| r.turn_panel(by))));
-    rt.on_zoom_press(|i| with_app(|a| a.on_routing(|r| r.zoom_press(i))));
-    rt.on_resized(|| with_app(|a| a.on_routing(routing::Screen::shown)));
+    rt.on_tapped(move |kind, i| with_app(id, |a| a.routing_act(|r| r.tap(kind, i))));
+    rt.on_chevron(move |kind, i| with_app(id, |a| a.on_routing(|r| r.tap_chevron(kind, i))));
+    rt.on_panel_press(move |row, cell| with_app(id, |a| a.routing_act(|r| r.tap_cell(row, cell))));
+    rt.on_panel_moved(move |row, cell, f| with_app(id, |a| a.on_routing(|r| r.level(row, cell, f))));
+    rt.on_panel_held(move |row, cell, down| with_app(id, |a| a.on_routing(|r| r.hold(row, cell, down))));
+    rt.on_turn_panel(move |by| with_app(id, |a| a.on_routing(|r| r.turn_panel(by))));
+    rt.on_zoom_press(move |i| with_app(id, |a| a.on_routing(|r| r.zoom_press(i))));
+    rt.on_resized(move || with_app(id, |a| a.on_routing(routing::Screen::shown)));
     let menu = ui.global::<MenuState>();
-    menu.on_tapped(|i| with_app(|a| a.menu_tap(i)));
-    menu.on_back(|| with_app(|a| a.menu_back()));
-    menu.on_close(|| with_app(|a| a.close_menu()));
-    menu.on_turn(|by| with_app(|a| a.menu_turn(by)));
-    menu.on_scrolled(|first| with_app(|a| a.menu_scroll_to(first)));
-    menu.on_resized(|| with_app(|a| a.menu_shown()));
-    ui.global::<crate::LibraryState>().on_show_page(|i| with_app(|a| a.on_library(|l| l.tap_page(i.max(0) as usize))));
-    ui.global::<crate::LibraryState>().on_search_tapped(|| with_app(|a| a.library_act(|l| l.ask_search())));
-    ui.global::<crate::LibraryState>().on_info_toggled(|| with_app(|a| a.on_library(|l| l.toggle_info())));
-    ui.global::<crate::LibraryState>().on_view_toggled(|| with_app(|a| a.on_library(|l| l.toggle_bubbles())));
-    ui.global::<crate::LibraryState>().on_compact_toggled(|| with_app(|a| a.on_library(|l| l.toggle_compact())));
-    ui.global::<crate::LibraryState>().on_search_cleared(|| with_app(|a| a.on_library(|l| l.clear_search())));
-    ui.global::<crate::LibraryState>().on_side_tapped(|i| with_app(|a| a.on_library(|l| l.side_tap(i))));
-    ui.global::<crate::LibraryState>().on_side_scrolled(|first| with_app(|a| a.on_library(|l| l.side_scroll_to(first))));
-    ui.global::<crate::LibraryState>().on_side_resized(|| with_app(|a| a.on_library(|l| l.show())));
-    ui.global::<crate::SettingsState>().on_show_page(|i| with_app(|a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
+    menu.on_tapped(move |i| with_app(id, |a| a.menu_tap(i)));
+    menu.on_back(move || with_app(id, |a| a.menu_back()));
+    menu.on_close(move || with_app(id, |a| a.close_menu()));
+    menu.on_turn(move |by| with_app(id, |a| a.menu_turn(by)));
+    menu.on_scrolled(move |first| with_app(id, |a| a.menu_scroll_to(first)));
+    menu.on_resized(move || with_app(id, |a| a.menu_shown()));
+    ui.global::<crate::LibraryState>().on_show_page(move |i| with_app(id, |a| a.on_library(|l| l.tap_page(i.max(0) as usize))));
+    ui.global::<crate::LibraryState>().on_search_tapped(move || with_app(id, |a| a.library_act(|l| l.ask_search())));
+    ui.global::<crate::LibraryState>().on_info_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_info())));
+    ui.global::<crate::LibraryState>().on_view_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_bubbles())));
+    ui.global::<crate::LibraryState>().on_compact_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_compact())));
+    ui.global::<crate::LibraryState>().on_search_cleared(move || with_app(id, |a| a.on_library(|l| l.clear_search())));
+    ui.global::<crate::LibraryState>().on_side_tapped(move |i| with_app(id, |a| a.on_library(|l| l.side_tap(i))));
+    ui.global::<crate::LibraryState>().on_side_scrolled(move |first| with_app(id, |a| a.on_library(|l| l.side_scroll_to(first))));
+    ui.global::<crate::LibraryState>().on_side_resized(move || with_app(id, |a| a.on_library(|l| l.show())));
+    ui.global::<crate::SettingsState>().on_show_page(move |i| with_app(id, |a| a.on_settings(|s| s.tap_page(i.max(0) as usize))));
     let notice = ui.global::<crate::NoticeState>();
-    notice.on_tapped(|i| with_app(|a| a.notice_tap(i.max(0) as usize)));
-    notice.on_close(|| with_app(|a| a.notice_act(Action::Cancel(None))));
-    notice.on_scrolled(|first| with_app(|a| a.notice_scroll_to(first)));
-    notice.on_resized(|| with_app(|a| a.notice_reshown()));
+    notice.on_tapped(move |i| with_app(id, |a| a.notice_tap(i.max(0) as usize)));
+    notice.on_close(move || with_app(id, |a| a.notice_act(Action::Cancel(None))));
+    notice.on_scrolled(move |first| with_app(id, |a| a.notice_scroll_to(first)));
+    notice.on_resized(move || with_app(id, |a| a.notice_reshown()));
     let grid = ui.global::<GridState>();
-    grid.on_grab(|t, part| with_app(|a| a.on_params(|p| p.grab(t, part))));
-    grid.on_drag(|t, part, n| with_app(|a| a.on_params(|p| p.drag(t, part, n))));
-    grid.on_release(|t| with_app(|a| a.on_params(|p| p.release(t))));
-    grid.on_tap(|t, stop| with_app(|a| a.on_params(|p| p.tap(t, stop))));
-    grid.on_choose(|k| with_app(|a| a.on_params(|p| p.choose(k))));
-    grid.on_show_page(|k| with_app(|a| a.on_params(|p| p.show_page(k))));
-    grid.on_show_tab(|k| with_app(|a| a.on_params(|p| p.show_tab(k))));
-    grid.on_scrolled(|by| with_app(|a| a.on_params(|p| p.scrolled(by))));
-    grid.on_list_scrolled(|first| with_app(|a| a.on_params(|p| p.list_scroll_to(first))));
-    grid.on_scroll_tiles(|first| with_app(|a| a.on_params(|p| p.scroll_tiles(first))));
-    grid.on_view_down(|v, x, y| {
+    grid.on_grab(move |t, part| with_app(id, |a| a.on_params(|p| p.grab(t, part))));
+    grid.on_drag(move |t, part, n| with_app(id, |a| a.on_params(|p| p.drag(t, part, n))));
+    grid.on_release(move |t| with_app(id, |a| a.on_params(|p| p.release(t))));
+    grid.on_tap(move |t, stop| with_app(id, |a| a.on_params(|p| p.tap(t, stop))));
+    grid.on_choose(move |k| with_app(id, |a| a.on_params(|p| p.choose(k))));
+    grid.on_show_page(move |k| with_app(id, |a| a.on_params(|p| p.show_page(k))));
+    grid.on_show_tab(move |k| with_app(id, |a| a.on_params(|p| p.show_tab(k))));
+    grid.on_scrolled(move |by| with_app(id, |a| a.on_params(|p| p.scrolled(by))));
+    grid.on_list_scrolled(move |first| with_app(id, |a| a.on_params(|p| p.list_scroll_to(first))));
+    grid.on_scroll_tiles(move |first| with_app(id, |a| a.on_params(|p| p.scroll_tiles(first))));
+    grid.on_view_down(move |v, x, y| {
         let mut taken = false;
-        with_app(|a| taken = a.on_params(|p| p.view_down(v, x, y)));
+        with_app(id, |a| taken = a.on_params(|p| p.view_down(v, x, y)));
         taken
     });
-    grid.on_view_move(|v, x, y| with_app(|a| a.on_params(|p| p.view_move(v, x, y))));
-    grid.on_view_up(|v, x, y| with_app(|a| a.on_params(|p| p.view_up(v, x, y))));
-        grid.on_resized(|| with_app(|a| a.on_params(crate::params::Screen::shown)));
+    grid.on_view_move(move |v, x, y| with_app(id, |a| a.on_params(|p| p.view_move(v, x, y))));
+    grid.on_view_up(move |v, x, y| with_app(id, |a| a.on_params(|p| p.view_up(v, x, y))));
+        grid.on_resized(move || with_app(id, |a| a.on_params(crate::params::Screen::shown)));
     let keys = ui.global::<KeyboardState>();
-    keys.on_pressed(|i| with_app(|a| a.keyboard_press(i)));
+    keys.on_pressed(move |i| with_app(id, |a| a.keyboard_press(i)));
     crate::keystrip::install(ui);
     let strip = ui.global::<crate::StripState>();
-    strip.on_down(|share, width| with_app(|a| a.on_chain(|c| c.strip_down(share as f64, width as f64))));
-    strip.on_moved(|share| with_app(|a| a.on_chain(|c| c.strip_move(share as f64))));
-    strip.on_up(|| with_app(|a| a.on_chain(|c| c.strip_up())));
-    strip.on_reset(|| with_app(|a| a.on_chain(|c| c.strip_reset())));
-    keys.on_released(|| with_app(|a| a.repeat.stop()));
-    keys.on_cancel(|| with_app(|a| a.keyboard_act(Action::Cancel(None))));
+    strip.on_down(move |share, width| with_app(id, |a| a.on_chain(|c| c.strip_down(share as f64, width as f64))));
+    strip.on_moved(move |share| with_app(id, |a| a.on_chain(|c| c.strip_move(share as f64))));
+    strip.on_up(move || with_app(id, |a| a.on_chain(|c| c.strip_up())));
+    strip.on_reset(move || with_app(id, |a| a.on_chain(|c| c.strip_reset())));
+    keys.on_released(move || with_app(id, |a| a.repeat.stop()));
+    keys.on_cancel(move || with_app(id, |a| a.keyboard_act(Action::Cancel(None))));
     // The Setlist app's state file.
     let state = crate::settings::data_dir().map(|d| d.join("AppData/oscairn.setlist/state.json"));
-    APP.with(|a| {
+    APPS.with(|a| {
         let mut app = App {
+            id,
+            on_device: profile.on_device,
             ui: ui.as_weak(),
             client,
             device_memory: profile.memory,
@@ -544,6 +577,7 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
             settings: settings_app::Screen::new(ui, profile),
             recorder: recorder::Screen::new(ui),
             question: None,
+            reload_asking: false,
             memory_override: None,
             scan_started: false,
             keyboard: None,
@@ -579,13 +613,13 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
         // ask is queued until the engine answers.
-        match crate::settings::start_page() {
+        match if id == 0 { crate::settings::start_page() } else { crate::settings::StartPage::Home } {
             crate::settings::StartPage::Home => {}
             crate::settings::StartPage::Setlist => app.go(Screen::Setlist),
             crate::settings::StartPage::Performance => app.go(Screen::Play),
             crate::settings::StartPage::Library => app.go(Screen::Library),
         }
-        *a.borrow_mut() = Some(app);
+        *a[id].borrow_mut() = Some(app);
     });
     Ok(())
 }
@@ -593,77 +627,94 @@ pub fn start(ui: &Shell, socket: PathBuf, profile: &Profile, post: impl Fn(Event
 /// One of the client's events, on the UI thread.
 /// The window was closed, or the desktop app asked this UI to end: ask about unsaved changes first.
 pub fn quit_requested() {
-    with_app(|a| a.quit_requested())
+    with_app(0, |a| a.quit_requested())
 }
 
 /// Whether the shell is made and can ask the quit question (the macOS Quit hook asks).
 #[cfg(target_os = "macos")]
 pub fn started() -> bool {
-    APP.with(|a| a.borrow().is_some())
+    APPS.with(|a| a[0].borrow().is_some())
 }
 
 /// The desktop app's engine has been given up (desktop.rs): the banner says so.
 pub fn engine_changed() {
-    with_app(|a| a.refresh_wait())
+    with_app(0, |a| a.refresh_wait())
 }
 
 /// Tests: the UI has been told to end.
 #[cfg(test)]
 pub fn quit_done() -> bool {
-    APP.with(|a| a.borrow().as_ref().is_some_and(|a| a.quit == Quit::Done))
+    APPS.with(|a| a[0].borrow().as_ref().is_some_and(|a| a.quit == Quit::Done))
 }
 
+#[cfg(test)]
 pub fn dispatch(event: Event<Request>) {
-    with_app(|a| a.event(event))
+    dispatch_in(0, event)
+}
+
+/// An event of the engine's, for window `id`'s app.
+pub fn dispatch_in(id: usize, event: Event<Request>) {
+    with_app(id, |a| a.event(event))
+}
+
+/// Shows `screen` in window `id`.
+pub fn go_in(id: usize, screen: Screen) {
+    with_app(id, |a| a.go(screen))
 }
 
 /// A key typed on the computer's keyboard: text for the on-screen keyboard's field when it is open
 /// on a screen with a typing keyboard, else a navigation action. True when it was taken.
+#[cfg(test)]
 pub fn key(text: &str) -> bool {
-    APP.with(|a| a.borrow_mut().as_mut().is_some_and(|app| app.key(text)))
+    key_in(0, text)
+}
+
+/// A key typed in window `id`.
+pub fn key_in(id: usize, text: &str) -> bool {
+    APPS.with(|a| a[id].borrow_mut().as_mut().is_some_and(|app| app.key(text)))
 }
 
 /// Shows `screen` at once, with whatever state it has: for the tests of what every screen has in common.
 #[cfg(test)]
 pub fn goto(screen: Screen) {
-    with_app(|a| a.go(screen))
+    with_app(0, |a| a.go(screen))
 }
 
 /// Tests: how long a wait lasts before the banner says it is far past its usual, and how long a request nothing explains
 /// may be out before it says the engine is slow to answer (30 s and 2 s).
 #[cfg(test)]
 pub fn wait_limits(long: Duration, no_answer: Duration) {
-    with_app(|a| a.wait.limit(long, no_answer))
+    with_app(0, |a| a.wait.limit(long, no_answer))
 }
 
 /// Tests: the memory the shell tells the engine it holds.
 #[cfg(test)]
 pub fn memory_override(bytes: Option<u64>) {
-    with_app(|a| a.memory_override = bytes)
+    with_app(0, |a| a.memory_override = bytes)
 }
 
 /// Tests: the folder the Recorder's export chooser starts in.
 #[cfg(test)]
 pub fn recorder_start_dir(dir: PathBuf) {
-    with_app(|a| a.recorder.set_start(dir))
+    with_app(0, |a| a.recorder.set_start(dir))
 }
 
 /// Tests: the folder the Library's file chooser starts in.
 #[cfg(test)]
 pub fn library_files_dir(dir: PathBuf) {
-    with_app(|a| a.library.set_files_dir(dir))
+    with_app(0, |a| a.library.set_files_dir(dir))
 }
 
 /// Tests: the folder the Setlist's file chooser starts in (a setlist exported).
 #[cfg(test)]
 pub fn setlist_files_dir(dir: PathBuf) {
-    with_app(|a| a.setlist.set_files_dir(dir))
+    with_app(0, |a| a.setlist.set_files_dir(dir))
 }
 
 /// A navigation action from any source, on the UI thread.
 #[cfg(test)]
 pub fn act(action: Action) {
-    with_app(|a| a.act(action))
+    with_app(0, |a| a.act(action))
 }
 
 /// This process's resident memory, as memory.shell reports it; None where it
@@ -739,7 +790,10 @@ impl App {
                 if let Some(bytes) = self.memory_override.or_else(resident_bytes) {
                     self.send(Request::Shell, "memory.shell", json!({ "bytes": bytes }));
                 }
-                self.send(Request::Reopen, "performance.reopen", json!({}));
+                // The Settings window opens no Performance: the main window's is the one.
+                if self.id == 0 {
+                    self.send(Request::Reopen, "performance.reopen", json!({}));
+                }
                 self.ask_performance();
                 self.send(Request::Library(false), "library.query", json!({"kind": "performance", "limit": 1}));
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
@@ -926,7 +980,7 @@ impl App {
         let now = Instant::now();
         if let Some(last) = self.last_meters.filter(|t| now.duration_since(*t) < METER_INTERVAL) {
             if self.pending_status.is_some() {
-                self.flush.start(slint::TimerMode::SingleShot, METER_INTERVAL - now.duration_since(last), || with_app(|a| a.flush_status()));
+                self.flush.start(slint::TimerMode::SingleShot, METER_INTERVAL - now.duration_since(last), later(|a| a.flush_status()));
             }
             return;
         }
@@ -1083,6 +1137,7 @@ impl App {
                         self.ask(Request::Record, "record.get");
                     }
                     Request::History if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::Reload | Request::ReloadCheck if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
                     _ => {}
@@ -1104,6 +1159,18 @@ impl App {
                 if self.quit == Quit::Saving {
                     self.quit_now();
                 }
+            }
+            Request::ReloadCheck => {
+                if r["unsaved"] == true {
+                    self.reload_asking = true;
+                    self.open_notice(self.screen, "Reload fresh?", "Your unsaved changes will be lost.", &["Reload", "Cancel"]);
+                } else {
+                    self.send(Request::Reload, "performance.reload", json!({}));
+                }
+            }
+            Request::Reload => {
+                self.say("Performance reloaded.");
+                self.ask_performance();
             }
             Request::Quit => {
                 if r["unsaved"] == true {
@@ -1359,13 +1426,11 @@ impl App {
         if let Some(ui) = self.ui() {
             ui.global::<Bar>().set_notice(text.into());
         }
-        self.notice.start(slint::TimerMode::SingleShot, Duration::from_secs(4), || {
-            with_app(|a| {
-                if let Some(ui) = a.ui() {
-                    ui.global::<Bar>().set_notice(SharedString::new());
-                }
-            })
-        });
+        self.notice.start(slint::TimerMode::SingleShot, Duration::from_secs(4), later(|a| {
+            if let Some(ui) = a.ui() {
+                ui.global::<Bar>().set_notice(SharedString::new());
+            }
+        }));
     }
 
     /// Whether the title is the Performance's name in a field (Play's): a stop of the bar's cursor, Save As New.
@@ -1386,7 +1451,17 @@ impl App {
     /// The stops the top bar's cursor visits: Back, the Performance's name (Save As New) when it is the
     /// title, then each action, or "More" alone when the bar folds them into it.
     fn bar_stops(&self) -> usize {
-        self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_list.len() }
+        self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_visible() + usize::from(self.bar_extra()) }
+    }
+
+    /// How many of the bar's actions are buttons (the menu-only ones come last).
+    fn bar_visible(&self) -> usize {
+        self.bar_list.iter().filter(|a| !a.menu_only).count()
+    }
+
+    /// The bar has actions only "More" holds, so it has a "More" button as well as its own.
+    fn bar_extra(&self) -> bool {
+        self.bar_list.iter().any(|a| a.menu_only)
     }
 
     /// The parts of the path of what is open, from the outermost: what the bar's title says. Play's is the
@@ -1465,17 +1540,21 @@ impl App {
     /// The top bar: its title, Back, the actions for the screen shown and the cursor on them, each set only when it changed.
     fn show_bar(&mut self) {
         let learn = (self.screen == Screen::Play && self.play.can_learn()).then(|| self.play.learning());
-        let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on }).collect();
+        let mut list: Vec<topbar::Act> = self.screen_tools().into_iter().enumerate().map(|(i, t)| topbar::Act { what: topbar::Do::Tool(i), label: t.label, enabled: t.enabled, on: t.on, menu_only: false }).collect();
         if has_actions(self.screen) {
             let then = topbar::then(self.screen == Screen::Play, matches!(self.screen, Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel), learn);
             // The scene's setup needs a scene playing: none is (the engine says 0) after an undone `scenes.add` left none selected.
             let scene = self.last_graph["scenes"].as_array().is_some_and(|s| s.iter().any(|s| s["id"] == self.last_graph["scene"]));
-            list.extend(topbar::actions(&self.history, then).into_iter().map(|(what, label, enabled)| topbar::Act { what, label, enabled: enabled && (what != topbar::Do::Scene || scene), on: false }));
+            list.extend(topbar::actions(&self.history, then).into_iter().map(|(what, label, enabled)| topbar::Act { what, label, enabled: enabled && (what != topbar::Do::Scene || scene), on: false, menu_only: false }));
         }
         // Record and Capture, on every screen as the JUCE bar has them over every app: icons, and in More as words.
         let recording = self.shown.recording.clone();
-        list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some() });
-        list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false });
+        list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some(), menu_only: false });
+        list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false, menu_only: false });
+        // Reload fresh is only in "More", never a button, whatever the width.
+        if has_actions(self.screen) {
+            list.push(topbar::Act { what: topbar::Do::Reload, label: "Reload fresh".into(), enabled: true, on: false, menu_only: true });
+        }
         self.bar_list = list;
         let path = topbar::path_options(&self.path());
         let (back, field, home) = (self.back_shown(), self.screen == Screen::Play, self.screen != Screen::Home);
@@ -1490,6 +1569,7 @@ impl App {
             .bar_list
             .iter()
             .enumerate()
+            .filter(|(_, a)| !a.menu_only)
             .map(|(i, a)| BarAction {
                 label: a.label.as_str().into(),
                 enabled: a.enabled,
@@ -1520,7 +1600,11 @@ impl App {
         if bar.get_home_button() != home {
             bar.set_home_button(home);
         }
-        bar.set_more_cursor(more && self.bar_at == Some(lead));
+        let extra = self.bar_extra();
+        if bar.get_extra() != extra {
+            bar.set_extra(extra);
+        }
+        bar.set_more_cursor(self.bar_at == Some(lead + if more { 0 } else { self.bar_visible() }) && (more || extra));
         let on_back = back && self.bar_at == Some(0);
         if bar.get_back_cursor() != on_back {
             bar.set_back_cursor(on_back);
@@ -1541,14 +1625,21 @@ impl App {
             return self.save(true);
         }
         let lead = self.bar_lead();
-        if self.bar_more {
-            // "More" is the one stop: a menu of the actions, those that cannot be done now dimmed.
-            let items = self.bar_list.iter().enumerate().map(|(i, a)| menu::Item { enabled: a.enabled, ..menu::Item::choice(a.label.as_str(), i) }).collect();
+        // "More" is the one stop when the bar is folded (a menu of the actions, those that cannot be done now dimmed), else the
+        // stop after the buttons when some actions are menu-only (a menu of those).
+        if self.bar_more || (self.bar_extra() && stop == lead + self.bar_visible()) {
+            let all = self.bar_more;
+            let items = self.bar_list.iter().enumerate().filter(|(_, a)| all || a.menu_only).map(|(i, a)| menu::Item { enabled: a.enabled, ..menu::Item::choice(a.label.as_str(), i) }).collect();
             self.bar_menu = true;
             return self.open_menu(self.screen, "More", items);
         }
         let Some(act) = self.bar_list.get(stop - lead).cloned() else { return };
         if !act.enabled {
+            // Capture is off while the buffer keeps nothing (issue #19): it says why, as the settings
+            // row's info does, rather than doing nothing.
+            if act.what == topbar::Do::Capture {
+                self.say("Capture is off: the capture buffer keeps nothing");
+            }
             return;
         }
         self.bar_run(act.what);
@@ -1566,6 +1657,7 @@ impl App {
                 }
             }
             topbar::Do::Save => self.save(false),
+            topbar::Do::Reload => self.send(Request::ReloadCheck, "performance.info", json!({})),
             topbar::Do::Record => match self.shown.recording.as_ref().map(|r| r.take) {
                 Some(take) => self.send(Request::RecordDo("stop"), "record.stop", json!({"take": take})),
                 None => self.send(Request::RecordDo("start"), "record.start", json!({})),
@@ -1820,7 +1912,7 @@ impl App {
             self.say(&text);
         }
         if self.setlist.take_retry() {
-            slint::Timer::single_shot(crate::client::BUSY_RETRY, || with_app(|a| a.on_setlist(setlist::Screen::retry)));
+            slint::Timer::single_shot(crate::client::BUSY_RETRY, later(|a| a.on_setlist(setlist::Screen::retry)));
         }
         self.follow();
         self.refresh_wait();
@@ -2078,7 +2170,7 @@ impl App {
             self.send(Request::Notes, method, params);
         }
         if self.piano.as_ref().is_some_and(|p| p.tapping()) && !self.piano_tap.running() {
-            self.piano_tap.start(slint::TimerMode::SingleShot, piano::TAP, || with_app(|a| a.piano_tap_end()));
+            self.piano_tap.start(slint::TimerMode::SingleShot, piano::TAP, later(|a| a.piano_tap_end()));
         }
         Some(r)
     }
@@ -2166,8 +2258,10 @@ impl App {
             chain::Outcome::Back => self.go(Screen::Part),
             chain::Outcome::Params(node, name) => {
                 self.params.open(node, &name);
-                let shared = self.last_graph["nodes"].as_array().is_some_and(|n| n.iter().any(|n| n["id"].as_u64() == Some(node) && n["shared"].is_object()));
-                self.params.set_shared(shared);
+                let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
+                self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
+                // Its layout files, beside its build on this machine (RFC 0048 tier 2); none: the generated editor.
+                self.params.set_layouts(found.and_then(|n| n["plugin"]["path"].as_str()).map(crate::plugin_layout::files).unwrap_or_default());
                 self.go(Screen::Params);
             }
             chain::Outcome::Routing(node) => {
@@ -2339,10 +2433,11 @@ impl App {
         }
         self.scan_started = true;
         let weak = self.ui.clone();
+        let id = me();
         let (dir, helper) = (crate::scan::plugin_dir(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
         std::thread::spawn(move || {
             let found = crate::scan::scan(&dir, &helper, crate::scan::TIMEOUT);
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(|a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) }));
+            let _ = weak.upgrade_in_event_loop(move |_| with_app(id, |a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) }));
         });
     }
 
@@ -2366,14 +2461,14 @@ impl App {
         let repeats = self.keyboard.as_ref().is_some_and(|(_, k)| k.repeats(i));
         self.keyboard_outcome(outcome);
         if repeats {
-            self.repeat.start(slint::TimerMode::SingleShot, Duration::from_millis(450), || with_app(|a| a.keyboard_repeat()));
+            self.repeat.start(slint::TimerMode::SingleShot, Duration::from_millis(450), later(|a| a.keyboard_repeat()));
         }
     }
 
     fn keyboard_repeat(&mut self) {
         if let Some((_, k)) = self.keyboard.as_mut() {
             k.repeat();
-            self.repeat.start(slint::TimerMode::Repeated, Duration::from_millis(70), || with_app(|a| a.keyboard_repeat()));
+            self.repeat.start(slint::TimerMode::Repeated, Duration::from_millis(70), later(|a| a.keyboard_repeat()));
         }
     }
 
@@ -2441,7 +2536,7 @@ impl App {
         self.meter_every = every;
         self.meters_asleep = false;
         self.quiet_since = None;
-        self.meters.start(slint::TimerMode::Repeated, every, || with_app(|a| a.poll_meters()));
+        self.meters.start(slint::TimerMode::Repeated, every, later(|a| a.poll_meters()));
     }
 
     /// Whether the screen shown draws meters.
@@ -2665,11 +2760,18 @@ impl App {
         if has_actions(screen) {
             self.ask(Request::History, "edit.history");
         }
+        // The Settings window's Back, its close box: the window goes away, the program stays.
+        if self.id != 0 && screen == Screen::Home {
+            if let Some(ui) = self.ui() {
+                let _ = ui.hide();
+            }
+        }
     }
 
     /// The app shown changed: the engine is told, once, so it lets go the one used longest ago first (RFC 0025).
     fn front(&mut self, app: Option<&'static str>) {
-        if let Some(id) = app {
+        // The Settings window is beside the main window's app, not in front of it.
+        if let Some(id) = app.filter(|_| self.id == 0) {
             if self.front != Some(id) {
                 self.front = Some(id);
                 self.send(Request::Front, "apps.front", json!({ "app": id }));
@@ -2683,6 +2785,8 @@ impl App {
             "oscairn.setlist" => self.go(Screen::Setlist),
             "oscairn.performance" => self.go(Screen::Play),
             "oscairn.library" => self.go(Screen::Library),
+            // On a computer Settings has a window of its own (settings_window.rs); a device has the screen.
+            "oscairn.settings" if self.id == 0 && !self.on_device && crate::settings_window::open() => {}
             "oscairn.settings" => self.go(Screen::Settings),
             "oscairn.recordings" => self.go(Screen::Recorder),
             _ => {}
@@ -2693,13 +2797,13 @@ impl App {
 /// Tests: Play's hint as a profile with no keys of its own has it (the FANTOM-07's has none).
 #[cfg(test)]
 pub fn offer_keyboard(offered: bool, dismissed: bool) {
-    with_app(|a| a.play.offer_keyboard(offered, dismissed))
+    with_app(0, |a| a.play.offer_keyboard(offered, dismissed))
 }
 
 /// Tests: the profile says text is typed on the on-screen keyboard's keys.
 #[cfg(test)]
 pub fn set_text_on_screen(on: bool) {
-    with_app(|a| a.text_on_screen = on)
+    with_app(0, |a| a.text_on_screen = on)
 }
 
 thread_local! {
@@ -2710,14 +2814,14 @@ thread_local! {
 /// Tests: the playing keyboard opened as the Part screen's row does.
 #[cfg(test)]
 pub fn open_piano(input: &str) {
-    with_app(|a| a.open_piano(input))
+    with_app(0, |a| a.open_piano(input))
 }
 
 /// Tests: the plugin scanner's answer handed to the screens, as start_scan's thread hands it through
 /// the event loop, which the headless tests do not have.
 #[cfg(test)]
 pub fn plugins_found(found: Vec<crate::scan::Plugin>) {
-    with_app(|a| {
+    with_app(0, |a| {
         a.on_routing(|r| r.plugins(found.clone()));
         a.on_chain(|c| c.plugins(found))
     })

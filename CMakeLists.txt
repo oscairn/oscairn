@@ -36,6 +36,11 @@ option(OSCAIRN_ROLAND_FANTOM0 "Read a Roland FANTOM-0's panel and keys in the en
 # over the toolchain's -O2: the device's cores run the engine thread's code about 2.4 times faster. The app's
 # own sources and the plugins keep the build's level; no floating-point option changes.
 option(OSCAIRN_AUDIO_O3 "Compile the audio path at -O3" OFF)
+# Everything that still needs POSIX (RFC 0041): the plugin host, its worker and scanner, the engine and control libraries
+# with their tests and tools, hosts/ and devices/. Off, the build is the CLAP host (core/clap-host), the hardware
+# services, the Rust engine core and samplepack, and the first-party plugins: what builds with MSVC so far, as the
+# Windows CI job builds it. On by default; off only until RFC 0041 step 1 ports these.
+option(OSCAIRN_POSIX_HOST "Build the parts not yet ported to Windows (RFC 0041): the plugin host, engine, control, hosts/ and devices/" ON)
 set(OSCAIRN_LV2_EXAMPLE_DIR "" CACHE PATH "Optional upstream LV2 example bundles for integration tests")
 set(OSCAIRN_LV2_SOURCE_DIR "" CACHE PATH "Optional LV2 source checkout for unmodified eg-sampler Worker tests")
 
@@ -64,12 +69,18 @@ if(NOT rust_result EQUAL 0 OR NOT rust_found MATCHES "^cargo ${OSCAIRN_RUST_VERS
 endif()
 list(APPEND CMAKE_MODULE_PATH "${samplepack_SOURCE_DIR}/cmake")
 include(SamplePack) # samplepack::samplepack
-set_property(TARGET samplepack::samplepack APPEND PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core/plugin-host/src/rust_eh_personality.c")
+if(NOT MSVC) # MSVC has no weak symbols, and a windows-msvc Rust library unwinds through its own handlers, not this one
+    set_property(TARGET samplepack::samplepack APPEND PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/core/plugin-host/src/rust_eh_personality.c")
+endif()
 
 add_subdirectory(core)
-add_subdirectory(devices/roland-fantom0)
+if(OSCAIRN_POSIX_HOST)
+    add_subdirectory(devices/roland-fantom0)
+endif()
 add_subdirectory(plugins)
-add_subdirectory(hosts)
+if(OSCAIRN_POSIX_HOST)
+    add_subdirectory(hosts)
+endif()
 # The UI in Rust (docs/rust-ui.md), the desktop app and the device's screens. Off by default:
 # cargo downloads its crates (Slint) on the first build.
 option(OSCAIRN_UI "Build the Rust UI, oscairn-ui (downloads its crates)" OFF)

@@ -942,9 +942,9 @@ struct Host::Impl {
     // RFC 0025: each sound context prepared on the running engine costs the context bytes the
     // plugin declared at its last activation (memory.h); more than the memory room is refused.
     void admitSounds(uint64_t count) const {
-        uint64_t bytes = 0;
         if (!hasDeclared || !memoryRoom) return;
-        if (__builtin_mul_overflow(declared.context_bytes, count, &bytes)) throw std::runtime_error("Plugin's memory declaration is not credible");
+        if (count && declared.context_bytes > UINT64_MAX / count) throw std::runtime_error("Plugin's memory declaration is not credible");
+        const uint64_t bytes = declared.context_bytes * count;
         if (bytes > memoryRoom) refuse(bytes);
     }
     void fail(const std::string& why) { message = why; failed.store(true); }

@@ -117,6 +117,8 @@ pub enum Do {
     Redo,
     /// Save to the library; the Performance's name on the bar is Save As New.
     Save,
+    /// Reload fresh: the open Performance rebuilt from its saved files (`performance.reload`), asked about first when it has unsaved edits. Menu-only.
+    Reload,
     /// The playing scene's setup (Play's only).
     Scene,
     /// Learn (Play's, on a device with knobs): a control moved on the panel plays what is touched next.
@@ -155,6 +157,8 @@ pub struct Act {
     pub label: String,
     pub enabled: bool,
     pub on: bool,
+    /// Never a button of the bar, whatever its width: only the "More" menu has it.
+    pub menu_only: bool,
 }
 
 /// The title the bar shows for a path of what is open, as the options it chooses from, longest first: the whole

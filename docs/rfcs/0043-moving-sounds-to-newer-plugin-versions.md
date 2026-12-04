@@ -39,6 +39,10 @@ Checked when built and tested; the sections below say how.
       line is not, nor the line for a part loaded from a locked Sound; a node sharing an instance
       is refused rather than moved)
 - [ ] 4. Comparing the two versions by audition (`audition.start`'s `versions`, `audition.switch`) (#181)
+      (the engine's part built 2026-12-03: side `b` is the tried item moved as `parts.useVersion`
+      moves it, the claim needed; side `a` what it set aside; keeping on side `a` stops; the budget
+      check counts the tried item at its saved versions. Not built: A/B in the UI, offering one part
+      when a Performance's compare does not fit, and the offline render)
 - [ ] 5. Checking the claim by machine: `oscairn-plugin-check --state-from`, the import
       workflow's state check in oscairn/packages, then the repository's Loading check (#183)
       (`oscairn-plugin-check --state-from` built 2026-11-27: the defaults and the `--param` state,
@@ -56,8 +60,9 @@ Checked when built and tested; the sections below say how.
       keeps every version, after the independent review, as do a library folder the user added that
       is away and a document whose nodes cannot be read; only Performances and Sounds pin plugin
       versions, so other item types are not read for them. Not built: plugin roots recorded when `performance.save` writes outside the
-      library, so a drive that is away keeps its pins; the undo history and an audition as roots;
-      the Installed content page)
+      library, so a drive that is away keeps its pins; the Installed content page. The undo history
+      and an audition's set-aside Performance keep the builds they hold, `keptBy` `undo` and
+      `audition`, built 2026-12-03, #185)
 - [ ] 7. The offers: the Library, the Catalog's **Update sounds using this**, the Setlist's scope (#185)
 
 ## Problem
@@ -442,7 +447,7 @@ assets:
 | Root | Today |
 | --- | --- |
 | A library item, the musician's own or a locked library's | Read now for `plugins.list`'s `usedBy`, by reading every item's document on each call |
-| The open Performance, its undo history and an audition's set-aside chain | `open` says whether the open Performance plays it; the undo history and audition are not counted yet |
+| The open Performance, its undo history and an audition's set-aside chain | `open` says whether the open Performance plays it; `undo` that a step of its undo or redo history holds it, `audition` that the Performance or part set aside for an audition (or its undo history) does |
 | A Performance saved outside the library | `performance.save` records the folder for assets only (`assets_.addRoot`); it is to record plugins too, so a drive that is away keeps its pins, as for assets |
 | A Setlist's Performances, and its prepared entry | By ID through the library, so a library item; the prepared graph, while prepared |
 | A kept move (`Moves/`) | New: the version the move left |
@@ -490,7 +495,7 @@ path.
 | `parts.useVersion` (new) | `plugin` `{format,id,version}`, `to`, optional `nodes` (absent: every node of it in the open Performance), optional `withoutClaim` | `{revision, changes}`; an edit, undone by `edit.undo` | `edit` |
 | `audition.start` | Gains optional `versions`: each `{format,id,from,to}` | As now; refused when both do not fit, naming both | `library` |
 | `audition.switch` (new) | `side`: `a` or `b` | `{side}` | `library` |
-| `plugins.list` | Each version gains `opensStateFrom`, `soundChanges`, `claimKey`, `newest` and `keptBy` (each `{kind,name}`: `item`, `open`, `outside`, `move`, `kept`) | | `system`, as now |
+| `plugins.list` | Each version gains `opensStateFrom`, `soundChanges`, `claimKey`, `newest` and `keptBy` (each `{kind,name}`: `item`, `open`, `undo`, `audition`, `outside`, `move`, `kept`, `unreadable`) | | `system`, as now |
 | `plugins.keep` (new) | `format`, `id`, `version`, `keep` | `{accepted:true}` | `system` |
 | `plugins.removeUnused` (new) | none: the preview; with `remove` (the versions from the preview) | Preview: each unused version and its bytes. With `remove`: per version removed, or kept and why | `system` |
 | `session.status` | Gains `mixedVersions`: each `{format,id,versions}` | | as now |

@@ -8,7 +8,7 @@ use super::*;
 /// The theme the user's choice names was shown by the watcher of `appearance.txt` (another program chose it): the
 /// Appearance page marks it.
 pub fn theme_followed() {
-    with_app(|a| {
+    with_app(0, |a| {
         if a.screen == Screen::Settings {
             a.on_settings(|s| s.theme_shown());
         }
@@ -26,7 +26,8 @@ impl App {
             match send.after {
                 None => self.send(request, method, params),
                 Some(after) => {
-                    slint::Timer::single_shot(after, move || with_app(|a| a.send(request, method, params)));
+                    let id = me();
+                    slint::Timer::single_shot(after, move || with_app(id, |a| a.send(request, method, params)));
                 }
             }
         }
@@ -35,6 +36,7 @@ impl App {
         let (theme, meters) = self.settings.take_look();
         if theme.is_some() || meters.is_some() {
             let weak = self.ui.clone();
+            let id = me();
             slint::Timer::single_shot(Duration::ZERO, move || {
                 let Some(ui) = weak.upgrade() else { return };
                 if let Some(theme) = &theme {
@@ -42,6 +44,14 @@ impl App {
                 }
                 if let Some(meters) = meters {
                     show_settings(&ui, meters);
+                    // Chosen in the Settings window: the main window's bar follows at once.
+                    if id != 0 {
+                        with_app(0, |a| {
+                            if let Some(main) = a.ui() {
+                                show_settings(&main, meters);
+                            }
+                        });
+                    }
                 }
             });
         }
@@ -70,11 +80,11 @@ impl App {
 /// Tests: the folders the Settings app keeps the theme and the top bar's choice in, and the themes it lists.
 #[cfg(test)]
 pub fn settings_folders(config: Option<PathBuf>, places: crate::theme::Places) {
-    with_app(|a| a.settings.set_folders(config, places))
+    with_app(0, |a| a.settings.set_folders(config, places))
 }
 
 /// Tests: the folder the Appearance page's theme chooser starts in.
 #[cfg(test)]
 pub fn settings_files_dir(dir: PathBuf) {
-    with_app(|a| a.settings.set_files_dir(dir))
+    with_app(0, |a| a.settings.set_files_dir(dir))
 }

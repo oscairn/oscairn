@@ -90,6 +90,7 @@ namespace oscairn
         std::vector<SigningKey> signingKeys() override;
         SigningKey makeSigningKey(const std::string& name) override;
         void loadPerformance(const std::string& directory, bool fresh = false) override;
+        void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
         PerformanceInfo performanceInfo() const override {auto i=info_;i.unsaved=unsaved();return i;}
         void setPerformanceInfo(const PerformanceInfo& info) override;
@@ -137,8 +138,9 @@ namespace oscairn
         std::vector<TrustedKey> trustedKeys() override;
         void setTrustedKey(const TrustedKey& key) override;
         void removeTrustedKey(const std::string& id) override;
-        void auditionStart(const std::string& id, uint32_t part = 0) override;
+        void auditionStart(const std::string& id, uint32_t part = 0, const std::vector<Compared>& versions = {}) override;
         void auditionStop(bool keep = false) override;
+        void auditionSwitch(const std::string& side) override;
         Audition audition() const override { return audition_ ? audition_->what : Audition{}; }
         void libraryEdit(const std::string& id, const PerformanceInfo& info) override;
         std::string libraryCopy(const std::string& id) override;
@@ -672,8 +674,11 @@ namespace oscairn
             double tempo = 120;
             Transport::ClockSource clock = Transport::ClockSource::Internal;
             uint32_t scene = 0, mappingScene = 0;
+            std::shared_ptr<const Model> other; // comparing versions: the side not playing, holding its plugins
+            char side = 0;                      // 'a' or 'b' when comparing
         };
         std::optional<Auditioning> audition_;
+        void soundInstead(const Model& to); // what plays rings out; `to`, with its own plugins, plays in its place
         int quiet_ = 0;
         int together_ = 0; // Together objects alive: record() waits for the last
         bool mergeable_ = false; // the last step may take in the next
@@ -821,6 +826,9 @@ namespace oscairn
         // so tests and tools that never ask never write the user's data folder. Control thread.
         std::filesystem::path last_;
         std::string remembered_; // what last_ holds, as read or last written
+        // The folder the open Performance was opened from or last saved to; empty when it has none
+        // (Untitled, never saved). reloadPerformance reads it again. Control thread.
+        std::filesystem::path openRoot_;
         std::filesystem::path bundledPlugins_; // setBundledPlugins
         bool opened_ = false; // a Performance opened or saved in this engine
         void remember(const std::filesystem::path& folder);

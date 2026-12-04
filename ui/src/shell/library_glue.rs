@@ -15,7 +15,8 @@ impl App {
                 None => self.send(request, send.method, send.params),
                 Some(after) => {
                     let (method, params) = (send.method, send.params);
-                    slint::Timer::single_shot(after, move || with_app(|a| a.send(request, method, params)));
+                    let id = me();
+                    slint::Timer::single_shot(after, move || with_app(id, |a| a.send(request, method, params)));
                 }
             }
         }
@@ -44,9 +45,10 @@ impl App {
             return;
         }
         let weak = self.ui.clone();
+        let id = me();
         std::thread::spawn(move || {
             let found: std::collections::BTreeMap<String, String> = crate::scan::scan_versions(&dir, &helper, crate::scan::TIMEOUT).into_iter().collect();
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(|a| a.on_library(|l| l.scanned(found))));
+            let _ = weak.upgrade_in_event_loop(move |_| with_app(id, |a| a.on_library(|l| l.scanned(found))));
         });
     }
 
@@ -104,6 +106,12 @@ impl App {
             _ => return,
         };
         if let Some((screen, _)) = self.question.take() {
+            if std::mem::take(&mut self.reload_asking) {
+                if choice == Some(0) {
+                    self.send(super::Request::Reload, "performance.reload", serde_json::json!({}));
+                }
+                return;
+            }
             if self.quit == super::Quit::Asking {
                 return self.quit_answered(choice);
             }

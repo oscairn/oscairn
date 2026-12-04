@@ -73,6 +73,7 @@ namespace oscairn
         void forgetMeasurements() override;
         std::vector<std::string> exportPerformance(const std::string& file, bool editedSounds = false, const ExportSigning& sign = {}) override;
         void loadPerformance(const std::string& directory, bool fresh = false) override;
+        void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
         PerformanceInfo performanceInfo() const override;
         void setPerformanceInfo(const PerformanceInfo& info) override;
@@ -116,8 +117,9 @@ namespace oscairn
         void setRepositoryEnabled(const std::string& address, bool enabled) override;
         void setDeviceRepositories(const std::vector<Repository>& repositories, bool hideOfficial) override;
         void libraryEdit(const std::string& id, const PerformanceInfo& info) override;
-        void auditionStart(const std::string& id, uint32_t part = 0) override;
+        void auditionStart(const std::string& id, uint32_t part = 0, const std::vector<Compared>& versions = {}) override;
         void auditionStop(bool keep = false) override;
+        void auditionSwitch(const std::string& side) override;
         Audition audition() const override;
         std::vector<std::string> exportLibraryItem(const std::string& id, const std::string& file, bool editedSounds = false, const ExportSigning& sign = {}) override;
         std::vector<std::string> exportLibrary(const std::string& file, const std::string& name, const std::vector<std::string>& setlists, const ExportSigning& sign = {}) override;

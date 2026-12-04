@@ -132,6 +132,10 @@ with tempfile.TemporaryDirectory(prefix='oscairn-library-') as temporary:
         rpc('audition.stop')
         assert rpc('audition.get')['id'] == '' and rpc('performance.info')['id'] == pad
         rpc('audition.start', {'id': 'missing'}, True)
+        # Comparing versions (RFC 0043): nothing compared, nothing to switch; a version the item does not play is refused, nothing kept.
+        rpc('audition.switch', {'side': 'b'}, True)
+        rpc('audition.start', {'id': pad, 'versions': [{'format': 'clap', 'id': 'org.example.none', 'from': '1', 'to': '2'}]}, True)
+        assert rpc('audition.get')['id'] == '' and rpc('performance.info')['id'] == pad
         # A part saved as a Sound (RFC 0021), listed apart, loaded into a part and as a new part.
         part = rpc('parts.add', {'name': 'Lead'})['part']
         rpc('parts.insert', {'part': part, 'index': 0, 'node': 'synth'})

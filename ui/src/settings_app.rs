@@ -68,13 +68,10 @@ impl Id {
         }
     }
 
-    /// Whether the profile has the page (ui/SETTINGS-APP.md, "The three kinds"): Audio only where a device chooses its
-    /// audio device, which a profile that fixes the device does not; every other page is universal.
-    pub fn applies(self, profile: &Profile) -> bool {
-        match self {
-            Id::Audio => !profile.audio_fixed,
-            _ => true,
-        }
+    /// Whether the profile has the page (ui/SETTINGS-APP.md, "The three kinds"): every page is on every profile. Audio is too:
+    /// it holds the capture length, which every profile has; a device the profile fixes shows on it read-only (issue #19).
+    pub fn applies(self, _profile: &Profile) -> bool {
+        true
     }
 }
 
@@ -653,15 +650,11 @@ mod tests {
     }
 
     #[test]
-    fn the_audio_page_lies_where_the_profile_fixes_the_device() {
-        assert!(Id::Audio.applies(&Profile::default()), "a profile that does not fix the device offers Audio");
+    fn every_page_applies_to_a_profile_that_fixes_the_device_too() {
         let mut fixed = Profile::default();
         fixed.audio_fixed = true;
-        assert!(!Id::Audio.applies(&fixed), "a profile that fixes the device has no Audio page");
         for id in Id::ALL {
-            if id != Id::Audio {
-                assert!(id.applies(&Profile::default()), "{id:?} applies to every profile");
-            }
+            assert!(id.applies(&Profile::default()) && id.applies(&fixed), "{id:?} applies to every profile");
         }
     }
 

@@ -53,10 +53,10 @@ hardware target (only a given instrument has it). A page shows only where the de
 | Signing keys | U | every profile |
 | Start | U | every profile |
 | About | U | every profile |
-| Audio | D, and H where a device chooses | every profile whose `audio.device` is absent: a computer (no `platform.runtime`) and every built-in device profile but the keyboard's (the devices leave the choice to the engine); **not** the keyboard, whose profile fixes the device and its channels (the engine says `fixed: true`) so nothing on the page could be changed |
+| Audio | D, and H where a device chooses | every profile: it holds the capture length (`capture.buffer`, issue #19), which every profile has; where `audio.device` is fixed (the keyboard's profile, the engine says `fixed: true`) the device shows read-only and the rate, size and capture length stay |
 
 The reference shows Audio on every profile (and says "Fixed by the device profile" on the keyboard); the owner's
-rule (a page appears only where it applies) removes it there. Nothing in the reference is H: the pages the owner's
+rule (a page appears only where it applies) keeps it there, for the capture length, with the fixed device read-only. Nothing in the reference is H: the pages the owner's
 examples name (the panel, the audio routing, pedals, the boot behavior, Bluetooth) have no page, no request and no
 file in the JUCE Settings app; they are listed under "Not in the Settings app" with what exists instead.
 
@@ -76,7 +76,7 @@ difference is recorded in the row.
 |---|---|---|---|---|---|---|---|
 | S1 | 1 | U | Home's Settings tile opens the app (the line "Audio, controllers, keys"); its bar says `Settings`, then the page; Back goes Home; the tile hands over as before until the switch | `SettingsApp.cpp`; Home `Main.cpp` | none | press the tile; Cancel on the first level goes Home | [x] src/shell/settings_glue.rs `PORTED`, `OSCAIRN_UI_SETTINGS`; tests/settings_shell.rs `the_tile_opens_the_rust_app_only_when_it_is_switched_on` |
 | S2 | 1 | U | The pages as the shared tabs (a strip or a rail by the theme's `tabPlacement`), in the order Appearance, Top bar, MIDI controllers, Audio, Package repositories, Signing keys, Start, About (the reference's order with Appearance and Start new, the player's most used first) | `Pages.cpp:25-44`, `Frame.cpp:131-218` | none | the dial or the left knob walks the tabs then the rows, a press on a tab shows it | [x] src/settings_app.rs, slint/settings.slint; tests/settings.rs `the_pages_are_the_profiles_tabs`, `a_tab_shows_its_page_by_touch_and_by_the_dial` |
-| S3 | 1 | U | Which pages show for the profile (the table above); a page for hardware the profile lacks is not there | `Pages.cpp:19-24`, `Frame.cpp:117-121` (`shownPages`) | profile | - | [x] `Id::applies`, `Profile::audio_fixed`; tests/settings.rs `the_pages_are_the_profiles_tabs` (the keyboard's profile has no Audio; every other built-in device profile has it) |
+| S3 | 1 | U | Which pages show for the profile (the table above); a page for hardware the profile lacks is not there | `Pages.cpp:19-24`, `Frame.cpp:117-121` (`shownPages`) | profile | - | [x] `Id::applies`, `Profile::audio_fixed`; tests/settings.rs `the_pages_are_the_profiles_tabs` (every built-in device profile has Audio, the keyboard's too: the capture length applies to all; tests/settings.rs `the_capture_buffer_is_reached_on_a_device_that_fixes_the_audio`) |
 | S4 | 1 | U | Every page's reads and writes are asked without waiting: the screen answers the dial while a request is out, a request the engine refuses as busy (`-32009`) is asked again, a listing that fails is said under the page ("could not be read: why") | `Engine::job` (`README.md` "Adding a page" 2) | all | - | [x] `Screen::reply` (busy: again after 300 ms), every page's listing error; tests/settings.rs `a_busy_engine_is_asked_again`, `a_fixed_device_is_shown_so_and_cannot_be_changed`, `a_refused_choice_is_said_under_its_port` |
 | S5 | 1 | U | Nothing at rest costs a request or a frame: a page lists again only when the status says its list changed (`audioDeviceList`, `midiPortList`), never on a timer | `AudioPage.cpp:104-108`, `MidiControllersPage.cpp:145-148` (a 250 ms timer there) | `status` notification | - | [x] tests/settings.rs `a_page_asks_when_shown_and_nothing_at_rest`, tests/settings_shell.rs `at_rest_it_costs_no_request_and_no_frame` |
 | S6 | 1 | U | Reflow at 1280x720 scale 1, the keyboard's 826x465 logical (1.55), 800x480 and large windows; long names shrink to 70% before they are cut | owner | none | - | [x] tests/settings_shots.rs `pictures_of_the_settings_app`: every page in 3 windows (826x465 logical, 1280x720, 800x480), 3 themes and 2 profiles, rows and cursor checked, pictures in target/screens/settings-*.png |
@@ -109,7 +109,7 @@ screen and the other way round.
 | T3 | 1 | U | A change is stored at once (the file made, its folder created, replaced whole); when it cannot be written the page says "Not saved: PATH cannot be written." in the danger color | `TopBarPage.cpp:36-44` | `top-bar.json` | - | [x] tests/settings.rs `the_top_bar_says_why_it_was_not_saved` |
 | T4 | 1 | U | The bar changes at once (the reference: the next time the Rust Home opens) | `docs/rust-ui.md` "What shows" | `shell::show_settings` | - | [x] `Ctx::meters`; tests/settings.rs `the_top_bar_choices_are_stored_and_shown`, tests/settings_shell.rs `a_choice_is_a_menu_over_the_screen` |
 
-## D. Audio (kind D; H where the device chooses; not on a profile that fixes the device)
+## D. Audio (kind D; H where the device chooses; on every profile, a fixed device read-only)
 
 | # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
 |---|---|---|---|---|---|---|---|

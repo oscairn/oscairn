@@ -11,6 +11,7 @@
 //! opens opens next, the last one chosen winning (as the JUCE Engine queues library loads).
 //! Slots scroll by the row, continuously: the cursor leaving the view scrolls it the least that shows its row whole.
 
+mod edit;
 mod manage;
 
 use crate::library::files;
@@ -173,8 +174,15 @@ pub struct Screen {
     slots: Cursor, // pane 1, over the page's slots
     /// The view over the page's rows of slots, continuous (see `Cursor`); `slots.first` is its first row's first slot.
     scroll: Cursor,
-    /// The pane the dial moves: the one the cursor is in (0 the setlist bar, 1 the slots).
+    /// The pane the dial moves: the one the cursor is in (0 the setlist bar, 1 the slots, 2 the editor bar).
     touched: u8,
+    /// Editor mode (issue #353): a slot is selected, not opened; the editor bar shows. `moving` is the slot a Move is armed on,
+    /// `add_at` the empty slot the Performance picker is open for, `ed` the editor bar's cursor.
+    editing: bool,
+    moving: Option<usize>,
+    add_at: Option<(usize, usize)>,
+    ed: Cursor,
+    editor: Rc<VecModel<BarStop>>,
     /// A list for the shell to open as the menu, and what it is for.
     menu: Option<(String, Vec<Item>, usize)>, // its title, its rows, the row the cursor starts on (the one chosen now)
     menu_for: manage::MenuFor,
@@ -273,6 +281,8 @@ impl Screen {
         let state = window.global::<SetlistState>();
         state.set_bar(ModelRc::from(stops.clone()));
         state.set_slots(ModelRc::from(rows.clone()));
+        let editor = Rc::new(VecModel::default());
+        state.set_editor(ModelRc::from(editor.clone()));
         let restore = state_file.as_deref().and_then(read_state);
         Screen {
             ui: window.as_weak(),
@@ -285,6 +295,11 @@ impl Screen {
             slots: Cursor::new(0, 1),
             scroll: Cursor::default(),
             touched: 1,
+            editing: false,
+            moving: None,
+            add_at: None,
+            ed: Cursor::new(edit::STOPS, edit::STOPS),
+            editor,
             menu: None,
             menu_for: manage::MenuFor::Setlists,
             prompt: None,
@@ -573,6 +588,7 @@ impl Screen {
             playing: self.current == Some(index) || (!slot.id.is_empty() && self.playing() == Some(slot.id.as_str())),
             opening: self.opening_at() == Some(index),
             cursor,
+            armed: self.moving == Some(index),
         }
     }
 
@@ -592,6 +608,7 @@ impl Screen {
             stop(3, "Next", false, self.page + 1 < pages),
         ];
         update(&self.stops, stops);
+        self.show_editor(&state);
         let Some(s) = self.setlist.as_ref() else {
             update(&self.rows, vec![]);
             state.set_count(0);
@@ -616,7 +633,7 @@ impl Screen {
         let shown_rows = self.scroll.range();
         let start = s.first(self.page) + shown_rows.start * across;
         let end = s.first(self.page) + page.slots.len().min(shown_rows.end * across);
-        let rows: Vec<SlotData> = (start..end).map(|i| self.row(i, self.slots.at.map(|a| s.first(self.page) + a) == Some(i))).collect();
+        let rows: Vec<SlotData> = (start..end).map(|i| self.row(i, self.slots.at.map(|a| s.first(self.page) + a) == Some(i) || (self.editing && self.touched == 2 && self.target_index() == Some(i)))).collect();
         update(&self.rows, rows);
         state.set_count(page.slots.len() as i32);
         state.set_offset(self.scroll.offset() as i32);
@@ -673,6 +690,9 @@ impl Screen {
     }
 
     fn step(&mut self, by: i64) {
+        if self.editing {
+            return; // no sound changes while editing
+        }
         if let Some(i) = self.setlist.as_ref().and_then(|s| s.step(self.current, by)) {
             self.go(i);
         }
@@ -702,6 +722,11 @@ impl Screen {
                 self.page -= 1;
                 let count = s.pages[self.page].slots.len();
                 self.slots = Cursor { count, ..self.slots }.to(count.saturating_sub(1));
+            }
+            Some(a) if a + by >= count && joined && self.editing => {
+                self.slots = self.slots.clear();
+                self.touched = 2;
+                self.ed = self.ed.to(0);
             }
             Some(a) if a + by < 0 && joined => {
                 self.slots = self.slots.clear();
@@ -851,8 +876,10 @@ impl Screen {
         match action {
             Action::Move { pane: p, by } => match pane(p, self.touched) {
                 0 => self.move_bar(by as i64, p.is_none()),
+                2 => self.move_editor(by as i64),
                 _ => self.move_slots(by as i64, p.is_none()),
             },
+            Action::Arrow { dy, dx: 0 } if self.ed.at.is_some() => self.move_editor(dy as i64),
             // As the JUCE Setlist: up and down move the cursor (along the setlist bar's stops, then the slots); left,
             // right and the page keys are the previous and next song (page turners and foot switches send them).
             Action::Arrow { dy, dx: 0 } if self.bar.at.is_some() => self.move_bar(dy as i64, true),
@@ -868,13 +895,25 @@ impl Screen {
                         self.press(at);
                     }
                 }
+                2 => {
+                    if let Some(at) = self.ed.at {
+                        self.press_editor(at);
+                    }
+                }
                 _ => {
                     if let (Some(at), Some(s)) = (self.slots.at, self.setlist.as_ref()) {
                         let index = s.first(self.page) + at;
-                        self.go(index);
+                        if self.editing {
+                            self.edit_slot(index, true);
+                        } else {
+                            self.go(index);
+                        }
                     }
                 }
             },
+            Action::Cancel(_) if self.editing => {
+                self.back_editor();
+            }
             Action::Cancel(_) => {
                 if self.bar.at.is_none() && self.slots.at.is_none() {
                     return Outcome::Back;
@@ -890,10 +929,18 @@ impl Screen {
     /// A tap on a slot of the view, or on a stop of the setlist bar: what Confirm does, the cursor gone.
     pub fn tap_slot(&mut self, row: usize) {
         self.bar = self.bar.clear();
-        self.slots = self.slots.clear();
         let Some(s) = self.setlist.as_ref() else { return };
         let index = s.first(self.page) + self.slots.first + row;
         self.picked = Some(index);
+        if self.editing {
+            self.touched = 1;
+            self.ed = self.ed.clear();
+            self.slots = self.slots.to(self.slots.first + row);
+            self.edit_slot(index, false);
+            self.show();
+            return;
+        }
+        self.slots = self.slots.clear();
         self.go(index);
     }
 
@@ -911,7 +958,9 @@ impl Screen {
 
     /// The screen's own actions the top bar carries: Play, which opens Play, and Manage.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
-        vec![crate::topbar::Tool::new("Play"), crate::topbar::Tool::new("Manage")]
+        let mut edit = crate::topbar::Tool::new("Edit");
+        edit.on = self.editing;
+        vec![crate::topbar::Tool::new("Play"), edit, crate::topbar::Tool::new("Manage")]
     }
 
     /// The Performance's library ID in the slot playing, as the JUCE Setlist sends it to Play.
@@ -921,6 +970,7 @@ impl Screen {
 
     /// The cursors drop when the screen goes, as on focus loss in the JUCE lists.
     pub fn hidden(&mut self) {
+        self.leave_editor();
         self.bar = self.bar.clear();
         self.slots = self.slots.clear();
         self.show();

@@ -73,7 +73,7 @@ fn pages(doc: &mut Value) -> &mut Vec<Value> {
     doc["pages"].as_array_mut().expect("a setlist the screen shows has pages")
 }
 
-fn slots(doc: &mut Value, page: usize) -> &mut Vec<Value> {
+pub(super) fn slots(doc: &mut Value, page: usize) -> &mut Vec<Value> {
     pages(doc)[page]["slots"].as_array_mut().expect("a bank has slots")
 }
 
@@ -133,7 +133,7 @@ impl Screen {
     }
 
     /// The edit made to a copy of the document and saved; `place` is where the cursor goes when it is shown again.
-    fn save(&mut self, said: impl Into<String>, edit: impl FnOnce(&mut Value) -> Option<(usize, usize)>) {
+    pub(super) fn save(&mut self, said: impl Into<String>, edit: impl FnOnce(&mut Value) -> Option<(usize, usize)>) {
         let Some(s) = self.setlist.as_ref() else { return };
         // Remember the slot `current` steps from, to follow it (its Performance) once the edit is read again.
         self.slot_was = self.current.and_then(|i| s.slot(i)).map(|x| x.id.clone());
@@ -240,6 +240,7 @@ impl Screen {
                 }
             }
             entry::ADD => {
+                self.add_at = None;
                 let mut all: Vec<(&String, &Performance)> = self.performances.iter().collect();
                 all.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()).then(a.0.cmp(b.0)));
                 self.offered = all.iter().map(|p| p.0.clone()).collect();
@@ -281,6 +282,13 @@ impl Screen {
         let Some(name) = self.performances.get(&id).map(|p| p.name.clone()) else { return };
         let page = self.page;
         let shown = if name.is_empty() { "Untitled".to_string() } else { name.clone() };
+        if let Some((p, i)) = self.add_at.take() {
+            self.save(format!("{shown} added."), |d| {
+                slots(d, p)[i] = json!({"id": id, "name": name, "color": "", "label": ""});
+                Some((p, i))
+            });
+            return;
+        }
         self.save(format!("{shown} added."), |d| {
             let list = slots(d, page);
             list.push(json!({"id": id, "name": name, "color": "", "label": ""}));

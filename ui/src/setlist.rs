@@ -438,6 +438,9 @@ impl Screen {
                     _ => {
                         self.pending = None;
                         self.focus = None;
+                        if matches!(request, Request::Save(..)) {
+                            self.slot_was = None; // refused: the document is unchanged, so `current` stays where it is
+                        }
                         self.say(crate::client::refusal(&e));
                     }
                 }

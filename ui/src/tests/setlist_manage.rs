@@ -482,6 +482,51 @@ fn a_refused_save_is_said() {
     assert_eq!(stops(&f)[1].text, "Set 1  1/2", "the setlist as it was");
 }
 
+// A refused save leaves nothing changed, so a later read of the same setlist must not move `current` back to the slot it
+// pointed at when the edit began: the playing mark stays on the slot playing (issue #491).
+#[test]
+fn a_refused_save_keeps_the_playing_slot_when_read_again() {
+    // The engine's open Performance reported: a graph.changed asks for it, and the answer says which is open.
+    fn reported(f: &mut Fixture, id: &str) {
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        // A load asks for the next one to be prepared first; the Performance is asked for on its own after that.
+        let mut r = f.engine.request();
+        if r["method"] == "performance.prepare" {
+            f.reply(&r, json!({"result": {}}));
+            r = f.engine.request();
+        }
+        assert_eq!(r["method"], "performance.info", "{r}");
+        f.reply(&r, json!({"result": {"id": id, "name": format!("Song {id}"), "unsaved": false}}));
+    }
+    let playing = |f: &Fixture| slots(f).iter().filter(|s| s.playing).map(|s| s.number).collect::<Vec<_>>();
+    // Plays the slot `row` (0-based): the load, then the engine's open Performance reported.
+    fn plays(f: &mut Fixture, row: i32, id: &str) {
+        state(f).invoke_tapped_slot(row);
+        let load = f.engine.request();
+        assert_eq!((load["method"].as_str(), load["params"]["id"].as_str()), (Some("library.load"), Some(id)), "{load}");
+        f.reply(&load, json!({"result": {}}));
+        reported(f, id);
+        quiet(f);
+    }
+    let mut f = fixture("manage-refused-remap", 1);
+    plays(&mut f, 1, "p1"); // slot 2 plays
+    assert_eq!(playing(&f), [2]);
+    manage(&mut f, "Bank", "New bank"); // the engine refuses it
+    let save = f.engine.request();
+    f.reply(&save, json!({"error": {"code": -32602, "message": "a setlist holds at most 1000 slots"}}));
+    plays(&mut f, 2, "p2"); // slot 3 plays
+    assert_eq!(playing(&f), [3]);
+    // The same setlist read again (the dropdown, a reconnect): `current` stays on the slot playing.
+    state(&f).invoke_tapped_stop(0);
+    shell::act(Action::Confirm(None));
+    let get = f.engine.request();
+    assert_eq!(get["method"], "setlists.get", "{get}");
+    f.reply(&get, json!({"result": {"setlist": doc("manage-refused-remap-1", "Night 1", "list", 1, 4)}}));
+    quiet(&mut f);
+    assert_eq!(playing(&f), [3], "the playing mark stays on the slot playing");
+}
+
 // By touch: a tap on Manage in the bar, a tap on a group and on an entry (the menu's rows); a slot tapped (which opens it) is the
 // one the slot entries act on.
 #[test]

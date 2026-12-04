@@ -82,6 +82,7 @@ elseif(WIN32)
 endif()
 if(MSVC)
     add_compile_definitions(_USE_MATH_DEFINES) # M_PI and the rest, which the tests use, as <cmath> gives them elsewhere
+    add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:/STACK:8388608>) # a main thread's 8 MiB, as Linux gives it: the tests keep routes and graphs on it
 endif()
 
 # The local transport under the control socket (RFC 0041 step 5): the endpoint, who may connect, the line framing.

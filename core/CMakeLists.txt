@@ -76,6 +76,12 @@ add_dependencies(oscairn_engine_core oscairn_engine_core_build)
 # a staticlib does not carry its #[link] attributes, so its consumers link AppKit and the Objective-C runtime.
 if(APPLE)
     set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
+elseif(WIN32)
+    # Rust's standard library on windows-msvc (rustc --print native-static-libs).
+    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp")
+endif()
+if(MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES) # M_PI and the rest, which the tests use, as <cmath> gives them elsewhere
 endif()
 
 # The local transport under the control socket (RFC 0041 step 5): the endpoint, who may connect, the line framing.
@@ -247,6 +253,9 @@ if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set(engine_diff_size_run 150 500)
 endif()
 foreach(diff IN ITEMS core audio run)
+    if(MSVC) # shortcut: the vectors' harness is GNU C (compound literals, __VERSION__, its own exp and pow); port it to MSVC with the vectors checked there
+        break()
+    endif()
     add_executable(oscairn-${diff}-diff-test engine/tests/${diff}_diff.cpp engine/tests/vectors_math.c)
     target_link_libraries(oscairn-${diff}-diff-test PRIVATE oscairn_engine)
     target_compile_options(oscairn-${diff}-diff-test PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)

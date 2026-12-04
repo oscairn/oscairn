@@ -91,19 +91,19 @@ std::vector<std::filesystem::path> findBinaries(const std::vector<std::filesyste
 ScanResult inspect(const std::filesystem::path& binary, bool presets, const AssetResolver* assets) {
     const auto table = oscairn_clap_assets_of(const_cast<AssetResolver*>(assets));
     std::string wire;
-    rust_clap_inspect(binary.c_str(), presets, assets ? &table : nullptr, keep, &wire);
+    rust_clap_inspect(binary.string().c_str(), presets, assets ? &table : nullptr, keep, &wire);
     return decoded(wire, binary.string());
 }
 ScanResult scan(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& helper, uint32_t timeoutMs,
                 const std::atomic<bool>* canceled, const std::string& extension, uint32_t presetTimeoutMs) {
     const Strings list(roots);
     std::string wire;
-    rust_clap_scan(list.pointers.data(), uint32_t(list.pointers.size()), helper.c_str(), timeoutMs, canceled, extension.c_str(), presetTimeoutMs, keep, &wire);
+    rust_clap_scan(list.pointers.data(), uint32_t(list.pointers.size()), helper.string().c_str(), timeoutMs, canceled, extension.c_str(), presetTimeoutMs, keep, &wire);
     return decoded(wire, helper.string());
 }
 bool indexPresetsWithHelper(const std::filesystem::path& helper, const std::filesystem::path& binary, uint32_t timeoutMs, ScanResult& result, std::string& failure) {
     std::string given;
-    if (!rust_clap_index_presets_with_helper(helper.c_str(), binary.c_str(), timeoutMs, keep, &given)) { failure = given; return false; }
+    if (!rust_clap_index_presets_with_helper(helper.string().c_str(), binary.string().c_str(), timeoutMs, keep, &given)) { failure = given; return false; }
     if (decodeScan(given, result)) return true;
     failure = "Invalid scanner response";
     return false;

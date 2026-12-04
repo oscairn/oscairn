@@ -8,6 +8,8 @@
 //    State save waits for the control thread, except while a load runs: it then writes the state that load
 //    came from. init waits for the engine to start; destroy for a load in progress to end.
 //  - Notes are played as MIDI by channel, as on the device; note expressions are not used yet.
+//  - Parameters: the core's fixed list (the universal controls), automatable, IDs stable; never rescanned. A value
+//    from process() or flush() is played by the core's control thread at its next tick (5 ms), not at its frame.
 //  - Temporary, until the GUI (#304): OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at
 //    init, and a state loaded after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder
 //    (Config::bundledPlugins).
@@ -17,6 +19,7 @@
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/latency.h>
 #include <clap/ext/note-ports.h>
+#include <clap/ext/params.h>
 #include <clap/ext/state.h>
 #include <clap/ext/tail.h>
 
@@ -89,6 +92,15 @@ namespace
         }
     }
 
+    // A parameter's value from the host: true for one this event was.
+    bool toParameter(Instance& instance, const clap_event_header_t* h) noexcept
+    {
+        if(h->space_id != CLAP_CORE_EVENT_SPACE_ID || h->type != CLAP_EVENT_PARAM_VALUE) return false;
+        const auto& e = *reinterpret_cast<const clap_event_param_value_t*>(h);
+        instance.setParameter(e.param_id, e.value);
+        return true;
+    }
+
     bool init(const clap_plugin_t* p)
     {
         auto& s = shell(p);
@@ -129,7 +141,7 @@ namespace
         size_t count = 0;
         if(in->in_events && in->in_events->size && in->in_events->get)
             for(uint32_t i = 0, n = in->in_events->size(in->in_events); i < n && count < s.events.size(); ++i)
-                if(const auto* h = in->in_events->get(in->in_events, i); h && frames && toMidi(h, frames, s.events[count])) ++count;
+                if(const auto* h = in->in_events->get(in->in_events, i); h && !toParameter(*s.instance, h) && frames && toMidi(h, frames, s.events[count])) ++count;
         // Events come sorted by time (CLAP); each slice takes those inside it.
         size_t next = 0;
         for(uint32_t start = 0; start < frames; start += sliceFrames)
@@ -180,6 +192,62 @@ namespace
     }
     const clap_plugin_note_ports_t notePorts = {notePortCount, notePortGet};
 
+    uint32_t paramCount(const clap_plugin_t*) { return uint32_t(Instance::parameters().size()); }
+    bool paramInfo(const clap_plugin_t*, uint32_t index, clap_param_info_t* info)
+    {
+        const auto& all = Instance::parameters();
+        if(index >= all.size()) return false;
+        const auto& p = all[index];
+        *info = {};
+        info->id = p.id;
+        info->flags = CLAP_PARAM_IS_AUTOMATABLE | (p.stepped ? CLAP_PARAM_IS_STEPPED : 0);
+        std::snprintf(info->name, sizeof info->name, "%s", p.name.c_str());
+        std::snprintf(info->module, sizeof info->module, "%s", p.group.c_str());
+        info->min_value = p.min;
+        info->max_value = p.max;
+        info->default_value = p.defaultValue;
+        return true;
+    }
+    bool paramValue(const clap_plugin_t* p, clap_id id, double* value)
+    {
+        auto& s = shell(p);
+        if(!s.instance || id >= Instance::parameters().size()) return false;
+        *value = s.instance->parameter(id);
+        return true;
+    }
+    // Stepped (the scene): "Off" or "Scene N"; the rest as percentages.
+    bool paramToText(const clap_plugin_t*, clap_id id, double value, char* out, uint32_t size)
+    {
+        const auto& all = Instance::parameters();
+        if(id >= all.size() || size == 0) return false;
+        if(!all[id].stepped) std::snprintf(out, size, "%.0f%%", value * 100);
+        else if(std::lround(value) == 0) std::snprintf(out, size, "Off");
+        else std::snprintf(out, size, "Scene %ld", std::lround(value));
+        return true;
+    }
+    bool paramFromText(const clap_plugin_t*, clap_id id, const char* text, double* value)
+    {
+        const auto& all = Instance::parameters();
+        if(id >= all.size() || !text) return false;
+        const auto& p = all[id];
+        if(p.stepped && !std::strcmp(text, "Off")) { *value = 0; return true; }
+        if(p.stepped && !std::strncmp(text, "Scene ", 6)) text += 6;
+        char* end = nullptr;
+        double v = std::strtod(text, &end);
+        if(end == text) return false;
+        if(!p.stepped) v /= 100; // percent, with or without the sign
+        *value = std::clamp(p.stepped ? double(std::lround(v)) : v, p.min, p.max);
+        return true;
+    }
+    void paramFlush(const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t*)
+    {
+        auto& s = shell(p);
+        if(!s.instance || !in || !in->size || !in->get) return;
+        for(uint32_t i = 0, n = in->size(in); i < n; ++i)
+            if(const auto* h = in->get(in, i)) toParameter(*s.instance, h);
+    }
+    const clap_plugin_params_t paramsExt = {paramCount, paramInfo, paramValue, paramToText, paramFromText, paramFlush};
+
     uint32_t latency(const clap_plugin_t*) { return 0; }
     const clap_plugin_latency_t latencyExt = {latency};
     uint32_t tail(const clap_plugin_t*) { return UINT32_MAX; }
@@ -227,6 +295,7 @@ namespace
         if(!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &audioPorts;
         if(!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &notePorts;
         if(!std::strcmp(id, CLAP_EXT_STATE)) return &stateExt;
+        if(!std::strcmp(id, CLAP_EXT_PARAMS)) return &paramsExt;
         if(!std::strcmp(id, CLAP_EXT_LATENCY)) return &latencyExt;
         if(!std::strcmp(id, CLAP_EXT_TAIL)) return &tailExt;
         return nullptr;

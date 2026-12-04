@@ -34,6 +34,8 @@
 #endif
 #include <windows.h>
 #include <timeapi.h>
+#undef near // windows.h's, a name here
+#undef far
 #endif
 
 namespace

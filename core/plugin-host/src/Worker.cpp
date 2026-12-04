@@ -10,18 +10,24 @@
 #include <cstring>
 #include <ctime>
 #include <thread>
+#ifdef _WIN32
+#include "posix_win32.h"
+#include <avrt.h>
+#include <climits>
+#else
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <os/os_sync_wait_on_address.h>
-#else
+#elif !defined(_WIN32)
 #include <climits>
 #include <linux/futex.h>
 #include <pthread.h>
@@ -31,12 +37,14 @@
 
 namespace oscairn::worker
 {
+#ifndef _WIN32 // the worker's own, which Windows does not build yet (RFC 0041 step 7)
     // The calling thread's CPU time in nanoseconds (0 if the clock fails).
     static int64_t threadCpuNanoseconds() noexcept
     {
         timespec t{};
         return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec : 0;
     }
+#endif
 
     bool waitWhileEqual(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout) noexcept
     {
@@ -46,7 +54,11 @@ namespace oscairn::worker
             const auto left = until - std::chrono::steady_clock::now();
             if(left <= std::chrono::nanoseconds::zero()) return false;
             const auto ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(left).count());
-#ifdef __APPLE__
+#ifdef _WIN32
+            // Within this process only: Windows has no wait on an address shared between processes, so the plugin worker's
+            // port (RFC 0041 step 7) needs events. Whole milliseconds, rounded up, so a short wait is not a busy loop.
+            WaitOnAddress(&word, &value, sizeof(uint32_t), DWORD(std::min<uint64_t>((ns + 999'999) / 1'000'000, INFINITE - 1)));
+#elif defined(__APPLE__)
             mach_timebase_info_data_t base; mach_timebase_info(&base);
             os_sync_wait_on_address_with_timeout(&word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, ns * base.denom / base.numer);
 #else
@@ -59,7 +71,10 @@ namespace oscairn::worker
 
     void wake(std::atomic<uint32_t>& word, int waiters) noexcept
     {
-#ifdef __APPLE__
+#ifdef _WIN32
+        if(waiters == INT_MAX) { WakeByAddressAll(&word); return; }
+        for(int i = 0; i < waiters; ++i) WakeByAddressSingle(&word);
+#elif defined(__APPLE__)
         if(waiters == INT_MAX) { os_sync_wake_by_address_all(&word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_SHARED); return; }
         for(int i = 0; i < waiters; ++i)
             if(os_sync_wake_by_address_any(&word, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_SHARED) != 0) break; // none left waiting
@@ -93,7 +108,7 @@ namespace oscairn::worker
         if(!own || !*own) return cpuMask(shared);
         const uint64_t mask = cpuMask(own);
         if(slot < 0 || !mask) return mask;
-        const int n = __builtin_popcountll(mask);
+        const int n = std::popcount(mask);
         for(int c = 0, k = slot % n; c < 64; ++c) if(mask >> c & 1 && k-- == 0) return uint64_t(1) << c;
         return mask;
     }
@@ -150,7 +165,14 @@ namespace oscairn::worker
 
     bool makeRealtime(double periodUs, int linuxPriority) noexcept
     {
-#ifdef __APPLE__
+#ifdef _WIN32
+        // MMCSS's Pro Audio task at critical priority: the thread joins the multimedia scheduler's real-time class for as long
+        // as it lives (its exit reverts it). The period is the scheduler's to know from the task, the priority table Linux's.
+        (void)periodUs; (void)linuxPriority;
+        DWORD task = 0;
+        const HANDLE joined = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+        return joined && AvSetMmThreadPriority(joined, AVRT_PRIORITY_CRITICAL);
+#elif defined(__APPLE__)
         (void)linuxPriority;
         mach_timebase_info_data_t base; mach_timebase_info(&base);
         const auto ticks = [&](double us) { return uint32_t(us * 1000.0 * base.denom / base.numer); };
@@ -173,6 +195,7 @@ namespace oscairn::worker
 #endif
     }
 
+#ifndef _WIN32 // the worker process (RFC 0010), not on Windows yet (RFC 0041 step 7)
     namespace
     {
         void writeAll(int socket, const char* data, size_t size)
@@ -893,4 +916,5 @@ namespace oscairn::worker
         kick::clap::Host::observeActivations(nullptr, nullptr);
         return 0;
     }
+#endif
 }

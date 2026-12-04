@@ -9,7 +9,10 @@ foreach(kind normal crash hang slow held_state process_crash process_hang note_c
     endif()
 endforeach()
 # The host's conformance with these fixtures: each plugin loaded as the engine loads one (the Rust host, through
-# PluginHost), and discovery with its scan helper (kick-clap-scan, tools/clap-host).
+# PluginHost), and discovery with its scan helper (kick-clap-scan, tools/clap-host): with the CLAP tools, POSIX's so far (RFC 0041).
+if(NOT OSCAIRN_POSIX_HOST)
+    return()
+endif()
 add_executable(kick-clap-tests HostTests.cpp)
 target_link_libraries(kick-clap-tests PRIVATE oscairn_plugin_host)
 add_test(NAME kick-clap-host COMMAND kick-clap-tests

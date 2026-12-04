@@ -2,13 +2,43 @@
 //! StateFiles.h (core/plugin-host/src): a state bundle made in a private folder beside its destination and renamed
 //! into place whole, and size-limited reads; failures worded as the C++ throws them.
 use crate::host::Failure;
-use std::ffi::{c_char, c_int, CString};
+use std::ffi::{c_char, c_int};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 extern "C" {
+    #[cfg(unix)]
     fn mkdtemp(template: *mut c_char) -> *mut c_char;
     fn strerror(n: c_int) -> *const c_char;
+}
+
+/// A new folder in `parent` named `.oscairn-state-` and six characters, made private (mkdtemp).
+#[cfg(unix)]
+fn temporary_folder(parent: &Path) -> Option<PathBuf> {
+    let template = std::ffi::CString::new(parent.join(".oscairn-state-XXXXXX").into_os_string().into_encoded_bytes()).unwrap_or_default();
+    let raw = template.into_raw();
+    // SAFETY: a NUL-terminated template mkdtemp fills in place; taken back at once.
+    let made = !unsafe { mkdtemp(raw) }.is_null();
+    // SAFETY: into_raw's.
+    let pattern = unsafe { std::ffi::CString::from_raw(raw) };
+    made.then(|| PathBuf::from(pattern.to_string_lossy().into_owned()))
+}
+/// Windows has no mkdtemp: create_dir fails on a name that exists, so a name taken by someone else is never reused.
+/// The folder takes its parent's permissions, as the destination will.
+#[cfg(windows)]
+fn temporary_folder(parent: &Path) -> Option<PathBuf> {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos()) ^ std::process::id();
+    for _ in 0..100 {
+        let name = format!(".oscairn-state-{:06x}", (seed.wrapping_add(COUNT.fetch_add(1, Relaxed).wrapping_mul(0x9e37_79b9))) & 0xff_ffff);
+        match std::fs::create_dir(parent.join(&name)) {
+            Ok(()) => return Some(parent.join(name)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// std::filesystem's filesystem_error text for a call on paths (libc++'s on macOS, libstdc++'s elsewhere).
@@ -75,16 +105,9 @@ impl Bundle {
         }
         let parent = destination.parent().unwrap_or(Path::new("/")).to_path_buf();
         std::fs::create_dir_all(&parent).map_err(|e| fs_error("create_directories", &e, &[&parent]))?;
-        let template = CString::new(parent.join(".oscairn-state-XXXXXX").into_os_string().into_encoded_bytes()).unwrap_or_default();
-        let raw = template.into_raw();
-        // SAFETY: a NUL-terminated template mkdtemp fills in place; taken back at once.
-        let made = !unsafe { mkdtemp(raw) }.is_null();
-        // SAFETY: into_raw's.
-        let pattern = unsafe { CString::from_raw(raw) };
-        if !made {
+        let Some(pattern) = temporary_folder(&parent) else {
             return Err(Failure::runtime("Cannot create state working directory"));
-        }
-        let pattern = PathBuf::from(pattern.to_string_lossy().into_owned());
+        };
         let temporary = canonical(&pattern)?;
         Ok(Bundle { destination, temporary })
     }

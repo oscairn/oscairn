@@ -12,7 +12,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include "posix_win32.h"
+#else
 #include <unistd.h>
+#endif
 
 namespace oscairn::worker
 {

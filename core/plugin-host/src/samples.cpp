@@ -9,11 +9,15 @@
 #include <iterator>
 #include <memory>
 #include <stdexcept>
+#ifdef _WIN32
+#include "posix_win32.h"
+#else
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn::assets
 {
@@ -57,6 +61,17 @@ namespace oscairn::assets
             {
                 const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
                 if(fd < 0) failErrno("cannot read " + file.string());
+#ifdef _WIN32
+                const int64_t length = _filelengthi64(fd);
+                if(length < 0) { ::close(fd); failErrno("cannot read " + file.string()); }
+                size = size_t(length);
+                // A view of the file's pages, read as they are touched; nothing locks them (Windows locks only on request).
+                const HANDLE mapping = size ? CreateFileMappingW(reinterpret_cast<HANDLE>(_get_osfhandle(fd)), nullptr, PAGE_READONLY, 0, 0, nullptr) : nullptr;
+                void* p = mapping ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : nullptr;
+                if(mapping) CloseHandle(mapping); // the view keeps the mapping
+                ::close(fd);
+                if(size && !p) { errno = EIO; failErrno("cannot map " + file.string()); }
+#else
                 struct stat info{};
                 if(::fstat(fd, &info) != 0) { ::close(fd); failErrno("cannot read " + file.string()); }
                 size = size_t(info.st_size);
@@ -71,11 +86,16 @@ namespace oscairn::assets
 #endif
                 ::close(fd);
                 if(p == MAP_FAILED) failErrno("cannot map " + file.string());
+#endif
                 data = static_cast<const uint8_t*>(p);
             }
             Mapping(Mapping&& o) noexcept : data(o.data), size(o.size) { o.data = nullptr; o.size = 0; }
             Mapping(const Mapping&) = delete;
+#ifdef _WIN32
+            ~Mapping() { if(data) UnmapViewOfFile(data); }
+#else
             ~Mapping() { if(data) ::munmap(const_cast<uint8_t*>(data), size); }
+#endif
         };
 
         // Durable on the storage itself: macOS's fsync leaves data in the drive's cache.
@@ -88,9 +108,13 @@ namespace oscairn::assets
         }
         void syncFolder(const fs::path& folder)
         {
+#ifdef _WIN32
+            (void)folder; // NTFS journals a folder's entries itself; Windows cannot open a folder to flush it
+#else
             const int fd = ::open(folder.c_str(), O_RDONLY | O_CLOEXEC);
             if(fd < 0) failErrno("cannot open " + folder.string());
             ::fsync(fd); ::close(fd);
+#endif
         }
         void writeAt(int fd, const uint8_t* data, size_t size, uint64_t at, const fs::path& file)
         {

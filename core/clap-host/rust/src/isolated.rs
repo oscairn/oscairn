@@ -44,6 +44,7 @@ const SIGKILL: c_int = 9;
 type Nfds = u32;
 #[cfg(not(target_os = "macos"))]
 type Nfds = std::ffi::c_ulong;
+#[cfg(unix)]
 extern "C" {
     pub(crate) fn poll(fds: *mut PollFd, count: Nfds, milliseconds: c_int) -> c_int;
     fn kill(pid: c_int, signal: c_int) -> c_int;
@@ -206,7 +207,7 @@ pub fn run_isolated(_: &[String], _: Duration, _: usize, _: Option<&AtomicBool>,
 #[cfg(not(unix))]
 pub fn watch_parent_pipe() {}
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // they run /bin/sh
 mod tests {
     use super::*;
     fn sh(script: &str, timeout_ms: u64, max_output: usize) -> Isolated {

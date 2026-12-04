@@ -3,7 +3,6 @@
 #include "../common/Executable.h"
 #include "../common/SessionSetup.h"
 #include "oscairn/local_socket.h"
-#include "EngineProcess.h"
 #include "Pump.h"
 #include "oscairn/plugin_host.h"
 #include <csignal>
@@ -11,12 +10,23 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#include "local_transport.h"
+#include <thread>
+#else
+#include "EngineProcess.h"
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 namespace
 {
     volatile std::sig_atomic_t stopping=0;
+#ifdef _WIN32
+    constexpr const char* executableSuffix=".exe"; // the helpers beside this program
+#else
+    constexpr const char* executableSuffix="";
+#endif
 }
 int main(int argc,char** argv)
 {
@@ -53,6 +63,14 @@ int main(int argc,char** argv)
         plugins=std::filesystem::is_directory(bundled,ec)?bundled.string():std::filesystem::is_directory(installed,ec)?installed.string():std::string(OSCAIRN_PLUGIN_DIR);
     }
     std::signal(SIGINT,[](int){stopping=1;});std::signal(SIGTERM,[](int){stopping=1;});
+#ifdef _WIN32
+    // No SIGTERM on Windows: the desktop app asks this process to stop through its event (ui/src/desktop.rs, ask_to_stop).
+    if(HANDLE stop=CreateEventW(nullptr,TRUE,FALSE,(L"Local\\oscairn-stop-"+std::to_wstring(GetCurrentProcessId())).c_str()))
+        std::thread([stop]{if(WaitForSingleObject(stop,INFINITE)==WAIT_OBJECT_0)stopping=1;}).detach(); // the run loop sees it at its next 5 ms tick
+    else std::cerr<<"oscairn-engine: no stop event; only Ctrl-C ends it\n";
+    // shortcut: the lease (hosts/process, flock) is POSIX's; the desktop app does not use it. Port it with LockFileEx when one does.
+    if(managed){std::cerr<<"oscairn-engine: --managed is not supported on Windows yet\n";return 2;}
+#endif
     oscairn::disableTransparentHugePages("oscairn-engine"); // the workers it starts inherit it
     // RFC 0035: on the audio cores before any thread or worker starts, so all of them are there.
     if(const auto missed=oscairn::applyCpuPolicy();!missed.empty())std::cerr<<"oscairn-engine: "<<missed<<'\n';
@@ -64,7 +82,7 @@ int main(int argc,char** argv)
     if(!std::getenv("OSCAIRN_PLUGIN_WORKER"))
     {
         std::error_code ec;
-        auto worker=oscairn::standalone::executableFile().parent_path()/"oscairn-plugin-worker";
+        auto worker=oscairn::standalone::executableFile().parent_path()/(std::string("oscairn-plugin-worker")+executableSuffix);
         if(!std::filesystem::is_regular_file(worker,ec))worker=OSCAIRN_PLUGIN_WORKER_PATH;
         if(std::filesystem::is_regular_file(worker,ec))policy.worker=worker.string();
         else std::cerr<<"oscairn-engine: no plugin worker found; plugins run in the engine\n";
@@ -74,15 +92,17 @@ int main(int argc,char** argv)
     if(policy.scan.empty())
     {
         std::error_code ec;
-        auto scan=oscairn::standalone::executableFile().parent_path()/"oscairn-plugin-scan";
+        auto scan=oscairn::standalone::executableFile().parent_path()/(std::string("oscairn-plugin-scan")+executableSuffix);
         if(!std::filesystem::is_regular_file(scan,ec))scan=OSCAIRN_PLUGIN_SCAN_PATH;
         if(std::filesystem::is_regular_file(scan,ec))policy.scan=scan.string();
     }
     oscairn::setPlacementPolicy(policy);
     try
     {
+#ifndef _WIN32
         std::unique_ptr<oscairn::host::EngineLease> lease;
         if(managed)lease=std::make_unique<oscairn::host::EngineLease>(socket);
+#endif
         oscairn::host::AudioEngine audio(plugins,std::move(audioConfig));
         oscairn::LocalServer server(audio.control());server.listen(socket);
         oscairn::host::Pump pump(server,managed,stopping,[&audio]{audio.wake();});
@@ -92,6 +112,19 @@ int main(int argc,char** argv)
         // loads (Long requests in docs/control-protocol.md). A desktop app that started this engine asks it itself.
         if(!managed && !startup && !play)
         {
+#ifdef _WIN32
+            namespace local=oscairn::local;
+            static constexpr char request[]="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"performance.reopen\",\"params\":{}}\n";
+            local::Socket ends[2]{local::none,local::none};
+            try{local::socketPair(ends);}
+            catch(const std::exception& e){std::cerr<<"oscairn-engine: the last Performance is not reopened: "<<e.what()<<'\n';}
+            if(ends[0]!=local::none && server.adopt(ends[0]))
+            {
+                if(local::sendBytes(ends[1],request,sizeof request-1)!=std::ptrdiff_t(sizeof request-1))std::cerr<<"oscairn-engine: the last Performance is not reopened: the request was not sent\n";
+                ::shutdown(ends[1],SD_SEND); // a half-close, as below
+            }
+            else local::closeSocket(ends[1]);
+#else
             int ends[2];
             if(::socketpair(AF_UNIX,SOCK_STREAM,0,ends)!=0)std::cerr<<"oscairn-engine: the last Performance is not reopened: no socket pair\n";
             else if(server.adopt(ends[0]))
@@ -101,6 +134,7 @@ int main(int argc,char** argv)
                 ::shutdown(ends[1],SHUT_WR); // a half-close: the server answers, then lets the connection go; the reply is not read (the engine logs why one did not open)
             }
             else ::close(ends[1]);
+#endif
         }
         if(play)audio.control().setPlaying(true); // the startup instrument's sequencer, which an open would stop
         audio.run(stopping); // sleeps until a request or the next 5 ms tick; a signal ends it

@@ -17,6 +17,10 @@ use slint::{ComponentHandle, Model, PhysicalSize, Rgb8Pixel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 pub const W: usize = 1280;
 pub const H: usize = 720;
@@ -318,7 +322,7 @@ struct Fixture {
     screen: Screen,
     engine: FakeEngine,
     events: mpsc::Receiver<Event<Request>>,
-    _listener: std::os::unix::net::UnixListener,
+    _listener: UnixListener,
 }
 
 impl Fixture {
@@ -331,7 +335,7 @@ impl Fixture {
         let screen = Screen::new();
         let path = std::env::temp_dir().join(format!("oscairn-ui-shell-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let listener = UnixListener::bind(&path).unwrap();
         let (tx, events) = mpsc::channel();
         // The shell reads routing-view.txt as it starts; the test that toggles it (and puts it back) holds this meanwhile.
         let _routing_file = ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1302,10 +1306,17 @@ impl RealEngine {
         let engine = std::env::var_os("OSCAIRN_ENGINE").filter(|e| !e.is_empty())?;
         let home = std::env::temp_dir().join(format!("oscairn-ui-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("run")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(home.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap(); // the engine's rule for its socket's folder
-        let socket = home.join("run/engine.sock");
+        std::fs::create_dir_all(&home).unwrap();
+        // The engine's rule for its socket's folder: private to the user.
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(home.join("run")).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(home.join("run"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        #[cfg(windows)]
+        crate::desktop::windows::make_private_dir(&home.join("run")).unwrap();
+        let socket = home.join("run").join("engine.sock");
         let log = std::fs::File::create(home.join("engine.log")).unwrap();
         let process = std::process::Command::new(engine)
             .args(["--socket", socket.to_str().unwrap(), "--audio", "null", "--buffer-frames", "128"])
@@ -1332,7 +1343,7 @@ impl RealEngine {
         use std::io::{BufRead, Write};
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let stream = loop {
-            match std::os::unix::net::UnixStream::connect(&self.socket) {
+            match UnixStream::connect(&self.socket) {
                 Ok(s) => break s,
                 Err(e) if std::time::Instant::now() > deadline => panic!("{method}: {e}; the engine's log:\n{}", self.log()),
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
@@ -1815,6 +1826,9 @@ mod search;
 mod shots;
 mod loading;
 mod overlays;
+// shortcut: POSIX only (its proxy, guard and engine helpers use Unix sockets, modes and process groups); port with the
+// Windows real-engine runs (RFC 0041). The RealEngine tests above run on Windows.
+#[cfg(unix)]
 mod real_engine;
 mod views;
 mod parts;

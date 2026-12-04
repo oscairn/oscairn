@@ -473,10 +473,12 @@ jobs:
     # the engine build, with their in-process tests, the engine core's (engine-core-cargo among them) and the CLAP host's
     # fixtures. The plugin worker builds and runs (a Job Object, page-file mappings, events), with its own tests and the
     # control tests that time it. The control library, its JSON layer and the control socket (LocalServer and LocalClient
-    # over Winsock's AF_UNIX) build too, with their tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the
-    # scanner, the other tests that use the worker or POSIX processes, the CLAP tools and kick-clap-host, hosts/, devices/);
-    # OSCAIRN_LV2, OSCAIRN_STANDALONE, OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port moves a part out
-    # of OSCAIRN_POSIX_HOST; the list only shrinks.
+    # over Winsock's AF_UNIX) build too, with their tests. The desktop app (OSCAIRN_STANDALONE, OSCAIRN_ENGINE, OSCAIRN_UI):
+    # oscairn-ui (Slint on winit) starts and supervises oscairn-engine, which loads the audio device library (cpal's WASAPI,
+    # midir's WinMM); the UI's headless tests and desktop-rust-ui (the app on --audio null) run, and the app's folder is kept
+    # as a zip, unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the scanner, the other tests that use the
+    # worker or POSIX processes, hosts/' POSIX tests, the CLAP tools and kick-clap-host, devices/); OSCAIRN_LV2 stays at its
+    # default, off. Each port moves a part out of OSCAIRN_POSIX_HOST; the list only shrinks.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -494,11 +496,23 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DOSCAIRN_POSIX_HOST=OFF
+          -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_STANDALONE=ON -DOSCAIRN_ENGINE=ON -DOSCAIRN_UI=ON
       - name: Build
         run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries
         run: cmake --build build --target samplepack_build oscairn_engine_core_build
+      - name: Package the desktop app (unsigned)
+        shell: bash
+        run: |
+          rm -rf build/package && mkdir -p build/package
+          cp -R build/hosts/standalone/app build/package/Oscairn
+          (cd build/package && 7z a -tzip ../oscairn-windows-x86_64.zip Oscairn > /dev/null)
+          ls -la build/package/Oscairn
+      - name: Keep the desktop app
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscairn-windows-x86_64
+          path: build/oscairn-windows-x86_64.zip
       - name: Test
         run: ctest --test-dir build --output-on-failure
 

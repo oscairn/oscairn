@@ -7,9 +7,12 @@
 //! On a computer (a profile that is not a device's, no --socket) this is the desktop app: it starts the
 //! engine beside it, keeps it running and stops it on quit (desktop.rs); --plugins, --play and the audio
 //! options (`oscairn-engine --help`) are the engine's.
-//! `--no-window` (tests): the same with no window; it ends with SIGTERM, SIGINT or SIGUSR1 (status 0), or 1 when
-//! the engine is given up.
+//! `--no-window` (tests): the same with no window; it ends with SIGTERM, SIGINT or SIGUSR1 (Windows: its stop event,
+//! desktop::windows) (status 0), or 1 when the engine is given up.
 //! It never ends because the engine is slow or gone: it says so and waits.
+
+// Windows: a desktop program, with no console window of its own.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod browser;
 mod chain;
@@ -174,13 +177,28 @@ fn main() -> Result<(), slint::PlatformError> {
 
 /// `--no-window`: the desktop app's engine supervision alone, for the tests (hosts/standalone/tests/desktop_rust_ui.py).
 fn supervise_only(args: &[String]) -> i32 {
+    #[cfg(unix)]
     static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    #[cfg(unix)]
     extern "C" fn on_signal(_: libc::c_int) {
         ENDED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+    #[cfg(unix)]
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGUSR1] {
         unsafe { libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t) };
     }
+    #[cfg(windows)]
+    let stop = match desktop::windows::StopEvent::new() {
+        Ok(stop) => stop,
+        Err(e) => {
+            eprintln!("oscairn-ui: no stop event: {e}");
+            return 1;
+        }
+    };
+    #[cfg(windows)]
+    let ended = || stop.asked();
+    #[cfg(unix)]
+    let ended = || ENDED.load(std::sync::atomic::Ordering::Relaxed);
     let profile = args.iter().position(|a| a == "--profile").and_then(|i| args.get(i + 1)).map_or("desktop", String::as_str);
     let engine = match desktop::start(desktop::engine_arguments(args, profile), || {}) {
         Ok(engine) => engine,
@@ -190,7 +208,7 @@ fn supervise_only(args: &[String]) -> i32 {
         }
     };
     println!("oscairn-ui: the engine is at {} ({})", engine.socket().display(), if engine.owned() { "started here" } else { "found running" });
-    while !ENDED.load(std::sync::atomic::Ordering::Relaxed) {
+    while !ended() {
         if desktop::given_up() {
             eprintln!("oscairn-ui: the engine would not stay up");
             return 1;

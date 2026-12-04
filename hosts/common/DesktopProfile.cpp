@@ -2,7 +2,13 @@
 // The desktop's own profile, read from the computer (--device-profile desktop). No screen: the Rust UI
 // is the window and sizes itself.
 #include "../common/Profile.h"
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 #include <algorithm>
 #include <stdexcept>
 #include <thread>
@@ -26,7 +32,12 @@ namespace oscairn::standalone
         p.platform.cpu = "x86_64";
 #endif
         p.compute.cores = int(std::max(1u, std::thread::hardware_concurrency()));
+#ifdef _WIN32
+        MEMORYSTATUSEX memory{sizeof memory};
+        p.compute.memory = GlobalMemoryStatusEx(&memory) ? int(memory.ullTotalPhys >> 20) : 0;
+#else
         p.compute.memory = int((uint64_t(::sysconf(_SC_PHYS_PAGES)) * uint64_t(::sysconf(_SC_PAGE_SIZE))) >> 20);
+#endif
         p.reliability = "desktop";
         p.install = {"desktop", "none", "separate", 1};
         p.apps = {"oscairn.performance", "oscairn.library", "oscairn.setlist", "oscairn.recordings", "oscairn.settings"};

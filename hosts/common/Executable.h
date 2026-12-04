@@ -12,6 +12,15 @@
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <vector>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <vector>
 #endif
 
 namespace oscairn::standalone
@@ -26,6 +35,9 @@ namespace oscairn::standalone
         _NSGetExecutablePath(nullptr, &size);
         std::vector<char> path(size);
         if(_NSGetExecutablePath(path.data(), &size) == 0) return std::filesystem::absolute(path.data()).lexically_normal();
+#elif defined(_WIN32)
+        std::vector<wchar_t> path(32768); // the longest path Windows has
+        if(const auto n = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())); n > 0 && n < path.size()) return std::filesystem::path(std::wstring(path.data(), n));
 #endif
         return {}; // shortcut: no other platform runs the engine yet; add it with its port
     }

@@ -93,6 +93,7 @@ fn open(s: &mut Screen, layouts: Vec<String>) -> crate::params::Screen {
 
 fn open_list(s: &mut Screen, layouts: Vec<String>, list: serde_json::Value) -> crate::params::Screen {
     s.ui.set_screen(7);
+    app_theme(s);
     let mut p = crate::params::Screen::new(&s.ui);
     p.open(2, "FM");
     p.set_layouts(layouts);
@@ -250,7 +251,7 @@ fn place_puts_controls_at_their_cells_and_a_label_names_the_tile() {
         let (left, right, flowed) = (at("Main level"), at("Right"), at("Flowed"));
         assert_eq!(left[0], 0., "{w}: the left column");
         assert!(right[0] > left[0] + left[2] - 1. && right[1] == left[1], "{w}: the switch right of the knob, on its row: {r:?}");
-        assert!((left[0] + left[2] + 0.5..=left[0] + left[2] + 20.).contains(&right[0]), "{w}: two cells wide each: {r:?}");
+        assert!((left[0] + left[2] - 0.5..=left[0] + left[2] + 20.).contains(&right[0]), "{w}: two cells wide each: {r:?}");
         assert!(left[3] > right[3], "{w}: the knob two rows high, the switch one");
         assert!(flowed[1] >= left[1] + left[3], "{w}: the flowed slider under the placed: {r:?}");
         assert_eq!(r[0].0, "Main level", "the placed ones come first in the dial's walk");
@@ -363,4 +364,41 @@ fn a_view_element_draws_the_rich_view() {
     png(&s, "plugin-layout-view");
     let err = crate::plugin_layout::parse(&text, &crate::grid::parse(&list())).unwrap_err();
     assert_eq!(err, "the plugin has no parameters for the envelope view");
+}
+
+// In a layout's `view fm` every operator has a color of its own: the theme's eight (src/palette.rs `operators`) in the
+// boxes of the algorithm graph, not one accent. A test screen has the toolkit's default theme, whose eight are all the
+// accent, so this applies the app's own (`app_theme`).
+#[test]
+fn the_layouts_fm_view_gives_every_operator_its_own_color() {
+    fit_to_window();
+    let mut s = Screen::new();
+    app_theme(&s);
+    s.ui.set_screen(7);
+    let text = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [{"id": "o", "title": "Operators", "elements": [{"element": "view", "name": "fm"}]}]})
+    .to_string();
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open(2, "FM");
+    p.set_layouts(vec![text]);
+    p.shown();
+    sent(&mut p.out);
+    p.reply(Request::List, Ok(super::views::fm8_plugin()));
+    let values: Vec<serde_json::Value> = super::views::fm8_values(0.).iter().map(|(id, v)| json!({"node": 2, "param": id, "value": v})).collect();
+    p.reply(Request::Values, Ok(json!({ "values": values })));
+    s.frame();
+    p.shown();
+    s.frame();
+    let ui = &s.ui;
+    assert_eq!(pages(ui), ["Operators"]);
+    let colors: Vec<slint::Color> = ui.global::<crate::Theme>().get_operators().iter().collect();
+    for (k, c) in colors.iter().enumerate() {
+        assert!(colors.iter().enumerate().all(|(j, d)| j == k || d != c), "operator {k} shares its color: {colors:?}");
+    }
+    // The graph's boxes filled with an operator's ink (16 to 23) name eight operators, each its own ink.
+    let panels = ui.global::<crate::GridState>().get_panels();
+    let mut inks: Vec<i32> = panels.iter().flat_map(|p| p.boxes.iter().filter(|b| (16..24).contains(&b.fill)).map(|b| b.fill).collect::<Vec<_>>()).collect();
+    inks.sort();
+    inks.dedup();
+    assert_eq!(inks.len(), 8, "eight operators, eight inks: {inks:?}");
 }

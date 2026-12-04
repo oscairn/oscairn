@@ -1206,6 +1206,12 @@ pub fn without_index(name: &str, index: u64) -> String {
         let rest = rest.trim();
         (!rest.is_empty()).then(|| rest.to_string())
     };
+    // An id-like name, "op5.coarse": the operator's prefix goes and the field is capitalized, "Coarse".
+    if let Some(field) = name.to_lowercase().strip_prefix(&format!("op{n}.")).filter(|f| !f.is_empty()) {
+        let mut c = field.replace('_', " ").chars().collect::<Vec<_>>();
+        c[0] = c[0].to_ascii_uppercase();
+        return c.into_iter().collect();
+    }
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.len() > 1 {
         if words.last() == Some(&n.as_str()) {
@@ -1492,6 +1498,8 @@ mod tests {
         assert_eq!(without_index("Operator 3 Mix", 3), "Mix");
         assert_eq!(without_index("5 Mix", 5), "Mix");
         assert_eq!(without_index("Op5 Coarse", 5), "Coarse");
+        assert_eq!(without_index("op5.coarse", 5), "Coarse", "an id-like name");
+        assert_eq!(without_index("op1.detune", 5), "op1.detune", "another operator stays");
         assert_eq!(without_index("Level", 5), "Level", "a number in a one-word name stays");
         assert_eq!(without_index("5", 5), "5", "a name that is only the number stays");
         assert_eq!(without_index("Cutoff 5 X", 5), "Cutoff 5 X", "an index in the middle stays");

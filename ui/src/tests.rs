@@ -767,6 +767,12 @@ pub fn joined_theme() -> theme::Loaded {
 }
 
 /// The built-in themes and the two odd ones: what every screen is drawn in.
+/// The app's own default theme, as main.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
+/// colors are all the accent: a picture of an operator view wants this (the layout pictures, fm_layout_check).
+pub fn app_theme(s: &Screen) {
+    theme::apply(&s.ui, &theme::chosen(&theme::Places::default(), crate::profile::THEMES[0].0, ""));
+}
+
 pub fn all_themes() -> Vec<theme::Loaded> {
     let mut loaded: Vec<theme::Loaded> = crate::profile::THEMES.iter().map(|(id, _)| theme::chosen(&theme::Places::default(), id, "")).collect();
     loaded.push(odd_theme());

@@ -371,6 +371,36 @@ int main(int argc, char** argv)
         check(done.size() == 2 && done[0].removed && !fs::exists(stored("1")) && !done[1].removed && !done[1].keptBy.empty() && done[1].keptBy.back().kind == "newest" && fs::exists(stored("2")),
               "removed only when asked and unused; the newest stays: " + [&] { std::string o; for(const auto& d : done) { o += d.version + (d.removed ? " removed" : " kept"); for(const auto& k : d.keptBy) o += " " + k.kind + ":" + k.name; o += "; "; } return o; }());
     }
+    // The undo history and an audition's set-aside Performance keep the versions edit.undo and audition.stop put back.
+    {
+        home("h");
+        Session s(rate, frames);
+        install(s, fixture, "1", false);
+        install(s, v2, "2", true);
+        auto kinds = [&](const std::string& version) { std::string k; for(const auto& p : s.installedPlugins()) if(p.id == id && p.version == version) for(const auto& b : p.keptBy) k += b.kind + " "; return k; };
+        auto has = [&](const std::string& version, const std::string& kind) { return (" " + kinds(version)).find(" " + kind + " ") != std::string::npos; };
+        std::string tried; // a library Performance playing version 2 alone
+        {
+            Session t(rate, frames);
+            const auto n = t.add("synth", stored("2").string(), id);
+            const auto p = t.addPart("Tried"); t.insertIntoPart(p, 0, n); t.commit();
+            tried = t.savePerformanceToLibrary("Tried", true);
+        }
+        s.libraryRescan();
+        const auto n = s.add("synth", stored("1").string(), id);
+        const auto p = s.addPart("Open"); s.insertIntoPart(p, 0, n); s.commit();
+        s.useVersion(v1, "2");
+        s.service();
+        check(!has("1", "open") && has("1", "undo"), "after parts.useVersion the undo history keeps version 1: " + kinds("1"));
+        check(s.removeUnusedPlugins().empty(), "so it is not offered for removal");
+        check(s.undo() && has("1", "open"), "edit.undo plays it again: " + kinds("1"));
+        s.service();
+        s.auditionStart(tried, 0);
+        check(!has("1", "open") && has("1", "audition"), "auditioning a Performance on version 2: the set-aside one keeps version 1: " + kinds("1"));
+        check(s.removeUnusedPlugins().empty(), "nothing offered for removal while it is set aside");
+        s.auditionStop(false);
+        check(has("1", "open"), "audition.stop plays it again: " + kinds("1"));
+    }
     std::printf("%s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;
 }

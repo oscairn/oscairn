@@ -35,8 +35,12 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef _WIN32
+#include "../../plugin-host/src/posix_win32.h"
+#else
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn
 {
@@ -380,13 +384,20 @@ namespace oscairn
         std::error_code error;
         if(ok) fs::rename(temporary, file, error);
         if(!ok || error) { std::error_code ignored; fs::remove(temporary, ignored); throw std::runtime_error("cannot write " + file.string()); }
-        // The folder too, so the rename itself survives a power cut (RFC 0037).
+        // The folder too, so the rename itself survives a power cut (RFC 0037). Windows has no folder to flush: NTFS journals the rename.
+#ifndef _WIN32
         if(const int fd = ::open(file.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC); fd >= 0) { ::fsync(fd); ::close(fd); }
+#endif
     }
 
     fs::path dataHome()
     {
         if(const char* home = std::getenv("OSCAIRN_DATA_HOME"); home && *home) return home;
+#ifdef _WIN32
+        // The roaming application data folder (RFC 0041), as the plugin host's asset store finds it.
+        if(const wchar_t* data = _wgetenv(L"APPDATA"); data && *data) return fs::path(data) / "Oscairn";
+        throw std::runtime_error("cannot find the user's application data folder (APPDATA) for the library");
+#endif
         const char* user = std::getenv("HOME");
         if(!user || !*user) throw std::runtime_error("cannot find the user's home folder for the library");
 #ifdef __APPLE__

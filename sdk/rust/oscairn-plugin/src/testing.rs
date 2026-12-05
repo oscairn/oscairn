@@ -5,6 +5,7 @@
 use clap_sys::audio_buffer::clap_audio_buffer;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::events::*;
+use clap_sys::ext::params::{clap_host_params, clap_param_info, clap_plugin_params, CLAP_EXT_PARAMS};
 use clap_sys::ext::state::{clap_plugin_state, CLAP_EXT_STATE};
 use clap_sys::factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID};
 use clap_sys::host::clap_host;
@@ -120,16 +121,43 @@ unsafe extern "C" fn list_push(l: *const clap_output_events, h: *const clap_even
     false
 }
 
-unsafe extern "C" fn host_extension(_: *const clap_host, _: *const c_char) -> *const c_void {
+/// What the plugin asked of the harness's host: a main-thread callback, and the parameter rescans' flags.
+#[derive(Default)]
+struct Asked {
+    callback: std::sync::atomic::AtomicBool,
+    rescan: std::sync::atomic::AtomicU32,
+}
+
+fn asked<'a>(h: *const clap_host) -> &'a Asked {
+    // SAFETY: the harness's host, its host_data the Box<Asked> the Harness owns.
+    unsafe { &*(*h).host_data.cast::<Asked>() }
+}
+
+unsafe extern "C" fn host_rescan(h: *const clap_host, flags: u32) {
+    asked(h).rescan.fetch_or(flags, std::sync::atomic::Ordering::Relaxed);
+}
+unsafe extern "C" fn host_clear(_: *const clap_host, _: clap_sys::id::clap_id, _: u32) {}
+unsafe extern "C" fn host_flush(_: *const clap_host) {}
+static HOST_PARAMS: clap_host_params = clap_host_params { rescan: Some(host_rescan), clear: Some(host_clear), request_flush: Some(host_flush) };
+
+unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *const c_void {
+    // SAFETY: the plugin's NUL-terminated id.
+    if !id.is_null() && unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS {
+        return std::ptr::from_ref(&HOST_PARAMS).cast();
+    }
     null()
 }
 unsafe extern "C" fn host_request(_: *const clap_host) {}
+unsafe extern "C" fn host_callback(h: *const clap_host) {
+    asked(h).callback.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// One plugin instance, activated and processing.
 pub struct Harness {
     entry: &'static clap_plugin_entry,
     plugin: *const clap_plugin,
     _host: Box<clap_host>,
+    asked: Box<Asked>,
     lists: Box<Lists>,
     frames: u32,
     steady: i64,
@@ -139,9 +167,10 @@ impl Harness {
     /// Loads plugin `id` from `entry` (the crate's `clap_entry`), and activates it at `rate` with blocks of at most
     /// `max_frames`.
     pub fn new(entry: &'static clap_plugin_entry, id: &CStr, rate: f64, max_frames: u32) -> Result<Harness, String> {
+        let asked = Box::new(Asked::default());
         let host = Box::new(clap_host {
             clap_version: crate::CLAP_VERSION,
-            host_data: null_mut(),
+            host_data: std::ptr::from_ref(&*asked).cast_mut().cast(),
             name: c"oscairn-plugin testing".as_ptr(),
             vendor: c"".as_ptr(),
             url: c"".as_ptr(),
@@ -149,7 +178,7 @@ impl Harness {
             get_extension: Some(host_extension),
             request_restart: Some(host_request),
             request_process: Some(host_request),
-            request_callback: Some(host_request),
+            request_callback: Some(host_callback),
         });
         // SAFETY: the plugin's entry and factory, called as CLAP orders them, on this (the main) thread.
         unsafe {
@@ -164,6 +193,7 @@ impl Harness {
                 entry,
                 plugin,
                 _host: host,
+                asked,
                 lists: Box::new(Lists { input: Vec::new(), output: Vec::with_capacity(1024) }),
                 frames: max_frames,
                 steady: 0,
@@ -176,6 +206,34 @@ impl Harness {
             }
             h.lists.input.reserve(1024);
             Ok(h)
+        }
+    }
+
+    /// The host's main-thread turn: runs the plugin's `on_main_thread` if it asked for a callback, and returns the
+    /// parameter rescan flags it sent since the last call (0: none).
+    pub fn main_thread(&mut self) -> u32 {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.asked.callback.swap(false, Relaxed) {
+            let p = self.plugin();
+            if let Some(f) = p.on_main_thread {
+                // SAFETY: the live plugin, on this (the main) thread.
+                unsafe { f(p) }
+            }
+        }
+        self.asked.rescan.swap(0, Relaxed)
+    }
+
+    /// Parameter `id`'s default as the plugin reports it now (CLAP param info), or None for an unknown id.
+    pub fn param_default(&self, id: u32) -> Option<f64> {
+        // SAFETY: the params extension's table type.
+        let params = unsafe { self.extension::<clap_plugin_params>(CLAP_EXT_PARAMS.to_bytes_with_nul()) }?;
+        let (count, get_info) = (params.count?, params.get_info?);
+        // SAFETY: the live plugin; info is plain old data, all zeros valid, and filled by the plugin.
+        unsafe {
+            (0..count(self.plugin)).find_map(|i| {
+                let mut info: clap_param_info = std::mem::zeroed();
+                (get_info(self.plugin, i, &mut info) && info.id == id).then_some(info.default_value)
+            })
         }
     }
 

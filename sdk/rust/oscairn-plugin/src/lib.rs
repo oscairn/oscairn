@@ -466,6 +466,16 @@ impl Host {
             }
         }
     }
+    /// [main-thread] Tells the host to read the parameters again (`clap_sys::ext::params::CLAP_PARAM_RESCAN_*`):
+    /// RESCAN_INFO after [`Plugin::param_default`] changed, RESCAN_VALUES after the plugin set values itself.
+    pub fn rescan_params(&self, flags: u32) {
+        let rescan =
+            self.extension::<clap_sys::ext::params::clap_host_params>(clap_sys::ext::params::CLAP_EXT_PARAMS.to_bytes_with_nul()).and_then(|e| e.rescan);
+        if let Some(f) = rescan {
+            // SAFETY: the host's table, on the main thread (the caller's, CLAP's rule for rescan).
+            unsafe { f(self.0, flags) }
+        }
+    }
     fn extension<T>(&self, id: &[u8]) -> Option<&T> {
         // SAFETY: the host's table; get_extension takes a NUL-terminated id (the sys constants are).
         unsafe { (*self.0).get_extension.map(|f| f(self.0, id.as_ptr().cast()).cast::<T>()).and_then(|p| p.as_ref()) }
@@ -606,6 +616,12 @@ pub trait Plugin: Sized + Send + 'static {
     /// is at the defaults. A port to this crate reads its old states here.
     fn load_foreign(&mut self, _bytes: &[u8], _params: &Params) -> Result<(), String> {
         Err("not a state this plugin saved".into())
+    }
+    /// [main-thread] Parameter `id`'s default when it is not the table's: a plugin whose models set defaults returns
+    /// the loaded model's here, and calls [`Host::rescan_params`] with CLAP_PARAM_RESCAN_INFO when it changes.
+    /// Clamped to the parameter's range.
+    fn param_default(&self, _id: u32) -> Option<f64> {
+        None
     }
     /// [main-thread] A value's text when [`Param::text`]'s is not right for it.
     fn value_to_text(_id: u32, _value: f64) -> Option<String> {

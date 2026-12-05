@@ -38,10 +38,12 @@ const MODE: u32 = 20;
 const PANIC: u32 = 30;
 
 /// Writes, into channel 0, which run of samples each sample was in and, into channel 1, the Level parameter during
-/// it; saves a body, refuses one that says so.
+/// it; saves a body, refuses one that says so. Its Mode is a model: it sets Level's default (6 dB down a step).
 struct Recorder {
     runs: f32,
     body: Vec<u8>,
+    host: Host,
+    mode: f64,
 }
 
 impl Plugin for Recorder {
@@ -55,8 +57,20 @@ impl Plugin for Recorder {
     const NOTE_INPUTS: &'static [NotePort] = &[NotePort::CLAP_AND_MIDI];
     const STATE_VERSION: u32 = 2;
 
-    fn new(_: Host) -> Self {
-        Recorder { runs: 0.0, body: b"fresh".to_vec() }
+    fn new(host: Host) -> Self {
+        Recorder { runs: 0.0, body: b"fresh".to_vec(), host, mode: 1.0 }
+    }
+    fn event(&mut self, e: &Event, _: &mut Block) {
+        if let Event::Param { id: MODE, value, .. } = *e {
+            self.mode = value;
+            self.host.request_callback();
+        }
+    }
+    fn on_main_thread(&mut self) {
+        self.host.rescan_params(oscairn_plugin::clap_sys::ext::params::CLAP_PARAM_RESCAN_INFO);
+    }
+    fn param_default(&self, id: u32) -> Option<f64> {
+        (id == LEVEL).then_some(-6.0 * (self.mode - 1.0))
     }
     fn render(&mut self, block: &mut Block) {
         assert!(block.param(PANIC) < 0.5, "asked to panic");
@@ -261,6 +275,22 @@ fn state_keeps_values_and_versions() {
     let now = oscairn_plugin::read_state(&fresh.save().unwrap()).unwrap().unwrap().values;
     assert_eq!(now, [(LEVEL, -12.0), (MODE, 1.0), (PANIC, 0.0)]);
     assert!(!fresh.load(b"not ours"));
+}
+
+#[test]
+fn a_model_sets_a_default_and_asks_for_a_rescan() {
+    let mut h = Harness::new(&clap_entry, ID, 48000.0, 64).unwrap();
+    assert_eq!(h.param_default(LEVEL), Some(0.0));
+    assert_eq!(h.param_default(MODE), Some(1.0), "a parameter without a model default reports the table's");
+    assert_eq!(h.main_thread(), 0);
+    let mut out = stereo(64);
+    h.process(&mut stereo(64), &mut out, &[Send::Param { time: 0, id: MODE, value: 2.0 }]);
+    assert_eq!(h.main_thread(), oscairn_plugin::clap_sys::ext::params::CLAP_PARAM_RESCAN_INFO);
+    assert_eq!(h.param_default(LEVEL), Some(-6.0));
+    // Clamped to the range: Mode 0 would make it +6, the top.
+    h.process(&mut stereo(64), &mut out, &[Send::Param { time: 0, id: MODE, value: 0.0 }]);
+    assert_eq!(h.param_default(LEVEL), Some(6.0));
+    assert_eq!(h.param_default(999), None);
 }
 
 #[test]

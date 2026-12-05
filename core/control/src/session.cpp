@@ -57,6 +57,8 @@ namespace oscairn
         double kept = 0; std::ifstream( saved ) >> kept;
         const auto choices = captureBufferChoices();
         if( std::find( choices.begin(), choices.end(), kept ) != choices.end() ) captureBuffer_ = kept;
+        // The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings.
+        { std::ifstream in( dataHome() / "keep-tempo" ); int flag = 0; in >> flag; keepTempo_ = flag != 0; }
         baseline_ = std::make_shared<const Model>( model() );
         // RFC 0043: a library move or undo a crash cut short is finished or rolled back before anything reads the library.
         try { recoverVersionMoves(); } catch( const std::exception& e ) { std::fprintf( stderr, "oscairn: kept moves not settled: %s\n", e.what() ); }
@@ -277,7 +279,31 @@ namespace oscairn
     {
         if( !std::isfinite( bpm ) || bpm < 1.0 || bpm > 1000.0 )
             throw std::invalid_argument( "tempo must be between 1 and 1000 BPM" );
+        publishRamp( 0, 0, Transport::TempoCurve::Linear ); // an instant change: no ramp waits for it
         tempo_.store( bpm );
+    }
+
+    void Session::rampTempo( double bpm, double length, Transport::TempoCurve curve )
+    {
+        if( !std::isfinite( bpm ) || bpm < 1.0 || bpm > 1000.0 )
+            throw std::invalid_argument( "tempo must be between 1 and 1000 BPM" );
+        if( !std::isfinite( length ) || length == 0.0 )
+            throw std::invalid_argument( "a tempo ramp needs a length of seconds or beats" );
+        publishRamp( bpm, length, curve ); // whole before the tempo it is for
+        tempo_.store( bpm );
+    }
+
+    // A seqlock with one writer, the control thread: odd while the fields change, so the audio
+    // thread never takes a target with another request's length or curve.
+    void Session::publishRamp( double target, double length, Transport::TempoCurve curve ) noexcept
+    {
+        const auto seq = rampSeq_.load( std::memory_order_relaxed );
+        rampSeq_.store( seq + 1, std::memory_order_relaxed );
+        std::atomic_thread_fence( std::memory_order_release );
+        rampTarget_.store( target, std::memory_order_relaxed );
+        rampLength_.store( length, std::memory_order_relaxed );
+        rampCurve_.store( (int)curve, std::memory_order_relaxed );
+        rampSeq_.store( seq + 2, std::memory_order_release );
     }
 
     Control::TransportState Session::transportState() const
@@ -1075,11 +1101,38 @@ namespace oscairn
             following_ = source;
         }
         if( source == Transport::ClockSource::MidiClock )
+        {
             for( const auto& e : clocks )
                 transport_.midiClock( e.status, e.sampleTime, e.songPosition );
+            // The ramp is off under MIDI clock: its tempo applies at once on the way back.
+            if( const auto seq = rampSeq_.load( std::memory_order_acquire ); !( seq & 1 ) ) rampTaken_ = seq;
+        }
         else
         {
-            transport_.setTempo( tempo_.load() );
+            // A new tempo (issue #471): a ramp when the request published with it is for it and
+            // not yet taken, else at once. The control thread alone writes tempo_; a request
+            // being written leaves the change to the next block.
+            const double tempo = tempo_.load( std::memory_order_acquire );
+            if( tempo != followingTempo_ )
+            {
+                const auto   seq    = rampSeq_.load( std::memory_order_acquire );
+                const double target = rampTarget_.load( std::memory_order_relaxed );
+                const double length = rampLength_.load( std::memory_order_relaxed );
+                const auto   curve  = (Transport::TempoCurve)rampCurve_.load( std::memory_order_relaxed );
+                std::atomic_thread_fence( std::memory_order_acquire );
+                if( !( seq & 1 ) && seq == rampSeq_.load( std::memory_order_relaxed ) )
+                {
+                    if( seq != rampTaken_ && target == tempo )
+                    {
+                        if( length < 0.0 ) transport_.rampTempoBeats( target, -length, curve );
+                        else               transport_.rampTempo( target, length, curve );
+                    }
+                    else
+                        transport_.setTempo( tempo );
+                    rampTaken_      = seq;
+                    followingTempo_ = tempo;
+                }
+            }
             transport_.setPlaying( playing_.load() );
         }
 
@@ -1253,6 +1306,16 @@ namespace oscairn
         const auto file = dataHome() / "capture-buffer";
         writeAtomically( file, std::to_string( long( seconds ) ) + "\n" );
     }
+
+    // A Settings-level option (issue #471): keep the current tempo when switching Performances.
+    // Saved in the engine's config, so an engine restart keeps it.
+    void Session::setKeepTempo( bool keep )
+    {
+        keepTempo_ = keep;
+        writeAtomically( dataHome() / "keep-tempo", keep ? "1\n" : "0\n" );
+    }
+
+    bool Session::keepTempo() const { return keepTempo_; }
 
     namespace
     {

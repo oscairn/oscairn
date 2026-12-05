@@ -2,6 +2,7 @@
 #pragma once
 
 #include "oscairn/graph.h"
+#include "oscairn/transport.h"
 
 #include <array>
 #include <optional>
@@ -351,10 +352,17 @@ namespace oscairn
         std::vector<Value> values;       // Parameters
         std::vector<std::pair<uint32_t, double>> macros; // Parameters: each control's value
         double masterLevel = 1, masterPan = 0; // Mix: the Performance's main output
+        // The tempo this scene sets when recalled (none: it leaves the tempo alone), and how it
+        // moves there: over `tempoLength` seconds, or, when negative, over `-tempoLength` beats,
+        // along `tempoCurve`. The transport glides sample by sample (issue #471).
+        std::optional<double> tempo;
+        double tempoLength = 0;
+        Transport::TempoCurve tempoCurve = Transport::TempoCurve::Linear;
         bool operator==(const Scene&) const = default;
     };
     inline constexpr std::array<const char*, 6> sceneKinds{"enabled", "mutes", "mix", "parameters", "mappings", "zones"}; // the scope's names, bit by bit
     inline constexpr std::array<const char*, 3> sceneCurves{"linear", "ease", "equal-power"}, sceneLaunches{"now", "beat", "bar"};
+    inline constexpr std::array<const char*, 3> tempoCurves{"linear", "exponential", "s-curve"}; // a scene's tempo change, Transport::TempoCurve by name
 
     // RFC 0016's node roles: what a node is to a panel's buttons and pages ("edit Insertion A"),
     // and RFC 0032's arpeggiator. A node has one or none; the converter sets it, the musician may change it.

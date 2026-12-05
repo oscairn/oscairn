@@ -738,7 +738,17 @@ pub fn resident_bytes() -> Option<u64> {
         // SAFETY: filled in whole when it returns its size; zeroed (a valid proc_taskinfo) otherwise.
         (n == size).then(|| unsafe { info.assume_init() }.pti_resident_size).filter(|&b| b > 0)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: fills in at most `cb` bytes of the counters, which are that size, for this process's pseudo-handle.
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let read = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        (read != 0).then_some(counters.WorkingSetSize as u64).filter(|&b| b > 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         None
     }

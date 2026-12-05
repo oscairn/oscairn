@@ -1,7 +1,7 @@
 # RFC 0049: The control layer in Rust
 
-Status: proposed, awaiting the owner. Nothing is built: #23 says to write the plan for its stage 4
-first and write no code before the owner agrees. Tracker: #23 (stage 4, with stage 3 folded in as
+Status: proposed; the owner decided four of its questions on 2026-12-04 ([Decided](#decided)),
+three smaller ones stay open. Nothing is built. Tracker: #23 (stage 4, with stage 3 folded in as
 step 1).
 
 ## Progress
@@ -156,6 +156,10 @@ accepted and only failed on at extraction.
 
 `tools/oscairn-sign` becomes a Rust binary over the same crate.
 
+The library index moves here too, still in SQLite, now through `rusqlite` with its bundled
+feature; the vendored `core/control/third_party/sqlite` leaves the repo in this step (see
+"Replacements").
+
 Seams: the C++ `Session` calls the Rust readers through a narrow C seam (paths and JSON text in,
 JSON text or an error out). Deleted in step 4, when the Rust `Session` calls the crate directly.
 
@@ -227,8 +231,9 @@ pass on macOS arm64, Linux x86_64, Linux aarch64 and Windows x86_64; the FANTOM 
 the timing below holds on the FANTOM; and the owner has played it.
 
 Seams while the `rust` build exists: the engine shell (C++ until #23 stage 7) calls the Rust
-`Session` through a C seam of about 50 calls; the Rust `Session` calls C++ plugin hosts through
-`PluginHost` until #23 stages 2 and 9. The DAW plugin core is ported to Rust in this step (474
+`Session` through a C seam of about 50 calls. There is no C seam over `PluginHost` to the worker
+host: step 4 starts after #23 stage 2 has landed it in Rust (decided). The C++ LV2 host and
+`PreparedInstrument` stay behind the existing plugin callback table until #23 stage 9. The DAW plugin core is ported to Rust in this step (474
 lines; its reason to be C++ goes away) rather than given a seam.
 
 Size: 10 to 14 PRs for the sections, 2 to 3 for the flip, the shell seam and the DAW core.
@@ -246,10 +251,11 @@ Total: about 25 to 36 PRs.
 
 ## Order against the rest of #23
 
-- Steps 1 to 3 depend on nothing else and can run beside #23 stage 2.
-- Step 4 should wait for #23 stage 2 (the worker host in Rust). Without it the Rust `Session` reaches
-  `WorkerHost` through `PluginHost`'s 92 virtual functions, the largest seam in the plan, and it
-  is the one `Session` uses most (service, measure, sound contexts, restarts).
+- Steps 1 to 3 depend on nothing else and go first, beside #23 stage 2 (decided).
+- Step 4 starts only after #23 stage 2 (the worker host in Rust, being ported now) has landed
+  (decided). Otherwise the Rust `Session` would reach `WorkerHost` through `PluginHost`'s 92 virtual
+  functions, the largest seam in the plan and the one `Session` uses most (service, measure, sound
+  contexts, restarts).
 - #23 stage 7 (the engine shell, about 5,700 lines) right after the flip removes the shell seam;
   folding it into step 4 is the alternative.
 - #23 stage 10 (C++ tests of Rust code through C seams) gets the `core/engine/tests` that use
@@ -280,11 +286,16 @@ checks is gone (`RemoteControl`); each drop is named in its PR.
   `serde_json` does (`to_chars` writes 1.0 as `1` and 1e21 as `1e+21`), and `%.6g` where the C++
   uses it (`measurements.json`, `estimate.json`). A small number writer, checked by the step 2
   corpus.
-- **SQLite:** used for one thing, `index.sqlite`, the library's scan cache: one table, read whole
-  at the first rescan, rows replaced as files change, rebuilt from the files when damaged. The
-  proposal is to drop SQLite for one cache file written atomically, checked by `library_scale`
-  (rescan reads no file when nothing changed, search within 50 ms, a damaged index rebuilt).
-  The alternative is `rusqlite` with its bundled SQLite, which keeps the file and the C.
+- **SQLite stays (decided), through `rusqlite` with its `bundled` feature**, which builds SQLite
+  inside the crate, so the vendored `core/control/third_party/sqlite` leaves the repo (step 2).
+  It holds `index.sqlite`, the library item index: the `items` table (path, kind, modified, ID,
+  name, description, tags, color, revision, hash, origin, fields) over Performances, sounds and
+  the asset types, rebuilt from the files when damaged or out of date. Today a rescan reads it and
+  search runs over the items in memory; the Library app's search, tags and filters may query it
+  directly later, FTS5 included (whether the bundled build has FTS5 on is checked when the crate is
+  vendored). `library_scale` stays the gate: a rescan with nothing changed reads no file, a search
+  answers within 50 ms, a damaged index is rebuilt. The schema and `user_version` stay as they are,
+  so the C++ and the Rust read each other's index during the port.
 - **miniz:** the `zip` crate with `miniz_oxide` (pure Rust deflate).
 - **Monocypher (Ed25519):** `ed25519-dalek`. Signatures must be byte-identical and keys must read
   from the files that exist.
@@ -349,8 +360,8 @@ one, so the differential stays clean.
 
 Where a break is proposed or would be tempting:
 
-- `index.sqlite` is replaced by another cache file (above). It is a cache, so the cost is one
-  rescan.
+- `index.sqlite` keeps its schema through the port. It is rebuilt from the files, so a later
+  schema change (an FTS5 table, say) costs one rescan, not data.
 - Signed files cannot change their bytes without re-signing what packages.oscairn.org publishes;
   the reader must keep verifying the live repository.
 - `measurements.json` is rebuilt by measuring, so a format change there costs measurements, not
@@ -359,9 +370,10 @@ Where a break is proposed or would be tempting:
 ## Risks and what could make a step slip
 
 - **A moving target.** `Session` is the most edited code in the repo (#493 is open on it now).
-  Rule: from step 3 on, a change to the C++ `Session` brings its transcript, and during step 4 the
-  same change lands in the Rust in the same PR or before the flip. Whether to slow Session feature
-  work from section 3 to the flip is a question for the owner.
+  Feature work on the control layer slows down until the switch (decided; see
+  [Feature work until the switch](#feature-work-until-the-switch)). From step 3 on, every change to
+  the C++ control layer brings its transcript, and during step 4 the same change lands in the Rust
+  in the same PR or before the flip.
 - **Partial failure.** What is left after a failed load, a refused Performance or a worker lost
   mid-switch is the hardest behavior to match and the most visible on stage. The C++ throws and
   catches across many layers; the Rust must leave the same state.
@@ -372,24 +384,46 @@ Where a break is proposed or would be tempting:
 - **Time.** Fades, deadlines, the quiet back-off and the busiest figure depend on real time; only the
   virtual clock makes them replayable, and the live tests must not be turned into flaky ones
   (learnings on CI load and lost blocks).
-- **Seams that stay longer than planned**: the shell seam if stage 7 waits, `PluginHost` if
-  stage 2 waits.
+- **Seams that stay longer than planned**: the shell seam if stage 7 waits. Step 4 slips if #23
+  stage 2 does, since it waits for it.
 - **Effort**: step 4's sections are about 18,000 lines of C++ to rewrite. Porting effort is not
   counted as a cost here, but it sets the calendar.
 - **Device**: binary size and memory on the FANTOM with new crates; the offline vendored build.
 
-## Decisions for the owner
+## Decided
 
-1. Graph planning (#23 stage 3) as step 1, before everything else in this plan?
-2. #23 stage 2 (the worker host) before step 4, so the Rust `Session` never needs the 92-function
-   `PluginHost` seam to `WorkerHost`?
-3. Step 4 grown on main behind `OSCAIRN_CONTROL` (default C++ until the flip), rather than on a
-   long branch? And slow Session feature work from section 3 to the flip, or only require each
-   C++ change to bring its transcript?
-4. Drop SQLite for a plain cache file, or keep it through `rusqlite`?
-5. The engine shell (#23 stage 7) right after the flip, or inside step 4?
-6. Error messages: must the Rust match the C++'s text exactly (proposed, since the UI shows them)?
-7. The 10 percent timing bound on the FANTOM: right figure?
+The owner, 2026-12-04 (#23):
+
+1. **The worker host first.** #23 stage 2 (being ported now) lands before step 4: no temporary C
+   seam over `PluginHost`. Graph planning (step 1), files and readers (step 2) and the replay
+   harness (step 3) may go first meanwhile.
+2. **On main behind the build option.** The Rust control layer grows on main behind
+   `OSCAIRN_CONTROL`, C++ the default until the switch.
+3. **Feature work slows down until the switch** (below).
+4. **SQLite stays**, through `rusqlite` with its bundled feature; the vendored
+   `core/control/third_party/sqlite` leaves the repo.
+
+### Feature work until the switch
+
+Until `OSCAIRN_CONTROL` defaults to `rust`, big changes to the control layer wait. Big means any
+of:
+
+- a new JSON-RPC method or notification, or a change to what an existing one takes or answers;
+- a change to an on-disk format the control layer writes (above);
+- new `Session` state or a new section of behavior (a new kind of part, wire, assignment, job or
+  admission rule), or a change to Performance load, save or switch beyond a fix;
+- a change spanning several sections, or more than a few hundred lines of control-layer C++.
+
+Fixes still land: bugs, crashes, regressions, stage faults, and test or CI repairs, with the
+transcript that shows the fix, ported to the Rust in the same PR or before the switch. Small
+changes that are not fixes (a message's text, a default value) land the same way. A change the
+owner wants anyway lands with its transcript and its Rust half together.
+
+## Open questions
+
+1. The engine shell (#23 stage 7) right after the flip, or inside step 4?
+2. Error messages: must the Rust match the C++'s text exactly (proposed, since the UI shows them)?
+3. The 10 percent timing bound on the FANTOM: right figure?
 
 ## Ruled out
 

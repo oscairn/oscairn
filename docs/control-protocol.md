@@ -440,7 +440,8 @@ IDs. Which control mappings are off in a scene is on each target (`offIn`, scene
 mappings off in the scene last selected that applies mappings are skipped. Kinds: `enabled`
 (plugins and wires on or off), `mutes` (parts' mute and solo), `mix` (the rest of the parts' and
 lanes' faders, sends and user wires' Mix rows), `parameters` (plugin parameters and controls'
-values), `mappings`, `zones` (the parts' input zones: key and velocity range, channels, transpose; recalling sets them as `parts.input` would, so notes already held go on sounding and release normally, and a part with no `zones` in the scene is left alone). A scene may also carry a `tempo` (with `tempoLength` and `tempoCurve`): recalling it sets the tempo, instant or as a ramp, as `scenes.tempo` says. Selecting a scene switches plugins off seamlessly (held notes and tails
+values), `mappings`, `zones` (the parts' input zones: key and velocity range, channels, transpose; recalling sets them as `parts.input` would, so notes already held go on sounding and release normally, and a part with no `zones` in the scene is left alone). A scene may also carry a `tempo` (with `tempoLength` and `tempoCurve`): recalling it sets the tempo, instant or as a ramp, as `scenes.tempo` says (a morph between two scenes switches it halfway). Selecting a scene switches plugins off seamlessly (held notes and tails
+ring out), changes route gains and sends only the parameter values that differ, so held notes
 and tails go on.
 
 Each scene also has a transition (`glide`, `curve`, `launch`). With a glide, levels, pans,
@@ -545,7 +546,9 @@ the tempo from what it is now to `tempo` over `seconds` or `beats` along `curve`
 BPM, exponential in BPM, or an S-curve); the transport moves it sample by sample and a plugin
 reads the change per sample in the CLAP transport's `tempo_inc`, so arpeggiators, delays and
 sequencers follow the ramp. A ramp only runs on the internal clock; with `"midi"` as the
-source the incoming clock wins and a ramp is off. An instant `tempo` ends any ramp.
+source the incoming clock wins and a ramp is off: its `tempo` is retained like any and applies at
+once when switching back. An instant `tempo` ends any ramp, and one cut short (a Performance
+switch, a clock source or sample rate change) lands on its target.
 
 `settings.keepTempo` (`{}`) answers `{"keep":false}` or `{"keep":true}`; with `keep` (boolean)
 it saves the choice in the engine's config. With it on, switching Performances keeps the

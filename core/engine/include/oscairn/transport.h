@@ -44,7 +44,7 @@ namespace oscairn
         void rampTempo( double bpm, double seconds, TempoCurve curve ) noexcept;
         /// As `rampTempo`, over `beats` beats instead of a time.
         void rampTempoBeats( double bpm, double beats, TempoCurve curve ) noexcept;
-        void rewind() noexcept {position_=0;anchorSample_=0;anchorBeats_=0;clockRunning_=false;pulses_=-1;lastPulseTime_=now_;intervalCount_=intervalNext_=0;ramping_=false;}
+        void rewind() noexcept {position_=0;anchorSample_=0;anchorBeats_=0;clockRunning_=false;pulses_=-1;lastPulseTime_=now_;intervalCount_=intervalNext_=0;endRamp();}
         void setPlaying( bool playing ) noexcept { playing_ = playing; }
         void setClockSource( ClockSource source ) noexcept;
         /// A new sample rate: the play position keeps its beat and its seconds; MIDI clock's tempo
@@ -99,6 +99,8 @@ namespace oscairn
         double rampSlope( double u ) const noexcept;
         double tempoInc() const noexcept;
         void   stepRamp( uint32_t frames ) noexcept;
+        void   startRamp( const Ramp& ramp ) noexcept;
+        void   endRamp() noexcept; // at its target
         // MIDI clock state.
         bool                     clockRunning_ = false;
         int64_t                  pulses_       = -1; // pulse index of the last clock (24 per beat); -1 before the first

@@ -8,6 +8,7 @@
 //   applying the target at once, and an instant tempo ends the ramp;
 // - settings.keepTempo keeps the current tempo across a Performance switch, and is off by default.
 
+#include "oscairn/json_rpc.h"
 #include "oscairn/session.h"
 #include "AllocationGuard.h"
 #include "../../plugin-host/src/StateFiles.h"
@@ -104,12 +105,89 @@ int main()
             for( int i = 0; i < 100; ++i ) x.run( s );
             check( near( s.transportState().tempo, 240.0 ), "a ramp request arrives at the target" );
 
+            // It stays at the target after it ends.
+            for( int i = 0; i < 50; ++i ) x.run( s );
+            check( near( s.transportState().tempo, 240.0 ), "a ramp stays at its target after it ends" );
+
             // An instant tempo ends a ramp.
             s.control().rampTempo( 100.0, 5.0, Transport::TempoCurve::Linear );
             x.run( s );
             s.setTempo( 180.0 );
             x.run( s );
             check( near( s.transportState().tempo, 180.0 ), "an instant tempo ends a ramp" );
+        }
+
+        // An instant tempo and then a ramp before the audio thread sees either: the ramp, the
+        // later request, runs; it is not dropped for the instant change.
+        {
+            Session s( 48000, frames );
+            Audio x;
+            x.run( s );
+            s.setTempo( 100.0 );
+            s.control().rampTempo( 200.0, 1.0, Transport::TempoCurve::Linear );
+            x.run( s );
+            check( s.transportState().tempo < 121.0, "a ramp asked for after an instant tempo glides" );
+            for( int i = 0; i < 100; ++i ) x.run( s );
+            check( near( s.transportState().tempo, 200.0 ), "a ramp asked for after an instant tempo arrives" );
+            // A ramp and then an instant change of the same tempo: at once.
+            s.control().rampTempo( 50.0, 5.0, Transport::TempoCurve::Linear );
+            s.setTempo( 50.0 );
+            x.run( s );
+            check( near( s.transportState().tempo, 50.0 ), "an instant tempo after a ramp to it is at once" );
+        }
+
+        // A ramp cut short by a switch to MIDI clock and back lands on its target, and one asked
+        // for under MIDI clock applies at once on the way back.
+        {
+            Session s( 48000, frames );
+            Audio x;
+            x.run( s );
+            s.control().rampTempo( 240.0, 10.0, Transport::TempoCurve::Linear );
+            for( int i = 0; i < 5; ++i ) x.run( s );
+            s.setClockSource( Transport::ClockSource::MidiClock );
+            x.run( s );
+            s.setClockSource( Transport::ClockSource::Internal );
+            for( int i = 0; i < 5; ++i ) x.run( s );
+            check( near( s.transportState().tempo, 240.0 ), "a ramp cut short by the clock source lands on its target" );
+            s.setClockSource( Transport::ClockSource::MidiClock );
+            x.run( s );
+            s.control().rampTempo( 90.0, 10.0, Transport::TempoCurve::Linear );
+            x.run( s );
+            s.setClockSource( Transport::ClockSource::Internal );
+            x.run( s );
+            check( near( s.transportState().tempo, 90.0 ), "a ramp asked for under MIDI clock applies at once on the way back" );
+        }
+
+        // A scene's tempo round trips through a save, and graph.get shows it.
+        {
+            const auto dir = std::filesystem::path( home.path ) / "Scenes.oscairn";
+            {
+                Session s( 48000, frames );
+                const auto scene = s.addScene( "Ramp" );
+                s.setSceneTempo( scene, 90.5, -8.0, Transport::TempoCurve::SCurve );
+                s.addScene( "Plain" );
+                s.savePerformance( dir.string() );
+            }
+            Session s( 48000, frames );
+            s.loadPerformance( dir.string() );
+            const auto g = s.graphState();
+            check( g.scenes.size() == 2 && g.scenes[0].tempo == 90.5 && g.scenes[0].tempoLength == -8.0 && g.scenes[0].tempoCurve == Transport::TempoCurve::SCurve,
+                   "a scene's tempo, beats and curve come back from a save" );
+            check( g.scenes.size() == 2 && !g.scenes[1].tempo, "a scene without a tempo comes back without one" );
+            {
+                Session into( 48000, frames );
+                into.importPerformance( dir.string() );
+                const auto imported = into.graphState().scenes;
+                check( imported.size() == 2 && imported[0].tempo == 90.5 && imported[0].tempoLength == -8.0, "performance.import brings a scene's tempo" );
+            }
+            JsonRpc rpc( s );
+            const auto got = rpc.dispatch( R"({"jsonrpc":"2.0","id":1,"method":"graph.get"})" ).value_or( "" );
+            check( got.find( R"("tempo":90.5,"tempoLength":-8,"tempoCurve":"s-curve")" ) != std::string::npos, "graph.get shows a scene's tempo" );
+            for( const char* bad : { R"({"tempo":120,"ramp":{"seconds":-2}})", R"({"tempo":120,"ramp":{"beats":-4}})", R"({"tempo":120,"ramp":{"seconds":0}})" } )
+                check( rpc.dispatch( std::string( R"({"jsonrpc":"2.0","id":1,"method":"transport.set","params":)" ) + bad + "}" ).value_or( "" ).find( "\"error\"" ) != std::string::npos,
+                       std::string( "transport.set refuses " ) + bad );
+            const auto hello = rpc.dispatch( R"({"jsonrpc":"2.0","id":1,"method":"session.hello"})" ).value_or( "" );
+            check( hello.find( "client.attach" ) == std::string::npos && hello.find( "settings.keepTempo" ) != std::string::npos, "session.hello is one string, not the code after it" );
         }
 
         // Keep the tempo across a Performance switch: off by default, on when asked, and saved.
@@ -141,11 +219,17 @@ int main()
                 s.loadPerformance( second.string() );
                 x.run( s );
                 check( near( s.transportState().tempo, 150.0 ), "with keep-tempo off a switch takes the incoming tempo" );
+                s.setKeepTempo( true );
             }
             // The choice is saved in the engine's config, so a new engine keeps it.
             {
                 Session s( 48000, frames );
-                check( !s.keepTempo(), "a new engine reads the saved keep-tempo choice" );
+                check( s.keepTempo(), "a new engine reads the saved keep-tempo choice" );
+                s.setKeepTempo( false );
+            }
+            {
+                Session s( 48000, frames );
+                check( !s.keepTempo(), "a new engine reads keep-tempo saved off" );
             }
         }
     }

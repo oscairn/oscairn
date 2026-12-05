@@ -1091,11 +1091,14 @@ namespace oscairn
         StopNoteEffects stopPolicy_ = StopNoteEffects::Release;
         void stopNoteEffects();
         std::atomic<double> tempo_{ 120.0 };
-        // A tempo ramp the control thread asks for (issue #471): the target, its length in
-        // seconds, or negative for beats, and the curve; 0 target: none waiting. The audio
-        // thread takes it at the next block.
+        // The tempo ramp the control thread asked for with the last tempo (issue #471): the
+        // target (0: an instant change), its length in seconds, or negative for beats, and the
+        // curve, under the seqlock rampSeq_ (publishRamp). The audio thread takes it with tempo_.
+        std::atomic<uint32_t> rampSeq_{ 0 };
         std::atomic<double> rampTarget_{ 0.0 }, rampLength_{ 0.0 };
         std::atomic<int> rampCurve_{ 0 };
+        void publishRamp( double target, double length, Transport::TempoCurve curve ) noexcept;
+        uint32_t rampTaken_ = 0; // audio thread: the request last taken
         double followingTempo_ = 120.0; // audio thread: the tempo last handed to the transport
         std::atomic<Transport::ClockSource> clockSource_{ Transport::ClockSource::Internal };
         // engine.timing's callback histograms (blockTimes, audio thread) and the last callback's start.

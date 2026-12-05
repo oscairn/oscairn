@@ -320,6 +320,8 @@ namespace oscairn
                 auto index=[](const auto& names,const std::string& name){const auto at=std::find(names.begin(),names.end(),name);return at==names.end()?0:int(at-names.begin());};
                 scene.curve=Scene::Curve(index(sceneCurves,std::string(string(field(s,"curve")))));
                 scene.launch=Scene::Launch(index(sceneLaunches,std::string(string(field(s,"launch")))));
+                if(detail::member(s,"tempo"))scene.tempo=number(field(s,"tempo"));
+                if(detail::member(s,"tempoLength")){scene.tempoLength=number(field(s,"tempoLength"));scene.tempoCurve=Transport::TempoCurve(index(tempoCurves,std::string(string(field(s,"tempoCurve")))));}
                 for(auto k:array(field(s,"scope"))){const auto name=std::string(string(k));const auto at=std::find(sceneKinds.begin(),sceneKinds.end(),name);if(at!=sceneKinds.end())scene.scope|=1u<<(at-sceneKinds.begin());}
                 for(auto n:array(field(s,"off")))scene.off.push_back(static_cast<NodeId>(integer(n)));
                 for(auto r:array(field(s,"offWires")))scene.offWires.push_back(ref(r));

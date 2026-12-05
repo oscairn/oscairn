@@ -1960,7 +1960,7 @@ namespace oscairn
         const auto gain = [&](double a, double b) { return curve == Scene::Curve::EqualPower ? std::sqrt((1 - t) * a * a + t * b * b) : mix(a, b); };
         const bool switched = t >= switchAt;
         Scene mid = to;
-        if(!switched) { mid.off = from.off; mid.offWires = from.offWires; }
+        if(!switched) { mid.off = from.off; mid.offWires = from.offWires; mid.tempo = from.tempo; mid.tempoLength = from.tempoLength; mid.tempoCurve = from.tempoCurve; }
         for(auto& p : mid.parts)
         {
             const auto f = std::find_if(from.parts.begin(), from.parts.end(), [&](const auto& x) { return x.part == p.part; });

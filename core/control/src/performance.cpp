@@ -70,6 +70,14 @@ void sceneTransition(V s,Scene& scene){
     auto pick=[&](const char* key,const auto& names){const auto name=text(field(s,key));const auto at=std::find(names.begin(),names.end(),name);if(at==names.end())bad("invalid scene "+std::string(key));return int(at-names.begin());};
     scene.curve=Scene::Curve(pick("curve",sceneCurves));scene.launch=Scene::Launch(pick("launch",sceneLaunches));
 }
+// The tempo a scene sets, if any (issue #471): tempo, and for a ramp its tempoLength (seconds, or
+// negative for beats) and tempoCurve.
+void sceneTempo(V s,Scene& scene){
+    if(member(s,"tempo")){scene.tempo=number(field(s,"tempo"));if(*scene.tempo<1 || *scene.tempo>1000)bad("invalid scene tempo");
+        if(member(s,"tempoLength"))scene.tempoLength=number(field(s,"tempoLength"));
+        if(scene.tempoLength!=0){const auto name=text(field(s,"tempoCurve"));const auto at=std::find(tempoCurves.begin(),tempoCurves.end(),name);if(at==tempoCurves.end())bad("invalid scene tempo curve");scene.tempoCurve=Transport::TempoCurve(at-tempoCurves.begin());}}
+    else if(member(s,"tempoLength") || member(s,"tempoCurve"))bad("a scene tempo change needs a tempo");
+}
 // A wire as a scene names it, its ends through `node` (a key to a node).
 template<class Node> WireRef wireRef(V r,Node&& node){
     const auto kind=text(field(r,"kind"));if(kind!="audio" && kind!="notes")bad("invalid scene wire kind");
@@ -1664,10 +1672,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             for(auto v:array(field(s,"values"),65536)){fields(v,{"node","param","value"});scene.values.push_back({parameterAt(v),number(field(v,"value"))});}
             for(auto c:array(field(s,"controls"),4096)){fields(c,{"control","value"});const auto v=number(field(c,"value"));if(v<0 || v>1)bad("invalid scene control value");scene.macros.push_back({integer(field(c,"control")),v});}
             std::tie(scene.masterLevel,scene.masterPan)=masterFrom(field(s,"master"));
-            if(member(s,"tempo")){scene.tempo=number(field(s,"tempo"));if(*scene.tempo<1 || *scene.tempo>1000)bad("invalid scene tempo");
-                if(member(s,"tempoLength"))scene.tempoLength=number(field(s,"tempoLength"));
-                if(scene.tempoLength!=0){const auto name=text(field(s,"tempoCurve"));const auto at=std::find(tempoCurves.begin(),tempoCurves.end(),name);if(at==tempoCurves.end())bad("invalid scene tempo curve");scene.tempoCurve=Transport::TempoCurve(at-tempoCurves.begin());}}
-            else if(member(s,"tempoLength") || member(s,"tempoCurve"))bad("a scene tempo change needs a tempo");
+            sceneTempo(s,scene);
             nextScene=std::max(nextScene,scene.id+1);scenes.push_back(std::move(scene));
         }
         const auto selected=integer(field(d,"scene"));if(selected && !sceneIds.count(selected))bad("unknown selected scene");
@@ -2426,8 +2431,8 @@ Control::Imported Session::importPerformance(const std::string& directory,const 
                 return x;};
             for(auto s:sceneList){
                 const auto fileId=integer(field(s,"id"));if(!sceneIds.count(fileId))continue;
-                fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master"});Scene scene;scene.id=sceneIds.at(fileId);
-                sceneTransition(s,scene);
+                fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=sceneIds.at(fileId);
+                sceneTransition(s,scene);sceneTempo(s,scene);
                 const auto name=text(field(s,"name"));scene.name=nextFree(name,takenScene);
                 if(scene.name!=name)notes.push_back("the scene "+name+" is "+scene.name+" here");
                 scene.scope=sceneScope(field(s,"scope"));

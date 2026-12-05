@@ -31,14 +31,32 @@ namespace oscairn
 
     void Transport::rampTempo( double bpm, double seconds, TempoCurve curve ) noexcept
     {
-        ramp_    = Ramp{ tempo_, bpm, seconds, 0, curve, false };
-        ramping_ = ramp_.total > 0 && ramp_.from != ramp_.to;
+        startRamp( Ramp{ tempo_, bpm, seconds, 0, curve, false } );
     }
 
     void Transport::rampTempoBeats( double bpm, double beats, TempoCurve curve ) noexcept
     {
-        ramp_    = Ramp{ tempo_, bpm, beats, 0, curve, true };
-        ramping_ = ramp_.total > 0 && ramp_.from != ramp_.to;
+        startRamp( Ramp{ tempo_, bpm, beats, 0, curve, true } );
+    }
+
+    void Transport::startRamp( const Ramp& ramp ) noexcept
+    {
+        // Anchored here, so the beats already played keep their place; while the ramp runs the
+        // anchor stays at the play position (advance), so the tempo may change under it.
+        anchorBeats_  = anchorBeats_ + (double)( position_ - anchorSample_ ) / sampleRate_ * tempo_ / 60.0;
+        anchorSample_ = position_;
+        ramp_         = ramp;
+        ramping_      = ramp_.total > 0 && ramp_.from != ramp_.to;
+        if( !ramping_ )
+            setTempo( ramp_.to );
+    }
+
+    void Transport::endRamp() noexcept
+    {
+        // A ramp cut short lands on its target: the tempo the control layer asked for.
+        if( ramping_ )
+            tempo_ = ramp_.to;
+        ramping_ = false;
     }
 
     double Transport::rampValue( double u ) const noexcept
@@ -93,7 +111,7 @@ namespace oscairn
         anchorSample_  = std::llround( (double)anchorSample_ * scale );
         sampleRate_    = rate;
         intervalCount_ = intervalNext_ = 0;
-        ramping_       = false; // the ramp's length was in seconds or beats at the old rate
+        endRamp(); // the ramp's length was in seconds or beats at the old rate
     }
 
     void Transport::setClockSource( ClockSource source ) noexcept
@@ -102,7 +120,7 @@ namespace oscairn
         clockRunning_ = false;
         pulses_       = -1;
         intervalCount_ = intervalNext_ = 0;
-        ramping_       = false; // a ramp only runs on the internal clock
+        endRamp(); // a ramp only runs on the internal clock
     }
 
     double Transport::tempo() const noexcept

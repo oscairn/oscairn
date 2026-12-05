@@ -1018,7 +1018,7 @@ namespace oscairn
                 try { r = request(Op::Service); } catch(const std::exception&) { return; }
                 pending_.clear(); next_ = 0;
                 for(auto n = r.u32(); n--;) { kick::clap::Event e; r.bytes(e.bytes.data(), e.bytes.size()); pending_.push_back(e); }
-                const auto reread = r.u8(); // values the plugin's host read again (Worker.cpp's Service); 2: it cannot tell
+                const auto reread = r.u8(); // values the plugin's host read again (the worker's Service); 2: it cannot tell
                 if(reread == 2) unreported_.store(true, std::memory_order_relaxed);
                 else if(reread) valueRevision_.fetch_add(1, std::memory_order_relaxed);
                 const bool rescanned = r.u8();

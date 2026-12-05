@@ -124,10 +124,11 @@ impl Screen {
         self.menu = Some(("Manage".into(), vec![Item::sub("Setlist", setlist), Item::sub("Bank", bank), Item::sub("Slots", slot)], 0));
     }
 
-    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap was on.
+    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap
+    /// was on, in the bank shown (a bank turn leaves the last one behind).
     fn target(&self) -> Option<(usize, usize)> {
         let s = self.setlist.as_ref()?;
-        let index = self.slots.at.map(|a| s.first(self.page) + a).or(self.picked).filter(|i| *i < s.count())?;
+        let index = self.slots.at.map(|a| s.first(self.page) + a).or_else(|| self.picked()).filter(|i| *i < s.count())?;
         let (page, _) = s.find(index)?;
         Some((page, index - s.first(page)))
     }
@@ -135,8 +136,11 @@ impl Screen {
     /// The edit made to a copy of the document and saved; `place` is where the cursor goes when it is shown again.
     pub(super) fn save(&mut self, said: impl Into<String>, edit: impl FnOnce(&mut Value) -> Option<(usize, usize)>) {
         let Some(s) = self.setlist.as_ref() else { return };
-        // Remember the slot `current` steps from, to follow it (its Performance) once the edit is read again.
+        // Remember the slot `current` steps from, and what the slot opening and the one waiting pointed at, to follow them
+        // (their Performances) once the edit is read again.
         self.slot_was = self.current.and_then(|i| s.slot(i)).map(|x| x.id.clone());
+        self.opening_was = self.opening_at().and_then(|i| s.slot(i)).map(|x| x.id.clone());
+        self.queued_was = self.queued.and_then(|i| s.slot(i)).map(|x| x.id.clone());
         let mut doc = s.doc.clone();
         let place = edit(&mut doc);
         self.out.push((Request::Save(said.into(), place), "setlists.save", json!({"setlist": doc})));

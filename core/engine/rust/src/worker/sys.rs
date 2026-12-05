@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What the plugin worker asks of the system (Worker.cpp's and worker_main.cpp's calls), POSIX: the socket and the
+//! descriptors it carries, shared memory, the cross-process wait, the audio thread's scheduling, clocks, signals and the
+//! process's memory policy. Declared here by hand, as the CLAP host declares its own (no libc crate is vendored).
+#![allow(non_camel_case_types)]
+#[cfg(target_os = "linux")]
+use std::ffi::c_long;
+use std::ffi::{c_char, c_int, c_void};
+use std::sync::atomic::{AtomicU32, Ordering::*};
+use std::time::Duration;
+
+pub type Socket = c_int;
+
+#[repr(C)]
+struct Timespec {
+    sec: i64,
+    nsec: i64, // a long: LP64 on every target the worker builds for
+}
+#[repr(C)]
+struct Iovec {
+    base: *mut c_void,
+    len: usize,
+}
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct Msghdr {
+    name: *mut c_void,
+    namelen: u32,
+    iov: *mut Iovec,
+    iovlen: usize,
+    control: *mut c_void,
+    controllen: usize,
+    flags: c_int,
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct Msghdr {
+    name: *mut c_void,
+    namelen: u32,
+    iov: *mut Iovec,
+    iovlen: c_int,
+    control: *mut c_void,
+    controllen: u32,
+    flags: c_int,
+}
+// The control message for one descriptor: its header, then the descriptor (CMSG_SPACE(sizeof(int)), CMSG_DATA's offset).
+#[cfg(target_os = "linux")]
+const CMSG: (usize, usize, c_int) = (16, 24, 1);
+#[cfg(target_os = "macos")]
+const CMSG: (usize, usize, c_int) = (12, 16, 0xffff);
+const CMSG_HEADER: usize = CMSG.0;
+const CMSG_SPACE: usize = CMSG.1;
+#[cfg(test)]
+const SOL_SOCKET: c_int = CMSG.2;
+const SCM_RIGHTS: c_int = 1;
+#[cfg(target_os = "linux")]
+const MSG_NOSIGNAL: c_int = 0x4000;
+#[cfg(target_os = "macos")]
+const MSG_NOSIGNAL: c_int = 0; // SO_NOSIGPIPE is set on the socket, and SIGPIPE ignored
+const EINTR: i32 = 4;
+#[cfg(target_os = "linux")]
+const EAGAIN: i32 = 11;
+#[cfg(target_os = "macos")]
+const EAGAIN: i32 = 35;
+#[cfg(target_os = "linux")]
+const CLOCKS: (c_int, c_int) = (1, 3); // libstdc++'s steady_clock: CLOCK_MONOTONIC; CLOCK_THREAD_CPUTIME_ID
+#[cfg(target_os = "macos")]
+const CLOCKS: (c_int, c_int) = (8, 16); // libc++'s steady_clock: CLOCK_UPTIME_RAW; CLOCK_THREAD_CPUTIME_ID
+const CLOCK_STEADY: c_int = CLOCKS.0;
+const CLOCK_THREAD_CPUTIME_ID: c_int = CLOCKS.1;
+pub const SIGABRT: c_int = 6;
+pub const SIGILL: c_int = 4;
+pub const SIGFPE: c_int = 8;
+pub const SIGSEGV: c_int = 11;
+#[cfg(target_os = "linux")]
+pub const SIGBUS: c_int = 7;
+#[cfg(target_os = "macos")]
+pub const SIGBUS: c_int = 10;
+const SIGPIPE: c_int = 13;
+const SIG_DFL: usize = 0;
+const SIG_IGN: usize = 1;
+
+extern "C" {
+    fn send(fd: c_int, buffer: *const c_void, length: usize, flags: c_int) -> isize;
+    fn recv(fd: c_int, buffer: *mut c_void, length: usize, flags: c_int) -> isize;
+    #[cfg(test)]
+    fn sendmsg(fd: c_int, message: *const Msghdr, flags: c_int) -> isize;
+    fn recvmsg(fd: c_int, message: *mut Msghdr, flags: c_int) -> isize;
+    fn poll(fds: *mut PollFd, count: PollCount, milliseconds: c_int) -> c_int;
+    #[cfg(test)]
+    fn close(fd: c_int) -> c_int;
+    fn mmap(address: *mut c_void, length: usize, protection: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
+    fn munmap(address: *mut c_void, length: usize) -> c_int;
+    fn getpagesize() -> c_int;
+    fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
+    fn signal(number: c_int, handler: usize) -> usize;
+    fn raise(number: c_int) -> c_int;
+    #[cfg(target_os = "linux")]
+    fn pthread_self() -> usize;
+    #[cfg(target_os = "linux")]
+    fn pthread_setschedparam(thread: usize, policy: c_int, param: *const c_int) -> c_int;
+    #[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+    fn strerror(n: c_int) -> *const c_char;
+}
+#[cfg(target_os = "linux")]
+type PollCount = std::ffi::c_ulong;
+#[cfg(target_os = "macos")]
+type PollCount = u32;
+
+fn errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+#[cfg_attr(not(any(test, target_os = "linux")), allow(dead_code))]
+pub fn error_text(n: i32) -> String {
+    // SAFETY: strerror's string, copied at once.
+    unsafe { std::ffi::CStr::from_ptr(strerror(n)) }.to_string_lossy().into_owned()
+}
+
+pub fn write_all(socket: Socket, mut data: &[u8]) -> Result<(), String> {
+    while !data.is_empty() {
+        // SAFETY: the bytes are ours to read.
+        let n = unsafe { send(socket, data.as_ptr().cast(), data.len(), MSG_NOSIGNAL) };
+        if n < 0 && errno() == EINTR {
+            continue;
+        }
+        if n <= 0 {
+            return Err("Plugin worker connection lost".into());
+        }
+        data = &data[n as usize..];
+    }
+    Ok(())
+}
+pub fn read_all(socket: Socket, mut data: &mut [u8]) -> Result<(), String> {
+    while !data.is_empty() {
+        // SAFETY: the bytes are ours to write.
+        let n = unsafe { recv(socket, data.as_mut_ptr().cast(), data.len(), 0) };
+        if n < 0 && errno() == EINTR {
+            continue;
+        }
+        if n < 0 && errno() == EAGAIN {
+            return Err("Plugin worker did not answer in time".into());
+        }
+        if n <= 0 {
+            return Err(if n == 0 { "Plugin worker connection closed" } else { "Plugin worker connection lost" }.into());
+        }
+        data = &mut data[n as usize..];
+    }
+    Ok(())
+}
+/// A descriptor passed over the socket (SCM_RIGHTS), with one byte (the replay's, as the engine passes one).
+#[cfg(test)]
+pub fn send_descriptor(socket: Socket, fd: c_int) -> Result<(), String> {
+    let mut byte = 0u8;
+    let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
+    let mut control = [0u64; 4];
+    let c = control.as_mut_ptr().cast::<u8>();
+    // SAFETY: the header and the descriptor written into our buffer, as CMSG_FIRSTHDR and CMSG_DATA place them.
+    unsafe {
+        if cfg!(target_os = "linux") {
+            c.cast::<usize>().write(CMSG_HEADER + 4);
+        } else {
+            c.cast::<u32>().write((CMSG_HEADER + 4) as u32);
+        }
+        c.add(CMSG_HEADER - 8).cast::<c_int>().write(SOL_SOCKET);
+        c.add(CMSG_HEADER - 4).cast::<c_int>().write(SCM_RIGHTS);
+        c.add(CMSG_HEADER).cast::<c_int>().write_unaligned(fd);
+    }
+    // SAFETY: zeros are a valid msghdr; the fields set point at ours.
+    let mut m: Msghdr = unsafe { std::mem::zeroed() };
+    m.iov = &mut io;
+    m.iovlen = 1;
+    m.control = c.cast();
+    m.controllen = CMSG_SPACE as _;
+    // SAFETY: as above.
+    if unsafe { sendmsg(socket, &m, MSG_NOSIGNAL) } != 1 {
+        return Err("Cannot pass shared memory to the plugin worker".into());
+    }
+    Ok(())
+}
+pub fn receive_descriptor(socket: Socket) -> Result<c_int, String> {
+    let none = || "No shared memory from the engine".to_string();
+    let mut byte = 0u8;
+    let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
+    let mut control = [0u64; 4];
+    // SAFETY: zeros are a valid msghdr; the fields set point at ours.
+    let mut m: Msghdr = unsafe { std::mem::zeroed() };
+    m.iov = &mut io;
+    m.iovlen = 1;
+    m.control = control.as_mut_ptr().cast();
+    m.controllen = CMSG_SPACE as _;
+    // SAFETY: as above.
+    if unsafe { recvmsg(socket, &mut m, 0) } != 1 || (m.controllen as usize) < CMSG_HEADER + 4 {
+        return Err(none());
+    }
+    let c = control.as_ptr().cast::<u8>();
+    // SAFETY: the control message the system wrote into our buffer, at least a header and one descriptor long.
+    unsafe {
+        if c.add(CMSG_HEADER - 4).cast::<c_int>().read() != SCM_RIGHTS {
+            return Err(none());
+        }
+        Ok(c.add(CMSG_HEADER).cast::<c_int>().read_unaligned())
+    }
+}
+/// poll() for input on one socket, as poll returns; Err(EINTR) apart.
+pub fn poll_in(socket: Socket, milliseconds: c_int) -> Result<c_int, bool> {
+    let mut p = PollFd { fd: socket, events: 1, revents: 0 };
+    // SAFETY: one pollfd, ours.
+    let n = unsafe { poll(&mut p, 1, milliseconds) };
+    if n < 0 {
+        return Err(errno() == EINTR);
+    }
+    Ok(n)
+}
+/// A connected pair of stream sockets, both close-on-exec (the engine's side of a worker; the replay's).
+#[cfg(test)]
+pub fn socket_pair() -> Result<(Socket, Socket), String> {
+    extern "C" {
+        fn socketpair(domain: c_int, kind: c_int, protocol: c_int, pair: *mut [c_int; 2]) -> c_int;
+        fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    }
+    let mut pair = [-1; 2];
+    // SAFETY: AF_UNIX, SOCK_STREAM, our pair; F_SETFD FD_CLOEXEC on each.
+    unsafe {
+        if socketpair(1, 1, 0, &mut pair) != 0 {
+            return Err(error_text(errno()));
+        }
+        for fd in pair {
+            fcntl(fd, 2, 1 as c_int);
+        }
+    }
+    Ok((pair[0], pair[1]))
+}
+/// A worker program started with `socket` as its descriptor 3 and "3" its argument, as WorkerHost starts one.
+#[cfg(test)]
+pub fn spawn_with_socket(program: &str, socket: Socket) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    extern "C" {
+        fn dup2(from: c_int, to: c_int) -> c_int;
+        fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    }
+    let mut command = std::process::Command::new(program);
+    command.arg("3");
+    // SAFETY: async-signal-safe calls between fork and exec: descriptor 3 the socket, kept open across exec.
+    unsafe {
+        command.pre_exec(move || {
+            if socket == 3 {
+                fcntl(3, 2, 0 as c_int)
+            } else {
+                dup2(socket, 3)
+            };
+            Ok(())
+        })
+    };
+    command.spawn()
+}
+#[cfg(test)]
+pub fn close_socket(socket: Socket) {
+    // SAFETY: ours to close.
+    unsafe { close(socket) };
+}
+
+/// A shared mapping of a descriptor received, the whole of it, and its size; the descriptor closed. `least` the size it
+/// must have, else `small` is the failure.
+pub fn map_shared(fd: c_int, least: usize, small: &str) -> Result<(*mut u8, usize), String> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: the descriptor received is ours, closed when the file is dropped.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let size = file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    if size < least {
+        return Err(small.into());
+    }
+    map_file(&file, size)
+}
+/// As map_shared, mapping only `bytes` of it (the doorbell).
+pub fn map_part(fd: c_int, bytes: usize, failed: &str) -> Result<*mut u8, String> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: as map_shared.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    if file.metadata().map(|m| (m.len() as usize) < bytes).unwrap_or(true) {
+        return Err(failed.into());
+    }
+    map_file(&file, bytes).map(|m| m.0).map_err(|_| failed.into())
+}
+fn map_file(file: &std::fs::File, size: usize) -> Result<(*mut u8, usize), String> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: a new shared mapping of the file, read and write.
+    let memory = unsafe { mmap(std::ptr::null_mut(), size, 3, 1, file.as_raw_fd(), 0) };
+    if memory as isize == -1 {
+        return Err("Cannot map shared memory".into());
+    }
+    Ok((memory.cast(), size))
+}
+pub fn unmap(memory: *mut u8, bytes: usize) {
+    // SAFETY: a mapping of ours, of that size.
+    unsafe { munmap(memory.cast(), bytes) };
+}
+pub fn page_size() -> usize {
+    // SAFETY: no arguments.
+    unsafe { getpagesize() as usize }
+}
+
+/// Waits while word holds value, up to timeout, for another process's wake (the futex, or the address wait); false when
+/// the time ran out.
+pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration) -> bool {
+    let until = steady_ns().saturating_add(timeout.as_nanos().min(i64::MAX as u128) as i64);
+    while word.load(Acquire) == value {
+        let left = until - steady_ns();
+        if left <= 0 {
+            return false;
+        }
+        wait_on(word, value, left as u64);
+    }
+    true
+}
+#[cfg(target_os = "linux")]
+fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
+    extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    #[cfg(target_arch = "aarch64")]
+    const SYS_FUTEX: c_long = 98;
+    #[cfg(target_arch = "x86_64")]
+    const SYS_FUTEX: c_long = 202;
+    let t = Timespec { sec: (ns / 1_000_000_000) as i64, nsec: (ns % 1_000_000_000) as i64 };
+    // SAFETY: FUTEX_WAIT (shared) on our word, with our timeout.
+    unsafe { syscall(SYS_FUTEX, word.as_ptr(), 0 as c_int, value, &t as *const Timespec, std::ptr::null::<u32>(), 0 as c_int) };
+}
+#[cfg(target_os = "linux")]
+pub fn wake(word: &AtomicU32) {
+    extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    #[cfg(target_arch = "aarch64")]
+    const SYS_FUTEX: c_long = 98;
+    #[cfg(target_arch = "x86_64")]
+    const SYS_FUTEX: c_long = 202;
+    // SAFETY: FUTEX_WAKE (shared) of every waiter on our word.
+    unsafe { syscall(SYS_FUTEX, word.as_ptr(), 1 as c_int, c_int::MAX, std::ptr::null::<Timespec>(), std::ptr::null::<u32>(), 0 as c_int) };
+}
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn os_sync_wait_on_address_with_timeout(address: *mut c_void, value: u64, size: usize, flags: u32, clock: u32, timeout: u64) -> c_int;
+    fn os_sync_wake_by_address_all(address: *mut c_void, size: usize, flags: u32) -> c_int;
+    fn mach_timebase_info(info: *mut [u32; 2]) -> c_int;
+    fn mach_thread_self() -> u32;
+    fn thread_policy_set(thread: u32, flavor: u32, policy: *const u32, count: u32) -> c_int;
+}
+#[cfg(target_os = "macos")]
+fn timebase() -> (u64, u64) {
+    let mut base = [0u32; 2];
+    // SAFETY: our two words.
+    unsafe { mach_timebase_info(&mut base) };
+    (u64::from(base[0]), u64::from(base[1].max(1)))
+}
+#[cfg(target_os = "macos")]
+fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
+    let (numer, denom) = timebase();
+    // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
+    unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), 4, 1, 32, (ns * denom / numer).max(1)) };
+}
+#[cfg(target_os = "macos")]
+pub fn wake(word: &AtomicU32) {
+    // SAFETY: a shared wake of every waiter on our word.
+    unsafe { os_sync_wake_by_address_all(word.as_ptr().cast(), 4, 1) };
+}
+
+/// The audio thread's real-time scheduling, its period in microseconds (Worker.cpp's makeRealtime at workerAudio, 70).
+#[cfg(target_os = "macos")]
+pub fn make_realtime(period_us: f64, _slot: i32) -> bool {
+    let (numer, denom) = timebase();
+    let ticks = |us: f64| (us * 1000.0 * denom as f64 / numer as f64) as u32;
+    let policy = [ticks(period_us), ticks(period_us * 0.5), ticks(period_us * 0.9), 1];
+    // SAFETY: THREAD_TIME_CONSTRAINT_POLICY (2) for this thread, its four words.
+    unsafe { thread_policy_set(mach_thread_self(), 2, policy.as_ptr(), 4) == 0 }
+}
+#[cfg(target_os = "linux")]
+pub fn make_realtime(_period_us: f64, slot: i32) -> bool {
+    extern "C" {
+        fn pthread_setaffinity_np(thread: usize, size: usize, set: *const u64) -> c_int;
+    }
+    let env = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty());
+    let shared = env("OSCAIRN_AUDIO_THREAD_CORES");
+    let own = env(if slot >= -1 { "OSCAIRN_WORKER_AUDIO_CORES" } else { "OSCAIRN_ENGINE_AUDIO_CORES" });
+    if shared.is_some() || own.is_some() {
+        let mask = super::audio_thread_mask(shared.as_deref(), own.as_deref(), slot);
+        let set = [mask, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; // a cpu_set_t's 1024 bits
+                                                                       // SAFETY: this thread, our set.
+        let e = if mask != 0 { unsafe { pthread_setaffinity_np(pthread_self(), 128, set.as_ptr()) } } else { 22 }; // EINVAL
+        if e != 0 {
+            eprintln!("oscairn: audio cores {} not applied to an audio thread: {}", own.as_deref().or(shared.as_deref()).unwrap_or_default(), error_text(e));
+        }
+    }
+    let priority: c_int = 70;
+    // SAFETY: SCHED_FIFO (1) for this thread, a sched_param of one int.
+    unsafe { pthread_setschedparam(pthread_self(), 1, &priority) == 0 }
+}
+
+fn clock(id: c_int) -> i64 {
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    // SAFETY: our timespec.
+    if unsafe { clock_gettime(id, &mut t) } != 0 {
+        return 0;
+    }
+    t.sec * 1_000_000_000 + t.nsec
+}
+/// steady_clock's time, nanoseconds: the same clock in the engine's process and this one.
+pub fn steady_ns() -> i64 {
+    clock(CLOCK_STEADY)
+}
+/// The calling thread's CPU time in nanoseconds (0 if the clock fails).
+pub fn thread_cpu_ns() -> i64 {
+    clock(CLOCK_THREAD_CPUTIME_ID)
+}
+/// This thread's page faults (minor, major) and involuntary switches so far, where the system counts them per thread.
+#[cfg(target_os = "linux")]
+pub fn thread_usage() -> Option<[u64; 3]> {
+    extern "C" {
+        fn getrusage(who: c_int, usage: *mut [i64; 18]) -> c_int;
+    }
+    let mut u = [0i64; 18]; // two timevals, then fourteen longs
+                            // SAFETY: RUSAGE_THREAD (1), our struct.
+    (unsafe { getrusage(1, &mut u) } == 0).then(|| [u[8] as u64, u[9] as u64, u[17] as u64])
+}
+#[cfg(not(target_os = "linux"))]
+pub fn thread_usage() -> Option<[u64; 3]> {
+    None
+}
+
+/// A spinning thread's pause between polls.
+#[inline]
+pub fn relax() {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: a hint, no effect on memory.
+    unsafe {
+        std::arch::asm!("yield", options(nomem, nostack, preserves_flags))
+    };
+    #[cfg(not(target_arch = "aarch64"))]
+    std::hint::spin_loop();
+}
+
+/// signal(number, handler) for a crash handler.
+pub fn on_signal(number: c_int, handler: extern "C" fn(c_int)) {
+    // SAFETY: a handler of the right type.
+    unsafe { signal(number, handler as usize) };
+}
+/// The signal's default action restored and the signal raised again: the process ends as it would have.
+pub fn die_of(number: c_int) {
+    // SAFETY: async-signal-safe calls.
+    unsafe {
+        signal(number, SIG_DFL);
+        raise(number);
+    }
+}
+
+// ---- The process's setup (worker_main.cpp) ----
+
+/// Linux: ignores signal 42 (SIGRTMIN + 8), which Roland's tickgen module keeps sending to a stale pid (docs/fantom-0.md).
+pub fn ignore_tick_signal() {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn __libc_current_sigrtmin() -> c_int;
+        }
+        // SAFETY: plain calls.
+        unsafe { signal(__libc_current_sigrtmin() + 8, SIG_IGN) };
+    }
+}
+pub fn ignore_broken_pipes() {
+    // SAFETY: a plain call.
+    unsafe { signal(SIGPIPE, SIG_IGN) };
+}
+/// Linux: the address-space backstop over the memory limit (four times it).
+#[cfg(target_os = "linux")]
+pub fn limit_address_space(limit: u64) {
+    extern "C" {
+        fn setrlimit(resource: c_int, limits: *const [u64; 2]) -> c_int;
+    }
+    let space = limit.min(u64::MAX / 4) * 4;
+    // SAFETY: RLIMIT_AS (9), our limits.
+    unsafe { setrlimit(9, &[space, space]) };
+}
+/// Linux only: no transparent huge pages for this process (plugin_host.cpp's disableTransparentHugePages).
+pub fn disable_transparent_huge_pages(who: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn prctl(option: c_int, ...) -> c_int;
+        }
+        if std::env::var("OSCAIRN_THP").is_ok_and(|v| v == "keep") {
+            return;
+        }
+        // SAFETY: PR_SET_THP_DISABLE (41).
+        if unsafe { prctl(41, 1 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong) } != 0 {
+            eprintln!("{who}: transparent huge pages not disabled ({})", error_text(errno()));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = who;
+}
+/// plugin_host.cpp's applyMemoryPolicy: at reliability instrument and above, the memory locked (Linux), thread stacks of
+/// 512 KiB, two malloc arenas, the libraries no audio thread calls unlocked, and oom_score_adj set. What could not be done.
+pub fn apply_memory_policy(oom_score_adj: i32) -> String {
+    let _ = steady_ns(); // the vDSO's clock page mapped now, not at the audio thread's first read
+    let level = std::env::var("OSCAIRN_RELIABILITY").unwrap_or_default();
+    if level != "instrument" && level != "pass-through" {
+        return String::new();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn getrlimit(resource: c_int, limits: *mut [u64; 2]) -> c_int;
+            fn mlockall(flags: c_int) -> c_int;
+            fn munlock(address: *const c_void, length: usize) -> c_int;
+            fn pthread_attr_init(attributes: *mut [u64; 16]) -> c_int;
+            fn pthread_attr_setstacksize(attributes: *mut [u64; 16], size: usize) -> c_int;
+            fn pthread_attr_destroy(attributes: *mut [u64; 16]) -> c_int;
+            fn pthread_setattr_default_np(attributes: *const [u64; 16]) -> c_int;
+            fn mallopt(parameter: c_int, value: c_int) -> c_int;
+        }
+        let mut missed = String::new();
+        let mut memlock = [0u64; 2];
+        // SAFETY: RLIMIT_MEMLOCK (8), our limits.
+        let unlimited = unsafe { getrlimit(8, &mut memlock) } == 0 && memlock[0] == u64::MAX;
+        let mut stack = [0u64; 16]; // a pthread_attr_t's room, and more
+                                    // SAFETY: our attributes, set as the process's default; M_ARENA_MAX (-8).
+        let sized = unsafe {
+            let sized = pthread_attr_init(&mut stack) == 0 && pthread_attr_setstacksize(&mut stack, 512 << 10) == 0 && pthread_setattr_default_np(&stack) == 0;
+            pthread_attr_destroy(&mut stack);
+            mallopt(-8, 2);
+            sized
+        };
+        // SAFETY: MCL_CURRENT (1), and MCL_FUTURE (2) where the limit cannot be reached.
+        if unsafe { mlockall(1 | if unlimited { 2 } else { 0 }) } != 0 {
+            missed += &format!("memory not locked ({}; RLIMIT_MEMLOCK too low?)", error_text(errno()));
+        } else {
+            if !unlimited {
+                missed += &format!("future memory not locked: RLIMIT_MEMLOCK is {}", memlock[0]);
+            }
+            const OFF_PATH: [&str; 25] = [
+                "libcurl",
+                "libssl",
+                "libcrypto",
+                "libgnutls",
+                "libnettle",
+                "libhogweed",
+                "libgmp",
+                "libtasn1",
+                "libp11-kit",
+                "libunistring",
+                "libidn2",
+                "libpsl",
+                "libkrb5",
+                "libk5crypto",
+                "libkrb5support",
+                "libgssapi",
+                "libcom_err",
+                "libkeyutils",
+                "libldap",
+                "liblber",
+                "libsasl2",
+                "librtmp",
+                "libssh",
+                "libnghttp2",
+                "libbrotli",
+            ];
+            for line in std::fs::read_to_string("/proc/self/maps").unwrap_or_default().lines() {
+                let Some(slash) = line.rfind('/') else { continue };
+                let file = &line[slash + 1..];
+                if !OFF_PATH.iter().any(|l| file.len() > l.len() && file.starts_with(l) && matches!(file.as_bytes()[l.len()], b'.' | b'-' | b'_')) {
+                    continue;
+                }
+                let range = line.split(' ').next().unwrap_or_default();
+                let Some((from, to)) = range.split_once('-') else { continue };
+                if let (Ok(from), Ok(to)) = (usize::from_str_radix(from, 16), usize::from_str_radix(to, 16)) {
+                    if to > from {
+                        // SAFETY: a range of our own mappings.
+                        unsafe { munlock(from as *const c_void, to - from) };
+                    }
+                }
+            }
+        }
+        if std::fs::write("/proc/self/oom_score_adj", oom_score_adj.to_string()).is_err() {
+            missed += &format!("{}oom_score_adj not set to {oom_score_adj}", if missed.is_empty() { "" } else { "; " });
+        }
+        if !sized {
+            missed += &format!("{}thread stacks left at their default size", if missed.is_empty() { "" } else { "; " });
+        }
+        missed
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = oom_score_adj;
+        "memory locking and the out-of-memory order are Linux only".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn descriptors_cross_a_socket() {
+        use std::os::fd::AsRawFd;
+        let (a, b) = super::socket_pair().unwrap();
+        let file = std::fs::File::open("/dev/null").unwrap();
+        super::write_all(a, b"hello").unwrap();
+        super::send_descriptor(a, file.as_raw_fd()).unwrap();
+        let mut got = [0u8; 5];
+        super::read_all(b, &mut got).unwrap();
+        assert_eq!(&got, b"hello");
+        let fd = super::receive_descriptor(b).unwrap();
+        assert!(fd >= 0 && fd != file.as_raw_fd());
+    }
+    #[test]
+    fn a_worker_starts() {
+        let Ok(program) = std::env::var("OSCAIRN_TEST_WORKER") else { return };
+        use std::os::fd::AsRawFd;
+        let mut all = Vec::new();
+        for _ in 0..2 {
+            let (mine, theirs) = super::socket_pair().unwrap();
+            let child = super::spawn_with_socket(&program, theirs).unwrap();
+            super::close_socket(theirs);
+            let bell = tempfile(256);
+            let mut init = vec![14u8, 0, 0, 0, super::super::wire::INIT];
+            init.extend_from_slice(&48000f64.to_ne_bytes());
+            init.extend_from_slice(&64u32.to_ne_bytes());
+            init.push(1);
+            super::super::wire::send(mine, &init[4..]).unwrap();
+            super::send_descriptor(mine, bell.as_raw_fd()).unwrap();
+            eprintln!("sent to {mine}");
+            all.push((mine, child, bell));
+        }
+        for (mine, child, _) in &mut all {
+            let reply = super::super::wire::receive(*mine);
+            eprintln!("reply {reply:?}");
+            let _ = child.kill();
+        }
+    }
+    fn tempfile(bytes: u64) -> std::fs::File {
+        let path = std::env::temp_dir().join(format!("oscairn-starts-{}", std::process::id()));
+        let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
+        f.set_len(bytes).unwrap();
+        f
+    }
+}

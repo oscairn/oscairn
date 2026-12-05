@@ -347,6 +347,18 @@ def read_release(path, root, publishers, tool, cache, problems):
     if not report:
         return None
     signer = key_id(publishers[publisher]["key"])
+    # The report is lines of words, so an ID or version holding a space or a line break would split or
+    # forge a `build` line; refuse those, then require one line for each build the manifest lists.
+    with zipfile.ZipFile(archive) as z:
+        listed = json.loads(z.read("library.json"))["plugins"]
+    plain = lambda t: isinstance(t, str) and t != "" and all(c.isprintable() and not c.isspace() for c in t)
+    if not all(plain(p.get("id")) and plain(p.get("version")) for p in listed):
+        problems.add(path, "a plugin's ID or version holds a space or a control character")
+        return None
+    wanted = sorted((p["format"], p["id"], p["version"], b["platform"]) for p in listed for b in p["builds"])
+    if sorted([tuple(b[:4]) for b in report["builds"]] + [tuple(a) for a in report["absent"]]) != wanted:
+        problems.add(path, "oscairn-sign verify does not report each build the manifest lists")
+        return None
     if report["archive"] is None or report["archive"][0] != pid:
         problems.add(path, f"the archive's ID is not {pid}")
     elif report["archive"][1] != signer:

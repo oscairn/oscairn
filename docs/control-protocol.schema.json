@@ -959,6 +959,29 @@
                     "$ref": "#/$defs/DeviceRule"
                   },
                   "description": "Rules choosing the MIDI outputs clock goes to (RFC 0012 step 2), replacing the last; empty: none"
+                },
+                "ramp": {
+                  "type": "object",
+                  "properties": {
+                    "seconds": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "beats": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "curve": {
+                      "enum": [
+                        "linear",
+                        "exponential",
+                        "s-curve"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "description": "A gradual tempo change with `tempo`: over `seconds` or `beats` (one of them), along `curve` (default linear)"
                 }
               },
               "required": [],
@@ -2425,17 +2448,73 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
-              "const": "performance.prepare"
+              "const": "performance.prepare",
+              "description": "Prepares a Performance ahead (directory), or a list nearest first (directories, issue 475): the result's prepared, and with a list held, one flag for each"
             },
             "params": {
               "type": "object",
               "properties": {
                 "directory": {
                   "type": "string"
+                },
+                "directories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "directory"
+                  ]
+                },
+                {
+                  "required": [
+                    "directories"
+                  ]
+                }
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "performance.warmth",
+              "description": "Whether each Performance is warm (issue 475): held prepared, unchanged since it was read, or the open one; the result's warm, one flag for each"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "directories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
                 }
               },
               "required": [
-                "directory"
+                "directories"
               ],
               "additionalProperties": false
             }
@@ -7694,6 +7773,92 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "scenes.tempo",
+              "description": "The tempo the scene sets when recalled, and how it moves there"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "scene": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295
+                },
+                "tempo": {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "seconds": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "beats": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "curve": {
+                  "enum": [
+                    "linear",
+                    "exponential",
+                    "s-curve"
+                  ]
+                }
+              },
+              "required": [
+                "scene"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "settings.keepTempo",
+              "description": "Keep the current tempo when switching Performances; with `keep` it saves the choice, without one it answers it"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "keep": {
+                  "type": "boolean"
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "controls.add"
             },
             "params": {
@@ -10857,6 +11022,24 @@
         },
         "master": {
           "$ref": "#/$defs/Master"
+        },
+        "tempo": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "The tempo the scene sets when recalled; absent, it leaves the tempo alone"
+        },
+        "tempoLength": {
+          "type": "number",
+          "description": "How the scene moves there: over this many seconds, or, when negative, over -tempoLength beats; absent or 0: at once"
+        },
+        "tempoCurve": {
+          "enum": [
+            "linear",
+            "exponential",
+            "s-curve"
+          ],
+          "description": "How a scene's tempo change glides; only with a tempoLength"
         }
       },
       "required": [

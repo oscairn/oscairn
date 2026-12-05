@@ -1806,6 +1806,8 @@ namespace oscairn
         scene.macros.clear();
         for(const auto& m : macros_) scene.macros.push_back({m.id, m.value});
         scene.masterLevel = masterLevel_; scene.masterPan = masterPan_;
+        // The tempo is not captured: a scene carries one only when the user asks it to
+        // (scenes.tempo), so recalling a stored scene leaves the tempo alone (issue #471).
     }
 
     uint32_t Session::addScene(const std::string& name)
@@ -1873,6 +1875,12 @@ namespace oscairn
         if(has(Scene::Parameters))
             for(const auto& v : scene.values)
                 if(graph_.contains(v.at.node) && hasParameter(v.at.node, v.at.param) && parameter(v.at.node, v.at.param) != v.value) applyParameter(v.at.node, v.at.param, v.value, nullptr, false);
+        // The scene's tempo, if it sets one: instant or a ramp, as the scene says (issue #471).
+        if(scene.tempo)
+        {
+            if(scene.tempoLength == 0) setTempo(*scene.tempo);
+            else rampTempo(*scene.tempo, scene.tempoLength, scene.tempoCurve);
+        }
     }
 
     // Selecting a scene: at once, or at the next beat or bar while the transport plays (it waits,
@@ -1952,7 +1960,7 @@ namespace oscairn
         const auto gain = [&](double a, double b) { return curve == Scene::Curve::EqualPower ? std::sqrt((1 - t) * a * a + t * b * b) : mix(a, b); };
         const bool switched = t >= switchAt;
         Scene mid = to;
-        if(!switched) { mid.off = from.off; mid.offWires = from.offWires; }
+        if(!switched) { mid.off = from.off; mid.offWires = from.offWires; mid.tempo = from.tempo; mid.tempoLength = from.tempoLength; mid.tempoCurve = from.tempoCurve; }
         for(auto& p : mid.parts)
         {
             const auto f = std::find_if(from.parts.begin(), from.parts.end(), [&](const auto& x) { return x.part == p.part; });
@@ -2030,6 +2038,14 @@ namespace oscairn
         if(glide > 60000) throw std::invalid_argument("a scene's glide is at most a minute");
         auto& scene = findScene(id);
         scene.glide = glide; scene.curve = curve; scene.launch = launch;
+    }
+
+    void Session::setSceneTempo(uint32_t id, std::optional<double> tempo, double length, Transport::TempoCurve curve)
+    {
+        if(tempo && (!std::isfinite(*tempo) || *tempo < 1 || *tempo > 1000)) throw std::invalid_argument("a scene tempo is between 1 and 1000 BPM");
+        if(!std::isfinite(length)) throw std::invalid_argument("a scene tempo change needs a length of seconds or beats");
+        auto& scene = findScene(id);
+        scene.tempo = tempo; scene.tempoLength = length; scene.tempoCurve = curve;
     }
 
     void Session::setSceneScope(uint32_t id, uint32_t scope)

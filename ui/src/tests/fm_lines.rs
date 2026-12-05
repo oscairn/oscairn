@@ -84,8 +84,8 @@ fn every_operators_line_is_drawn_where_its_path_is() {
     // A path a pixel lower is seen as off, so the measure can fail.
     let (mut shot, _p) = view_shot(&pages[0].1, &pages[0].2, &pages[0].3, 0, (1280, 720), 1.);
     let frame = shot.panel.shapes.iter().position(|s| s.ink == 5).unwrap();
-    let path = shot.panel.shapes.iter().skip(frame).find(|s| s.ink == 17).unwrap().commands.to_string();
-    shot.tint = Some((rgb(1), ground));
+    let path = shot.panel.shapes.iter().skip(frame).find(|s| s.ink == 16).unwrap().commands.to_string();
+    shot.tint = Some((rgb(0), ground));
     let lower: Vec<(f32, f32)> = super::envelope::vertices(&path).into_iter().map(|(x, y)| (x as f32, y as f32 + 1.)).collect();
     let (count, wrong, _) = line_offsets(&shot, &crate::views::poly(&lower), 2.);
     assert!(count > 0 && wrong > 0.7, "a path a pixel off is seen as {wrong:.2} px off");

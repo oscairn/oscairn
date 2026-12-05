@@ -11,6 +11,7 @@
 //   oscairn-shared-costs-test BASIC-SYNTH.clap
 #include <oscairn/session.h>
 #include "../../plugin-host/src/StateFiles.h"
+#include "../../test-support/relaxed.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -119,7 +120,9 @@ int main(int argc, char** argv)
     check(one.voice > 0 && three.voice > 0, "a cost per voice measured both ways");
     // Recorded as the instance's, three parts' 24 voices over the lead part's 8, it was about three times as much.
     const double ratio = three.voice / one.voice;
-    check(ratio > 1 / 1.8 && ratio < 1.8, "a voice costs the same whether its part shared the instance: ratio " + std::to_string(ratio));
+    // Relaxed (a CI runner, a sanitizer build), only the fault's side: under ThreadSanitizer the shared voice read 0.39 and
+    // 0.47 of the one alone on some runs, the instrumented code's uneven time, not a cost recorded per instance.
+    check(ratio < 1.8 && (test::relaxed() || ratio > 1 / 1.8), "a voice costs the same whether its part shared the instance: ratio " + std::to_string(ratio));
 
     // The Performance estimated after each history, against a budget its parts fit with room to spare when costed per sound.
     std::vector<Control::Estimate> estimates;

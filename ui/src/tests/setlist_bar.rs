@@ -572,8 +572,11 @@ fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip
     b
 }
 
+/// Ink bounds: left, top, right, bottom.
+type Bounds = (usize, usize, usize, usize);
+
 /// A tile's drawn number (its ink in the lower right corner) and its drawn title (everything else but the margins).
-fn tile_ink(f: &Fixture, scale: f32, rows: usize, i: usize) -> ((usize, usize, usize, usize), (usize, usize, usize, usize)) {
+fn tile_ink(f: &Fixture, scale: f32, rows: usize, i: usize) -> (Bounds, Bounds) {
     let (x, y, w, h) = slot_box(f, scale, rows, i);
     let fill = pixel(f, x + w / 2., y + h - 4.);
     let corner = (x + w - 0.12 * w, y + h - 0.25 * h, 0.12 * w - 6., 0.25 * h - 6.);

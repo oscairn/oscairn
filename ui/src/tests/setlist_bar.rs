@@ -637,7 +637,7 @@ fn picture_of_the_setlist_with_the_bar() {
     for _ in 0..3 {
         f.screen.frame();
     }
-    super::png_in("/Users/jacob/Projects/OpenSynthProject/notes/ui-shots/knob-bar", &f.screen, "final-setlist");
+    super::png_in(&std::env::var("OSCAIRN_SHOTS_DIR").unwrap_or_else(|_| "target/screens".into()), &f.screen, "final-setlist");
 }
 
 // Two-line names show both lines with the bar shown, and no tile's title overlaps its number.

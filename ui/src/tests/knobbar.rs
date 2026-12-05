@@ -206,7 +206,7 @@ fn picture_of_a_parameter_page_with_the_bar() {
     for _ in 0..3 {
         s.frame();
     }
-    super::png_in("/Users/jacob/Projects/OpenSynthProject/notes/ui-shots/knob-bar", &s, "final-params");
+    super::png_in(&std::env::var("OSCAIRN_SHOTS_DIR").unwrap_or_else(|_| "target/screens".into()), &s, "final-params");
 }
 
 // Pictures at the FANTOM size (1280x720) of the bar on the Library and on a plugin page, bottom and

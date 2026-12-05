@@ -56,6 +56,10 @@ impl Writer {
         self.0.extend_from_slice(&v.to_ne_bytes());
         self
     }
+    pub fn u64(&mut self, v: u64) -> &mut Self {
+        self.0.extend_from_slice(&v.to_ne_bytes());
+        self
+    }
     pub fn f64(&mut self, v: f64) -> &mut Self {
         self.0.extend_from_slice(&v.to_ne_bytes());
         self

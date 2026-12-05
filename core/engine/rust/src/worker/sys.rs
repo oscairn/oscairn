@@ -61,7 +61,6 @@ const CMSG: (usize, usize, c_int) = (16, 24, 1);
 const CMSG: (usize, usize, c_int) = (12, 16, 0xffff);
 const CMSG_HEADER: usize = CMSG.0;
 const CMSG_SPACE: usize = CMSG.1;
-#[cfg(test)]
 const SOL_SOCKET: c_int = CMSG.2;
 const SCM_RIGHTS: c_int = 1;
 #[cfg(target_os = "linux")]
@@ -94,11 +93,9 @@ const SIG_IGN: usize = 1;
 extern "C" {
     fn send(fd: c_int, buffer: *const c_void, length: usize, flags: c_int) -> isize;
     fn recv(fd: c_int, buffer: *mut c_void, length: usize, flags: c_int) -> isize;
-    #[cfg(test)]
     fn sendmsg(fd: c_int, message: *const Msghdr, flags: c_int) -> isize;
     fn recvmsg(fd: c_int, message: *mut Msghdr, flags: c_int) -> isize;
     fn poll(fds: *mut PollFd, count: PollCount, milliseconds: c_int) -> c_int;
-    #[cfg(test)]
     fn close(fd: c_int) -> c_int;
     fn mmap(address: *mut c_void, length: usize, protection: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(address: *mut c_void, length: usize) -> c_int;
@@ -159,7 +156,6 @@ pub fn read_all(socket: Socket, mut data: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 /// A descriptor passed over the socket (SCM_RIGHTS), with one byte (the replay's, as the engine passes one).
-#[cfg(test)]
 pub fn send_descriptor(socket: Socket, fd: c_int) -> Result<(), String> {
     let mut byte = 0u8;
     let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
@@ -269,7 +265,6 @@ pub fn spawn_with_socket(program: &str, socket: Socket) -> std::io::Result<std::
     };
     command.spawn()
 }
-#[cfg(test)]
 pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { close(socket) };
@@ -404,7 +399,7 @@ extern "C" {
     fn thread_policy_set(thread: u32, flavor: u32, policy: *const u32, count: u32) -> c_int;
 }
 #[cfg(target_os = "macos")]
-fn timebase() -> (u64, u64) {
+pub fn timebase() -> (u64, u64) {
     let mut base = [0u32; 2];
     // SAFETY: our two words.
     unsafe { mach_timebase_info(&mut base) };
@@ -453,7 +448,7 @@ pub fn make_realtime(_period_us: f64, slot: i32) -> bool {
     unsafe { pthread_setschedparam(pthread_self(), 1, &priority) == 0 }
 }
 
-fn clock(id: c_int) -> i64 {
+pub(crate) fn clock(id: c_int) -> i64 {
     let mut t = Timespec { sec: 0, nsec: 0 };
     // SAFETY: our timespec.
     if unsafe { clock_gettime(id, &mut t) } != 0 {

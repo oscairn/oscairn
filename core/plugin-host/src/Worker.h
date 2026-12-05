@@ -145,6 +145,32 @@ namespace oscairn::worker
         std::string str() { const auto n = u32(); need(n); std::string v = data.substr(at, n); at += n; return v; }
         void bytes(void* p, size_t n) { need(n); std::memcpy(p, data.data() + at, n); at += n; }
     };
+    // A node's description as the worker writes it (worker/mod.rs's describe): its ports, their channels, its parameters.
+    inline uint32_t channels(const std::vector<kick::clap::Port>& ports) { uint32_t n = 0; for(const auto& p : ports) n += p.channels; return n; }
+    inline std::vector<kick::clap::Port> readPorts(Reader& r)
+    {
+        std::vector<kick::clap::Port> ports(r.count(16));
+        for(auto& p : ports) { p.id = r.u32(); p.name = r.str(); p.channels = r.u32(); p.flags = r.u32(); }
+        return ports;
+    }
+    inline std::vector<kick::clap::Parameter> readParameters(Reader& r)
+    {
+        std::vector<kick::clap::Parameter> parameters(r.count(84));
+        for(auto& p : parameters)
+        {
+            p.id = r.u32(); p.name = r.str(); p.module = r.str(); p.minimum = r.f64(); p.maximum = r.f64(); p.defaultValue = r.f64(); p.flags = r.u32(); p.widget = r.u32(); p.priority = r.u32(); p.rangeHigh = r.u32(); p.group = r.u32(); p.role = r.u32();
+            p.view = r.u32(); p.field = r.u32(); p.index = r.u32();
+            const auto routings = r.u32();
+            if(routings > 128) throw std::runtime_error("Worker sent too many algorithms");
+            p.algorithms.resize(routings);
+            for(auto& a : p.algorithms) for(auto& b : a) b = r.u8();
+            const auto seconds = r.u32();
+            if(seconds > 128) throw std::runtime_error("Worker sent too many times");
+            p.seconds.resize(seconds);
+            for(auto& s : p.seconds) s = r.f64();
+        }
+        return parameters;
+    }
     // Throw on a closed or failed socket; receive enforces maxBytes.
     void send(int socket, const std::string& message);
     // A reply that did not come within the socket's timeout: the worker is alive but late.

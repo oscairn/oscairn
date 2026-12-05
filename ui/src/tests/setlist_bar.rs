@@ -299,7 +299,7 @@ fn a_slots_color_is_its_whole_box() {
             // (issue #269); a grid of 12 fits its view and holds its full width.
             let lane = if mode == "list" { t.get_scroll_lane() + t.get_scroll_gap() } else { 0. };
             let cw = (f.screen.w as f32 - 2. * margin - (across - 1.) * gap - lane) / across;
-            let ch = if mode == "grid" { (f.screen.h as f32 - top - margin - (down - 1.) * gap) / down } else { t.get_touch() + 2. * margin };
+            let ch = if mode == "grid" { (f.screen.ui.get_content_bottom() - top - margin - (down - 1.) * gap) / down } else { t.get_touch() + 2. * margin };
             // A slot's box: its left, top, width and height.
             let cell = |i: usize| (margin + (i % across as usize) as f32 * (cw + gap), top + (i / across as usize) as f32 * (ch + gap), cw, ch);
             let all = slots(&f);
@@ -517,7 +517,7 @@ fn slot_box(f: &Fixture, scale: f32, rows: usize, i: usize) -> (f32, f32, f32, f
     let (across, cw, ch) = if rows == 0 {
         (1, f.screen.w as f32 / scale - 2. * margin, t.get_touch() + 2. * margin)
     } else {
-        (4, (f.screen.w as f32 / scale - 2. * margin - 3. * gap) / 4., (f.screen.h as f32 / scale - top - margin - (rows - 1) as f32 * gap) / rows as f32)
+        (4, (f.screen.w as f32 / scale - 2. * margin - 3. * gap) / 4., (f.screen.ui.get_content_bottom() - top - margin - (rows - 1) as f32 * gap) / rows as f32)
     };
     ((margin + (i % across) as f32 * (cw + gap)) * scale, (top + (i / across) as f32 * (ch + gap)) * scale, cw * scale, ch * scale)
 }
@@ -561,6 +561,7 @@ fn a_long_name_is_two_lines_in_a_4x4_tile() {
     let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
     for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
         let mut f = on_setlist(&format!("setlist-long-{mode}"), 2, mode, 1, 4 * rows);
+        f.screen.resize(1280, 800); // the knob bar takes 44 at the foot (issue #473): a taller window keeps the 4 x 4 tile's two lines
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();
@@ -592,6 +593,7 @@ fn names_are_large_and_nothing_overlaps() {
     let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
     for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
         let mut f = on_setlist(&format!("setlist-large-{mode}"), 2, mode, 1, 4 * rows);
+        f.screen.resize(1280, 800); // the knob bar takes 44 at the foot (issue #473): a taller window keeps the 4 x 4 tile's two lines
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();
@@ -611,7 +613,7 @@ fn names_are_large_and_nothing_overlaps() {
         }
     }
     let mut f = on_setlist("setlist-large-list", 2, "list", 1, 30);
-    for (scale, per_view) in [(1.0, 9), (1.55, 5)] {
+    for (scale, per_view) in [(1.0, 8), (1.55, 4)] { // the knob bar takes 44 at the foot (issue #473): one row fewer at each scale
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();

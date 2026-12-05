@@ -378,12 +378,12 @@ fn part_on_the_shell() {
     assert_eq!(ui.get_screen(), 0, "Play's Cancel goes Home, where it was opened from");
     let r = next(&mut f, "unsubscribe");
     assert_eq!((r["method"].as_str(), r["params"]["topics"][0].as_str()), (Some("unsubscribe"), Some("controls.changed")), "left only when neither Play nor Part is shown");
-    // The list pages (twelve rows fit at 720 px, the header row's room being the bar's) and the handover row gives the display away.
+    // The list pages (eleven whole rows fit at 720 px, the header row's room and the knob bar's 44 being the bar's) and the handover row gives the display away.
     ui.global::<HomeState>().invoke_tapped(0);
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     assert_eq!(ui.get_screen(), 4);
-    assert_eq!(ui.global::<crate::PartState>().get_rows_per_view(), 12, "twelve whole rows fit at 720 px");
-    assert_eq!(rows(&ui).len(), 13, "and a thirteenth shows in part");
+    assert_eq!(ui.global::<crate::PartState>().get_rows_per_view(), 11, "eleven whole rows fit at 720 px");
+    assert_eq!(rows(&ui).len(), 12, "and a twelfth shows in part");
     shell::act(Action::End(1));
     shell::act(Action::End(1));
     let all = rows(&ui);

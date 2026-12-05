@@ -412,10 +412,17 @@ namespace oscairn
         return n;
     }
 
+    uint64_t Session::preparedMemory(const Prepared& p) const
+    {
+        uint64_t n = 0;
+        for(const auto& [node, name] : p.names) if(p.next->contains(node)) n += nodeCost(*p.next, node).memory;
+        return n;
+    }
+
     uint64_t Session::preparedMoreMemory() const
     {
         uint64_t n = 0;
-        for(const auto& p : preparedMore_) for(const auto& [node, name] : p->names) if(p->next->contains(node)) n += nodeCost(*p->next, node).memory;
+        for(const auto& p : preparedMore_) n += preparedMemory(*p);
         return n;
     }
 
@@ -441,9 +448,10 @@ namespace oscairn
         // Order 2: instances kept warm (RFC 0021), least recently used first.
         const auto next = prepared_ && preparedOpportunistic_ ? preparedMemory() : 0;
         uint64_t bytes = warmMemory();
-        letGo([&](const Free& w) { if(bytes + next <= room) return false; bytes -= std::min(bytes, w.host->residentBytes()); return true; });
-        // The further entries prepared ahead, the farthest first (the back of the list).
-        while(!preparedMore_.empty() && preparedMoreMemory() + next > room)
+        const auto more = preparedMoreMemory();
+        letGo([&](const Free& w) { if(bytes + more + next <= room) return false; bytes -= std::min(bytes, w.host->residentBytes()); return true; });
+        // The further entries prepared ahead, the farthest first (the back of the list), beside what is still kept warm.
+        while(!preparedMore_.empty() && warmMemory() + preparedMoreMemory() + next > room)
         {
             std::fprintf(stderr, "oscairn: let go of a further entry prepared ahead: its memory is needed\n");
             preparedMore_.pop_back();

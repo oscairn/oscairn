@@ -902,10 +902,10 @@ void Session::openPerformance(const std::string& directory) {
     if(prepared && (fresh_ || prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset(); // a fresh load reads its own
     // Issue 475: the further entries are the list the UI gave, nearest first; the open takes the
     // first that matches it, so a switch back is no slower than the next slot. The rest were prepared
-    // for the open that was, and one of them for this folder would only be read again: they go.
+    // for the open that was: they go, and the UI names the new neighbors.
     if(!prepared)for(auto it=preparedMore_.begin();it!=preparedMore_.end();++it)
         if(!fresh_ && (*it)->root==root && (*it)->stamp==stamp(root)){prepared=std::move(*it);preparedMore_.erase(it);break;}
-    std::erase_if(preparedMore_,[&](const auto& p){return p->root==root;});
+    preparedMore_.clear();
     // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
     if(prepared && std::any_of(prepared->held.begin(),prepared->held.end(),[&](const auto& h){return unsaved() || edited_.count(h.first) || !nodes_.count(h.first);}))prepared.reset();
     // Issue 330 (C): what it lets go while it sounds fades out first (the memory case too, which was a cut of about 1 ms on the
@@ -1218,41 +1218,51 @@ std::vector<bool> Session::preparePerformances(const std::vector<std::string>& d
     std::vector<bool> held(directories.size(),false);
     size_t first=directories.size();
     for(size_t i=0;i<directories.size();++i)if(!directories[i].empty()){first=i;break;}
-    if(first==directories.size())return held; // nothing named: nothing is held
+    if(first==directories.size()){preparePerformance({});return held;} // nothing named: nothing is held
+    // Entries the list no longer names go before anything is read, so the old and the new are never held together.
+    std::set<fs::path> named;
+    for(size_t i=first+1;i<directories.size();++i){std::error_code e;if(auto r=fs::canonical(directories[i],e);!e)named.insert(r);}
+    std::erase_if(preparedMore_,[&](const auto& p){return !named.count(p->root);});
     const auto firstRoot=performanceRoot(directories[first]);
     // The first is the committed next entry: kept when it is already held unchanged, else read again.
     if(!prepared_ || prepared_->root!=firstRoot || prepared_->stamp!=stamp(firstRoot))prepareNext(directories[first]);
     held[first]=prepared_ && prepared_->root==firstRoot;
     // The rest, in the list's order; one already held is kept where it is, not read again.
     std::vector<std::unique_ptr<Prepared>> keep;
+    uint64_t kept=0; // the memory of those kept so far
     bool fits=true; // once one does not fit, the ones after it are not prepared either
     for(size_t i=first+1;i<directories.size();++i){
         if(directories[i].empty())continue;
-        const auto root=performanceRoot(directories[i]);
-        auto it=std::find_if(preparedMore_.begin(),preparedMore_.end(),[&](const auto& p){return p->root==root;});
-        if(it!=preparedMore_.end()){keep.push_back(std::move(*it));preparedMore_.erase(it);held[i]=true;continue;}
-        if(!fits)continue;
-        auto p=prepareMore(directories[i]);
-        held[i]=p!=nullptr;
-        if(!p)fits=false;
-        else keep.push_back(std::move(p));
+        try{
+            const auto root=performanceRoot(directories[i]);
+            if(held[first] && root==firstRoot){held[i]=true;continue;} // the same Performance as the next entry: held there
+            if(std::any_of(keep.begin(),keep.end(),[&](const auto& p){return p->root==root;})){held[i]=true;continue;} // named twice
+            auto it=std::find_if(preparedMore_.begin(),preparedMore_.end(),[&](const auto& p){return p->root==root && p->stamp==stamp(root);});
+            if(it!=preparedMore_.end()){kept+=preparedMemory(**it);keep.push_back(std::move(*it));preparedMore_.erase(it);held[i]=true;continue;}
+            if(!fits)continue;
+            std::erase_if(preparedMore_,[&](const auto& p){return p->root==root;}); // read from a folder saved over since
+            auto p=prepareMore(directories[i],kept);
+            held[i]=p!=nullptr;
+            if(!p)fits=false;
+            else{kept+=preparedMemory(*p);keep.push_back(std::move(p));}
+        }catch(const std::exception& e){std::fprintf(stderr,"oscairn: not prepared ahead: %s\n",e.what());} // a neighbor that cannot be read loads (and says why) at the cue
     }
     preparedMore_=std::move(keep);
+    evictOpportunistic(); // instances kept warm go first, as far as the entries need
+    for(size_t i=first;i<directories.size();++i)if(held[i])held[i]=performanceWarmth({directories[i]}).front(); // as eviction left them
     return held;
 }
 
 // Reads one Performance into a prepared entry of its own (opportunistic), if the memory budget leaves
-// room beside what is committed and the entries held so far. Null: it would not fit, or is held already.
-std::unique_ptr<Session::Prepared> Session::prepareMore(const std::string& directory) {
-    if(directory.empty())return nullptr;
+// room beside what is committed, the next entry prepared to cut and `held` (the list's entries kept so
+// far). Without memory classes nothing bounds them: with a budget none is held, without one (tests) all.
+std::unique_ptr<Session::Prepared> Session::prepareMore(const std::string& directory,uint64_t held) {
     const auto root=performanceRoot(directory);
-    for(const auto& p:preparedMore_)if(p->root==root)return nullptr;
-    if(prepared_ && prepared_->root==root)return nullptr;
     Sharing shares;shares.share=sharesParts();
-    if(budget_.cpu>0){shares=sharing(root.string());const auto& e=shares.estimate;if(!e.fits)bad("this Performance "+tooMuch(e));
-        // Held beside what is committed and the entries held so far, as opportunistic data.
-        const auto used=reservedMemory(false)+budget_.margin+committedMemory()+preparedMoreMemory();
-        if(used+e.memory>budget_.device){std::fprintf(stderr,"oscairn: not prepared: beside the open Performance and the entries held it would not fit; it opens at the cue\n");return nullptr;}}
+    if(budget_.cpu>0){if(!memoryClasses())return nullptr;
+        shares=sharing(root.string());const auto& e=shares.estimate;
+        const auto used=reservedMemory(false)+budget_.margin+committedMemory()+(prepared_ && preparedOpportunistic_?preparedMemory():0)+held;
+        if(!e.fits || used+e.memory>budget_.device){std::fprintf(stderr,"oscairn: not prepared ahead: beside the open Performance and the entries held it would not fit; it opens at the cue\n");return nullptr;}}
     auto p=readTaking(root,false,false,0,shares);
     graph_.reserveIds(*p->next); // so plugins added meanwhile cannot take its IDs
     return p;

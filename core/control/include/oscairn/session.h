@@ -998,8 +998,9 @@ namespace oscairn
         // prepared_: held as opportunistic data, the farthest (the back) given up first. After graph_,
         // so they go first.
         std::vector<std::unique_ptr<Prepared>> preparedMore_;
+        uint64_t preparedMemory(const Prepared& p) const;               // one prepared entry's plugins
         uint64_t preparedMoreMemory() const;                            // the further prepared entries' plugins
-        std::unique_ptr<Prepared> prepareMore(const std::string& directory); // read one, if the budget leaves room beside what is held
+        std::unique_ptr<Prepared> prepareMore(const std::string& directory, uint64_t held); // read one, if the budget leaves room beside what is committed and held
         bool prepareNext(const std::string& directory);                   // preparePerformance's work, the list kept
         std::set<NodeId> nodesOf(const Part& part) const;
         void dropSendTargets(); // the control targets on sends that no longer exist

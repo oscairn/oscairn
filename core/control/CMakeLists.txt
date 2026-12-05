@@ -422,7 +422,7 @@ endif()
 add_executable(oscairn-warmth-test tests/warmth.cpp)
 target_include_directories(oscairn-warmth-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-warmth-test PRIVATE oscairn_control_json)
-add_test(NAME control-warmth COMMAND oscairn-warmth-test $<TARGET_FILE:oscairn_basic_synth>)
+add_test(NAME control-warmth COMMAND oscairn-warmth-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-warmth PROPERTIES TIMEOUT 60)
 # The Performance-switch tests load and render many instances; a sanitizer slows that several
 # times over (control-performance-switch-workers took 183 s in a local ThreadSanitizer build).

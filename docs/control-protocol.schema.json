@@ -2425,17 +2425,73 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
-              "const": "performance.prepare"
+              "const": "performance.prepare",
+              "description": "Prepares a Performance ahead (directory), or a list nearest first (directories, issue 475): the result's prepared, and with a list held, one flag for each"
             },
             "params": {
               "type": "object",
               "properties": {
                 "directory": {
                   "type": "string"
+                },
+                "directories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "directory"
+                  ]
+                },
+                {
+                  "required": [
+                    "directories"
+                  ]
+                }
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "performance.warmth",
+              "description": "Whether each Performance is warm (issue 475): held prepared, unchanged since it was read, or the open one; the result's warm, one flag for each"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "directories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
                 }
               },
               "required": [
-                "directory"
+                "directories"
               ],
               "additionalProperties": false
             }
@@ -3350,6 +3406,7 @@
                 },
                 "versions": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -3714,6 +3771,7 @@
               "properties": {
                 "inputs": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "string"
@@ -3751,6 +3809,7 @@
               "properties": {
                 "groups": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "$ref": "#/$defs/ControlGroup"
@@ -3758,6 +3817,7 @@
                 },
                 "ports": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -3828,7 +3888,8 @@
                     },
                     "params": {
                       "type": "array",
-                      "maxItems": 64,
+                      "minItems": 1,
+                  "maxItems": 64,
                       "items": {
                         "type": "object",
                         "properties": {
@@ -3871,6 +3932,7 @@
                 },
                 "positions": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -4978,6 +5040,7 @@
               "properties": {
                 "repositories": {
                   "type": "array",
+                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",

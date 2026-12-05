@@ -690,7 +690,7 @@ namespace oscairn
                 {"state.save","directory"},{"sounds.prepare","state"},{"graph.add","path"},{"graph.replace","path"},
                 {"packages.list","source"},{"packages.install","source"},{"packages.addRepository","address"}};
             const auto field = paths.find(method);
-            const auto v = field == paths.end() ? nullptr : member(p,field->second);
+            const auto v = field == paths.end() ? nullptr : member(p,method=="performance.prepare" && member(p,"directories") ? "directories" : field->second);
             const auto text = v && v->type == json_type_string ? std::string(string(v)) : std::string();
             // A list of folders (performance.prepare's `directories`, performance.warmth's, issue 475):
             // each is read, so each must be in the library's own storage, as the single `directory` is.

@@ -419,9 +419,9 @@ namespace oscairn
         // Several Performances prepared ahead at once (issue 475), the list the UI gives, nearest
         // first: the first is the committed next entry as above, the rest are held as opportunistic
         // data, the farthest given up first. The list is the neighbor set: an entry it does not name
-        // is no longer a neighbor and is let go, and an open takes the entry that matches it. An
-        // entry that would not fit beside what is committed and held so far is not prepared, nor any
-        // after it. Returns, for each, whether it is held prepared. Default: one at a time.
+        // is no longer a neighbor and is let go, and an open takes the entry that matches it and lets
+        // the rest go. An entry that would not fit beside what is committed and held so far is not
+        // prepared, nor any after it. Returns, for each, whether it is held prepared. Default: one at a time.
         virtual std::vector<bool> preparePerformances(const std::vector<std::string>& directories) {
             std::vector<bool> held; for(const auto& d : directories) held.push_back(preparePerformance(d)); return held;
         }

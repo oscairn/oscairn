@@ -18,8 +18,8 @@ const MAX_LISTED: usize = 64;
 /// Sizes in the shell's logical pixels, the JUCE grid's in touch mode (RFC 0019: a control 44 high).
 /// The gap between sections when they are apart; a theme whose sections join has none (`theme::section_gap`).
 pub const SECTION_GAP: f32 = 6.;
-const TILE: f32 = 84.;
-const KNOB_EXTRA: f32 = 36.;
+pub const TILE: f32 = 84.;
+pub const KNOB_EXTRA: f32 = 36.;
 const HEADING: f32 = 30.;
 /// The views' heights in touch mode (ParameterGrid.cpp build): envelope, LFO, filter, key map. The FM operator
 /// view has no fixed one: it is the top pane of a master and detail block that fills the area.
@@ -593,6 +593,8 @@ fn master_block(out: &mut Laid, params: &[Param], members: &[usize], view: u64, 
     let rest: Vec<usize> = list.iter().copied().filter(|i| !in_stages.contains(i) && !matches!(params[*i].field.as_str(), "operatorMute" | "operatorSolo")).collect();
     let has_levels = stage_tiles.iter().any(|t| t.3);
     let env_rows = if !has_stages { 0 } else if has_levels { 2 } else { 1 };
+    // Few controls spread across the whole width rather than leave the row's end empty.
+    let cols = cols.min(rest.len().max(2));
     let rows_of = |n: usize| n.div_ceil(cols);
     let rest_rows = rows_of(rest.len());
     let stages_h = |graph: f32| -> f32 {
@@ -606,27 +608,18 @@ fn master_block(out: &mut Laid, params: &[Param], members: &[usize], view: u64, 
     // The detail under the overview: the heading, the stages (their graph over the two rows), the other controls.
     let detail_h = |graph: f32, r: usize| DETAIL_HEAD + if env_rows > 0 { cg + stages_h(graph) } else { 0. } + if r > 0 { cg + params_h(r) } else { 0. };
     let area = (master.height - y).max(0.);
-    let (least, pref, greatest) = (crate::fm::least_height(count, scale, spacing), crate::fm::preferred_height(count, scale, spacing), crate::fm::greatest_height(count, scale, spacing));
-    let (gmin, gmax) = (3. * small, 9. * small);
-    // Rows of the other controls: one, and more while the overview keeps what it prefers and the graph its least.
+    let (least, pref) = (crate::fm::least_height(count, scale, spacing), crate::fm::preferred_height(count, scale, spacing));
+    // Rows of the other controls: one, and more while the overview keeps what it prefers.
     let mut per = rest_rows.min(1);
     for r in 2..=rest_rows {
-        if area - gap - detail_h(if has_stages { gmin } else { 0. }, r) >= pref {
+        if area - gap - detail_h(0., r) >= pref {
             per = r;
         }
     }
-    let room = area - gap - detail_h(0., per);
-    let (top, graph) = if env_rows > 0 && room - cg - least >= gmin {
-        let mut top = (room - cg - gmin).clamp(least, pref);
-        let mut graph = room - cg - top;
-        if graph > gmax {
-            top = (room - cg - gmax).min(greatest).max(top);
-            graph = room - cg - top;
-        }
-        (top, graph)
-    } else {
-        (room.max(least), 0.)
-    };
+    // The detail has no graph of its own: the overview's combined envelope graph, with the selected operator in front, is
+    // the one, and it takes the room (the table and the diagram stay the size their rows give them).
+    let graph = 0.;
+    let top = (area - gap - detail_h(graph, per)).max(least);
     let row = master.row.min(rest_rows.saturating_sub(per));
     let title = master.names.iter().find(|n| n.0 == index).map_or_else(|| format!("Operator {index}"), |n| n.1.clone());
     out.panels.push(Panel { rect: Rect { x: 0., y, w: width, h: top }, view: View::Fm(fm.clone()), params: vec![] });
@@ -710,6 +703,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         linked: false,
         cell: false,
         compact: false,
+        op: -1,
     }
 }
 
@@ -1132,18 +1126,10 @@ fn norm_or(p: Option<usize>, fixed: f64, norm: &dyn Fn(usize) -> f64) -> f64 {
 /// The slots of an envelope's stages in a plot from `left` to `right`: stage k's slot, `envelope_layout_slots` and the
 /// controls under the plot go by it.
 pub fn stage_slots(e: &Envelope, left: f32, right: f32) -> Vec<(f32, f32)> {
-    let aw = right - left;
-    let hold = if e.points.iter().any(|p| p.sustain) { aw * 0.14 } else { 0. };
-    let segment = (aw - hold) / e.points.len().max(1) as f32;
-    let mut slot = left;
-    e.points
-        .iter()
-        .map(|p| {
-            let at = (slot, slot + segment);
-            slot += segment + if p.sustain { hold } else { 0. };
-            at
-        })
-        .collect()
+    // Every slot as wide and none between them: the controls under the plot make one continuous row (there is no graph
+    // above them to leave a hold's gap for).
+    let segment = (right - left) / e.points.len().max(1) as f32;
+    (0..e.points.len()).map(|k| (left + k as f32 * segment, left + (k + 1) as f32 * segment)).collect()
 }
 
 /// An envelope laid out in slots, as the master's detail draws it: stage k has the slot k of the plot, every slot as
@@ -1206,6 +1192,12 @@ pub fn without_index(name: &str, index: u64) -> String {
         let rest = rest.trim();
         (!rest.is_empty()).then(|| rest.to_string())
     };
+    // An id-like name, "op5.coarse": the operator's prefix goes and the field is capitalized, "Coarse".
+    if let Some(field) = name.to_lowercase().strip_prefix(&format!("op{n}.")).filter(|f| !f.is_empty()) {
+        let mut c = field.replace('_', " ").chars().collect::<Vec<_>>();
+        c[0] = c[0].to_ascii_uppercase();
+        return c.into_iter().collect();
+    }
     let words: Vec<&str> = name.split_whitespace().collect();
     if words.len() > 1 {
         if words.last() == Some(&n.as_str()) {
@@ -1492,6 +1484,8 @@ mod tests {
         assert_eq!(without_index("Operator 3 Mix", 3), "Mix");
         assert_eq!(without_index("5 Mix", 5), "Mix");
         assert_eq!(without_index("Op5 Coarse", 5), "Coarse");
+        assert_eq!(without_index("op5.coarse", 5), "Coarse", "an id-like name");
+        assert_eq!(without_index("op1.detune", 5), "op1.detune", "another operator stays");
         assert_eq!(without_index("Level", 5), "Level", "a number in a one-word name stays");
         assert_eq!(without_index("5", 5), "5", "a name that is only the number stays");
         assert_eq!(without_index("Cutoff 5 X", 5), "Cutoff 5 X", "an index in the middle stays");

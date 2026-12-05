@@ -1,0 +1,452 @@
+{
+ "format": "oscairn.layout",
+ "version": 1,
+ "screen": {
+  "mode": "full",
+  "min": {
+   "width": 960,
+   "height": 540
+  }
+ },
+ "pages": [
+  {
+   "id": "operators",
+   "title": "Operators",
+   "elements": [
+    {
+     "element": "view",
+     "name": "fm"
+    }
+   ]
+  },
+  {
+   "id": "voice",
+   "title": "Voice",
+   "elements": [
+    {
+     "element": "label",
+     "text": "Voice LFO"
+    },
+    {
+     "element": "list",
+     "label": "Wave",
+     "parameter": {
+      "id": 22
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Speed",
+     "parameter": {
+      "id": 23
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Delay",
+     "parameter": {
+      "id": 25
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Pitch depth",
+     "parameter": {
+      "id": 27
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Amp depth",
+     "parameter": {
+      "id": 28
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Filter depth",
+     "parameter": {
+      "id": 29
+     }
+    },
+    {
+     "element": "list",
+     "label": "Phase",
+     "parameter": {
+      "id": 24
+     }
+    },
+    {
+     "element": "switch",
+     "label": "Key reset",
+     "parameter": {
+      "id": 26
+     }
+    },
+    {
+     "element": "label",
+     "text": "Pitch"
+    },
+    {
+     "element": "knob",
+     "label": "Velocity",
+     "parameter": {
+      "id": 6
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Random",
+     "parameter": {
+      "id": 7
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Key follow",
+     "parameter": {
+      "id": 8
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Key center",
+     "parameter": {
+      "id": 9
+     }
+    },
+    {
+     "element": "label",
+     "text": "Pan"
+    },
+    {
+     "element": "knob",
+     "label": "Random",
+     "parameter": {
+      "id": 0
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Alternate",
+     "parameter": {
+      "id": 1
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Scaling",
+     "parameter": {
+      "id": 2
+     }
+    },
+    {
+     "element": "label",
+     "text": "Key-on delay"
+    },
+    {
+     "element": "knob",
+     "label": "Time",
+     "parameter": {
+      "id": 3
+     }
+    },
+    {
+     "element": "switch",
+     "label": "Sync",
+     "parameter": {
+      "id": 4
+     }
+    },
+    {
+     "element": "list",
+     "label": "Length",
+     "parameter": {
+      "id": 5
+     }
+    }
+   ]
+  },
+  {
+   "id": "filter",
+   "title": "Filter",
+   "elements": [
+    {
+     "element": "label",
+     "text": "Filter"
+    },
+    {
+     "element": "list",
+     "label": "Type",
+     "parameter": {
+      "id": 100
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Cutoff",
+     "parameter": {
+      "id": 101
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Resonance",
+     "parameter": {
+      "id": 103
+     }
+    },
+    {
+     "element": "knob",
+     "label": "HPF cutoff",
+     "parameter": {
+      "id": 105
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Distance",
+     "parameter": {
+      "id": 106
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Gain",
+     "parameter": {
+      "id": 107
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Key follow",
+     "parameter": {
+      "id": 125
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Velocity",
+     "parameter": {
+      "id": 102
+     }
+    },
+    {
+     "element": "label",
+     "text": "Filter envelope"
+    },
+    {
+     "element": "knob",
+     "label": "Depth",
+     "parameter": {
+      "id": 118
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Attack",
+     "parameter": {
+      "id": 109
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Decay 1",
+     "parameter": {
+      "id": 110
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Decay 2",
+     "parameter": {
+      "id": 111
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Release",
+     "parameter": {
+      "id": 112
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Hold",
+     "parameter": {
+      "id": 108
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Level attack",
+     "parameter": {
+      "id": 114
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Level decay 1",
+     "parameter": {
+      "id": 115
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Level decay 2",
+     "parameter": {
+      "id": 116
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Level release",
+     "parameter": {
+      "id": 117
+     }
+    }
+   ]
+  },
+  {
+   "id": "part",
+   "title": "Part",
+   "elements": [
+    {
+     "element": "label",
+     "text": "Voice"
+    },
+    {
+     "element": "switch",
+     "label": "Mono/poly",
+     "parameter": {
+      "id": 200
+     }
+    },
+    {
+     "element": "switch",
+     "label": "Key assign",
+     "parameter": {
+      "id": 201
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Detune",
+     "parameter": {
+      "id": 208
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Note shift",
+     "parameter": {
+      "id": 209
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Velocity depth",
+     "parameter": {
+      "id": 212
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Velocity offset",
+     "parameter": {
+      "id": 213
+     }
+    },
+    {
+     "element": "label",
+     "text": "Portamento"
+    },
+    {
+     "element": "switch",
+     "label": "On",
+     "parameter": {
+      "id": 202
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Time",
+     "parameter": {
+      "id": 203
+     }
+    },
+    {
+     "element": "switch",
+     "label": "Mode",
+     "parameter": {
+      "id": 204
+     }
+    },
+    {
+     "element": "list",
+     "label": "Time mode",
+     "parameter": {
+      "id": 205
+     }
+    },
+    {
+     "element": "label",
+     "text": "Pitch bend"
+    },
+    {
+     "element": "knob",
+     "label": "Up",
+     "parameter": {
+      "id": 206
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Down",
+     "parameter": {
+      "id": 207
+     }
+    },
+    {
+     "element": "label",
+     "text": "Sound LFO"
+    },
+    {
+     "element": "list",
+     "label": "Wave",
+     "parameter": {
+      "id": 215
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Speed",
+     "parameter": {
+      "id": 216
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Delay",
+     "parameter": {
+      "id": 219
+     }
+    },
+    {
+     "element": "knob",
+     "label": "Fade in",
+     "parameter": {
+      "id": 220
+     }
+    },
+    {
+     "element": "switch",
+     "label": "Tempo sync",
+     "parameter": {
+      "id": 217
+     }
+    }
+   ]
+  }
+ ]
+}

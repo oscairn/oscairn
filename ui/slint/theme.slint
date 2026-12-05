@@ -1201,6 +1201,9 @@ export component SliderBar inherits Rectangle {
     in property <bool> upright;
     in property <bool> from-top;
     in property <bool> lit;
+    // The fill's colors: the accent, or an operator's where a view's controls follow the operator in front.
+    in property <color> ink: Theme.accent;
+    in property <color> ink-dim: Theme.accent-dim;
     property <length> cross: upright ? self.width : self.height;
     // The track: 4 px (line), 3 (cap); filled, a quarter of the box's width, at most 6.
     property <length> thick: Theme.sliders == SliderStyle.cap ? 3px : Theme.sliders == SliderStyle.line ? 4px : min(6px, self.cross * 0.25);
@@ -1222,7 +1225,7 @@ export component SliderBar inherits Rectangle {
         width: upright ? root.thick : (root.b - root.a) * root.along;
         height: upright ? (root.b - root.a) * root.along : root.thick;
         border-radius: root.thick / 2;
-        background: root.lit ? Theme.accent : Theme.accent-dim;
+        background: root.lit ? root.ink : root.ink-dim;
     }
     // A centered range's middle.
     if root.bipolar && root.high < 0: Rectangle {

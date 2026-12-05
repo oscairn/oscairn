@@ -1692,7 +1692,7 @@ impl App {
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
-            Screen::Params => self.params_act(|p| p.search_tap()),
+            Screen::Params => self.params_act(|p| p.tool(i)),
             Screen::Library => self.library_act(|l| l.tool(i)),
             Screen::Settings => self.settings_act(|s| s.tool(i)),
             Screen::Recorder => self.recorder_act(|s| s.tool(i)),

@@ -32,6 +32,7 @@ export struct GridTile {
     linked: bool,
     cell: bool, // a compact knob too small to be one (src/grid.rs `knob_is_cell`): a value and a thin bar instead
     compact: bool, // a compact control of a master's detail (Theme.compact-height): the name over a small control and its value
+    op: int, // the operator whose color the control's fill takes (a master's detail follows the one in front), -1 the accent
 }
 
 export struct GridCard {
@@ -102,6 +103,7 @@ export struct GridPanel {
     points: [GridPoint],
     labels: [GridLabel],
     boxes: [GridBox],
+    node: int, // the ink of the handles' edge (src/views.rs `Ink`): the accent, or the operator in front's color
 }
 
 export global GridState {
@@ -223,6 +225,8 @@ component Label inherits Rectangle {
 }
 
 component Knob inherits Rectangle {
+    in property <color> ink: Theme.accent;
+    in property <color> ink-dim: Theme.accent-dim;
     in property <string> arc: "";
     in property <float> norm;
     in property <bool> lit;
@@ -242,7 +246,7 @@ component Knob inherits Rectangle {
         height: 100%;
         viewbox-width: 100;
         viewbox-height: 100;
-        stroke: root.lit ? Theme.accent : Theme.accent-dim;
+        stroke: root.lit ? root.ink : root.ink-dim;
         stroke-width: Theme.arc;
         commands: root.arc == "" ? "M 50 50" : root.arc;
     }
@@ -296,6 +300,8 @@ component Tile inherits Rectangle {
     property <length> drag-span: 150px;
     property <length> reach: Theme.thumb / 2; // a slider's thumb reaches past its ends
     property <bool> lit: data.editing || data.cursor;
+    property <color> ink: data.op >= 0 ? Theme.operators[data.op] : Theme.accent;
+    property <color> ink-dim: data.op >= 0 ? Theme.operators[data.op].with-alpha(0.75) : Theme.accent-dim;
     // A split button of icons says the chosen one's name at the top right.
     property <bool> says: data.kind == 2 && data.chosen >= 0 && data.chosen < data.icons.length && data.icons[data.chosen] > 0;
     // A tile alone is a section; one in a run is drawn by its card.
@@ -346,6 +352,8 @@ component Tile inherits Rectangle {
         high: data.kind == 5 ? data.high : -1;
         bipolar: data.bipolar;
         lit: root.lit;
+        ink: root.ink;
+        ink-dim: root.ink-dim;
     }
     if data.kind == 7 || data.kind == 8: SliderBar {
         x: root.pad;
@@ -385,10 +393,12 @@ component Tile inherits Rectangle {
             x: data.bipolar ? min(parent.width / 2, parent.width * data.norm) : 0px;
             width: data.bipolar ? abs(data.norm - 0.5) * parent.width : parent.width * data.norm;
             border-radius: parent.border-radius;
-            background: root.lit ? Theme.accent : Theme.accent-dim;
+            background: root.lit ? root.ink : root.ink-dim;
         }
     }
     if data.kind == 1 && !root.cell: Knob {
+        ink: root.ink;
+        ink-dim: root.ink-dim;
         x: root.knob-x;
         y: root.control-y;
         width: root.knob-side;
@@ -627,7 +637,7 @@ component ViewPanel inherits Section {
         border-radius: Theme.node / 2;
         background: Theme.text;
         border-width: p.lit || p.held ? 1.5 * Theme.cursor-width : Theme.cursor-width;
-        border-color: p.lit ? Theme.focus : Theme.accent;
+        border-color: p.lit ? Theme.focus : root.ink(data.node);
     }
     // Touch: a handle is taken and dragged; a drag elsewhere scrolls the page.
     TouchArea {

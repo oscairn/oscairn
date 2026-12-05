@@ -166,6 +166,10 @@ pub fn at_fantom_scale(s: &mut Screen, name: &str, refresh: impl FnOnce()) {
 impl Screen {
     /// The window `w` x `h` physical pixels (a device's screen, a desktop window).
     pub fn resize(&mut self, w: usize, h: usize) {
+        // The same size keeps its picture: the renderer repaints only what changed, so a blank buffer would stay black.
+        if (w, h) == (self.w, self.h) {
+            return;
+        }
         self.w = w;
         self.h = h;
         self.pixels = vec![Rgb8Pixel::default(); w * h];
@@ -763,6 +767,12 @@ pub fn joined_theme() -> theme::Loaded {
 }
 
 /// The built-in themes and the two odd ones: what every screen is drawn in.
+/// The app's own default theme, as main.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
+/// colors are all the accent: a picture of an operator view wants this (the layout pictures, fm_layout_check).
+pub fn app_theme(s: &Screen) {
+    theme::apply(&s.ui, &theme::chosen(&theme::Places::default(), crate::profile::THEMES[0].0, ""));
+}
+
 pub fn all_themes() -> Vec<theme::Loaded> {
     let mut loaded: Vec<theme::Loaded> = crate::profile::THEMES.iter().map(|(id, _)| theme::chosen(&theme::Places::default(), id, "")).collect();
     loaded.push(odd_theme());
@@ -1825,6 +1835,7 @@ mod controls;
 mod panel;
 mod layout;
 mod plugin_layout;
+mod fm_layout;
 mod light_theme;
 mod chrome;
 mod owner;

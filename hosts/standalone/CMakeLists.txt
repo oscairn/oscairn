@@ -17,21 +17,29 @@ set(bundled_plugin_files "")
 foreach(plugin IN LISTS bundled_plugins)
     list(APPEND bundled_plugin_files "$<TARGET_FILE:${plugin}>")
 endforeach()
+# The scanner is POSIX's until RFC 0041 step 9 (Windows has none yet).
+set(app_scan "")
+if(TARGET oscairn-plugin-scan)
+    set(app_scan COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-scan> "${app_programs}/oscairn-plugin-scan${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
 add_custom_target(oscairn_standalone ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${app_programs}/plugins"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-scan> "${app_programs}/oscairn-plugin-scan"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn_engine_host> "${app_programs}/oscairn-engine"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-worker> "${app_programs}/oscairn-plugin-worker"
+    ${app_scan}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn_engine_host> "${app_programs}/oscairn-engine${CMAKE_EXECUTABLE_SUFFIX}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-plugin-worker> "${app_programs}/oscairn-plugin-worker${CMAKE_EXECUTABLE_SUFFIX}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${OSCAIRN_AUDIO_DEVICE_LIBRARY}" "${app_programs}/"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../common/themes" "${app_programs}/themes"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${bundled_plugin_files} "${app_programs}/plugins"
     COMMENT "Oscairn: the desktop app's programs"
     VERBATIM)
-add_dependencies(oscairn_standalone oscairn-plugin-scan oscairn_engine_host oscairn-plugin-worker oscairn_audio_device ${bundled_plugins})
+add_dependencies(oscairn_standalone oscairn_engine_host oscairn-plugin-worker oscairn_audio_device ${bundled_plugins})
+if(TARGET oscairn-plugin-scan)
+    add_dependencies(oscairn_standalone oscairn-plugin-scan)
+endif()
 # The Rust UI, which the top level orders to build first.
 if(OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET oscairn_standalone POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui" "${app_programs}/oscairn-ui"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${app_programs}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}"
         VERBATIM)
 endif()
 if(APPLE)
@@ -53,6 +61,6 @@ endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND AND OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME desktop-rust-ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_rust_ui.py"
-        "${app_programs}/oscairn-ui" "${CMAKE_CURRENT_BINARY_DIR}/rust-ui")
+        "${app_programs}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_CURRENT_BINARY_DIR}/rust-ui")
     set_tests_properties(desktop-rust-ui PROPERTIES TIMEOUT 300)
 endif()

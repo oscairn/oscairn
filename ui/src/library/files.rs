@@ -61,7 +61,7 @@ pub struct Files {
 
 /// Where a chooser starts: the user's Documents folder, else the home folder, else the root.
 pub fn start_dir(music: bool) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
     start_dir_at(&home, music)
 }
 

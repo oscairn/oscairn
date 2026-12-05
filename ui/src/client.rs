@@ -240,27 +240,26 @@ pub mod tests {
         pub fn new(stream: UnixStream) -> FakeEngine {
             FakeEngine { lamps: vec![], fronts: vec![], reader: BufReader::new(stream.try_clone().unwrap()), writer: stream }
         }
+        /// The next request, which a test knows is coming; one that does not in a minute (or a connection that ends) fails the
+        /// test, not the whole run: a blocked read here once held every test thread on Windows.
         pub fn request(&mut self) -> Value {
-            loop {
-                let mut l = String::new();
-                self.reader.read_line(&mut l).unwrap();
-                let r: Value = serde_json::from_str(&l).unwrap();
-                if r["method"] == "apps.front" {
-                    self.fronts.push(r["params"]["app"].as_str().unwrap_or_default().to_string());
-                } else if r["method"] != "panel.lamps" {
-                    return r;
-                } else {
-                    self.lamps.push(r["params"]["set"].clone());
-                }
-            }
+            self.try_request(Duration::from_secs(60)).expect("no request came in a minute, or the connection ended")
         }
         /// The next request if one comes within `wait`, else None (for a test that answers what it is asked until the shell is quiet).
         pub fn try_request(&mut self, wait: Duration) -> Option<Value> {
             loop {
-                self.writer.set_read_timeout(Some(wait)).unwrap(); // the socket's option, shared by the reader's end
+                // Polled non-blocking (the socket's mode, shared by the reader's end): Windows' AF_UNIX ignores SO_RCVTIMEO, so a
+                // read timeout there never came and a test waiting for "no request" blocked for good.
+                let until = std::time::Instant::now() + wait;
                 let mut l = String::new();
-                let read = self.reader.read_line(&mut l);
-                self.writer.set_read_timeout(None).unwrap();
+                self.writer.set_nonblocking(true).unwrap();
+                let read = loop {
+                    match self.reader.read_line(&mut l) {
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(1)),
+                        read => break read,
+                    }
+                };
+                self.writer.set_nonblocking(false).unwrap();
                 let r: Value = read.ok().filter(|n| *n > 0).and_then(|_| serde_json::from_str(&l).ok())?;
                 if r["method"] == "apps.front" {
                     self.fronts.push(r["params"]["app"].as_str().unwrap_or_default().to_string());

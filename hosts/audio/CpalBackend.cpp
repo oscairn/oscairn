@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#ifndef _WIN32
 #include <dlfcn.h>
+#endif
 #include <filesystem>
 #include <sstream>
 #include <stdexcept>
@@ -151,6 +153,8 @@ namespace oscairn::host
     {
 #ifdef __APPLE__
         const char* name = "liboscairn_audio_device.dylib";
+#elif defined( _WIN32 )
+        const char* name = "oscairn_audio_device.dll"; // cargo's name for a cdylib there: no lib prefix
 #else
         const char* name = "liboscairn_audio_device.so";
 #endif
@@ -168,9 +172,16 @@ namespace oscairn::host
         {
             std::error_code ec;
             if( !std::filesystem::is_regular_file( place, ec ) ) { tried += ( tried.empty() ? "" : ", " ) + place.string(); continue; }
+#ifdef _WIN32
+            // Its own folder searched for what it needs, not the working directory (LoadLibraryExW's safe search).
+            const HMODULE library = ::LoadLibraryExW( std::filesystem::absolute( place, ec ).c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS );
+            if( !library ) throw std::runtime_error( "the audio device library " + place.string() + " did not load: error " + std::to_string( ::GetLastError() ) );
+            const auto entry = reinterpret_cast<const OscairnAudioDeviceApi* ( * )()>( reinterpret_cast<void*>( ::GetProcAddress( library, "oscairn_audio_device_api" ) ) );
+#else
             void* library = ::dlopen( place.c_str(), RTLD_NOW | RTLD_LOCAL ); // kept for the process: streams run code in it
             if( !library ) throw std::runtime_error( "the audio device library " + place.string() + " did not load: " + ::dlerror() );
             const auto entry = reinterpret_cast<const OscairnAudioDeviceApi* ( * )()>( ::dlsym( library, "oscairn_audio_device_api" ) );
+#endif
             const auto* api = entry ? entry() : nullptr;
             if( !api || api->abi != OSCAIRN_AUDIO_DEVICE_ABI ) throw std::runtime_error( "the audio device library " + place.string() + " is not this engine's version" );
             return std::make_unique<CpalBackend>( *api );

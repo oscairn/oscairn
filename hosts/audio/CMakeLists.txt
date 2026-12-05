@@ -23,11 +23,13 @@ add_library(oscairn_standalone_profiles INTERFACE)
 target_include_directories(oscairn_standalone_profiles INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/profile_data")
 
 add_library(oscairn_audio_host STATIC AudioEngine.cpp CpalBackend.cpp ControllerPorts.cpp ControllerSurfaces.cpp ../common/Profile.cpp ../common/DesktopProfile.cpp ../common/SessionSetup.cpp ../common/AppManifest.cpp)
-# HTTPS: libcurl, except on macOS an ephemeral NSURLSession of its own, which keeps no cache on disk.
+# HTTPS: libcurl, except on macOS an ephemeral NSURLSession of its own, which keeps no cache on disk; none on Windows yet.
 if(APPLE)
     target_sources(oscairn_audio_host PRIVATE WebTransport_mac.mm)
     set_source_files_properties(WebTransport_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(oscairn_audio_host PRIVATE "-framework Foundation")
+elseif(WIN32)
+    target_sources(oscairn_audio_host PRIVATE WebTransport_win.cpp)
 else()
     target_sources(oscairn_audio_host PRIVATE WebTransport.cpp)
 endif()
@@ -37,7 +39,7 @@ target_compile_definitions(oscairn_audio_host PRIVATE OSCAIRN_AUDIO_BUFFER_FRAME
 target_include_directories(oscairn_audio_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio-device/include)
 add_dependencies(oscairn_audio_host oscairn_audio_device)
 target_link_libraries(oscairn_audio_host PUBLIC oscairn_control oscairn_hardware PRIVATE oscairn_standalone_profiles ${CMAKE_DL_LIBS})
-target_compile_options(oscairn_audio_host PRIVATE -Wall -Wextra)
+target_compile_options(oscairn_audio_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 # HTTPS on Linux through libcurl (WebTransport.cpp); macOS uses the system's.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(oscairn_audio_host PRIVATE PkgConfig::OSCAIRN_LIBCURL)
@@ -53,6 +55,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(engine-raw-midi PROPERTIES TIMEOUT 30)
 endif()
 
+# RFC 0041: the tests below are POSIX's (unistd.h, pipes, the control tools and fixtures behind OSCAIRN_POSIX_HOST in core),
+# but for the device library's and the controller surfaces'.
+if(OSCAIRN_POSIX_HOST)
 # A control session on stdin and stdout that fetches from the web as the engine does, for
 # installing from a repository served over HTTP (RFC 0031 step 2).
 add_executable(oscairn_web_rpc_test)
@@ -69,6 +74,7 @@ if(Python3_Interpreter_FOUND)
         "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py" $<TARGET_FILE:oscairn_web_rpc_test>)
     set_tests_properties(control-preinstall-web PROPERTIES TIMEOUT 120)
 endif()
+endif()
 
 # A device's own panel and keys read in the engine (DeviceReaders.h), for images whose profile has
 # them: the FANTOM-0's, from devices/roland-fantom0; otherwise none.
@@ -79,6 +85,7 @@ else()
     target_sources(oscairn_audio_host PRIVATE NoDeviceReaders.cpp)
 endif()
 
+if(OSCAIRN_POSIX_HOST)
 # The audio device chosen through the control API, on a fake device type: nothing reaches a speaker.
 add_executable(oscairn_audio_devices_test)
 set_target_properties(oscairn_audio_devices_test PROPERTIES OUTPUT_NAME "oscairn-audio-devices-test")
@@ -102,12 +109,14 @@ target_link_libraries(oscairn_device_channels_test PRIVATE oscairn_audio_host os
 add_dependencies(oscairn_device_channels_test oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 add_test(NAME engine-device-channels COMMAND oscairn_device_channels_test $<TARGET_FILE_DIR:oscairn_step_sequencer>)
 set_tests_properties(engine-device-channels PROPERTIES TIMEOUT 60)
+endif()
 # The audio device library (hosts/audio-device) loads and has this engine's table; no device is touched.
 add_executable(oscairn_cpal_library_test cpal_library_test.cpp)
 set_target_properties(oscairn_cpal_library_test PROPERTIES OUTPUT_NAME "oscairn-cpal-library-test")
 target_link_libraries(oscairn_cpal_library_test PRIVATE oscairn_audio_host)
 add_test(NAME engine-audio-device-library COMMAND oscairn_cpal_library_test)
 set_tests_properties(engine-audio-device-library PROPERTIES TIMEOUT 30)
+if(OSCAIRN_POSIX_HOST)
 # The callback allocates nothing (operator new forbidden while it runs), on a null device.
 add_executable(oscairn_callback_allocation_test callback_allocation_test.cpp)
 set_target_properties(oscairn_callback_allocation_test PROPERTIES OUTPUT_NAME "oscairn-callback-allocation-test")
@@ -148,6 +157,7 @@ set_target_properties(oscairn_controller_ports_test PROPERTIES OUTPUT_NAME "osca
 target_sources(oscairn_controller_ports_test PRIVATE controller_ports_test.cpp)
 target_link_libraries(oscairn_controller_ports_test PRIVATE oscairn_audio_host oscairn_control_json)
 add_test(NAME engine-controller-ports COMMAND oscairn_controller_ports_test)
+endif()
 add_executable(oscairn_controller_surfaces_test)
 set_target_properties(oscairn_controller_surfaces_test PROPERTIES OUTPUT_NAME "oscairn-controller-surfaces-test")
 target_sources(oscairn_controller_surfaces_test PRIVATE controller_surfaces_test.cpp)

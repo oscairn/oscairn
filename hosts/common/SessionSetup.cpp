@@ -7,8 +7,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#ifdef _WIN32
+#include <stdlib.h> // _putenv_s
+#else
 #include <pwd.h>
 #include <unistd.h>
+#endif
 
 namespace oscairn::standalone
 {
@@ -111,7 +115,11 @@ namespace oscairn::standalone
         // RFC 0025: the reliability level reaches the engine and its workers, which lock their memory and take their places in
         // the out-of-memory order on Linux. The rest: the cores the audio threads may run on (realtime.h), the workers' allowance,
         // spin, deadline, slack, hosts, sharing, extra block and each side's cores (RFC 0045); one already set wins.
+#ifdef _WIN32
+        auto set = [](const char* name, const std::string& value) { if(!value.empty() && !std::getenv(name)) _putenv_s(name, value.c_str()); };
+#else
         auto set = [](const char* name, const std::string& value) { if(!value.empty()) setenv(name, value.c_str(), 0); };
+#endif
         auto join = [](const auto& list) { std::string out; for(const auto& v : list) { if(!out.empty()) out += ','; out += std::to_string(v); } return out; };
         const auto& c = profile.compute;
         set("OSCAIRN_RELIABILITY", profile.reliability);
@@ -156,6 +164,11 @@ namespace oscairn::standalone
     {
         auto variable = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
         if(const auto env = variable("OSCAIRN_CONFIG_HOME"); !env.empty()) return env;
+#ifdef _WIN32
+        // The library's folder (core/control/src/library.cpp), as on macOS; ui/src/settings.rs has the same.
+        if(const wchar_t* data = _wgetenv(L"APPDATA"); data && *data) return fs::path(data) / "Oscairn";
+        return {};
+#else
         auto home = [&] {
             if(const auto h = variable("HOME"); !h.empty()) return fs::path(h);
             const auto* entry = ::getpwuid(::getuid());
@@ -166,6 +179,7 @@ namespace oscairn::standalone
 #else
         const auto xdg = variable("XDG_CONFIG_HOME");
         return (!xdg.empty() ? fs::path(xdg) : home() / ".config") / "Oscairn";
+#endif
 #endif
     }
 }

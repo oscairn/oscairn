@@ -154,9 +154,13 @@ int main(int argc, char** argv)
     if(seconds) std::printf("\nMove each control, one at a time; the table comes in %d seconds.\n\n", seconds);
     else std::printf("\nMove each control, one at a time; press Enter (or Ctrl-C) for the table.\n\n");
     std::fflush(stdout);
+#ifdef _WIN32
+    std::signal(SIGINT, stop); // Windows has no sigaction; Ctrl-C runs this on a thread of its own
+#else
     struct sigaction action{};
     action.sa_handler = stop; // no SA_RESTART: Ctrl-C ends the wait below
     sigaction(SIGINT, &action, nullptr);
+#endif
     if(seconds) std::this_thread::sleep_for(std::chrono::seconds(seconds)); // MIDI arrives on the library's own threads meanwhile
     else { std::string ignored; std::getline(std::cin, ignored); }
     inputs.clear(); // closed: no message after the table

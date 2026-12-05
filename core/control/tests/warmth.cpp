@@ -36,7 +36,11 @@ static std::vector<bool> flags(const std::string& json) {
 }
 static std::string list(const std::vector<std::string>& dirs) {
     std::string out = "[";
-    for(const auto& d : dirs) out += (out.size() > 1 ? "," : "") + std::string("\"") + d + '"';
+    for(const auto& d : dirs) { // a Windows path's backslashes are escaped in a JSON string
+        std::string escaped;
+        for(const char ch : d) { if(ch == '\\' || ch == '"') escaped += '\\'; escaped += ch; }
+        out += (out.size() > 1 ? "," : "") + std::string("\"") + escaped + '"';
+    }
     return out + ']';
 }
 // With memory classes (RFC 0025), the fixture's memory effect (1 MiB and its gain times 16 MiB,

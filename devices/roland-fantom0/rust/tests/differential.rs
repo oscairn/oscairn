@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The message link's Rust port against the C++ (devices/roland-fantom0/src/BmcLink.h): the same bytes
+// through both, every decoded frame, key and MIDI message and every encoded byte compared. The C++ side
+// is tests/bmc_link_oracle.cpp, built here once with the system C++ compiler; nothing touches a device.
+//
+// The link has no checksum (docs/fantom-0.md, "The message link": "a stream with no delimiter and no
+// checksum"), so the "bad checksum" cases are its header plausibility and its code-index agreement.
+
+use oscairn_fantom_link::{input_name, key as decode_key, lamp as lamp_frame, linux_up, midi, Frame, Parser, LOCAL_OFF, PANEL_START, SELECTOR3, SOURCES};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+
+/// The oracle, built once: the C++ parser and encoders as a program reading records from stdin.
+static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let source = manifest.join("../tests/bmc_link_oracle.cpp");
+    let link = manifest.join("../src/BmcLink.cpp"); // bmcInputName
+    let include = manifest.join("../src");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
+    std::fs::create_dir_all(&target).expect("the target directory");
+    let out = target.join("bmc-link-oracle");
+    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
+    let built = Command::new(cxx)
+        .args(["-std=c++20", "-O0", "-pthread", "-I"])
+        .arg(&include)
+        .arg(&source)
+        .arg(&link)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .expect("runs the C++ compiler");
+    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+    out
+});
+
+/// The oracle's output for `input` on stdin, in `mode` with `chunk` as its second argument.
+fn run(mode: &str, input: &[u8], chunk: usize) -> String {
+    let mut child = Command::new(&*ORACLE)
+        .arg(mode)
+        .arg(chunk.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("runs the oracle");
+    // Written on its own thread: a large input's records fill the oracle's output pipe while it is still being written.
+    let mut stdin = child.stdin.take().expect("the oracle's stdin");
+    let input = input.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().expect("waits for the oracle");
+    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
+    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A record of `stream` for the oracle's `parse` mode: a 4-byte big-endian length and the bytes.
+fn record(stream: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(stream.len() + 4);
+    out.extend_from_slice(&(stream.len() as u32).to_be_bytes());
+    out.extend_from_slice(stream);
+    out
+}
+
+/// What the Rust parser prints for `stream` fed `chunk` bytes at a time, in the oracle's format.
+fn parse_lines(stream: &[u8], chunk: usize) -> String {
+    let mut parser = Parser::new();
+    let mut out = String::new();
+    for at in (0..stream.len()).step_by(chunk) {
+        parser.feed(&stream[at..(at + chunk).min(stream.len())], |f: &Frame| {
+            out.push_str(&format!(
+                "frame {} {} {} {} {} {}\n",
+                if f.is_long { 1 } else { 0 },
+                f.kind(),
+                f.from(),
+                f.to(),
+                f.length,
+                hex(&f.raw[..if f.is_long { 16 } else { 12 }])
+            ));
+            let mut m = [0u8; 3];
+            if decode_key(f, &mut m) != 0 {
+                out.push_str(&format!("key {}\n", hex(&m)));
+            }
+            if midi(f, &mut m) != 0 {
+                out.push_str(&format!("midi {}\n", hex(&m)));
+            }
+        });
+    }
+    let s = parser.stats();
+    out.push_str(&format!("stats {} {} {}\nend\n", s.frames, s.skipped, s.lost));
+    out
+}
+
+/// The same records through both, `chunk` bytes at a time, compared line by line.
+fn differential(name: &str, streams: &[Vec<u8>], chunk: usize) {
+    let mut input = Vec::new();
+    for stream in streams {
+        input.extend_from_slice(&record(stream));
+    }
+    let expected = run("parse", &input, chunk);
+    let mut want = String::new();
+    for stream in streams {
+        want.push_str(&parse_lines(stream, chunk));
+    }
+    assert!(expected == want, "{name} (chunk {chunk}):\n--- C++\n{expected}\n--- Rust\n{want}");
+}
+
+fn short_frame(kind: u8, from: u8, to: u8, payload: &[u8]) -> Vec<u8> {
+    let mut f = vec![kind << 1, from, to, 0, 0, 0, 0, 0, 0, 0, 0, payload.len() as u8];
+    f.splice(4..4, payload.iter().copied());
+    f
+}
+
+/// A key as the keyboard sends it: with Local Switch on, the note Roland's engine plays for it in each of
+/// `zones` zones (a MIDI word each, on the zone's channel), then the key's own frame; with it off (zones 0),
+/// the key's own frame alone (the C++ test's `key`).
+fn key_frame(on: bool, note: u8, velocity: u8, zones: usize) -> Vec<u8> {
+    let mut all = Vec::new();
+    for z in 0..zones {
+        let mut f = short_frame(3, 0x02, 0x61, &[if on { 0x29 } else { 0x28 }, if on { 0x90 } else { 0x80 } | z as u8, note, velocity]);
+        f[8] = note; // a stale byte past the count, as a unit leaves there
+        all.extend_from_slice(&f);
+    }
+    all.extend_from_slice(&short_frame(6, 0x02, 0x60, &[if on { 0x88 } else { 0x87 }, note, 0, velocity]));
+    all
+}
+
+fn long_frame(length: u32, fill: u8) -> Vec<u8> {
+    let mut f =
+        vec![9 << 1 | 1, 0xE1, 0x60, 9, 0x10, 0x20, 0x30, 0x40, 0, 0, 0, 0, length as u8, (length >> 8) as u8, (length >> 16) as u8, (length >> 24) as u8];
+    f.resize(16 + length as usize, fill);
+    for (i, b) in f[16..].iter_mut().enumerate() {
+        *b = fill.wrapping_add((i as u32).wrapping_mul(7) as u8);
+    }
+    f
+}
+
+fn join(parts: &[&[u8]]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for p in parts {
+        all.extend_from_slice(p);
+    }
+    all
+}
+
+/// The C++ test's parser cases, and the edges: split frames, a bad code index, an empty stream, and long
+/// frames of the awkward lengths (past the lookahead, past `maxLong`, and empty).
+#[test]
+fn the_parser_decodes_the_same_streams_as_the_cpp() {
+    let played = join(&[
+        &key_frame(true, 60, 100, 3),
+        &long_frame(112, 0),
+        &key_frame(false, 60, 40, 3),
+        &long_frame(3000, 0x80),
+        &key_frame(true, 64, 1, 3),
+        &long_frame(0, 0),
+        &key_frame(false, 64, 127, 3),
+    ]);
+    let quiet = join(&[
+        &long_frame(112, 0),
+        &key_frame(true, 60, 100, 0),
+        &long_frame(112, 0),
+        &key_frame(false, 60, 40, 0),
+        &long_frame(112, 0),
+        &key_frame(true, 64, 1, 0),
+        &key_frame(false, 64, 127, 0),
+        &long_frame(112, 0),
+    ]);
+    let mut garbage = short_frame(3, 0x02, 0x61, &[0x29, 0x91]);
+    garbage.extend((0..300).map(|i| (i * 37 + 11) as u8));
+    let mut absurd = long_frame(0, 0);
+    absurd[12..16].copy_from_slice(&[0xFF; 4]);
+    // A long frame of the longest length the search may place itself on, and one byte past it; a long
+    // frame of `maxLong` and one past it; an empty long frame; a short frame of every count.
+    let mut edge = Vec::new();
+    for length in [0u32, 1, 15, 16, 17, 32, 4095, 4096, 4097, 65535, 1 << 20, (1 << 20) + 1, 0xFFFF_FFFF] {
+        let mut h = long_frame(0, 0);
+        h[12..16].copy_from_slice(&length.to_le_bytes());
+        edge.extend_from_slice(&h);
+        edge.extend_from_slice(&key_frame(true, 60, 100, 0));
+    }
+    for count in 0..=8u8 {
+        edge.extend_from_slice(&short_frame(3, 0x81, 0x61, &vec![0xB0, 7, 99, 0, 0, 0, 0, 0][..count as usize]));
+    }
+    // A code index that disagrees with its status, a status that is not a channel message, a data byte
+    // above 0x7F, and a panel word whose first byte has bit 7 clear.
+    edge.extend_from_slice(&short_frame(3, 0x81, 0x61, &[0x09, 0xB0, 7, 99]));
+    edge.extend_from_slice(&short_frame(3, 0x81, 0x61, &[0x0F, 0xF0, 7, 99]));
+    edge.extend_from_slice(&short_frame(3, 0x81, 0x61, &[0x0B, 0xB0, 0x80, 99]));
+    edge.extend_from_slice(&short_frame(6, 0x02, 0x60, &[0x08, 60, 0, 100]));
+    edge.extend_from_slice(&short_frame(6, 0x02, 0x60, &[0x88, 0x80, 0, 100]));
+    edge.extend_from_slice(&short_frame(6, 0x02, 0x60, &[0x88, 60, 0, 0x80]));
+    let streams = vec![
+        played.clone(),
+        quiet,
+        garbage,
+        join(&[&key_frame(true, 60, 100, 0), &absurd, &key_frame(false, 60, 40, 0), &key_frame(true, 64, 1, 0)]),
+        edge,
+        Vec::new(),
+    ];
+    for chunk in [1usize, 5, 7, 13, 64, 4096] {
+        differential("the parser", &streams, chunk);
+    }
+    // Starting at every byte of the stream: whatever is found is the stream's own tail, never a place lost.
+    let starts: Vec<Vec<u8>> = (0..played.len()).map(|at| played[at..].to_vec()).collect();
+    differential("started at every byte", &starts, 7);
+}
+
+/// The C++ test's `bmcKey` and `bmcMidi` cases, and their edges, through both.
+#[test]
+fn the_frames_decode_the_same_as_the_cpp() {
+    let word = short_frame(3, 0x81, 0x61, &[0x0B, 0xB0, 7, 99]);
+    let mut frames = vec![word.clone()];
+    let mut changed = word.clone();
+    changed[4] = 0x0C;
+    changed[5] = 0xC2;
+    frames.push(changed);
+    let mut changed = word.clone();
+    changed[4] = 0x0E;
+    changed[5] = 0xE0;
+    frames.push(changed);
+    let mut changed = word.clone();
+    changed[4] = 0x09;
+    changed[5] = 0xB0;
+    frames.push(changed);
+    let mut changed = word.clone();
+    changed[0] = 6 << 1;
+    changed[4] = 0x0B;
+    frames.push(changed);
+    let mut changed = word.clone();
+    changed[1] = 0x02;
+    changed[4] = 0x88;
+    changed[5] = 70;
+    changed[6] = 0;
+    changed[7] = 33;
+    frames.push(changed.clone());
+    changed[4] = 0x87;
+    frames.push(changed);
+    let mut changed = word.clone();
+    changed[1] = 0x75;
+    frames.push(changed);
+    // The edges: a length that is not 4, a long frame, a code index of 0xF, a status of 0xF0 and 0xFE, a
+    // data byte above 0x7F, a key's note or velocity above 0x7F, and a key frame of the wrong length.
+    let mut other = word.clone();
+    other[11] = 0;
+    frames.push(other);
+    let mut other = word.clone();
+    other[11] = 5;
+    frames.push(other);
+    let mut other = word.clone();
+    other[0] |= 1;
+    frames.push(other);
+    let mut other = word.clone();
+    other[4] = 0x0F;
+    other[5] = 0xF0;
+    frames.push(other);
+    let mut other = word.clone();
+    other[4] = 0x0E;
+    other[5] = 0xFE;
+    frames.push(other);
+    let mut other = word.clone();
+    other[4] = 0x0B;
+    other[5] = 0xB0;
+    other[6] = 0x80;
+    frames.push(other);
+    let mut other = word.clone();
+    other[1] = 0x02;
+    other[4] = 0x88;
+    other[5] = 0x80;
+    frames.push(other);
+    let mut other = word.clone();
+    other[1] = 0x02;
+    other[4] = 0x88;
+    other[7] = 0x80;
+    frames.push(other);
+
+    let mut input = Vec::new();
+    for f in &frames {
+        input.extend_from_slice(&f[..16]);
+        input.extend_from_slice(&4u32.to_ne_bytes());
+    }
+    let expected = run("frame", &input, 0);
+    let mut want = String::new();
+    for f in &frames {
+        let frame = Frame { raw: f[..16].try_into().unwrap(), is_long: f[0] & 1 != 0, length: 4 };
+        let mut out = [0u8; 3];
+        if decode_key(&frame, &mut out) != 0 {
+            want.push_str(&format!("key {}\n", hex(&out)));
+        } else if midi(&frame, &mut out) != 0 {
+            want.push_str(&format!("midi {}\n", hex(&out)));
+        } else {
+            want.push_str("none\n");
+        }
+    }
+    assert!(expected == want, "the frames:\n--- C++\n{expected}\n--- Rust\n{want}");
+}
+
+/// Every encoded frame and name through both, byte for byte.
+#[test]
+fn the_encoding_is_the_same_as_the_cpp() {
+    let mut lines = vec!["localoff".to_string(), "panelstart".to_string(), "selector3".to_string()];
+    for value in [0u32, 1, 0x0403_0201, 0xFFFF_FFFF] {
+        lines.push(format!("linuxup {value}"));
+    }
+    for (lamp, level) in [(1u16, 150u8), (1, 0), (131, 150), (1, 60), (1, 120), (0, 0), (1023, 255), (1023, 0), (128, 1), (127, 1)] {
+        lines.push(format!("lamp {lamp} {level}"));
+    }
+    for input in [0usize, 1, 5] {
+        lines.push(format!("inputname {input}"));
+    }
+    let mut input = lines.join("\n");
+    input.push('\n');
+    let expected = run("encode", input.as_bytes(), 0);
+    let mut want = String::new();
+    for line in &lines {
+        if line == "localoff" {
+            want.push_str(&format!("{}\n", hex(&LOCAL_OFF)));
+        } else if line == "panelstart" {
+            want.push_str(&format!("{}\n", hex(&PANEL_START)));
+        } else if line == "selector3" {
+            want.push_str(&format!("{}\n", hex(&SELECTOR3)));
+        } else if let Some(value) = line.strip_prefix("linuxup ") {
+            want.push_str(&format!("{}\n", hex(&linux_up(value.parse().unwrap()))));
+        } else if let Some(rest) = line.strip_prefix("lamp ") {
+            let (lamp, level) = rest.split_once(' ').unwrap();
+            want.push_str(&format!("{}\n", hex(&lamp_frame(lamp.parse().unwrap(), level.parse().unwrap()))));
+        } else if let Some(input) = line.strip_prefix("inputname ") {
+            want.push_str(&format!("{}\n", input_name(input.parse().unwrap())));
+        }
+    }
+    assert!(expected == want, "the encoding:\n--- C++\n{expected}\n--- Rust\n{want}");
+    assert_eq!(SOURCES, [0x02, 0x81, 0xA1, 0xB2, 0xC8, 0xD8], "the sources, as the C++ lists them");
+}

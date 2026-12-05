@@ -66,7 +66,7 @@ struct Instance
     }
 };
 
-struct Times { double begin=0,route=0,finish=0,end=0,worker=0; uint32_t blocks=0; uint64_t sounding=0; };
+struct Times { double begin=0,route=0,finish=0,end=0,worker=0; uint32_t blocks=0; uint64_t sounding=0,routed=0,ended=0,lists=0; };
 
 // `held` pedaled notes spread over the pianos; `reports`: the pianos and the lead list their voices; `admit`: a key struck
 // into each piano every measured block.
@@ -145,6 +145,11 @@ Times run(uint32_t held,bool reports,bool admit,uint32_t measured)
             rust_core_notes_finish(notes,s,&f);
             if(timed)t.finish+=us(Clock::now()-at);
             if(timed)t.sounding+=x.sounding();
+            if(timed)t.routed+=n;
+            if(timed)t.ended+=f.sent_count;
+#ifndef OSCAIRN_BENCH_DRAFT1
+            if(timed)t.lists+=listed;
+#endif
         }
         at=Clock::now();
         rust_core_notes_end(notes,2000);
@@ -157,24 +162,26 @@ Times run(uint32_t held,bool reports,bool admit,uint32_t measured)
 
 int main(int argc,char** argv)
 {
-    bool check=false;uint32_t measured=20000;
-    for(int i=1;i<argc;++i){if(std::string(argv[i])=="--check")check=true;else measured=uint32_t(std::max(1,std::atoi(argv[i])));}
+    bool check=false,work=false;uint32_t measured=20000;
+    for(int i=1;i<argc;++i){if(std::string(argv[i])=="--check")check=true;else if(std::string(argv[i])=="--work")work=true;else measured=uint32_t(std::max(1,std::atoi(argv[i])));}
     if(check)measured=200;
-    std::printf("%-6s %-9s %-6s %8s %8s %8s %8s %8s | %8s %9s\n","held","reports","admit","begin","route","finish","end","core","worker","sounding");
+    if(work)measured=3;
+    if(!work)std::printf("%-6s %-9s %-6s %8s %8s %8s %8s %8s | %8s %9s\n","held","reports","admit","begin","route","finish","end","core","worker","sounding");
     int failures=0;
     for(const bool admit:{false,true})
         for(const bool reports:{false,true})
             for(const uint32_t held:{0u,30u,120u,240u})
             {
                 Times best;double bestCore=1e30;
-                for(int r=0;r<(check?1:5);++r) // the fastest of five: the machine's noise only adds
+                for(int r=0;r<(check||work?1:5);++r) // the fastest of five: the machine's noise only adds
                 {
                     const auto t=run(held,reports,admit,measured);
                     const double core=(t.begin+t.route+t.finish+t.end)/t.blocks;
                     if(core<bestCore){bestCore=core;best=t;}
                 }
                 const double n=best.blocks;
-                std::printf("%-6u %-9s %-6s %8.3f %8.3f %8.3f %8.3f %8.3f | %8.3f %9.1f\n",held,reports?"draft 2":"none",admit?"yes":"no",
+                if(work)std::printf("work held=%u reports=%s admit=%s blocks=%u routed=%llu ended=%llu sounding=%llu lists=%llu\n",held,reports?"draft 2":"none",admit?"yes":"no",best.blocks,(unsigned long long)best.routed,(unsigned long long)best.ended,(unsigned long long)best.sounding,(unsigned long long)best.lists);
+                else std::printf("%-6u %-9s %-6s %8.3f %8.3f %8.3f %8.3f %8.3f | %8.3f %9.1f\n",held,reports?"draft 2":"none",admit?"yes":"no",
                             best.begin/n,best.route/n,best.finish/n,best.end/n,bestCore,best.worker/n,double(best.sounding)/n);
                 // Nothing given up: every note the pianos hold still sounds.
                 if(!admit && best.sounding/best.blocks<held){std::printf("FAIL: %u held, %.1f sounding\n",held,double(best.sounding)/n);++failures;}

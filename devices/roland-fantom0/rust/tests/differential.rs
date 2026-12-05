@@ -98,7 +98,7 @@ fn parse_lines(stream: &[u8], chunk: usize) -> String {
 }
 
 /// The same records through both, `chunk` bytes at a time, compared line by line.
-fn differential(name: &str, streams: &[Vec<u8>], chunk: usize) {
+fn differential(name: &str, streams: &[Vec<u8>], chunk: usize) -> String {
     let mut input = Vec::new();
     for stream in streams {
         input.extend_from_slice(&record(stream));
@@ -109,11 +109,15 @@ fn differential(name: &str, streams: &[Vec<u8>], chunk: usize) {
         want.push_str(&parse_lines(stream, chunk));
     }
     assert!(expected == want, "{name} (chunk {chunk}):\n--- C++\n{expected}\n--- Rust\n{want}");
+    expected
 }
 
+/// A 12-byte short frame: the payload in bytes 4 to 10 (at most seven), its count in byte 11 (which may
+/// claim more, for the implausible-count cases).
 fn short_frame(kind: u8, from: u8, to: u8, payload: &[u8]) -> Vec<u8> {
     let mut f = vec![kind << 1, from, to, 0, 0, 0, 0, 0, 0, 0, 0, payload.len() as u8];
-    f.splice(4..4, payload.iter().copied());
+    let n = payload.len().min(7);
+    f[4..4 + n].copy_from_slice(&payload[..n]);
     f
 }
 
@@ -203,9 +207,20 @@ fn the_parser_decodes_the_same_streams_as_the_cpp() {
         join(&[&key_frame(true, 60, 100, 0), &absurd, &key_frame(false, 60, 40, 0), &key_frame(true, 64, 1, 0)]),
         edge,
         Vec::new(),
+        // Placed, then a short frame claiming eight payload bytes: the place is lost there.
+        join(&[&key_frame(true, 60, 100, 0), &short_frame(3, 0x81, 0x61, &[0x0B, 0xB0, 7, 99, 0, 0, 0, 0]), &key_frame(false, 60, 40, 0)]),
+        // A long frame of exactly `maxLong`, first as the header after the frame the search places itself on,
+        // then followed: it is a frame, its payload skipped, and the key after it decoded.
+        join(&[&key_frame(true, 60, 100, 0), &long_frame(1 << 20, 0x55), &key_frame(false, 60, 40, 0), &key_frame(true, 64, 1, 0)]),
+        // A panel word whose first byte has bit 7 clear is no place to start, though a plausible header follows it.
+        join(&[&short_frame(6, 0x02, 0x60, &[0x08, 60, 0, 100]), &key_frame(true, 60, 100, 0), &key_frame(false, 60, 40, 0)]),
     ];
     for chunk in [1usize, 5, 7, 13, 64, 4096] {
-        differential("the parser", &streams, chunk);
+        let out = differential("the parser", &streams, chunk);
+        // The streams are real frames: the C++ decodes the keys and the zones' MIDI words in them.
+        for line in ["key 903c64", "key 803c28", "key 904001", "key 80407f", "midi 903c64", "midi 923c64"] {
+            assert!(out.contains(line), "the C++ decoded no \"{line}\" (chunk {chunk}):\n{out}");
+        }
     }
     // Starting at every byte of the stream: whatever is found is the stream's own tail, never a place lost.
     let starts: Vec<Vec<u8>> = (0..played.len()).map(|at| played[at..].to_vec()).collect();
@@ -215,7 +230,8 @@ fn the_parser_decodes_the_same_streams_as_the_cpp() {
 /// The C++ test's `bmcKey` and `bmcMidi` cases, and their edges, through both.
 #[test]
 fn the_frames_decode_the_same_as_the_cpp() {
-    let word = short_frame(3, 0x81, 0x61, &[0x0B, 0xB0, 7, 99]);
+    let mut word = short_frame(3, 0x81, 0x61, &[0x0B, 0xB0, 7, 99]);
+    word.resize(16, 0); // a frame's whole header, as the oracle reads it
     let mut frames = vec![word.clone()];
     let mut changed = word.clone();
     changed[4] = 0x0C;
@@ -233,16 +249,19 @@ fn the_frames_decode_the_same_as_the_cpp() {
     changed[0] = 6 << 1;
     changed[4] = 0x0B;
     frames.push(changed);
-    let mut changed = word.clone();
-    changed[1] = 0x02;
-    changed[4] = 0x88;
-    changed[5] = 70;
-    changed[6] = 0;
-    changed[7] = 33;
-    frames.push(changed.clone());
+    // A key's own frame (kind 6 from 0x02), its off, and the same panel word from elsewhere.
+    let mut key = word.clone();
+    key[0] = 6 << 1;
+    key[1] = 0x02;
+    key[4] = 0x88;
+    key[5] = 70;
+    key[6] = 0;
+    key[7] = 33;
+    frames.push(key.clone());
+    let mut changed = key.clone();
     changed[4] = 0x87;
     frames.push(changed);
-    let mut changed = word.clone();
+    let mut changed = key.clone();
     changed[1] = 0x75;
     frames.push(changed);
     // The edges: a length that is not 4, a long frame, a code index of 0xF, a status of 0xF0 and 0xFE, a
@@ -269,14 +288,10 @@ fn the_frames_decode_the_same_as_the_cpp() {
     other[5] = 0xB0;
     other[6] = 0x80;
     frames.push(other);
-    let mut other = word.clone();
-    other[1] = 0x02;
-    other[4] = 0x88;
+    let mut other = key.clone();
     other[5] = 0x80;
     frames.push(other);
-    let mut other = word.clone();
-    other[1] = 0x02;
-    other[4] = 0x88;
+    let mut other = key.clone();
     other[7] = 0x80;
     frames.push(other);
 
@@ -286,6 +301,7 @@ fn the_frames_decode_the_same_as_the_cpp() {
         input.extend_from_slice(&4u32.to_ne_bytes());
     }
     let expected = run("frame", &input, 0);
+    assert!(expected.contains("key 904621\nkey 804621\n"), "the C++ decoded the key and its off:\n{expected}");
     let mut want = String::new();
     for f in &frames {
         let frame = Frame { raw: f[..16].try_into().unwrap(), is_long: f[0] & 1 != 0, length: 4 };

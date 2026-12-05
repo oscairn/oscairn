@@ -817,6 +817,15 @@ fn bytes_of<T>(v: &T) -> &[u8] {
     // SAFETY: plain old data, read as its bytes.
     unsafe { std::slice::from_raw_parts((v as *const T).cast::<u8>(), size_of::<T>()) }
 }
+// Where the fields of the structs a reply carries whole end: their tail padding is sent as zeros (a value moved in Rust keeps no
+// padding bytes, which would otherwise be whatever the stack held).
+pub(super) const EFFECT_RESOURCES_FIELDS: usize = std::mem::offset_of!(oscairn_clap_sys::oscairn_effect_resources_t, tail_active) + 1;
+pub(super) const SOUND_CONTEXT_FIELDS: usize = std::mem::offset_of!(oscairn_clap_sys::oscairn_sound_context_info_t, idle) + 1;
+fn padded<T>(v: &T, fields: usize) -> Vec<u8> {
+    let mut b = bytes_of(v).to_vec();
+    b[fields..].fill(0);
+    b
+}
 
 // ---- The control thread ----
 
@@ -1101,14 +1110,14 @@ impl Worker {
                 let res = host.effect_resources();
                 w.u8(u8::from(res.is_some()));
                 if let Some(res) = &res {
-                    w.bytes(bytes_of(res));
+                    w.bytes(&padded(res, EFFECT_RESOURCES_FIELDS));
                 }
             }
             SOUND_CONTEXTS => {
                 let contexts = host.sound_contexts();
                 w.u32(contexts.len() as u32);
                 contexts.iter().for_each(|c| {
-                    w.bytes(bytes_of(c));
+                    w.bytes(&padded(c, SOUND_CONTEXT_FIELDS));
                 });
             }
             PREPARE_SOUND => {

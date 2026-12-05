@@ -203,6 +203,21 @@ fn tree(dir: &Path, base: &Path, out: &mut Vec<u8>) {
 /// process) cleared in a Service reply.
 fn normal(child: &Child, op: u8, m: &[u8]) -> Vec<u8> {
     let mut m = m.to_vec();
+    // A struct sent whole: its tail padding is the worker's stack, not an answer (the C++ worker's is not zeroed).
+    let pad = |m: &mut Vec<u8>, at: usize, size: usize, fields: usize| {
+        if at + size <= m.len() {
+            m[at + fields..at + size].fill(0);
+        }
+    };
+    if op == EFFECT_RESOURCES && m.first() == Some(&DONE) {
+        pad(&mut m, 2, size_of::<oscairn_clap_sys::oscairn_effect_resources_t>(), super::EFFECT_RESOURCES_FIELDS);
+    }
+    if op == SOUND_CONTEXTS && m.first() == Some(&DONE) && m.len() >= 5 {
+        let size = size_of::<oscairn_clap_sys::oscairn_sound_context_info_t>();
+        for i in 0..u32::from_ne_bytes(m[1..5].try_into().unwrap_or_default()) as usize {
+            pad(&mut m, 5 + size * i, size, super::SOUND_CONTEXT_FIELDS);
+        }
+    }
     if op == SERVICE && m.first() == Some(&DONE) && m.len() >= 5 {
         let n = u32::from_ne_bytes(m[1..5].try_into().unwrap_or_default()) as usize;
         for i in 0..n {

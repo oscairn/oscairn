@@ -40,6 +40,12 @@ add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
 add_executable(oscairn-hardware-timeline-record hardware/tests/timeline_record.cpp)
 target_link_libraries(oscairn-hardware-timeline-record PRIVATE oscairn_hardware)
 target_compile_options(oscairn-hardware-timeline-record PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
+# The Rust port's vectors test (hardware/rust/tests/timeline_vectors.rs), run by cargo as engine-core-cargo is:
+# offline, at OSCAIRN_RUST_VERSION, with its target directory under the build tree.
+add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    ${SAMPLEPACK_CARGO} test --offline --test timeline_vectors --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/hardware/rust")
+set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
 # (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module

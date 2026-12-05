@@ -588,8 +588,11 @@ jobs:
           if-no-files-found: ignore
       # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): built beside the C++
       # one, its transcripts of the recorded tests compared with the C++ host's (tools/worker-host-compare.sh), and the worker
-      # tests that keep one plugin per worker run with it. Plugin hosts, chains and prestarted chains are its next part
-      # (worker-vectors-record is left out too: it would bring in the recorded tests among them as its fixtures).
+      # tests that keep one plugin per worker run with it. Plugin hosts, chains and prestarted chains are its next part, which
+      # brings back the tests left out here: the *-hosts tests too, as this part gives each of their plugins a worker of its
+      # own, and on a 3-core macOS runner the extra processes starved control-performance-switch-workers beside them past its
+      # 120 s timeout (control-performance-switch-hosts took 119 s, against 55 s with the C++ host's pool). worker-vectors-record
+      # is left out as well: it would bring in the recorded tests among them as its fixtures.
       - name: Build with the Rust worker host
         if: runner.os != 'Windows'
         run: |
@@ -607,8 +610,8 @@ jobs:
           tools/worker-host-compare.sh build build-rust worker-host-compare ${TESTS:-}
       - name: Test with the Rust worker host
         run: >-
-          ctest --test-dir build-rust --output-on-failure -j3 -R 'worker|workers|hosts|replay|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
-          -E 'plugin-groups|plugin-hosts|voice-budget-workers|voice-importance-scenario|chain-placement|worker-prestart|worker-vectors-record'
+          ctest --test-dir build-rust --output-on-failure -j3 -R 'worker|workers|replay|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+          -E 'hosts|plugin-groups|voice-budget-workers|voice-importance-scenario|chain-placement|worker-prestart|worker-vectors-record'
       - name: Keep the compared transcripts
         if: failure()
         uses: actions/upload-artifact@v4

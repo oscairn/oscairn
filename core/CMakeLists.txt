@@ -77,8 +77,9 @@ add_dependencies(oscairn_engine_core oscairn_engine_core_build)
 if(APPLE)
     set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
 elseif(WIN32)
-    # Rust's standard library on windows-msvc (rustc --print native-static-libs).
-    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp")
+    # Rust's standard library on windows-msvc (rustc --print native-static-libs), and the plugin worker's MMCSS and timer
+    # resolution (avrt, winmm): the library is one object, so every program linking it resolves them.
+    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp;avrt;winmm")
 endif()
 if(MSVC)
     add_compile_definitions(_USE_MATH_DEFINES) # M_PI and the rest, which the tests use, as <cmath> gives them elsewhere
@@ -150,9 +151,6 @@ function(oscairn_rust_worker name entry)
     add_executable(${name} plugin-host/src/rust_worker_main.c)
     target_compile_definitions(${name} PRIVATE OSCAIRN_WORKER_ENTRY=${entry})
     target_link_libraries(${name} PRIVATE oscairn_engine_core Threads::Threads ${CMAKE_DL_LIBS})
-    if(WIN32)
-        target_link_libraries(${name} PRIVATE avrt winmm) # MMCSS for the audio thread; the timer resolution
-    endif()
     # Linked as every other program with the Rust static library is: libm and the unwinder come with the C++ runtime.
     set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX)
     oscairn_strip_unused(${name})

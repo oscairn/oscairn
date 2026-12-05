@@ -92,8 +92,7 @@ fn manage(f: &mut Fixture, group: &str, entry: &str) {
     choose(f, entry);
 }
 
-/// The text typed on the keyboard that is open (the keys of a typing keyboard), replacing what it started with, and Return.
-fn type_text(f: &Fixture, text: &str) {
+pub(super) fn type_text(f: &Fixture, text: &str) {
     let ui = &f.screen.ui;
     assert!(ui.global::<KeyboardState>().get_open(), "the keyboard is asked for");
     for _ in 0..ui.global::<KeyboardState>().get_before().chars().count() {

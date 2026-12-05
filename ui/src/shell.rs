@@ -409,6 +409,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     lists.on_tapped_slot(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
     lists.on_tapped_editor(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_editor(i.max(0) as usize))));
+    lists.on_tapped_bank(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_bank(i.max(0) as usize))));
     lists.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::shown)));
     lists.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
@@ -2376,6 +2377,7 @@ impl App {
     fn go_back(&mut self) {
         match self.screen {
             Screen::Home => {}
+            Screen::Setlist if self.setlist.banks_open() => self.on_setlist(setlist::Screen::leave_banks),
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),

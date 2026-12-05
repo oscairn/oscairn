@@ -548,7 +548,7 @@ fn bands(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), down: bool) -> Vec<(us
 // is at least 0.85 of the new size and at least 1.4 times the whole of the old one. A long name is two lines in a
 // 4 x 3 tile and never three (cut), and two in a 4 x 4 tile as well; the number's band, the name's lines and the box's edge do
 // not meet (they would be one band); a list row's number ends clear of where its name starts. And the rows a list
-// view holds: 9 at scale 1, 5 at 1.55 (a bank of 30, with the line under them that says which show).
+// view holds: 8 at scale 1, 4 at 1.55 (a bank of 30, with the line under them that says which show, and the knob bar under that, issue #473).
 // A 4 x 4 tile is no taller than two lines of the smallest name size, so the old rule ("fit in what the tile's floor
 // says is the lines it has") drew a long name on one line, cut. The rule is "two lines are allowed": a size is a step
 // smaller only when the name does not fit on two lines there, and the drawn text shows two wrapped lines, cut after.
@@ -561,7 +561,6 @@ fn a_long_name_is_two_lines_in_a_4x4_tile() {
     let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
     for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
         let mut f = on_setlist(&format!("setlist-long-{mode}"), 2, mode, 1, 4 * rows);
-        f.screen.resize(1280, 800); // the knob bar takes 44 at the foot (issue #473): a taller window keeps the 4 x 4 tile's two lines
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();
@@ -593,7 +592,6 @@ fn names_are_large_and_nothing_overlaps() {
     let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
     for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
         let mut f = on_setlist(&format!("setlist-large-{mode}"), 2, mode, 1, 4 * rows);
-        f.screen.resize(1280, 800); // the knob bar takes 44 at the foot (issue #473): a taller window keeps the 4 x 4 tile's two lines
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();
@@ -613,7 +611,7 @@ fn names_are_large_and_nothing_overlaps() {
         }
     }
     let mut f = on_setlist("setlist-large-list", 2, "list", 1, 30);
-    for (scale, per_view) in [(1.0, 8), (1.55, 4)] { // the knob bar takes 44 at the foot (issue #473): one row fewer at each scale
+    for (scale, per_view) in [(1.0, 8), (1.55, 4)] {
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();

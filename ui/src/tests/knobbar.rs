@@ -139,6 +139,20 @@ fn each_screen_names_what_its_knobs_do_at_both_placements() {
         f.screen.ui.global::<crate::SetlistState>().set_count((rows_fit * across) as i32);
         shell::knobs_again();
         assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the Setlist fits its view");
+        // A grid (4 x 3 here) holds `columns` slots a row: twelve fit, a thirteenth scrolls.
+        let list = f.screen.ui.global::<crate::SetlistState>();
+        list.set_grid(true);
+        list.set_columns(4);
+        list.set_rows(3);
+        f.screen.frame();
+        assert_eq!(f.screen.ui.global::<crate::SetlistState>().get_rows_view(), 3000, "{edge}: the grid's view is its three rows");
+        f.screen.ui.global::<crate::SetlistState>().set_count(13);
+        shell::knobs_again();
+        assert_eq!(labels(&f.screen.ui), want, "{edge}: a grid of 13 is longer than its 12");
+        f.screen.ui.global::<crate::SetlistState>().set_count(12);
+        shell::knobs_again();
+        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: a grid of 12 fits");
+        f.screen.ui.global::<crate::SetlistState>().set_grid(false);
 
         // The Controls: total is the content's height in pixels, as area-height is.
         shell::goto(S::Controls);

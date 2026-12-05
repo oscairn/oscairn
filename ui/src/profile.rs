@@ -93,7 +93,7 @@ impl Profile {
         }
         let screen = &doc["screens"][0];
         let screen_knobs = doc["screenKnobs"].as_object().map(|k| ScreenKnobs {
-            count: k.get("count").and_then(Value::as_u64).unwrap_or(0) as usize,
+            count: k.get("count").and_then(Value::as_u64).unwrap_or(0).min(32) as usize, // the schema's maximum
             edge: if k.get("edge").and_then(Value::as_str) == Some("right") { Edge::Right } else { Edge::Bottom },
         });
         Ok(Profile {

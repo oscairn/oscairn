@@ -703,7 +703,9 @@ the screen shown, so the player never has to guess. The profile's top-level `scr
 many there are and which edge the bar sits on (the FANTOM-07's six under the screen, `bottom`; the
 Kick's four at the right, `right`); a profile without it shows no bar, as a computer does. It is a
 display, not a touch target: the knobs are the device's own, and the dial scrolls the lists with a
-border cursor.
+border cursor. The screens end where it begins (the shell's `content-bottom` and `content-right`), so
+it hides no footer: along the foot it is one compact line of its type (`Theme.footer(true)`), down the
+right edge a touch target wide.
 
 Each screen fills it: the Library, the Settings lists, the Setlist and the Controls show the up and
 down arrows above the knobs that scroll their lists and nothing above the unused ones; a parameter

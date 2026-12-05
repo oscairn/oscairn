@@ -183,19 +183,19 @@ fn room(screen: S) -> Vec<(&'static str, f32)> {
 }
 
 // Every screen has the old header row's room for its content: a touch target and a gap, 48 logical pixels at the
-// theme's own spacing, less the 44 the bar of what the screen's knobs do takes at the foot (issue #473): the content
-// is 4 logical pixels taller than before. The figures before are from the same measure run on the tree before the
-// change (bc6e42d6), each height figure lowered by the bar's 44 so the header's 48 is what the test still checks.
+// theme's own spacing, less the bar of what the screen's knobs do at the foot (issue #473, a compact line: the test
+// fixture's FANTOM profile has one). The figures before are from the same measure run on the tree before the change (bc6e42d6).
 #[test]
 fn every_screen_gained_the_header_rows_height() {
     let header = 44. + 4.; // Theme.touch + Theme.gap, spacing 1
+    let knob_bar = 16. + 2. * 4.; // Theme.footer(true): body + 2 pad-tight, spacing 1
     let before = BEFORE;
     for (screen, was) in before {
         let now = room(screen);
         for ((name, then), (now_name, now)) in was.iter().zip(&now) {
             assert_eq!(name, now_name);
             if name.contains("height") {
-                assert!((now - then - header).abs() < 1., "{screen:?} {name}: {then} before, {now} now, and {header} more were the header's");
+                assert!((now - then - header + knob_bar).abs() < 1., "{screen:?} {name}: {then} before, {now} now, and {header} more were the header's, less the knob bar's {knob_bar}");
             } else {
                 assert!(now >= then, "{screen:?} {name}: {then} before, {now} now");
             }
@@ -210,11 +210,11 @@ const BEFORE: [(S, &[(&str, f32)]); 10] = [
     (S::Chain, &[("rows a view", 6.), ("panel lines", 13.)]),
     (S::Sounds, &[("rows a view", 6.), ("panel lines", 13.)]),
     (S::Scene, &[("rows a view", 6.), ("panel lines", 13.)]),
-    (S::Parts, &[("list height", 214.516)]),
-    (S::Mixer, &[("strips height", 287.516)]),
-    (S::Controls, &[("list height", 239.516)]),
-    (S::Routing, &[("canvas height", 215.516)]),
-    (S::Params, &[("content height", 268.516)]),
+    (S::Parts, &[("list height", 258.516)]),
+    (S::Mixer, &[("strips height", 331.516)]),
+    (S::Controls, &[("list height", 283.516)]),
+    (S::Routing, &[("canvas height", 259.516)]),
+    (S::Params, &[("content height", 312.516)]),
     (S::Setlist, &[("slots a view", 4.)]),
 ];
 

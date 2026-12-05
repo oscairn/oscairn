@@ -67,7 +67,9 @@ export component Shell inherits Window {
     out property <length> content-top: Theme.bar-height + (root.engine != "" ? Theme.touch : 0px); // the banner takes its own room
     // The content area ends where the bar of what the screen's knobs do begins on its edge (knobbar.slint):
     // the screens are shorter by the bar's thickness on that edge when it is shown, so it hides no footer.
-    out property <length> content-bottom: root.height - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.bottom ? Theme.touch : 0px);
+    // Along the foot it is one compact line of the labels' type (Theme.footer, the lists' count line), so the bar costs the
+    // stage screen little height; down the right edge a touch target wide.
+    out property <length> content-bottom: root.height - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.bottom ? Theme.footer(true) : 0px);
     out property <length> content-right: root.width - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.right ? Theme.touch : 0px);
     out property <int> actions-mode: bar.actions-mode;
     out property <int> meters-mode: bar.meters-mode;
@@ -173,10 +175,10 @@ export component Shell inherits Window {
         count: ScreenKnobs.count;
         edge: ScreenKnobs.edge;
         labels: ScreenKnobs.labels;
-        x: ScreenKnobs.edge == KnobEdge.right ? parent.width - Theme.touch : 0px;
-        y: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - Theme.touch : root.content-top;
-        width: ScreenKnobs.edge == KnobEdge.right ? Theme.touch : parent.width;
-        height: ScreenKnobs.edge == KnobEdge.bottom ? Theme.touch : parent.height - root.content-top;
+        x: ScreenKnobs.edge == KnobEdge.right ? root.content-right : 0px;
+        y: ScreenKnobs.edge == KnobEdge.bottom ? root.content-bottom : root.content-top;
+        width: ScreenKnobs.edge == KnobEdge.right ? parent.width - root.content-right : parent.width;
+        height: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - root.content-bottom : parent.height - root.content-top;
     }
     // The screen above the overlay takes no touch while the keyboard is open.
     if KeyboardState.open: TouchArea {

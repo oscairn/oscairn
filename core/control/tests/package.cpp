@@ -190,7 +190,7 @@ int main()
             for(const auto& [what, id, version] : std::vector<std::tuple<std::string, std::string, std::string>>{
                      {"a version with a forged build line", "synth", "2.1.0 linux-arm64 " + std::string(64, 'k') + "\\nx"},
                      {"a version with a tab", "synth", "1\\t0"},
-                     {"a version with a NUL", "synth", std::string("1") + std::string(1, '\0') + "0"},
+                     {"a version with a NUL", "synth", "1\\u00000"}, // escaped: a raw NUL is not JSON, so the reader would refuse it for that
                      {"a version with a zero-width space", "synth", "1\\u200b0"},
                      {"an empty ID", "", "1"},
                      {"an ID with a space", "my synth", "1"}})

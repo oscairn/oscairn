@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The control popup (issue #513): a small card above every screen while a physical control moves, with the
+// control's name and its value as a bar and a whole percent (the Controls screen's own value text,
+// src/row.rs `percent`). The shell shows it from `controls.changed` and hides it 1.5 s after the last
+// move (the issue's number); it is never shown for the first message after subscribing, which carries
+// every control.
+
+import { Theme, Section, SliderBar } from "theme.slint";
+
+export global ControlPopupState {
+    in property <bool> open;
+    in property <string> name;
+    in property <float> value; // 0 to 1, where the control stands
+}
+
+export component ControlPopup inherits Section {
+    fill: Theme.popup-fill;
+    // The card's height is the touch target; its width the shell sets (the overlay's, as the notice's panel).
+    height: Theme.touch;
+    HorizontalLayout {
+        padding: Theme.pad-tight;
+        spacing: Theme.gap;
+        Text {
+            width: parent.width * 0.4;
+            height: parent.height;
+            text: ControlPopupState.name;
+            color: Theme.popup-ink;
+            font-size: Theme.body;
+            font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        SliderBar {
+            width: parent.width * 0.4;
+            height: parent.height;
+            norm: max(0, min(1, ControlPopupState.value));
+            lit: true;
+            ink: Theme.popup-bar;
+            ink-dim: Theme.popup-bar;
+        }
+        Text {
+            width: parent.width * 0.2;
+            height: parent.height;
+            text: ControlPopupState.value * 100;
+            color: Theme.popup-ink;
+            font-size: Theme.body;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}

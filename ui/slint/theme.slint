@@ -46,6 +46,9 @@ export global Theme {
     in property <color> warning: #a78815;
     // The text that reads on the warning color (black on a bright one, as `on-accent` is for the accent).
     in property <color> on-warning: #000000;
+    // A parameter whose value differs from its reported default (`params.list` `defaultValue`): one marker on its
+    // row in the generated parameter list (#511). The theme's attention color, as the loading chip's is.
+    in property <color> default-mark: warning;
     // A wait the player expects (a Performance opening): its chip's fill and the text on it, the theme's attention color and
     // the text paired with it unless a theme restyles the chip.
     in property <color> loading-background: warning;

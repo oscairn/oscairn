@@ -1385,6 +1385,7 @@ impl Screen {
                     return outcome;
                 }
             }
+            Action::Reset => {}
             Action::Cancel(_) => {
                 if self.editing {
                     self.editing = false;

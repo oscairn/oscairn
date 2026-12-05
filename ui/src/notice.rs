@@ -91,6 +91,7 @@ impl Notice {
                     return Outcome::Choose(at);
                 }
             }
+            Action::Reset => {}
             Action::Cancel(_) => {
                 self.close();
                 return Outcome::Close;

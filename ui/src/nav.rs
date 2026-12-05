@@ -24,6 +24,8 @@ pub enum Action {
     Confirm(Option<u8>),
     /// Drops the cursor; with none, goes back.
     Cancel(Option<u8>),
+    /// Puts the cursor's item back at its default (the generated parameter list's row, #511).
+    Reset,
 }
 
 /// A computer keyboard's key (Slint's key text): arrows, Page Up and Down, Home and End, Return
@@ -51,6 +53,8 @@ pub fn from_key(text: &str) -> Option<Action> {
         Action::Confirm(None)
     } else if is(Key::Escape) {
         Action::Cancel(None)
+    } else if is(Key::Backspace) {
+        Action::Reset
     } else {
         return None;
     })

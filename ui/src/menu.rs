@@ -265,6 +265,7 @@ impl Menu {
                 Some(at) => self.press(at),
                 None => Outcome::Stay,
             },
+            Action::Reset => Outcome::Stay,
             Action::Cancel(_) => self.back(),
         };
         if outcome == Outcome::Stay {

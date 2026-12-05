@@ -298,6 +298,7 @@ impl Keyboard {
                 Outcome::Typing
             }
             Action::Confirm(_) => self.press(),
+            Action::Reset => Outcome::Typing,
             Action::Cancel(_) => Outcome::Cancel,
         };
         self.show();

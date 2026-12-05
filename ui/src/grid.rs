@@ -731,6 +731,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         cell: false,
         compact: false,
         op: -1,
+        default: false,
     }
 }
 

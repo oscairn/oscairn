@@ -166,6 +166,7 @@ impl Browser {
                 Nav::None
             }
             Action::Confirm(_) => self.cursor.at.map_or(Nav::None, Nav::Press),
+            Action::Reset => Nav::None,
             Action::Cancel(_) => {
                 if self.editing {
                     self.editing = false;

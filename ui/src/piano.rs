@@ -279,6 +279,7 @@ impl Piano {
             Action::Page(by) => self.shift(by),
             Action::End(by) => self.cursor = Some(if by < 0 { 0 } else { items - 1 }),
             Action::Confirm(_) => return self.confirm(),
+            Action::Reset => {}
             Action::Cancel(_) => {
                 if self.cursor.take().is_none() {
                     return Outcome::Close;

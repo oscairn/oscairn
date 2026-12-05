@@ -41,9 +41,15 @@ const SIZES: [(&str, f32); 2] = [("fantom", 1.55), ("desktop", 1.)];
 
 /// The page of `list` opened at 1280x720 at `scale`, every parameter at its minimum, the texts the numbers.
 fn open(list: &serde_json::Value, scale: f32) -> (Screen, crate::params::Screen) {
+    open_on(list, scale, false)
+}
+
+/// The same on a device whose primary input is `touch` (Theme.touch-primary, from the profile) or not.
+fn open_on(list: &serde_json::Value, scale: f32, touch: bool) -> (Screen, crate::params::Screen) {
     fit_to_window();
     let mut s = Screen::new();
     app_theme(&s);
+    s.ui.global::<crate::Theme>().set_touch_primary(touch);
     s.set_scale(scale);
     s.ui.set_screen(7);
     set_title(&s.ui, &["Keys", "Synth"]);
@@ -69,7 +75,8 @@ fn answer(p: &mut crate::params::Screen) {
         for (r, _, _) in std::mem::take(&mut p.out) {
             if let Request::Text(id, bits) = r {
                 let v = f64::from_bits(bits);
-                p.reply(Request::Text(id, bits), Ok(json!({"text": format!("{}", (v * 1000.).round() / 1000.)})));
+                let text = if id == 1 { ["Sine", "Saw", "Square", "Triangle", "Noise", "Pulse"][v as usize].to_string() } else { format!("{}", (v * 1000.).round() / 1000.) };
+                p.reply(Request::Text(id, bits), Ok(json!({"text": text})));
             }
         }
     }
@@ -119,7 +126,7 @@ fn a_page_without_a_layout_is_a_row_per_parameter_under_its_headings() {
         assert_eq!(headings, ["Oscillator", "Filter", "Envelope"], "{size}: the groups are headings");
         let pages: Vec<String> = g.get_pages().iter().map(|x| x.to_string()).collect();
         assert_eq!(pages, ["Voice", "Effects"], "{size}: the pages");
-        let touch = s.ui.global::<crate::Theme>().get_touch();
+        let touch = s.ui.global::<crate::Theme>().get_list_row();
         let width = g.get_view_width();
         for t in &r {
             assert_eq!((t.x, t.h), (0., touch), "{size}: {} is a list row", t.name);
@@ -127,7 +134,7 @@ fn a_page_without_a_layout_is_a_row_per_parameter_under_its_headings() {
         }
         assert!(r.windows(2).all(|w| w[1].y > w[0].y), "{size}: one under another");
         let wave = &r[0];
-        assert!(wave.value == "0" && !wave.cursor, "{size}: the value at the right, no cursor at rest");
+        assert!(wave.value == "Sine" && !wave.cursor, "{size}: the value at the right, no cursor at rest");
         if size == "fantom" {
             shot(&s, "grouped-fantom");
         }
@@ -173,7 +180,7 @@ fn the_right_knob_changes_the_rows_value_stepped_by_steps_continuous_smoothly() 
         assert_eq!(sets(&mut p), [(1, 2.)], "{size}: a stepped parameter steps by one");
         act(&mut s, &mut p, Action::Move { pane: Some(1), by: 4 });
         assert_eq!(sets(&mut p), [(1, 5.)], "{size}: and stops at its maximum");
-        assert_eq!(rows(&s)[0].value, "5", "{size}: the row shows the new value");
+        assert_eq!(rows(&s)[0].value, "Pulse", "{size}: the row shows the new value, the plugin's text");
         // On to Detune, a continuous 0 to 100: a hundredth of its range a step.
         p.act(Action::Move { pane: None, by: 2 });
         let ended: Vec<serde_json::Value> = std::mem::take(&mut p.out).into_iter().filter(|o| o.1 == "params.gesture").map(|o| o.2).collect();
@@ -260,4 +267,55 @@ fn a_tap_chooses_a_row_and_a_drag_or_a_wheel_changes_it() {
         s.frame();
         assert_eq!(cursor(&s).as_deref(), Some("Octave"), "{size}: the wheeled row has the cursor");
     }
+}
+
+// The list's rows are the theme's compact list row, not a touch target: at the FANTOM's size about twice the rows are in
+// view as with touch-target rows, the cursor stays in view to the end, and a value shows the plugin's own text ("Saw"),
+// as the plugin answered it, not its number.
+#[test]
+fn the_rows_are_compact_and_values_show_the_plugins_text() {
+    let (mut s, mut p) = open(&grouped(), 1.55);
+    let ui = s.ui.clone_strong();
+    let t = ui.global::<crate::Theme>();
+    let (row, touch, gap) = (t.get_list_row(), t.get_touch(), t.get_list_gap());
+    assert!(row >= t.get_body(), "the row holds the body text ({row} for {})", t.get_body());
+    act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+    act(&mut s, &mut p, Action::Move { pane: Some(1), by: 1 });
+    answer(&mut p);
+    s.frame();
+    assert_eq!(rows(&s)[0].value, "Saw", "the value is the plugin's text");
+    shot(&s, "dense-grouped-fantom");
+    let (mut s, mut p) = open(&fm_list(), 1.55);
+    let ui = s.ui.clone_strong();
+    let g = ui.global::<crate::GridState>();
+    let page = g.get_pages().iter().position(|x| x == "Controllers").expect("a Controllers page");
+    p.show_page(page as i32);
+    s.frame();
+    let view = g.get_view_height();
+    let (before, after) = (((view + gap) / (touch + gap)).floor(), ((view + gap) / (row + gap)).floor());
+    eprintln!("param list at FANTOM size: row {touch} -> {row}, rows in view {before} -> {after} (view {view})");
+    assert!(after >= 1.7 * before, "about twice the rows in view ({before} to {after})");
+    act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+    shot(&s, "dense-long-fantom");
+    for k in 1..80 {
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        let r = rows(&s);
+        let at = r.iter().position(|t| t.cursor).expect("a cursor");
+        let (top, bottom) = (r[at].y - g.get_scroll(), r[at].y + r[at].h - g.get_scroll());
+        assert!(at == k && top >= -0.5 && bottom <= view + 0.5, "row {k} wholly in view ({top}..{bottom} of {view})");
+    }
+    act(&mut s, &mut p, Action::Move { pane: None, by: 100_000 });
+    assert!(rows(&s).last().unwrap().cursor, "the dial stops at the last row, in view");
+    shot(&s, "dense-long-end-fantom");
+}
+
+// A touch-primary device (a profile with a touch screen and no knobs) keeps touch-target rows.
+#[test]
+fn a_touch_primary_device_keeps_touch_target_rows() {
+    let (s, _p) = open_on(&grouped(), 1.55, true);
+    let t = s.ui.global::<crate::Theme>();
+    assert_eq!(t.get_list_row(), t.get_touch());
+    assert!(rows(&s).iter().all(|r| r.h == t.get_touch()), "rows are a touch target high");
+    let (s, _p) = open_on(&grouped(), 1.55, false);
+    assert!(rows(&s).iter().all(|r| r.h < s.ui.global::<crate::Theme>().get_touch()), "compact rows on the FANTOM's profile");
 }

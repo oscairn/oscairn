@@ -115,6 +115,11 @@ export global Theme {
     // Sizes with no theme property: touch targets (RFC 0019).
     out property <length> bar-height: 48px;
     out property <length> touch: 44px;
+    // A compact list's row (the generated parameter page's, the Library's): the body type and a tight padding and a half, not a
+    // touch target, where the device is navigated by knobs, a dial or a mouse (about twice the rows); a device whose primary input
+    // is touch (`touch-primary`, set once at startup from the profile) keeps the touch target.
+    in property <bool> touch-primary: false;
+    out property <length> list-row: touch-primary ? touch : body + 1.5 * pad-tight;
     // A row of dropdowns a quarter taller than a touch target (the Setlist's bar): this factor on it.
     out property <float> tall-row-scale: 1.25;
     out property <length> tall-row: touch * tall-row-scale;

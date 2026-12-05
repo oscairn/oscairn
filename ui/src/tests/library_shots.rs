@@ -285,3 +285,38 @@ fn pictures_of_the_second_cut() {
         }
     }
 }
+
+// The Library's item rows are the compact list row, not a touch target: at the FANTOM's size about twice the rows are in
+// view, the cursor stays in view to the end of a long list, and a touch-primary device keeps the touch-size rows.
+#[test]
+fn the_librarys_rows_are_compact() {
+    fit_to_window();
+    let mut s = Shelf::new("lp-dense");
+    let ui = s.ui();
+    s.f.screen.resize(1280, 720);
+    s.f.screen.set_scale(1.55);
+    theme::apply(&ui, &theme::chosen(&theme::Places::default(), "oscairn-dark", ""));
+    let per = || ui.global::<PartState>().get_rows_per_view();
+    let t = ui.global::<crate::Theme>();
+    s.e.items = big(500);
+    shell::goto(shell::Screen::Home);
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    s.f.screen.frame();
+    let compact = per();
+    t.set_touch_primary(true);
+    s.f.screen.frame();
+    let touch = per();
+    t.set_touch_primary(false);
+    s.f.screen.frame();
+    eprintln!("library at FANTOM size: row {} -> {}, rows in view {touch} -> {compact}", t.get_touch(), t.get_list_row());
+    assert!(compact as f32 >= 1.7 * touch as f32, "about twice the rows in view ({touch} to {compact})");
+    shell::act(Action::Move { pane: None, by: 1 });
+    serve_and_draw(&mut s, "dense-library-top");
+    shell::act(Action::Move { pane: None, by: 30 });
+    assert!(rows(&ui).iter().any(|r| r.cursor), "the cursor stays in view");
+    serve_and_draw(&mut s, "dense-library-30");
+    shell::act(Action::Move { pane: None, by: 100_000 });
+    assert!(rows(&ui).last().is_some_and(|r| r.cursor), "the last row has the cursor, in view");
+    serve_and_draw(&mut s, "dense-library-end");
+}

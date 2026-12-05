@@ -334,7 +334,9 @@ export component Part inherits Rectangle {
     out property <length> count-y: count.y;
     // The rows' pitch, and the view: the whole list area, rows scrolled continuously through it (a row may show in part at the
     // top and the bottom), the count line directly under it. `per-view` the whole rows it holds, `view` its height in thousandths of a pitch.
-    property <length> pitch: Theme.touch + root.gap;
+    // The Library's rows (list-only) are the compact list row, the other screens' a touch target.
+    property <length> row-h: root.list-only ? Theme.list-row : Theme.touch;
+    property <length> pitch: root.row-h + root.gap;
     property <int> per-view: max(1, floor((root.list-height + root.gap) / root.pitch));
     property <int> view: round((root.list-height + root.gap) / root.pitch * 1000);
     // A finger drag on a row scrolls the list as far as the finger goes: the anchor (the offset the drag began at).
@@ -381,7 +383,7 @@ export component Part inherits Rectangle {
         for row[i] in PartState.rows: Row {
             y: i * root.pitch - PartState.shift * root.pitch / 1000;
             width: parent.width;
-            height: Theme.touch;
+            height: root.row-h;
             data: row;
             tapped => { PartState.tapped(i); }
             step(by) => { PartState.step(i, by); }

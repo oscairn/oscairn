@@ -539,9 +539,9 @@ impl Screen {
     /// view's height over the grid's rows, never less than a tile: a page that does not fit scrolls).
     fn lay(&self, groups: &[(String, Vec<usize>)], placed: &[(usize, plugin_layout::Place)], width: f32, master: &grid::Master) -> grid::Laid {
         if self.lists() {
-            let (row, gap) = self.ui.upgrade().map_or((44., 4.), |ui| {
+            let (row, gap) = self.ui.upgrade().map_or((22., 4.), |ui| {
                 let theme = ui.global::<crate::Theme>();
-                (theme.get_touch(), theme.get_list_gap())
+                (theme.get_list_row(), theme.get_list_gap())
             });
             return grid::list_layout(&self.params, groups, width, row, gap, &|i| self.control(i));
         }

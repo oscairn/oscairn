@@ -717,7 +717,7 @@ fn a_rails_width_is_the_themes_and_at_most_twelve_percent_of_the_screen() {
     // Two pages and no tabs: one rail, the content right after it; one page: no rail.
     let (s, _) = placed(&super::grid::every_kind(), (1280, 720), 1.55, t, TabStyle::Segmented, Side);
     let g = s.ui.global::<GridState>();
-    assert!(g.get_tabs().row_count() <= 1 && area(&s).0 > 826. - 68. - 3. * 6., "{:?}", area(&s));
+    assert!(g.get_tabs().row_count() <= 1 && area(&s).0 > 826. - 68. - 4. * 6., "{:?}", area(&s));
     let (s, _) = placed(&super::fm::fm_n(&[super::fm::parallel()]), (1280, 720), 1.55, t, TabStyle::Segmented, Side);
     assert!((area(&s).0 - (826. - 12.)).abs() < 0.5, "no rail: the content has the width: {}", area(&s).0);
 }

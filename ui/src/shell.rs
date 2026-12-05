@@ -1296,12 +1296,18 @@ impl App {
                 scroll_knobs(list.get_total() * 1000 > list.get_rows_view(), count)
             }
             Screen::Setlist => {
+                // SetlistState.count is slots, rows-view thousandths of a row: compare rows, a grid row
+                // holding `columns` slots (setlist.slint's own `long`).
                 let list = ui.global::<crate::SetlistState>();
-                scroll_knobs(list.get_count() * 1000 > list.get_rows_view(), count)
+                let across = if list.get_grid() { list.get_columns().max(1) } else { 1 };
+                let rows = (list.get_count().max(0) as usize).div_ceil(across as usize);
+                scroll_knobs(rows as i32 * 1000 > list.get_rows_view(), count)
             }
             Screen::Controls => {
+                // ControlsState.total is the content's height in pixels, as area-height is: the list is
+                // longer than the view when the content is taller than the area (controls.slint's own `long`).
                 let list = ui.global::<crate::ControlsState>();
-                scroll_knobs(list.get_total() as f32 * list.get_control_pitch() > list.get_area_height(), count)
+                scroll_knobs(list.get_total() as f32 > list.get_area_height(), count)
             }
             Screen::Params => self.params.knob_labels(count),
             _ => vec![String::new(); count],

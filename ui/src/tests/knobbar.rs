@@ -99,48 +99,61 @@ fn the_real_profiles_name_their_screen_knobs() {
 
 // Each screen fills the bar: the Library, the Settings lists, the Setlist and the Controls show the
 // up and down arrows above the knobs that scroll their lists, and nothing above the unused ones; a
-// screen with no list (Home) and a parameter page with nothing to show leave every knob blank.
+// screen with no list (Home) and a parameter page with nothing to show leave every knob blank. The
+// view sizes are the ones the screens really lay out at this window, not a figure chosen to pass: a
+// list is scrolled when it is longer than the view the screen itself holds.
 #[test]
 fn each_screen_names_what_its_knobs_do_at_both_placements() {
     for edge in ["bottom", "right"] {
-        let f = shell(&format!("labels-{edge}"), edge);
-        let ui = &f.screen.ui;
-        let knobs = ui.global::<ScreenKnobs>();
-        let count = knobs.get_count() as usize;
-
-        shell::goto(S::Home);
-        assert_eq!(labels(ui), blank(count), "{edge}: Home has no screen knobs to name");
-
-        shell::goto(S::Library);
-        ui.global::<crate::PartState>().set_total(100);
-        ui.global::<crate::PartState>().set_rows_view(1000);
-        shell::knobs_again();
+        let mut f = shell(&format!("labels-{edge}"), edge);
+        let count = f.screen.ui.global::<ScreenKnobs>().get_count() as usize;
         let mut want = arrows();
         want.resize(count, String::new());
-        assert_eq!(labels(ui), want, "{edge}: the Library's list scrolls");
 
-        shell::goto(S::Settings);
-        ui.global::<crate::PartState>().set_total(100);
-        ui.global::<crate::PartState>().set_rows_view(1000);
-        shell::knobs_again();
-        assert_eq!(labels(ui), want, "{edge}: the Settings list scrolls");
+        shell::goto(S::Home);
+        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: Home has no screen knobs to name");
 
+        // The Library and the Settings list: rows-view is thousandths of a row, total is rows.
+        for screen in [S::Library, S::Settings] {
+            shell::goto(screen);
+            f.screen.frame(); // the list lays out and holds its real view
+            let view = f.screen.ui.global::<crate::PartState>().get_rows_view() / 1000;
+            let view = view.max(1);
+            f.screen.ui.global::<crate::PartState>().set_total(view + 1);
+            shell::knobs_again();
+            assert_eq!(labels(&f.screen.ui), want, "{edge}: the {screen:?} list is longer than its view");
+            f.screen.ui.global::<crate::PartState>().set_total(view);
+            shell::knobs_again();
+            assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the {screen:?} list fits its view");
+        }
+
+        // The Setlist: count is slots, rows-view thousandths of a row; a grid row holds `columns` slots.
         shell::goto(S::Setlist);
-        ui.global::<crate::SetlistState>().set_count(100);
-        ui.global::<crate::SetlistState>().set_rows_view(1000);
+        f.screen.frame();
+        let list = f.screen.ui.global::<crate::SetlistState>();
+        let across = if list.get_grid() { list.get_columns().max(1) } else { 1 } as usize;
+        let rows_fit = (list.get_rows_view() / 1000).max(1) as usize;
+        f.screen.ui.global::<crate::SetlistState>().set_count((rows_fit * across + 1) as i32);
         shell::knobs_again();
-        assert_eq!(labels(ui), want, "{edge}: the Setlist's slots scroll");
+        assert_eq!(labels(&f.screen.ui), want, "{edge}: the Setlist is longer than its view");
+        f.screen.ui.global::<crate::SetlistState>().set_count((rows_fit * across) as i32);
+        shell::knobs_again();
+        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the Setlist fits its view");
 
+        // The Controls: total is the content's height in pixels, as area-height is.
         shell::goto(S::Controls);
-        ui.global::<crate::ControlsState>().set_total(100);
-        ui.global::<crate::ControlsState>().set_area_height(100.);
-        ui.global::<crate::ControlsState>().set_control_pitch(10.);
+        f.screen.frame();
+        let area = f.screen.ui.global::<crate::ControlsState>().get_area_height();
+        f.screen.ui.global::<crate::ControlsState>().set_total(area.ceil() as i32 + 1);
         shell::knobs_again();
-        assert_eq!(labels(ui), want, "{edge}: the Controls list scrolls");
+        assert_eq!(labels(&f.screen.ui), want, "{edge}: the Controls list is longer than its view");
+        f.screen.ui.global::<crate::ControlsState>().set_total(area.floor() as i32);
+        shell::knobs_again();
+        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the Controls list fits its view");
 
         shell::goto(S::Params);
         shell::knobs_again();
-        assert_eq!(labels(ui), blank(count), "{edge}: no plugin page is open");
+        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: no plugin page is open");
     }
 }
 

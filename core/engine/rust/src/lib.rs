@@ -13,7 +13,6 @@ mod notes;
 mod route;
 mod run;
 mod work;
-#[cfg(unix)]
 mod worker;
 
 use audio::{Audio, Bus};

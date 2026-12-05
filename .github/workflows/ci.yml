@@ -538,14 +538,15 @@ jobs:
 
   worker-replay:
     # #23 stage 2: the Rust plugin worker as oscairn-plugin-worker for every worker test, and the transcripts those tests
-    # record replayed against the C++ and the Rust worker at once (core/engine/rust/src/worker/replay.rs).
+    # record replayed against the C++ and the Rust worker at once (core/engine/rust/src/worker/replay.rs). Windows builds
+    # what the windows job does of the plugin host (OSCAIRN_POSIX_HOST off): the worker's own tests, two of them recorded.
     name: Rust worker (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -555,11 +556,25 @@ jobs:
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja
+      - name: MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Ninja (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v ninja || choco install ninja -y --no-progress
       - name: Install Rust 1.95.0 (samplepack's pinned release)
+        shell: bash
         run: tools/install-rust.sh
       - name: Build
+        if: runner.os != 'Windows'
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_RUST_WORKER=ON -DOSCAIRN_WORKER_TRANSCRIPT=ON
+          cmake --build build
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_RUST_WORKER=ON -DOSCAIRN_WORKER_TRANSCRIPT=ON
           cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'

@@ -65,6 +65,10 @@ export component Shell inherits Window {
     out property <length> settings-rail-need: settings.rail-need;
     out property <float> settings-rail-fit: settings.rail-fit;
     out property <length> content-top: Theme.bar-height + (root.engine != "" ? Theme.touch : 0px); // the banner takes its own room
+    // The content area ends where the bar of what the screen's knobs do begins on its edge (knobbar.slint):
+    // the screens are shorter by the bar's thickness on that edge when it is shown, so it hides no footer.
+    out property <length> content-bottom: root.height - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.bottom ? Theme.touch : 0px);
+    out property <length> content-right: root.width - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.right ? Theme.touch : 0px);
     out property <int> actions-mode: bar.actions-mode;
     out property <int> meters-mode: bar.meters-mode;
     out property <int> home-columns: home.columns;
@@ -93,73 +97,73 @@ export component Shell inherits Window {
     }
     home := Home {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 0;
     }
     setlist := Setlist {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 1;
     }
     out property <length> setlist-bar-w: setlist.bar-w;
     Play {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 3;
     }
     // The Library's tabs, and the shared list screen in the area they leave.
     library := Library {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 13;
     }
     // The Settings app's tabs, the same way.
     settings := Settings {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 14;
     }
     list := Part {
         list-only: root.screen == 13 && LibraryState.list-only;
         x: root.screen == 14 ? settings.content-x - Theme.margin : root.screen == 13 ? library.content-x - Theme.margin : 0px;
         y: root.content-top + (root.screen == 14 ? settings.content-y - Theme.margin : root.screen == 13 ? library.content-y - Theme.margin : 0px);
-        width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : parent.width;
-        height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : parent.height - root.content-top;
+        width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : root.content-right;
+        height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : root.content-bottom - root.content-top;
         visible: (root.screen >= 4 && root.screen <= 6) || root.screen == 8 || root.screen == 13 || root.screen == 14 || root.screen == 15 || root.screen == 16;
     }
     Parts {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 9;
     }
     Mixer {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 10;
     }
     Controls {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 11;
     }
     Routing {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 12;
     }
     Grid {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 7;
     }
     // The bar of what the screen's knobs do, on the edge the device's knobs are on (the profile's

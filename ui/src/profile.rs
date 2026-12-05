@@ -55,7 +55,7 @@ pub struct Profile {
     pub panel_map: String,
     /// The device's control groups (`controls`): what the knob row follows (knobs.rs).
     pub controls: Vec<crate::knobs::Group>,
-    /// `screens[0].screenKnobs`: the knobs beside the screen and the edge the bar that names what they
+    /// `screenKnobs`: the knobs beside the screen and the edge the bar that names what they
     /// do sits on; None: the device has none (and a computer never does).
     pub screen_knobs: Option<ScreenKnobs>,
     /// `audio.device`: the profile fixes the audio device and its channels, so Settings has no Audio page to offer.
@@ -92,7 +92,7 @@ impl Profile {
             return Err("not an Oscairn profile".into());
         }
         let screen = &doc["screens"][0];
-        let screen_knobs = screen["screenKnobs"].as_object().map(|k| ScreenKnobs {
+        let screen_knobs = doc["screenKnobs"].as_object().map(|k| ScreenKnobs {
             count: k.get("count").and_then(Value::as_u64).unwrap_or(0) as usize,
             edge: if k.get("edge").and_then(Value::as_str) == Some("right") { Edge::Right } else { Edge::Bottom },
         });

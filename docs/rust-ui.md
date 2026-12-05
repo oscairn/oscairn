@@ -699,7 +699,7 @@ as proportions of the width, not fixed pixels.
 
 `ui/slint/knobbar.slint`, `ScreenKnobs` in `ui/src/shell.rs`: a bar along one edge of the screen
 that names what each of the device's screen knobs (the knobs or encoders beside the display) does on
-the screen shown, so the player never has to guess. The profile's `screens[0].screenKnobs` says how
+the screen shown, so the player never has to guess. The profile's top-level `screenKnobs` says how
 many there are and which edge the bar sits on (the FANTOM-07's six under the screen, `bottom`; the
 Kick's four at the right, `right`); a profile without it shows no bar, as a computer does. It is a
 display, not a touch target: the knobs are the device's own, and the dial scrolls the lists with a

@@ -11,7 +11,7 @@ use crate::{KnobEdge, ScreenKnobs};
 /// A shell on a profile whose only screen field is `screenKnobs` (count 6, `edge`).
 fn shell(name: &str, edge: &str) -> Fixture {
     let path = std::env::temp_dir().join(format!("oscairn-ui-knobbar-{name}-{}-{}.json", edge, std::process::id()));
-    std::fs::write(&path, format!(r#"{{"format":"oscairn.profile","screens":[{{"screenKnobs":{{"count":6,"edge":"{edge}"}}}}]}}"#)).unwrap();
+    std::fs::write(&path, format!(r#"{{"format":"oscairn.profile","screenKnobs":{{"count":6,"edge":"{edge}"}}}}"#)).unwrap();
     let mut f = Fixture::on(name, Some(path.to_str().unwrap()));
     f.reopened();
     let _ = std::fs::remove_file(&path);
@@ -55,12 +55,46 @@ fn the_bar_follows_the_profiles_screen_knobs() {
     assert_eq!(ui.get_knob_bar_h() + ui.get_content_top(), 720., "down to the window's foot");
 }
 
-// A device without screen knobs (the profile says nothing) shows no bar at all.
+// A device without screen knobs (the profile says nothing, as a computer's does) shows no bar at all.
 #[test]
 fn a_device_without_screen_knobs_shows_no_bar() {
-    let f = Fixture::new("knobbar-none");
+    let f = Fixture::on("knobbar-none", None);
     assert_eq!(f.screen.ui.global::<ScreenKnobs>().get_count(), 0);
     assert!(!f.screen.ui.get_knob_bar_shown(), "no bar");
+}
+
+// The content area leaves room for the bar: it ends where the bar begins on the bar's edge, so the bar hides
+// no footer or count line. Without the bar the content is the whole window under the top bar.
+#[test]
+fn the_content_area_leaves_room_for_the_bar() {
+    let bottom = shell("room-bottom", "bottom");
+    let ui = &bottom.screen.ui;
+    assert_eq!(ui.get_content_bottom() + ui.get_knob_bar_h(), 720., "the content ends where the bottom bar begins");
+    assert_eq!(ui.get_content_right(), 1280., "a bottom bar takes no width");
+
+    let right = shell("room-right", "right");
+    let ui = &right.screen.ui;
+    assert_eq!(ui.get_content_right() + ui.get_knob_bar_w(), 1280., "the content ends where the right bar begins");
+    assert_eq!(ui.get_content_bottom(), 720., "a right bar takes no height");
+
+    // No bar (a computer's profile): the content is the whole window under the top bar.
+    let f = Fixture::on("room-none", None);
+    assert_eq!(f.screen.ui.get_content_bottom(), 720., "no bar: the content reaches the foot");
+    assert_eq!(f.screen.ui.get_content_right(), 1280., "no bar: the content reaches the right");
+}
+
+// The real profiles put `screenKnobs` at the top level, not inside `screens[0]`: the FANTOM-07 has six
+// knobs under the screen (the bar at the bottom), the Kick four at the right. A profile read from the
+// wrong place showed no bar on either, so this loads the files the build ships.
+#[test]
+fn the_real_profiles_name_their_screen_knobs() {
+    for (id, count, edge) in [("fantom-07", 6, KnobEdge::Bottom), ("kick", 4, KnobEdge::Right)] {
+        let f = Fixture::on(&format!("knobbar-{id}"), Some(id));
+        let knobs = f.screen.ui.global::<ScreenKnobs>();
+        assert_eq!(knobs.get_count(), count, "{id}: the profile's count");
+        assert!(knobs.get_edge() == edge, "{id}: the profile's edge");
+        assert!(f.screen.ui.get_knob_bar_shown(), "{id}: the bar is shown");
+    }
 }
 
 // Each screen fills the bar: the Library, the Settings lists, the Setlist and the Controls show the

@@ -231,6 +231,9 @@ int main(int argc, char** argv)
         if (a && b && a->second != b->second)
             for (size_t k = 0; k < std::min(a->second.size(), b->second.size()); ++k)
                 if (a->second[k] != b->second[k]) { std::fprintf(stderr, "  first at byte %zu\n", k); break; }
+        // A text item (state.ttl) is shown whole, so a run on another machine says what it wrote.
+        if (b && b->second.size() <= 4096 && std::all_of(b->second.begin(), b->second.end(), [](char c) { return c == '\t' || c == '\n' || (c >= ' ' && c < 0x7f); }))
+            std::fprintf(stderr, "  run's bytes:\n%s\n  (end)\n", b->second.c_str());
         ++failures;
     }
     if (failures) return 1;

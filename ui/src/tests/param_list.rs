@@ -319,3 +319,34 @@ fn a_touch_primary_device_keeps_touch_target_rows() {
     let (s, _p) = open_on(&grouped(), 1.55, false);
     assert!(rows(&s).iter().all(|r| r.h < s.ui.global::<crate::Theme>().get_touch()), "compact rows on the FANTOM's profile");
 }
+
+// A rail's selected tab reaches a margin past the rail's edge (slint/theme.slint Rail's `reach`), so the content leaves
+// the theme's margin after the rails as well: the list starts a margin to the right of the rail, not on it (#430). The
+// gap is measured in the drawn pixels between the rail's fill and the content, at the FANTOM's size and at 1.
+#[test]
+fn the_content_starts_a_margin_after_the_rail() {
+    for (size, scale) in SIZES {
+        let (s, _p) = open(&grouped(), scale);
+        let t = s.ui.global::<crate::Theme>();
+        let bg = t.get_background();
+        let tab = t.get_tab_on();
+        // A row inside the first tab, below the bar, the content's margin and the first heading.
+        let y = ((t.get_bar_height() + t.get_margin() + 28. + t.get_list_row() * 0.5) * scale).round() as usize;
+        let at = |x: usize| {
+            let p = s.pixels[y * s.w + x];
+            (p.r, p.g, p.b) == (bg.red(), bg.green(), bg.blue())
+        };
+        let ink = |x: usize| {
+            let p = s.pixels[y * s.w + x];
+            (p.r, p.g, p.b) == (tab.red(), tab.green(), tab.blue())
+        };
+        // The rail's fill ends at the selected tab's reach; the content starts after the background that follows it.
+        let rail = (0..s.w).rev().find(|&x| ink(x)).unwrap_or(0);
+        let gap = (rail + 1..s.w).take_while(|&x| at(x)).count();
+        let want = t.get_margin() * scale;
+        assert!(gap as f32 >= want - 2., "{size}: the rail's fill ends at {rail} and the content starts at {}, a gap of {gap} px, want at least {want:.1}", rail + 1 + gap);
+        if size == "fantom" {
+            shot(&s, "tabgap-fantom");
+        }
+    }
+}

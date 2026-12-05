@@ -756,6 +756,11 @@ fn worker_record() {
 fn folders(recorded: &str, current: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut pairs: Vec<(Vec<u8>, Vec<u8>)> =
         recorded.split('|').zip(current.split('|')).map(|(a, b)| (a.trim().as_bytes().to_vec(), b.trim().as_bytes().to_vec())).collect();
+    // Windows: a plugin's path as the worker describes it is the extended form (\\?\D:\a\...), not CMake's D:/a/...
+    let extended = |p: &[u8]| [&br"\\?\"[..], &p.iter().map(|&c| if c == b'/' { b'\\' } else { c }).collect::<Vec<u8>>()].concat();
+    let drive = |p: &[u8]| p.get(1..3) == Some(&b":/"[..]);
+    let more: Vec<_> = pairs.iter().filter(|(a, b)| drive(a) && drive(b)).map(|(a, b)| (extended(a), extended(b))).collect();
+    pairs.extend(more);
     pairs.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
     pairs
 }

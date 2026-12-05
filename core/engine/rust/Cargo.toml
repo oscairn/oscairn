@@ -13,6 +13,10 @@ oscairn-clap-host = { path = "../../clap-host/rust" }
 clap-sys = { path = "../../clap-host/rust/vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "../../clap-host/rust/vendor/oscairn-clap-sys" }
 
+[features]
+# The Rust worker host's transcript recorder (worker_host/transcript.rs), only for CMake's OSCAIRN_WORKER_TRANSCRIPT build.
+transcript = []
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

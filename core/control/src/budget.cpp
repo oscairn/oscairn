@@ -412,6 +412,20 @@ namespace oscairn
         return n;
     }
 
+    uint64_t Session::preparedMemory(const Prepared& p) const
+    {
+        uint64_t n = 0;
+        for(const auto& [node, name] : p.names) if(p.next->contains(node)) n += nodeCost(*p.next, node).memory;
+        return n;
+    }
+
+    uint64_t Session::preparedMoreMemory() const
+    {
+        uint64_t n = 0;
+        for(const auto& p : preparedMore_) n += preparedMemory(*p);
+        return n;
+    }
+
     uint64_t Session::committedMemory() const
     {
         uint64_t n = 0;
@@ -423,8 +437,9 @@ namespace oscairn
 
     // Opportunistic data fills what is neither reserved by a running app nor committed, up to the
     // margin; the closed always-available apps' reservations included. Let go least likely needed
-    // first. shortcut: the opportunistic items built are instances kept warm (order 2) and a next entry
-    // prepared to cut (order 4); the sample file cache is the kernel's, entries further ahead are not kept yet.
+    // first. shortcut: the opportunistic items built are instances kept warm (order 2), the further
+    // entries prepared ahead (issue 475, farthest first) and a next entry prepared to cut (order 4);
+    // the sample file cache is the kernel's.
     void Session::evictOpportunistic()
     {
         if(!memoryClasses()) return;
@@ -433,8 +448,15 @@ namespace oscairn
         // Order 2: instances kept warm (RFC 0021), least recently used first.
         const auto next = prepared_ && preparedOpportunistic_ ? preparedMemory() : 0;
         uint64_t bytes = warmMemory();
-        letGo([&](const Free& w) { if(bytes + next <= room) return false; bytes -= std::min(bytes, w.host->residentBytes()); return true; });
-        if(!next || next + warmMemory() <= room) return;
+        const auto more = preparedMoreMemory();
+        letGo([&](const Free& w) { if(bytes + more + next <= room) return false; bytes -= std::min(bytes, w.host->residentBytes()); return true; });
+        // The further entries prepared ahead, the farthest first (the back of the list), beside what is still kept warm.
+        while(!preparedMore_.empty() && warmMemory() + preparedMoreMemory() + next > room)
+        {
+            std::fprintf(stderr, "oscairn: let go of a further entry prepared ahead: its memory is needed\n");
+            preparedMore_.pop_back();
+        }
+        if(!next || next + warmMemory() + preparedMoreMemory() <= room) return;
         std::fprintf(stderr, "oscairn: let go of the next entry prepared to cut: its memory is needed\n");
         prepared_.reset(); preparedOpportunistic_ = false;
     }
@@ -445,6 +467,13 @@ namespace oscairn
         {
             std::fprintf(stderr, "oscairn: memory short: let go of %zu plugin instances kept warm\n", warm_.size());
             letGo([](const Free&) { return true; });
+            return true;
+        }
+        // The further entries prepared ahead (issue 475), the farthest first.
+        if(!preparedMore_.empty())
+        {
+            std::fprintf(stderr, "oscairn: memory short: let go of a further entry prepared ahead\n");
+            preparedMore_.pop_back();
             return true;
         }
         if(!prepared_) return false;
@@ -705,7 +734,7 @@ namespace oscairn
         m.reserved = memoryClasses() ? reservedMemory() : 0;
         m.share = memoryCeiling();
         m.committed = committedMemory();
-        m.opportunistic = (prepared_ && preparedOpportunistic_ ? preparedMemory() : 0) + warmMemory();
+        m.opportunistic = (prepared_ && preparedOpportunistic_ ? preparedMemory() : 0) + preparedMoreMemory() + warmMemory();
         m.available = budget_.available; m.systemAvailable = systemAvailable();
         m.running = running_; m.alwaysAvailable = alwaysAvailable_; m.shell = shell_;
         m.nextPrepared = prepared_ != nullptr; m.nextCommitted = prepared_ && !preparedOpportunistic_;

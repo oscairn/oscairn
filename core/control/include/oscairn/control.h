@@ -416,6 +416,21 @@ namespace oscairn
         // still prepared, as opportunistic data let go first, when free memory allows. Empty: lets go of the
         // prepared one; preparing another or loading any other Performance does too.
         virtual bool preparePerformance(const std::string& directory) = 0;
+        // Several Performances prepared ahead at once (issue 475), the list the UI gives, nearest
+        // first: the first is the committed next entry as above, the rest are held as opportunistic
+        // data, the farthest given up first. The list is the neighbor set: an entry it does not name
+        // is no longer a neighbor and is let go, and an open takes the entry that matches it and lets
+        // the rest go. An entry that would not fit beside what is committed and held so far is not
+        // prepared, nor any after it. Returns, for each, whether it is held prepared. Default: one at a time.
+        virtual std::vector<bool> preparePerformances(const std::vector<std::string>& directories) {
+            std::vector<bool> held; for(const auto& d : directories) held.push_back(preparePerformance(d)); return held;
+        }
+        // Whether each Performance is warm (issue 475): held prepared above, or the open one, whose
+        // instances are resident while it plays. Only what an open would really reuse: a prepared
+        // entry read from a folder saved over since is not warm, and an open of it reads it again.
+        virtual std::vector<bool> performanceWarmth(const std::vector<std::string>& directories) const {
+            (void)directories; return std::vector<bool>(directories.size(), false);
+        }
         // The Performance's own details (format 3's info block, RFC 0021): saved with it, read
         // by the library. The ID is made on the first save and kept.
         // color: "#rrggbb", or empty for none; how lists and setlists show it.
@@ -887,6 +902,10 @@ namespace oscairn
         virtual void setSceneScope( uint32_t scene, uint32_t scope ) = 0; // Scene::Kind bits
         // How selecting it moves there (parts.h): glide in milliseconds (at most a minute), curve, launch.
         virtual void setSceneTransition( uint32_t scene, uint32_t glide, Scene::Curve curve, Scene::Launch launch ) = 0;
+        // The tempo a scene sets when recalled (issue #471): none leaves the tempo alone; a value
+        // with `length` 0 is instant, over `length` seconds, or, when negative, over `-length`
+        // beats, along `curve`.
+        virtual void setSceneTempo( uint32_t scene, std::optional<double> tempo, double length, Transport::TempoCurve curve ) = 0;
         // The plugin parameters scenes never touch (a sample's tuning, a level set by ear); scenes
         // touch every other automatable one. One taken back gets its current value in every scene.
         virtual void setSceneUntouched( const std::vector<SceneParameter>& parameters ) = 0;
@@ -926,6 +945,11 @@ namespace oscairn
 
         virtual void setPlaying( bool playing ) = 0;
         virtual void setTempo( double bpm ) = 0;
+        // A tempo change that glides from the tempo now to `bpm` over `length` seconds (or, when
+        // `length` is negative, over `-length` beats), along `curve`. The transport moves the
+        // tempo sample by sample and carries the per-sample change to plugins in `tempo_inc`;
+        // with MIDI clock as the source the incoming clock wins and the ramp is off.
+        virtual void rampTempo( double bpm, double length, Transport::TempoCurve curve ) = 0;
         virtual void setClockSource( Transport::ClockSource source ) = 0;
         virtual Transport::ClockSource clockSource() const = 0;
         // RFC 0012 step 2: MIDI clock (24 a beat), Start, Stop, Continue and Song Position from the
@@ -1123,6 +1147,11 @@ namespace oscairn
         virtual void recordDelete( uint32_t take ) = 0;
         virtual void recordRename( uint32_t take, const std::string& name ) = 0;
         virtual void recordPlay( uint32_t take ) = 0;
+        // A Settings-level option (issue #471): keep the current tempo when switching
+        // Performances, so a live set stays at one tempo. Saved in the engine's config; a
+        // Performance's own `transport.tempo` is the default when it is off.
+        virtual void setKeepTempo( bool keep ) = 0;
+        virtual bool keepTempo() const = 0;
     };
 
     // RFC 0011's target editor: target `target` of control `macro` starts (or ends) where its

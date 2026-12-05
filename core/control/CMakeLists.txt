@@ -86,6 +86,14 @@ add_test(NAME control-session COMMAND oscairn-session-test
     $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
 set_tests_properties(control-session PROPERTIES TIMEOUT 30)
 
+# Issue #471: a scene's optional tempo, a tempo ramp request, and keep-tempo across a switch.
+add_executable(oscairn-tempo-control-test tests/tempo_control.cpp)
+target_include_directories(oscairn-tempo-control-test PRIVATE ../clap-host/tests ../plugin-host/src)
+target_link_libraries(oscairn-tempo-control-test PRIVATE oscairn_control oscairn_control_json)
+target_compile_options(oscairn-tempo-control-test PRIVATE "${oscairn_warnings}")
+add_test(NAME control-tempo COMMAND oscairn-tempo-control-test)
+set_tests_properties(control-tempo PROPERTIES TIMEOUT 60)
+
 # RFC 0045's timing report: one stalled block in a worker, and each part of it apart.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oscairn-tick-signal-test tests/tick_signal.cpp)
@@ -418,6 +426,12 @@ set_tests_properties(control-performance PROPERTIES TIMEOUT 60)
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize")
     set_tests_properties(control-performance PROPERTIES TIMEOUT 600) # 58 to 59 s in CI's ThreadSanitizer job
 endif()
+# Issue 475, engine part: Performances prepared ahead in a list, used by the open that matches them.
+add_executable(oscairn-warmth-test tests/warmth.cpp)
+target_include_directories(oscairn-warmth-test PRIVATE ../clap-host/tests)
+target_link_libraries(oscairn-warmth-test PRIVATE oscairn_control_json)
+add_test(NAME control-warmth COMMAND oscairn-warmth-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(control-warmth PROPERTIES TIMEOUT 60)
 # The Performance-switch tests load and render many instances; a sanitizer slows that several
 # times over (control-performance-switch-workers took 183 s in a local ThreadSanitizer build).
 set(switch_timeout 120)

@@ -50,22 +50,25 @@ def main(tool):
             made[name] = (key_id, public)
 
         # A signed archive: one CLAP build for linux-arm64, signed by the publisher, and the whole.
-        def archive(path, signed=True, key="publisher", plugin="com.example.organ", content=b"not really a plugin", absent=None):
+        def archive(path, signed=True, key="publisher", plugin="com.example.organ", content=b"not really a plugin", absent=None, package=None, build_signed=True, version="2.1.0"):
             build = temp / "Organ.clap"
             build.write_bytes(content)
             Path(str(build) + ".sig").unlink(missing_ok=True)
-            out = run(tool, "build", keys / f"{key}.key", "clap", plugin, "2.1.0", "linux-arm64", build)
-            assert out.returncode == 0, out.stderr
-            digest = out.stdout.split()[5]
+            if build_signed:
+                out = run(tool, "build", keys / f"{key}.key", "clap", plugin, "2.1.0", "linux-arm64", build)
+                assert out.returncode == 0, out.stderr
+                digest = out.stdout.split()[5]
+            else:
+                digest = hashlib.sha256(content).hexdigest()
             inside = f"Plugins/clap/{plugin}@2.1.0/linux-arm64/Organ.clap"
             copying = b"GNU GENERAL PUBLIC LICENSE\n"
             manifest = {
-                "format": "oscairn.library", "version": 3, "id": plugin, "name": "Example Organ", "kind": "plugin",
+                "format": "oscairn.library", "version": 3, "id": package or plugin, "name": "Example Organ", "kind": "plugin",
                 "license": "GPL-3.0-or-later", "source": SOURCE,
                 "items": [],
-                "plugins": [{"format": "clap", "id": plugin, "version": "2.1.0", "name": "Example Organ", "builds": [
+                "plugins": [{"format": "clap", "id": plugin, "version": version, "name": "Example Organ", "builds": [
                     {"platform": "linux-arm64", "path": inside, "sha256": digest,
-                     "signatures": json.loads(Path(str(build) + ".sig").read_text()) if signed else []}] +
+                     "signatures": json.loads(Path(str(build) + ".sig").read_text()) if signed and build_signed else []}] +
                     ([{"platform": absent, "path": inside.replace("linux-arm64", absent), "sha256": digest, "signatures": []}] if absent else [])}],
                 "files": {inside: hashlib.sha256(build.read_bytes()).hexdigest(), "Licenses/COPYING": hashlib.sha256(copying).hexdigest()},
             }
@@ -242,6 +245,21 @@ def main(tool):
         partial = archive(temp / "partial.olib", signed=False, absent="windows-x86_64").read_bytes()
         refused(dict(release, archive=dict(release["archive"], sha256=hashlib.sha256(partial).hexdigest(), size=len(partial))),
                 "leaves out the windows-x86_64 build", "an archive leaving out a build is refused as a submission", partial)
+        # A plugin ID with a space: `oscairn-sign verify` prints the ID as it is, so its `build`
+        # line has more words than a fixed count and the build was dropped from the report; with no
+        # `exportDownload` nothing else counts the builds, so the unsigned build was published.
+        spaced = archive(temp / "spaced.olib", plugin="com.example.bad id", package="com.example.organ", build_signed=False).read_bytes()
+        (repo / "repository-config.json").write_text(json.dumps({k: v for k, v in config.items() if k != "exportDownload"}))
+        refused(dict(release, platforms=[], archive=dict(release["archive"], sha256=hashlib.sha256(spaced).hexdigest(), size=len(spaced))),
+                "holds a space or a control character", "an unsigned build whose plugin ID holds a space is refused", spaced)
+        (repo / "repository-config.json").write_text(json.dumps(config))
+        # A version holding a line break: the rest of the version, printed as it is, makes a build line
+        # of its own that names the publisher's key as the signer of a build nobody signed.
+        forged = archive(temp / "forged.olib", version=f"2.1.0 linux-arm64 {made['publisher'][0]}\nx", build_signed=False).read_bytes()
+        (repo / "repository-config.json").write_text(json.dumps({k: v for k, v in config.items() if k != "exportDownload"}))
+        refused(dict(release, platforms=[], archive=dict(release["archive"], sha256=hashlib.sha256(forged).hexdigest(), size=len(forged))),
+                "holds a space or a control character", "a version that forges a build line is refused", forged)
+        (repo / "repository-config.json").write_text(json.dumps(config))
 
         # A package keeps its publisher, and publisher IDs do not nest: the owner of `io.github`
         # cannot publish a new release of `io.github.alice.synth`, whose releases come from

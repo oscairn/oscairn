@@ -343,8 +343,9 @@ sidebar and no footer.
   menu of three submenus: **Setlist** (New setlist..., Rename..., Tags..., Color, Duplicate, Delete...), **Bank** (New bank,
   Rename..., Move earlier, Move later, Delete...) and **Slots** (Add a Performance..., Add an empty slot, Move up, Move down,
   Remove). Names and tags are asked on the keyboard, a delete of a setlist or of a bank that holds slots is asked first. Slot
-  entries act on the slot under the cursor, else the last one the cursor or a tap was on; Add puts the Performance (chosen by name
-  from the library's) last in the bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
+  entries act on the slot under the cursor, else the last one the cursor or a tap was on in the bank shown (a bank turn leaves
+  it behind, and no slot of another bank is acted on); Add puts the Performance (chosen by name from the library's) last in the
+  bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
   show is lost), saves it whole with `setlists.save`, then asks for the setlists and the setlist again and shows it with the cursor
   where the edit left it; a new setlist is a save of a document with no id and one empty bank, a duplicate is `library.copy`, a
   delete `library.delete`; an engine refusal is said in the top bar. Adding a Performance to a setlist from the Library

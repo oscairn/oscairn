@@ -320,6 +320,8 @@ namespace oscairn
                 auto index=[](const auto& names,const std::string& name){const auto at=std::find(names.begin(),names.end(),name);return at==names.end()?0:int(at-names.begin());};
                 scene.curve=Scene::Curve(index(sceneCurves,std::string(string(field(s,"curve")))));
                 scene.launch=Scene::Launch(index(sceneLaunches,std::string(string(field(s,"launch")))));
+                if(detail::member(s,"tempo"))scene.tempo=number(field(s,"tempo"));
+                if(detail::member(s,"tempoLength")){scene.tempoLength=number(field(s,"tempoLength"));scene.tempoCurve=Transport::TempoCurve(index(tempoCurves,std::string(string(field(s,"tempoCurve")))));}
                 for(auto k:array(field(s,"scope"))){const auto name=std::string(string(k));const auto at=std::find(sceneKinds.begin(),sceneKinds.end(),name);if(at!=sceneKinds.end())scene.scope|=1u<<(at-sceneKinds.begin());}
                 for(auto n:array(field(s,"off")))scene.off.push_back(static_cast<NodeId>(integer(n)));
                 for(auto r:array(field(s,"offWires")))scene.offWires.push_back(ref(r));
@@ -617,6 +619,14 @@ namespace oscairn
         Control::Signer signer(V s){return {string(field(s,"kind")),string(field(s,"name")),string(field(s,"version")),string(field(s,"platform")),string(field(s,"status")),string(field(s,"key")),string(field(s,"keyName")),string(field(s,"publicKey"))};}
         std::vector<Control::Signer> signers(V list){std::vector<Control::Signer> out;for(auto s:array(list))out.push_back(signer(s));return out;}
         std::string signing(const Control::ExportSigning& s){return s.items || s.archive?",\"sign\":{\"key\":"+quote(s.key)+",\"items\":"+(s.items?"true":"false")+",\"archive\":"+(s.archive?"true":"false")+'}':std::string();}
+    }
+    std::vector<bool> RemoteControl::preparePerformances(const std::vector<std::string>& directories) {
+        auto r=impl_->call("performance.prepare","{\"directories\":"+quoted(directories)+'}',30000);auto h=field(field(r.get(),"result"),"held");
+        std::vector<bool> held;for(auto v:array(h))held.push_back(boolean(v));return held;
+    }
+    std::vector<bool> RemoteControl::performanceWarmth(const std::vector<std::string>& directories) const {
+        auto r=impl_->call("performance.warmth","{\"directories\":"+quoted(directories)+'}',30000);auto w=field(field(r.get(),"result"),"warm");
+        std::vector<bool> warm;for(auto v:array(w))warm.push_back(boolean(v));return warm;
     }
     std::vector<std::string> RemoteControl::exportPerformance(const std::string& file,bool editedSounds,const ExportSigning& sign) {
         auto d=impl_->call("performance.export","{\"file\":"+quote(file)+",\"editedSounds\":"+(editedSounds?"true":"false")+signing(sign)+'}',120000);
@@ -1160,6 +1170,8 @@ namespace oscairn
     {try{impl_->call("pads.pressure","{\"pad\":"+std::to_string(pad)+",\"pressure\":"+encode(pressure)+'}');return true;}catch(const RpcError& e){if(e.code==-32005)return false;throw;}}
     void RemoteControl::setPlaying(bool playing){impl_->call("transport.set",std::string("{\"playing\":")+(playing?"true":"false")+'}');}
     void RemoteControl::setTempo(double bpm){impl_->call("transport.set","{\"tempo\":"+encode(bpm)+'}');}
+    void RemoteControl::rampTempo(double bpm,double length,Transport::TempoCurve curve)
+    {impl_->call("transport.set","{\"tempo\":"+encode(bpm)+",\"ramp\":"+std::string(length<0?"{\"beats\":":"{\"seconds\":")+encode(length<0?-length:length)+",\"curve\":"+quote(tempoCurves[size_t(curve)])+"}}");}
     void RemoteControl::setClockSource(Transport::ClockSource source)
     {impl_->call("transport.set","{\"clockSource\":"+quote(source==Transport::ClockSource::Internal?"internal":"midi")+'}');impl_->clock=source;}
     Transport::ClockSource RemoteControl::clockSource()const{return impl_->clock;}
@@ -1266,6 +1278,13 @@ namespace oscairn
     {
         impl_->call("scenes.transition","{\"scene\":"+std::to_string(scene)+",\"glide\":"+std::to_string(glide)+",\"curve\":"+quote(sceneCurves[size_t(curve)])+",\"launch\":"+quote(sceneLaunches[size_t(launch)])+'}');impl_->refresh();
     }
+    void RemoteControl::setSceneTempo(uint32_t scene,std::optional<double> tempo,double length,Transport::TempoCurve curve)
+    {
+        std::string body="{\"scene\":"+std::to_string(scene);
+        if(tempo)body+=",\"tempo\":"+encode(*tempo);
+        if(length!=0)body+=",\""+std::string(length<0?"beats":"seconds")+"\":"+encode(length<0?-length:length)+",\"curve\":"+quote(tempoCurves[size_t(curve)]);
+        impl_->call("scenes.tempo",body+'}');impl_->refresh();
+    }
     void RemoteControl::setSceneScope(uint32_t scene,uint32_t scope)
     {
         std::string list="[";
@@ -1366,6 +1385,8 @@ namespace oscairn
     void RemoteControl::recordDelete(uint32_t take){impl_->call("record.delete","{\"take\":"+std::to_string(take)+'}',30000);}
     void RemoteControl::recordRename(uint32_t take,const std::string& name){impl_->call("record.rename","{\"take\":"+std::to_string(take)+",\"name\":"+quote(name)+'}',30000);}
     void RemoteControl::recordPlay(uint32_t take){impl_->call("record.play","{\"take\":"+std::to_string(take)+'}',30000);}
+    void RemoteControl::setKeepTempo(bool keep){impl_->call("settings.keepTempo",std::string("{\"keep\":")+(keep?"true":"false")+'}');}
+    bool RemoteControl::keepTempo()const{auto r=impl_->call("settings.keepTempo","{}");return boolean(field(r.get(),"keep"));}
     void RemoteControl::recordStop(uint32_t take){impl_->call("record.stop","{\"take\":"+std::to_string(take)+'}');}
     namespace { std::vector<Control::Take> takesFrom(V r)
     {

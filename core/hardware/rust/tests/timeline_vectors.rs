@@ -145,7 +145,8 @@ fn script() -> String {
             bits(&mut out, map.drift_ppm());
             bits(&mut out, map.uncertainty());
             out.push('\n');
-            if (s / 128).is_multiple_of(37) { // sample() and ticks() at many points
+            if (s / 128).is_multiple_of(37) {
+                // sample() and ticks() at many points
                 let probe = ticks + rng.below(2001) as i64 - 1000;
                 out.push_str(&format!("probe {}", c));
                 u64(&mut out, s);
@@ -162,12 +163,7 @@ fn script() -> String {
             let origin = if o == 0 { Origin::Capture } else { Origin::Receive };
             let mut start = 896u64;
             while start <= 1408 {
-                let inp = Input {
-                    source: rng.below(4),
-                    sequence: rng.below(1024),
-                    ticks: clock.ticks(1000) + rng.below(257) as i64 - 128,
-                    origin,
-                };
+                let inp = Input { source: rng.below(4), sequence: rng.below(1024), ticks: clock.ticks(1000) + rng.below(257) as i64 - 128, origin };
                 let p = place(&inp, &map, start, 128, 64);
                 out.push_str(&format!("place {}", c));
                 u32(&mut out, inp.source);
@@ -180,7 +176,8 @@ fn script() -> String {
             }
         }
 
-        if c == 1 || c == 3 { // a reset, then readings again in a new generation
+        if c == 1 || c == 3 {
+            // a reset, then readings again in a new generation
             let before = map.generation();
             map.reset();
             out.push_str(&format!("reset {}", c));
@@ -286,14 +283,10 @@ fn script() -> String {
 
 #[test]
 fn timeline_vectors() {
-    let recorded = include_str!("timeline_vectors.txt");
+    let recorded = include_str!("timeline_vectors.txt").replace("\r\n", "\n"); // a Windows checkout's line ends
     let mut lines = recorded.split('\n');
     let commit = lines.next().expect("the vectors' first line is the commit they were recorded at");
-    assert!(
-        commit.len() == 40 && commit.bytes().all(|c| c.is_ascii_hexdigit()),
-        "the vectors' first line is not a commit: {:?}",
-        commit
-    );
+    assert!(commit.len() == 40 && commit.bytes().all(|c| c.is_ascii_hexdigit()), "the vectors' first line is not a commit: {:?}", commit);
     let mut expected: Vec<&str> = lines.collect();
     if expected.last() == Some(&"") {
         expected.pop();
@@ -304,13 +297,7 @@ fn timeline_vectors() {
     if actual_lines.last() == Some(&"") {
         actual_lines.pop();
     }
-    assert_eq!(
-        actual_lines.len(),
-        expected.len(),
-        "the script gave {} lines, the recording holds {}",
-        actual_lines.len(),
-        expected.len()
-    );
+    assert_eq!(actual_lines.len(), expected.len(), "the script gave {} lines, the recording holds {}", actual_lines.len(), expected.len());
     for (i, (a, e)) in actual_lines.iter().zip(expected.iter()).enumerate() {
         assert_eq!(a, e, "line {} differs from the recorded C++ output", i + 1);
     }

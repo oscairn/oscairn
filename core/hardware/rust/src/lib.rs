@@ -67,10 +67,7 @@ impl ClockMap {
     pub fn observe(&mut self, sample: u64, ticks: i64) -> bool {
         let mut continuous = true;
         if self.count_ != 0
-            && ((ticks as f64 - (self.ticks0_ + (sample.wrapping_sub(self.sample0_) as i64) as f64 * self.rate_))
-                / self.rate_)
-                .abs()
-                > self.jump_
+            && ((ticks as f64 - (self.ticks0_ + (sample.wrapping_sub(self.sample0_) as i64) as f64 * self.rate_)) / self.rate_).abs() > self.jump_
         {
             self.reset();
             continuous = false;
@@ -201,13 +198,7 @@ pub struct Placement {
 }
 
 pub fn place(inp: &Input, map: &ClockMap, start: u64, frames: u32, delay: u32) -> Placement {
-    let mut p = Placement {
-        kind: PlacementKind::InBlock,
-        offset: 0,
-        late_by: 0,
-        uncertainty: map.uncertainty(),
-        origin: inp.origin,
-    };
+    let mut p = Placement { kind: PlacementKind::InBlock, offset: 0, late_by: 0, uncertainty: map.uncertainty(), origin: inp.origin };
     let at = map.sample(inp.ticks) + delay as f64;
     if at < start as f64 {
         p.kind = PlacementKind::Late;
@@ -245,17 +236,7 @@ pub struct Output {
 
 impl Default for Output {
     fn default() -> Self {
-        Output {
-            endpoint: 0,
-            deadline: 0,
-            epoch: 0,
-            generation: 0,
-            kind: OutputKind::Data,
-            channel: 0,
-            key: 0,
-            value: 0,
-            order: 0,
-        }
+        Output { endpoint: 0, deadline: 0, epoch: 0, generation: 0, kind: OutputKind::Data, channel: 0, key: 0, value: 0, order: 0 }
     }
 }
 
@@ -367,9 +348,7 @@ impl OutputQueue {
     pub fn cancel(&mut self, generation: u32, boundary: u64, now: u64) -> u64 {
         let b = std::cmp::max(boundary, now + self.lead_ as u64);
         self.generation_ = std::cmp::max(self.generation_, generation);
-        let same_key = |a: &Output, b: &Output| {
-            a.endpoint == b.endpoint && a.channel == b.channel && a.key == b.key
-        };
+        let same_key = |a: &Output, b: &Output| a.endpoint == b.endpoint && a.channel == b.channel && a.key == b.key;
         let mut kept = 0;
         for i in 0..self.size_ as usize {
             let mut e = self.events_[i];
@@ -379,8 +358,7 @@ impl OutputQueue {
                 let mut j = 0;
                 while e.release() && !on && j < self.size_ as usize {
                     on = self.events_[j].deadline < b
-                        && (self.events_[j].kind == OutputKind::NoteOn
-                            || self.events_[j].kind == OutputKind::GateOn)
+                        && (self.events_[j].kind == OutputKind::NoteOn || self.events_[j].kind == OutputKind::GateOn)
                         && same_key(&self.events_[j], &e);
                     j += 1;
                 }
@@ -434,18 +412,10 @@ impl OutputQueue {
                         channel: (i / 128) as u8,
                         key: (i % 128) as u8,
                         epoch,
-                        kind: if self.gates_[e][i] {
-                            OutputKind::GateOff
-                        } else {
-                            OutputKind::NoteOff
-                        },
+                        kind: if self.gates_[e][i] { OutputKind::GateOff } else { OutputKind::NoteOff },
                         ..Output::default()
                     };
-                    r.kind = if self.gates_[e][i] {
-                        OutputKind::GateOff
-                    } else {
-                        OutputKind::NoteOff
-                    };
+                    r.kind = if self.gates_[e][i] { OutputKind::GateOff } else { OutputKind::NoteOff };
                     self.held_[e][i] = false;
                     self.gates_[e][i] = false;
                     release(&r);
@@ -473,16 +443,12 @@ impl OutputQueue {
     }
 
     pub fn held(&self, endpoint: u32, channel: u8, key: u8) -> bool {
-        endpoint < Self::MAX_ENDPOINTS
-            && self.held_[endpoint as usize][(channel & 15) as usize * 128 + (key & 127) as usize]
+        endpoint < Self::MAX_ENDPOINTS && self.held_[endpoint as usize][(channel & 15) as usize * 128 + (key & 127) as usize]
     }
 
     fn insert(&mut self, e: Output) {
         let mut i = self.size_ as usize;
-        while i != 0
-            && (self.events_[i - 1].deadline > e.deadline
-                || (self.events_[i - 1].deadline == e.deadline && self.events_[i - 1].order > e.order))
-        {
+        while i != 0 && (self.events_[i - 1].deadline > e.deadline || (self.events_[i - 1].deadline == e.deadline && self.events_[i - 1].order > e.order)) {
             self.events_[i] = self.events_[i - 1];
             i -= 1;
         }

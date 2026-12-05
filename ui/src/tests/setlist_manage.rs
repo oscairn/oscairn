@@ -588,3 +588,25 @@ fn a_setlist_is_exported_from_the_file_chooser() {
     f.reply(&export, json!({"result": {"exported": true, "notes": []}}));
     assert!(stops(&f)[0].text == "Night 1", "the setlist is still the one shown");
 }
+
+// A read of the same setlist with no edit (the dropdown, a reconnect) leaves the queued slot waiting: it opens once the
+// load opening answers (issue #489's remap must not drop it).
+#[test]
+fn a_queued_slot_survives_a_read_with_no_edit() {
+    let mut f = on_setlist("queue-reread", 2, "list", 1, 6);
+    shell::set_text_on_screen(false);
+    state(&f).invoke_tapped_slot(4);
+    let load = f.engine.request();
+    assert_eq!(load["params"]["id"], "p4", "{load}");
+    state(&f).invoke_tapped_slot(4); // queued
+    state(&f).invoke_tapped_stop(0);
+    shell::act(Action::Confirm(None));
+    let get = f.engine.request();
+    assert_eq!(get["method"], "setlists.get", "{get}");
+    f.reply(&get, json!({"result": {"setlist": doc("queue-reread-1", "Night 1", "list", 1, 6)}}));
+    f.reply(&load, json!({"result": {}}));
+    let next = f.engine.request();
+    assert_eq!((next["method"].as_str(), next["params"]["id"].as_str()), (Some("library.load"), Some("p4")), "{next}");
+    f.reply(&next, json!({"result": {}}));
+    quiet(&mut f);
+}

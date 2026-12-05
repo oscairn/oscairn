@@ -413,7 +413,9 @@ impl Screen {
         if opening_was.is_some() {
             self.opening_index = at(opening_was);
         }
-        self.queued = at(queued_was);
+        if queued_was.is_some() {
+            self.queued = at(queued_was); // only after a save: a read with no edit leaves the slot waiting
+        }
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) {
@@ -439,7 +441,8 @@ impl Screen {
                         self.pending = None;
                         self.focus = None;
                         if matches!(request, Request::Save(..)) {
-                            self.slot_was = None; // refused: the document is unchanged, so `current` stays where it is
+                            // refused: the document is unchanged, so `current` and the slots opening and waiting stay where they are
+                            (self.slot_was, self.opening_was, self.queued_was) = (None, None, None);
                         }
                         self.say(crate::client::refusal(&e));
                     }

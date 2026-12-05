@@ -627,8 +627,12 @@ unsafe extern "C" fn params_count<P: Plugin>(_: *const clap_plugin) -> u32 {
     P::PARAMS.len() as u32
 }
 
-unsafe extern "C" fn params_info<P: Plugin>(_: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
+unsafe extern "C" fn params_info<P: Plugin>(plugin: *const clap_plugin, index: u32, info: *mut clap_param_info) -> bool {
     let (Some(p), false) = (P::PARAMS.get(index as usize), info.is_null()) else { return false };
+    // SAFETY: as init.
+    let s = unsafe { Instance::<P>::of(plugin) };
+    // A loaded model's default, else the table's (main thread: waits for a block in progress, as a state save does).
+    let default = s.guarded(p.default, || s.lock().plugin.as_ref().and_then(|g| g.param_default(p.id)).map_or(p.default, |d| p.clamp(d)));
     // SAFETY: the host's structure to fill.
     let info = unsafe { &mut *info };
     info.id = p.id;
@@ -638,7 +642,7 @@ unsafe extern "C" fn params_info<P: Plugin>(_: *const clap_plugin, index: u32, i
     copy(p.module, &mut info.module);
     info.min_value = p.min;
     info.max_value = p.max;
-    info.default_value = p.default;
+    info.default_value = default;
     true
 }
 

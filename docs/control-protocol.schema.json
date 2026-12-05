@@ -3429,7 +3429,6 @@
                 },
                 "versions": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -3794,7 +3793,6 @@
               "properties": {
                 "inputs": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "string"
@@ -3832,7 +3830,6 @@
               "properties": {
                 "groups": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "$ref": "#/$defs/ControlGroup"
@@ -3840,7 +3837,6 @@
                 },
                 "ports": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -3911,8 +3907,7 @@
                     },
                     "params": {
                       "type": "array",
-                      "minItems": 1,
-                  "maxItems": 64,
+                      "maxItems": 64,
                       "items": {
                         "type": "object",
                         "properties": {
@@ -3955,7 +3950,6 @@
                 },
                 "positions": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",
@@ -5063,7 +5057,6 @@
               "properties": {
                 "repositories": {
                   "type": "array",
-                  "minItems": 1,
                   "maxItems": 64,
                   "items": {
                     "type": "object",

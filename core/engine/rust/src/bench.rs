@@ -166,9 +166,8 @@ impl Limits {
     fn set(&mut self, voices: u32, list: &[Context], n: u32) {
         self.limit = voices;
         self.count = if list.is_empty() { 0 } else { n.min(MAX_CONTEXTS as u32) };
-        for i in 0..self.count as usize {
-            self.contexts[i] = list[i];
-        }
+        let n = self.count as usize;
+        self.contexts[..n].copy_from_slice(&list[..n]);
     }
     /// A context's settings: its own entry; else, for one a channel selects, the entry for the selected
     /// contexts; else none (no limit or reserve, priority 0).
@@ -424,8 +423,8 @@ impl Importance {
     /// Write the report out (voice-budget-plugin.hpp's write).
     fn write(&mut self, out: &mut [Listed], capacity: usize) -> u32 {
         let n = self.count.min(capacity);
-        for i in 0..n {
-            out[i] = self.lists[i].out;
+        for (o, l) in out.iter_mut().zip(&self.lists[..n]) {
+            *o = l.out;
         }
         self.truncated |= n < self.count;
         n as u32
@@ -445,6 +444,9 @@ struct Times {
     routed: u64,
     ended: u64,
     lists: u64,
+    /// The voice limits the core gave and the voices the pianos reported, summed: what the budget saw and decided.
+    limits: u64,
+    voices: u64,
 }
 
 fn us(d: std::time::Duration) -> f64 {
@@ -496,8 +498,11 @@ fn run(held: u32, reports: bool, admit: bool, measured: u32) -> Times {
                     note(&mut input, false, k);
                 }
             }
-            let mut keys: Vec<Key> =
-                input.iter().enumerate().map(|(i, e)| Key { time: 0, order: i as u32, event: Shared(NonNull::from(e)), source: 0, tag: 0xff, after_notes: false }).collect();
+            let mut keys: Vec<Key> = input
+                .iter()
+                .enumerate()
+                .map(|(i, e)| Key { time: 0, order: i as u32, event: Shared(NonNull::from(e)), source: 0, tag: 0xff, after_notes: false })
+                .collect();
             let mut overflow = false;
             let at = Instant::now();
             let (n, lost) = notes.route(&mut Routes(()), s, &mut keys, FRAMES, &mut id, &mut merged, None, overflow);
@@ -511,11 +516,11 @@ fn run(held: u32, reports: bool, admit: bool, measured: u32) -> Times {
             let x = &mut inst[s];
             x.limits.set(limit, &[context], 1);
             x.ends.clear();
-            let sounding = x.sounding();
-            for i in 0..n {
-                x.play(&merged[i], b);
+            for e in &merged[..n] {
+                x.play(e, b);
             }
-            let took = 100.0 + 10.0 * x.sounding() as f32;
+            let sounding = x.sounding(); // after the block's notes, as the C++ bench's finish read it
+            let took = 100.0 + 10.0 * sounding as f32;
             // The worker's side: its report, built after its block.
             let at = Instant::now();
             let Instance { voices, limits, importance, ends, .. } = &mut *x;
@@ -550,6 +555,10 @@ fn run(held: u32, reports: bool, admit: bool, measured: u32) -> Times {
                 cpu: 0.0,
                 wait: 0.0,
             };
+            if timed {
+                t.limits += u64::from(limit);
+                t.voices += u64::from(f.voices);
+            }
             let at = Instant::now();
             notes.finish(&mut Routes(()), s, &f);
             if timed {
@@ -565,6 +574,23 @@ fn run(held: u32, reports: bool, admit: bool, measured: u32) -> Times {
         }
     }
     t
+}
+
+/// A run's deterministic work, as core_bench.cpp --work printed it.
+fn work_line(held: u32, reports: bool, admit: bool, t: &Times) -> String {
+    format!(
+        "work held={} reports={} admit={} blocks={} routed={} ended={} sounding={} lists={} limits={} voices={}",
+        held,
+        if reports { "draft 2" } else { "none" },
+        if admit { "yes" } else { "no" },
+        t.blocks,
+        t.routed,
+        t.ended,
+        t.sounding,
+        t.lists,
+        t.limits,
+        t.voices
+    )
 }
 
 /// The bench's main (core_bench.cpp's main).
@@ -610,17 +636,7 @@ pub fn run_main() {
                 }
                 let n = f64::from(best.blocks);
                 if work {
-                    println!(
-                        "work held={} reports={} admit={} blocks={} routed={} ended={} sounding={} lists={}",
-                        held,
-                        if reports { "draft 2" } else { "none" },
-                        if admit { "yes" } else { "no" },
-                        best.blocks,
-                        best.routed,
-                        best.ended,
-                        best.sounding,
-                        best.lists
-                    );
+                    println!("{}", work_line(held, reports, admit, &best));
                 } else {
                     println!(
                         "{:<6} {:<9} {:<6} {:8.3} {:8.3} {:8.3} {:8.3} {:8.3} | {:8.3} {:9.1}",
@@ -654,15 +670,19 @@ pub fn run_main() {
 mod tests {
     use super::*;
 
-    // The work the C++ bench did for the same scenarios, recorded from tools/engine-bench/core_bench.cpp --work at
-    // 2f5f872d (the file stage 11 removed): the same graph built, the same blocks, the same nodes and notes.
+    // The work the C++ bench did for every scenario, recorded in bench_cpp_work.txt from tools/engine-bench/core_bench.cpp
+    // --work at 2f5f872d (the file stage 11 removed) with the limits and voices sums added: the same blocks, notes routed and
+    // ended, voices sounding, importance lists, voice limits given and voices reported.
     #[test]
     fn work_matches_the_cpp_bench() {
-        let t = run(30, true, false, 3);
-        assert_eq!((t.blocks, t.routed, t.ended, t.sounding, t.lists), (3, 0, 0, 90, 12));
-        let t = run(240, false, true, 3);
-        assert_eq!((t.blocks, t.routed, t.ended, t.sounding, t.lists), (3, 36, 12, 720, 0));
-        let t = run(240, true, true, 3);
-        assert_eq!((t.blocks, t.routed, t.ended, t.sounding, t.lists), (3, 36, 12, 720, 12));
+        let mut lines = Vec::new();
+        for &admit in &[false, true] {
+            for &reports in &[false, true] {
+                for &held in &[0u32, 30, 120, 240] {
+                    lines.push(work_line(held, reports, admit, &run(held, reports, admit, 3)));
+                }
+            }
+        }
+        assert_eq!(lines.join("\n") + "\n", include_str!("bench_cpp_work.txt"));
     }
 }

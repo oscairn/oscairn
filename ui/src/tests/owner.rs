@@ -77,7 +77,7 @@ fn more_is_an_icon_left_of_the_meters() {
 /// whether that character is drawn at all (when it is cut off, the two pictures are alike).
 pub(super) fn last_character_shows_for(name: &str, full: &str) -> bool {
     let draw = |last: char| {
-        let mut s = scene(name, 10);
+        let mut s = scene(name, 40);
         s.e.items[0].name = format!("{}{last}", &full[..full.len() - 1]);
         shell::goto(shell::Screen::Home);
         shell::goto(shell::Screen::Library);
@@ -180,7 +180,7 @@ fn the_main_list_s_track_is_the_whole_view() {
         assert!(st.get_rows_per_view() > 1, "a list long enough for a track");
         let gap = t.invoke_dense(t.get_list_gap(), compact);
         let view = st.get_rows_view() as f32 / 1000.;
-        let drawn = view * (t.get_touch() + gap) - gap;
+        let drawn = view * (t.get_list_row() + gap) - gap;
         let track = ui.get_track_h();
         assert!((track - drawn).abs() < 0.5, "compact {compact}: the track is {track}, the view is {drawn}");
     }
@@ -279,7 +279,7 @@ fn the_settings_rail_holds_its_longest_label_on_one_line() {
 #[test]
 fn the_scroll_bar_sits_close_to_the_list() {
     for (name, theme) in [("polish-2", None), ("polish-2-blue", Some(super::theme_pictures::blue_square_theme()))] {
-        let mut s = scene(name, 10);
+        let mut s = scene(name, 40);
         let ui = s.ui();
         if let Some(t) = theme {
             theme::apply(&ui, &t);
@@ -343,7 +343,7 @@ fn row_point(s: &Shelf, row: usize, from_right: f32) -> (f32, f32) {
     let ui = s.ui();
     let t = ui.global::<crate::Theme>();
     let x = ui.get_list_x() + ui.get_lane_x() - from_right;
-    (x, ui.get_list_y() + t.get_margin() + row as f32 * (t.get_touch() + t.get_list_gap()) + t.get_touch() / 2.)
+    (x, ui.get_list_y() + t.get_margin() + row as f32 * (t.get_list_row() + t.get_list_gap()) + t.get_list_row() / 2.)
 }
 
 // A finger drag on rows that carry a star or the warning scrolls the list row for row (starting on the icon too), opens no row,
@@ -354,7 +354,7 @@ fn a_finger_drag_scrolls_from_a_row_with_an_icon() {
     let mut s = icons_scene("drag-icons");
     let ui = s.ui();
     let t = ui.global::<crate::Theme>();
-    let pitch = t.get_touch() + t.get_list_gap();
+    let pitch = t.get_list_row() + t.get_list_gap();
     // The view's offset in thousandths of a row: continuous, so a drag of three rows less the threshold (the first move beyond it
     // anchors the drag) goes that far, to within a step of the finger's thirty.
     let off = || (ui.global::<crate::PartState>().get_first() * 1000 + ui.global::<crate::PartState>().get_shift()) as f32;
@@ -369,6 +369,9 @@ fn a_finger_drag_scrolls_from_a_row_with_an_icon() {
         assert!(rows(&ui).iter().all(|r| !r.cursor), "row {row}: a drag opens nothing");
         assert_eq!(s.e.calls.len(), before.1, "row {row}: the drag asked the engine for {:?}", &s.e.calls[before.1.min(s.e.calls.len())..]);
         let back = (off(), s.e.calls.len());
+        // From the middle of a row under the scrolled view (the same point may be in a gap between two, rows being close).
+        let y0 = row_point(&s, 0, 0.).1 - back.0 % 1000. / 1000. * pitch;
+        let p = (p.0, y0 + ((p.1 - y0) / pitch).round() * pitch);
         finger(&s, p, (p.0, p.1 + 3. * pitch), 30);
         s.serve();
         assert!((off() - back.0 + went).abs() <= 150., "dragging down goes back: {} then {}", back.0, off());

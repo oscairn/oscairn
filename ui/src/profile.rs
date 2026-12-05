@@ -31,6 +31,9 @@ pub struct Profile {
     /// screens[0].textEntry is `onScreen`: no typing keyboard, so text is typed on the on-screen
     /// keyboard's keys (the JUCE app's TextKeyboard); otherwise (the default) a typing keyboard does it.
     pub text_on_screen: bool,
+    /// The screen is touch and the device has no knobs, encoders or jog of its own: touch is how it is used, so rows keep a touch
+    /// target's height (Theme.touch-primary). A computer (no profile) and a device with knobs, like the FANTOM-07, are not.
+    pub touch_primary: bool,
     /// The on-screen playing keyboard is offered: `onScreenKeyboard`, else unless the device has keys of its own for notes (Profile.cpp).
     pub on_screen_keyboard: bool,
     /// panel.map: the panel map's file name (beside the program, in share/oscairn/panels) or path.
@@ -81,6 +84,7 @@ impl Profile {
             memory: doc["compute"]["memory"].as_u64().unwrap_or(0).min(1 << 24) << 20,
             apps: doc["apps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect(),
             text_on_screen: screen["textEntry"] == "onScreen",
+            touch_primary: screen["touch"] == true && !doc["controls"].as_array().is_some_and(|c| c.iter().any(|c| ["knobs", "encoders", "jog"].contains(&c["kind"].as_str().unwrap_or_default()))),
             on_screen_keyboard: doc["onScreenKeyboard"].as_bool().unwrap_or_else(|| !doc["controls"].as_array().is_some_and(|c| c.iter().any(|c| c["kind"] == "keys" && c["role"] == "notes"))),
             panel_map: doc["panel"]["map"].as_str().unwrap_or_default().into(),
             controls: doc["controls"].as_array().into_iter().flatten().map(crate::knobs::Group::from_profile).collect(),
@@ -111,6 +115,16 @@ mod tests {
         assert_eq!((p.apps.len(), p.apps[2].as_str(), p.panel_map.as_str()), (5, "oscairn.setlist", "fantom-07.json"));
         assert_eq!(Profile::load(None).unwrap().frame_rate(), 0); // a computer: no cap
         assert!(Profile::load(Some("no-such-profile")).is_err());
+    }
+
+    #[test]
+    fn touch_is_primary_only_on_a_touch_screen_without_knobs() {
+        assert!(!Profile::load(Some("fantom-07")).unwrap().touch_primary, "the FANTOM-07 has knobs");
+        assert!(!Profile::load(None).unwrap().touch_primary);
+        let p = |t: &str| Profile::parse(&format!(r#"{{"format":"oscairn.profile",{t}}}"#)).unwrap().touch_primary;
+        assert!(p(r#""screens":[{"touch":true}]"#));
+        assert!(!p(r#""screens":[{"touch":true}],"controls":[{"kind":"encoders","count":2}]"#));
+        assert!(!p(r#""screens":[{"touch":false}]"#));
     }
 
     #[test]

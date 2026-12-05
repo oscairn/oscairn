@@ -174,7 +174,7 @@ fn on_row(s: &Screen, row: usize, inset: f32) -> (f32, f32) {
     let (margin, gap, touch, bar) = (th.get_margin(), th.get_gap(), th.get_touch(), th.get_bar_height());
     let cx = 2.0 * margin + (W as f32 - 3.0 * margin) * th.get_sidebar_share();
     let cy = bar + margin + touch + gap; // the screen sits under the top bar
-    let pitch = touch + th.get_list_gap();
+    let pitch = th.get_list_row() + th.get_list_gap();
     (cx + margin + 40.0, cy + margin + row as f32 * pitch + inset)
 }
 
@@ -212,7 +212,7 @@ fn a_drag_on_the_rows_scrolls_the_list_and_is_not_a_tap() {
     s.serve();
     // Scrolling is continuous: the list went as far as the finger did past the threshold (the first step beyond it anchors the
     // drag), to the thousandth of a row, not by whole rows.
-    let (th, pitch) = (ui.global::<Theme>().get_scroll_drag_threshold(), ui.global::<Theme>().get_touch() + ui.global::<Theme>().get_list_gap());
+    let (th, pitch) = (ui.global::<Theme>().get_scroll_drag_threshold(), ui.global::<Theme>().get_list_row() + ui.global::<Theme>().get_list_gap());
     let anchor = (1..=12).find(|i| *i as f32 * 12.0 > th).unwrap() as f32 * 12.0;
     let want = (144.0 - anchor) / pitch * 1000.0;
     let got = (ui.global::<PartState>().get_first() * 1000 + ui.global::<PartState>().get_shift()) as f32;

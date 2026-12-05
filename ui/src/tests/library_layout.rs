@@ -58,7 +58,7 @@ fn no_dead_band_between_the_last_row_and_the_count_line() {
             // The view in rows, a partial one at its foot too: the rows scroll through the whole room, so the view's foot is
             // where the last row ends when the list is scrolled to its end.
             let per = ui.global::<crate::PartState>().get_rows_view() as f32 / 1000.0;
-            let (m, touch) = (t.get_margin(), t.get_touch());
+            let (m, touch) = (t.get_margin(), t.get_list_row());
             let gap = t.invoke_dense(t.get_list_gap(), compact); // the rows' gap, closed up in Compact
             // The view's foot and the count line's top, in the window's logical pixels.
             let last_bottom = ui.get_list_y() + m + (per - 1.0) * (touch + gap) + touch;
@@ -146,7 +146,7 @@ fn search_is_reached_typed_and_cleared() {
     s.serve();
     assert_eq!(ui.global::<LibraryState>().get_search().as_str(), "bright");
     assert_eq!(s.e.called("library.query").last().unwrap()["text"], "bright");
-    assert_eq!(footer(&ui).1, "Performances 1–6 of 9", "the one without it in its name is gone");
+    assert_eq!(footer(&ui).1, "Performances 1–9 of 9", "the one without it in its name is gone");
     s.f.screen.frame();
     s.f.screen.frame();
     lib_png(&s, "lib-B-search");
@@ -156,7 +156,7 @@ fn search_is_reached_typed_and_cleared() {
     shell::act(Action::Confirm(None));
     s.serve();
     assert_eq!(ui.global::<LibraryState>().get_search().as_str(), "");
-    assert_eq!(footer(&ui).1, "Performances 1–6 of 10");
+    assert_eq!(footer(&ui).1, "Performances 1–10 of 10");
     assert!(ui.global::<LibraryState>().get_search_cursor(), "the cursor stays by the box");
 }
 

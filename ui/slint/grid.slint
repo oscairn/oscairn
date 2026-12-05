@@ -7,7 +7,7 @@
 // an accent one; by touch knobs and sliders drag, switches, stops and dropdowns tap.
 
 import { Theme, Section, Button, Cursor, Field, FitText, TabPages, TabLabel, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
-import { ScrollBar } from "part.slint";
+import { Row, ScrollBar } from "part.slint";
 
 export struct GridTile {
     x: length,
@@ -129,6 +129,9 @@ export global GridState {
     in-out property <float> page-fit: 1.0;
     in-out property <float> tab-fit: 1.0;
     in property <[GridTile]> tiles;
+    // The generated editor (no layout file): the tiles are a compact list's rows, each its name and value (#509).
+    in property <bool> list-rows;
+    callback wheel(int, int); // a wheel over a row: the row and -1 or 1
     in property <[GridCard]> cards;
     in property <[GridHeading]> headings;
     in property <[GridPanel]> panels;
@@ -786,17 +789,62 @@ export component Grid inherits Rectangle {
             width: c.w;
             height: c.h;
         }
-        for t[i] in GridState.tiles: Tile {
-            x: t.x;
-            y: t.y - GridState.scroll;
-            width: t.w;
-            height: t.h;
-            data: t;
-            index: i;
-            grab(k, part) => { GridState.grab(k, part); }
-            drag(k, part, norm) => { GridState.drag(k, part, norm); }
-            release(k) => { GridState.release(k); }
-            tap(k, stop) => { GridState.tap(k, stop); }
+        if !GridState.list-rows: Rectangle {
+            for t[i] in GridState.tiles: Tile {
+                x: t.x;
+                y: t.y - GridState.scroll;
+                width: t.w;
+                height: t.h;
+                data: t;
+                index: i;
+                grab(k, part) => { GridState.grab(k, part); }
+                drag(k, part, norm) => { GridState.drag(k, part, norm); }
+                release(k) => { GridState.release(k); }
+                tap(k, stop) => { GridState.tap(k, stop); }
+            }
+        }
+        // The list's rows (the shared list row): a tap chooses one, a drag up or down (a knob's 150 for the whole range)
+        // or a wheel over it changes it; a read-only one only shows.
+        if GridState.list-rows: Rectangle {
+            for t[i] in GridState.tiles: TouchArea {
+                x: t.x;
+                y: t.y - GridState.scroll;
+                width: t.w;
+                height: t.h;
+                property <bool> held;
+                property <float> start;
+                property <length> from;
+                scroll-event(e) => {
+                    if (t.kind == 6 || e.delta-y == 0) {
+                        return reject;
+                    }
+                    GridState.wheel(i, e.delta-y > 0 ? 1 : -1);
+                    accept
+                }
+                Row {
+                    width: parent.width;
+                    height: parent.height;
+                    data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
+                    tapped => { GridState.tap(i, -1); }
+                    drag-move(dy) => {
+                        if (t.kind != 6) {
+                            if (!parent.held) {
+                                parent.held = true;
+                                parent.start = t.norm;
+                                parent.from = dy;
+                                GridState.grab(i, 0);
+                            }
+                            GridState.drag(i, 0, max(0, min(1, parent.start - (dy - parent.from) / 150px)));
+                        }
+                    }
+                    drag-end() => {
+                        if (parent.held) {
+                            parent.held = false;
+                            GridState.release(i);
+                        }
+                    }
+                }
+            }
         }
         // The shared scroll bar in its own lane at the right edge: a tap on the track or a drag asks for
         // the view at that place (the tiles are laid out narrower by the lane, so it never draws over one).

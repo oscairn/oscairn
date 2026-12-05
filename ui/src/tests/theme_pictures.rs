@@ -217,7 +217,7 @@ fn polish_1_play_pictures() {
 // the thumb's middle are the thumb's color, not the track's or the lane's).
 #[test]
 fn the_scroll_thumb_corner_is_drawn_scaled() {
-    let mut s = super::owner::scene("scaled-thumb", 10);
+    let mut s = super::owner::scene("scaled-thumb", 40);
     let ui = s.ui();
     s.f.screen.frame();
     let t = ui.global::<crate::Theme>();

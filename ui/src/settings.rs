@@ -136,6 +136,12 @@ pub fn keep_routing_collapsed(collapsed: bool) {
     }
 }
 
+/// Whether the control popup (issue #513) shows while a physical control moves: the line of
+/// control-popup.txt, which the Settings' Start page keeps beside the theme choice; on unless it says "off".
+pub fn control_popup() -> bool {
+    read("control-popup.txt").is_none_or(|t| t.trim() != "off")
+}
+
 /// What Oscairn opens to at start, as the Settings' Start page keeps it: the word in start.txt beside the theme ...
 /// (`start.txt`, like appearance.txt); the shell reads it after the splash, and the default keeps opening Home.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

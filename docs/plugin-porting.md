@@ -1298,6 +1298,10 @@ page:
   named values, flags and the `oscairn.ui` hint (widget, priority, group, role, rich view field and index). From it
   come `clap.params` with value texts and the hints. Values are atomics, set by the host's events before the plugin
   sees them.
+  A plugin whose models set defaults (a loaded model's) reports them through `Plugin::param_default`, which the
+  param info reads, and calls `Host::rescan_params` (from `on_main_thread`, after `Host::request_callback` on the
+  audio thread) with `CLAP_PARAM_RESCAN_INFO`, and `CLAP_PARAM_RESCAN_VALUES` when it set values too. The host does
+  not take a changed default in place yet (oscairn/oscairn#511).
 - **Processing** is split at every event: `event` at its sample, `render` for each run of samples between two
   events, with the input copied into the output port of the same index first, so an effect works in place. MIDI
   notes arrive as CLAP note events. `block.note_end` sends NOTE_END; `status` returning `Status::Sleep` is

@@ -493,6 +493,9 @@ unsafe fn mix(node: &Node, live: &[AtomicPtr<Node>], count: u32) {
         for k in 0..routes {
             let r: Fused = (*s).fused[k];
             let source = if r.node < count { live[r.node as usize].load(Acquire) } else { std::ptr::null_mut() };
+            if !source.is_null() {
+                tsan::acquire(&live[r.node as usize]);
+            }
             if r.to >= inputs || source.is_null() || (*source).shared.is_null() || r.from as usize >= (*(*source).audio.get()).last_out.len() {
                 continue;
             }
@@ -704,6 +707,7 @@ fn audio<const H: u8>(a: Arc<Audio>) {
             if node.is_null() {
                 continue;
             }
+            tsan::acquire(&a.live[i as usize]);
             // SAFETY: a live node stays alive while a pass may use it (detach waits the pass out); its audio part ours.
             unsafe {
                 let s = &*(*node).shared;
@@ -746,6 +750,7 @@ fn audio<const H: u8>(a: Arc<Audio>) {
                 }
             }
         }
+        tsan::release(&a.passes);
         a.passes.fetch_add(1, AcqRel);
         if n > 0 {
             a.rendered.fetch_add(1, Relaxed);
@@ -770,6 +775,38 @@ fn audio<const H: u8>(a: Arc<Audio>) {
             spin = 0; // blocks stopped coming: no more spinning until they come again
         }
         sleep(rung, 1_000_000_000);
+    }
+}
+
+/// ThreadSanitizer sees only instrumented code, and Rust's atomics are not: the handovers between the control and the audio
+/// thread (a node published through `live`, a pass ended through `passes`) are told to it, or the audio thread's copies into a
+/// block read to it as racing the mapping, and an unloaded plugin's buffers as freed under it. Only in a ThreadSanitizer build
+/// (build.rs: OSCAIRN_TSAN), as the CLAP host's gate (clap-host/rust/src/host.rs, mod tsan).
+mod tsan {
+    #[cfg(oscairn_tsan)]
+    extern "C" {
+        fn __tsan_acquire(addr: *mut std::ffi::c_void);
+        fn __tsan_release(addr: *mut std::ffi::c_void);
+    }
+    /// After a load that sees the other thread's store.
+    #[inline(always)]
+    pub fn acquire<T>(word: &T) {
+        #[cfg(oscairn_tsan)]
+        // SAFETY: ThreadSanitizer's runtime, linked into every binary of such a build, only records the address.
+        unsafe {
+            __tsan_acquire((word as *const T).cast_mut().cast())
+        };
+        let _ = word;
+    }
+    /// Before the store the other thread will see.
+    #[inline(always)]
+    pub fn release<T>(word: &T) {
+        #[cfg(oscairn_tsan)]
+        // SAFETY: as acquire.
+        unsafe {
+            __tsan_release((word as *const T).cast_mut().cast())
+        };
+        let _ = word;
     }
 }
 
@@ -975,6 +1012,7 @@ impl Worker {
         self.nodes[index as usize] = Some(n);
         // Published at a block boundary: the audio thread takes it at its next pass.
         if shared {
+            tsan::release(&self.audio.live[index as usize]);
             self.audio.live[index as usize].store(p, Release);
             if self.audio.count.load(Relaxed) <= index {
                 self.audio.count.store(index + 1, Release);
@@ -994,6 +1032,7 @@ impl Worker {
                     std::thread::yield_now();
                 }
             }
+            tsan::acquire(&self.audio.passes); // the pass that used it, ended
             MAPPED[index as usize].store(std::ptr::null_mut(), SeqCst);
             // SAFETY: clearing the mirror.
             unsafe { n.host.mirror_wake(std::ptr::null()) };

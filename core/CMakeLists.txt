@@ -16,7 +16,7 @@ target_include_directories(oscairn_clap_headers INTERFACE clap-host/third_party/
 # RFC 0004: hardware services. The capability, clock and event contracts and the CPU-only service,
 # in every build. Each accelerator's service is a Driver under an option of its own, on only for a
 # product whose profile declares that accelerator (none yet; os/scripts/check-image-profile.py).
-add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp hardware/src/timeline.cpp)
+add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp)
 target_include_directories(oscairn_hardware PUBLIC hardware/include)
 target_include_directories(oscairn_hardware SYSTEM PRIVATE control/third_party)
 target_link_libraries(oscairn_hardware PUBLIC kick_clap_host)
@@ -27,9 +27,15 @@ target_link_libraries(oscairn_hardware_sim PUBLIC oscairn_hardware)
 add_library(oscairn-hardware-fixture MODULE hardware/tests/hardware_fixture.cpp)
 target_link_libraries(oscairn-hardware-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hardware-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
-add_executable(oscairn-hardware-timeline-test hardware/tests/timeline.cpp)
-target_link_libraries(oscairn-hardware-timeline-test PRIVATE oscairn_hardware)
-add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
+# The timeline (hardware/include/oscairn/timeline.h) is Rust (hardware/rust), #23 stage 9: its test is
+# core/hardware/rust/tests/timeline_vectors.rs, which replays the C++ timeline's recorded output
+# (hardware/rust/tests/timeline_vectors.txt), and differential.rs, the deleted C++ test's checks; both
+# run by cargo as engine-core-cargo is: offline, at
+# OSCAIRN_RUST_VERSION, with its target directory under the build tree.
+add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    ${SAMPLEPACK_CARGO} test --offline --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/hardware/rust")
+set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
 # (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module

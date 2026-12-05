@@ -76,8 +76,6 @@ else
 	done
 	display || headless="no display (no connected DRM output or framebuffer)"
 fi
-# A profile that asks for another UI (OSCAIRN_UI) gets the Rust UI: it is the only one.
-[ "${OSCAIRN_UI:-rust}" = rust ] || say "the profile asks for ui $OSCAIRN_UI; the Rust UI runs instead"
 
 # The engine's control socket, in a directory only root can reach, as the engine requires.
 mkdir -p /run/oscairn && chmod 700 /run/oscairn

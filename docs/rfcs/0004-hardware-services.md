@@ -16,7 +16,7 @@ Checked when built and tested; the sections below say how.
 ## Step 1 status
 
 Built 2026-11-09, in the core library `oscairn_hardware` (`core/hardware`), without JUCE or board
-drivers. Tests: `hardware-timeline`, `hardware-service`, `hardware-plugin`, `desktop-profile`,
+drivers. Tests: `hardware-timeline-rust`, `hardware-service`, `hardware-plugin`, `desktop-profile`,
 `image-profile-consistency` and `control-json-protocol`.
 
 **Capabilities as data.** A device profile's `hardware` section (RFC 0024,
@@ -47,7 +47,7 @@ earlier than now plus the lead time (a note already sounding keeps its release, 
 boundary), and, when the link is lost, drops what is queued and hands over a release for every note
 and gate the device holds; events of the old epoch are then refused. `FakeClock` is the fake-clock
 service: a device clock as a function of the audio sample, with an offset, a drift and a jump.
-Measured by `hardware-timeline` on a 48 MHz fake timer against 48 kHz audio, blocks of 128: a +50
+Measured by `hardware-timeline-rust` on a 48 MHz fake timer against 48 kHz audio, blocks of 128: a +50
 ppm drift with an offset of 123456789 ticks estimated at 50.0095 ppm, mapped within 0.005 samples
 (uncertainty reported 0.0004); -120 ppm with a negative offset at -120.0141 ppm, within 0.007; a
 240-sample jump found once, and mapped again within 0.007 samples after it. Late input, equal-time

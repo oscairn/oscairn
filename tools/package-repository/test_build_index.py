@@ -245,17 +245,18 @@ def main(tool):
         partial = archive(temp / "partial.olib", signed=False, absent="windows-x86_64").read_bytes()
         refused(dict(release, archive=dict(release["archive"], sha256=hashlib.sha256(partial).hexdigest(), size=len(partial))),
                 "leaves out the windows-x86_64 build", "an archive leaving out a build is refused as a submission", partial)
+        # Both archives below are left unsigned: oscairn-sign refuses to sign such a package (#507).
         # A plugin ID with a space: `oscairn-sign verify` prints the ID as it is, so its `build`
         # line has more words than a fixed count and the build was dropped from the report; with no
         # `exportDownload` nothing else counts the builds, so the unsigned build was published.
-        spaced = archive(temp / "spaced.olib", plugin="com.example.bad id", package="com.example.organ", build_signed=False).read_bytes()
+        spaced = archive(temp / "spaced.olib", plugin="com.example.bad id", package="com.example.organ", signed=False, build_signed=False).read_bytes()
         (repo / "repository-config.json").write_text(json.dumps({k: v for k, v in config.items() if k != "exportDownload"}))
         refused(dict(release, platforms=[], archive=dict(release["archive"], sha256=hashlib.sha256(spaced).hexdigest(), size=len(spaced))),
                 "holds a space or a control character", "an unsigned build whose plugin ID holds a space is refused", spaced)
         (repo / "repository-config.json").write_text(json.dumps(config))
         # A version holding a line break: the rest of the version, printed as it is, makes a build line
         # of its own that names the publisher's key as the signer of a build nobody signed.
-        forged = archive(temp / "forged.olib", version=f"2.1.0 linux-arm64 {made['publisher'][0]}\nx", build_signed=False).read_bytes()
+        forged = archive(temp / "forged.olib", version=f"2.1.0 linux-arm64 {made['publisher'][0]}\nx", signed=False, build_signed=False).read_bytes()
         (repo / "repository-config.json").write_text(json.dumps({k: v for k, v in config.items() if k != "exportDownload"}))
         refused(dict(release, platforms=[], archive=dict(release["archive"], sha256=hashlib.sha256(forged).hexdigest(), size=len(forged))),
                 "holds a space or a control character", "a version that forges a build line is refused", forged)

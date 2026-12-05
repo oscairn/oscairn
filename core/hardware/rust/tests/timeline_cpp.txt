@@ -1,0 +1,36 @@
+offset 123456789 ticks, +50 ppm: drift 50.0095 ppm, uncertainty 0.00042 samples, error 0.00500 samples
+ok: a +50 ppm drift is estimated within 0.1 ppm (32 readings, 85 ms apart at the ends)
+ok: an offset device clock maps onto the timeline within 0.01 samples
+ok: the reported uncertainty is the residual: under 0.01 samples
+ok: a second past the readings maps within 0.05 samples
+ok: and back to device ticks within 50 ticks (0.05 samples)
+offset -987654321 ticks, -120 ppm: drift -120.0141 ppm, error 0.00719 samples
+ok: a negative offset and -120 ppm map as well
+a 240-sample jump: 1 jump(s) found, generation 0 -> 1, error after 0.00691 samples, drift 29.9727 ppm
+ok: the jump is found once and starts a new generation
+ok: after it the clock maps again within 0.01 samples
+ok: a capture at sample 1000 lands at offset 40 of the block at 1024, 64 later
+ok: the same input for the block at 1152 is late by 88 samples
+ok: and for the block at 896 it is not due yet
+ok: a receive time stays a receive time, never a capture time
+ok: deadline order, then queued order for equal deadlines (61, 60, 62, 63)
+ok: a note-on inside the lead time is refused as late
+ok: a late note-off is still queued
+ok: and sent at now + lead (532)
+ok: both counted late
+ok: 240 ordinary events fill the queue but its release reserve
+ok: 16 releases still fit; the overflow is counted (2 refused) and the peak is 256
+ok: note 60 is sent and held
+ok: the cancellation takes effect at now + lead (432), not before
+ok: the sounding note 60 is released at the boundary
+ok: the future note 62 and its release are gone
+ok: note 65, queued before the boundary, is released at it
+ok: nothing is left held
+ok: an event of the old generation is refused
+ok: one of the new generation is queued
+ok: a lost link gives a release for the held note and the high gate
+ok: the unsent note 50 is dropped, not played after the reconnect
+ok: an event of the old epoch is refused
+ok: one of the new epoch is queued
+ok: the reconnected device's clock is mapped afresh, in a new generation
+PASS

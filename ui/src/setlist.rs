@@ -204,6 +204,9 @@ pub struct Screen {
     current: Option<usize>,
     /// The slot `current` pointed at when the document was last saved (a Manage edit), to follow it through the change.
     slot_was: Option<String>,
+    /// What the slot opening (`opening_index`) and the one waiting (`queued`) pointed at when the document was last saved.
+    opening_was: Option<String>,
+    queued_was: Option<String>,
     /// The file chooser, open over the screen (a setlist being exported as a library item).
     files: Option<files::Files>,
     /// The folder the file chooser starts in (the user's Documents; tests set a folder).
@@ -312,6 +315,8 @@ impl Screen {
             offered: vec![],
             current: None,
             slot_was: None,
+            opening_was: None,
+            queued_was: None,
             files: None,
             files_dir: None,
             open: None,
@@ -386,24 +391,30 @@ impl Screen {
     /// After a Manage edit changed the document, `current` (the slot stepped from) follows the slot it pointed at when the
     /// edit began: if that slot is still in the setlist (its Performance), it moves to its new place; if the slot was
     /// removed, it goes to where the engine's open Performance is, else none. Without this, Previous/Next would step from a
-    /// stale position until the engine happened to reassert the open Performance.
+    /// stale position until the engine happened to reassert the open Performance. The slot opening and the one waiting are
+    /// indices too: they follow the slot they pointed at in the same way, or nothing opens or waits.
     fn remap(&mut self) {
-        let Some(was) = self.slot_was.take() else { return };
-        if was.is_empty() {
-            return;
-        }
+        let (was, opening_was, queued_was) = (self.slot_was.take(), self.opening_was.take(), self.queued_was.take());
         let Some(s) = self.setlist.as_ref() else { return };
         let holds = |i: usize, id: &str| s.slot(i).is_some_and(|x| x.id == id);
-        if self.current.is_some_and(|i| holds(i, &was)) {
-            return;
+        let at = |id: Option<String>| id.filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, &id)));
+        if let Some(was) = was.filter(|was| !was.is_empty()) {
+            if !self.current.is_some_and(|i| holds(i, &was)) {
+                let mut now = at(Some(was));
+                if now.is_none() {
+                    now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+                }
+                if now != self.current {
+                    self.current = now;
+                    self.keep();
+                }
+            }
         }
-        let mut now = (0..s.count()).find(|i| holds(*i, &was));
-        if now.is_none() {
-            now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+        if opening_was.is_some() {
+            self.opening_index = at(opening_was);
         }
-        if now != self.current {
-            self.current = now;
-            self.keep();
+        if queued_was.is_some() {
+            self.queued = at(queued_was); // only after a save: a read with no edit leaves the slot waiting
         }
     }
 
@@ -429,6 +440,10 @@ impl Screen {
                     _ => {
                         self.pending = None;
                         self.focus = None;
+                        if matches!(request, Request::Save(..)) {
+                            // refused: the document is unchanged, so `current` and the slots opening and waiting stay where they are
+                            (self.slot_was, self.opening_was, self.queued_was) = (None, None, None);
+                        }
                         self.say(crate::client::refusal(&e));
                     }
                 }
@@ -590,6 +605,14 @@ impl Screen {
             cursor,
             armed: self.moving == Some(index),
         }
+    }
+
+    /// The slot `picked` points at, when it is in the bank shown: the last the cursor or a tap was on. A bank turn drops
+    /// the cursor and leaves it behind, and nothing the screen does not show is acted on (issue #490).
+    fn picked(&self) -> Option<usize> {
+        let s = self.setlist.as_ref()?;
+        let index = self.picked.filter(|i| *i < s.count())?;
+        (s.find(index).map(|(p, _)| p) == Some(self.page)).then_some(index)
     }
 
     /// The window's view of it, each row set only when it changed.

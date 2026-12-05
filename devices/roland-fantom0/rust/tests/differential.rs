@@ -7,7 +7,11 @@
 // The link has no checksum (docs/fantom-0.md, "The message link": "a stream with no delimiter and no
 // checksum"), so the "bad checksum" cases are its header plausibility and its code-index agreement.
 
-use oscairn_fantom_link::{input_name, key as decode_key, lamp as lamp_frame, linux_up, midi, Frame, Parser, LOCAL_OFF, PANEL_START, SELECTOR3, SOURCES};
+use oscairn_fantom_link::{
+    input_name, key as decode_key, lamp as lamp_frame, lamp_on, linux_up, midi, Frame, Lamps, Parser, LOCAL_OFF, PANEL_START, SELECTOR3, SOURCES,
+};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -327,6 +331,9 @@ fn the_encoding_is_the_same_as_the_cpp() {
     for (lamp, level) in [(1u16, 150u8), (1, 0), (131, 150), (1, 60), (1, 120), (0, 0), (1023, 255), (1023, 0), (128, 1), (127, 1)] {
         lines.push(format!("lamp {lamp} {level}"));
     }
+    for (lamp, on) in [(1u16, 1u8), (1, 0), (131, 1), (1023, 0), (1024, 1)] {
+        lines.push(format!("lampon {lamp} {on}"));
+    }
     for input in [0usize, 1, 5] {
         lines.push(format!("inputname {input}"));
     }
@@ -346,10 +353,69 @@ fn the_encoding_is_the_same_as_the_cpp() {
         } else if let Some(rest) = line.strip_prefix("lamp ") {
             let (lamp, level) = rest.split_once(' ').unwrap();
             want.push_str(&format!("{}\n", hex(&lamp_frame(lamp.parse().unwrap(), level.parse().unwrap()))));
+        } else if let Some(rest) = line.strip_prefix("lampon ") {
+            let (lamp, on) = rest.split_once(' ').unwrap();
+            want.push_str(&format!("{}\n", hex(&lamp_on(lamp.parse().unwrap(), on.parse::<u8>().unwrap() != 0))));
         } else if let Some(input) = line.strip_prefix("inputname ") {
             want.push_str(&format!("{}\n", input_name(input.parse().unwrap())));
         }
     }
     assert!(expected == want, "the encoding:\n--- C++\n{expected}\n--- Rust\n{want}");
     assert_eq!(SOURCES, [0x02, 0x81, 0xA1, 0xB2, 0xC8, 0xD8], "the sources, as the C++ lists them");
+}
+
+/// The lamps' frames through both (BmcLink.h's `BmcLamps`): the same script of calls, the same sends
+/// failing, compared line by line. The C++ reads the steady clock, so every call is made at once and its
+/// refill stays far below one token; the Rust is given the same near-zero time steps.
+#[test]
+fn the_lamps_send_the_same_frames_as_the_cpp() {
+    // Repeats, level changes, lamps 0, 1023 and 1024, a failed send then the same call again, and empty
+    // calls, all at once (perSecond 200); then a burst past a bucket 5 deep (perSecond 5).
+    let scripts = [
+        "200\n1 150 1 150\n1 150\n1 0 1 0\n1 60\n1 60\n0 150\n1023 150\n1024 150\n1024 150\n1 150;0\n1 150\n\n1 0\n",
+        "5\n1 150 2 150 3 150 4 150 5 150\n1 150 2 150 3 150 4 150 5 150\n6 150\n1 150 2 150 3 150 4 150 5 150\n",
+    ];
+    let mut all = String::new();
+    for script in scripts {
+        let expected = run("lamps", script.as_bytes(), 0);
+        let want = lamps_lines(script);
+        assert!(expected == want, "the lamps:\n--- C++\n{expected}\n--- Rust\n{want}");
+        all.push_str(&expected);
+    }
+    // The oracle ran the calls: a refused call, a frame of lamp 1 lit (0c 00 75 00 85 01 48 16), and a
+    // send that did not write (`-`) followed by the same call sending it.
+    assert!(all.contains("\n-1\n") && all.contains("0c007500850148") && all.contains("0 -\n1 0c00750085014816"), "the C++ ran the calls:\n{all}");
+}
+
+/// What the Rust `Lamps` prints for `script`, in the oracle's `lamps` format.
+fn lamps_lines(script: &str) -> String {
+    let mut lines = script.lines();
+    let per_second: f64 = lines.next().expect("the first line is perSecond").trim().parse().expect("perSecond");
+    let ok = RefCell::new(VecDeque::<bool>::new());
+    let frames = RefCell::new(Vec::<String>::new());
+    let mut lamps = Lamps::new(
+        |frame: &[u8; 12]| {
+            let write = ok.borrow_mut().pop_front().unwrap_or(true);
+            frames.borrow_mut().push(if write { hex(frame) } else { "-".into() });
+            write
+        },
+        per_second,
+    );
+    let mut out = String::new();
+    for (at, line) in lines.enumerate() {
+        let (pairs, flags) = line.split_once(';').unwrap_or((line, ""));
+        ok.borrow_mut().clear();
+        ok.borrow_mut().extend(flags.split_whitespace().map(|flag| flag == "1"));
+        frames.borrow_mut().clear();
+        let set: Vec<(u16, u8)> =
+            pairs.split_whitespace().collect::<Vec<_>>().chunks_exact(2).map(|pair| (pair[0].parse().unwrap(), pair[1].parse().unwrap())).collect();
+        // Every call is at once, as the C++'s: a nanosecond a call keeps the refill far below one token.
+        let sent = lamps.set(&set, at as f64 * 1e-9);
+        out.push_str(&format!("{sent}"));
+        for frame in frames.borrow().iter() {
+            out.push_str(&format!(" {frame}"));
+        }
+        out.push('\n');
+    }
+    out
 }

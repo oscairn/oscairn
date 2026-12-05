@@ -295,6 +295,61 @@ pub fn lamp(lamp: u16, level: u8) -> [u8; 12] {
     ]
 }
 
+/// The on/off form of `lamp` (BmcLink.h's `bmcLamp( lamp, bool )`): lit is the app's level 150, off is 0.
+pub fn lamp_on(number: u16, on: bool) -> [u8; 12] {
+    lamp(number, if on { 150 } else { 0 })
+}
+
+/// A lamp's last level that was sent, or `UNKNOWN` for a lamp never set here or whose last write `send`
+/// failed (BmcLink.h's `BmcLamps::unknown_`).
+pub const UNKNOWN: u16 = 0xFFFF;
+
+/// The panel's lamps as last set, one whole frame per level change through `send` (BmcLink.h's
+/// `BmcLamps`): a lamp set to the level it already has sends nothing; a lamp of 1024 or more is ignored;
+/// the same lamp and level twice in one call sends once, the same lamp at two levels sends both; a frame
+/// `send` did not write leaves its lamp unknown, so the next call sends it again. At most `per_second`
+/// frames a second (a bucket as deep): a call that would need more is refused whole (-1, nothing sent).
+/// One thread (the engine's control thread).
+///
+/// The C++ reads the steady clock itself; this takes the time as a parameter, in seconds, so its tests
+/// are deterministic. The bucket starts full, as the C++ constructor's `tokens_( perSecond )`.
+pub struct Lamps<F> {
+    send: F,
+    per_second: f64,
+    tokens: f64,
+    last: f64,
+    level: [u16; 1024],
+}
+
+impl<F: FnMut(&[u8; 12]) -> bool> Lamps<F> {
+    pub fn new(send: F, per_second: f64) -> Self {
+        Lamps { send, per_second, tokens: per_second, last: 0.0, level: [UNKNOWN; 1024] }
+    }
+
+    /// The frames written; -1: refused, nothing sent. `now` is the time in seconds.
+    pub fn set(&mut self, lamps: &[(u16, u8)], now: f64) -> i32 {
+        let mut changed: Vec<(u16, u8)> = Vec::new();
+        for &(lamp, level) in lamps {
+            if (lamp as usize) < self.level.len() && self.level[lamp as usize] != u16::from(level) && !changed.contains(&(lamp, level)) {
+                changed.push((lamp, level));
+            }
+        }
+        self.tokens = (self.tokens + (now - self.last) * self.per_second).min(self.per_second);
+        self.last = now;
+        if changed.len() as f64 > self.tokens {
+            return -1;
+        }
+        self.tokens -= changed.len() as f64;
+        let mut sent = 0;
+        for (number, level) in changed {
+            let ok = (self.send)(&lamp(number, level));
+            self.level[number as usize] = if ok { u16::from(level) } else { UNKNOWN };
+            sent += i32::from(ok);
+        }
+        sent
+    }
+}
+
 /// The link's MIDI sources, by sender address, in the order their inputs are listed (BmcLink.h's
 /// `bmcSources`): the keys (0x02), then the addresses Roland's app takes MIDI from its MIDI ports on.
 pub const SOURCES: [u8; 6] = [0x02, 0x81, 0xA1, 0xB2, 0xC8, 0xD8];

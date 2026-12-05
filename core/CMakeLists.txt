@@ -29,10 +29,11 @@ target_link_libraries(oscairn-hardware-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hardware-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
 # The timeline (hardware/include/oscairn/timeline.h) is Rust (hardware/rust), #23 stage 9: its test is
 # core/hardware/rust/tests/timeline_vectors.rs, which replays the C++ timeline's recorded output
-# (hardware/rust/tests/timeline_vectors.txt), run by cargo as engine-core-cargo is: offline, at
+# (hardware/rust/tests/timeline_vectors.txt), and differential.rs, the deleted C++ test's checks; both
+# run by cargo as engine-core-cargo is: offline, at
 # OSCAIRN_RUST_VERSION, with its target directory under the build tree.
 add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --offline --test timeline_vectors --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
+    ${SAMPLEPACK_CARGO} test --offline --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/hardware/rust")
 set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 

@@ -588,12 +588,17 @@ jobs:
           if-no-files-found: ignore
       # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): built beside the C++
       # one, its transcripts of the recorded tests compared with the C++ host's (tools/worker-host-compare.sh), and the worker
-      # tests that keep one plugin per worker run with it. Plugin hosts, chains and prestarted chains are its next part.
+      # tests that keep one plugin per worker run with it. Plugin hosts, chains and prestarted chains are its next part
+      # (worker-vectors-record is left out too: it would bring in the recorded tests among them as its fixtures).
       - name: Build with the Rust worker host
-        shell: bash
+        if: runner.os != 'Windows'
         run: |
-          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON \
-            $([ "$RUNNER_OS" = Windows ] && echo -DOSCAIRN_POSIX_HOST=OFF)
+          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
+          cmake --build build-rust
+      - name: Build with the Rust worker host (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
           cmake --build build-rust
       - name: Compare the C++ and the Rust worker host
         shell: bash
@@ -603,7 +608,7 @@ jobs:
       - name: Test with the Rust worker host
         run: >-
           ctest --test-dir build-rust --output-on-failure -j3 -R 'worker|workers|hosts|replay|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
-          -E 'plugin-groups|plugin-hosts|voice-budget-workers|voice-importance-scenario|chain-placement|worker-prestart'
+          -E 'plugin-groups|plugin-hosts|voice-budget-workers|voice-importance-scenario|chain-placement|worker-prestart|worker-vectors-record'
       - name: Keep the compared transcripts
         if: failure()
         uses: actions/upload-artifact@v4

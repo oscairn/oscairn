@@ -171,3 +171,27 @@ fn a_parameter_page_names_each_knobs_parameter_and_value() {
     assert!(said[1].starts_with("Cutoff"), "the second knob's parameter: {}", said[1]);
     assert!(said[5].is_empty(), "a knob with no parameter is blank, not a dash: {:?}", said[5]);
 }
+
+// Pictures at the FANTOM size (1280x720) of the bar on the Library and on a plugin page, bottom and
+// right, in target/screens as knobbar-library-{edge}.png and knobbar-plugin-{edge}.png.
+#[test]
+fn pictures_of_the_bar_at_the_fantom_size() {
+    for edge in ["bottom", "right"] {
+        let mut f = shell(&format!("pic-{edge}"), edge);
+
+        // The Library: the list is longer than its view, so the first two knobs name the arrows.
+        shell::goto(S::Library);
+        f.screen.frame();
+        let view = (f.screen.ui.global::<crate::PartState>().get_rows_view() / 1000).max(1);
+        f.screen.ui.global::<crate::PartState>().set_total(view + 1);
+        shell::knobs_again();
+        f.screen.frame();
+        png(&f.screen, &format!("knobbar-library-{edge}"));
+
+        // A plugin page: the generated editor, the bar naming what its knobs would change.
+        let mut p = super::plugin_layout::open(&mut f.screen, vec![super::plugin_layout::full()]);
+        p.shown();
+        f.screen.frame();
+        png(&f.screen, &format!("knobbar-plugin-{edge}"));
+    }
+}

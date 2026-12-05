@@ -54,7 +54,7 @@ fn reference(module: &str, field: &str, index: serde_json::Value) -> serde_json:
 }
 
 /// Every element the renderer draws: a heading, the four controls, a value rule, a table.
-fn full() -> String {
+pub(super) fn full() -> String {
     let output = reference("Out", "", json!(0));
     json!({
         "format": "oscairn.layout", "version": 1,
@@ -87,7 +87,7 @@ fn compact() -> String {
     .to_string()
 }
 
-fn open(s: &mut Screen, layouts: Vec<String>) -> crate::params::Screen {
+pub(super) fn open(s: &mut Screen, layouts: Vec<String>) -> crate::params::Screen {
     open_list(s, layouts, list())
 }
 

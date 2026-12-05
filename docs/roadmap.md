@@ -249,8 +249,9 @@ Decided 2026-11-08, from what the milestone test found:
      default interface since 2026-11-25, on the FANTOM bundle (a screen without `"ui"` is rust) and
      in the desktop app (it starts `oscairn-ui` against its engine); the Recorder is the Rust UI's
      app too (Home's Recordings tile opens it, no JUCE handover)
-     - [x] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): their
-       `oscairn-session` starts the Rust UI on KMS, as the FANTOM bundle's does
+     - [x] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): imx8mm-evk's and
+       qemu-aarch64's `oscairn-session` (board/common/session) starts the Rust UI on KMS, as the
+       FANTOM bundle's does; kick, ignite and modx-m have no image yet
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):
        separate windows where the JUCE app opens them, resizable and responsive; plugin editor
        windows; one app, not two processes; native scaling checked on Retina and non-Retina

@@ -10,7 +10,9 @@ Each folder holds one run of the recorded tests, in the same order, one at a tim
 are named PID-N.wt, so the processes pair up by the order of their PIDs, and each process's transcripts by N. A process
 whose two C++ runs give the same transcripts once temporary paths and PIDs are blanked is deterministic (hand-driven or
 offline blocks): its Rust transcripts must be byte for byte the same (each transcript is judged on its own), but for a
-real-time worker's, whose two C++ runs can agree by chance (a CI runner's timing), which may instead be equal as paced ones. Any other (paced by the clock) is compared by its
+real-time worker's, whose two C++ runs can agree by chance (a CI runner's timing), which may instead be equal as paced ones.
+A Rust transcript that does not hold to the C++ one in its place may hold to another of its process's (workers started at
+once begin their transcripts in either order). Any other (paced by the clock) is compared by its
 request sequence (services left out, as their number follows the clock), its shared blocks, and each node's block fields:
 the events it was handed, in order, without their times, and the block lengths it saw. A process whose two C++ runs differ
 even so (a restart's timing deciding what it restores) is unstable, counted and not compared. Exit 1 on any difference."""
@@ -120,37 +122,54 @@ def loose(data):
     return requests, {k: (v[0], sorted(v[1])) for k, v in blocks.items()}
 
 
+def judge(p, q, r):
+    """What a transcript is (deterministic, by chance, paced, unstable) by its two C++ runs, and whether the Rust run's
+    transcript r holds to it; with the first difference where it does not."""
+    rp, rq, rr = records(p), records(q), records(r)
+    if rp == rq:
+        if rp == rr:
+            return 'deterministic', True, None
+        if realtime(rp) and loose(p) == loose(r):
+            return 'by chance', True, None  # a paced worker whose two C++ runs happened to agree (a CI runner's timing)
+        at = next((n for n, (u, v) in enumerate(zip(rp, rr)) if u != v), min(len(rp), len(rr)))
+        return 'deterministic', False, (at, rp[at][:2] if at < len(rp) else None, rr[at][:2] if at < len(rr) else None)
+    lp = loose(p)
+    if lp == loose(q):
+        lr = loose(r)
+        return 'paced', lp == lr, None if lp == lr else ('requests' if lp[0] != lr[0] else 'blocks')
+    return 'unstable', True, None  # the C++ runs differ even in their requests: nothing to hold the Rust run to
+
+
 def main(cpp1, cpp2, rust):
     a, b, c = processes(cpp1), processes(cpp2), processes(rust)
     if not len(a) == len(b) == len(c):
         print(f'processes: {len(a)}, {len(b)}, {len(c)}: the runs differ')
         return 1
-    strict = paced = unstable = differ = by_chance = 0
+    counts = {'deterministic': 0, 'by chance': 0, 'paced': 0, 'unstable': 0, 'out of order': 0}
+    differ = 0
     for i, (x, y, z) in enumerate(zip(a, b, c)):
         if not len(x) == len(y) == len(z):
             print(f'process {i}: {len(x)} and {len(y)} transcripts with C++, {len(z)} with Rust')
             differ += 1
             continue
-        for k, (p, q, r) in enumerate(zip(x, y, z)):
-            rp, rq, rr = records(p), records(q), records(r)
-            if rp == rq:
-                strict += 1
-                if rp != rr and realtime(rp) and loose(p) == loose(r):
-                    by_chance += 1  # a paced worker whose two C++ runs happened to agree (a CI runner's timing)
-                elif rp != rr:
-                    at = next((n for n, (u, v) in enumerate(zip(rp, rr)) if u != v), min(len(rp), len(rr)))
-                    print(f'process {i} transcript {k} (deterministic): first difference at record {at}:',
-                          rp[at][:2] if at < len(rp) else None, rr[at][:2] if at < len(rr) else None)
-                    differ += 1
-            elif loose(p) == loose(q):
-                paced += 1
-                lp, lr = loose(p), loose(r)
-                if lp != lr:
-                    print(f'process {i} transcript {k} (paced): its {"requests" if lp[0] != lr[0] else "blocks"} differ')
-                    differ += 1
-            else:
-                unstable += 1  # the C++ runs differ even in their requests: nothing to hold the Rust run to
-    print(f'transcripts: {strict} deterministic ({by_chance} of them real time, equal as paced), {paced} paced, {unstable} unstable; {differ} differ')
+        used = set()
+        for k, r in enumerate(z):
+            kind, ok, why = judge(x[k], y[k], r)
+            if not ok:
+                # Workers started at once (a restart on its supervisor beside a load) may begin their transcripts in either
+                # order: the Rust one held to whichever C++ one, not yet matched, it is equal to.
+                other = next((j for j in range(len(x)) if j != k and j not in used and judge(x[j], y[j], r)[1] and judge(x[j], y[j], r)[0] != 'unstable'), None)
+                if other is not None:
+                    used.add(other)
+                    counts['out of order'] += 1
+                    continue
+                print(f'process {i} transcript {k} ({kind}): ' + (f'first difference at record {why[0]}: {why[1]} {why[2]}' if kind == 'deterministic' else f'its {why} differ'))
+                differ += 1
+                continue
+            used.add(k)
+            counts[kind] += 1
+    print(f"transcripts: {counts['deterministic']} deterministic, {counts['by chance']} real time equal as paced (their C++ runs agreed by chance), "
+          f"{counts['paced']} paced, {counts['unstable']} unstable, {counts['out of order']} matched out of order; {differ} differ")
     return 1 if differ else 0
 
 

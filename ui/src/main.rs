@@ -101,6 +101,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = Shell::new()?;
     let places = theme::Places::found();
     theme::attach(&ui);
+    ui.global::<crate::Theme>().set_touch_primary(profile.touch_primary);
     theme::apply(&ui, &theme::chosen(&places, &settings::chosen_theme(), &profile.theme));
     let watch = slint::Timer::default();
     theme::follow(&ui, places, profile.theme.clone(), &watch);

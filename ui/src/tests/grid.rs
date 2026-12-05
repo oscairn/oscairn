@@ -122,7 +122,7 @@ fn answer(p: &mut crate::params::Screen) -> Vec<(&'static str, serde_json::Value
 
 pub(super) fn open(s: &mut Screen, list: serde_json::Value, values: &[(u32, f64)]) -> crate::params::Screen {
     s.ui.set_screen(7);
-    let mut p = crate::params::Screen::new(&s.ui);
+    let mut p = crate::params::Screen::new(&s.ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     assert_eq!(sent(&mut p.out), [("params.list", json!({"node": 2}))]);
@@ -149,7 +149,7 @@ fn the_page_is_laid_out_from_the_plugins_data() {
     let s = Screen::new();
     let ui = &s.ui;
     s.ui.set_screen(7);
-    let mut p = crate::params::Screen::new(ui);
+    let mut p = crate::params::Screen::new(ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     sent(&mut p.out);

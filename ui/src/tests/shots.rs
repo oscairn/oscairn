@@ -42,7 +42,7 @@ pub(super) fn plugin_param(id: u32, name: &str, max: f64, stepped: bool, widget:
 pub(super) fn open_with(s: &mut Screen, list: serde_json::Value, values: &[(u32, f64)], text: &dyn Fn(u32, f64) -> String) -> crate::params::Screen {
     use crate::params::Request;
     s.ui.set_screen(7);
-    let mut p = crate::params::Screen::new(&s.ui);
+    let mut p = crate::params::Screen::new(&s.ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     sent(&mut p.out);

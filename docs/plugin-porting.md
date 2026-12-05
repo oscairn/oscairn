@@ -517,6 +517,20 @@ can declare them correctly:
 The fields and rules in full:
 [ui](https://github.com/oscairn/oscairn-clap/blob/main/docs/ui.md#pages-and-tabs-tab_count-tab-param_tab-draft-6-each-may-be-null).
 
+### The generated editor
+
+A plugin with no layout file that fits the screen (and no editor of its own) is edited on the
+generated editor, a compact list: one row per parameter, its name at the left and its value as the
+plugin writes it (`params.text`) at the right, in the plugin's priority order. The pages and tabs
+above come from the module paths (or what the plugin declares, above); within a page the rest of a
+parameter's module path is a heading over its rows, which the cursor passes. The dial and the left
+screen knob move a border cursor over the rows, the right screen knob changes the chosen row's value
+(a stepped parameter by one value a step, a continuous one by a hundredth of its range a step, in a
+gesture that ends when the cursor leaves the row); a press does what it did on the grid (a switch
+flips, a list opens, a value takes the dial). With a mouse or touch a tap chooses a row and a drag
+or the wheel changes it. A range's high end is a row of its own. Rich views (envelopes, FM) are
+drawn only on a layout file's pages.
+
 ### Layout files
 
 A plugin can lay out its own pages as data: a JSON file per screen mode in `Layouts/` beside its

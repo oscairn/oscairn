@@ -25,5 +25,7 @@ dependencies = [
 name = "oscairn-engine-core"
 version = "0.1.0"
 dependencies = [
+ "clap-sys",
  "oscairn-clap-host",
+ "oscairn-clap-sys",
 ]

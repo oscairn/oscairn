@@ -135,14 +135,33 @@ add_test(NAME hardware-plugin COMMAND oscairn-hardware-plugin-test $<TARGET_FILE
     "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json")
 set_tests_properties(hardware-plugin PROPERTIES TIMEOUT 30)
 
-# RFC 0010: hosts one plugin in its own process for the engine.
-add_executable(oscairn-plugin-worker plugin-host/src/worker_main.cpp)
-target_link_libraries(oscairn-plugin-worker PRIVATE oscairn_plugin_host)
+# RFC 0010: hosts plugins in their own processes for the engine. Two builds of it while #23's stage 2 moves it to Rust: the
+# C++ one (plugin-host/src/Worker.cpp) and the Rust one (engine/rust/src/worker; POSIX for now), held equal by
+# worker-replay below. OSCAIRN_RUST_WORKER makes the Rust one oscairn-plugin-worker, the program every test and the
+# engine start; the other is built beside it as oscairn-plugin-worker-cpp or -rust.
+option(OSCAIRN_RUST_WORKER "The plugin worker is the Rust one (POSIX)" OFF)
+if(OSCAIRN_RUST_WORKER AND NOT WIN32)
+    set(cpp_worker oscairn-plugin-worker-cpp)
+    set(rust_worker oscairn-plugin-worker)
+else()
+    set(cpp_worker oscairn-plugin-worker)
+    set(rust_worker oscairn-plugin-worker-rust)
+endif()
+add_executable(${cpp_worker} plugin-host/src/worker_main.cpp)
+target_link_libraries(${cpp_worker} PRIVATE oscairn_plugin_host)
+if(NOT WIN32)
+    add_executable(${rust_worker} plugin-host/src/rust_worker_main.c)
+    target_link_libraries(${rust_worker} PRIVATE oscairn_engine_core Threads::Threads ${CMAKE_DL_LIBS})
+    # Linked as every other program with the Rust static library is: libm and the unwinder come with the C++ runtime.
+    set_target_properties(${rust_worker} PROPERTIES LINKER_LANGUAGE CXX)
+endif()
 # Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
 # one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
 # MSVC's release link does so already (/OPT:REF).
 if(NOT MSVC)
-    target_link_options(oscairn-plugin-worker PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+    foreach(worker IN ITEMS ${cpp_worker} ${rust_worker})
+        target_link_options(${worker} PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
+    endforeach()
 endif()
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
@@ -898,3 +917,29 @@ foreach(entry IN LISTS worker_tests)
     add_test(NAME ${name}-hosts COMMAND ${parts})
     set_tests_properties(${name}-hosts PROPERTIES TIMEOUT 120 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=${worker_budget};OSCAIRN_PLUGIN_HOSTS=3")
 endforeach()
+
+# #23 stage 2's differential (engine/rust/src/worker/replay.rs): the tests below record what the engine hands each worker
+# (WorkerHost.cpp, compiled with OSCAIRN_WORKER_TRANSCRIPT only in this configuration), and worker-replay replays every
+# transcript against the C++ and the Rust worker at once, each answer and each block's results compared.
+option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests and replay them against both workers" OFF)
+if(OSCAIRN_WORKER_TRANSCRIPT AND NOT WIN32)
+    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_WORKER_TRANSCRIPT=1)
+    set(transcripts "${CMAKE_BINARY_DIR}/worker-transcripts")
+    add_test(NAME worker-transcripts-clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${transcripts}")
+    add_test(NAME worker-transcripts-made COMMAND ${CMAKE_COMMAND} -E make_directory "${transcripts}")
+    set_tests_properties(worker-transcripts-clear PROPERTIES FIXTURES_SETUP worker-transcripts-cleared)
+    set_tests_properties(worker-transcripts-made PROPERTIES FIXTURES_REQUIRED worker-transcripts-cleared FIXTURES_SETUP worker-transcripts-folder)
+    set(recorded worker-host worker-service reset-notes sample-rate sysex free-beat harmony worker-recovery voice-budget-workers
+        voice-importance-workers plugin-groups-rest-all plugin-groups-rest-0 midi-effects-workers midi-effects-hosts
+        voice-extension-workers shared-engine-hosts)
+    foreach(test IN LISTS recorded)
+        set_property(TEST ${test} APPEND PROPERTY ENVIRONMENT "OSCAIRN_WORKER_TRANSCRIPT=${transcripts}")
+        set_property(TEST ${test} APPEND PROPERTY FIXTURES_REQUIRED worker-transcripts-folder)
+        set_property(TEST ${test} APPEND PROPERTY FIXTURES_SETUP worker-transcripts)
+    endforeach()
+    add_test(NAME worker-replay COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" worker::replay -- --nocapture
+        WORKING_DIRECTORY "${engine_core_crate}")
+    set_tests_properties(worker-replay PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
+        ENVIRONMENT "OSCAIRN_WORKER_REPLAY=${transcripts}|$<TARGET_FILE:${cpp_worker}>|$<TARGET_FILE:${rust_worker}>")
+endif()

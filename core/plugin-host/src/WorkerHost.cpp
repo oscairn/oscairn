@@ -63,6 +63,103 @@ extern char** environ;
 #define OSCAIRN_COUNT(counter, n) ((void)0)
 #endif
 
+// #23 stage 2's differential: everything the engine hands a worker, written to a transcript per worker process in the folder
+// OSCAIRN_WORKER_TRANSCRIPT names, which oscairn-worker-replay replays against both workers. Only in the copy of the plugin
+// host the recording tests build (OSCAIRN_WORKER_TRANSCRIPT, POSIX): the engine records nothing, and a block's record (a
+// lock and a file write on the audio thread) exists nowhere else. The format is engine/rust/src/worker/replay.rs's.
+#ifdef OSCAIRN_WORKER_TRANSCRIPT
+namespace oscairn::worker::transcript
+{
+    namespace
+    {
+        std::mutex mutex;
+        std::map<int, FILE*> files; // by socket: a restarted worker's begins a new file
+        std::map<int, std::filesystem::path> paths; // each file's, by socket
+        std::atomic<uint32_t> made{0};
+        template<class T> void put(FILE* f, const T& v) { std::fwrite(&v, sizeof v, 1, f); }
+        void bytes(FILE* f, const void* p, size_t n) { if(n) std::fwrite(p, 1, n, f); }
+        FILE* of(int socket) { const auto at = files.find(socket); return at == files.end() ? nullptr : at->second; }
+    }
+    // A worker started (Init sent): a new transcript for its socket.
+    inline void begin(int socket, double rate, uint32_t frames, uint8_t offline)
+    {
+        const char* folder = std::getenv("OSCAIRN_WORKER_TRANSCRIPT");
+        if(!folder || !*folder) return;
+        std::lock_guard lock(mutex);
+        if(auto* old = of(socket)) std::fclose(old);
+        const auto path = std::filesystem::path(folder) / (std::to_string(getpid()) + "-" + std::to_string(made.fetch_add(1)) + ".wt");
+        FILE* f = std::fopen(path.string().c_str(), "wb");
+        files[socket] = f; paths[socket] = path;
+        if(!f) return;
+        std::fputs("OSCAIRN-WORKER-TRANSCRIPT 1\n", f);
+        put(f, 'I'); put(f, rate); put(f, frames); put(f, offline);
+        std::fflush(f);
+    }
+    // A message the engine sent: a request ('S'), or ('A') an answer to the worker's request or an attach's byte. A folder a
+    // request loads state from is copied beside the transcript (its path under FILE.d), as it was then, for the replay.
+    inline void message(int socket, const std::string& m, bool answer = false)
+    {
+        std::lock_guard lock(mutex);
+        auto* f = of(socket);
+        if(!f) return;
+        if(!answer && m.size() > 9 && (m[0] == char(Op::LoadState) || m[0] == char(Op::LoadSnapshot) || m[0] == char(Op::PrepareSnapshot)))
+        {
+            Reader r; r.data = m; r.at = 5;
+            try
+            {
+                const std::filesystem::path from = r.str();
+                const auto to = std::filesystem::path(paths[socket].string() + ".d") / from.relative_path();
+                std::error_code ignored;
+                if(from.is_absolute() && std::filesystem::is_directory(from, ignored) && !std::filesystem::exists(to, ignored))
+                {
+                    std::filesystem::create_directories(to, ignored);
+                    std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, ignored);
+                }
+            }
+            catch(const std::exception&) {}
+        }
+        put(f, answer ? 'A' : 'S'); put(f, uint32_t(m.size())); bytes(f, m.data(), m.size()); std::fflush(f);
+    }
+    // A node's shared block handed over, as the engine made it.
+    inline void shared(int socket, const Shared& s, size_t size)
+    {
+        std::lock_guard lock(mutex);
+        auto* f = of(socket);
+        if(!f) return;
+        put(f, 'F'); put(f, uint64_t(size));
+        for(const uint32_t v : {s.inputChannels, s.outputChannels, s.ringOutChannels, s.maxFrames, s.parameterCount, s.inputPool, s.outputPool,
+                                s.request.load(), s.done.load(), s.published}) put(f, v);
+        put(f, s.sampleRate);
+        for(uint32_t i = 0; i < std::min(s.parameterCount, maxParameters); ++i) put(f, s.parameterValues[i].load());
+        std::fflush(f);
+    }
+    // A block handed to node `node` of the worker: what the engine wrote before its request.
+    inline void block(int socket, uint32_t node, uint32_t sequence, Shared& s, uint32_t inputs, uint32_t capacity) // the engine's sizes, not the block's
+    {
+        std::lock_guard lock(mutex);
+        auto* f = of(socket);
+        if(!f) return;
+        put(f, 'B'); put(f, node); put(f, sequence);
+        for(const uint32_t v : {s.frames, s.eventCount, s.hasTransport, s.restedBlocks, s.restedFrames, s.ringOut, s.setLimits, s.voiceLimit,
+                                s.voiceContextCount, s.panic.load(), s.fusedCount, s.published}) put(f, v);
+        if(s.hasTransport) put(f, s.transport);
+        bytes(f, s.voiceContexts, sizeof(s.voiceContexts[0]) * std::min<uint32_t>(s.voiceContextCount, OSCAIRN_VOICE_BUDGET_MAX_CONTEXTS));
+        bytes(f, s.fused, sizeof(s.fused[0]) * std::min<uint32_t>(s.fusedCount, OSCAIRN_WORKER_MAX_FUSED));
+        bytes(f, s.events, sizeof(s.events[0]) * std::min(s.eventCount, maxEvents));
+        const auto* pool = s.inputBytes();
+        put(f, pool ? pool->used : 0u);
+        if(pool) bytes(f, pool->bytes, pool->used);
+        const uint32_t frames = std::min(s.frames, capacity), planes = s.fusedCount ? 0 : inputs; // a group's input the worker mixes
+        put(f, planes);
+        for(uint32_t c = 0; c < planes; ++c) bytes(f, reinterpret_cast<const float*>(&s + 1) + size_t(c) * capacity, sizeof(float) * frames);
+        std::fflush(f);
+    }
+}
+#define OSCAIRN_RECORD(call) oscairn::worker::transcript::call
+#else
+#define OSCAIRN_RECORD(call) ((void)0)
+#endif
+
 namespace oscairn
 {
     namespace
@@ -456,6 +553,7 @@ namespace oscairn
                 receiveTimeout(socket, replySeconds);
                 broken.store(false);
                 bell->sleeping.store(0); bell->rendering.store(UINT32_MAX); bell->serving.store(UINT32_MAX); bell->faulted.store(UINT32_MAX);
+                OSCAIRN_RECORD(begin(socket, rate, frames, uint8_t(mode)));
                 send(socket, Writer().u8(uint8_t(Op::Init)).f64(rate).u32(frames).u8(uint8_t(mode)).data);
                 sendDescriptor(socket, bellFd);
 #ifdef _WIN32
@@ -533,6 +631,7 @@ namespace oscairn
                 // this worker's death just before the pass began, its instance still offered (the stress test's
                 // "cannot restore ...: connection lost").
                 auto broke = [&] { broken.store(true); failures.fetch_add(1, std::memory_order_relaxed); };
+                OSCAIRN_RECORD(message(socket, message));
                 try { send(socket, message); } catch(const std::exception&) { broke(); throw; }
                 for(;;)
                 {
@@ -544,6 +643,7 @@ namespace oscairn
                         Reader r; r.data = std::move(reply); r.at = 1;
                         std::string answer(1, Done);
                         try { reserve(r); } catch(const std::exception& e) { answer = std::string(1, Failed) + e.what(); }
+                        OSCAIRN_RECORD(message(socket, answer, true));
                         send(socket, answer);
                         continue;
                     }
@@ -579,6 +679,7 @@ namespace oscairn
                         }
                     }
                     catch(const std::exception& e) { answer = std::string(1, Failed) + e.what(); }
+                    OSCAIRN_RECORD(message(socket, answer, true));
                     send(socket, answer);
                 }
             }
@@ -1535,7 +1636,9 @@ namespace oscairn
             // Hands the worker this node's shared block, which it maps, then answers. Under control.
             void connect()
             {
+                OSCAIRN_RECORD(message(process()->socket, Writer().u8(1).data, true));
                 send(process()->socket, Writer().u8(1).data);
+                OSCAIRN_RECORD(shared(process()->socket, *shared_, bytes_));
                 sendDescriptor(process()->socket, shm_);
 #ifdef _WIN32
                 sendDescriptor(process()->socket, int(intptr_t(doneEvent_)));
@@ -1669,6 +1772,7 @@ namespace oscairn
                 sent_ = std::chrono::steady_clock::now();
                 requestedAt_.store(sent_.time_since_epoch().count(), std::memory_order_release);
                 requested_.store(++sequence_, std::memory_order_release);
+                OSCAIRN_RECORD(block(process()->socket, node_, sequence_, s, inChannels_, capacity_));
                 s.request.store(sequence_, std::memory_order_release);
                 OSCAIRN_COUNT(handed, 1);
                 // One doorbell for all the worker's nodes (RFC 0045): a system call only while its audio thread sleeps.
@@ -2508,7 +2612,7 @@ namespace oscairn
                     {
                         from = r.u32();
                         if(r.data.substr(r.at) != e->description) throw std::runtime_error("the plugin changed");
-                        send(socket, Writer().u8(0).data); expect(receive(socket));
+                        OSCAIRN_RECORD(message(socket, Writer().u8(0).data, true)); send(socket, Writer().u8(0).data); expect(receive(socket));
                     }
                     for(auto* n : list) if(!n->isRoot() && n->engine() == e) { Reader c = exchange(Writer().u8(uint8_t(Op::CreateEffectContext)).u32(from).data); n->reconnect(c); }
                     if(rootNode == list.end()) exchange(Writer().u8(uint8_t(Op::DestroyNode)).u32(from).data);

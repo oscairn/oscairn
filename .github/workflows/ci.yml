@@ -536,12 +536,40 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -R '^clap-host-rust'
 
+  worker-replay:
+    # #23 stage 2: the Rust plugin worker as oscairn-plugin-worker for every worker test, and the transcripts those tests
+    # record replayed against the C++ and the Rust worker at once (core/engine/rust/src/worker/replay.rs).
+    name: Rust worker (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        run: tools/install-rust.sh
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_RUST_WORKER=ON -DOSCAIRN_WORKER_TRANSCRIPT=ON
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm, worker-replay]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

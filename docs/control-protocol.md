@@ -1554,6 +1554,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   is its SPDX expression (empty when it names none) and `source` `{url,revision}`, where its
   source is and the exact commit or tag, or `null`
   ([license and source](library-archive.md#license-and-source)).
+  A plugin's `id` or `version` that is empty or holds whitespace or a control character is refused
+  ([the index builder's rule](rfcs/0031-package-repository-and-distribution.md), #505).
 - `library.install` takes `{file}` and optional `asLibrary`, `items` (IDs; absent or empty
   for all) and `acceptUnsignedCode`, and returns `{added,skipped,notes,code}`. When a plugin
   build the items use, not already in the store, is unsigned or by an unknown key, the install is

@@ -12,6 +12,7 @@
 #include <functional>
 #include <random>
 #include <string>
+#include <tuple>
 
 using namespace oscairn;
 namespace fs = std::filesystem;
@@ -176,6 +177,30 @@ int main()
             fs::remove(root / "Good.olib");
         }
         refuse("version 2",{{"library.json", std::string(manifest).replace(manifest.find("\"version\":3"), 11, "\"version\":2")}, sound});
+        // A plugin's ID or version is a line of words in a build report (tools/package-repository
+        // build-index.py, #505): empty, or holding any whitespace or control character, would split
+        // or forge a `build` line. Each is refused here, at the manifest, as the index builder refuses it.
+        {
+            auto pluginManifest = [&](const std::string& id, const std::string& version) {
+                auto m = withBuild(bundleDigest(staged / build));
+                m.replace(m.find("\"id\":\"synth\""), 12, "\"id\":\"" + id + "\"");
+                m.replace(m.find("\"version\":\"1\""), 13, "\"version\":\"" + version + "\"");
+                return m;
+            };
+            for(const auto& [what, id, version] : std::vector<std::tuple<std::string, std::string, std::string>>{
+                     {"a version with a forged build line", "synth", "2.1.0 linux-arm64 " + std::string(64, 'k') + "\\nx"},
+                     {"a version with a tab", "synth", "1\\t0"},
+                     {"a version with a NUL", "synth", std::string("1") + std::string(1, '\0') + "0"},
+                     {"a version with a zero-width space", "synth", "1\\u200b0"},
+                     {"an empty ID", "", "1"},
+                     {"an ID with a space", "my synth", "1"}})
+            {
+                refuse(what, {{"library.json", pluginManifest(id, version)}, sound, {binary, "code"}});
+            }
+            // A normal plugin package still loads.
+            craft(root / "Plain.olib", {{"library.json", pluginManifest("synth", "1.0")}, sound, {binary, "code"}});
+            check(readPackage(root / "Plain.olib", {}).plugins.size() == 1, "a plugin package with a plain ID and version still loads");
+        }
         // A plugin package: plugin builds and no items.
         {
             const auto onlyPlugin = root / "plugin-only";

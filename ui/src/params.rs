@@ -683,9 +683,9 @@ impl Screen {
 
     /// The tiles shown, by priority, for the device's screen knobs (as ParameterGrid::publishScreen). On a page
     /// with an FM view the selected operator's parameters come first, so the knobs play the operator in view.
-    fn publish(&mut self) {
+    fn shown_params(&self) -> Vec<usize> {
         if self.params.is_empty() {
-            return;
+            return Vec::new();
         }
         let detail = self.laid.detail.as_ref().map_or(0, |d| d.tiles);
         let mut shown: Vec<usize> = self.laid.tiles.iter().skip(detail).map(|t| t.param).collect();
@@ -714,6 +714,30 @@ impl Screen {
             });
             shown = first;
         }
+        shown
+    }
+
+    /// What the bar of the screen's knobs says (issue #473): the name and the live value of the parameter
+    /// each knob would change, in the order the knobs play them, and nothing for a knob with none.
+    pub fn knob_labels(&self, count: usize) -> Vec<String> {
+        self.shown_params()
+            .into_iter()
+            .take(count)
+            .map(|i| {
+                let p = &self.params[i];
+                let value = self.value_text(p);
+                if value.is_empty() { p.name.clone() } else { format!("{} {}", p.name, value) }
+            })
+            .chain(std::iter::repeat(String::new()))
+            .take(count)
+            .collect()
+    }
+
+    fn publish(&mut self) {
+        if self.params.is_empty() {
+            return;
+        }
+        let shown = self.shown_params();
         let name = self.entries.get(self.entry).map(|e| self.model.pages[e.page].name.clone()).unwrap_or_default();
         let params: Vec<Value> = shown.iter().take(64).map(|&i| json!({"kind": "parameter", "node": self.node, "param": self.params[i].id})).collect();
         let screen = json!({"name": name, "params": params});

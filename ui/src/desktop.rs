@@ -10,12 +10,20 @@
 //! engine without starting or stopping one.
 //! shortcut: an engine reached this way is not watched or stopped by the second instance, and the owner's quit ends it
 //! under any other window; upgrade with attach counting (the engine's `--managed` lease) if two windows become usual.
+//!
+//! Windows (RFC 0041): the runtime folder is %LOCALAPPDATA%\Oscairn\run, made with a DACL for the user and SYSTEM; the
+//! socket is Winsock's AF_UNIX; the lock is LockFileEx (std's `try_lock`, flock elsewhere); and with no signals, a process
+//! is asked to stop through its event `Local\oscairn-stop-PID` (hosts/engine/main.cpp makes the engine's).
 
 use std::fs::{File, OpenOptions};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::io::AsRawFd;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
+#[cfg(windows)]
+use uds_windows::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +41,7 @@ const FLAGS: [&str; 2] = ["--play", "--startup-performance"];
 /// The boot supervisor's rule: an engine that ends more than this many times within `WINDOW` is not started again.
 const RESTARTS: usize = 3;
 const WINDOW: Duration = Duration::from_secs(60);
-/// How long a stopping engine has to end after SIGTERM before SIGKILL.
+/// How long a stopping engine has to end after SIGTERM (Windows: its stop event) before SIGKILL (TerminateProcess).
 const GRACE: Duration = Duration::from_secs(5);
 
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
@@ -106,9 +114,12 @@ impl Drop for Engine {
     }
 }
 
-/// SIGTERM, then SIGKILL after `GRACE`; the child reaped.
+/// SIGTERM (Windows: its stop event), then SIGKILL after `GRACE`; the child reaped.
 fn end(child: &mut Child) {
+    #[cfg(unix)]
     unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    #[cfg(windows)]
+    windows::ask_to_stop(child.id());
     let until = Instant::now() + GRACE;
     while Instant::now() < until {
         if child.try_wait().ok().flatten().is_some() {
@@ -120,7 +131,8 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// OSCAIRN_RUNTIME_DIR, else the user's runtime folder (Linux), else /tmp/oscairn-UID: private to this user, as the engine insists.
+/// OSCAIRN_RUNTIME_DIR, else the user's runtime folder (Linux), else /tmp/oscairn-UID (Windows: %LOCALAPPDATA%\Oscairn\run):
+/// private to this user, as the engine insists.
 fn runtime_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("OSCAIRN_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return dir.into();
@@ -129,9 +141,13 @@ fn runtime_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir).join("oscairn");
     }
+    #[cfg(windows)]
+    return PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Oscairn").join("run");
+    #[cfg(unix)]
     PathBuf::from(format!("/tmp/oscairn-{}", unsafe { libc::geteuid() }))
 }
 
+#[cfg(unix)]
 fn private_dir(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("the runtime folder {} is not an absolute path", path.display()));
@@ -148,7 +164,27 @@ fn private_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Made with a DACL for the user and SYSTEM, as the engine's own private folders (core/control/src/local_transport.cpp).
+/// shortcut: a folder already there is not checked here; the engine refuses one that is not private, so it ends and is
+/// given up with the reason in engine.log. Check it here (GetNamedSecurityInfoW) if that message proves too far away.
+#[cfg(windows)]
+fn private_dir(path: &Path) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err(format!("the runtime folder {} is not an absolute path", path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+    }
+    windows::make_private_dir(path).map_err(|e| format!("cannot make the runtime folder {}: {e}", path.display()))?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err(format!("the runtime folder {} must be a folder of its own", path.display()));
+    }
+    Ok(())
+}
+
 /// A private file of this user's, made if it is not there.
+#[cfg(unix)]
 fn private_file(path: &Path, append: bool) -> Result<File, String> {
     let file = OpenOptions::new()
         .read(true)
@@ -167,6 +203,27 @@ fn private_file(path: &Path, append: bool) -> Result<File, String> {
     Ok(file)
 }
 
+/// A file in the private runtime folder (its DACL is inherited), not a link to one elsewhere.
+#[cfg(windows)]
+fn private_file(path: &Path, append: bool) -> Result<File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000; // O_NOFOLLOW's counterpart
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .append(append)
+        .create(true)
+        .truncate(false)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let meta = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err(format!("{} must be a private regular file", path.display()));
+    }
+    Ok(file)
+}
+
 fn reachable(socket: &Path) -> bool {
     UnixStream::connect(socket).is_ok()
 }
@@ -174,7 +231,7 @@ fn reachable(socket: &Path) -> bool {
 /// The engine beside this program.
 fn engine_program() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
-    let engine = exe.parent().map(|d| d.join("oscairn-engine")).unwrap_or_default();
+    let engine = exe.parent().map(|d| d.join(format!("oscairn-engine{}", std::env::consts::EXE_SUFFIX))).unwrap_or_default();
     if engine.is_file() {
         Ok(engine)
     } else {
@@ -184,24 +241,28 @@ fn engine_program() -> Result<PathBuf, String> {
 
 fn spawn(engine: &Path, socket: &Path, log: &Path, args: &[String]) -> Result<Child, String> {
     // A socket left by an engine that ended: only under the lock, only a socket.
+    #[cfg(unix)]
     if let Ok(meta) = std::fs::symlink_metadata(socket) {
         use std::os::unix::fs::FileTypeExt;
         if meta.file_type().is_socket() && !reachable(socket) {
             let _ = std::fs::remove_file(socket);
         }
     }
+    // Windows: an AF_UNIX endpoint is a reparse point, a file type std does not name; remove_file leaves a folder alone.
+    #[cfg(windows)]
+    if std::fs::symlink_metadata(socket).is_ok() && !reachable(socket) {
+        let _ = std::fs::remove_file(socket);
+    }
     let out = private_file(log, true)?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
-    Command::new(engine)
-        .arg("--socket")
-        .arg(socket)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .process_group(0)
-        .spawn()
-        .map_err(|e| format!("the engine did not start: {e}"))
+    let mut command = Command::new(engine);
+    command.arg("--socket").arg(socket).args(args).stdin(Stdio::null()).stdout(out).stderr(err);
+    #[cfg(unix)]
+    command.process_group(0);
+    // Its own process group (no console Ctrl-C reaches it), and no console window of its own.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, windows::DETACHED);
+    command.spawn().map_err(|e| format!("the engine did not start: {e}"))
 }
 
 /// Starts the engine (or finds the one running) and, when this instance started it, the thread that keeps it running.
@@ -212,7 +273,7 @@ pub fn start(args: Vec<String>, on_change: impl Fn() + Send + 'static) -> Result
     private_dir(&dir)?;
     let (socket, log) = (dir.join("engine.sock"), dir.join("engine.log"));
     let lock = private_file(&dir.join("engine.sock.lock"), false)?;
-    let held = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    let held = lock.try_lock().is_ok(); // flock; LockFileEx on Windows
     if !held || reachable(&socket) {
         return Ok(Engine { socket, owner: None });
     }
@@ -264,6 +325,116 @@ fn watch(shared: &Shared, engine: &Path, socket: &Path, log: &Path, args: &[Stri
                 on_change();
                 return;
             }
+        }
+    }
+}
+
+/// The Win32 calls the desktop app needs: the private folder, and the stop events in place of signals.
+#[cfg(windows)]
+pub mod windows {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, WAIT_OBJECT_0};
+    use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcess, GetCurrentProcessId, OpenEventW, OpenProcessToken, SetEvent, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, EVENT_MODIFY_STATE,
+    };
+
+    pub const DETACHED: u32 = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+
+    fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
+        text.encode_wide().chain(Some(0)).collect()
+    }
+
+    /// The name hosts/engine/main.cpp gives its stop event.
+    fn stop_name(pid: u32) -> Vec<u16> {
+        wide(format!("Local\\oscairn-stop-{pid}").as_ref())
+    }
+
+    /// This user's SID as SDDL text (S-1-5-21-...).
+    fn user_sid() -> std::io::Result<String> {
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut buffer = [0u64; 64]; // 512 bytes, aligned for TOKEN_USER; a SID is at most 68
+            let mut size = 0u32;
+            let ok = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), 512, &mut size);
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+            LocalFree(text.cast());
+            Ok(sid)
+        }
+    }
+
+    /// A folder this user owns (named owner: in an elevated session the default would be Administrators), that only the
+    /// user and SYSTEM may use, and that passes the same on to what is made in it. One already there is left as it is.
+    pub fn make_private_dir(path: &Path) -> std::io::Result<()> {
+        let sid = user_sid()?;
+        let sddl = wide(format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)").as_ref());
+        unsafe {
+            let mut descriptor = std::ptr::null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, std::ptr::null_mut()) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor, bInheritHandle: 0 };
+            let made = CreateDirectoryW(wide(path.as_os_str()).as_ptr(), &attributes) != 0;
+            let error = std::io::Error::last_os_error();
+            LocalFree(descriptor);
+            match made {
+                true => Ok(()),
+                false if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                false => Err(error),
+            }
+        }
+    }
+
+    /// Asks the process `pid` to stop, as SIGTERM does: sets its stop event. False when it has none (not up yet, or not ours).
+    pub fn ask_to_stop(pid: u32) -> bool {
+        unsafe {
+            let event = OpenEventW(EVENT_MODIFY_STATE, 0, stop_name(pid).as_ptr());
+            if event.is_null() {
+                return false;
+            }
+            SetEvent(event);
+            CloseHandle(event);
+            true
+        }
+    }
+
+    /// This process's own stop event, which `ask_to_stop` sets.
+    pub struct StopEvent(HANDLE);
+
+    impl StopEvent {
+        pub fn new() -> std::io::Result<StopEvent> {
+            let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, stop_name(GetCurrentProcessId()).as_ptr()) };
+            if event.is_null() {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(StopEvent(event))
+            }
+        }
+
+        pub fn asked(&self) -> bool {
+            unsafe { WaitForSingleObject(self.0, 0) == WAIT_OBJECT_0 }
+        }
+    }
+
+    impl Drop for StopEvent {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
         }
     }
 }

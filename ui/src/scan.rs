@@ -10,6 +10,7 @@
 
 use std::collections::BTreeSet;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -99,7 +100,12 @@ fn find_binaries(root: &Path, extension: &str) -> BTreeSet<PathBuf> {
 
 /// The helper on one file: its stdout, or why not (it ended badly, took more than `timeout`, or said more than 4 MiB).
 fn run_helper(helper: &Path, binary: &Path, timeout: Duration) -> Result<Vec<u8>, String> {
-    let mut child = Command::new(helper).arg("--worker").arg(binary).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("Cannot launch the scanner helper: {e}"))?;
+    let mut command = Command::new(helper);
+    // shortcut: Windows has no process group here, so only the helper is killed, not what it started; a Job Object
+    // with the scanner's port (RFC 0041 step 9).
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = command.arg("--worker").arg(binary).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("Cannot launch the scanner helper: {e}"))?;
     // The write end of its stdin stays here: the helper ends itself if this process dies.
     let _life = child.stdin.take();
     let mut out = child.stdout.take().ok_or("no pipe")?;
@@ -115,7 +121,10 @@ fn run_helper(helper: &Path, binary: &Path, timeout: Duration) -> Result<Vec<u8>
             Ok(None) if start.elapsed() > timeout => {
                 // The helper's process group, as the C++ scanner kills it: whatever it started goes too.
                 // SAFETY: kill(2) on the group of a child this function started and still holds.
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                #[cfg(unix)]
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL)
+                };
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = reader.join();
@@ -263,6 +272,7 @@ pub mod tests {
     }
 
     /// A folder inside the build's own target directory (no user folder is touched).
+    #[cfg(unix)]
     pub fn scratch(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -271,6 +281,7 @@ pub mod tests {
     }
 
     /// A helper script that prints `output` (a file beside it), whatever it is asked.
+    #[cfg(unix)]
     pub fn fake_helper(dir: &Path, output: &[u8], tail: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(dir.join("out.bin"), output).unwrap();
@@ -439,6 +450,7 @@ pub mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the helper is a shell script
     fn scans_a_folder_with_the_helper_and_survives_a_bad_one() {
         let dir = scratch("scan");
         std::fs::create_dir_all(dir.join("plugins/deep/x.clap")).unwrap();

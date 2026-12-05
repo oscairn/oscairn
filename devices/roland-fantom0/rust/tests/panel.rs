@@ -330,6 +330,10 @@ fn the_turn_acceleration_steps_the_same_as_the_cpp() {
         (3, 1, 1_000_000_005),
         (4, 0, 0),
         (4, 0, 100_000_000),
+        // The window's edge: 1 ns inside it is fast, exactly 50 ms after the last is not.
+        (5, 1, 2_000_000_000),
+        (5, 1, 2_049_999_999),
+        (5, 1, 2_099_999_999),
     ];
     let mut input = String::new();
     for &(id, direction, nanoseconds) in &calls {

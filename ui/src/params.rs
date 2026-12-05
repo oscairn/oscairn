@@ -621,8 +621,7 @@ impl Screen {
     fn reset_row(&mut self) {
         let Some(k) = self.cursor else { return };
         let Some(p) = self.param_of(k, 0).filter(|p| !p.readonly()) else { return };
-        // The default as `value` reads it for a parameter no value has arrived for: clamped into the range.
-        let to = p.default.clamp(p.min.min(p.max), p.max.max(p.min));
+        let to = default_of(&p);
         if to != self.value(&p) {
             self.set_once(&p, to);
         }
@@ -891,7 +890,7 @@ impl Screen {
     }
 
     fn value(&self, p: &Param) -> f64 {
-        self.values.get(&p.id).copied().unwrap_or(p.default.clamp(p.min.min(p.max), p.max.max(p.min)))
+        self.values.get(&p.id).copied().unwrap_or_else(|| default_of(p))
     }
 
     fn value_text(&self, p: &Param) -> String {
@@ -2282,11 +2281,17 @@ fn tidy(v: f64) -> String {
 /// equality, a continuous one by more than half of one display step — the grid's dial steps a continuous parameter by
 /// `(max - min) / 100` (`dial`), so half a step is `(max - min) / 200`, the same step and not a new number.
 fn differs_from_default(p: &Param, v: f64) -> bool {
+    let d = default_of(p);
     if p.stepped {
-        v != p.default
+        v != d
     } else {
-        (v - p.default).abs() > (p.max - p.min) / 200.
+        (v - d).abs() > (p.max - p.min) / 200.
     }
+}
+
+/// The default as `value` reads it for a parameter no value has arrived for, and as Reset sends it: clamped into the range.
+fn default_of(p: &Param) -> f64 {
+    p.default.clamp(p.min.min(p.max), p.max.max(p.min))
 }
 
 

@@ -826,9 +826,10 @@ export component Grid inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
-                    // A parameter whose value differs from its default: one marker at the row's right edge (#511).
+                    // A parameter whose value differs from its default: one marker in the padding before its name, clear of
+                    // the value at the right edge (#511).
                     if t.default: Rectangle {
-                        x: parent.width - Theme.mark - Theme.pad;
+                        x: (Theme.pad - Theme.mark) / 2;
                         y: (parent.height - Theme.mark) / 2;
                         width: Theme.mark;
                         height: Theme.mark;

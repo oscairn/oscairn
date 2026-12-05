@@ -1142,6 +1142,23 @@ another, loading a different one, or an empty `directory` lets it go; preparing 
 prepared, unchanged since, keeps it and returns as it did. A folder saved over
 since it was prepared is read again at the load. Preparing takes as long as a load and holds
 the control thread meanwhile (other clients are answered, refused as busy: [Long requests](#long-requests)); only the load gets faster.
+It also takes a `directories` list (issue 475, 1 to 64 folders), nearest first, and returns
+`{"prepared":<first held>,"held":[...]}`: the first is the committed next entry as above, the rest
+are held as opportunistic data while the memory budget leaves room beside what is committed and
+the entries held so far (with a budget, only with memory classes: `device` set). The list is the
+neighbor set: an entry it does not name is no longer a neighbor and is let go, and an open takes the
+entry that matches it, so a switch back is no slower than the next slot; every open lets the other
+entries go, so the UI sends the new neighbors after each switch. A folder named twice is held once.
+An entry that would not fit is not prepared, nor any after it; a further one that cannot be read is not
+prepared and loads (saying why) at the cue. When memory is needed, instances kept warm go first,
+then the farthest entry (the last), then the next entry.
+An app's list names only folders in the library, as `directory` does. This lets a Setlist prepare
+both the next and the previous slot when the UI asks.
+`performance.warmth` takes `{"directories":[...]}` and returns `{"warm":[...]}`: for each, whether
+the engine holds it prepared (in the committed next entry or the further entries above), or it is
+the open Performance, whose instances are resident while it plays. It is read live, so it follows
+the engine's prepares and give-ups, and only what an open would really reuse: an entry whose
+folder was saved over since it was read is not warm, and an open of it reads it again.
 `performance.reopen` takes `{}` and returns `{"notice":""}`: at the app's start, once it has set
 the budget, the engine opens the Performance last opened or saved on this device (a library item,
 or a folder saved with `performance.save`), as `performance.load` would. The engine remembers it

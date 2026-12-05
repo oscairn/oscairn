@@ -92,6 +92,8 @@ namespace oscairn
         void loadPerformance(const std::string& directory, bool fresh = false) override;
         void reloadPerformance() override;
         bool preparePerformance(const std::string& directory) override;
+        std::vector<bool> preparePerformances(const std::vector<std::string>& directories) override;
+        std::vector<bool> performanceWarmth(const std::vector<std::string>& directories) const override;
         PerformanceInfo performanceInfo() const override {auto i=info_;i.unsaved=unsaved();return i;}
         void setPerformanceInfo(const PerformanceInfo& info) override;
         LibraryResult libraryQuery(const LibraryQuery& query) override;
@@ -408,7 +410,7 @@ namespace oscairn
         /// Control thread: the audio device's new sample rate. The audio thread is kept out (its
         /// blocks meanwhile are silent) while every plugin is activated again at it, in the engine
         /// and in workers, keeping its state (Graph::setSampleRate); the transport keeps its place;
-        /// a take recording ends; instances kept warm and a Performance prepared ahead are let go.
+        /// a take recording ends; instances kept warm and Performances prepared ahead are let go.
         /// The block size stays maxFrames. Throws as Graph::setSampleRate does, after the rest.
         void setSampleRate( double sampleRate );
         size_t leaving() const noexcept { return leaving_.size(); } // the last Performance's plugins still ringing out
@@ -419,8 +421,9 @@ namespace oscairn
         uint64_t parametersCompared() const noexcept { return parametersCompared_; } // the parameter values service() compared so far
         size_t ringOutRoutes() const;                                     // hidden routes ringing their outgoing sounds out through the outgoing chain (RFC 0021), for tests
         // RFC 0025: memory runs short (Linux PSI, polled at each service with memory classes):
-        // one more item let go in the eviction order, a next entry prepared to cut, then, since
-        // the estimates were wrong, a committed one. False when nothing was left to let go.
+        // one more item let go in the eviction order, a further entry prepared ahead (issue 475,
+        // the farthest first), a next entry prepared to cut, then, since the estimates were wrong,
+        // a committed one. False when nothing was left to let go.
         bool memoryPressure();
         size_t heldRemoved() const noexcept { return graph_.heldRemoved(); } // removed plugins not freed yet
         uint64_t plansCompiled() const noexcept { return graph_.plansCompiled(); } // for tests: a fader moved live compiles none
@@ -991,6 +994,14 @@ namespace oscairn
         std::set<NodeId> fadingNodes_, endNow_; // carried over fading; faded, for ringOut() to remove at once
         void fade();
         std::unique_ptr<Prepared> prepared_; // the next one, prepared ahead; after graph_, so it goes first
+        // Further Performances prepared ahead (issue 475), the list the UI gave, nearest first after
+        // prepared_: held as opportunistic data, the farthest (the back) given up first. After graph_,
+        // so they go first.
+        std::vector<std::unique_ptr<Prepared>> preparedMore_;
+        uint64_t preparedMemory(const Prepared& p) const;               // one prepared entry's plugins
+        uint64_t preparedMoreMemory() const;                            // the further prepared entries' plugins
+        std::unique_ptr<Prepared> prepareMore(const std::string& directory, uint64_t held); // read one, if the budget leaves room beside what is committed and held
+        bool prepareNext(const std::string& directory);                   // preparePerformance's work, the list kept
         std::set<NodeId> nodesOf(const Part& part) const;
         void dropSendTargets(); // the control targets on sends that no longer exist
         bool hasOutput(NodeId node, uint32_t port) const; // an audio output port by its ID

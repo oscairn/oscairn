@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Plugin worker processes (RFC 0010; the worker is core/engine/rust/src/worker): the block shared between the engine and
-// a worker, cross-process wait/wake, and the control-socket encoding. Internal to oscairn_plugin_host.
+// Plugin worker processes (RFC 0010): the block shared between the engine and a worker,
+// cross-process wait/wake, and the control-socket encoding. Internal to oscairn_plugin_host.
 #pragma once
 #include <kick_clap/Host.h>
 #include "oscairn/realtime.h"
@@ -151,6 +151,7 @@ namespace oscairn::worker
     struct WorkerTimeout : std::runtime_error { WorkerTimeout() : std::runtime_error("Plugin worker did not answer in time") {} };
     std::string receive(int socket, size_t maxBytes = 64u << 20); // throws WorkerTimeout, or runtime_error when the connection is gone
     void sendDescriptor(int socket, int fd);
+    int receiveDescriptor(int socket);
     // A wait on a word the other process wakes (the doorbell's ring, a block's done): the futex or address wait, which reach
     // another process on Linux and macOS; on Windows through the pair's event, as WaitOnAddress is one process's.
     bool waitShared(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout, void* event) noexcept;
@@ -168,8 +169,14 @@ namespace oscairn::worker
     void* newEvent() noexcept;                          // auto-reset; null: not made
     void closeHandle(int handle) noexcept;
     inline void* handleOf(int handle) noexcept { return reinterpret_cast<void*>(intptr_t(handle)); }
-    // A worker's crash, its exit status (the status Windows gives the exception) read back as the signal it is on POSIX.
+    // A worker's crash as its exit status and back: the status Windows gives the exception, and the signal it is on POSIX.
+    unsigned long crashStatus(int signal) noexcept;
     int crashSignal(unsigned long status) noexcept; // 0: not a crash
+    int connectEngine(const char* path);            // the worker's end, its command line's path
     double secondsPerCycle() noexcept;              // QueryThreadCycleTime's and QueryProcessCycleTime's; measured at the first call (5 ms)
 #endif
+
+    // The worker process: hosts the plugins loaded into it and their effect contexts, serving control
+    // requests on `socket`, every node's blocks rendered by one audio thread.
+    int run(int socket);
 }

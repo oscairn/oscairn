@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! #23 stage 2's recorded vectors: transcripts of what the engine handed its workers (recorded by the engine side,
-//! WorkerHost.cpp's OSCAIRN_WORKER_TRANSCRIPT), thinned, and what the C++ worker made of each (core/engine/tests/
-//! worker-vectors/<target>), replayed to the Rust worker with each answer, saved folder and block's results compared by
-//! hash. worker_record records them (CTest's worker-vectors-record, OSCAIRN_WORKER_RECORD); worker_vectors checks them
-//! (worker-vectors, OSCAIRN_WORKER_VECTORS). Without the setting, nothing to do.
+//! #23 stage 2's differential: transcripts of what the engine handed its workers (recorded by the C++ engine side,
+//! WorkerHost.cpp's OSCAIRN_WORKER_TRANSCRIPT), replayed against two worker programs at once, each step's answers and
+//! each block's results compared. A test, run by CTest's worker-replay with OSCAIRN_WORKER_REPLAY set to
+//! "FOLDER|WORKER_A|WORKER_B"; without it, nothing to do.
 //!
 //! A transcript, after its first line: records of one byte's kind. 'I' rate f64, frames u32, offline u8: a worker started.
 //! 'S' size u32, bytes: a message the engine sent. 'F' size u64, then u32 inputChannels, outputChannels, ringOutChannels,
@@ -11,7 +10,7 @@
 //! a shared block handed over. 'B' node u32, sequence u32, then u32 frames, eventCount, hasTransport, restedBlocks,
 //! restedFrames, ringOut, setLimits, voiceLimit, voiceContextCount, panic, fusedCount, published; the transport if any,
 //! the voice contexts, the fused routes, the events, the input pool's used bytes u32 and the bytes, planes u32 and each
-//! plane's frames floats (none where planes has its high bit set: generated() makes them): a block handed to a node.
+//! plane's frames floats: a block handed to a node.
 use super::sys::{self, Mapping as Mapped, Socket};
 use super::wire::*;
 use super::{Doorbell, Shared, NONE};
@@ -286,84 +285,31 @@ fn results(s: *mut Shared) -> Vec<(&'static str, Vec<u8>)> {
     }
 }
 
-/// FNV-1a over a check's bytes: what the expected file keeps of it.
-fn fnv(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
-const EXPECT_HEADER: &[u8] = b"OSCAIRN-WORKER-EXPECT 1\n";
-
-/// What the replay does with each check (an answer, a saved folder, a block's results): keeps its hash, or compares it with
-/// the one kept.
-enum Mode {
-    Record(Vec<u64>),
-    Check(Vec<u64>, usize),
-}
-
-/// The replay of one transcript against a worker: Err names the first difference from what was recorded.
+/// The replay of one transcript against the two children: Err names the first difference.
 struct Replay<'a> {
     records: Records,
-    child: &'a mut Child,
-    mode: Mode,
+    children: &'a mut [Child; 2],
     name: String,
     exchanges: u64,
     blocks: u64,
-    files: PathBuf,                // the folders the recorder kept beside the transcript
-    dirs: Vec<(Vec<u8>, Vec<u8>)>, // the recording's build and source folders, and this build's
-}
-/// The strings in a message that begin with `from`, beginning with `to` instead (a string is its u32 length, then its bytes).
-fn moved_dirs(m: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
-    if from == to || from.is_empty() {
-        return m.to_vec();
-    }
-    let mut out = Vec::with_capacity(m.len());
-    let mut i = 0;
-    while i < m.len() {
-        let length = if i >= 4 { u32::from_ne_bytes(m[i - 4..i].try_into().unwrap_or_default()) as usize } else { 0 };
-        if m[i..].starts_with(from) && length >= from.len() && i + length <= m.len() && out.len() >= 4 {
-            let at = out.len() - 4;
-            out[at..].copy_from_slice(&((length - from.len() + to.len()) as u32).to_ne_bytes());
-            out.extend_from_slice(to);
-            i += from.len();
-        } else {
-            out.push(m[i]);
-            i += 1;
-        }
-    }
-    out
+    files: PathBuf, // the folders the recorder kept beside the transcript
 }
 impl Replay<'_> {
-    /// A message of the recording's, its folders this build's.
-    fn here(&self, m: &[u8]) -> Vec<u8> {
-        self.dirs.iter().fold(m.to_vec(), |m, (recorded, current)| moved_dirs(&m, recorded, current))
-    }
-    /// A message of this build's, its folders the recording's.
-    fn there(&self, m: &[u8]) -> Vec<u8> {
-        self.dirs.iter().fold(m.to_vec(), |m, (recorded, current)| moved_dirs(&m, current, recorded))
-    }
-    fn check(&mut self, what: &dyn Fn() -> String, bytes: &[u8]) -> Result<(), String> {
-        let h = fnv(bytes);
-        match &mut self.mode {
-            Mode::Record(kept) => kept.push(h),
-            Mode::Check(kept, at) => {
-                let want = kept.get(*at).copied();
-                *at += 1;
-                if want != Some(h) {
-                    let show = String::from_utf8_lossy(&bytes[..bytes.len().min(96)]).escape_debug().to_string();
-                    return Err(format!(
-                        "{}: record at byte {}: check {}, {}, differs from the recording ({} bytes now: {show:?})",
-                        self.name,
-                        self.records.at,
-                        *at - 1,
-                        what(),
-                        bytes.len()
-                    ));
-                }
-            }
-        }
-        Ok(())
+    fn differs(&self, what: &str, a: &[u8], b: &[u8]) -> String {
+        let at = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+        let show = |m: &[u8]| String::from_utf8_lossy(&m[at.saturating_sub(16)..(at + 48).min(m.len())]).escape_debug().to_string();
+        format!(
+            "{}: record at byte {}: {what} differs at byte {at} of {} and {}: {:?} against {:?}",
+            self.name,
+            self.records.at,
+            a.len(),
+            b.len(),
+            show(a),
+            show(b)
+        )
     }
     /// The engine's next answer ('A'), when the next record is one; None where the recorded exchange had none here (the
-    /// replayed worker asked what the recorded one did not), which the caller answers itself.
+    /// replayed workers asked what the recorded one did not), which the caller answers itself.
     fn answer(&mut self) -> Option<Vec<u8>> {
         if self.records.data.get(self.records.at) != Some(&b'A') {
             return None;
@@ -372,29 +318,33 @@ impl Replay<'_> {
         let n = self.records.u32() as usize;
         Some(self.records.take(n).to_vec())
     }
-    /// A request and its answers: the worker's requests to the engine answered as recorded, an attach completed.
+    /// A request and its answers: the workers' requests to the engine answered as recorded, an attach completed.
     fn exchange(&mut self, request: Vec<u8>) -> Result<(), String> {
         self.exchanges += 1;
         let op = request[0];
-        let (m, folder) = rewrite(self.child, &request, &self.files);
-        let m = self.here(&m);
-        self.child.send(&m);
+        let mut folders = [None, None];
+        for (i, c) in self.children.iter_mut().enumerate() {
+            let (m, folder) = rewrite(c, &request, &self.files);
+            folders[i] = folder;
+            c.send(&m);
+        }
         let mut attached = false;
         let last = loop {
-            let reply = self.child.receive();
-            let a = self.there(&normal(self.child, op, &reply));
-            self.check(&|| format!("the answer to op {op}"), &a)?;
+            let replies = [self.children[0].receive(), self.children[1].receive()];
+            let (a, b) = (normal(&self.children[0], op, &replies[0]), normal(&self.children[1], op, &replies[1]));
+            if a != b {
+                return Err(self.differs(&format!("the answer to op {op}"), &a, &b));
+            }
             match a.first().copied() {
                 Some(RESOLVE_ASSET | RESERVE | CREATE_ASSET | LIBRARY_ROOT | RESOLVE_SAMPLE) => {
                     let answer = self.answer().unwrap_or_else(|| [&[FAILED][..], b"not in the transcript"].concat());
-                    let answer = self.here(&answer);
-                    self.child.send(&answer);
+                    self.children.iter_mut().for_each(|c| c.send(&answer));
                 }
                 Some(DONE) if (op == LOAD || op == CREATE_EFFECT_CONTEXT) && !attached => {
                     attached = true;
                     let index = u32::from_ne_bytes(a.get(1..5).and_then(|b| b.try_into().ok()).unwrap_or_default());
                     let flag = self.answer().unwrap_or_else(|| vec![0]); // a load the recording failed: kept without a block
-                    self.child.send(&flag);
+                    self.children.iter_mut().for_each(|c| c.send(&flag));
                     if flag.first() == Some(&1) {
                         self.attach(index)?;
                     }
@@ -404,14 +354,18 @@ impl Replay<'_> {
         };
         if last.first() == Some(&DONE) && op == DESTROY_NODE && request.len() >= 5 {
             let index = u32::from_ne_bytes(request[1..5].try_into().unwrap_or_default());
-            drop(self.child.blocks.remove(&index));
+            self.children.iter_mut().for_each(|c| drop(c.blocks.remove(&index)));
         }
         if saves(op) {
-            let mut saved = Vec::new();
-            if let Some(f) = &folder {
-                tree(f, f, &mut saved);
+            let mut trees = [Vec::new(), Vec::new()];
+            for (i, f) in folders.iter().enumerate() {
+                if let Some(f) = f {
+                    tree(f, f, &mut trees[i]);
+                }
             }
-            self.check(&|| "the saved folder".into(), &saved)?;
+            if trees[0] != trees[1] {
+                return Err(self.differs("the saved folder", &trees[0], &trees[1]));
+            }
         }
         Ok(())
     }
@@ -423,32 +377,33 @@ impl Replay<'_> {
         let values = (0..header[4].min(super::MAX_PARAMETERS as u32)).map(|_| self.records.u64()).collect();
         (size, header, rate, values)
     }
-    /// A shared block as the engine made it, handed to the worker.
+    /// A shared block as the engine made it, handed to each child.
     fn attach(&mut self, index: u32) -> Result<(), String> {
         if self.records.u8() != b'F' {
             return Err(format!("{}: record at byte {}: expected a shared block", self.name, self.records.at));
         }
         let (size, header, rate, values) = self.shared_record();
-        let c = &mut *self.child;
-        let m = Mapped::new(size);
-        // SAFETY: our new mapping, at least a header long (the engine's size).
-        let s = unsafe { &mut *m.memory.cast::<Shared>() };
-        (s.inputChannels, s.outputChannels, s.ringOutChannels, s.maxFrames, s.parameterCount, s.inputPool, s.outputPool) =
-            (header[0], header[1], header[2], header[3], header[4], header[5], header[6]);
-        s.request.store(header[7], SeqCst);
-        s.done.store(header[8], SeqCst);
-        s.published = header[9];
-        s.sampleRate = rate;
-        for (i, v) in values.iter().enumerate() {
-            s.parameterValues[i].store(*v, SeqCst);
+        for c in self.children.iter_mut() {
+            let m = Mapped::new(size);
+            // SAFETY: our new mapping, at least a header long (the engine's size).
+            let s = unsafe { &mut *m.memory.cast::<Shared>() };
+            (s.inputChannels, s.outputChannels, s.ringOutChannels, s.maxFrames, s.parameterCount, s.inputPool, s.outputPool) =
+                (header[0], header[1], header[2], header[3], header[4], header[5], header[6]);
+            s.request.store(header[7], SeqCst);
+            s.done.store(header[8], SeqCst);
+            s.published = header[9];
+            s.sampleRate = rate;
+            for (i, v) in values.iter().enumerate() {
+                s.parameterValues[i].store(*v, SeqCst);
+            }
+            if !c.dead && m.send(c.socket).is_err() {
+                c.dead = true;
+            }
+            c.blocks.insert(index, m);
         }
-        if !c.dead && m.send(c.socket).is_err() {
-            c.dead = true;
-        }
-        c.blocks.insert(index, m);
         Ok(())
     }
-    /// A block handed to a node of the worker, and what it made of it.
+    /// A block handed to a node of each child, and what each made of it.
     fn block(&mut self) -> Result<(), String> {
         let node = self.records.u32();
         let sequence = self.records.u32();
@@ -460,17 +415,15 @@ impl Replay<'_> {
         let events = self.records.take(64 * events.min(super::MAX_EVENTS) as usize).to_vec();
         let used = self.records.u32() as usize;
         let pool = self.records.take(used).to_vec();
-        let planes = self.records.u32();
-        let audio = if planes & GENERATED != 0 {
-            generated(sequence, planes & !GENERATED, frames)
-        } else {
-            self.records.take(planes as usize * 4 * frames as usize).to_vec()
-        };
-        let planes = (planes & !GENERATED) as usize;
+        let planes = self.records.u32() as usize;
+        let audio = self.records.take(planes * 4 * frames as usize).to_vec();
         self.blocks += 1;
-        let c = &mut *self.child;
-        let results_of = 'r: {
-            let Some(m) = c.blocks.get(&node) else { break 'r vec![("no block", Vec::new())] };
+        let mut results_of = Vec::new();
+        for c in self.children.iter_mut() {
+            let Some(m) = c.blocks.get(&node) else {
+                results_of.push(vec![("no block", Vec::new())]);
+                continue;
+            };
             let s = m.memory.cast::<Shared>();
             // SAFETY: our block; the worker is done with the last one (we waited), and reads this one only after the request.
             unsafe {
@@ -511,6 +464,9 @@ impl Replay<'_> {
                 b.ring.fetch_add(1, SeqCst);
                 sys::wake(&b.ring, bell.event);
             }
+        }
+        for c in self.children.iter_mut() {
+            let Some(m) = c.blocks.get(&node) else { continue };
             // SAFETY: our block.
             let sh = unsafe { &*m.memory.cast::<Shared>() };
             let until = std::time::Instant::now() + Duration::from_secs(20);
@@ -522,24 +478,21 @@ impl Replay<'_> {
                 sys::wait_shared(&sh.done, done, Duration::from_millis(50), m.event);
             }
             sh.waiting.store(0, SeqCst);
-            if sh.done.load(Acquire) == sequence {
-                results(m.memory.cast())
-            } else {
-                vec![("not done", Vec::new())]
-            }
-        };
-        let names: Vec<&str> = results_of.iter().map(|r| r.0).collect();
-        let mut bytes = Vec::new();
-        for (name, v) in &results_of {
-            bytes.extend_from_slice(name.as_bytes());
-            bytes.extend_from_slice(&(v.len() as u32).to_ne_bytes());
-            bytes.extend_from_slice(v);
+            results_of.push(if sh.done.load(Acquire) == sequence { results(m.memory.cast()) } else { vec![("not done", Vec::new())] });
         }
-        self.check(&|| format!("block {sequence} of node {node} ({})", names.join(", ")), &bytes)
+        if results_of[0].len() != results_of[1].len() {
+            return Err(format!("{}: block of node {node} ({sequence}): one worker rendered it and the other did not", self.name));
+        }
+        for ((name, a), (_, b)) in results_of[0].iter().zip(&results_of[1]) {
+            if a != b {
+                return Err(self.differs(&format!("block {sequence} of node {node}: {name}"), a, b));
+            }
+        }
+        Ok(())
     }
     fn run(&mut self) -> Result<(), String> {
         let first = self.records.data.iter().position(|&b| b == b'\n').map_or(0, |n| n + 1);
-        if !self.records.data.starts_with(TRANSCRIPT_HEADER) {
+        if !self.records.data.starts_with(b"OSCAIRN-WORKER-TRANSCRIPT 1\n") {
             return Err(format!("{}: not a worker transcript", self.name));
         }
         self.records.at = first;
@@ -549,14 +502,21 @@ impl Replay<'_> {
                     let (rate, frames, offline) = (self.records.f64(), self.records.u32(), self.records.u8());
                     let mut init = Writer::default();
                     init.u8(INIT).f64(rate).u32(frames).u8(offline);
-                    let c = &mut *self.child;
-                    c.start();
-                    c.send(&init.0);
-                    if c.bell.as_ref().map_or(Err("no doorbell".into()), |b| b.send(c.socket)).is_err() {
-                        c.dead = true;
+                    for c in self.children.iter_mut() {
+                        c.start();
+                        c.send(&init.0);
+                        let sent = c.bell.as_ref().map_or(Err("no doorbell".into()), |b| b.send(c.socket));
+                        if std::env::var_os("OSCAIRN_WORKER_REPLAY_TRACE").is_some() {
+                            eprintln!("init to {}: socket {}: {sent:?} dead {}", c.program, c.socket, c.dead);
+                        }
+                        if sent.is_err() {
+                            c.dead = true;
+                        }
                     }
-                    let a = self.child.receive();
-                    self.check(&|| "the answer to Init".into(), &a)?;
+                    let (a, b) = (self.children[0].receive(), self.children[1].receive());
+                    if a != b {
+                        return Err(self.differs("the answer to Init", &a, &b));
+                    }
                 }
                 b'S' => {
                     let n = self.records.u32() as usize;
@@ -569,7 +529,7 @@ impl Replay<'_> {
                     }
                 }
                 b'B' => self.block()?,
-                // An answer or a block the replayed worker did not ask for (the recorded worker asked more): passed over.
+                // An answer or a block the replayed workers did not ask for (the recorded worker asked more): passed over.
                 b'A' => {
                     let n = self.records.u32() as usize;
                     self.records.take(n);
@@ -583,207 +543,48 @@ impl Replay<'_> {
         Ok(())
     }
 }
-const TRANSCRIPT_HEADER: &[u8] = b"OSCAIRN-WORKER-TRANSCRIPT 1\n";
-
-/// A block's planes count with this bit: its input audio is generated(), not stored.
-const GENERATED: u32 = 1 << 31;
-/// A block's input audio made from its sequence (integers only, so every target makes the same floats): within ±0.5.
-fn generated(sequence: u32, planes: u32, frames: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(planes as usize * frames as usize * 4);
-    for c in 0..planes {
-        for i in 0..frames {
-            let mut x = (u64::from(sequence) << 32 | u64::from(c) << 16 | u64::from(i)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            x ^= x >> 29;
-            let v = (x >> 40) as i32 - (1 << 23); // 24 bits, centered
-            out.extend_from_slice(&(v as f32 / (1 << 24) as f32).to_ne_bytes());
-        }
-    }
-    out
-}
-/// A transcript with fewer blocks: every record but blocks, and of the blocks only the first `keep` after each request but
-/// Service, which comes every few blocks (what a request changed is still rendered; the long runs between requests are
-/// not), their input audio generated rather than kept (GENERATED). Valid to replay as it is: a worker takes any new
-/// sequence number as a block, and any audio. None for a transcript that loads a plugin other than steady().
-fn thinned(data: &[u8], keep: u32) -> Option<Vec<u8>> {
-    let first = data.iter().position(|&b| b == b'\n').map_or(0, |n| n + 1);
-    let mut r = Records { data: data.to_vec(), at: first };
-    let mut out = data[..first].to_vec();
-    let mut since = 0u32;
-    while !r.done() {
-        let start = r.at;
-        let kind = r.u8();
-        let mut kept = true;
-        match kind {
-            b'I' => {
-                r.take(13);
-            }
-            b'S' | b'A' => {
-                let n = r.u32() as usize;
-                let m = r.take(n).to_vec();
-                if m.first().is_some_and(|&op| kind == b'A' || op != SERVICE) {
-                    since = 0;
-                }
-                if kind == b'S' && m.first() == Some(&LOAD) {
-                    let path = Reader { data: m, at: 1 }.str().unwrap_or_default();
-                    if !steady(&path) {
-                        return None;
-                    }
-                }
-            }
-            b'F' => {
-                r.u64();
-                let header: Vec<u32> = (0..10).map(|_| r.u32()).collect();
-                r.take(8 + 8 * header[4].min(super::MAX_PARAMETERS as u32) as usize);
-            }
-            b'B' => {
-                r.take(8);
-                let f: Vec<u32> = (0..12).map(|_| r.u32()).collect();
-                if f[2] != 0 {
-                    r.take(size_of::<crate::bindings::clap_event_transport_t>());
-                }
-                r.take(size_of::<crate::bindings::oscairn_voice_budget_context_t>() * f[8].min(super::MAX_CONTEXTS) as usize);
-                r.take(size_of::<super::Fused>() * f[10].min(super::MAX_FUSED) as usize);
-                r.take(64 * f[1].min(super::MAX_EVENTS) as usize);
-                let used = r.u32() as usize;
-                r.take(used);
-                let at = r.at;
-                let planes = r.u32();
-                r.take(planes as usize * 4 * f[0] as usize);
-                if since < keep {
-                    out.extend_from_slice(&data[start..at]);
-                    out.extend_from_slice(&(planes | GENERATED).to_ne_bytes());
-                }
-                kept = false;
-                since += 1;
-            }
-            _ => {
-                out.extend_from_slice(&data[start..]); // not ours to read: kept whole
-                return Some(out);
-            }
-        }
-        if kept {
-            out.extend_from_slice(&data[start..r.at]);
-        }
-    }
-    Some(out)
-}
-/// A plugin whose behavior is the test's alone, kept in the vectors: the CLAP host's and the engine's test fixtures that call
-/// no libm (whose last bits vary between OS releases). Oscairn's plugins change with every plugin release, and their
-/// version is in their description.
-fn steady(path: &str) -> bool {
-    let name = Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    name.starts_with("kick-clap-fixture-")
-        || ["oscairn-audio-fixture.clap", "oscairn-follower-fixture.clap", "oscairn-sysex-fixture.clap", "oscairn-audio-midi-fixture.clap"]
-            .contains(&name.as_str())
-}
-
-fn child(program: &str, scratch: PathBuf) -> Child {
-    Child { program: program.into(), scratch, process: None, socket: Socket::default(), bell: None, blocks: HashMap::new(), dead: true }
-}
-fn transcripts(folder: &Path) -> Vec<PathBuf> {
+#[test]
+fn worker_replay() {
+    let Ok(setting) = std::env::var("OSCAIRN_WORKER_REPLAY") else { return };
+    let parts: Vec<&str> = setting.split('|').collect();
+    let [folder, a, b] = parts[..] else { panic!("OSCAIRN_WORKER_REPLAY is FOLDER|WORKER_A|WORKER_B") };
+    sys::ignore_broken_pipes();
     let mut names: Vec<PathBuf> =
-        std::fs::read_dir(folder).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wt")).collect()).unwrap_or_default();
+        std::fs::read_dir(folder).expect("the transcripts' folder").flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wt")).collect();
     names.sort();
-    names
-}
-/// One transcript replayed to a worker program in `mode`; what it kept, or the first difference.
-fn replay(program: &str, name: &Path, data: Vec<u8>, mode: Mode, dirs: &[(Vec<u8>, Vec<u8>)], totals: &mut (u64, u64)) -> Result<Mode, String> {
-    let scratch = std::env::temp_dir().join(format!("oscairn-replay-{}", std::process::id()));
-    let mut c = child(program, scratch.clone());
-    let mut r = Replay {
-        records: Records { data, at: 0 },
-        child: &mut c,
-        mode,
-        name: name.display().to_string(),
-        exchanges: 0,
-        blocks: 0,
-        files: PathBuf::from(format!("{}.d", name.display())),
-        dirs: dirs.to_vec(),
-    };
-    let outcome = r.run();
-    *totals = (totals.0 + r.exchanges, totals.1 + r.blocks);
-    let mode = std::mem::replace(&mut r.mode, Mode::Record(Vec::new()));
-    c.stop();
-    let _ = std::fs::remove_dir_all(&scratch);
-    if let (Ok(()), Mode::Check(kept, at)) = (&outcome, &mode) {
-        if *at != kept.len() {
-            return Err(format!("{}: {at} checks made, {} recorded", name.display(), kept.len()));
-        }
-    }
-    outcome.map(|()| mode)
-}
-
-/// The recording: OSCAIRN_WORKER_RECORD="TRANSCRIPTS|VECTORS|WORKER|DIRS". Each transcript in TRANSCRIPTS (WorkerHost.cpp's
-/// recorder's) thinned into VECTORS with the folders it loads, and what WORKER answered to it beside it (NAME.expect).
-/// DIRS: this build's folders, BUILD|SOURCE (kept in VECTORS/dirs), which a check in another build maps to its own.
-#[test]
-fn worker_record() {
-    let Ok(setting) = std::env::var("OSCAIRN_WORKER_RECORD") else { return };
-    let parts: Vec<&str> = setting.splitn(4, '|').collect();
-    let [from, to, program, dirs] = parts[..] else { panic!("OSCAIRN_WORKER_RECORD is TRANSCRIPTS|VECTORS|WORKER|DIRS") };
-    sys::ignore_broken_pipes();
-    let names = transcripts(Path::new(from));
-    assert!(!names.is_empty(), "no transcripts in {from}");
-    let to = Path::new(to);
-    let _ = std::fs::remove_dir_all(to);
-    std::fs::create_dir_all(to).expect("the vectors' folder");
-    std::fs::write(to.join("dirs"), dirs).expect("the recording's folders");
-    let same = folders(dirs, dirs);
-    let (mut totals, mut bytes, mut kept_count) = ((0, 0), 0, 0);
-    for name in &names {
-        let Some(data) = thinned(&std::fs::read(name).expect("a transcript"), BLOCKS_KEPT) else { continue };
-        let target = to.join(format!("{kept_count:03}.wt"));
-        kept_count += 1;
-        std::fs::write(&target, &data).expect("the thinned transcript");
-        let kept = PathBuf::from(format!("{}.d", name.display()));
-        if kept.is_dir() {
-            copy_tree(&kept, Path::new(&format!("{}.d", target.display())));
-        }
-        bytes += data.len();
-        match replay(program, &target, data, Mode::Record(Vec::new()), &same, &mut totals) {
-            Ok(Mode::Record(hashes)) => {
-                let mut e = EXPECT_HEADER.to_vec();
-                hashes.iter().for_each(|h| e.extend_from_slice(&h.to_le_bytes()));
-                std::fs::write(target.with_extension("expect"), e).expect("the expected file");
-            }
-            Ok(Mode::Check(..)) => unreachable!(),
-            Err(e) => panic!("{e}"),
-        }
-    }
-    println!("worker-record: {kept_count} of {} transcripts, {} exchanges, {} blocks, {bytes} bytes of transcript", names.len(), totals.0, totals.1);
-}
-/// The recording's folders paired with this build's, the longest first (a build folder inside the source folder).
-fn folders(recorded: &str, current: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut pairs: Vec<(Vec<u8>, Vec<u8>)> =
-        recorded.split('|').zip(current.split('|')).map(|(a, b)| (a.trim().as_bytes().to_vec(), b.trim().as_bytes().to_vec())).collect();
-    pairs.sort_by_key(|p| std::cmp::Reverse(p.0.len()));
-    pairs
-}
-/// Blocks kept after each request when a transcript is thinned for the vectors.
-const BLOCKS_KEPT: u32 = 16;
-
-/// The check: OSCAIRN_WORKER_VECTORS="VECTORS|WORKER|DIRS" (DIRS as the recording's). Every transcript in VECTORS replayed
-/// to WORKER, each answer, saved folder and block's results against what the recording's worker made of it (the C++
-/// worker's, deleted after #23 stage 2).
-#[test]
-fn worker_vectors() {
-    let Ok(setting) = std::env::var("OSCAIRN_WORKER_VECTORS") else { return };
-    let parts: Vec<&str> = setting.splitn(3, '|').collect();
-    let [folder, program, dirs] = parts[..] else { panic!("OSCAIRN_WORKER_VECTORS is VECTORS|WORKER|DIRS") };
-    sys::ignore_broken_pipes();
-    let names = transcripts(Path::new(folder));
     assert!(!names.is_empty(), "no transcripts in {folder}");
-    let pairs = folders(&std::fs::read_to_string(Path::new(folder).join("dirs")).unwrap_or_default(), dirs);
-    let (mut totals, mut failed) = ((0, 0), Vec::new());
+    let scratch = std::env::temp_dir().join(format!("oscairn-replay-{}", std::process::id()));
+    let child = |program: &str, which: &str| Child {
+        program: program.into(),
+        scratch: scratch.join(which),
+        process: None,
+        socket: Socket::default(), // none until started (dead)
+        bell: None,
+        blocks: HashMap::new(),
+        dead: true,
+    };
+    let (mut exchanges, mut blocks, mut failed) = (0, 0, Vec::new());
     for name in &names {
-        let expect = std::fs::read(name.with_extension("expect")).unwrap_or_default();
-        assert!(expect.starts_with(EXPECT_HEADER), "{}: no expected file", name.display());
-        let kept = expect[EXPECT_HEADER.len()..].chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default())).collect();
-        if let Err(e) = replay(program, name, std::fs::read(name).expect("a transcript"), Mode::Check(kept, 0), &pairs, &mut totals) {
+        let mut children = [child(a, "a"), child(b, "b")];
+        let mut r = Replay {
+            records: Records { data: std::fs::read(name).expect("a transcript"), at: 0 },
+            children: &mut children,
+            name: name.display().to_string(),
+            exchanges: 0,
+            blocks: 0,
+            files: PathBuf::from(format!("{}.d", name.display())),
+        };
+        let began = std::time::Instant::now();
+        let outcome = r.run();
+        eprintln!("{}: {} exchanges, {} blocks, {:.1} s", r.name, r.exchanges, r.blocks, began.elapsed().as_secs_f64());
+        (exchanges, blocks) = (exchanges + r.exchanges, blocks + r.blocks);
+        children.iter_mut().for_each(Child::stop);
+        if let Err(e) = outcome {
             eprintln!("DIFFERENT: {e}");
             failed.push(e);
         }
     }
-    println!("worker-vectors: {} transcripts, {} exchanges, {} blocks; {} differed", names.len(), totals.0, totals.1, failed.len());
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!("worker-replay: {} transcripts, {exchanges} exchanges, {blocks} blocks; {} differed", names.len(), failed.len());
     assert!(failed.is_empty(), "{} of {} transcripts differed", failed.len(), names.len());
 }

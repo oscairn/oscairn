@@ -38,6 +38,8 @@ namespace oscairn::worker
     // list and a slot (0 and up: a worker process of `chain` or `pool`, numbered as they start), only the slot-th of its
     // CPUs, round-robin, so groups of different parts land on different cores. 0: anywhere.
     uint64_t audioThreadMask(const char* shared, const char* own, int slot) noexcept;
+    // This process's worker slot (a worker process: its number from the engine, -1 for none; the engine: -2).
+    void setWorkerSlot(int slot) noexcept;
     // A plugin worker's allowance (RFC 0010, RFC 0045): how long the engine waits for a block it
     // handed a worker, counted from the hand-over, before the block is missed (silenced). Half the
     // block's period: the graph's longest usual chain is two workers one after the other (an

@@ -1352,7 +1352,8 @@ impl RealEngine {
         stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
         writeln!(&stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).unwrap();
         for line in std::io::BufReader::new(&stream).lines() {
-            let doc: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let line = line.unwrap_or_else(|e| panic!("{method}: {e}; the engine's log:\n{}", self.log()));
+            let doc: serde_json::Value = serde_json::from_str(&line).unwrap();
             if doc["id"] == 1 {
                 assert!(doc.get("error").is_none(), "{method}: {doc}");
                 return doc["result"].clone();

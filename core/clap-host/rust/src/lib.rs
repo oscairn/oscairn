@@ -7,6 +7,7 @@ mod bindings;
 pub mod discovery;
 pub mod event;
 mod host;
+mod instance;
 pub mod isolated;
 mod library;
 pub mod services;
@@ -16,7 +17,12 @@ mod state;
 mod window;
 
 use bindings::*;
-pub use host::Host;
+pub use host::{Descriptor, Failure, Host, Parameter, Port};
+pub use instance::{precise, Instance, Statistics};
+/// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
+pub use bindings::{oscairn_clap_assets, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
+/// A plugin worker's window events, on its main thread (kick::clap::runWindowEvents).
+pub use window::run_events as run_window_events;
 use host::*;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -38,13 +44,13 @@ unsafe fn arg<'a>(p: *const c_char) -> &'a str {
     unsafe { CStr::from_ptr(p) }.to_str().unwrap_or_default()
 }
 
-/// What loading a CLAP plugin in this process did (clap_host_cpp.cpp's cpp_clap_new).
-fn new(path: String, id: &CStr, rate: f64, frames: u32, offline: bool, memory_room: u64) -> *mut Host {
+/// What loading a CLAP plugin in this process did (clap_host_cpp.cpp's cpp_clap_new): its host, else why not.
+fn load_plugin(path: String, id: &CStr, rate: f64, frames: u32, offline: bool, memory_room: u64) -> Result<H, host::Failure> {
     let scan = discovery::inspect(std::path::Path::new(&path), false, None);
     let wanted = id.to_string_lossy();
     let Some(found) = scan.plugins.into_iter().find(|p| wanted.is_empty() || p.id == wanted) else {
         let why = scan.failures.into_iter().next().map_or_else(|| format!("No matching CLAP plugin in {path}"), |f| f.message);
-        return failed(why, null_mut());
+        return Err(host::Failure::runtime(why));
     };
     let found = CString::new(found.id).unwrap_or_default();
     // A new host on this thread, its main one.
@@ -55,14 +61,22 @@ fn new(path: String, id: &CStr, rate: f64, frames: u32, offline: bool, memory_ro
         let message = format!("Cannot load {}: {}", found.to_string_lossy(), host.message.with(|m| m.clone()));
         // SAFETY: Host::create's, closed, reached by nothing now.
         drop(unsafe { Box::from_raw(host.ptr()) });
-        return failed(message, null_mut());
+        return Err(host::Failure::runtime(message));
     }
     host.memory_room.set(0);
     lock_audio_layout(&host);
     // The first service (the plugin's init callback, its parameter flush) holds the gate; run it before any audio
     // thread can see the plugin, or its first block is refused as a control silence.
     service(host);
-    host.ptr()
+    Ok(host)
+}
+/// rust_clap_free: the plugin closed and its host freed, on its main thread.
+fn free(s: H) {
+    let gate = host::Gate::new(&s.gate);
+    close(s);
+    drop(gate);
+    // SAFETY: Host::create's, its last use.
+    drop(unsafe { Box::from_raw(s.ptr()) });
 }
 /// Host::load.
 fn load(s: H, path: &str, id: &CStr, rate: f64, frames: u32) -> bool {
@@ -117,19 +131,14 @@ exports! {
     raw fn rust_clap_new(path: *const c_char, id: *const c_char, rate: f64, frames: u32, offline: bool, memory_room: u64) -> *mut Host {
         // SAFETY: the caller's NUL-terminated strings.
         let (path, id) = unsafe { (CStr::from_ptr(path).to_string_lossy().into_owned(), CStr::from_ptr(id)) };
-        new(path, id, rate, frames, offline, memory_room)
+        load_plugin(path, id, rate, frames, offline, memory_room).map_or_else(|e| fail_with(e, null_mut()), H::ptr)
     }
     raw fn rust_clap_free(host: *mut Host) -> () {
         if host.is_null() {
             return;
         }
         // SAFETY: the caller's: rust_clap_new's, freed once, on its main thread.
-        let s = unsafe { H::new(host) };
-        let gate = host::Gate::new(&s.gate);
-        close(s);
-        drop(gate);
-        // SAFETY: as above: Host::create's, its last use.
-        drop(unsafe { Box::from_raw(host) });
+        free(unsafe { H::new(host) });
     }
     // The rest, one by one: each the C++ reference's call (clap_host_cpp.cpp) on this host.
     fn rust_clap_revision(h) -> u64 { h.metadata_version.get() }

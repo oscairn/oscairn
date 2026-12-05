@@ -131,6 +131,13 @@ pub struct Zones {
 }
 
 impl Zones {
+    /// One zone that takes every note of `part` (the core-bench's; the C++ bench filled the fields itself).
+    pub(crate) fn every_note(part: u32) -> Zones {
+        Zones { zones: [Zone { low_key: 0, high_key: 127, low_velocity: 0.0, high_velocity: 1.0, channels: 0xffff, curve: 1.0, sources: !0, max_notes: 128, part, priority: 5, ..Zone::default() }; 8], count: 1 }
+    }
+}
+
+impl Zones {
     pub fn all(&self) -> &[Zone] {
         &self.zones[..self.count.min(8)]
     }

@@ -207,6 +207,58 @@ fn copy_leaves_the_original_and_asks_before_a_taken_target() {
     assert!(!state(&f).get_editing());
 }
 
+// Copy reaches another bank as Move does: armed, the bar's Next, a slot there; the original stays in the first bank.
+#[test]
+fn copy_reaches_other_banks() {
+    let mut f = fixture("edit-copy-bank");
+    edit_on(&mut f);
+    tap(&f, 1);
+    button(&f, "Copy");
+    state(&f).invoke_tapped_stop(4); // Next
+    tap(&f, 0);
+    asks_nothing(&mut f, "a copy onto a taken slot in the other bank");
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Confirm(None));
+    let sent = saved(&mut f, "edit-copy-bank-1");
+    assert_eq!(names_of(&sent, 1)[0], song(1), "the other bank's slot holds the copy");
+    assert_eq!(names_of(&sent, 0)[1], song(1), "and the original stays in the first");
+}
+
+// Title acts on the slot under the cursor, not on one a canceled Color menu or an earlier tap was for.
+#[test]
+fn a_title_goes_to_the_slot_under_the_cursor() {
+    let mut f = fixture("edit-title-cursor");
+    edit_on(&mut f);
+    tap(&f, 1);
+    button(&f, "Color");
+    shell::act(Action::Cancel(None));
+    cursor_on(&f, &song(2));
+    button(&f, "Title");
+    type_text(&f, "Closer");
+    let sent = saved(&mut f, "edit-title-cursor-1");
+    assert_eq!(sent["pages"][0]["slots"][2]["label"], "Closer", "the slot under the cursor");
+    assert_eq!(sent["pages"][0]["slots"][1]["label"], "", "not the one tapped before");
+}
+
+// In editor mode the setlist bar has five stops (Edit before Previous): the dial reaches Next, and up out of the slots lands
+// on it, as on the four-stop bar.
+#[test]
+fn the_dial_reaches_next_on_the_editor_modes_setlist_bar() {
+    let mut f = fixture("edit-bar-dial");
+    edit_on(&mut f);
+    let bar = |f: &Fixture| state(f).get_bar().iter().map(|s| (s.text.to_string(), s.cursor)).collect::<Vec<_>>();
+    for _ in 0..6 {
+        shell::act(Action::Move { pane: Some(0), by: 1 });
+    }
+    assert_eq!(bar(&f).iter().position(|s| s.1), Some(4), "the dial along the bar reaches Next: {:?}", bar(&f));
+    cursor_on(&f, &song(0));
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert_eq!(bar(&f).iter().position(|s| s.1), Some(4), "up out of the slots onto Next: {:?}", bar(&f));
+    shell::act(Action::Confirm(None));
+    assert_eq!(slots(&f)[0].title, song(4), "Next showed the second bank");
+    asks_nothing(&mut f, "walking the bar");
+}
+
 // Color opens the menu of colors for the selected slot; the one chosen is saved in that slot and the rest of the document
 // is kept as it was; None clears it.
 #[test]
@@ -234,13 +286,13 @@ fn a_slots_title_is_typed_and_saved() {
     edit_on(&mut f);
     tap(&f, 1);
     button(&f, "Title");
-    type_text(&mut f, "Opener");
+    type_text(&f, "Opener");
     let sent = saved(&mut f, "edit-title-1");
     assert_eq!(sent["pages"][0]["slots"][1]["label"], "Opener", "the slot's label");
     assert_eq!(sent["pages"][0]["slots"][1]["id"], "p1", "the slot is the same one");
     assert_eq!(slots(&f)[1].title, "Opener", "the slot shows the label");
     button(&f, "Title");
-    type_text(&mut f, "");
+    type_text(&f, "");
     let sent = saved(&mut f, "edit-title-1");
     assert_eq!(sent["pages"][0]["slots"][1]["label"], "", "an empty title clears the label");
 }
@@ -281,6 +333,9 @@ fn the_banks_screen_adds_deletes_reorders_names_and_sets_the_display() {
     assert!(state(&f).get_banks(), "the banks screen is open");
     let listed = |f: &Fixture| banks(f).iter().filter(|r| r.2 == 0).map(|r| r.0.clone()).collect::<Vec<_>>();
     assert_eq!(listed(&f), ["Set 1", "Bank 2"], "the banks are listed");
+    bank_row(&f, "Bank 2");
+    assert!(banks(&f).iter().any(|r| r.0 == "Name: Bank 2"), "an unnamed bank's name is its number: {:?}", banks(&f));
+    bank_row(&f, "Set 1");
     // Add a bank after the selected one (the first): it comes in at the second place, empty.
     bank_row(&f, "Add bank");
     let sent = saved(&mut f, "edit-banks-1");
@@ -306,27 +361,36 @@ fn the_banks_screen_adds_deletes_reorders_names_and_sets_the_display() {
     bank_row(&f, "Add bank");
     saved(&mut f, "edit-banks-1");
     assert_eq!(listed(&f).len(), 3, "two banks were added");
-    bank_row(&f, "Move up");
-    let sent = saved(&mut f, "edit-banks-1");
-    assert_eq!(sent["pages"].as_array().unwrap().len(), 3, "the bank moved up");
-    bank_row(&f, "Move down");
-    let sent = saved(&mut f, "edit-banks-1");
-    assert_eq!(sent["pages"].as_array().unwrap().len(), 3, "and back down");
-    // The selected bank's name is typed on the keyboard.
+    // The selected bank (the last added, third) is named on the keyboard, then moved up, up again by ENTER (the cursor
+    // stays on the button), and down.
     bank_row(&f, "Name");
-    type_text(&mut f, "Encore");
+    type_text(&f, "Encore");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"][2]["name"], "Encore", "the bank is named");
+    bank_row(&f, "Move up");
+    let sent = saved(&mut f, "edit-banks-1");
+    assert_eq!(sent["pages"][1]["name"], "Encore", "the bank moved up");
+    shell::act(Action::Confirm(None));
+    let sent = saved(&mut f, "edit-banks-1");
+    assert_eq!(sent["pages"][0]["name"], "Encore", "and up again by ENTER");
+    bank_row(&f, "Move down");
+    let sent = saved(&mut f, "edit-banks-1");
+    assert_eq!(sent["pages"][1]["name"], "Encore", "and down");
     // The display settings are one setting of the whole setlist: the mode, the columns and the rows.
     bank_row(&f, "Display");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["display"]["mode"], "scroll", "the display mode changed");
+    // A press steps the columns and the rows up, from 8 back to 1.
     bank_row(&f, "Columns");
     let sent = saved(&mut f, "edit-banks-1");
-    assert_eq!(sent["display"]["columns"], 3, "the columns changed");
+    assert_eq!(sent["display"]["columns"], 5, "the columns changed");
     bank_row(&f, "Rows");
     let sent = saved(&mut f, "edit-banks-1");
-    assert_eq!(sent["display"]["rows"], 2, "the rows changed");
+    assert_eq!(sent["display"]["rows"], 4, "the rows changed");
+    for want in [6, 7, 8, 1] {
+        bank_row(&f, "Columns");
+        assert_eq!(saved(&mut f, "edit-banks-1")["display"]["columns"], want, "a press steps up, from 8 back to 1");
+    }
     // EXIT leaves the banks screen and stays in editor mode.
     shell::act(Action::Cancel(None));
     assert!(!state(&f).get_banks(), "the banks screen is left");
@@ -348,8 +412,11 @@ fn the_banks_screen_is_reached_and_walked_without_touch() {
     bank_walk(&mut f, "Add bank");
     let sent = saved(&mut f, "edit-banks-dial-1");
     assert_eq!(sent["pages"].as_array().unwrap().len(), 3, "a bank was added");
-    // Left and right change the display setting under the cursor.
-    bank_walk(&mut f, "Columns");
+    // Left and right change the display setting under the cursor (the dial onto it, no ENTER).
+    let rows = state(&f).get_bank_list();
+    let at = rows.iter().position(|r| r.cursor).unwrap() as i32;
+    let to = rows.iter().position(|r| row_is(&r.text, "Columns")).unwrap() as i32;
+    shell::act(Action::Move { pane: None, by: to - at });
     shell::act(Action::Arrow { dx: -1, dy: 0 });
     let sent = saved(&mut f, "edit-banks-dial-1");
     assert_eq!(sent["display"]["columns"], 3, "the columns changed with the arrow");

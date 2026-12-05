@@ -179,7 +179,7 @@ pub struct Screen {
     touched: u8,
     /// Editor mode (issue #353): a slot is selected, not opened; the editor bar shows. `moving` and `copying` are the slot a
     /// Move or a Copy is armed on, `add_at` the empty slot the Performance picker is open for, `color_at` the slot the color
-    /// menu is open for, `ed` the editor bar's cursor.
+    /// menu or the title is open for, `ed` the editor bar's cursor.
     editing: bool,
     moving: Option<usize>,
     copying: Option<usize>,
@@ -647,7 +647,7 @@ impl Screen {
             stop(1, &bank, true, pages > 1),
         ];
         if self.editing {
-            stops.push(stop(2, "Edit", true, self.setlist.is_some()));
+            stops.push(stop(2, "Edit", false, self.setlist.is_some()));
         }
         stops.push(stop(self.stops() - 2, "Previous", false, self.page > 0));
         stops.push(stop(self.stops() - 1, "Next", false, self.page + 1 < pages));
@@ -777,7 +777,7 @@ impl Screen {
             Some(a) if a + by < 0 && joined => {
                 self.slots = self.slots.clear();
                 self.touched = 0;
-                self.bar = self.bar.to(STOPS - 1);
+                self.bar = Cursor { count: self.stops(), ..self.bar }.to(self.stops() - 1);
             }
             _ => self.slots = Cursor { count: count as usize, ..self.slots }.moved(by),
         }
@@ -790,7 +790,7 @@ impl Screen {
         }
         self.touched = 0;
         self.slots = self.slots.clear();
-        self.bar = self.bar.moved(by);
+        self.bar = Cursor { count: self.stops(), ..self.bar }.moved(by);
     }
 
     /// The bank shown: nothing opens and the slot playing stays (a slot opens when it is chosen).

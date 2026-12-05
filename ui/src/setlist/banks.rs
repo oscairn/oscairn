@@ -67,11 +67,11 @@ impl Screen {
         let first = rows.len();
         let buttons = [ADD, DELETE, UP, DOWN, DONE];
         rows.extend(buttons.iter().enumerate().map(|(i, text)| BankRow { text: (*text).into(), cursor: at == Some(s.pages.len() + i), kind: BUTTON, index: i as i32 }));
-        let name = s.pages[self.bank_at.min(s.pages.len() - 1)].name.clone();
+        let name = bank_name(s, self.bank_at.min(s.pages.len() - 1));
         let display = &s.doc["display"];
         let mode = display["mode"].as_str().unwrap_or("grid");
         let settings = [
-            (NAME, if name.is_empty() { "Bank 1".to_string() } else { name }),
+            (NAME, name),
             (DISPLAY, mode.to_string()),
             (COLUMNS, s.columns.to_string()),
             (ROWS, s.rows.to_string()),
@@ -119,8 +119,8 @@ impl Screen {
                 self.ask(manage::Ask::RenameBank, "Bank name", &name);
             }
             i if i == count + 6 => self.cycle_display(1),
-            i if i == count + 7 => self.change_side(true, -1),
-            i if i == count + 8 => self.change_side(false, -1),
+            i if i == count + 7 => self.change_side(true, 1, true),
+            i if i == count + 8 => self.change_side(false, 1, true),
             _ => self.leave_banks(),
         }
     }
@@ -137,8 +137,8 @@ impl Screen {
         let count = self.setlist.as_ref().map_or(0, |s| s.pages.len());
         match self.bank_row.at {
             Some(i) if i == count + 6 => self.cycle_display(by),
-            Some(i) if i == count + 7 => self.change_side(true, by),
-            Some(i) if i == count + 8 => self.change_side(false, by),
+            Some(i) if i == count + 7 => self.change_side(true, by, false),
+            Some(i) if i == count + 8 => self.change_side(false, by, false),
             _ => {}
         }
     }
@@ -202,12 +202,13 @@ impl Screen {
         });
     }
 
-    /// The grid's columns (`columns` false) or rows, `by` steps, held between 1 and 8.
-    fn change_side(&mut self, columns: bool, by: i64) {
+    /// The grid's columns (`columns` true) or rows, `by` steps, held between 1 and 8; `wrap` (ENTER or a tap, which only
+    /// step up) goes from 8 back to 1.
+    fn change_side(&mut self, columns: bool, by: i64, wrap: bool) {
         let Some(s) = self.setlist.as_ref() else { return };
         let key = if columns { "columns" } else { "rows" };
-        let now = s.doc["display"][key].as_i64().unwrap_or(1).clamp(1, MAX_SIDE as i64);
-        let to = (now + by).clamp(1, MAX_SIDE as i64);
+        let now = i64::from(if columns { s.columns } else { s.rows });
+        let to = if wrap { (now - 1 + by).rem_euclid(MAX_SIDE as i64) + 1 } else { (now + by).clamp(1, MAX_SIDE as i64) };
         if to == now {
             return;
         }

@@ -166,10 +166,16 @@ impl Screen {
         self.touched = 1;
         self.bar = self.bar.clear();
         if self.banks {
-            // The banks screen follows the bank the edit left.
+            // The banks screen follows the bank the edit left; a cursor on a button or a setting stays on it (as far from the
+            // rows' end as before, the banks above it having grown or shrunk), so Move up can be pressed again.
             self.bank_at = self.page;
             let count = self.bank_rows().len();
-            self.bank_row = Cursor { count, ..self.bank_row }.to(self.page);
+            let banks_before = self.bank_row.count.saturating_sub(count - s.pages.len());
+            let at = match self.bank_row.at {
+                Some(at) if at >= banks_before => count - (self.bank_row.count - at),
+                _ => self.page,
+            };
+            self.bank_row = Cursor { count, ..self.bank_row }.to(at);
         }
     }
 
@@ -357,7 +363,7 @@ impl Screen {
                 });
             }
             Some(Ask::SlotTitle) => {
-                let Some(index) = self.color_at.take().or(self.picked).filter(|i| self.setlist.as_ref().is_some_and(|s| s.slot(*i).is_some_and(|t| !t.empty))) else { return };
+                let Some(index) = self.color_at.take().filter(|i| self.setlist.as_ref().is_some_and(|s| s.slot(*i).is_some_and(|t| !t.empty))) else { return };
                 let Some(s) = self.setlist.as_ref() else { return };
                 let Some((page, _)) = s.find(index) else { return };
                 let at = index - s.first(page);

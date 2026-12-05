@@ -217,6 +217,7 @@ impl Screen {
             (5, Some((index, _, _, false))) => {
                 self.moving = None;
                 self.copying = None;
+                self.color_at = Some(index);
                 self.ask(manage::Ask::SlotTitle, "Slot title", &self.title(index));
             }
             (6, _) => self.leave_editor(),

@@ -82,11 +82,8 @@ pub unsafe extern "C" fn map(handle: *mut c_void, uri: *const c_char) -> u32 {
         if handle.is_null() || uri.is_null() {
             return 0;
         }
-        let Ok(uri) = CStr::from_ptr(uri).to_str() else {
-            return 0;
-        };
         let urids = &*(handle as *const Urids);
-        urids.map(uri.as_bytes())
+        urids.map(CStr::from_ptr(uri).to_bytes()) // any bytes, as the C++'s std::string: a URI need not be UTF-8
     }))
     .unwrap_or(0)
 }

@@ -361,3 +361,251 @@ pub fn input_name(input: usize) -> String {
     }
     format!("FANTOM MIDI 0x{:02X}", SOURCES[input])
 }
+
+// The panel's own messages (panel_reader.h's `PanelMap`, `PanelEvent`, `decode` and
+// `TurnAcceleration`), ported from devices/roland-fantom0/src/panel_reader.cpp. The C++ stays in the
+// engine (DeviceReaders.cpp calls it); tests/panel.rs feeds the same map and messages to both
+// (tests/panel_oracle.cpp). Nothing here touches a device: a message is four bytes.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// The panel's message kinds (panel_reader.h's `PanelMap::Kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Unknown,
+    Encoder,
+    Analog,
+    SwitchOn,
+    SwitchOff,
+}
+
+/// One part of a field (panel_reader.h's `PanelMap::Part`): `bits` of a byte from bit `shift` up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Part {
+    pub byte: u8,
+    pub shift: u8,
+    pub bits: u8,
+}
+
+/// A number from a message (panel_reader.h's `PanelMap::Field`): `bytes` (indices 0 to 3) joined most
+/// significant first, `bits` of each from the low end, then shifted right by `shift` and masked; or, for
+/// a number whose bits are not the low bits of each byte, `parts` joined most significant first.
+/// `sign` reads the result as two's complement in the mask's width (or the parts' total width).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub bytes: Vec<u8>,
+    pub bits: u32,
+    pub shift: u32,
+    pub mask: u32,
+    pub sign: bool,
+    pub parts: Vec<Part>,
+}
+
+impl Default for Field {
+    fn default() -> Self {
+        Field { bytes: Vec::new(), bits: 8, shift: 0, mask: 0xFFFF_FFFF, sign: false, parts: Vec::new() }
+    }
+}
+
+impl Field {
+    /// The number `message` holds (panel_reader.cpp's `PanelMap::Field::read`).
+    pub fn read(&self, message: &[u8; 4]) -> i64 {
+        let mut v: u64 = 0;
+        if !self.parts.is_empty() {
+            let mut width: u32 = 0;
+            for p in &self.parts {
+                v = (v << p.bits) | u64::from((message[p.byte as usize] >> p.shift) & ((1u32 << p.bits) - 1) as u8);
+                width += u32::from(p.bits);
+            }
+            return if self.sign && ((v >> (width - 1)) & 1) != 0 { v as i64 - (1i64 << width) } else { v as i64 };
+        }
+        for &b in &self.bytes {
+            v = (v << self.bits) | u64::from(message[b as usize] & ((1u32 << self.bits) - 1) as u8);
+        }
+        v = (v >> self.shift) & u64::from(self.mask);
+        if self.sign && self.mask != 0xFFFF_FFFF && (v & ((u64::from(self.mask) + 1) >> 1)) != 0 {
+            return v as i64 - (u64::from(self.mask) + 1) as i64;
+        }
+        if self.sign && self.mask == 0xFFFF_FFFF {
+            return i64::from(v as u32 as i32);
+        }
+        v as i64
+    }
+}
+
+/// What a control does in a list (panel_reader.h's `Navigation`, from physical_controls.h).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Move,
+    Confirm,
+    Cancel,
+    Step,
+}
+
+/// A navigation (physical_controls.h's `Navigation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Navigation {
+    pub action: Action,
+    pub pane: i32,
+    pub steps: i32,
+}
+
+/// What a control plays (physical_controls.h's `ControlInput`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InputKind {
+    Absolute,
+    Relative,
+    Switch,
+}
+
+/// A control's input (physical_controls.h's `ControlInput`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlInput {
+    pub kind: InputKind,
+    pub value: f64,
+}
+
+/// A control the map names (panel_reader.h's `PanelMap::Control`), with only what `decode` reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Control {
+    pub kind: Kind,
+    pub id: u32,
+    pub control: String,
+    pub max: i64,
+    pub step: f64,
+    pub invert: bool,
+    pub navigate: Option<Navigation>,
+    /// False for a lamp-only entry (no id yet): `decode` never matches it.
+    pub mapped: bool,
+}
+
+/// The panel map (panel_reader.h's `PanelMap`), with only what `decode` reads: the layout's fields and
+/// kind codes, and the controls. `parse` (the JSON reader) stays C++.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelMap {
+    pub kind: Field,
+    pub kinds: [i64; 4],
+    pub analog_id: Field,
+    pub id: Field,
+    pub value: Field,
+    pub delta: Field,
+    pub analog_max: i64,
+    pub encoder_step: f64,
+    pub controls: Vec<Control>,
+}
+
+/// One message decoded (panel_reader.h's `PanelEvent`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelEvent {
+    pub raw: [u8; 4],
+    pub kind: Kind,
+    pub id: u32,
+    /// The value field, or for an encoder the delta field.
+    pub value: i64,
+    /// Empty: no entry has that kind and ID, or the kind is none of the four.
+    pub control: String,
+    pub input: ControlInput,
+    /// Set by PanelReader, with the map's analogDeadband; never by `decode`.
+    pub chatter: bool,
+    /// The control's `navigate` for this message; none for a release, or a control with none.
+    pub navigation: Option<Navigation>,
+}
+
+/// One panel message decoded (panel_reader.cpp's `decode`): the kind, ID and value or step the layout's
+/// fields read, and with a control what it plays.
+pub fn decode(map: &PanelMap, message: &[u8; 4]) -> PanelEvent {
+    let mut e = PanelEvent {
+        raw: *message,
+        kind: Kind::Unknown,
+        id: 0,
+        value: 0,
+        control: String::new(),
+        input: ControlInput { kind: InputKind::Absolute, value: 0.0 },
+        chatter: false,
+        navigation: None,
+    };
+    let k = map.kind.read(message);
+    for i in 0..map.kinds.len() {
+        if map.kinds[i] == k {
+            e.kind = match i {
+                0 => Kind::Encoder,
+                1 => Kind::Analog,
+                2 => Kind::SwitchOn,
+                _ => Kind::SwitchOff,
+            };
+        }
+    }
+    if e.kind == Kind::Unknown {
+        return e;
+    }
+    let own = e.kind == Kind::Analog && !(map.analog_id.bytes.is_empty() && map.analog_id.parts.is_empty());
+    e.id = (if own { map.analog_id.read(message) } else { map.id.read(message) }) as u32;
+    e.value = if e.kind == Kind::Encoder { map.delta.read(message) } else { map.value.read(message) };
+    let entry = if e.kind == Kind::SwitchOff { Kind::SwitchOn } else { e.kind }; // one entry for a switch's two kinds
+    let Some(c) = map.controls.iter().find(|c| c.mapped && c.kind == entry && c.id == e.id) else { return e };
+    e.control.clone_from(&c.control);
+    match e.kind {
+        Kind::Encoder => e.input = ControlInput { kind: InputKind::Relative, value: e.value as f64 * if c.step != 0.0 { c.step } else { map.encoder_step } },
+        Kind::Analog => {
+            let p = (e.value as f64 / (if c.max != 0 { c.max } else { map.analog_max }) as f64).clamp(0.0, 1.0);
+            e.input = ControlInput { kind: InputKind::Absolute, value: if c.invert { 1.0 - p } else { p } };
+        }
+        Kind::SwitchOn => e.input = ControlInput { kind: InputKind::Switch, value: if c.invert { 0.0 } else { 1.0 } },
+        Kind::SwitchOff => e.input = ControlInput { kind: InputKind::Switch, value: if c.invert { 1.0 } else { 0.0 } },
+        Kind::Unknown => {}
+    }
+    if let Some(nav) = c.navigate {
+        let mut nav = nav;
+        if e.kind == Kind::Encoder {
+            nav.steps = (((e.value > 0) as i32) - ((e.value < 0) as i32)) * if c.step < 0.0 { -1 } else { 1 };
+        }
+        if e.kind == Kind::SwitchOff || (e.kind == Kind::Encoder && nav.steps == 0) {
+            return e;
+        }
+        e.navigation = Some(nav);
+    }
+    e
+}
+
+/// A message that follows the last of the same encoder and direction within this steps
+/// `TURN_FAST_STEPS` instead of one (panel_reader.h's `kTurnFastGap`; the panel's own acceleration
+/// lingers about a second, this does not).
+pub const TURN_FAST_GAP: Duration = Duration::from_millis(50);
+/// The steps of a message inside `TURN_FAST_GAP` (panel_reader.h's `kTurnFastSteps`).
+pub const TURN_FAST_STEPS: i32 = 4;
+
+#[derive(Clone, Copy, Debug)]
+struct Last {
+    at: Duration,
+    direction: i32,
+}
+
+/// Our own acceleration for an encoder that moves a list (panel_reader.h's `TurnAcceleration`): one step
+/// per message in its direction, and a message that follows the last of the same encoder and direction
+/// within `TURN_FAST_GAP` steps `TURN_FAST_STEPS` instead of one. A slower one, a first one or a turn
+/// the other way steps by one at once. One thread (the engine's control thread).
+///
+/// The C++ reads the steady clock itself; this takes the time as a parameter, so its tests are
+/// deterministic.
+#[derive(Debug, Default)]
+pub struct TurnAcceleration {
+    last: HashMap<u32, Last>,
+}
+
+impl TurnAcceleration {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The steps of this message; `now` is the time since the clock's epoch.
+    pub fn steps(&mut self, id: u32, direction: i32, now: Duration) -> i32 {
+        let l = self.last.entry(id).or_insert(Last { at: Duration::ZERO, direction: 0 });
+        // A time before the last (a clock that went back) is inside the window, as the C++'s negative
+        // duration is.
+        let fast = l.direction == direction && now.checked_sub(l.at).is_none_or(|d| d < TURN_FAST_GAP);
+        *l = Last { at: now, direction };
+        direction.wrapping_mul(if fast { TURN_FAST_STEPS } else { 1 })
+    }
+}

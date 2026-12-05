@@ -98,8 +98,7 @@ export component Setlist inherits Rectangle {
     // A finger drag on a slot scrolls the view as far as the finger goes (as the shared lists' does).
     property <bool> dz-on: false;
     property <int> dz-off0: 0;
-    // A tile's name: the display size, then two steps down; each size's line, the list's headline's, the note's, and
-    // the band the number has at the tile's top.
+    // A tile's name: the display size, then two steps down; each size's line, the list's headline's and the note's.
     property <length> s0: Theme.display;
     property <length> s1: Theme.display * 0.8;
     property <length> s2: Theme.display * 0.65;
@@ -108,7 +107,9 @@ export component Setlist inherits Rectangle {
     property <length> lh2: l2.preferred-height;
     property <length> lhl: ll.preferred-height;
     property <length> small-line: ls.preferred-height;
-    property <length> band: ln.preferred-height + 2 * Theme.pad-tight;
+    // The grid number's text box against its digits: the descent under the baseline and the side bearing at the right.
+    property <length> number-drop: Theme.small * 0.26;
+    property <length> number-side: Theme.small * 0.04;
     l0 := Text { visible: false; text: "X"; font-size: root.s0; font-weight: 700; }
     l1 := Text { visible: false; text: "X"; font-size: root.s1; font-weight: 700; }
     l2 := Text { visible: false; text: "X"; font-size: root.s2; font-weight: 700; }
@@ -199,9 +200,20 @@ export component Setlist inherits Rectangle {
                 background: slot.ink;
                 border-radius: Theme.inner(self.x);
             }
-            if !slot.empty: Rectangle {
+            if !slot.empty && SetlistState.grid: slot-number := Text {
+                // Small and dim in the tile's lower right: the same Theme.pad from the digits' right edge and from their foot
+                // (the baseline) to the tile's edges; the text box's own descent and side bearing are taken back.
+                x: parent.width - Theme.pad - self.width + root.number-side;
+                y: parent.height - Theme.pad - self.height + root.number-drop;
+                text: slot.number;
+                color: slot.tinted ? slot.ink : Theme.muted;
+                opacity: slot.tinted ? Theme.dim + 0.3 : 1;
+                font-size: Theme.small;
+                font-weight: 700;
+            }
+            if !slot.empty && !SetlistState.grid: Rectangle {
                 x: Theme.pad-wide - Theme.pad-tight / 2;
-                y: SetlistState.grid ? Theme.pad-tight : (parent.height - self.height) / 2;
+                y: (parent.height - self.height) / 2;
                 width: number.preferred-width + 2 * Theme.pad-tight;
                 height: number.preferred-height + Theme.pad-tight;
                 border-radius: Theme.scaled-radius(self.height);
@@ -215,18 +227,28 @@ export component Setlist inherits Rectangle {
                     font-weight: 700;
                 }
             }
-            // A tile's name: under the number's band, the display size on up to two lines (broken at a word, then cut), a
-            // step smaller only when the name does not fit the lines the tile has; the note (why it does not open) small at its foot.
+            // A tile's name: centered on the tile's whole height, the display size on up to two lines (broken at a word, then
+            // cut), a step smaller only when the name does not fit the lines the tile has; the note (why it does not open)
+            // small under it. It has the full width, except that where its block would reach the number (lower right) or the
+            // corner kept for the warm icon (upper right) it is narrowed on both sides alike, so it wraps or is cut before them.
             if !slot.empty && SetlistState.grid: Rectangle {
                 property <length> note-h: slot.note == "" ? 0px : root.small-line;
                 property <color> ink: parent.ink;
+                property <length> side: max(nm.preferred-width, Theme.icon) + Theme.pad;
                 x: Theme.pad;
-                y: root.band;
+                y: Theme.pad-tight;
                 width: parent.width - 2 * Theme.pad;
-                height: parent.height - root.band - Theme.pad-tight - self.note-h;
-                f0 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
-                f1 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
-                f2 := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s2; font-weight: 700; }
+                height: parent.height - 2 * Theme.pad-tight;
+                nm := Text { visible: false; text: slot.number; font-size: Theme.small; font-weight: 700; }
+                // Narrowed (both sides alike) when the name wraps at the display size, or its one line would reach the number or
+                // the warm icon's corner: then the sizes below are measured at that width, so the step chosen fits two lines there.
+                fw := Text { visible: false; width: parent.width; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
+                property <bool> narrow: fw.preferred-height > 1.5 * root.lh0 || (parent.height + root.lh0) / 2 > parent.height - Theme.pad - nm.preferred-height || (parent.height - root.lh0) / 2 < Theme.icon + Theme.pad;
+                property <length> inset: self.narrow ? self.side - Theme.pad : 0px;
+                property <length> room: self.width - 2 * self.inset;
+                f0 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s0; font-weight: 700; }
+                f1 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s1; font-weight: 700; }
+                f2 := Text { visible: false; width: parent.room; wrap: word-wrap; text: slot.title; font-size: root.s2; font-weight: 700; }
                 // What the name needs at the size chosen; a size is a step smaller when the name does not fit the tile's
                 // height or two lines there; the text shows up to two of its wrapped lines, cut after that.
                 property <length> need: self.step == 0 ? f0.preferred-height : self.step == 1 ? f1.preferred-height : f2.preferred-height;
@@ -234,7 +256,8 @@ export component Setlist inherits Rectangle {
                 property <length> lh: self.step == 0 ? root.lh0 : self.step == 1 ? root.lh1 : root.lh2;
                 tile-name := Text {
                     y: (parent.height - self.height) / 2;
-                    width: parent.width;
+                    x: parent.inset;
+                    width: parent.room;
                     height: min(parent.need, min(parent.height, 2 * parent.lh * 1.1));
                     text: slot.title;
                     color: parent.ink;
@@ -246,8 +269,10 @@ export component Setlist inherits Rectangle {
                     vertical-alignment: top;
                 }
                 if slot.note != "": Text {
-                    y: tile-name.y + tile-name.height;
-                    width: parent.width;
+                    // At the tile's foot (the name keeps the tile's center), clear of the number in the corner.
+                    x: parent.side - Theme.pad;
+                    y: parent.height - self.height;
+                    width: parent.width - 2 * (parent.side - Theme.pad);
                     height: parent.note-h;
                     text: slot.note;
                     color: parent.ink;

@@ -186,6 +186,29 @@ fn a_parameter_page_names_each_knobs_parameter_and_value() {
     assert!(said[5].is_empty(), "a knob with no parameter is blank, not a dash: {:?}", said[5]);
 }
 
+// The parameter page with the bar at the FANTOM's size and scale, in the app's theme (issue #473's final picture).
+#[test]
+fn picture_of_a_parameter_page_with_the_bar() {
+    let mut s = Screen::new();
+    s.set_scale(1.55);
+    super::app_theme(&s);
+    s.ui.set_screen(7);
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open(1, "Test");
+    p.reply(crate::params::Request::List, Ok(super::pages::param_list()));
+    p.reply(crate::params::Request::Values, Ok(json!({"values": [{"param": 1, "value": 0.25}]})));
+    p.shown();
+    // The shell fills the bar from the page; here the page's labels are given to it by hand (the screen has no shell).
+    let knobs = s.ui.global::<ScreenKnobs>();
+    knobs.set_count(6);
+    knobs.set_edge(KnobEdge::Bottom);
+    knobs.set_labels(slint::ModelRc::from(p.knob_labels(6).into_iter().map(slint::SharedString::from).collect::<Vec<_>>().as_slice()));
+    for _ in 0..3 {
+        s.frame();
+    }
+    super::png_in("/Users/jacob/Projects/OpenSynthProject/notes/ui-shots/knob-bar", &s, "final-params");
+}
+
 // Pictures at the FANTOM size (1280x720) of the bar on the Library and on a plugin page, bottom and
 // right, in target/screens as knobbar-library-{edge}.png and knobbar-plugin-{edge}.png.
 #[test]

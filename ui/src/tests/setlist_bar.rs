@@ -40,7 +40,9 @@ pub(super) fn on_setlist_doc(name: &str, sets: usize, setlist: serde_json::Value
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(2); // Setlist
     let setlists: Vec<_> = (0..sets).map(|i| json!({"id": format!("{name}-{}", i + 1), "name": format!("Night {}", i + 1)})).collect();
-    let performances: Vec<_> = (0..40).map(|i| json!({"id": format!("p{i}"), "name": song(i), "color": "", "path": format!("/lib/p{i}")})).collect();
+    // A slot's own name stands for its Performance's in the library too (the tiles show the library's).
+    let named = |i: usize| setlist["pages"][0]["slots"][i]["name"].as_str().map_or_else(|| song(i), String::from);
+    let performances: Vec<_> = (0..40).map(|i| json!({"id": format!("p{i}"), "name": named(i), "color": "", "path": format!("/lib/p{i}")})).collect();
     f.serve(13, &json!({"setlists": setlists, "performances": performances, "setlist": setlist}));
     quiet(&mut f);
     f
@@ -546,50 +548,116 @@ fn bands(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), down: bool) -> Vec<(us
 // display size (32) and a list row's in its headline size (26), where they were the title (20) and the body (16). The
 // measure is the drawn text: from the top of "S" to the foot of "g" in "Song 0" (about nine tenths of the size), which
 // is at least 0.85 of the new size and at least 1.4 times the whole of the old one. A long name is two lines in a
-// 4 x 3 tile and never three (cut), and two in a 4 x 4 tile as well; the number's band, the name's lines and the box's edge do
-// not meet (they would be one band); a list row's number ends clear of where its name starts. And the rows a list
-// view holds: 8 at scale 1, 4 at 1.55 (a bank of 30, with the line under them that says which show, and the knob bar under that, issue #473).
+// 4 x 3 tile and never three (cut), and two in a 4 x 4 tile as well; the number (small, in the lower right) and the name's lines do
+// not meet; a list row's number ends clear of where its name starts. And the rows a list
+// view holds: 9 at scale 1, 4 at 1.55 (a bank of 30, with the line under them that says which show, and the knob bar under that, issue #473; at scale 1 the bar is one compact line).
 // A 4 x 4 tile is no taller than two lines of the smallest name size, so the old rule ("fit in what the tile's floor
 // says is the lines it has") drew a long name on one line, cut. The rule is "two lines are allowed": a size is a step
 // smaller only when the name does not fit on two lines there, and the drawn text shows two wrapped lines, cut after.
 // After the fix the long name is two lines in the 4 x 4 tile at the keyboard's scale too, and more of it shows than
 // the single cut line did (the ink below the number's chip grows: before 1908 px, after two lines); a short name keeps
 // the display size and one line, and no name's lines reach the number's chip (the per-tile loop of the test below).
+/// The ink inside a rectangle (x, y, w, h) that is not `fill`, skipping the pixels `skip` says, as its bounds
+/// (left, top, right, bottom; exclusive right and bottom): what is really drawn, not its font box.
+fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip: impl Fn(usize, usize) -> bool) -> Option<(usize, usize, usize, usize)> {
+    let mut b: Option<(usize, usize, usize, usize)> = None;
+    for py in y as usize..(y + h) as usize {
+        for px in x as usize..(x + w) as usize {
+            if skip(px, py) || pixel(f, px as f32, py as f32) == fill {
+                continue;
+            }
+            b = Some(b.map_or((px, py, px + 1, py + 1), |(l, t, r, bt)| (l.min(px), t.min(py), r.max(px + 1), bt.max(py + 1))));
+        }
+    }
+    b
+}
+
+/// A tile's drawn number (its ink in the lower right corner) and its drawn title (everything else but the margins).
+fn tile_ink(f: &Fixture, scale: f32, rows: usize, i: usize) -> ((usize, usize, usize, usize), (usize, usize, usize, usize)) {
+    let (x, y, w, h) = slot_box(f, scale, rows, i);
+    let fill = pixel(f, x + w / 2., y + h - 4.);
+    let corner = (x + w - 0.12 * w, y + h - 0.25 * h, 0.12 * w - 6., 0.25 * h - 6.);
+    let number = ink(f, corner, fill, |_, _| false).expect("the number is drawn");
+    let title = ink(f, (x + 4., y + 4., w - 8., h - 8.), fill, |px, py| px >= number.0 && px < number.2 && py >= number.1 && py < number.3).expect("the title is drawn");
+    (number, title)
+}
+
+/// Whether nothing but the tile's fill is drawn within 4 px (physical) round the number's ink: no title or note meets it.
+fn clear_of_number(f: &Fixture, scale: f32, rows: usize, i: usize) -> bool {
+    let (x, y, w, h) = slot_box(f, scale, rows, i);
+    let fill = pixel(f, x + w / 2., y + h - 4.);
+    let (n, _) = tile_ink(f, scale, rows, i);
+    let ring = (n.0 as f32 - 4., n.1 as f32 - 4., (n.2 - n.0) as f32 + 8., (n.3 - n.1) as f32 + 8.);
+    ink(f, ring, fill, |px, py| px >= n.0 && px < n.2 && py >= n.1 && py < n.3 || px as f32 >= x + w - 3.  || py as f32 >= y + h - 3.).is_none()
+}
+
+/// The 4 x 4 bank on the FANTOM at 1280 x 720, scale 1.55, with the knob bar shown and two-line names among the sixteen.
+fn fantom_tiles(name: &str) -> Fixture {
+    let mut d = doc(&format!("{name}-1"), "Night 1", "grid4", 1, 16);
+    d["pages"][0]["slots"][1]["name"] = json!("Jazz Organ / Leslie fast");
+    d["pages"][0]["slots"][2]["name"] = json!("Jazz Organ Leslie fast");
+    let mut f = on_setlist_doc(name, 2, d);
+    f.screen.set_scale(1.55);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    f
+}
+
+// The Setlist's tile (the owner's decision on issue #473): the knob bar is shown, the slot number is small in the
+// lower right with the same space (one theme spacing) from its right edge to the tile's and from its foot to the tile's,
+// measured on the drawn digits, not on the font box; the title is centered on the tile's whole height.
 #[test]
-fn a_long_name_is_two_lines_in_a_4x4_tile() {
+fn the_number_sits_in_the_lower_right_with_equal_gaps_and_the_title_is_centered() {
     let scale = 1.55;
-    let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
-    for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
-        let mut f = on_setlist(&format!("setlist-long-{mode}"), 2, mode, 1, 4 * rows);
-        f.screen.set_scale(scale);
-        for _ in 0..3 {
-            f.screen.frame();
-        }
-        f.screen.save(&format!("h3-long-{mode}"));
-        // The long slot (fourth) is drawn on `long_lines` lines, never more (cut after); the short one is still one.
-        let long = bands(&f, inset(slot_box(&f, scale, rows, 3)), true);
-        assert_eq!(long.len(), 1 + long_lines, "{mode}: the long name on {long_lines} lines under the number, cut after: {long:?}");
-        assert_eq!(bands(&f, inset(slot_box(&f, scale, rows, 0)), true).len(), 2, "{mode}: the short name one line, unchanged");
-        // More of the name shows than the single cut line did: the ink below the number's chip (the drawn characters).
-        // Before the fix the 4 x 4 tile's one cut line drew 1908 px; two lines draw roughly twice that.
-        if mode == "grid4" {
-            let (r0, r1, r2, r3) = inset(slot_box(&f, scale, rows, 3));
-            let fill = pixel(&f, r0 + r2 - 1., r1 + r3 - 1.);
-            let back = rgb(f.screen.ui.global::<Theme>().get_background());
-            let top = 5 + (long[0].0 + long[0].1);
-            let ink = (0..r2 as usize).map(|lx| (0..r3 as usize).filter(|&ly| {
-                let (px, py) = (r0 + lx as f32, r1 + ly as f32);
-                py >= r1 + top as f32 && { let p = pixel(&f, px, py); p != fill && p != back }
-            }).count()).sum::<usize>();
-            assert!(ink > 2400, "grid4: the characters shown ({ink} px below the chip) rose from the one cut line (1908 px before); now two lines");
-        }
+    let f = fantom_tiles("setlist-tile-gaps");
+    assert!(f.screen.ui.get_knob_bar_shown(), "the knob bar is shown on the Setlist");
+    // Digits with a flat foot and a flat right side (1, 2, 4, 7), not the round 5 or 6, whose bowls overshoot the baseline.
+    for i in [0, 1, 3, 6] {
+        let (x, y, w, h) = slot_box(&f, scale, 4, i);
+        let ((_, nt, nr, nb), (_, tt, _, tb)) = tile_ink(&f, scale, 4, i);
+        let (right, bottom) = ((x + w) as isize - nr as isize, (y + h) as isize - nb as isize);
+        assert!((right - bottom).abs() <= 1, "tile {i}: the number's right gap {right} px equals its bottom gap {bottom} px");
+        let expect = (f.screen.ui.global::<Theme>().get_pad() * scale) as isize;
+        assert!((right - expect).abs() <= 1, "tile {i}: the gap {right} px is the theme's spacing {expect} px");
+        assert!(((nb - nt) as f32) < 0.3 * h, "tile {i}: the number is small");
+        // Centered: the title's ink from its top to its foot (a name with no descender ends at the baseline, so tiles
+        // with a descender-free name are measured; the others within the descent).
+        let (center, tile) = (tt as f32 + tb as f32, 2. * y + h);
+        eprintln!("tile {i}: title center {} tile center {} number gaps {right} {bottom}", center / 2., tile / 2.);
+        assert!((center - tile).abs() <= 2., "tile {i}: the title block's center {} is the tile's {}", center / 2., tile / 2.);
+    }
+}
+
+// The picture the owner looks at (issue #473): the 4 x 4 bank at the FANTOM's size and scale with the knob bar, in the app's theme.
+#[test]
+fn picture_of_the_setlist_with_the_bar() {
+    let mut f = fantom_tiles("setlist-tile-picture");
+    super::app_theme(&f.screen);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    super::png_in("/Users/jacob/Projects/OpenSynthProject/notes/ui-shots/knob-bar", &f.screen, "final-setlist");
+}
+
+// Two-line names show both lines with the bar shown, and no tile's title overlaps its number.
+#[test]
+fn two_line_names_show_both_lines_and_nothing_overlaps_the_number() {
+    let scale = 1.55;
+    let f = fantom_tiles("setlist-tile-two");
+    for i in [1, 2] {
+        let (x, y, w, h) = slot_box(&f, scale, 4, i);
+        let lines = bands(&f, (x + 8., y + 8., w - 0.12 * w - 16., h - 16.), true);
+        assert_eq!(lines.len(), 2, "tile {i}: both lines show: {lines:?}");
+    }
+    for i in 0..16 {
+        assert!(clear_of_number(&f, scale, 4, i), "tile {i}: the title stays clear of the number");
     }
 }
 
 #[test]
 fn names_are_large_and_nothing_overlaps() {
     let scale = 1.55;
-    let inset = |(x, y, w, h): (f32, f32, f32, f32)| (x + 8., y + 5., w - 16., h - 10.);
     for (mode, rows, long_lines) in [("grid", 3, 2), ("grid4", 4, 2)] {
         let mut f = on_setlist(&format!("setlist-large-{mode}"), 2, mode, 1, 4 * rows);
         f.screen.set_scale(scale);
@@ -597,21 +665,23 @@ fn names_are_large_and_nothing_overlaps() {
             f.screen.frame();
         }
         let display = f.screen.ui.global::<Theme>().get_display() * scale;
-        let short = bands(&f, inset(slot_box(&f, scale, rows, 0)), true);
-        assert_eq!(short.len(), 2, "{mode}: the number's band, then the name's one line, apart: {short:?}");
-        let drawn = short[1].1 as f32;
+        let (_, title) = tile_ink(&f, scale, rows, 0);
+        let drawn = (title.3 - title.1) as f32;
         assert!(drawn >= 0.85 * display && drawn >= 1.4 * 20. * scale, "{mode}: \"Song 0\" is drawn {drawn} px high (the display size is {display} px, the old title {} px)", 20. * scale);
-        assert!(short[1].1 > 2 * short[0].1, "{mode}: the number is clearly smaller than the name: {short:?}");
-        let long = bands(&f, inset(slot_box(&f, scale, rows, 3)), true);
-        assert_eq!(long.len(), 1 + long_lines, "{mode}: the long name on {long_lines} line(s) under the number, cut after: {long:?}");
-        // Every tile of the view: what is drawn in it starts under the number's band and ends inside the box.
+        let (number, _) = tile_ink(&f, scale, rows, 0);
+        assert!(2 * (number.3 - number.1) < title.3 - title.1, "{mode}: the number is clearly smaller than the name");
+        let (x, y, w, h) = slot_box(&f, scale, rows, 3);
+        let fill = pixel(&f, x + w / 2., y + h - 4.);
+        let long = bands(&f, (x + 8., y + 8., w - 0.12 * w - 16., h - 16.), true);
+        assert_eq!(long.len(), long_lines, "{mode}: the long name on {long_lines} line(s) at most, cut after: {long:?}");
+        let _ = fill;
+        // Every tile of the view: its title and its number do not meet.
         for i in 0..4 * rows {
-            let b = bands(&f, inset(slot_box(&f, scale, rows, i)), true);
-            assert!(b.len() >= 2 && b.len() <= 4 && b[1].0 > b[0].0 + b[0].1, "{mode} tile {i}: {b:?}");
+            assert!(clear_of_number(&f, scale, rows, i), "{mode} tile {i}: the title stays clear of the number");
         }
     }
     let mut f = on_setlist("setlist-large-list", 2, "list", 1, 30);
-    for (scale, per_view) in [(1.0, 8), (1.55, 4)] {
+    for (scale, per_view) in [(1.0, 9), (1.55, 4)] {
         f.screen.set_scale(scale);
         for _ in 0..3 {
             f.screen.frame();

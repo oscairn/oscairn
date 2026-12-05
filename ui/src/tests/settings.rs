@@ -67,7 +67,7 @@ impl Rig {
 
     fn take(&mut self) {
         // What the shell does from its event loop: the theme chosen and the meters, shown.
-        let (theme, meters) = self.c.take_look();
+        let (theme, meters, _popup) = self.c.take_look();
         if let Some(theme) = theme {
             crate::theme::apply(&self.s.ui, &theme);
         }

@@ -15,6 +15,20 @@ add_dependencies(oscairn-lv2-test oscairn-lv2-fixture oscairn_step_sequencer osc
 add_test(NAME lv2-host COMMAND oscairn-lv2-test "${bundle}" $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(lv2-host PROPERTIES TIMEOUT 30)
 
+# The C++ LV2 host through a fixed script, recorded (core/lv2-host/tests/vectors, one file per target): the proof a later
+# Rust port must pass. --record writes the host's transcript; --replay runs the script again and compares (skipped, 77,
+# where no file is committed). This job records the C++ host only.
+add_executable(oscairn-lv2-host-test record.cpp)
+target_include_directories(oscairn-lv2-host-test PRIVATE ../../clap-host/tests)
+target_link_libraries(oscairn-lv2-host-test PRIVATE oscairn_plugin_host oscairn_engine PkgConfig::LILV)
+target_compile_options(oscairn-lv2-host-test PRIVATE -Wall -Wextra)
+add_dependencies(oscairn-lv2-host-test oscairn-lv2-fixture)
+set(lv2_host_vectors "${CMAKE_CURRENT_SOURCE_DIR}/vectors/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}.vectors")
+add_test(NAME lv2-host-replay COMMAND oscairn-lv2-host-test --replay "${lv2_host_vectors}" "${bundle}")
+set_tests_properties(lv2-host-replay PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+add_custom_target(lv2-host-vectors COMMAND oscairn-lv2-host-test --record "${lv2_host_vectors}" "${bundle}"
+    DEPENDS oscairn-lv2-host-test VERBATIM)
+
 add_executable(oscairn-lv2-worker-test worker.cpp)
 target_include_directories(oscairn-lv2-worker-test PRIVATE ../../clap-host/tests)
 target_link_libraries(oscairn-lv2-worker-test PRIVATE oscairn_plugin_host PkgConfig::LILV)

@@ -33,6 +33,7 @@ export struct GridTile {
     cell: bool, // a compact knob too small to be one (src/grid.rs `knob_is_cell`): a value and a thin bar instead
     compact: bool, // a compact control of a master's detail (Theme.compact-height): the name over a small control and its value
     op: int, // the operator whose color the control's fill takes (a master's detail follows the one in front), -1 the accent
+    default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
 }
 
 export struct GridCard {
@@ -825,6 +826,15 @@ export component Grid inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
+                    // A parameter whose value differs from its default: one marker at the row's right edge (#511).
+                    if t.default: Rectangle {
+                        x: parent.width - Theme.mark - Theme.pad;
+                        y: (parent.height - Theme.mark) / 2;
+                        width: Theme.mark;
+                        height: Theme.mark;
+                        border-radius: Theme.mark / 2;
+                        background: Theme.default-mark;
+                    }
                     tapped => { GridState.tap(i, -1); }
                     drag-move(dy) => {
                         if (t.kind != 6) {

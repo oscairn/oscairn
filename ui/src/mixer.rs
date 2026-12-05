@@ -621,6 +621,7 @@ impl Screen {
                 }
             }
             Action::Confirm(_) => self.press(),
+            Action::Reset => {}
             Action::Cancel(_) => {
                 if self.editing {
                     self.editing = false;

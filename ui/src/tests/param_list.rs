@@ -319,3 +319,97 @@ fn a_touch_primary_device_keeps_touch_target_rows() {
     let (s, _p) = open_on(&grouped(), 1.55, false);
     assert!(rows(&s).iter().all(|r| r.h < s.ui.global::<crate::Theme>().get_touch()), "compact rows on the FANTOM's profile");
 }
+
+// A row whose value differs from its reported default carries one marker; the marker clears when the value is edited
+// back and when the row is reset. Reset (Backspace) sends the default through the same `params.set` an edit sends.
+#[test]
+fn a_row_shows_one_marker_while_its_value_differs_from_its_default_and_it_clears() {
+    for (size, scale) in SIZES {
+        let (mut s, mut p) = open(&grouped(), scale);
+        assert!(rows(&s).iter().all(|t| !t.default), "{size}: every value is at its default (the minimum), no marker");
+        // Detune (0 to 100, default 0): the cursor on it (the first move shows the first row, the next two go down
+        // to it), one step of the right knob (a hundredth of the range).
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        act(&mut s, &mut p, Action::Move { pane: None, by: 2 });
+        act(&mut s, &mut p, Action::Move { pane: Some(1), by: 1 });
+        let marked: Vec<String> = rows(&s).iter().filter(|t| t.default).map(|t| t.name.to_string()).collect();
+        assert_eq!(marked, ["Detune"], "{size}: one marker, on the row whose value moved");
+        assert_eq!(sets(&mut p), [(3, 1.)], "{size}: the edit is the one the row shows");
+        // Back at the default: the marker clears.
+        act(&mut s, &mut p, Action::Move { pane: Some(1), by: -1 });
+        assert!(rows(&s).iter().all(|t| !t.default), "{size}: the marker clears at the default");
+        assert_eq!(sets(&mut p), [(3, 0.)], "{size}: the edit back is the default");
+        // Away again, then Reset puts the row back at its default, through the same request an edit sends.
+        act(&mut s, &mut p, Action::Move { pane: Some(1), by: 4 });
+        assert_eq!(sets(&mut p), [(3, 4.)], "{size}: away from the default again");
+        if size == "fantom" {
+            png_of("target/screens", &s.pixels, s.w, s.h, "param-list-default-fantom");
+        }
+        act(&mut s, &mut p, Action::Reset);
+        assert_eq!(sets(&mut p), [(3, 0.)], "{size}: Reset sends the default the list reported");
+        assert!(rows(&s).iter().all(|t| !t.default), "{size}: and the marker clears");
+    }
+}
+
+// The real FM `params.list` answer (tests/fixtures/fm-0.6.7-params.json), every parameter stepped: a row at its
+// default is not marked (random_pan, 0 to 127, default 0, the minimum the page opened at), a row whose default is
+// not its minimum is marked at the minimum (alternate_pan, -64 to 63, default 0) and clears when Reset sends 0, and
+// a row whose default is its maximum is not marked at the maximum (lfo_speed_range, 0 to 1, default 1).
+#[test]
+fn a_stepped_row_is_not_marked_at_its_default_including_the_minimum_and_the_maximum() {
+    for (size, scale) in SIZES {
+        let (mut s, mut p) = open(&fm_list(), scale);
+        let at = |s: &Screen, name: &str| rows(s).iter().position(|t| t.name == name).unwrap();
+        assert!(!rows(&s)[at(&s, "random_pan")].default, "{size}: random_pan is at its default (the minimum)");
+        assert!(rows(&s)[at(&s, "alternate_pan")].default, "{size}: alternate_pan is at its minimum, away from its default");
+        assert!(rows(&s)[at(&s, "lfo_speed_range")].default, "{size}: lfo_speed_range is at its minimum, away from its default (its maximum)");
+        // Reset on alternate_pan sends its default, 0, and the marker clears.
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        assert_eq!(cursor(&s).as_deref(), Some("alternate_pan"), "{size}: the cursor on alternate_pan");
+        act(&mut s, &mut p, Action::Reset);
+        assert_eq!(sets(&mut p), [(1, 0.)], "{size}: Reset sends alternate_pan's default");
+        assert!(!rows(&s)[at(&s, "alternate_pan")].default, "{size}: and its marker clears");
+        // lfo_speed_range at its maximum (1, its default) is not marked.
+        let row = at(&s, "lfo_speed_range") as i32;
+        p.grab(row, 0);
+        p.drag(row, 0, 1.);
+        p.release(row);
+        s.frame();
+        assert!(!rows(&s)[at(&s, "lfo_speed_range")].default, "{size}: at its maximum (its default) lfo_speed_range is not marked");
+        assert_eq!(sets(&mut p), [(32, 1.)], "{size}: the maximum is the value it was set to");
+        if size == "fantom" {
+            png_of("target/screens", &s.pixels, s.w, s.h, "param-list-default-stepped-fantom");
+        }
+    }
+}
+
+// A continuous row within half of one display step of its default is not marked: the grid's dial steps a continuous
+// parameter by a hundredth of its range (`params.rs` `dial`), so half a step is `(max - min) / 200` (Detune, 0 to
+// 100: 0.5). The values are derived from the fixture's range, not picked.
+#[test]
+fn a_continuous_row_within_half_a_display_step_of_its_default_is_not_marked() {
+    for (size, scale) in SIZES {
+        let (mut s, mut p) = open(&grouped(), scale);
+        let row = rows(&s).iter().position(|t| t.name == "Detune").unwrap() as i32;
+        let (min, max) = (0., 100.);
+        let half = (max - min) / 200.;
+        let norm = |v: f64| ((v - min) / (max - min)) as f32;
+        p.grab(row, 0);
+        p.drag(row, 0, norm(half * 0.8));
+        p.release(row);
+        s.frame();
+        assert!(!rows(&s)[row as usize].default, "{size}: {} is within half a display step ({half}) of the default", half * 0.8);
+        let within = sets(&mut p);
+        assert_eq!(within.len(), 1, "{size}: the first drag set one value");
+        assert!((within[0].1 - half * 0.8).abs() < 1e-6, "{size}: the value within half a step is {}", within[0].1);
+        p.grab(row, 0);
+        p.drag(row, 0, norm(half * 1.2));
+        p.release(row);
+        s.frame();
+        assert!(rows(&s)[row as usize].default, "{size}: {} is past half a display step, so it is marked", half * 1.2);
+        let past = sets(&mut p);
+        assert_eq!(past.len(), 1, "{size}: the second drag set one value");
+        assert!((past[0].1 - half * 1.2).abs() < 1e-6, "{size}: the value past half a step is {}", past[0].1);
+    }
+}

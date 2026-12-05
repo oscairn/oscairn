@@ -35,6 +35,12 @@ target_compile_options(oscairn-bmc-link-test PRIVATE -Wall -Wextra)
 add_test(NAME engine-bmc-link COMMAND oscairn-bmc-link-test)
 set_tests_properties(engine-bmc-link PROPERTIES TIMEOUT 30)
 
+# The message link's Rust port (issue #23): its framing, parsing and encoding, run against the C++ above
+# (tests/bmc_link_oracle.cpp, which the test builds itself; nothing opens a device).
+add_test(NAME devices-bmc-link-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/bmc-link-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set_tests_properties(devices-bmc-link-rust PROPERTIES TIMEOUT 300)
+
 # A control set's lamps at the device (issue 345, item 3): the engine's lamp host for the FANTOM
 # (DeviceReaders.h's panelLamps) through a real keyboard reader on a pty in place of /dev/ttyGS0,
 # by the panel map: on/off is the app's level 150 and 0, a level 0-255 lands unchanged, a control's

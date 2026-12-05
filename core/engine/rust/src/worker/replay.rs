@@ -11,11 +11,10 @@
 //! restedFrames, ringOut, setLimits, voiceLimit, voiceContextCount, panic, fusedCount, published; the transport if any,
 //! the voice contexts, the fused routes, the events, the input pool's used bytes u32 and the bytes, planes u32 and each
 //! plane's frames floats: a block handed to a node.
-use super::sys::{self, Socket};
+use super::sys::{self, Mapping as Mapped, Socket};
 use super::wire::*;
 use super::{Doorbell, Shared, NONE};
 use std::collections::HashMap;
-use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::*;
 use std::time::Duration;
@@ -48,36 +47,6 @@ impl Records {
     }
 }
 
-/// A mapping of a file of ours, shared with a worker.
-struct Mapped {
-    memory: *mut u8,
-    bytes: usize,
-    file: std::fs::File,
-}
-impl Mapped {
-    fn new(bytes: usize) -> Mapped {
-        use std::os::fd::AsRawFd;
-        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!("oscairn-replay-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
-        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).expect("a shared file");
-        let _ = std::fs::remove_file(&path);
-        file.set_len(bytes as u64).expect("its size");
-        let dup = file.try_clone().expect("a descriptor to map");
-        let (memory, bytes) = sys::map_shared(dup.as_raw_fd(), bytes, "too small").expect("mapped");
-        std::mem::forget(dup); // map_shared closed it
-        Mapped { memory, bytes, file }
-    }
-    fn fd(&self) -> c_int {
-        use std::os::fd::AsRawFd;
-        self.file.as_raw_fd()
-    }
-}
-impl Drop for Mapped {
-    fn drop(&mut self) {
-        sys::unmap(self.memory, self.bytes);
-    }
-}
-
 /// One worker program being replayed to.
 struct Child {
     program: String,
@@ -91,9 +60,7 @@ struct Child {
 impl Child {
     fn start(&mut self) {
         self.stop();
-        let (mine, theirs) = sys::socket_pair().expect("a socket pair");
-        let child = sys::spawn_with_socket(&self.program, theirs).expect("the worker started");
-        sys::close_socket(theirs);
+        let (child, mine) = sys::start_worker(&self.program).expect("the worker started");
         self.process = Some(child);
         self.socket = mine;
         self.dead = false;
@@ -138,8 +105,12 @@ impl Child {
     }
     /// A recorded path beneath this child's scratch folder.
     fn moved(&self, path: &str) -> String {
-        self.scratch.join(path.trim_start_matches('/')).to_string_lossy().into_owned()
+        self.scratch.join(relative(path)).to_string_lossy().into_owned()
     }
+}
+/// An absolute path without its root (and drive), as std::filesystem's relative_path.
+fn relative(path: &str) -> PathBuf {
+    Path::new(path).components().filter(|c| matches!(c, std::path::Component::Normal(_))).collect()
 }
 
 /// The ops whose last string is a state folder of the engine's.
@@ -160,7 +131,7 @@ fn rewrite(child: &Child, m: &[u8], files: &Path) -> (Vec<u8>, Option<PathBuf>) 
     let Ok(path) = r.str() else { return (m.to_vec(), None) };
     let moved = child.moved(&path);
     // A folder loaded that the replay did not save: the copy the recorder kept (FILE.d), else the folder if it is still there.
-    let kept = files.join(path.trim_start_matches('/'));
+    let kept = files.join(relative(&path));
     if !saves(m[0]) && !Path::new(&moved).exists() {
         if kept.is_dir() {
             copy_tree(&kept, Path::new(&moved));
@@ -425,7 +396,7 @@ impl Replay<'_> {
             for (i, v) in values.iter().enumerate() {
                 s.parameterValues[i].store(*v, SeqCst);
             }
-            if !c.dead && sys::send_descriptor(c.socket, m.fd()).is_err() {
+            if !c.dead && m.send(c.socket).is_err() {
                 c.dead = true;
             }
             c.blocks.insert(index, m);
@@ -487,12 +458,11 @@ impl Replay<'_> {
                 sh.waiting.store(1, SeqCst);
                 sh.request.store(sequence, Release);
             }
-            let bell = c.bell.as_ref().map(|b| b.memory.cast::<Doorbell>());
-            if let Some(b) = bell {
+            if let Some(bell) = &c.bell {
                 // SAFETY: our doorbell.
-                let b = unsafe { &*b };
+                let b = unsafe { &*bell.memory.cast::<Doorbell>() };
                 b.ring.fetch_add(1, SeqCst);
-                sys::wake(&b.ring);
+                sys::wake(&b.ring, bell.event);
             }
         }
         for c in self.children.iter_mut() {
@@ -505,7 +475,7 @@ impl Replay<'_> {
                 if done == sequence || c.dead || std::time::Instant::now() > until {
                     break;
                 }
-                sys::wait_shared(&sh.done, done, Duration::from_millis(50));
+                sys::wait_shared(&sh.done, done, Duration::from_millis(50), m.event);
             }
             sh.waiting.store(0, SeqCst);
             results_of.push(if sh.done.load(Acquire) == sequence { results(m.memory.cast()) } else { vec![("not done", Vec::new())] });
@@ -535,10 +505,9 @@ impl Replay<'_> {
                     for c in self.children.iter_mut() {
                         c.start();
                         c.send(&init.0);
-                        let fd = c.bell.as_ref().map_or(-1, Mapped::fd);
-                        let sent = sys::send_descriptor(c.socket, fd);
+                        let sent = c.bell.as_ref().map_or(Err("no doorbell".into()), |b| b.send(c.socket));
                         if std::env::var_os("OSCAIRN_WORKER_REPLAY_TRACE").is_some() {
-                            eprintln!("init to {}: socket {} bell {fd}: {sent:?} dead {}", c.program, c.socket, c.dead);
+                            eprintln!("init to {}: socket {}: {sent:?} dead {}", c.program, c.socket, c.dead);
                         }
                         if sent.is_err() {
                             c.dead = true;
@@ -589,7 +558,7 @@ fn worker_replay() {
         program: program.into(),
         scratch: scratch.join(which),
         process: None,
-        socket: -1,
+        socket: Socket::default(), // none until started (dead)
         bell: None,
         blocks: HashMap::new(),
         dead: true,

@@ -65,7 +65,7 @@ extern char** environ;
 
 // #23 stage 2's differential: everything the engine hands a worker, written to a transcript per worker process in the folder
 // OSCAIRN_WORKER_TRANSCRIPT names, which oscairn-worker-replay replays against both workers. Only in the copy of the plugin
-// host the recording tests build (OSCAIRN_WORKER_TRANSCRIPT, POSIX): the engine records nothing, and a block's record (a
+// host the recording tests build (OSCAIRN_WORKER_TRANSCRIPT): the engine records nothing, and a block's record (a
 // lock and a file write on the audio thread) exists nowhere else. The format is engine/rust/src/worker/replay.rs's.
 #ifdef OSCAIRN_WORKER_TRANSCRIPT
 namespace oscairn::worker::transcript

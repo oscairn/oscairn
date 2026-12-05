@@ -400,16 +400,6 @@ namespace oscairn::worker
     }
 #endif
 
-#ifdef OSCAIRN_HOSTILE_WORKER
-    void hostileReport(Shared& s) noexcept; // a test's worker only: overwrites what the plugin reported
-#endif
-#ifdef OSCAIRN_HOSTILE_SIZES
-    void hostileSizes(Shared& s, uint32_t frames, uint32_t inputs, uint32_t outputs, bool wreck) noexcept; // a test's worker only: writes lies into the block's sizes, and takes them back
-#endif
-#ifdef OSCAIRN_STALLING_WORKER
-    void stall() noexcept; // a test's worker only: one block taking long, whatever the plugin
-#endif
-
     namespace
     {
         uint32_t channels(const std::vector<kick::clap::Port>& ports) { uint32_t n = 0; for(const auto& p : ports) n += p.channels; return n; }
@@ -563,9 +553,6 @@ namespace oscairn::worker
             // since), its output as the guard leaves it when that differs (guarded), the engine's last write seen, and
             // whether a block it rendered has not been guarded yet (the guard runs once a node of the worker mixes from it).
             std::vector<float> lastOut, guardedOut; uint32_t fadedFor = 0, published = 0; bool guarded = false, unguarded = false;
-#ifdef OSCAIRN_HOSTILE_SIZES
-            uint32_t trueFrames = 0, trueInputs = 0, trueOutputs = 0; // the engine's, true until the first wreck
-#endif
             void publish() const
             {
                 if(!shared) return;
@@ -690,12 +677,6 @@ namespace oscairn::worker
             if(s.setLimits) host.setVoiceLimits(s.voiceLimit, s.voiceContexts, std::min(s.voiceContextCount, OSCAIRN_VOICE_BUDGET_MAX_CONTEXTS));
             uint32_t events = 0; // SysEx pointed at this process's mapping of the pool
             for(uint32_t i = 0; i < std::min(s.eventCount, maxEvents); ++i) if(unshare(s.events[i], s.inputBytes())) s.events[events++] = s.events[i];
-#ifdef OSCAIRN_HOSTILE_SIZES
-            hostileSizes(s, n.trueFrames, n.trueInputs, n.trueOutputs, false); // the plugin's host reads them
-#endif
-#ifdef OSCAIRN_STALLING_WORKER
-            stall();
-#endif
             bell.rendering.store(index, std::memory_order_relaxed);
             const bool ok = host.process(n.in.data(), s.inputChannels, n.out.data(), s.outputChannels - (s.ringOut ? 0 : s.ringOutChannels), s.frames,
                                          events ? s.events : nullptr, events, s.hasTransport ? &s.transport : nullptr);
@@ -740,12 +721,6 @@ namespace oscairn::worker
                     std::copy_n(from.least, std::min<uint32_t>(from.count, OSCAIRN_VOICE_BUDGET_LEAST), to.least);
                 }
             }
-#ifdef OSCAIRN_HOSTILE_WORKER
-            hostileReport(s);
-#endif
-#ifdef OSCAIRN_HOSTILE_SIZES
-            hostileSizes(s, n.trueFrames, n.trueInputs, n.trueOutputs, true); // lies, for the engine's audio thread
-#endif
             s.wokeAt = std::chrono::nanoseconds(woke.time_since_epoch()).count();
             s.doneAt = std::chrono::nanoseconds(std::chrono::steady_clock::now().time_since_epoch()).count();
             s.cpuNs = threadCpuNanoseconds() - cpuAtWake;
@@ -906,9 +881,6 @@ namespace oscairn::worker
                 n->reported = n->host->parameterReports();
                 n->reread = n->host->valueRevision();
                 n->seen = s.done.load(std::memory_order_acquire); // a request may already be waiting
-#ifdef OSCAIRN_HOSTILE_SIZES
-                n->trueFrames = s.maxFrames; n->trueInputs = s.inputChannels; n->trueOutputs = s.outputChannels;
-#endif
             }
             if(index == nodes.size()) nodes.emplace_back();
             nodes[index] = std::move(n);

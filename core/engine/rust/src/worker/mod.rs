@@ -7,8 +7,13 @@
 //! The audio thread allocates nothing, takes no lock, touches no file and logs nothing: it renders into the shared
 //! blocks, with each node's buffers made before the node is handed to it.
 #![allow(clippy::undocumented_unsafe_blocks)] // a process's boundary with the OS and the engine: each unsafe block says why below
+mod hostile;
 #[cfg(test)]
 mod replay;
+#[cfg(unix)]
+mod sys;
+#[cfg(windows)]
+#[path = "sys_windows.rs"]
 mod sys;
 mod wire;
 
@@ -17,7 +22,7 @@ use oscairn_clap_host::event::{Event, SysexPool, SYSEX_BLOCK};
 use oscairn_clap_host::{Failure, Instance, Parameter, Port};
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::Arc;
 use std::time::Duration;
 use sys::Socket;
@@ -159,9 +164,14 @@ const OTHER: u8 = 0;
 const AUDIO: u8 = 1;
 const CONTROL: u8 = 2;
 thread_local!(static ROLE: Cell<u8> = const { Cell::new(OTHER) });
+/// A crash's signal: every block marked, the process ended as the signal would end it.
+extern "C" fn crashed(signal: c_int) {
+    mark(signal);
+    sys::die_of(signal);
+}
 /// Every shared block marked with the signal, and the node the crashing thread was in named: the engine then tells a crash
 /// from a hang, and whose it was.
-extern "C" fn crashed(signal: c_int) {
+extern "C" fn mark(signal: c_int) {
     // SAFETY: the doorbell stays mapped for the process's life once set.
     if let Some(b) = unsafe { FAULT_BELL.load(SeqCst).as_ref() } {
         let role = ROLE.with(Cell::get);
@@ -180,7 +190,6 @@ extern "C" fn crashed(signal: c_int) {
             s.crashed.store(signal as u32, SeqCst);
         }
     }
-    sys::die_of(signal);
 }
 
 // ---- The engine's side, asked while a request is served ----
@@ -359,15 +368,22 @@ struct AudioState {
     published: u32,
     guarded: bool,
     unguarded: bool,
+    sizes: [u32; 3], // the block's maxFrames, inputChannels and outputChannels as the engine wrote them (the size-hostile worker's)
 }
 /// A plugin node of the worker: its plugin, and its shared block (none for a node kept only to make contexts from).
 struct Node {
     host: Instance,
     shared: *mut Shared,
     bytes: usize,
+    done: sys::Event,    // the event the engine waits on for its block (Windows)
     revision: Cell<u64>, // the parameter info the engine has
     reread: Cell<u64>,   // the value rescans the engine was told of (Service)
     audio: UnsafeCell<AudioState>,
+}
+impl Drop for Node {
+    fn drop(&mut self) {
+        sys::close_event(self.done);
+    }
 }
 impl Node {
     /// The plugin's values into the shared block, for the engine to read.
@@ -388,6 +404,7 @@ impl Node {
 /// using it.
 struct Audio {
     bell: AtomicPtr<Doorbell>,
+    ring: AtomicUsize, // the doorbell's event (Windows)
     live: [AtomicPtr<Node>; MAX_NODES],
     count: AtomicU32,
     passes: AtomicU32,
@@ -526,7 +543,7 @@ unsafe fn mix(node: &Node, live: &[AtomicPtr<Node>], count: u32) {
 ///
 /// # Safety
 /// The audio thread's; node live and its block mapped.
-unsafe fn render(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Node>], nodes: u32) {
+unsafe fn render<const H: u8>(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Node>], nodes: u32) {
     let s = node.shared;
     let host = &node.host;
     // SAFETY: the caller's; the block's fields are the worker's to write after the request, the engine's before.
@@ -562,6 +579,7 @@ unsafe fn render(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Nod
                 kept += 1;
             }
         }
+        hostile::before_process::<H>(s, (*n).sizes);
         bell.rendering.store(index, Relaxed);
         let outputs = (*s).outputChannels.wrapping_sub(if (*s).ringOut != 0 { 0 } else { (*s).ringOutChannels });
         let transport = if (*s).hasTransport != 0 { &raw const (*s).transport } else { std::ptr::null() };
@@ -637,6 +655,7 @@ unsafe fn render(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Nod
             let n = u32::from(from.count).min(MAX_LEAST) as usize;
             std::ptr::copy_nonoverlapping(from.least.as_ptr().cast::<u8>(), to.least.as_mut_ptr().cast::<u8>(), n * size_of_val(&from.least[0]));
         }
+        hostile::after_block::<H>(s);
         (*s).wokeAt = woke;
         (*s).doneAt = sys::steady_ns();
         (*s).cpuNs = sys::thread_cpu_ns() - cpu_at_wake;
@@ -647,7 +666,7 @@ unsafe fn render(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Nod
         // read, as the engine's orders its flag before its read of done.
         fence(SeqCst);
         if (*s).waiting.load(Relaxed) != 0 {
-            sys::wake(&(*s).done);
+            sys::wake(&(*s).done, node.done);
         }
     }
 }
@@ -655,10 +674,11 @@ unsafe fn render(node: &Node, index: u32, bell: &Doorbell, live: &[AtomicPtr<Nod
 /// The worker's audio thread: every node with a block pending, in node order, behind the one doorbell. RFC 0045's spin:
 /// asleep until shortly before the next period's first block is due, then polling until one comes or as long again after;
 /// only while blocks keep coming.
-fn audio(a: Arc<Audio>) {
+fn audio<const H: u8>(a: Arc<Audio>) {
     ROLE.with(|r| r.set(AUDIO));
     // SAFETY: mapped at Init, before this thread started, for the process's life.
     let bell = unsafe { &*a.bell.load(Acquire) };
+    let ring = a.ring.load(Acquire);
     let (rate, frames) = (f64::from_bits(a.rate.load(Relaxed)), a.frames.load(Relaxed));
     sys::make_realtime(1e6 * f64::from(frames) / rate, a.slot); // the block period, not the larger shared buffer
     let started = sys::thread_usage(); // faults counted from here, rendering
@@ -669,7 +689,7 @@ fn audio(a: Arc<Audio>) {
     let sleep = |rung: u32, timeout: i64| {
         bell.sleeping.store(1, SeqCst);
         if bell.ring.load(SeqCst) == rung {
-            sys::wait_shared(&bell.ring, rung, Duration::from_nanos(timeout.max(0) as u64));
+            sys::wait_shared(&bell.ring, rung, Duration::from_nanos(timeout.max(0) as u64), ring);
         }
         bell.sleeping.store(0, Relaxed);
     };
@@ -709,7 +729,7 @@ fn audio(a: Arc<Audio>) {
                     period_start = now;
                 }
                 spin = (if n > 0 { spin } else { 0 }).max(s.spinNs.min(2_000_000));
-                render(&*node, i, bell, &a.live, count);
+                render::<H>(&*node, i, bell, &a.live, count);
                 rendered[n] = node;
                 n += 1;
             }
@@ -834,6 +854,7 @@ struct Worker {
     engine: Box<Engine>,
     nodes: Vec<Option<Box<Node>>>, // by index; None once destroyed, the index then given to the next node
     audio: Arc<Audio>,
+    audio_thread: fn(Arc<Audio>), // audio::<H>: the plugin worker's, or a hostile test worker's
     thread: Option<std::thread::JoinHandle<()>>,
     rate: f64,
     frames: u32,
@@ -891,11 +912,20 @@ impl Worker {
             published: 0,
             guarded: false,
             unguarded: false,
+            sizes: [0; 3],
         };
-        let mut n =
-            Box::new(Node { host, shared: std::ptr::null_mut(), bytes: 0, revision: Cell::new(revision), reread: Cell::new(0), audio: UnsafeCell::new(state) });
+        let mut n = Box::new(Node {
+            host,
+            shared: std::ptr::null_mut(),
+            bytes: 0,
+            done: 0,
+            revision: Cell::new(revision),
+            reread: Cell::new(0),
+            audio: UnsafeCell::new(state),
+        });
         if r.u8().map_err(failure)? != 0 {
             let fd = sys::receive_descriptor(self.socket).map_err(failure)?;
+            n.done = sys::receive_event(self.socket).map_err(failure)?; // its done's event, which the engine sends after the block
             let least = shared_bytes(channels(&n.host, true), channels(&n.host, false), self.frames);
             let (memory, bytes) = sys::map_shared(fd, least, "Shared memory is too small").map_err(failure)?;
             dirty_pages(memory, bytes); // before the audio thread writes it (the engine waits for this reply)
@@ -934,6 +964,7 @@ impl Worker {
             st.last_out = vec![0.0; sh.outputChannels as usize];
             st.guarded_out = vec![0.0; sh.outputChannels as usize * sh.maxFrames as usize];
             st.published = sh.published;
+            st.sizes = [sh.maxFrames, sh.inputChannels, sh.outputChannels];
             st.seen = sh.done.load(Acquire); // a request may already be waiting
         }
         if index as usize == self.nodes.len() {
@@ -978,7 +1009,7 @@ impl Worker {
             // SAFETY: the doorbell, mapped for the process's life.
             let bell = unsafe { &*self.audio.bell.load(Acquire) };
             bell.ring.fetch_add(1, SeqCst);
-            sys::wake(&bell.ring);
+            sys::wake(&bell.ring, self.audio.ring.load(Acquire));
             let _ = t.join();
         }
         for i in 0..self.nodes.len() as u32 {
@@ -1003,11 +1034,17 @@ impl Worker {
         // The worker's rate, block and mode, then its doorbell (a descriptor); its audio thread starts.
         if op == INIT {
             let fd = sys::receive_descriptor(self.socket).map_err(failure)?;
-            let memory = sys::map_part(fd, size_of::<Doorbell>(), "Cannot map the worker's doorbell").map_err(failure)?;
+            let ring = sys::receive_event(self.socket).map_err(failure)?; // the doorbell's event
+            let memory = sys::map_part(fd, size_of::<Doorbell>(), "Cannot map the worker's doorbell").map_err(|e| {
+                sys::close_event(ring);
+                failure(e)
+            })?;
             if self.thread.is_some() {
+                sys::close_event(ring);
                 sys::unmap(memory, size_of::<Doorbell>());
                 return Err(Failure::runtime("Worker already started"));
             }
+            self.audio.ring.store(ring, Release);
             dirty_pages(memory, size_of::<Doorbell>());
             self.rate = r.f64().map_err(failure)?;
             self.frames = r.u32().map_err(failure)?;
@@ -1018,6 +1055,7 @@ impl Worker {
             FAULT_BELL.store(memory.cast(), SeqCst);
             let a = self.audio.clone();
             // plugin_host.h's threadStack (512 KiB), which applyMemoryPolicy gives the C++ worker's threads: Rust sets its own size.
+            let audio = self.audio_thread;
             let thread = std::thread::Builder::new().stack_size(512 << 10).spawn(move || audio(a));
             self.thread = Some(thread.map_err(|e| Failure::runtime(e.to_string()))?);
             self.reply(&Writer::default())?;
@@ -1218,13 +1256,12 @@ fn load(path: &str, id: &str, rate: f64, frames: u32, offline: bool, room: u64) 
 }
 
 /// Serves the engine on `socket` until it shuts the worker down or the connection ends (Worker.cpp's run).
-fn run(socket: Socket, slot: i32) -> c_int {
+fn run(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> c_int {
     ROLE.with(|r| r.set(CONTROL));
-    for signal in [sys::SIGABRT, sys::SIGSEGV, sys::SIGBUS, sys::SIGILL, sys::SIGFPE] {
-        sys::on_signal(signal, crashed);
-    }
+    sys::on_crash(crashed, mark);
     let audio = Arc::new(Audio {
         bell: AtomicPtr::new(std::ptr::null_mut()),
+        ring: AtomicUsize::new(0),
         live: [const { AtomicPtr::new(std::ptr::null_mut()) }; MAX_NODES],
         count: AtomicU32::new(0),
         passes: AtomicU32::new(0),
@@ -1239,6 +1276,7 @@ fn run(socket: Socket, slot: i32) -> c_int {
         engine: Box::new(Engine { socket, node: Cell::new(NONE) }),
         nodes: Vec::new(),
         audio,
+        audio_thread,
         thread: None,
         rate: 48000.0,
         frames: 0,
@@ -1264,7 +1302,7 @@ fn run(socket: Socket, slot: i32) -> c_int {
             },
         );
         if ready == Ok(0) && windows {
-            ready = if oscairn_clap_host::run_window_events(socket, 10) { sys::poll_in(socket, 0) } else { sys::poll_in(socket, 10) };
+            ready = if oscairn_clap_host::run_window_events(socket as c_int, 10) { sys::poll_in(socket, 0) } else { sys::poll_in(socket, 10) };
         }
         match ready {
             Ok(0) => {
@@ -1305,13 +1343,44 @@ fn run(socket: Socket, slot: i32) -> c_int {
     0
 }
 
-/// oscairn-plugin-worker FD [MEMORY_LIMIT [SLOT]]: hosts plugins for an engine connected on socket FD (RFC 0010);
-/// worker_main.cpp's main. `sanitized`: the program runs under a sanitizer, which needs its address space unbounded.
+/// oscairn-plugin-worker FD [MEMORY_LIMIT [SLOT]]: hosts plugins for an engine connected on socket FD (RFC 0010); on
+/// Windows (RFC 0041) FD is the path the engine listens at for this worker instead. worker_main.cpp's main. `sanitized`:
+/// the program runs under a sanitizer, which needs its address space unbounded.
 ///
 /// # Safety
 /// argv holds argc NUL-terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_plugin_worker_main(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
+    // SAFETY: the caller's.
+    unsafe { main::<{ hostile::NONE }>(argc, argv, sanitized) }
+}
+/// The test workers' entries (hostile.rs): the plugin worker, wrong on purpose in one way each.
+///
+/// # Safety
+/// As oscairn_plugin_worker_main.
+#[no_mangle]
+pub unsafe extern "C" fn oscairn_size_hostile_worker_main(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
+    // SAFETY: the caller's.
+    unsafe { main::<{ hostile::SIZES }>(argc, argv, sanitized) }
+}
+/// # Safety
+/// As oscairn_plugin_worker_main.
+#[no_mangle]
+pub unsafe extern "C" fn oscairn_hostile_worker_main(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
+    // SAFETY: the caller's.
+    unsafe { main::<{ hostile::REPORT }>(argc, argv, sanitized) }
+}
+/// # Safety
+/// As oscairn_plugin_worker_main.
+#[no_mangle]
+pub unsafe extern "C" fn oscairn_stalling_worker_main(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
+    hostile::read_stall();
+    // SAFETY: the caller's.
+    unsafe { main::<{ hostile::STALL }>(argc, argv, sanitized) }
+}
+/// # Safety
+/// As oscairn_plugin_worker_main.
+unsafe fn main<const H: u8>(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
     sys::ignore_tick_signal();
     if !(2..=4).contains(&argc) {
         return 2;
@@ -1320,7 +1389,7 @@ pub unsafe extern "C" fn oscairn_plugin_worker_main(argc: c_int, argv: *const *c
     let arg = |i: c_int| unsafe { CStr::from_ptr(*argv.add(i as usize)) }.to_string_lossy().into_owned();
     let number = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
     let slot = if argc == 4 { number(&arg(3)) as i32 } else { -1 }; // RFC 0045: its slot over the workers' audio cores
-    sys::ignore_broken_pipes();
+    sys::prepare();
     #[cfg(target_os = "linux")]
     if argc == 3 && !sanitized {
         // The engine's supervisor enforces the memory limit on resident memory; Linux also enforces address space, which runs
@@ -1337,7 +1406,13 @@ pub unsafe extern "C" fn oscairn_plugin_worker_main(argc: c_int, argv: *const *c
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
         eprintln!("oscairn-plugin-worker: {missed}");
     }
-    run(number(&arg(1)) as Socket, slot)
+    match sys::engine_socket(&arg(1)) {
+        Ok(socket) => run(socket, slot, audio::<H>),
+        Err(e) => {
+            eprintln!("oscairn-plugin-worker: cannot reach the engine: {e}");
+            2
+        }
+    }
 }
 
 #[cfg(test)]

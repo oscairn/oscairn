@@ -2,6 +2,7 @@
 //! What the plugin worker asks of the system (Worker.cpp's and worker_main.cpp's calls), POSIX: the socket and the
 //! descriptors it carries, shared memory, the cross-process wait, the audio thread's scheduling, clocks, signals and the
 //! process's memory policy. Declared here by hand, as the CLAP host declares its own (no libc crate is vendored).
+//! sys_windows.rs is the same on Windows.
 #![allow(non_camel_case_types)]
 #[cfg(target_os = "linux")]
 use std::ffi::c_long;
@@ -10,6 +11,10 @@ use std::sync::atomic::{AtomicU32, Ordering::*};
 use std::time::Duration;
 
 pub type Socket = c_int;
+/// A descriptor received from the engine.
+pub type Fd = c_int;
+/// What a cross-process word's waits and wakes go through on Windows (an event); nothing here (the futex, the address wait).
+pub type Event = usize;
 
 #[repr(C)]
 struct Timespec {
@@ -183,7 +188,7 @@ pub fn send_descriptor(socket: Socket, fd: c_int) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn receive_descriptor(socket: Socket) -> Result<c_int, String> {
+pub fn receive_descriptor(socket: Socket) -> Result<Fd, String> {
     let none = || "No shared memory from the engine".to_string();
     let mut byte = 0u8;
     let mut io = Iovec { base: (&mut byte as *mut u8).cast(), len: 1 };
@@ -207,6 +212,11 @@ pub fn receive_descriptor(socket: Socket) -> Result<c_int, String> {
         Ok(c.add(CMSG_HEADER).cast::<c_int>().read_unaligned())
     }
 }
+/// The event the engine sends after a shared mapping on Windows: none here.
+pub fn receive_event(_: Socket) -> Result<Event, String> {
+    Ok(0)
+}
+pub fn close_event(_: Event) {}
 /// poll() for input on one socket, as poll returns; Err(EINTR) apart.
 pub fn poll_in(socket: Socket, milliseconds: c_int) -> Result<c_int, bool> {
     let mut p = PollFd { fd: socket, events: 1, revents: 0 };
@@ -264,10 +274,52 @@ pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { close(socket) };
 }
+/// A worker program started on a socket pair, as WorkerHost starts one (the replay's): it, and the engine's end.
+#[cfg(test)]
+pub fn start_worker(program: &str) -> std::io::Result<(std::process::Child, Socket)> {
+    let (mine, theirs) = socket_pair().map_err(std::io::Error::other)?;
+    let child = spawn_with_socket(program, theirs);
+    close_socket(theirs);
+    Ok((child?, mine))
+}
+/// A mapping of a file of ours, shared with a worker (the replay's).
+#[cfg(test)]
+pub struct Mapping {
+    pub memory: *mut u8,
+    pub bytes: usize,
+    pub event: Event,
+    file: std::fs::File,
+}
+#[cfg(test)]
+impl Mapping {
+    pub fn new(bytes: usize) -> Mapping {
+        use std::os::fd::AsRawFd;
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!("oscairn-replay-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
+        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path).expect("a shared file");
+        let _ = std::fs::remove_file(&path);
+        file.set_len(bytes as u64).expect("its size");
+        let dup = file.try_clone().expect("a descriptor to map");
+        let (memory, bytes) = map_shared(dup.as_raw_fd(), bytes, "too small").expect("mapped");
+        std::mem::forget(dup); // map_shared closed it
+        Mapping { memory, bytes, event: 0, file }
+    }
+    /// The mapping passed to the worker, as the engine passes it.
+    pub fn send(&self, socket: Socket) -> Result<(), String> {
+        use std::os::fd::AsRawFd;
+        send_descriptor(socket, self.file.as_raw_fd())
+    }
+}
+#[cfg(test)]
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unmap(self.memory, self.bytes);
+    }
+}
 
 /// A shared mapping of a descriptor received, the whole of it, and its size; the descriptor closed. `least` the size it
 /// must have, else `small` is the failure.
-pub fn map_shared(fd: c_int, least: usize, small: &str) -> Result<(*mut u8, usize), String> {
+pub fn map_shared(fd: Fd, least: usize, small: &str) -> Result<(*mut u8, usize), String> {
     use std::os::fd::FromRawFd;
     // SAFETY: the descriptor received is ours, closed when the file is dropped.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -278,7 +330,7 @@ pub fn map_shared(fd: c_int, least: usize, small: &str) -> Result<(*mut u8, usiz
     map_file(&file, size)
 }
 /// As map_shared, mapping only `bytes` of it (the doorbell).
-pub fn map_part(fd: c_int, bytes: usize, failed: &str) -> Result<*mut u8, String> {
+pub fn map_part(fd: Fd, bytes: usize, failed: &str) -> Result<*mut u8, String> {
     use std::os::fd::FromRawFd;
     // SAFETY: as map_shared.
     let file = unsafe { std::fs::File::from_raw_fd(fd) };
@@ -307,7 +359,7 @@ pub fn page_size() -> usize {
 
 /// Waits while word holds value, up to timeout, for another process's wake (the futex, or the address wait); false when
 /// the time ran out.
-pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration) -> bool {
+pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration, _: Event) -> bool {
     let until = steady_ns().saturating_add(timeout.as_nanos().min(i64::MAX as u128) as i64);
     while word.load(Acquire) == value {
         let left = until - steady_ns();
@@ -332,7 +384,7 @@ fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     unsafe { syscall(SYS_FUTEX, word.as_ptr(), 0 as c_int, value, &t as *const Timespec, std::ptr::null::<u32>(), 0 as c_int) };
 }
 #[cfg(target_os = "linux")]
-pub fn wake(word: &AtomicU32) {
+pub fn wake(word: &AtomicU32, _: Event) {
     extern "C" {
         fn syscall(number: c_long, ...) -> c_long;
     }
@@ -365,7 +417,7 @@ fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), 4, 1, 32, (ns * denom / numer).max(1)) };
 }
 #[cfg(target_os = "macos")]
-pub fn wake(word: &AtomicU32) {
+pub fn wake(word: &AtomicU32, _: Event) {
     // SAFETY: a shared wake of every waiter on our word.
     unsafe { os_sync_wake_by_address_all(word.as_ptr().cast(), 4, 1) };
 }
@@ -444,10 +496,12 @@ pub fn relax() {
     std::hint::spin_loop();
 }
 
-/// signal(number, handler) for a crash handler.
-pub fn on_signal(number: c_int, handler: extern "C" fn(c_int)) {
-    // SAFETY: a handler of the right type.
-    unsafe { signal(number, handler as usize) };
+/// The crash handler on every signal a crash raises (`mark` is Windows's, for an exception no signal reports).
+pub fn on_crash(handler: extern "C" fn(c_int), _mark: extern "C" fn(c_int)) {
+    for number in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE] {
+        // SAFETY: a handler of the right type.
+        unsafe { signal(number, handler as usize) };
+    }
 }
 /// The signal's default action restored and the signal raised again: the process ends as it would have.
 pub fn die_of(number: c_int) {
@@ -474,6 +528,14 @@ pub fn ignore_tick_signal() {
 pub fn ignore_broken_pipes() {
     // SAFETY: a plain call.
     unsafe { signal(SIGPIPE, SIG_IGN) };
+}
+/// The process's setup before it serves: a write to a gone engine is an error, not a signal.
+pub fn prepare() {
+    ignore_broken_pipes();
+}
+/// The engine's socket, from the worker's first argument: the descriptor it was started with.
+pub fn engine_socket(argument: &str) -> Result<Socket, String> {
+    Ok(argument.trim().parse::<i64>().unwrap_or(0) as Socket)
 }
 /// Linux: the address-space backstop over the memory limit (four times it).
 #[cfg(target_os = "linux")]

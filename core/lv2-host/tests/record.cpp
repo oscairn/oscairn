@@ -148,8 +148,9 @@ void worker(Transcript& t, const std::string& bundle)
     block(t, *host, n + "block 1");
 }
 
-// The URID table the host builds, mapped through the same class in the same order the host maps its own, so a port must
-// assign the same IDs to the same URIs (plugins and state files name types by URI, but a host's map is its own contract).
+// The URID map's own behavior (lv2::Urids, the class the host maps through), for the URIs the host maps at its start in
+// that order and two of the fixture's: the IDs it assigns. Not read from a running host, whose map PluginHost does not show;
+// the proof for a port of the URIDs section alone.
 void urids(Transcript& t)
 {
     lv2::Urids map;

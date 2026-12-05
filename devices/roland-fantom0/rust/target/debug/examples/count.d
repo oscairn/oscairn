@@ -1,0 +1,1 @@
+/Users/jacob/Projects/OpenSynthProject/oscairn/.claude/worktrees/glm-host/devices/roland-fantom0/rust/target/debug/examples/count: /Users/jacob/Projects/OpenSynthProject/oscairn/.claude/worktrees/glm-host/devices/roland-fantom0/rust/examples/count.rs /Users/jacob/Projects/OpenSynthProject/oscairn/.claude/worktrees/glm-host/devices/roland-fantom0/rust/src/lib.rs

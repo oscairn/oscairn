@@ -775,6 +775,7 @@ impl Screen {
                     }
                 }
             },
+            Action::Reset => {}
             Action::Cancel(_) => {
                 if self.master_editing {
                     self.master_editing = false; // ends the change, the cursor stays

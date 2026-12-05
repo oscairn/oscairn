@@ -578,6 +578,13 @@ jobs:
           cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+      - name: Keep the recorded worker vectors
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-vectors-${{ matrix.os }}
+          path: build/worker-vectors
+          if-no-files-found: ignore
 
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,

@@ -173,12 +173,23 @@ oscairn_strip_unused(${cpp_worker})
 oscairn_rust_worker(${rust_worker} oscairn_plugin_worker_main)
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
-# #23 stage 2's differential (engine/rust/src/worker/replay.rs): the tests below record what the engine hands each worker
-# (WorkerHost.cpp, compiled with OSCAIRN_WORKER_TRANSCRIPT only in this configuration), and worker-replay replays every
-# transcript against the C++ and the Rust worker at once, each answer and each block's results compared. Called after the
-# last recorded test is defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
-option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests and replay them against both workers" OFF)
+# #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in
+# engine/tests/worker-vectors to the plugin worker, each answer and each block's results against the C++ worker's (recorded
+# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (WorkerHost.cpp,
+# compiled so only in this configuration), and worker-vectors-record thins them into build/worker-vectors/<target> with
+# what the plugin worker answers: new vectors, for a reviewed change of behavior. Called after the last recorded test is
+# defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
+option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests, and worker vectors from them" OFF)
 function(oscairn_worker_transcripts)
+    set(target ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR})
+    set(cargo_test ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
+    set(vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/worker-vectors/${target}")
+    if(EXISTS "${vectors}") # none committed for this target: nothing to check
+        add_test(NAME worker-vectors COMMAND ${cargo_test} worker::replay::worker_vectors -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
+        set_tests_properties(worker-vectors PROPERTIES TIMEOUT 900
+            ENVIRONMENT "OSCAIRN_WORKER_VECTORS=${vectors}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
+    endif()
     if(NOT OSCAIRN_WORKER_TRANSCRIPT)
         return()
     endif()
@@ -198,11 +209,9 @@ function(oscairn_worker_transcripts)
             set_property(TEST ${test} APPEND PROPERTY FIXTURES_SETUP worker-transcripts)
         endif()
     endforeach()
-    add_test(NAME worker-replay COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" worker::replay -- --nocapture
-        WORKING_DIRECTORY "${engine_core_crate}")
-    set_tests_properties(worker-replay PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
-        ENVIRONMENT "OSCAIRN_WORKER_REPLAY=${transcripts}|$<TARGET_FILE:${cpp_worker}>|$<TARGET_FILE:${rust_worker}>")
+    add_test(NAME worker-vectors-record COMMAND ${cargo_test} worker::replay::worker_record -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
+    set_tests_properties(worker-vectors-record PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
+        ENVIRONMENT "OSCAIRN_WORKER_RECORD=${transcripts}|${CMAKE_BINARY_DIR}/worker-vectors/${target}|$<TARGET_FILE:${cpp_worker}>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
 endfunction()
 
 if(NOT WIN32) # RFC 0041 step 9

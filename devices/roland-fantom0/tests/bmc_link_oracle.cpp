@@ -14,13 +14,16 @@
 //          "lampon <lamp> <on>" or "inputname <n>": the encoded bytes in hex, or the name.
 //   lamps  the first line is perSecond; then one line per call: the lamp/level pairs, then `;` and, for
 //          each frame in order, whether send succeeds (1 or 0; with no `;` every send succeeds). Each
-//          call's return is printed, then each frame in order: its hex if it was written, `-` if not.
+//          call's return is printed, then each frame in order: its hex if it was written, `-` if not. A line
+//          "sleep <ms>" waits that long and prints nothing, so the bucket's refill runs on the real clock.
 #include "BmcLink.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace oscairn::host;
@@ -79,6 +82,7 @@ int main( int argc, char** argv )
         {
             std::string text( line );
             while( !text.empty() && ( text.back() == '\n' || text.back() == '\r' ) ) text.pop_back();
+            if( text.rfind( "sleep ", 0 ) == 0 ) { std::this_thread::sleep_for( std::chrono::milliseconds( std::strtoul( text.c_str() + 6, nullptr, 0 ) ) ); continue; }
             ok.clear();
             frames.clear();
             const auto semi = text.find( ';' );

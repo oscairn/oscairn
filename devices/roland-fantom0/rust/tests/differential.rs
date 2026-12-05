@@ -366,7 +366,8 @@ fn the_encoding_is_the_same_as_the_cpp() {
 
 /// The lamps' frames through both (BmcLink.h's `BmcLamps`): the same script of calls, the same sends
 /// failing, compared line by line. The C++ reads the steady clock, so every call is made at once and its
-/// refill stays far below one token; the Rust is given the same near-zero time steps.
+/// refill stays far below one token; the Rust is given the same near-zero time steps. A `sleep` line
+/// waits on the real clock in the C++ and advances the Rust's time by as much.
 #[test]
 fn the_lamps_send_the_same_frames_as_the_cpp() {
     // Repeats, level changes, lamps 0, 1023 and 1024, a failed send then the same call again, and empty
@@ -374,6 +375,11 @@ fn the_lamps_send_the_same_frames_as_the_cpp() {
     let scripts = [
         "200\n1 150 1 150\n1 150\n1 0 1 0\n1 60\n1 60\n0 150\n1023 150\n1024 150\n1024 150\n1 150;0\n1 150\n\n1 0\n",
         "5\n1 150 2 150 3 150 4 150 5 150\n1 150 2 150 3 150 4 150 5 150\n6 150\n1 150 2 150 3 150 4 150 5 150\n",
+        // The same lamp at two levels in one call sends both.
+        "200\n2 10 2 20\n2 20\n",
+        // The refill: a bucket 2 deep, emptied, then 750 ms refills 1.5 tokens, so a call needing two is
+        // refused and one needing one is sent. A sleep that overruns by up to 250 ms gives the same result.
+        "2\n1 150 2 150\n3 150\nsleep 750\n3 150 4 150\n3 150\n4 150\n",
     ];
     let mut all = String::new();
     for script in scripts {
@@ -402,7 +408,12 @@ fn lamps_lines(script: &str) -> String {
         per_second,
     );
     let mut out = String::new();
-    for (at, line) in lines.enumerate() {
+    let mut now = 0.0;
+    for line in lines {
+        if let Some(ms) = line.strip_prefix("sleep ") {
+            now += ms.parse::<f64>().expect("sleep milliseconds") / 1000.0;
+            continue;
+        }
         let (pairs, flags) = line.split_once(';').unwrap_or((line, ""));
         ok.borrow_mut().clear();
         ok.borrow_mut().extend(flags.split_whitespace().map(|flag| flag == "1"));
@@ -410,7 +421,8 @@ fn lamps_lines(script: &str) -> String {
         let set: Vec<(u16, u8)> =
             pairs.split_whitespace().collect::<Vec<_>>().chunks_exact(2).map(|pair| (pair[0].parse().unwrap(), pair[1].parse().unwrap())).collect();
         // Every call is at once, as the C++'s: a nanosecond a call keeps the refill far below one token.
-        let sent = lamps.set(&set, at as f64 * 1e-9);
+        now += 1e-9;
+        let sent = lamps.set(&set, now);
         out.push_str(&format!("{sent}"));
         for frame in frames.borrow().iter() {
             out.push_str(&format!(" {frame}"));

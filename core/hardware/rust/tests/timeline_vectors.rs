@@ -117,8 +117,7 @@ fn script() -> String {
     // Several clocks: drift 0, +50, -120 and 200 ppm, offsets of both signs, a jump, a reset.
     let drifts = [0.0, 50.0, -120.0, 200.0];
     let offsets = [0i64, 123456789, -987654321, 42, -1];
-    for c in 0..4 {
-        let drift = drifts[c];
+    for (c, &drift) in drifts.iter().enumerate() {
         let offset = offsets[rng.below(5) as usize];
         let jump_at = if c == 2 { 240000 } else { u64::MAX };
         let jump = if c == 2 { 240 * 1000 } else { 0 };
@@ -146,7 +145,7 @@ fn script() -> String {
             bits(&mut out, map.drift_ppm());
             bits(&mut out, map.uncertainty());
             out.push('\n');
-            if (s / 128) % 37 == 0 { // sample() and ticks() at many points
+            if (s / 128).is_multiple_of(37) { // sample() and ticks() at many points
                 let probe = ticks + rng.below(2001) as i64 - 1000;
                 out.push_str(&format!("probe {}", c));
                 u64(&mut out, s);

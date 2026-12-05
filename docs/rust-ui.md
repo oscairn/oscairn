@@ -319,7 +319,7 @@ sidebar and no footer.
   size, bold; the note (why a slot does not open) the small size, under the name. The bar's dropdowns
   and buttons are the title size.
 - **Without touch**, one cursor: pane 0 (E1 on a FANTOM-07) moves it along the setlist bar's four
-  stops, pane 1 (E6) over the slots, and each drops the other's. The VALUE dial and Up and Down walk
+  stops (five in editor mode, Edit before Previous, which opens the banks screen), pane 1 (E6) over the slots, and each drops the other's. The VALUE dial and Up and Down walk
   through both: up out of the first bank's first slot is the bar's last stop, down past it the slots
   again, and up out of the bar's first stop is the top bar. A stop that is off can hold the cursor;
   a press on it does nothing. **DEC and INC** turn the bank, as Previous and Next do (nothing opens,

@@ -77,9 +77,8 @@ add_dependencies(oscairn_engine_core oscairn_engine_core_build)
 if(APPLE)
     set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "-framework AppKit;-framework Foundation;-framework CoreFoundation;-lobjc")
 elseif(WIN32)
-    # Rust's standard library on windows-msvc (rustc --print native-static-libs), and the plugin worker's MMCSS and timer
-    # resolution (avrt, winmm): the library is one object, so every program linking it resolves them.
-    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp;avrt;winmm")
+    # Rust's standard library on windows-msvc (rustc --print native-static-libs).
+    set_target_properties(oscairn_engine_core PROPERTIES INTERFACE_LINK_LIBRARIES "kernel32;advapi32;ntdll;userenv;ws2_32;dbghelp")
 endif()
 if(MSVC)
     add_compile_definitions(_USE_MATH_DEFINES) # M_PI and the rest, which the tests use, as <cmath> gives them elsewhere
@@ -105,14 +104,14 @@ set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 # helper is POSIX's so far.
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp plugin-host/src/WorkerHost.cpp)
+    plugin-host/src/samples.cpp plugin-host/src/Worker.cpp plugin-host/src/WorkerHost.cpp)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
 target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
 if(WIN32)
     # MMCSS for the audio threads (avrt), WaitOnAddress (synchronization), the process's memory (psapi's, in kernel32);
-    # the worker's socket (local_transport).
-    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization PUBLIC oscairn_local_transport)
+    # the worker's socket (local_transport, public: the test workers build Worker.cpp themselves).
+    target_link_libraries(oscairn_plugin_host PRIVATE avrt synchronization winmm PUBLIC oscairn_local_transport) # winmm: the worker's timer resolution
 endif()
 if(OSCAIRN_LV2)
     find_package(PkgConfig REQUIRED)
@@ -136,8 +135,18 @@ add_test(NAME hardware-plugin COMMAND oscairn-hardware-plugin-test $<TARGET_FILE
     "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json")
 set_tests_properties(hardware-plugin PROPERTIES TIMEOUT 30)
 
-# RFC 0010: hosts plugins in their own processes for the engine, in Rust (engine/rust/src/worker; #23 stage 2). The C++
-# worker it replaced is kept as recorded vectors (worker-vectors below).
+# RFC 0010: hosts plugins in their own processes for the engine. Two builds of it while #23's stage 2 moves it to Rust: the
+# C++ one (plugin-host/src/Worker.cpp) and the Rust one (engine/rust/src/worker), held equal by worker-replay below.
+# OSCAIRN_RUST_WORKER makes the Rust one oscairn-plugin-worker, the program every test and the engine start; the other is
+# built beside it as oscairn-plugin-worker-cpp or -rust.
+option(OSCAIRN_RUST_WORKER "The plugin worker is the Rust one" OFF)
+if(OSCAIRN_RUST_WORKER)
+    set(cpp_worker oscairn-plugin-worker-cpp)
+    set(rust_worker oscairn-plugin-worker)
+else()
+    set(cpp_worker oscairn-plugin-worker)
+    set(rust_worker oscairn-plugin-worker-rust)
+endif()
 # Every worker holds its binary resident and locked (RFC 0025): the code it never calls left out (the Rust staticlib,
 # one LTO object, comes in whole once the Rust CLAP host is used). Only unreferenced sections go, so nothing is slower.
 # MSVC's release link does so already (/OPT:REF).
@@ -151,30 +160,25 @@ function(oscairn_rust_worker name entry)
     add_executable(${name} plugin-host/src/rust_worker_main.c)
     target_compile_definitions(${name} PRIVATE OSCAIRN_WORKER_ENTRY=${entry})
     target_link_libraries(${name} PRIVATE oscairn_engine_core Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE avrt winmm) # MMCSS for the audio thread; the timer resolution
+    endif()
     # Linked as every other program with the Rust static library is: libm and the unwinder come with the C++ runtime.
     set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX)
     oscairn_strip_unused(${name})
 endfunction()
-oscairn_rust_worker(oscairn-plugin-worker oscairn_plugin_worker_main)
+add_executable(${cpp_worker} plugin-host/src/worker_main.cpp)
+target_link_libraries(${cpp_worker} PRIVATE oscairn_plugin_host)
+oscairn_strip_unused(${cpp_worker})
+oscairn_rust_worker(${rust_worker} oscairn_plugin_worker_main)
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
-# #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in
-# engine/tests/worker-vectors to the plugin worker, each answer and each block's results against the C++ worker's (recorded
-# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (WorkerHost.cpp,
-# compiled so only in this configuration), and worker-vectors-record thins them into build/worker-vectors/<target> with
-# what the plugin worker answers: new vectors, for a reviewed change of behavior. Called after the last recorded test is
-# defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
-option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests, and worker vectors from them" OFF)
+# #23 stage 2's differential (engine/rust/src/worker/replay.rs): the tests below record what the engine hands each worker
+# (WorkerHost.cpp, compiled with OSCAIRN_WORKER_TRANSCRIPT only in this configuration), and worker-replay replays every
+# transcript against the C++ and the Rust worker at once, each answer and each block's results compared. Called after the
+# last recorded test is defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
+option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests and replay them against both workers" OFF)
 function(oscairn_worker_transcripts)
-    set(target ${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR})
-    set(cargo_test ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
-    set(vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/worker-vectors/${target}")
-    if(EXISTS "${vectors}") # none committed for this target: nothing to check
-        add_test(NAME worker-vectors COMMAND ${cargo_test} worker::replay::worker_vectors -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
-        set_tests_properties(worker-vectors PROPERTIES TIMEOUT 900
-            ENVIRONMENT "OSCAIRN_WORKER_VECTORS=${vectors}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
-    endif()
     if(NOT OSCAIRN_WORKER_TRANSCRIPT)
         return()
     endif()
@@ -194,9 +198,11 @@ function(oscairn_worker_transcripts)
             set_property(TEST ${test} APPEND PROPERTY FIXTURES_SETUP worker-transcripts)
         endif()
     endforeach()
-    add_test(NAME worker-vectors-record COMMAND ${cargo_test} worker::replay::worker_record -- --nocapture WORKING_DIRECTORY "${engine_core_crate}")
-    set_tests_properties(worker-vectors-record PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
-        ENVIRONMENT "OSCAIRN_WORKER_RECORD=${transcripts}|${CMAKE_BINARY_DIR}/worker-vectors/${target}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
+    add_test(NAME worker-replay COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        ${SAMPLEPACK_CARGO} test --release --locked --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" worker::replay -- --nocapture
+        WORKING_DIRECTORY "${engine_core_crate}")
+    set_tests_properties(worker-replay PROPERTIES TIMEOUT 900 FIXTURES_REQUIRED worker-transcripts
+        ENVIRONMENT "OSCAIRN_WORKER_REPLAY=${transcripts}|$<TARGET_FILE:${cpp_worker}>|$<TARGET_FILE:${rust_worker}>")
 endfunction()
 
 if(NOT WIN32) # RFC 0041 step 9
@@ -222,7 +228,7 @@ target_compile_options(oscairn_engine PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,
 # Rust never fuses a multiply and an add unless it says mul_add; nor does the recorder, whose taps redo the core's mix of a
 # connection (live gains ramped) and must sum to what plays exactly; nor a worker, which mixes a plugin group's routes as the
 # core does (RFC 0045).
-set_source_files_properties(engine/src/recorder.cpp PROPERTIES COMPILE_OPTIONS $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>) # MSVC contracts only under /fp:contract
+set_source_files_properties(engine/src/recorder.cpp plugin-host/src/Worker.cpp PROPERTIES COMPILE_OPTIONS $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>) # MSVC contracts only under /fp:contract
 
 # Sanitizers slow rendering several times over; there the paced tests check containment, not timing.
 # CI's virtual machines cannot keep real time either (GitHub sets CI): the tests read that themselves when they run
@@ -687,10 +693,11 @@ if(UNIX)
     # RFC 0034: a graph block's time, serial and parallel (tools/graph-bench).
     add_executable(oscairn-graph-bench ../tools/graph-bench/graph_bench.cpp)
     target_link_libraries(oscairn-graph-bench PRIVATE oscairn_control)
-    # RFC 0046: the voice budget's cost per block with held notes, reporting or not (tools/engine-bench).
-    add_executable(oscairn-core-bench ../tools/engine-bench/core_bench.cpp)
-    target_link_libraries(oscairn-core-bench PRIVATE oscairn_engine)
-    add_test(NAME engine-core-bench COMMAND oscairn-core-bench --check)
+    # RFC 0046: the voice budget's cost per block with held notes, reporting or not (core/engine/rust/src/bench.rs).
+    add_test(NAME engine-core-bench COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        ${SAMPLEPACK_CARGO} run --release --locked --offline --bin core_bench --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" -- --check
+        WORKING_DIRECTORY "${engine_core_crate}")
+    set_tests_properties(engine-core-bench PROPERTIES TIMEOUT 300)
     # The engine thread's CPU per block for a session shaped like the unit's heavy take (tools/engine-bench).
     add_executable(oscairn-session-bench ../tools/engine-bench/session_bench.cpp)
     target_link_libraries(oscairn-session-bench PRIVATE oscairn_engine)

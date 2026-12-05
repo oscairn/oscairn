@@ -4,7 +4,7 @@
 // under the guard's +120 dBFS, in every block for 200) send in full to a bus, whose first effect thus runs away past
 // it (1.8e6) into its second, both effects in one plugin host (OSCAIRN_PLUGIN_HOSTS=1), so the second's input is
 // mixed in their worker. The worker guards what one node mixes from another as the engine guards what it reads
-// (the worker's guard, engine/rust/src/worker), so the runaway never reaches the second effect: the first's 200 blocks are not heard and none
+// (Worker.cpp's guard), so the runaway never reaches the second effect: the first's 200 blocks are not heard and none
 // of the second's. Fed the runaway, the second's blocks would be past the bound too. (NaN and Inf never get this far:
 // the CLAP host stops the plugin first, output-guard.)
 //   oscairn-group-guard-test VOICE_FIXTURE.clap FIXTURE.clap

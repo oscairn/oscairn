@@ -1112,8 +1112,11 @@ export component TabPages inherits Rectangle {
     }
     property <length> rails: (root.has-pages ? root.rail : 0px) + (root.has-tabs ? root.rail : 0px) + (root.has-pages && root.has-tabs ? Theme.gap : 0px);
     property <length> rows: (root.has-pages ? Theme.touch + Theme.gap : 0px) + (root.has-tabs ? Theme.touch + Theme.gap : 0px);
-    // The content's room in each placement, and the one that has more of it.
-    property <length> side-x: root.rails > 0px ? root.rails + Theme.margin : Theme.margin;
+    // The content's room in each placement, and the one that has more of it. A rail's selected tab reaches a margin
+    // past its edge (Rail's `reach`), so the content leaves a margin after the rails as well: the theme's margin
+    // between side-by-side areas, as the Library's sidebar and the Part's list leave it, and the selected tab does not
+    // touch the content.
+    property <length> side-x: root.rails > 0px ? root.rails + 2 * Theme.margin : Theme.margin;
     property <length> side-w: max(0px, root.width - root.side-x - Theme.margin);
     property <length> side-h: max(0px, root.height - 2 * Theme.margin - root.reserve);
     property <length> top-w: max(0px, root.width - 2 * Theme.margin);

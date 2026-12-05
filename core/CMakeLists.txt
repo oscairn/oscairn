@@ -16,32 +16,21 @@ target_include_directories(oscairn_clap_headers INTERFACE clap-host/third_party/
 # RFC 0004: hardware services. The capability, clock and event contracts and the CPU-only service,
 # in every build. Each accelerator's service is a Driver under an option of its own, on only for a
 # product whose profile declares that accelerator (none yet; os/scripts/check-image-profile.py).
-add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp hardware/src/timeline.cpp)
+add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp)
 target_include_directories(oscairn_hardware PUBLIC hardware/include)
 target_include_directories(oscairn_hardware SYSTEM PRIVATE control/third_party)
 target_link_libraries(oscairn_hardware PUBLIC kick_clap_host)
 target_compile_options(oscairn_hardware PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
-# Rust never fuses a multiply and an add unless it says mul_add; nor may the timeline, whose vectors are compared bit
-# for bit with the Rust port's (hardware/rust/tests/timeline_vectors.txt): a fused multiply-add rounds once where the
-# Rust port rounds twice, and the least-squares fit's sxy/sxx sums differ in the last bit.
-set_source_files_properties(hardware/src/timeline.cpp PROPERTIES COMPILE_OPTIONS $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>) # MSVC contracts only under /fp:contract
 # The simulated accelerator is for tests only: linked into the tests, nothing installed.
 add_library(oscairn_hardware_sim STATIC hardware/tests/simulated.cpp)
 target_link_libraries(oscairn_hardware_sim PUBLIC oscairn_hardware)
 add_library(oscairn-hardware-fixture MODULE hardware/tests/hardware_fixture.cpp)
 target_link_libraries(oscairn-hardware-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hardware-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
-add_executable(oscairn-hardware-timeline-test hardware/tests/timeline.cpp)
-target_link_libraries(oscairn-hardware-timeline-test PRIVATE oscairn_hardware)
-add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
-# #23 stage 9's recorder: the C++ timeline (hardware/include/oscairn/timeline.h) driven through one fixed
-# deterministic script, its output recorded in hardware/rust/tests/timeline_vectors.txt for the Rust port's test.
-# No floating-point contraction either, as hardware/src/timeline.cpp above.
-add_executable(oscairn-hardware-timeline-record hardware/tests/timeline_record.cpp)
-target_link_libraries(oscairn-hardware-timeline-record PRIVATE oscairn_hardware)
-target_compile_options(oscairn-hardware-timeline-record PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
-# The Rust port's vectors test (hardware/rust/tests/timeline_vectors.rs), run by cargo as engine-core-cargo is:
-# offline, at OSCAIRN_RUST_VERSION, with its target directory under the build tree.
+# The timeline (hardware/include/oscairn/timeline.h) is Rust (hardware/rust), #23 stage 9: its test is
+# core/hardware/rust/tests/timeline_vectors.rs, which replays the C++ timeline's recorded output
+# (hardware/rust/tests/timeline_vectors.txt), run by cargo as engine-core-cargo is: offline, at
+# OSCAIRN_RUST_VERSION, with its target directory under the build tree.
 add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
     ${SAMPLEPACK_CARGO} test --offline --test timeline_vectors --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/hardware/rust")

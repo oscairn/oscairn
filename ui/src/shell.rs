@@ -507,6 +507,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     grid.on_drag(move |t, part, n| with_app(id, |a| a.on_params(|p| p.drag(t, part, n))));
     grid.on_release(move |t| with_app(id, |a| a.on_params(|p| p.release(t))));
     grid.on_tap(move |t, stop| with_app(id, |a| a.on_params(|p| p.tap(t, stop))));
+    grid.on_wheel(move |t, by| with_app(id, |a| a.on_params(|p| p.wheel(t, by))));
     grid.on_choose(move |k| with_app(id, |a| a.on_params(|p| p.choose(k))));
     grid.on_show_page(move |k| with_app(id, |a| a.on_params(|p| p.show_page(k))));
     grid.on_show_tab(move |k| with_app(id, |a| a.on_params(|p| p.show_tab(k))));
@@ -1882,7 +1883,7 @@ impl App {
     /// Whether `screen` shows lists, so a device's navigate controls navigate: Home's tiles and the Setlist's
     /// are; not where the knobs play what is shown (Play's knob row, a parameter page: its tiles by priority).
     fn shows_lists(&self, screen: Screen) -> bool {
-        screen != Screen::Params && !(screen == Screen::Play && self.play.plays_row())
+        (screen != Screen::Params || self.params.lists()) && !(screen == Screen::Play && self.play.plays_row())
     }
 
     /// The panel's button lamps `screen` wants lit or off, by the panel map's control names ("dec", "inc"), while it
@@ -2260,11 +2261,16 @@ impl App {
     }
 
     pub(crate) fn on_params<R>(&mut self, f: impl FnOnce(&mut params::Screen) -> R) -> R {
+        let lists = self.params.lists();
         let r = f(&mut self.params);
         for (request, method, params) in std::mem::take(&mut self.params.out) {
             self.send(Request::Params(request), method, params);
         }
         if self.screen == Screen::Params {
+            // A layout file picked or left (read, the window resized, the view toggled): the knobs play or navigate.
+            if lists != self.params.lists() {
+                self.send_view();
+            }
             self.show_bar();
         }
         r

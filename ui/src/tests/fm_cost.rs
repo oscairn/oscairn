@@ -39,7 +39,7 @@ pub(super) fn open() -> Cost {
     s.frame();
     s.ui.set_screen(7);
     let start = Instant::now();
-    let mut p = crate::params::Screen::new(&s.ui);
+    let mut p = crate::params::Screen::new(&s.ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     sent(&mut p.out);
@@ -194,7 +194,7 @@ fn a_burst_of_drag_events_is_one_update_a_frame() {
     let mut f = page_on_the_shell();
     let ui = f.screen.ui.clone_strong();
     let g = ui.global::<crate::GridState>();
-    let tile = g.get_tiles().iter().position(|t| t.kind == 1).expect("a knob");
+    let tile = g.get_tiles().iter().position(|t| t.name == "Level 1").expect("an operator's level");
     g.invoke_grab(tile as i32, 0);
     f.screen.frame();
     f.drain();

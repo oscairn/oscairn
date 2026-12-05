@@ -683,6 +683,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(lines.join("\n") + "\n", include_str!("bench_cpp_work.txt"));
+        // A Windows checkout has CRLF line ends.
+        assert_eq!(lines.join("\n") + "\n", include_str!("bench_cpp_work.txt").replace("\r\n", "\n"));
     }
 }

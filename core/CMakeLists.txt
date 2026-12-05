@@ -21,6 +21,10 @@ target_include_directories(oscairn_hardware PUBLIC hardware/include)
 target_include_directories(oscairn_hardware SYSTEM PRIVATE control/third_party)
 target_link_libraries(oscairn_hardware PUBLIC kick_clap_host)
 target_compile_options(oscairn_hardware PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
+# Rust never fuses a multiply and an add unless it says mul_add; nor may the timeline, whose vectors are compared bit
+# for bit with the Rust port's (hardware/rust/tests/timeline_vectors.txt): a fused multiply-add rounds once where the
+# Rust port rounds twice, and the least-squares fit's sxy/sxx sums differ in the last bit.
+set_source_files_properties(hardware/src/timeline.cpp PROPERTIES COMPILE_OPTIONS $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>) # MSVC contracts only under /fp:contract
 # The simulated accelerator is for tests only: linked into the tests, nothing installed.
 add_library(oscairn_hardware_sim STATIC hardware/tests/simulated.cpp)
 target_link_libraries(oscairn_hardware_sim PUBLIC oscairn_hardware)
@@ -30,6 +34,12 @@ set_target_properties(oscairn-hardware-fixture PROPERTIES PREFIX "" SUFFIX ".cla
 add_executable(oscairn-hardware-timeline-test hardware/tests/timeline.cpp)
 target_link_libraries(oscairn-hardware-timeline-test PRIVATE oscairn_hardware)
 add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
+# #23 stage 9's recorder: the C++ timeline (hardware/include/oscairn/timeline.h) driven through one fixed
+# deterministic script, its output recorded in hardware/rust/tests/timeline_vectors.txt for the Rust port's test.
+# No floating-point contraction either, as hardware/src/timeline.cpp above.
+add_executable(oscairn-hardware-timeline-record hardware/tests/timeline_record.cpp)
+target_link_libraries(oscairn-hardware-timeline-record PRIVATE oscairn_hardware)
+target_compile_options(oscairn-hardware-timeline-record PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-ffp-contract=off>)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
 # (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module

@@ -200,6 +200,7 @@ pub(crate) struct Process {
     rate: AtomicU64,        // f64: the rate a (re)started worker loads at; also the pool's choice without control
     pub pooled: AtomicBool, // RFC 0045: one of the pool's plugin hosts (else a worker of one plugin's own)
     pub slot: AtomicI32,    // a `chain` or `pool` process's number (audioThreadMask); -1: none
+    pub alone: AtomicBool,  // a pool's host holding a group placed alone; under the pool's mutex
     bell_fd: i64,
     pub bell: *mut Doorbell,    // its doorbell, which its audio thread sleeps on, kept across restarts
     pub bell_event: sys::Event, // Windows: the doorbell's event
@@ -273,6 +274,7 @@ impl Process {
             rate: AtomicU64::new(0),
             pooled: AtomicBool::new(false),
             slot: AtomicI32::new(-1),
+            alone: AtomicBool::new(false),
             bell_fd,
             bell,
             bell_event,
@@ -1131,11 +1133,14 @@ pub(crate) mod pool {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// The pool's state (Pool::mutex): the plugins' measured costs, and the spares started ahead.
+    /// The pool's state (Pool::mutex): its plugin hosts, the plugins' measured costs, the spares started ahead and each
+    /// placement group's process. Held while a new host's control is taken.
     #[derive(Default)]
     pub struct Hosts {
+        pub hosts: Vec<Arc<Process>>,
         pub costs: BTreeMap<Vec<u8>, f64>,
         pub spares: Vec<Arc<Process>>,
+        pub groups: BTreeMap<Vec<u8>, Weak<Process>>,
     }
     /// all, crashed: a restart, under its control, records here, so this lock is taken last and alone.
     #[derive(Default)]
@@ -1143,7 +1148,23 @@ pub(crate) mod pool {
         pub all: Vec<Weak<Process>>,
         pub crashed: BTreeSet<Vec<u8>>,
     }
-    pub static HOSTS: LazyLock<Mutex<Hosts>> = LazyLock::new(Mutex::default);
+    pub static HOSTS: LazyLock<Mutex<Hosts>> = LazyLock::new(|| {
+        extern "C" {
+            fn atexit(f: extern "C" fn()) -> std::ffi::c_int;
+        }
+        // SAFETY: a plain function, registered once.
+        unsafe { atexit(let_go) };
+        Mutex::default()
+    });
+    /// At the engine's exit the pool's hosts and spares are let go, as WorkerHost.cpp's static pool was destroyed: each one no
+    /// node holds any more is asked to shut down and reaped. Skipped if another thread holds the pool then.
+    extern "C" fn let_go() {
+        let Ok(mut h) = HOSTS.try_lock() else { return };
+        let (hosts, spares) = (std::mem::take(&mut h.hosts), std::mem::take(&mut h.spares));
+        drop(h);
+        drop(spares); // in the C++ pool's order of destruction
+        drop(hosts);
+    }
     pub static LISTED: LazyLock<Mutex<Listed>> = LazyLock::new(Mutex::default);
 
     pub fn track(p: &Arc<Process>) {
@@ -1153,6 +1174,9 @@ pub(crate) mod pool {
     }
     pub fn crashed_in(id: &[u8]) {
         lock(&LISTED).crashed.insert(id.to_vec());
+    }
+    pub fn crashed(id: &[u8]) -> bool {
+        lock(&LISTED).crashed.contains(id)
     }
     pub fn all() -> Vec<Arc<Process>> {
         lock(&LISTED).all.iter().filter_map(Weak::upgrade).collect()
@@ -1178,35 +1202,206 @@ pub(crate) mod pool {
             }
         }
     }
+    fn usable(p: &Process, program: &str, rate: f64, frames: u32, limit: u64) -> bool {
+        p.program == program && p.frames == frames && p.policy_limit == limit && p.rate() == rate
+    }
+    /// RFC 0045's plugin groups: the group's process, while it holds the group's plugins. Under HOSTS.
+    fn grouped(h: &mut Hosts, key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> Option<Arc<Process>> {
+        if key.is_empty() {
+            return None;
+        }
+        h.groups.retain(|_, g| g.strong_count() > 0);
+        let p = h.groups.get(key)?.upgrade()?;
+        (!p.failed.load(SeqCst) && !p.gave_up.load(SeqCst) && usable(&p, program, rate, frames, limit)).then_some(p)
+    }
+    /// A new pooled process started without the pool's lock (a process start, its first reply): listed first, so a pick
+    /// meanwhile may choose it and waits for the start on its control; on a failed start unlisted again.
+    fn started(
+        p: Arc<Process>,
+        mut h: MutexGuard<'_, Hosts>,
+        list: impl Fn(&mut Hosts, &Arc<Process>),
+        unlist: impl Fn(&mut Hosts, &Arc<Process>),
+    ) -> R<Arc<Process>> {
+        let control = p.lock_control();
+        list(&mut h, &p);
+        drop(h);
+        if let Err(e) = p.start() {
+            p.failed.store(true, SeqCst); // a pick holding it gives up on it (load_plugin)
+            drop(control);
+            unlist(&mut lock(&HOSTS), &p);
+            return Err(e);
+        }
+        drop(control);
+        p.supervise_from_now();
+        track(&p);
+        Ok(p)
+    }
+    /// `chain`: the group's own process, made for its first plugin and gone with its last.
+    pub fn chain(key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> R<Arc<Process>> {
+        let mut h = lock(&HOSTS);
+        if let Some(p) = grouped(&mut h, key, program, rate, frames, limit) {
+            return Ok(p);
+        }
+        if let Some(p) = spare(&mut h, program, rate, frames, limit, false, true) {
+            h.groups.insert(key.to_vec(), Arc::downgrade(&p));
+            drop(h);
+            p.supervise_from_now();
+            track(&p);
+            return Ok(p);
+        }
+        let p = Process::new(program, rate, frames, false, limit)?;
+        p.pooled.store(true, SeqCst);
+        p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
+        let key = key.to_vec();
+        started(p, h, |h, p| drop(h.groups.insert(key.clone(), Arc::downgrade(p))), |h, _| drop(h.groups.remove(&key)))
+    }
+    /// The host for one more instance: a new one while there are fewer than the policy's `count`, else the one that costs
+    /// least (then holds fewest nodes); None when every one is failed. A group placed alone takes a new host while there are
+    /// fewer than the policy's; the others pass over such a host while one not alone is there. A group is never split.
+    pub fn pick(program: &str, rate: f64, frames: u32, limit: u64, count: u32, key: &[u8], alone: bool) -> R<Option<Arc<Process>>> {
+        let mut h = lock(&HOSTS);
+        h.hosts.retain(|p| !p.gave_up.load(SeqCst)); // its nodes keep it; a new host takes its place
+        if let Some(p) = grouped(&mut h, key, program, rate, frames, limit) {
+            return Ok(Some(p));
+        }
+        let size = |p: &Process| lock(&p.nodes).len();
+        for p in &h.hosts {
+            if size(p) == 0 {
+                p.alone.store(false, SeqCst); // hosts stay when their plugins go: an empty one holds no group
+            }
+        }
+        let count = count as usize;
+        let mut others = false;
+        for p in h.hosts.iter().filter(|p| usable(p, program, rate, frames, limit)).take(count) {
+            others = others || (!p.alone.load(SeqCst) && !p.failed.load(SeqCst));
+        }
+        let (mut best, mut least, mut fewest, mut matching): (Option<Arc<Process>>, f64, usize, usize) = (None, 0.0, 0, 0);
+        for p in &h.hosts {
+            if !usable(p, program, rate, frames, limit) || matching >= count {
+                continue; // past the policy's count (a policy changed while hosts stay): unused
+            }
+            matching += 1;
+            if p.failed.load(SeqCst) || (!alone && others && p.alone.load(SeqCst)) {
+                continue;
+            }
+            let c = cost(&h, p);
+            let n = size(p);
+            // Alone: an empty host first, then the cheapest; the others: the cheapest.
+            let better = best.is_none() || if alone && (n == 0) != (fewest == 0) { n == 0 } else { c < least || (c == least && n < fewest) };
+            if better {
+                (best, least, fewest) = (Some(p.clone()), c, n);
+            }
+        }
+        if matching >= count {
+            if let Some(b) = &best {
+                if alone && fewest == 0 && others {
+                    b.alone.store(true, SeqCst); // empty and others left for the rest
+                }
+                if !key.is_empty() {
+                    h.groups.insert(key.to_vec(), Arc::downgrade(b));
+                }
+            }
+            return Ok(best);
+        }
+        let p = Process::new(program, rate, frames, false, limit)?;
+        p.pooled.store(true, SeqCst);
+        p.alone.store(alone, SeqCst);
+        p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
+        if !key.is_empty() {
+            h.groups.insert(key.to_vec(), Arc::downgrade(&p));
+        }
+        started(p, h, |h, p| h.hosts.push(p.clone()), |h, p| h.hosts.retain(|q| !Arc::ptr_eq(q, p))).map(Some)
+    }
 }
 
-/// Loads a plugin into a worker of its own (a spare started ahead when there is one) and attaches its node
-/// (loadPluginInWorker). shortcut: plugin hosts and groups (the policy's hosts and chain) are #23 stage 2's next part;
-/// until then every plugin gets a worker of its own under OSCAIRN_RUST_WORKER_HOST.
+/// The placement the face reads from the policy (placementPolicy, placementGroup) for a load: the pool's hosts (0: none),
+/// `chain`, whether the policy gives the plugin a worker of its own (its own-host list), and this thread's group.
+pub(crate) struct Placement<'a> {
+    pub hosts: u32,
+    pub chain: bool,
+    pub own: bool,
+    pub group: &'a [u8],
+    pub alone: bool,
+}
+
+/// Loads a plugin and attaches its node (loadPluginInWorker): RFC 0045's plugin hosts, in real time, into the pool's host
+/// that costs least; with `chain`, into its placement group's own process; else into a worker of its own (a spare started
+/// ahead when there is one).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn load_plugin(program: &str, path: &[u8], id: &[u8], rate: f64, frames: u32, offline: bool, memory_limit: u64, memory_room: u64) -> R<Box<Node>> {
-    let spare = pool::spare(&mut lock(&pool::HOSTS), program, rate, frames, memory_limit, offline, false);
-    let ahead = spare.is_some(); // a spare, started already
-    let process = match spare {
+pub(crate) fn load_plugin(
+    program: &str,
+    path: &[u8],
+    id: &[u8],
+    rate: f64,
+    frames: u32,
+    offline: bool,
+    memory_limit: u64,
+    memory_room: u64,
+    place: &Placement,
+) -> R<Box<Node>> {
+    let mut process: Option<Arc<Process>> = None;
+    if !offline && (place.hosts != 0 || place.chain) && !place.own && !pool::crashed(id) {
+        process = if place.hosts != 0 {
+            pool::pick(program, rate, frames, memory_limit, place.hosts, place.group, place.alone)?
+        } else if place.group.is_empty() {
+            None
+        } else {
+            Some(pool::chain(place.group, program, rate, frames, memory_limit)?)
+        };
+    }
+    if process.as_ref().is_some_and(|p| {
+        let _control = p.lock_control();
+        p.failed.load(SeqCst)
+    }) {
+        process = None; // a host that failed since it was picked: a worker of its own instead
+    }
+    let mut pooled = process.is_some();
+    let mut ahead = false; // a spare, started already
+    if !pooled {
+        process = pool::spare(&mut lock(&pool::HOSTS), program, rate, frames, memory_limit, offline, false);
+        ahead = process.is_some();
+    }
+    let mut process = match process {
         Some(p) => p,
-        None => Process::new(program, rate, frames, offline, memory_limit)?,
+        None => Process::new(program, rate, frames, offline, memory_limit)?, // a worker of its own
     };
-    let host = {
+    let attempt = |process: &Arc<Process>, pooled: bool, ahead: bool| -> R<Box<Node>> {
         let _control = process.lock_control();
         if process.failed.load(SeqCst) {
             return Err(process.failure().into()); // failed in the moment since
         }
-        if !ahead {
+        if !pooled && !ahead {
             process.start()?;
         }
         let r = process.load(path, id, memory_room)?;
         let engine = Arc::new(Engine { path: path.to_vec(), id: id.to_vec(), description: r.data.get(r.at + 4..).unwrap_or_default().to_vec() });
         let host = Node::attach(process.clone(), r, engine, true)?;
-        process.fit_limit(true)?;
-        host
+        process.fit_limit(!pooled)?;
+        Ok(host)
     };
-    process.supervise_from_now();
-    pool::track(&process);
+    let host = match attempt(&process, pooled, ahead) {
+        Ok(h) => h,
+        Err(e) => {
+            // A plugin that took a shared host down as it loaded, or kept it from answering (failed by the lost reply), gets
+            // a worker of its own from then on; the host's supervisor restarts it with the others.
+            let broken = process.broken.load(SeqCst);
+            if pooled && (broken || process.failed.load(SeqCst)) {
+                pool::crashed_in(id);
+            }
+            if !pooled || !broken {
+                return Err(e);
+            }
+            // A host that died under the load: whether the plugin took it down cannot be told from here, so it loads once
+            // more in that worker of its own. One that hung the host (no reply) is not loaded again.
+            process = Process::new(program, rate, frames, offline, memory_limit)?;
+            pooled = false;
+            attempt(&process, false, false)?
+        }
+    };
+    if !pooled {
+        process.supervise_from_now();
+        pool::track(&process);
+    }
     Ok(host)
 }
 

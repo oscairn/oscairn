@@ -90,7 +90,8 @@ pub unsafe extern "C" fn oscairn_worker_host_init(calls: *const Calls) {
         super::set_calls(unsafe { *calls });
     }
 }
-/// loadPluginInWorker: the new node, or null (failed).
+/// loadPluginInWorker: the new node, or null (failed); with the placement policy's hosts and chain, whether its own-host list
+/// names the plugin, and the calling thread's placement group.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_worker_host_load(
     program: *const c_char,
@@ -104,11 +105,18 @@ pub unsafe extern "C" fn oscairn_worker_host_load(
     offline: bool,
     memory_limit: u64,
     memory_room: u64,
+    hosts: u32,
+    chain: bool,
+    own: bool,
+    group: *const c_char,
+    group_size: usize,
+    alone: bool,
 ) -> *mut Node {
     // SAFETY: the caller's strings.
-    let (program, path, id) = unsafe { (bytes(program, program_size), bytes(path, path_size), bytes(id, id_size)) };
+    let (program, path, id, group) = unsafe { (bytes(program, program_size), bytes(path, path_size), bytes(id, id_size), bytes(group, group_size)) };
     let program = String::from_utf8_lossy(program).into_owned();
-    match super::load_plugin(&program, path, id, rate, frames, offline, memory_limit, memory_room) {
+    let place = super::Placement { hosts, chain, own, group, alone };
+    match super::load_plugin(&program, path, id, rate, frames, offline, memory_limit, memory_room, &place) {
         Ok(n) => Box::into_raw(n),
         Err(e) => {
             failed(e);

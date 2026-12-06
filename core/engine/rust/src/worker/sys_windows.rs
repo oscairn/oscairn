@@ -15,7 +15,7 @@ pub type Socket = usize; // a SOCKET
 pub type Fd = isize;
 /// An auto-reset event's handle: what a cross-process word's waits and wakes go through.
 pub type Event = usize;
-type Handle = *mut c_void;
+pub(crate) type Handle = *mut c_void;
 
 // The CRT's (MSVC's numbers): the engine reads them back from a block's crashed.
 pub const SIGABRT: c_int = 22;
@@ -25,26 +25,26 @@ pub const SIGSEGV: c_int = 11;
 const SIG_DFL: usize = 0;
 
 const WSAETIMEDOUT: c_int = 10060;
-const SIO_AF_UNIX_GETPEERPID: u32 = 0x5800_0100; // _WSAIOR(IOC_VENDOR, 256)
-const POLLIN: i16 = 0x0300; // POLLRDNORM | POLLRDBAND
+pub(crate) const SIO_AF_UNIX_GETPEERPID: u32 = 0x5800_0100; // _WSAIOR(IOC_VENDOR, 256)
+pub(crate) const POLLIN: i16 = 0x0300; // POLLRDNORM | POLLRDBAND
 const AF_UNIX: c_int = 1;
 const SOCK_STREAM: c_int = 1;
 const WSA_FLAG_OVERLAPPED: u32 = 0x01;
 const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
-const INVALID_SOCKET: usize = usize::MAX;
-const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
+pub(crate) const INVALID_SOCKET: usize = usize::MAX;
+pub(crate) const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
 const PROCESS_DUP_HANDLE: u32 = 0x40;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
-const INFINITE: u32 = u32::MAX;
+pub(crate) const INFINITE: u32 = u32::MAX;
 
 #[repr(C)]
-struct PollFd {
-    fd: usize,
-    events: i16,
-    revents: i16,
+pub(crate) struct PollFd {
+    pub fd: usize,
+    pub events: i16,
+    pub revents: i16,
 }
 #[repr(C)]
-struct SockaddrUn {
+pub(crate) struct SockaddrUn {
     family: u16,
     path: [u8; 108],
 }
@@ -281,7 +281,7 @@ pub fn steady_ns() -> i64 {
 /// The TSC against the performance counter over 5 ms, once (Worker.cpp's secondsPerCycle). shortcut: Windows says not to
 /// turn cycle counts into time; they are the invariant TSC's on the x86-64 machines Oscairn runs on. Check again for ARM64
 /// Windows.
-fn seconds_per_cycle() -> f64 {
+pub(crate) fn seconds_per_cycle() -> f64 {
     static SECONDS: OnceLock<f64> = OnceLock::new();
     *SECONDS.get_or_init(|| {
         let (mut frequency, mut from, mut to) = (1i64, 0i64, 0i64);
@@ -332,7 +332,7 @@ fn crash_status(signal: c_int) -> u32 {
     }
 }
 /// The signal an exception's status stands for (Worker.cpp's crashSignal, as the engine reads it); 0 for an exit code.
-fn crash_signal(status: u32) -> c_int {
+pub(crate) fn crash_signal(status: u32) -> c_int {
     if status & 0x8000_0000 == 0 {
         return 0;
     }
@@ -410,7 +410,7 @@ fn startup() -> Result<(), String> {
     }
 }
 /// A blocking AF_UNIX socket, not inherited by processes started later.
-fn new_socket() -> Result<Socket, String> {
+pub(crate) fn new_socket() -> Result<Socket, String> {
     startup()?;
     // SAFETY: plain calls.
     let s = unsafe { WSASocketW(AF_UNIX, SOCK_STREAM, 0, std::ptr::null_mut(), 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT) };
@@ -420,7 +420,7 @@ fn new_socket() -> Result<Socket, String> {
     }
     Ok(s)
 }
-fn address(path: &str) -> Result<SockaddrUn, String> {
+pub(crate) fn address(path: &str) -> Result<SockaddrUn, String> {
     if !std::path::Path::new(path).is_absolute() || path.contains('\0') || path.len() >= 108 {
         return Err("Unix socket requires an absolute path that fits sun_path".into());
     }
@@ -463,13 +463,11 @@ extern "system" {
     fn CreateFileMappingW(file: Handle, security: *mut c_void, protection: u32, high: u32, low: u32, name: *const u16) -> Handle;
     fn CreateEventW(security: *mut c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
 }
-#[cfg(test)]
 pub fn close_socket(socket: Socket) {
     // SAFETY: ours to close.
     unsafe { closesocket(socket) };
 }
 /// A handle's value passed to the worker, which duplicates it out of this process.
-#[cfg(test)]
 pub fn send_descriptor(socket: Socket, handle: Fd) -> Result<(), String> {
     write_all(socket, &(handle as i64).to_ne_bytes())
 }

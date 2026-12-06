@@ -12,11 +12,11 @@ mod hostile;
 #[cfg(test)]
 mod replay;
 #[cfg(unix)]
-mod sys;
+pub(crate) mod sys;
 #[cfg(windows)]
 #[path = "sys_windows.rs"]
-mod sys;
-mod wire;
+pub(crate) mod sys;
+pub(crate) mod wire;
 
 use crate::bindings::{oscairn_voice_budget_context_t, oscairn_worker_doorbell as Doorbell, oscairn_worker_fused as Fused, oscairn_worker_shared as Shared};
 use oscairn_clap_host::event::{Event, SysexPool, SYSEX_BLOCK};
@@ -37,6 +37,8 @@ const MAX_FUSED: u32 = crate::bindings::OSCAIRN_WORKER_MAX_FUSED;
 const MAX_CONTEXTS: u32 = oscairn_clap_sys::OSCAIRN_VOICE_BUDGET_MAX_CONTEXTS;
 const MAX_LEAST: u32 = oscairn_clap_sys::OSCAIRN_VOICE_BUDGET_LEAST;
 const MAX_NODES: usize = 256;
+/// plugin_host.h's threadStack (512 KiB): a thread of the engine's or the worker's off the audio path, as Rust sets its own size.
+pub(crate) const THREAD_STACK: usize = 512 << 10;
 const NONE: u32 = u32::MAX;
 const _: () = assert!(size_of::<crate::event::Event>() == size_of::<Event>() && align_of::<crate::event::Event>() == align_of::<Event>());
 const _: () = assert!(size_of::<crate::notes::VoiceNote>() == size_of::<oscairn_clap_sys::oscairn_voice_budget_note_t>());
@@ -46,7 +48,7 @@ const _: () = assert!(size_of::<crate::bindings::oscairn_voice_budget_importance
 // ---- The shared block (worker_shared.h, Worker.h's Shared) ----
 
 /// Where the shared block's audio ends: the header, then each channel's maxFrames floats, inputs then outputs.
-fn audio_end(inputs: u32, outputs: u32, frames: u32) -> usize {
+pub(crate) fn audio_end(inputs: u32, outputs: u32, frames: u32) -> usize {
     (size_of::<Shared>() + 4 * (inputs + outputs) as usize * frames as usize + 7) & !7
 }
 fn shared_bytes(inputs: u32, outputs: u32, frames: u32) -> usize {
@@ -73,7 +75,7 @@ fn is_sysex(e: &Event) -> bool {
     h.space_id == clap_sys::events::CLAP_CORE_EVENT_SPACE_ID && h.type_ == SYSEX
 }
 /// Worker.h's share: a SysEx event's bytes copied into the pool, its buffer then their offset; false: dropped.
-fn share(e: &mut Event, pool: *mut SysexPool) -> bool {
+pub(crate) fn share(e: &mut Event, pool: *mut SysexPool) -> bool {
     if !is_sysex(e) {
         return true;
     }
@@ -89,7 +91,7 @@ fn share(e: &mut Event, pool: *mut SysexPool) -> bool {
     true
 }
 /// Worker.h's unshare: the offset back to a pointer into this process's mapping of the pool; false where it does not fit.
-fn unshare(e: &mut Event, pool: *const SysexPool) -> bool {
+pub(crate) fn unshare(e: &mut Event, pool: *const SysexPool) -> bool {
     if !is_sysex(e) {
         return true;
     }
@@ -110,7 +112,7 @@ fn unshare(e: &mut Event, pool: *const SysexPool) -> bool {
 
 /// Writes every page of a shared mapping once, keeping what is there, so no first write on an audio thread faults
 /// (Worker.h's dirtyPages: ARMv8.0 has no hardware dirty bits). Off the audio path.
-fn dirty_pages(memory: *mut u8, bytes: usize) {
+pub(crate) fn dirty_pages(memory: *mut u8, bytes: usize) {
     let page = sys::page_size();
     for at in (0..bytes).step_by(page) {
         // SAFETY: a word at the start of each page of the mapping; an atomic add of 0, safe beside the other process.

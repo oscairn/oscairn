@@ -59,11 +59,18 @@ set(engine_core_env CARGO_ENCODED_RUSTFLAGS=${engine_core_flags} RUSTUP_TOOLCHAI
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
     list(APPEND engine_core_env OSCAIRN_TSAN=1) # the Rust CLAP host tells ThreadSanitizer of its gate's handovers (clap-host/rust/build.rs)
 endif()
+# #23 stage 2: the engine side of plugin workers in Rust (engine/rust/src/worker_host) behind a C++ PluginHost face
+# (plugin-host/src/rust_worker_host.cpp) in place of WorkerHost.cpp, until it is the default.
+option(OSCAIRN_RUST_WORKER_HOST "The Rust worker host in place of WorkerHost.cpp" OFF)
+set(engine_core_features)
+if(OSCAIRN_RUST_WORKER_HOST AND OSCAIRN_WORKER_TRANSCRIPT)
+    set(engine_core_features --features transcript) # its recorder, as WorkerHost.cpp's is compiled in for the recording tests
+endif()
 set(engine_core_cmds)
 set(engine_core_libs)
 foreach(triple IN LISTS _sp_triples)
     list(APPEND engine_core_cmds COMMAND ${CMAKE_COMMAND} -E env ${engine_core_env} ${SAMPLEPACK_CARGO} build --release --locked --offline
-        --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo")
+        --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" ${engine_core_features})
     list(APPEND engine_core_libs "${CMAKE_BINARY_DIR}/engine-core-cargo/${triple}/release/${engine_core_name}")
 endforeach()
 list(GET engine_core_libs 0 engine_core_lib)
@@ -111,7 +118,8 @@ set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 # helper is POSIX's so far.
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp plugin-host/src/WorkerHost.cpp)
+    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp
+    $<IF:$<BOOL:${OSCAIRN_RUST_WORKER_HOST}>,plugin-host/src/rust_worker_host.cpp,plugin-host/src/WorkerHost.cpp>)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
 target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")

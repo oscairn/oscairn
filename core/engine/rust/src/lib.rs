@@ -15,6 +15,7 @@ mod route;
 mod run;
 mod work;
 mod worker;
+mod worker_host;
 
 use audio::{Audio, Bus};
 use bindings::*;

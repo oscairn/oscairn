@@ -24,8 +24,14 @@ namespace oscairn
         virtual std::string pong( JsonRpc& from, uint64_t ping ) = 0;
     };
 
+    /// The control transcript (RFC 0049 step 3): with OSCAIRN_TRANSCRIPT naming a file, every JsonRpc
+    /// in the process writes its requests, responses, notifications and restrictions there in order,
+    /// and the host adds with mark() what it did between them (a render, its fixtures). The format
+    /// and the replay that compares two transcripts: core/control/tests/replay.py.
+    namespace transcript { void mark( std::string_view line ); }
+
     /// Transport-independent JSON-RPC adapter. Call only on Control's thread, never
-    /// from audio. No I/O or threads; one complete JSON document per dispatch call.
+    /// from audio. No I/O (but the transcript, when on) or threads; one complete JSON document per dispatch call.
     /// nullopt means notification(s) only: a transport must send no response.
     /// See docs/control-protocol.md for methods, limits and partial queue acceptance.
     class JsonRpc
@@ -62,14 +68,18 @@ namespace oscairn
         /// An app's connection (RFC 0022): only the methods and topics its permissions give (bit i
         /// for docs/control-protocol.md's i-th permission, play first), no file paths, and the rest
         /// refused (-32008). A client never restricted is trusted, as the shell's is.
-        void restrict( uint32_t permissions ) { permissions_ = permissions; }
+        void restrict( uint32_t permissions );
         std::optional<uint32_t> permissions() const { return permissions_; }
         /// The app this connection is, set by the transport (empty for any other client): memory.reserve is its own.
         void app( std::string name ) { app_ = std::move( name ); }
         const std::string& app() const { return app_; }
 
     private:
+        std::optional<std::string> respond( std::string_view message );
+        std::vector<std::string> pending( uint64_t nowNanoseconds );
+        void record( char tag, std::string_view text );
         Control& control_;
+        uint32_t client_ = 0; // its number in the transcript, from its first line there
         AppRelay* apps_ = nullptr;
         std::optional<uint32_t> permissions_;
         std::string app_;

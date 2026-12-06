@@ -89,7 +89,9 @@ namespace
             if(c.navigate) std::printf(" nav %d %d %d", int(c.navigate->action), c.navigate->pane, c.navigate->steps);
             std::printf(" lamp %d lamps", c.lamp ? int(*c.lamp) : -1);
             for(const auto& l : c.lamps) std::printf(" %s=%u", l.first.c_str(), unsigned(l.second));
-            std::printf(" %s\n", c.control.c_str());
+            std::printf(" ");
+            std::fwrite(c.control.data(), 1, c.control.size(), stdout); // whole, a NUL a name may hold included
+            std::printf("\n");
         }
         return 0;
     }

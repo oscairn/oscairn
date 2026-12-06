@@ -288,12 +288,11 @@ fn cases() -> Vec<Vec<u8>> {
     cases.push(changed(&text, "\"analogDeadband\": 1", "\"analogDeadband\": -1"));
     // The controls: not a list, too long, and each entry's fields and limits.
     cases.push(controls(&text, "\"controls\": {}"));
-    let mut many = String::from("\"controls\": [\n");
-    for id in 0..1025 {
-        many.push_str(&format!("    {{ \"kind\": \"switch\", \"id\": {id}, \"control\": \"b:{id}\" }},\n"));
+    // 1024 controls (the most) and 1025, without a trailing comma, which json.h refuses before the count.
+    for n in [1024, 1025] {
+        let entries: Vec<String> = (0..n).map(|id| format!("    {{ \"kind\": \"switch\", \"id\": {id}, \"control\": \"b:{id}\" }}")).collect();
+        cases.push(controls(&text, &format!("\"controls\": [\n{}\n  ]", entries.join(",\n"))));
     }
-    many.push_str("  ]");
-    cases.push(controls(&text, &many));
     cases.push(changed(&text, "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023 }", "{ \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023 }"));
     cases.push(changed(&text, "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023 }", "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023, \"extra\": 1 }"));
     cases.push(changed(&text, "\"kind\": \"analog\"", "\"kind\": \"button\""));
@@ -388,10 +387,7 @@ fn the_map_reads_the_same_json_as_the_cpp() {
             },
             Err(_) => "refused panel map: Invalid UTF-8\n".to_string(),
         };
-        // The oracle prints a control's name with `%s`, which stops at a NUL the name may hold (a
-        // `\u0000` escape); the Rust name is printed whole. The comparison is over the printed text,
-        // so the NULs are dropped on both sides.
-        assert_eq!(expected.replace('\0', ""), rust.replace('\0', ""), "the input {:?}", String::from_utf8_lossy(&input[..input.len().min(200)]));
+        assert_eq!(expected, rust, "the input {:?}", String::from_utf8_lossy(&input[..input.len().min(200)]));
     }
     // The oracle read every case: the shipped map's own fields are in its output.
     let shipped = run(&cases[0]);

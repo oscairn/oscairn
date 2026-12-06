@@ -22,12 +22,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
+#include <mutex>
+#include <poll.h>
 #include <string>
+#include <termios.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 using namespace oscairn::host;
 using Bytes = std::vector<uint8_t>;
+using Messages = std::vector<Bytes>;
 
 static void hex( const uint8_t* data, size_t size )
 {
@@ -36,7 +42,7 @@ static void hex( const uint8_t* data, size_t size )
 
 int main( int argc, char** argv )
 {
-    if( argc < 2 ) { std::fprintf( stderr, "usage: %s parse|frame|encode|lamps [chunk]\n", argv[0] ); return 2; }
+    if( argc < 2 ) { std::fprintf( stderr, "usage: %s parse|frame|encode|lamps|reader [chunk]\n", argv[0] ); return 2; }
     const std::string mode = argv[1];
     if( mode == "encode" )
     {
@@ -131,6 +137,88 @@ int main( int argc, char** argv )
             else if( bmcMidi( f, out ) ) { std::printf( "midi " ); hex( out, 3 ); std::printf( "\n" ); }
             else std::printf( "none\n" );
         }
+        return 0;
+    }
+    if( mode == "reader" )
+    {
+        // The real reader on a pty in place of /dev/ttyGS0, as tests/bmc_link_test.cpp drives it: no
+        // Local Switch, no cold start, and a settle of 0 ms. stdin is records of a 4-byte big-endian
+        // length and that many bytes, each written to the master as it is read. Every message the
+        // callback gets (its input and its bytes in hex), the log lines and the counts are printed;
+        // the log lines are those the frames produced, taken before the master is closed, so the
+        // reader's own open and end lines (they carry the pty's path) are not printed.
+        const int master = ::posix_openpt( O_RDWR | O_NOCTTY );
+        if( master < 0 || ::grantpt( master ) != 0 || ::unlockpt( master ) != 0 ) { std::fprintf( stderr, "no pty\n" ); return 3; }
+        const std::string path = ::ptsname( master );
+        std::mutex lock;
+        Messages heard;
+        std::vector<size_t> inputs;
+        std::vector<std::string> logged;
+        BmcLinkReader reader( path, [&]( size_t input, const uint8_t* b, size_t n ) { std::lock_guard l( lock ); heard.emplace_back( b, b + n ); inputs.push_back( input ); },
+                              [&]( const std::string& line ) { std::lock_guard l( lock ); logged.push_back( line ); }, std::chrono::milliseconds( 0 ) );
+        bool opened = false;
+        for( auto until = std::chrono::steady_clock::now() + std::chrono::seconds( 5 ); std::chrono::steady_clock::now() < until; std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) ) )
+        {
+            std::lock_guard l( lock );
+            if( reader.stats().opened == 1 ) { opened = true; break; }
+        }
+        if( !opened ) { std::fprintf( stderr, "the reader does not open the pty\n" ); return 3; }
+        // The master is in canonical mode with echo on, so the slave's reads are line buffered. The
+        // master is made raw with echo off too, as the C++ reader makes the slave, so what is written
+        // is read at once.
+        termios m{};
+        if( ::tcgetattr( master, &m ) == 0 )
+        {
+            ::cfmakeraw( &m );
+            m.c_lflag &= ~( ECHO | ECHOE | ECHOK | ECHONL | ICANON );
+            ::tcsetattr( master, TCSANOW, &m );
+        }
+        // Its first poll with nothing waiting has passed, so its 0 ms settle is over: BmcLink.cpp's
+        // `run` clears `settling_` only with a read that left nothing waiting, so what is written
+        // from here is new and not dropped. What is written before that would be dropped as stale.
+        std::this_thread::sleep_for( std::chrono::milliseconds( 200 ) );
+        for( ;; )
+        {
+            uint8_t size[4];
+            if( std::fread( size, 1, 4, stdin ) != 4 ) break;
+            const size_t n = ( size_t( size[0] ) << 24 ) | ( size_t( size[1] ) << 16 ) | ( size_t( size[2] ) << 8 ) | size[3];
+            Bytes stream( n );
+            if( n && std::fread( stream.data(), 1, n, stdin ) != n ) return 4;
+            size_t done = 0;
+            while( done < n )
+            {
+                const auto w = ::write( master, stream.data() + done, n - done );
+                if( w <= 0 ) break;
+                done += size_t( w );
+            }
+        }
+        // The counts stop changing: every frame has been read and routed.
+        auto quiet = [&] { std::lock_guard l( lock ); const auto s = reader.stats(); return s.messages + s.stale + s.unknown; };
+        auto still = [&]( uint64_t& last, unsigned& same ) { const auto n = quiet(); if( n == last ) { if( ++same >= 40 ) return true; } else { same = 0; last = n; } return false; };
+        uint64_t last = quiet();
+        unsigned same = 0;
+        for( auto until = std::chrono::steady_clock::now() + std::chrono::seconds( 5 ); std::chrono::steady_clock::now() < until; std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) ) )
+            if( still( last, same ) ) break;
+        std::vector<std::string> lines;
+        {
+            std::lock_guard l( lock );
+            lines = logged;
+        }
+        ::close( master ); // the device ends: the notes and the pedal passed on are ended
+        last = quiet();
+        same = 0;
+        for( auto until = std::chrono::steady_clock::now() + std::chrono::seconds( 5 ); std::chrono::steady_clock::now() < until; std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) ) )
+            if( still( last, same ) ) break;
+        std::lock_guard l( lock );
+        for( size_t i = 0; i < heard.size(); ++i )
+        {
+            std::printf( "message %zu ", inputs[i] );
+            hex( heard[i].data(), heard[i].size() );
+            std::printf( "\n" );
+        }
+        for( const auto& line : lines ) std::printf( "log %s\n", line.c_str() );
+        const auto s = reader.stats();
+        std::printf( "counts %llu %llu %llu\n", (unsigned long long)s.messages, (unsigned long long)s.stale, (unsigned long long)s.unknown );
         return 0;
     }
     const size_t chunk = argc > 2 ? size_t( std::strtoul( argv[2], nullptr, 0 ) ) : 4096;

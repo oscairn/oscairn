@@ -939,6 +939,8 @@ impl App {
                 "controllers" => {
                     self.wake_meters();
                     self.on_play(|p| p.controllers(&params)); // the control moved last, for Learn
+                    let shown = self.screen == Screen::Params;
+                    self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
                     // DEC and INC: on the Setlist (nothing over it) the bank before or after; elsewhere the move they always were.
                     match self.totals.take_steps() {

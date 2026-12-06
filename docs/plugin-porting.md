@@ -537,7 +537,8 @@ A plugin can lay out its own pages as data: a JSON file per screen mode in `Layo
 build ([layout-file.md](layout-file.md)), checked at install. The Rust UI draws the first mode whose
 `min` fits the screen (full before compact) in place of the generated editor, and the generated
 editor where no file fits or a file does not read against the plugin's parameters. Drawn today:
-pages, `label` as a heading, `knob`, `slider`, `switch` and `list`, a `table` as a heading per row
+pages, `label` as a heading, `knob`, `slider`, `drawbar` (a vertical organ drawbar, pulled down for
+more), `switch` and `list`, a `table` as a heading per row
 with its columns, a `visible` rule on a parameter's value, an element's own `label` (the tile's
 name) and `place` (a control at its cells of `screen.grid`, 12 by 8 where the file gives none; a
 cell is at least a tile, so a page that does not fit scrolls; controls without a `place` flow under
@@ -554,7 +555,10 @@ editor and back, for the time the screen is open (not yet remembered per device)
 (#430): `image`, `logo`, `palette`, a detail's elements that are not controls, and layout-assigned
 screen knobs beyond that order. A plain parameter is referenced as its module with `field` `""` and
 `index` 0; where two plain parameters share a module that is ambiguous and the install check refuses
-it, so name one by its CLAP parameter id instead (`{ "id": 42 }`).
+it, so name one by its CLAP parameter id instead (`{ "id": 42 }`). On a layout page and on the
+generated editor alike, a parameter a physical slider, knob or wheel plays but has not picked up
+shows a hollow handle at the control's position beside its value, until the control is moved to the
+value and takes it over: nothing for a plugin to do.
 
 ### Rich views for Oscairn's engines
 

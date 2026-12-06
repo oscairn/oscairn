@@ -1,6 +1,6 @@
 # RFC 0050: Repository packages with multiple part types
 
-Status: proposed, 2026-12-06, from the design the owner approved that day. The owner answered its
+Status: accepted by the owner on 2026-12-06, from the design he approved that day; built as RFC 0049's step 2. The owner answered its
 questions and added part roles the same day ([decided](#decided-by-the-owner-2026-12-06)); not built.
 Tracker: #541.
 Builds on the library archive ([format](../library-archive.md)), packages and signatures

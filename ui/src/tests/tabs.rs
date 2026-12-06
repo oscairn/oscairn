@@ -647,7 +647,7 @@ fn a_rail_is_the_height_of_the_screen_under_the_bar_and_its_tabs_share_it_equall
                 }
                 // Equal tabs: the page rail has five tabs; the fill of each, selected in turn, is as tall as the others'.
                 let logical = (size.1 as f32 / scale) - 48.;
-                let gap = if style == TabStyle::Folder { s.ui.global::<Theme>().get_gap() } else { 0. };
+                let gap = if style == TabStyle::Folder && s.ui.global::<Theme>().get_tab_join() != crate::TabJoin::Joined { s.ui.global::<Theme>().get_gap() } else { 0. };
                 let item = (logical - 4. * gap) / 5.;
                 let step = item + gap;
                 let mut tops = vec![];
@@ -833,5 +833,94 @@ fn a_one_word_rail_label_never_breaks_in_the_middle_of_a_word() {
         let (top, bottom) = lines[0];
         assert!(bottom - top < line, "spacing {spacing}: one line of the small type is up to {line} rows, the label is {}", bottom - top + 1);
         shot(&s, &format!("rail-one-word-spacing-{spacing}-{}", t.id));
+    }
+}
+
+// The theme's `tabJoin` (docs/theme.schema.json, ui/TABS.md "The theme"): joined, neighboring tabs sit together with
+// no gap and one line between them; apart, the theme's gap and a hairline each. Pictures at the keyboard's size
+// (1280x720 at 1.55) of a tab row and of a rail, in the app's joined theme and in the dark one, which stays apart:
+// target/screens/tabs-join-*.png.
+#[test]
+fn tab_join_pictures() {
+    for (id, place, what) in [("oscairn-block", Top, "row"), ("oscairn-block", Side, "rail"), ("oscairn-dark", Top, "row"), ("oscairn-dark", Side, "rail")] {
+        let t = theme::chosen(&theme::Places::default(), id, "");
+        let (s, _) = placed(&five_pages(), (1280, 720), 1.55, &t, TabStyle::Folder, place);
+        png(&s, &format!("tabs-join-{what}-{id}"));
+    }
+}
+
+// The same in the rendered pixels, for a row (the pages' strip of the `top` placement) and a rail (the pages' rail of
+// the `side` placement): joined, no gap-colored pixel is drawn between two neighboring tabs and exactly one line is;
+// apart, the gap is still there and each tab has a line of its own. The app's theme is joined, the dark one apart.
+#[test]
+fn joined_tabs_have_no_gap_and_one_line_between_neighbors() {
+    let line = |s: &Screen, at: &[usize], gap: slint::Color, fills: &[slint::Color]| -> (usize, Vec<usize>) {
+        let is = |i: usize, c: slint::Color| { let p = s.pixels[i]; (p.r, p.g, p.b) == (c.red(), c.green(), c.blue()) };
+        let fill: Vec<bool> = at.iter().map(|&i| fills.iter().any(|c| is(i, *c))).collect();
+        let (Some(first), Some(last)) = (fill.iter().position(|f| *f), fill.iter().rposition(|f| *f)) else { return (0, vec![]) };
+        let mut gaps = 0;
+        let mut runs: Vec<usize> = vec![];
+        let mut run = 0;
+        for i in first..=last {
+            if is(at[i], gap) {
+                gaps += 1;
+                if run > 0 { runs.push(run); run = 0; }
+            } else if fill[i] {
+                if run > 0 { runs.push(run); run = 0; }
+            } else {
+                run += 1;
+            }
+        }
+        if run > 0 { runs.push(run); }
+        (gaps, runs)
+    };
+    // A row: the strip's top edge, above the labels, where only the tabs' fills and the lines between them are.
+    let t = theme::chosen(&theme::Places::default(), "oscairn-block", "");
+    let (s, _) = placed(&five_pages(), (1280, 720), 1.55, &t, TabStyle::Folder, Top);
+    let th = s.ui.global::<Theme>();
+    let (fills, gap) = ([th.get_tab_on(), th.get_tab_off()], th.get_background());
+    let (strip, _) = bars(&s, 1.55);
+    let at: Vec<usize> = (strip.0..strip.2).map(|x| (strip.1 + 1) * s.w + x).collect();
+    let (gaps, runs) = line(&s, &at, gap, &fills);
+    println!("joined row: {gaps} gap pixels, {runs:?} lines between the fills");
+    assert_eq!(gaps, 0, "joined: no background-colored gap between two tabs of a row");
+    assert_eq!(runs.len(), 4, "joined: one line between each pair of the five tabs, not two: {runs:?}");
+    let t = theme::chosen(&theme::Places::default(), "oscairn-dark", "");
+    let (s, _) = placed(&five_pages(), (1280, 720), 1.55, &t, TabStyle::Folder, Top);
+    let th = s.ui.global::<Theme>();
+    let (fills, gap) = ([th.get_tab_on(), th.get_tab_off()], th.get_background());
+    let (strip, _) = bars(&s, 1.55);
+    let at: Vec<usize> = (strip.0..strip.2).map(|x| (strip.1 + 1) * s.w + x).collect();
+    let (gaps, runs) = line(&s, &at, gap, &fills);
+    println!("apart row: {gaps} gap pixels, {runs:?} lines between the fills");
+    assert!(gaps > 0, "apart: the gap is still drawn between two tabs of a row");
+    assert!(runs.len() > 4, "apart: a line each side of the gap, not one: {runs:?}");
+    // A rail: the track's color shows between two tabs in the folder style, and the line between neighbors is one.
+    for (id, want_gap) in [("oscairn-block", false), ("oscairn-dark", true)] {
+        let t = theme::chosen(&theme::Places::default(), id, "");
+        let (s, _) = placed(&five_pages(), (1280, 720), 1.55, &t, TabStyle::Folder, Side);
+        let th = s.ui.global::<Theme>();
+        let (fills, gap) = ([th.get_tab_on(), th.get_tab_off()], th.get_surface());
+        let (rail, _) = rails(&s, 1.55);
+        let x = (rail.0 + rail.2) / 2;
+        let at: Vec<usize> = (rail.1..s.h).map(|y| y * s.w + x).collect();
+        let (gaps, _) = line(&s, &at, gap, &fills);
+        println!("{id} rail: {gaps} track-colored pixels between the fills");
+        assert_eq!(gaps > 0, want_gap, "{id}: the gap between two tabs of a rail");
+        // The line between the second and the third tab: one line in the joined rail, two in the apart one.
+        let room = s.h as f32 - rail.1 as f32;
+        let gap_len = th.get_gap() * 1.55;
+        let item = (room - 4. * gap_len) / 5.;
+        let (from, to) = if want_gap { (rail.1 as f32 + 2. * (item + gap_len) - gap_len, rail.1 as f32 + 2. * (item + gap_len)) } else { (rail.1 as f32 + 2. * (room / 5.) - 1., rail.1 as f32 + 2. * (room / 5.) + 1.) };
+        let rows: Vec<usize> = (from as usize..to as usize).filter(|&y| (rail.0..rail.2).any(|x| {
+            let p = s.pixels[y * s.w + x];
+            (p.r, p.g, p.b) != (gap.red(), gap.green(), gap.blue()) && !fills.iter().any(|c| (p.r, p.g, p.b) == (c.red(), c.green(), c.blue()))
+        })).collect();
+        println!("{id} rail: the line rows between the second and the third tab are {rows:?}");
+        if want_gap {
+            assert!(rows.len() >= 2, "apart: a line each side of the gap: {rows:?}");
+        } else {
+            assert!(rows.len() <= 2, "joined: one line between neighbors, not two: {rows:?}");
+        }
     }
 }

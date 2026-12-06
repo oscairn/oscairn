@@ -12,12 +12,16 @@ export global ControlPopupState {
     in property <string> name;
     in property <float> value; // 0 to 1, where the control stands
     in property <string> text; // the value as the Controls screen shows it
+    // A tap outside the card hides it at once (the shell's layer under it); a tap inside does nothing.
+    callback dismiss();
 }
 
 export component ControlPopup inherits Section {
     fill: Theme.popup-fill;
     // The card's height is the touch target; its width the shell sets (the overlay's, as the notice's panel).
     height: Theme.touch;
+    // A tap inside the card is the card's own and does nothing; the shell's layer under it takes a tap outside.
+    TouchArea { }
     HorizontalLayout {
         padding-left: Theme.pad;
         padding-right: Theme.pad;

@@ -532,6 +532,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     notice.on_close(move || with_app(id, |a| a.notice_act(Action::Cancel(None))));
     notice.on_scrolled(move |first| with_app(id, |a| a.notice_scroll_to(first)));
     notice.on_resized(move || with_app(id, |a| a.notice_reshown()));
+    // A tap outside the control popup's card hides it at once (issue #513); the 1.5 s timer still runs.
+    ui.global::<crate::ControlPopupState>().on_dismiss(move || with_app(id, |a| a.hide_popup()));
     let grid = ui.global::<GridState>();
     grid.on_grab(move |t, part| with_app(id, |a| a.on_params(|p| p.grab(t, part))));
     grid.on_drag(move |t, part, n| with_app(id, |a| a.on_params(|p| p.drag(t, part, n))));
@@ -939,6 +941,8 @@ impl App {
                 "controllers" => {
                     self.wake_meters();
                     self.on_play(|p| p.controllers(&params)); // the control moved last, for Learn
+                    let shown = self.screen == Screen::Params;
+                    self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
                     // DEC and INC: on the Setlist (nothing over it) the bank before or after; elsewhere the move they always were.
                     match self.totals.take_steps() {

@@ -212,13 +212,60 @@
           "additionalProperties": {
             "type": "integer"
           }
+        },
+        "waiting": {
+          "type": "array",
+          "description": "Each target an absolute control plays now that it has not picked up, and where the control sits, 0 to 1 across the target's range",
+          "items": {
+            "type": "object",
+            "properties": {
+              "control": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "parameter",
+                  "control",
+                  "partLevel",
+                  "partMute"
+                ]
+              },
+              "node": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "param": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "position": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "control",
+              "kind",
+              "node",
+              "param",
+              "id",
+              "position"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
         "positions",
         "touched",
         "touches",
-        "navigation"
+        "navigation",
+        "waiting"
       ],
       "additionalProperties": false
     },

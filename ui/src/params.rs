@@ -272,6 +272,9 @@ pub struct Screen {
     memory: Option<usize>,
     /// Where each FM operator's most recent voice is on its envelope (the dots), when the plugin says.
     positions: Vec<Option<views::Along>>,
+    /// The parameters (node, id) a physical control plays but has not picked up, and where the control sits (0 to 1
+    /// across the range): each of this node's tiles draws a hollow handle there (#545).
+    waiting: Vec<(u64, u32, f64)>,
     pub out: Vec<Out>,
     /// params.text requests sent and not yet answered, and the ones waiting for an answer to make room: a page asks the text of
     /// every value of every stepped parameter (hundreds for an FM plugin), paced so no burst is out at once (#341).
@@ -365,6 +368,7 @@ impl Screen {
             names: vec![],
             memory: None,
             positions: vec![],
+            waiting: vec![],
             out: vec![],
             texts_out: 0,
             backlog: VecDeque::new(),
@@ -537,8 +541,8 @@ impl Screen {
         (placed, groups)
     }
 
-    /// The groups flowed on the grid, the placed controls at their cells of the layout's grid above them (a cell is the
-    /// view's height over the grid's rows, never less than a tile: a page that does not fit scrolls).
+    /// The groups flowed on the grid, the placed controls at their cells of the layout's grid above them (a row of cells is
+    /// as high as its controls need and its share of the view's height left: a page that does not fit scrolls).
     fn lay(&self, groups: &[(String, Vec<usize>)], placed: &[(usize, plugin_layout::Place)], width: f32, master: &grid::Master) -> grid::Laid {
         if self.lists() {
             let (row, gap) = self.ui.upgrade().map_or((22., 4.), |ui| {
@@ -549,15 +553,32 @@ impl Screen {
         }
         let mut flowed = grid::layout_with(&self.params, groups, width, self.gap, &|i| self.control(i), master);
         let Some(l) = self.picked.map(|k| &self.layouts[k]).filter(|_| !placed.is_empty()) else { return flowed };
-        let (columns, rows) = (l.grid.0 as f32, l.grid.1 as f32);
-        let knobs = placed.iter().any(|p| self.control(p.0) == Control::Knob);
-        let least = if knobs { grid::TILE + grid::KNOB_EXTRA } else { grid::TILE };
-        let cell = ((width - self.gap * (columns - 1.)) / columns, ((if self.height > 0. { self.height } else { 405. }) - self.gap * (rows - 1.)) / rows);
-        let cell = (cell.0.max(1.), cell.1.max(least));
+        let columns = l.grid.0 as f32;
+        let column = ((width - self.gap * (columns - 1.)) / columns).max(1.);
+        // Each row of cells as high as the controls on it need (a tile, a knob's tile, a drawbar two tiles, each shared
+        // over the rows it spans; a tile where none is), and what the view has left shared evenly among the rows: a page
+        // that does not fit scrolls.
+        let rows = l.grid.1 as usize;
+        let mut row_h = vec![0f32; rows];
+        for &(param, at) in placed {
+            let need = match self.control(param) {
+                Control::Knob => grid::TILE + grid::KNOB_EXTRA,
+                Control::Drawbar => 2. * grid::TILE,
+                _ => grid::TILE,
+            } / at.h as f32;
+            for r in &mut row_h[at.y as usize..(at.y + at.h) as usize] {
+                *r = r.max(need);
+            }
+        }
+        row_h.iter_mut().filter(|r| **r == 0.).for_each(|r| *r = grid::TILE);
+        let view = (if self.height > 0. { self.height } else { 405. }) - self.gap * (rows as f32 - 1.);
+        let spare = ((view - row_h.iter().sum::<f32>()) / rows as f32).max(0.);
+        let row_y: Vec<f32> = row_h.iter().scan(0., |y, h| Some(std::mem::replace(y, *y + h + spare + self.gap))).collect();
         let tiles: Vec<grid::Tile> = placed
             .iter()
             .map(|&(param, at)| {
-                let rect = grid::Rect { x: at.x as f32 * (cell.0 + self.gap), y: at.y as f32 * (cell.1 + self.gap), w: at.w as f32 * cell.0 + (at.w - 1) as f32 * self.gap, h: at.h as f32 * cell.1 + (at.h - 1) as f32 * self.gap };
+                let (top, end) = (at.y as usize, (at.y + at.h) as usize - 1);
+                let rect = grid::Rect { x: at.x as f32 * (column + self.gap), y: row_y[top], w: at.w as f32 * column + (at.w - 1) as f32 * self.gap, h: row_y[end] + row_h[end] + spare - row_y[top] };
                 grid::Tile { param, rect, control: self.control(param), linked: false, compact: false, stage: None }
             })
             .collect();
@@ -691,6 +712,26 @@ impl Screen {
         }
         self.positions = positions;
         self.show();
+    }
+
+    /// The engine's `controllers` notification: what its physical controls wait to pick up (`waiting`). The page keeps
+    /// the parameters' and repaints only when this node's changed and the page is on screen (`shown` draws them later).
+    pub fn controllers(&mut self, state: &Value, on_screen: bool) {
+        let waiting: Vec<(u64, u32, f64)> = state["waiting"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["kind"] == "parameter")
+            .filter_map(|w| Some((w["node"].as_u64()?, w["param"].as_u64()? as u32, w["position"].as_f64()?)))
+            .collect();
+        if waiting != self.waiting {
+            let mine = |l: &[(u64, u32, f64)]| l.iter().filter(|w| w.0 == self.node).copied().collect::<Vec<_>>();
+            let moved = mine(&waiting) != mine(&self.waiting);
+            self.waiting = waiting;
+            if on_screen && moved {
+                self.show_soon();
+            }
+        }
     }
 
     /// Whether the page shown has an FM view, which draws dots when `set_positions` gives it positions.
@@ -1024,6 +1065,8 @@ impl Screen {
             op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
             // A range is marked when either end differs; only a range tile shows (and resets) the high end.
             default: differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))),
+            // A physical control waiting to pick this parameter up: where it sits, on the value's scale.
+            ghost: self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32),
         }
     }
 

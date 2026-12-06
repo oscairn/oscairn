@@ -363,8 +363,8 @@ Built: grid.rs (Param from params.list, control choice, layout port of Parameter
 two-dimensional cursor moves, knob arcs, envelopes from fields and ADSR names, the curve);
 slint/grid.slint (GridState, every widget, the page list, tabs, the dropdown overlay); params.rs
 rebuilt on it (the old rows are gone); tests/grid.rs (5 tests) and grid.rs unit tests (6). The
-upright slider and drawbar are drawn in the picture test by adding tiles to the model by hand: no
-data path selects them yet.
+upright slider is drawn in the picture test by adding tiles to the model by hand: no data path
+selects it yet. The drawbar is a layout file's `drawbar` element (#545).
 
 Not built yet (in this order): Play's knob row and banks on grid tiles (A9-A11: PlayView.cpp,
 `controllers.view`, `assignments.get/set`), Play's mixer strips' faders as the upright slider

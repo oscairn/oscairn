@@ -36,16 +36,19 @@ struct Plugin
     bool offline=false,fail=false,block=false;
     unsigned respondInWork=1;
     std::binary_semaphore release{0},entered{0};
+    // One write per line: the worker thread prints while the main thread does, and stdio locks per call.
     static void print(const char* tag,uint32_t size,const void* data)
     {
-        std::printf("%s",tag);
+        std::string text=tag;
         if(size)
         {
-            std::printf(" ");
+            text+=' ';
             const auto* bytes=static_cast<const uint8_t*>(data);
-            for(uint32_t i=0;i<size;++i)std::printf("%02x",bytes[i]);
+            char hex[3];
+            for(uint32_t i=0;i<size;++i){std::snprintf(hex,sizeof hex,"%02x",bytes[i]);text+=hex;}
         }
-        std::printf("\n");
+        text+='\n';
+        std::fputs(text.c_str(),stdout);
     }
     static LV2_Worker_Status work(void* handle,LV2_Worker_Respond_Function respond,void* context,uint32_t size,const void* data)
     {

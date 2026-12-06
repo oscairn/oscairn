@@ -19,6 +19,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -2550,6 +2551,52 @@ namespace oscairn
 
     }
 
+    namespace
+    {
+        // OSCAIRN_TRANSCRIPT's file, opened at first use. Each line is flushed, so a crash keeps
+        // what came before it. Clients may be served from two threads (the load window), so it locks.
+        struct Transcript
+        {
+            std::mutex lock;
+            std::FILE* file = nullptr;
+            uint32_t clients = 0;
+            Transcript() { if( const char* path = std::getenv("OSCAIRN_TRANSCRIPT"); path && *path ) file = std::fopen(path,"wb"); }
+            // shortcut: a message is written as it came; the transports' framing keeps LF out of it, an in-process caller could put one in.
+            void write( std::string_view prefix, std::string_view text )
+            {
+                std::fwrite(prefix.data(),1,prefix.size(),file);
+                std::fwrite(text.data(),1,text.size(),file);
+                std::fputc('\n',file);
+                std::fflush(file);
+            }
+        };
+        Transcript& recorder() { static Transcript t; return t; }
+    }
+
+    void transcript::mark( std::string_view line )
+    {
+        auto& t = recorder();
+        if( !t.file ) return;
+        std::lock_guard hold(t.lock);
+        t.write({},line);
+    }
+
+    // A line of this client's: "N> request", "N< response" ("N<" for none), "N! poll NOW" and so on;
+    // the first client's number is left out.
+    void JsonRpc::record( char tag, std::string_view text )
+    {
+        auto& t = recorder();
+        std::lock_guard hold(t.lock);
+        if( !client_ ) client_ = ++t.clients;
+        t.write((client_ > 1 ? std::to_string(client_) : std::string()) + tag + (text.empty() ? "" : " "),text);
+    }
+
+    void JsonRpc::restrict( uint32_t permissions )
+    {
+        permissions_ = permissions;
+        if( recorder().file ) record('!',"restrict " + std::to_string(permissions));
+    }
+
     void JsonRpc::subscription( std::string_view topic, bool enabled, bool allChanges )
     {
         if( topic == "params.changed" )
@@ -2591,6 +2638,13 @@ namespace oscairn
     }
 
     std::vector<std::string> JsonRpc::notifications( uint64_t now )
+    {
+        auto result = pending(now);
+        if( recorder().file ) { record('!',"poll " + std::to_string(now)); record('<',join(result)); }
+        return result;
+    }
+
+    std::vector<std::string> JsonRpc::pending( uint64_t now )
     {
         std::vector<std::string> result;
         auto send = [&](std::string_view method, const std::string& params) {
@@ -2703,6 +2757,15 @@ namespace oscairn
     }
 
     std::optional<std::string> JsonRpc::dispatch( std::string_view message )
+    {
+        if( !recorder().file ) return respond(message);
+        record('>',message);
+        auto response = respond(message);
+        record('<',response.value_or(""));
+        return response;
+    }
+
+    std::optional<std::string> JsonRpc::respond( std::string_view message )
     {
         try
         {

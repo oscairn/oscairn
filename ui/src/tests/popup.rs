@@ -194,6 +194,7 @@ fn the_popup_shows_on_home_and_on_play() {
     moved(&mut f, 7, 0.2);
     assert!(popup(&f.screen.ui).0, "shown on Play");
     assert_eq!(popup(&f.screen.ui).1, "Space");
+    app_theme(&f.screen); // the screenshots are the app's own theme
     at_fantom_scale(&mut f.screen, "popup-play", || {});
 }
 
@@ -204,10 +205,76 @@ fn the_popup_fits_at_the_fantom_and_a_desktop_size() {
     let mut f = settled("popup-sizes");
     moved(&mut f, 3, 0.4); // the first, not shown
     moved(&mut f, 3, 0.5);
+    app_theme(&f.screen); // the screenshots are the app's own theme
     at_fantom_scale(&mut f.screen, "popup", || {});
     let _ = f.screen.frame();
     // A desktop window's size: the popup is redrawn within it.
     f.screen.resize(1920, 1080);
     f.screen.frame();
     assert!(popup(&f.screen.ui).0, "still shown after a resize");
+}
+
+// The card is centered in the area below the top bar, within 1 px, at the FANTOM size (1280x720, scale
+// 1.55) and at a desktop size.
+#[test]
+fn the_popup_is_centered_at_the_fantom_and_a_desktop_size() {
+    let mut f = settled("popup-centered");
+    moved(&mut f, 3, 0.4); // the first, not shown
+    moved(&mut f, 3, 0.5);
+    // The FANTOM size (1280x720, scale 1.55): the card is centered in the area below the top bar.
+    f.screen.set_scale(1.55);
+    f.screen.frame();
+    centered(&f.screen);
+    png(&f.screen, "popup-center@1.55");
+    f.screen.set_scale(1.0);
+    f.screen.frame();
+    centered(&f.screen);
+    // A desktop window's size.
+    f.screen.resize(1920, 1080);
+    f.screen.frame();
+    centered(&f.screen);
+}
+
+/// The card's center is the center of the area below the top bar, within 1 px.
+fn centered(s: &Screen) {
+    let (x, y, w, h) = (s.ui.get_popup_x(), s.ui.get_popup_y(), s.ui.get_popup_w(), s.ui.get_popup_h());
+    let (right, top, bottom) = (s.ui.get_content_right(), s.ui.get_content_top(), s.ui.get_content_bottom());
+    assert!(w > 0. && h > 0., "the card has a size: {x}, {y}, {w}, {h}");
+    assert!((x + w / 2. - right / 2.).abs() <= 1., "centered across: x {x}, w {w}, content-right {right}");
+    assert!((y + h / 2. - (top + bottom) / 2.).abs() <= 1., "centered down: y {y}, h {h}, content {top}..{bottom}");
+}
+
+/// A tap (a press and a release) at a point in the window, as a finger or a mouse would.
+fn tap(s: &mut Screen, p: (f32, f32)) {
+    let at = slint::LogicalPosition::new(p.0, p.1);
+    s.ui.window().dispatch_event(slint::platform::WindowEvent::PointerPressed { position: at, button: slint::platform::PointerEventButton::Left });
+    s.ui.window().dispatch_event(slint::platform::WindowEvent::PointerReleased { position: at, button: slint::platform::PointerEventButton::Left });
+}
+
+// A tap outside the card hides it at once and reaches nothing under it: the point is over Home's first
+// tile, which a tap that got through would open (Play).
+#[test]
+fn a_tap_outside_hides_the_popup_and_reaches_nothing_under_it() {
+    let mut f = settled("popup-tap-outside");
+    moved(&mut f, 3, 0.4); // the first, not shown
+    moved(&mut f, 3, 0.5);
+    assert!(popup(&f.screen.ui).0, "shown");
+    let p = (10., f.screen.ui.get_content_top() + 10.);
+    tap(&mut f.screen, p);
+    assert_eq!(f.screen.ui.get_screen(), 0, "the tap did not reach the tile under it");
+    assert!(!popup(&f.screen.ui).0, "a tap outside hides it at once");
+}
+
+// A tap inside the card does nothing: it is still shown afterwards.
+#[test]
+fn a_tap_inside_the_popup_does_not_hide_it() {
+    let mut f = settled("popup-tap-inside");
+    moved(&mut f, 3, 0.4); // the first, not shown
+    moved(&mut f, 3, 0.5);
+    let (x, y, w, h) = (f.screen.ui.get_popup_x(), f.screen.ui.get_popup_y(), f.screen.ui.get_popup_w(), f.screen.ui.get_popup_h());
+    // The card is centered in the area below the top bar, so the tap at its center is inside it.
+    let content = (f.screen.ui.get_content_top(), f.screen.ui.get_content_bottom());
+    assert!((y + h / 2. - (content.0 + content.1) / 2.).abs() <= 1., "the card is centered: y {y}, h {h}, content {content:?}");
+    tap(&mut f.screen, (x + w / 2., y + h / 2.));
+    assert!(popup(&f.screen.ui).0, "a tap inside does not hide it");
 }

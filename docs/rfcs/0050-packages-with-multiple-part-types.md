@@ -600,29 +600,35 @@ the owner, 2026-12-06):
 - one required `library` part, holding the items, the types they need, handler-kept samples and
   waveforms, and the loose samples under `Assets/<16 hex digits>/<file>`, exactly the tree
   `Session::exportArchive` stages now, minus `Plugins/`;
-- the required parts of the packages whose plugins the items use, as installed here: each `build`
-  part per bundle per platform the store has, every platform's, as now (CLAP only; LV2 is still
-  left out and said); the `assets` parts those plugins name; and the init library. They are copied
-  with their kept listings, so their listing hashes are the source package's and a device that has
-  them skips them;
+- from the packages whose plugins the items use, as installed here: each `build` part per bundle
+  per platform the store has, every platform's, as now (CLAP only; LV2 is still left out and said),
+  and the init library, which is small and which the engine needs to work. They are copied with
+  their kept listings, so their listing hashes are the source package's and a device that has them
+  skips them. Their `assets` parts do not go whole: from a required asset library (the organ's
+  voicings) only the files the items use go, loose, as below;
 - a `licenses` part with each asset library's license texts, under `Licenses/<library ID>/` as now.
 
-**Never optional parts.** An example library the exporter has installed does not go, unless an
-exported item is in it, and then only that item, in the export's own library part. Asset files the
-items use otherwise go loose, as now, not as whole `assets` parts: an `assets` part claims to be a
-library at a version, so it must be whole ([decision 4](#decided-by-the-owner-2026-12-06)).
+**Never optional parts, never whole asset libraries.** An example library the exporter has
+installed does not go, unless an exported item is in it, and then only that item, in the export's
+own library part. Asset files go only where the items use them, loose, as now, from any asset
+library, a plugin's required one included. An `assets` part claims to be a library at a version, so
+it must be whole, and an export does not carry one ([decision 4](#decided-by-the-owner-2026-12-06)).
+A device that has the library already keeps it, and the loose files it holds are not stored again.
+A recipient without it installs the full library from the repository through the recorded source
+package (below).
 
 **The export records its source packages.** `dependencies.packages` names each package whose parts
 it carries or whose plugins its items use, at the release installed here, with the repository it
 came from when that is an `https://` address (the entry RFC 0031's
 [package dependencies](../library-archive.md#package-dependencies) specified and left unbuilt). The
-recipient can then add that package's examples from the repository later: its page in the Catalog
-lists the optional parts, whether or not the package came from the repository.
+recipient can then install that package from the repository later, which brings its full asset
+libraries, and add its examples: its page in the Catalog lists the optional parts, whether or not
+the package came from the repository.
 
 **Installing an export on a device that has the plugin** installs only its items and the asset files
-it lacks: each carried `build` part whose plugin version is in the store is skipped, as are the
-carried `assets` and init library parts of a package installed here (shared asset libraries follow
-"newer wins"). Signing an export stays optional and the exporter's choice (`ExportSigning`). An
+it lacks: each carried `build` part whose plugin version is in the store is skipped, as is the
+carried init library of a package installed here, and a loose asset file already in the asset store
+is not stored again. Signing an export stays optional and the exporter's choice (`ExportSigning`). An
 export's ID and release are its item's or library's, with a release made from the export's time.
 
 ### Migration
@@ -808,8 +814,8 @@ The owner's answers to the eight questions of the first draft, all as recommende
 2. **Fixed 16 MiB chunks** ([chunks](#chunks)).
 3. **The official repository migrates by re-releasing every package at new versions.** Merged
    versions stay unchanged ([migration](#migration)).
-4. **Exports keep carrying only the asset files the items use, loose,** not whole asset libraries
-   ([exports](#exports)).
+4. **Exports keep carrying only the asset files the items use, loose,** not whole asset libraries,
+   a plugin's required ones included; the plugins' builds and init library do go ([exports](#exports)).
 5. **A second publisher shipping the same asset library ID is refused**
    ([shared asset libraries](#install-rules-per-kind)).
 6. **A package with an unknown part kind is refused whole** ([parts](#parts-and-their-kinds)).

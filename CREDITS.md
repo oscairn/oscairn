@@ -122,6 +122,17 @@ authoritative.
   `monocypher-ed25519.c` `7c9b16056cbd27521919e8a6f56a228808b9e718afc42e3d33f28c08e5abdee2`,
   `monocypher-ed25519.h` `bd546edcd468d64e28caa3dbf4b1d6bfad7435c0ce994723fd81aae26405121b`.
 
+## The package reader in Rust
+
+- **Rust crates from crates.io**, vendored unmodified in `core/vendor` (`cargo vendor`, each with
+  its license and `.cargo-checksum.json`) for the package reader and writer (`core/package/rust`,
+  RFC 0049 step 2, RFC 0050): **ed25519-dalek**, **curve25519-dalek** and **ed25519** (the dalek
+  cryptography contributors, BSD-3-Clause), **sha2**, **digest** and the RustCrypto crates they use
+  (the RustCrypto developers, MIT or Apache-2.0), **serde** and **serde_json** (MIT or Apache-2.0),
+  **miniz_oxide** (Frommi, oyvindln and Rich Geldreich, MIT, Zlib or Apache-2.0), and their
+  dependencies as `core/Cargo.lock` pins them, each under permissive terms (MIT, Apache-2.0, BSD,
+  Zlib, Unlicense or Unicode-3.0; its `Cargo.toml` and license files in `core/vendor`).
+
 ## LV2 host reference work
 
 The [LV2 audit](core/lv2-host/AUDIT.md) records pinned revisions, source files and

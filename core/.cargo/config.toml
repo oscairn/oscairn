@@ -1,0 +1,6 @@
+# crates.io's crates come from vendor/ (cargo vendor --versioned-dirs vendor, run here), so the core workspace builds offline.
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"

@@ -1,0 +1,30 @@
+[package]
+name = "oscairn-package"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Reads and verifies Oscairn packages, format version 4 (RFC 0050): the manifest, part listings, packs, chunks and signatures"
+publish = false
+
+# Vendored under core/vendor (core/.cargo/config.toml) and built offline, as RFC 0049 says for the control layer's crates.
+[dependencies]
+# Raw inflate for packs' deflated entries; the zip records are parsed here (src/zip.rs), so every limit is checked on them.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# SHA-256 of every blob, file and manifest.
+sha2 = { version = "0.10", default-features = false, features = ["std"] }
+# Ed25519 as Monocypher's crypto_ed25519_sign and check: RFC 8032, deterministic, so signatures are byte-identical.
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+# JSON, through src/json.rs, which refuses a key twice and bounds the depth.
+serde = { version = "1", default-features = false, features = ["std"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"

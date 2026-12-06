@@ -11,11 +11,14 @@ OSCAIRN_SITE_METHOD = local
 OSCAIRN_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude '/build*' --exclude '/demo'
 OSCAIRN_LICENSE = AGPL-3.0-or-later, MIT (CLAP), MIT (oscairn-clap headers), MIT (miniz), BSD-2-Clause or CC0-1.0 (Monocypher), \
 	Unlicense (json.h), MIT (samplepack, in the oscairn-samplepack package's licenses), \
-	the Rust UI's crates (in the oscairn-ui-crates package's licenses)
+	the Rust UI's, audio devices' and core workspace's crates (in the oscairn-ui-crates package's licenses)
 OSCAIRN_LICENSE_FILES = LICENSE core/clap-host/third_party/clap/LICENSE core/clap-ext/LICENSE \
 	core/control/third_party/miniz/LICENSE core/control/third_party/monocypher/LICENCE.md \
 	core/control/third_party/sheredom/json.h
-OSCAIRN_DEPENDENCIES = host-pkgconf oscairn-samplepack
+OSCAIRN_DEPENDENCIES = host-pkgconf oscairn-samplepack oscairn-ui-crates
+# The crates.io crates every cargo build here takes, offline: the Rust UI's, the audio devices' and the core workspace's
+# (core/Cargo.lock: the package reader's, which cargo resolves for the engine core too), from the oscairn-ui-crates package.
+OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_VENDOR=$(OSCAIRN_UI_CRATES_SRCDIR)/vendor
 # Nothing is downloaded while building.
 OSCAIRN_CONF_OPTS += -DFETCHCONTENT_FULLY_DISCONNECTED=ON
 # samplepack comes from its own package and is built with the Rust release the build container
@@ -77,11 +80,11 @@ OSCAIRN_CONF_OPTS += -DOSCAIRN_STANDALONE=ON
 endif
 
 # The Rust UI (ui/, docs/rust-ui.md), built by cargo at the release above from the crates the
-# oscairn-ui-crates package downloaded, offline; linked against the image's libudev, libinput,
+# oscairn-ui-crates package downloaded (above), offline; linked against the image's libudev, libinput,
 # libxkbcommon and fontconfig. Installed as /usr/bin/oscairn-ui.
 ifeq ($(BR2_PACKAGE_OSCAIRN_UI),y)
-OSCAIRN_DEPENDENCIES += oscairn-ui-crates udev libinput libxkbcommon fontconfig
-OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON -DOSCAIRN_UI_VENDOR=$(OSCAIRN_UI_CRATES_SRCDIR)/vendor
+OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon fontconfig
+OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON
 else
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=OFF
 endif

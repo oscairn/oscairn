@@ -38,7 +38,7 @@ add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOL
 set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
-# (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module
+# (engine/rust), built as samplepack is: cargo (its workspace's crates.io crates as below), for the Rust targets samplepack's module
 # chose, at OSCAIRN_RUST_VERSION.
 set(engine_core_crate "${CMAKE_CURRENT_SOURCE_DIR}/engine/rust")
 file(STRINGS "${engine_core_crate}/rust-toolchain.toml" engine_core_toolchain REGEX "^channel = \"${OSCAIRN_RUST_VERSION}\"$")
@@ -66,10 +66,17 @@ set(engine_core_features)
 if(OSCAIRN_RUST_WORKER_HOST AND OSCAIRN_WORKER_TRANSCRIPT)
     set(engine_core_features --features transcript) # its recorder, as WorkerHost.cpp's is compiled in for the recording tests
 endif()
+# The workspace's crates.io crates (package/rust's, in Cargo.lock, which cargo resolves for every member): from the registry,
+# or offline from a cargo directory source when OSCAIRN_UI_VENDOR names one (the device bundle's oscairn-ui-crates, which holds
+# core/Cargo.lock's crates too), as the UI's are (ui/CMakeLists.txt). Tests run cargo offline on what the build fetched.
+set(core_cargo_source "")
+if(OSCAIRN_UI_VENDOR)
+    set(core_cargo_source --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
+endif()
 set(engine_core_cmds)
 set(engine_core_libs)
 foreach(triple IN LISTS _sp_triples)
-    list(APPEND engine_core_cmds COMMAND ${CMAKE_COMMAND} -E env ${engine_core_env} ${SAMPLEPACK_CARGO} build --release --locked --offline
+    list(APPEND engine_core_cmds COMMAND ${CMAKE_COMMAND} -E env ${engine_core_env} ${SAMPLEPACK_CARGO} build --release --locked ${core_cargo_source}
         --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" ${engine_core_features})
     list(APPEND engine_core_libs "${CMAKE_BINARY_DIR}/engine-core-cargo/${triple}/release/${engine_core_name}")
 endforeach()
@@ -350,8 +357,18 @@ add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
 target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
 add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
+# The package reader (package/rust, RFC 0050), apart from the engine core: its tests are compiled with the build (fetching
+# its crates), so that ctest only runs them, offline, and compiling its crates never competes with timing-sensitive tests.
+if(NOT CMAKE_CROSSCOMPILING)
+    set(package_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${SAMPLEPACK_CARGO} test --release --locked -p oscairn-package
+        --target-dir "${CMAKE_BINARY_DIR}/package-cargo")
+    add_custom_target(oscairn_package_tests ALL COMMAND ${package_cargo} ${core_cargo_source} --no-run WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust"
+        COMMENT "cargo build the package reader's tests" VERBATIM)
+    add_test(NAME package-rust COMMAND ${package_cargo} --offline WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
+    set_tests_properties(package-rust PROPERTIES TIMEOUT 300)
+endif()
 # The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
 # slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.
 add_test(NAME engine-cost-budget-core COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}

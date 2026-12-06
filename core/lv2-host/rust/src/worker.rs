@@ -12,8 +12,8 @@
 // as the C++ does.
 //
 // schedule, respond and emitResponses run on the audio thread: they allocate nothing (the queues are
-// allocated on attach), take no lock (the semaphore's release is one atomic add and one condvar wake)
-// and print nothing.
+// allocated on attach), take no lock (the semaphore's release is one atomic add and one unpark of the
+// worker thread) and print nothing.
 //
 // The LV2 C API's names (`LV2_Worker_Interface`, `work_response`, `end_run`) and the C++'s
 // (`emitResponses`, `endRun`) are kept as they are, as the other Rust ports in this repo keep the C
@@ -23,9 +23,7 @@
 use std::cell::UnsafeCell;
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::thread::{self, JoinHandle, Thread};
 
 /// `LV2_Worker_Status` (`lv2/worker/worker.h`).
 #[repr(C)]
@@ -52,8 +50,10 @@ pub type LV2_Worker_End_Run_Function = unsafe extern "C" fn(*mut c_void) -> LV2_
 /// `LV2_Worker_Interface` (`lv2/worker/worker.h`).
 #[repr(C)]
 pub struct LV2_Worker_Interface {
-    pub work: LV2_Worker_Work_Function,
-    pub work_response: LV2_Worker_Work_Response_Function,
+    // A plugin may hand over null pointers (the C++ checks `work` and `work_response`), so all three are
+    // `Option`: a null C function pointer is `None`.
+    pub work: Option<LV2_Worker_Work_Function>,
+    pub work_response: Option<LV2_Worker_Work_Response_Function>,
     pub end_run: Option<LV2_Worker_End_Run_Function>,
 }
 
@@ -70,11 +70,6 @@ pub struct LV2_Worker_Schedule {
 /// The packet size and queue capacity of the C++ Worker (`Worker.h`: packetBytes, queueCapacity).
 pub const PACKET_BYTES: u32 = 4096;
 pub const QUEUE_CAPACITY: u32 = 32;
-
-/// The worker thread's fallback wait: the release path takes no lock, so a release between the worker's
-/// count check and its wait is only seen after this long (the C++ `std::counting_semaphore` has no such
-/// race and no timeout).
-const ACQUIRE_FALLBACK: Duration = Duration::from_millis(10);
 
 /// One queued packet: the size and the bytes, aligned as the C++'s `alignas(std::max_align_t)`.
 #[repr(align(16))]
@@ -148,34 +143,34 @@ impl Queue {
     }
 }
 
-/// A counting semaphore: `release` (the audio thread) is one atomic add and one condvar wake, with no
-/// lock; `acquire` (the worker thread) waits. The C++ uses `std::counting_semaphore`.
+/// A counting semaphore with one waiter, the worker thread: `release` (the audio thread) is one atomic
+/// add and one unpark, with no lock; `acquire` parks until the count is above zero. An unpark that comes
+/// before the park leaves its token, so no release is lost. The C++ uses `std::counting_semaphore`.
 struct Semaphore {
     count: AtomicU32,
-    mutex: Mutex<()>,
-    cond: Condvar,
+    /// The worker thread, set when it is started (attach, resume), while rendering is excluded.
+    waiter: UnsafeCell<Option<Thread>>,
 }
 
 impl Semaphore {
     fn new() -> Self {
-        Semaphore { count: AtomicU32::new(0), mutex: Mutex::new(()), cond: Condvar::new() }
+        Semaphore { count: AtomicU32::new(0), waiter: UnsafeCell::new(None) }
     }
 
     fn release(&self) {
         self.count.fetch_add(1, Ordering::Release);
-        self.cond.notify_one();
+        if let Some(waiter) = unsafe { &*self.waiter.get() } {
+            waiter.unpark();
+        }
     }
 
     fn acquire(&self) {
-        let mut guard = self.mutex.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             let count = self.count.load(Ordering::Acquire);
-            if count > 0 {
-                if self.count.compare_exchange_weak(count, count - 1, Ordering::Acquire, Ordering::Relaxed).is_ok() {
-                    return;
-                }
-            } else {
-                guard = self.cond.wait_timeout(guard, ACQUIRE_FALLBACK).unwrap_or_else(|e| e.into_inner()).0;
+            if count == 0 {
+                thread::park();
+            } else if self.count.compare_exchange_weak(count, count - 1, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                return;
             }
         }
     }
@@ -245,14 +240,11 @@ impl Worker {
         self.schedule.get()
     }
 
-    /// Attach before activation. Call `finish` after rendering stops, before cleanup.
-    pub fn attach(&mut self, instance: *mut c_void, interface: &LV2_Worker_Interface) -> Result<(), &'static str> {
+    /// Attach before activation. Call `finish` after rendering stops, before cleanup. The worker thread
+    /// holds this Worker's address, so the Worker must not move once attached (keep it boxed or in place).
+    pub fn attach(&self, instance: *mut c_void, interface: &LV2_Worker_Interface) -> Result<(), &'static str> {
         let inner = unsafe { &mut *self.inner.get() };
-        if !inner.interface.is_null()
-            || instance.is_null()
-            || interface.work as usize == 0
-            || interface.work_response as usize == 0
-        {
+        if !inner.interface.is_null() || instance.is_null() || interface.work.is_none() || interface.work_response.is_none() {
             return Err("Invalid LV2 Worker interface");
         }
         let offline = inner.offline.load(Ordering::Acquire);
@@ -263,10 +255,7 @@ impl Worker {
         inner.accepting.store(true, Ordering::Release);
         inner.live.store(!offline, Ordering::Release);
         if !offline {
-            // A raw pointer is not `Send`, so the thread carries the address as a `usize`.
-            let pointer = self as *const Worker as usize;
-            let thread = thread::spawn(move || unsafe { run(pointer as *mut c_void) });
-            unsafe { *inner.thread.get() = Some(thread) };
+            self.start();
         }
         Ok(())
     }
@@ -299,10 +288,19 @@ impl Worker {
         let inner = unsafe { &*self.inner.get() };
         if inner.accepting.load(Ordering::Acquire) && inner.live.load(Ordering::Acquire) && unsafe { (*inner.thread.get()).is_none() } {
             inner.stopping.store(false, Ordering::Release);
-            let pointer = self as *const Worker as usize;
-            let thread = thread::spawn(move || unsafe { run(pointer as *mut c_void) });
-            unsafe { *inner.thread.get() = Some(thread) };
+            self.start();
             inner.offline.store(false, Ordering::Release);
+        }
+    }
+
+    /// Starts the worker thread and makes it the semaphore's waiter (attach, resume: rendering excluded).
+    fn start(&self) {
+        // A raw pointer is not `Send`, so the thread carries the address as a `usize`.
+        let pointer = self as *const Worker as usize;
+        let thread = thread::spawn(move || unsafe { run(pointer as *mut c_void) });
+        unsafe {
+            *self.semaphore.waiter.get() = Some(thread.thread().clone());
+            *(*self.inner.get()).thread.get() = Some(thread);
         }
     }
 
@@ -325,7 +323,9 @@ impl Worker {
             && inner.responses.as_ref().is_some_and(|responses| responses.pop(&mut packet))
         {
             let interface = unsafe { &*inner.interface };
-            if unsafe { (interface.work_response)(inner.instance, packet.size, packet.as_ptr()) } != LV2_Worker_Status::Success {
+            // `attach` refused an interface without work_response.
+            let work_response = interface.work_response.expect("work_response");
+            if unsafe { work_response(inner.instance, packet.size, packet.as_ptr()) } != LV2_Worker_Status::Success {
                 inner.errors.fetch_add(1, Ordering::Relaxed);
             }
             index += 1;
@@ -356,8 +356,9 @@ impl Worker {
 
     unsafe fn work(&self, size: u32, data: *const c_void) {
         let inner = &*self.inner.get();
-        let interface = &*inner.interface;
-        if (interface.work)(inner.instance, respond, self as *const Worker as *mut c_void, size, data) != LV2_Worker_Status::Success {
+        // `attach` refused an interface without work.
+        let work = (*inner.interface).work.expect("work");
+        if work(inner.instance, respond, self as *const Worker as *mut c_void, size, data) != LV2_Worker_Status::Success {
             inner.errors.fetch_add(1, Ordering::Relaxed);
         }
     }

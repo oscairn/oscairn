@@ -9,7 +9,8 @@
 // Offline the calls are synchronous, so every line is compared exactly. Online the worker thread's
 // timing differs, so the comparison at each quiesce (it drains and joins) is the work calls in order
 // and the responses emit delivered: the w lines and the r lines are compared as two sequences, and the
-// rest (the statuses, the drops and errors, the q and e lines) as a third.
+// rest (the statuses, the q and e lines, and the drops and errors printed right after a quiesce) as
+// a third.
 
 use oscairn_lv2_urids::worker::{
     LV2_Worker_Interface, LV2_Worker_Respond_Function, LV2_Worker_Status, Worker,
@@ -135,7 +136,7 @@ fn parse_hex(hex: &str) -> Vec<u8> {
 
 /// What the Rust Worker prints for `script`, in the oracle's format.
 fn run_rust(script: &str) -> String {
-    static INTERFACE: LV2_Worker_Interface = LV2_Worker_Interface { work, work_response: response, end_run: Some(end) };
+    static INTERFACE: LV2_Worker_Interface = LV2_Worker_Interface { work: Some(work), work_response: Some(response), end_run: Some(end) };
     let out = Arc::new(Mutex::new(String::new()));
     let entered = Arc::new((Mutex::new(0), Condvar::new()));
     let released = Arc::new((Mutex::new(false), Condvar::new()));
@@ -218,6 +219,21 @@ fn filter_out(out: &str, drop: &[&str]) -> String {
     result
 }
 
+/// Online, the counts a command prints can race the worker thread: only those printed right after a
+/// quiesce (it drained and joined) are kept, with every other line but the counts.
+fn settled_counts(out: &str) -> String {
+    let mut result = String::new();
+    let mut after_quiesce = false;
+    for line in out.lines() {
+        if !line.starts_with("d ") || after_quiesce {
+            result.push_str(line);
+            result.push('\n');
+        }
+        after_quiesce = line == "q";
+    }
+    result
+}
+
 /// The same script through both, every result compared.
 fn compare(script: &str) {
     let expected = run_oracle(script);
@@ -226,7 +242,8 @@ fn compare(script: &str) {
         assert_eq!(filter(&expected, &["w"]), filter(&actual, &["w"]), "the work calls in order:\n--- C++\n{expected}\n--- Rust\n{actual}");
         assert_eq!(filter(&expected, &["s respond"]), filter(&actual, &["s respond"]), "the answers in order:\n--- C++\n{expected}\n--- Rust\n{actual}");
         assert_eq!(filter(&expected, &["r"]), filter(&actual, &["r"]), "the responses emit delivered:\n--- C++\n{expected}\n--- Rust\n{actual}");
-        assert_eq!(filter_out(&expected, &["w", "r", "s respond"]), filter_out(&actual, &["w", "r", "s respond"]), "the rest:\n--- C++\n{expected}\n--- Rust\n{actual}");
+        let (expected_rest, actual_rest) = (settled_counts(&expected), settled_counts(&actual));
+        assert_eq!(filter_out(&expected_rest, &["w", "r", "s respond"]), filter_out(&actual_rest, &["w", "r", "s respond"]), "the rest:\n--- C++\n{expected}\n--- Rust\n{actual}");
     } else {
         assert_eq!(expected, actual, "the worker:\n--- C++\n{expected}\n--- Rust\n{actual}");
     }
@@ -279,4 +296,20 @@ fn the_worker_matches_the_cpp_online_the_queue_is_bounded() {
     }
     script.push_str("schedule 00\nrelease-work\nquiesce\nfinish\n");
     compare(&script);
+}
+#[test]
+fn the_worker_matches_the_cpp_online_sizes_failures_and_responses() {
+    let packet = "ab".repeat(4096);
+    let oversized = "cd".repeat(4097);
+    compare(&format!("attach online\nschedule\nschedule {packet}\nschedule {oversized}\nquiesce\nresume\nwork-fails 1\nschedule 00\nquiesce\nresume\nwork-fails 0\nrespond-in-work 33\nschedule 00\nquiesce\nfinish\nschedule 00\n"));
+}
+
+#[test]
+fn an_interface_without_work_or_work_response_is_refused() {
+    let mut plugin = 0u8;
+    let instance = &mut plugin as *mut u8 as *mut c_void;
+    let worker = Worker::new(true);
+    assert!(worker.attach(instance, &LV2_Worker_Interface { work: None, work_response: Some(response), end_run: None }).is_err());
+    assert!(worker.attach(instance, &LV2_Worker_Interface { work: Some(work), work_response: None, end_run: None }).is_err());
+    assert!(worker.attach(std::ptr::null_mut(), &LV2_Worker_Interface { work: Some(work), work_response: Some(response), end_run: None }).is_err());
 }

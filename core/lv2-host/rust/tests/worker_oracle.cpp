@@ -21,6 +21,7 @@
 // s respond <status> for each answer the plugin's work makes.
 #include "../../Worker.h"
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <semaphore>

@@ -23,7 +23,8 @@
 //! parameter (grid.rs `list_layout`) drawn by the shared list row, the headings over their rows. The dial and the left
 //! knob move the cursor over the rows, the right knob, left and right change the row's value; a tap chooses a row, a drag
 //! or a wheel changes it; Backspace puts the row back at the default the plugin reported, marked while the value
-//! differs from it (#511). The engine is told the screen shows a list, so those knobs navigate rather than play.
+//! differs from it (#511). A layout page's tile is marked the same way, and Backspace puts the cursor's tile back at
+//! the defaults. The engine is told the screen shows a list, so those knobs navigate rather than play.
 
 use crate::fm;
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};

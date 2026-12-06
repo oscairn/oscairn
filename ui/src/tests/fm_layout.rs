@@ -45,6 +45,14 @@ fn tiles(s: &Screen) -> Vec<crate::GridTile> {
     s.ui.global::<crate::GridState>().get_tiles().iter().collect()
 }
 
+/// The pixels of the theme's default marker (`Theme.default-mark`, the warning color no theme here restyles): what the
+/// screen really draws, not only the tile's flag.
+fn marks(s: &Screen) -> usize {
+    let c = s.ui.global::<crate::Theme>().get_default_mark();
+    let want = slint::Rgb8Pixel { r: c.red(), g: c.green(), b: c.blue() };
+    s.pixels.iter().filter(|p| **p == want).count()
+}
+
 #[test]
 fn the_fm_plugins_layout_draws_at_the_fantom() {
     fit_to_window();
@@ -181,6 +189,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         let (mut s, mut p) = open_at(scale);
         let at = |s: &Screen, name: &str| tiles(s).iter().position(|t| t.name == name).unwrap_or_else(|| panic!("{size}: no tile {name}: {:?}", tiles(s).iter().map(|t| t.name.to_string()).collect::<Vec<_>>()));
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: every value is at its default, no marker");
+        assert_eq!(marks(&s), 0, "{size}: nothing drawn");
         // Speed (id 23, 0 to 99, default 30): the dial onto it, a press, one step of the dial away.
         let row = at(&s, "Speed") as i32;
         walk(&mut s, &mut p, "Speed");
@@ -189,6 +198,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         p.act(Action::Confirm(None));
         s.frame();
         assert!(tiles(&s)[row as usize].default, "{size}: one marker, on the tile whose value moved");
+        assert!(marks(&s) > 0, "{size}: and the screen draws it");
         assert_eq!(sets(&mut p), [(23, 31.)], "{size}: the edit is the one the tile shows");
         if size == "fantom" {
             png(&s, "param-tile-default-fantom");
@@ -199,6 +209,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         p.act(Action::Confirm(None));
         s.frame();
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: the marker clears at the default");
+        assert_eq!(marks(&s), 0, "{size}: and nothing is drawn");
         assert_eq!(sets(&mut p), [(23, 30.)], "{size}: the edit back is the default");
         // Away again, then Reset puts the tile back at its default, through the same request an edit sends.
         p.act(Action::Confirm(None));
@@ -210,6 +221,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         s.frame();
         assert_eq!(sets(&mut p), [(23, 30.)], "{size}: Reset sends the default the list reported");
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: and the marker clears");
+        assert_eq!(marks(&s), 0, "{size}: and nothing is drawn");
         // A tile already at its default: Reset sends nothing.
         p.act(Action::Reset);
         assert!(sets(&mut p).is_empty(), "{size}: nothing to reset");
@@ -248,15 +260,18 @@ fn a_range_tile_is_marked_when_only_its_second_parameter_moved() {
     assert_eq!(all.len(), 1, "one tile: the table's column");
     assert_eq!(all[0].kind, 5, "a range");
     assert!(!all[0].default, "at both defaults the tile is not marked");
+    assert_eq!(marks(&s), 0, "nothing drawn");
     p.act(Action::Move { pane: None, by: 1 });
     // Only the second end moved (id 102, -64 to 63, default 0): the tile is marked.
     p.changed(&json!({"changes": [{"node": 2, "param": 102, "kind": "value", "value": 1.0}]}));
     p.settle();
     s.frame();
     assert!(tiles(&s)[0].default, "only the second end moved: the tile is marked");
+    assert!(marks(&s) > 0, "and the screen draws it");
     // Reset sends the second end's default alone, and the marker clears.
     p.act(Action::Reset);
     s.frame();
     assert_eq!(sets(&mut p), [(102, 0.)], "Reset sends the moved end's default");
     assert!(!tiles(&s)[0].default, "and the marker clears");
+    assert_eq!(marks(&s), 0, "and nothing is drawn");
 }

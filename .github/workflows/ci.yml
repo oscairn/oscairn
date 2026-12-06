@@ -577,8 +577,15 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON
           cmake --build build
+      # macOS: only what this job is for (the vectors and the recorded tests they need), one at a time. Three at a time on
+      # the runner's three cores, the CPU-timing tests (control-residents-workers, control-estimates, voice-budget-workers,
+      # a switch test's timeout) failed by turns, the first and the last with the C++ worker host too; alone on a macos-15
+      # runner none failed in 50 runs with either host (#543). build-and-test runs them all on macOS one at a time.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then ctest --test-dir build --output-on-failure -R '^worker-vectors'
+          else ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'; fi
       - name: Keep the recorded worker vectors
         if: always()
         uses: actions/upload-artifact@v4

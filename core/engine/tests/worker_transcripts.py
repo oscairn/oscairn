@@ -37,22 +37,35 @@ def processes(folder):
     return [[open(p, 'rb').read() for _, p in sorted(files)] for _, files in sorted(by.items())]
 
 
-# Temporary paths carry the test process's PID and counters (records folders, test folders): their digits blanked, so the
-# strings keep their lengths. The builds' own folders (ROOTS, the arguments after the runs) become one word, each string
-# that starts with one (an absolute path, after its length) given its new length.
-PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|/T/[^/\0]*)\d[\d-]*')
+# Temporary paths carry the test process's PID and counters (records folders, test folders), and the two builds' own
+# folders (ROOTS, the arguments after the runs) differ: in each absolute path a message holds (a length, then bytes beginning
+# with '/' or a drive), the builds' folders become one word and each run of digits after a temporary name one '#', the
+# length set again.
+PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|/T/[^/\0]*?)\d[\d-]*')
 ROOTS = []
 
 
-def blank(message):
+def blank_path(path):
     for root in ROOTS:
-        at = message.find(root)
-        while at >= 4:
-            n = struct.unpack_from('<I', message, at - 4)[0]
-            if n >= len(root):
-                message = message[:at - 4] + struct.pack('<I', n - len(root) + 7) + b'<build>' + message[at + len(root):]
-            at = message.find(root, at + 1)
-    return PATHS.sub(lambda m: re.sub(rb'\d', b'#', m.group()), message)
+        if path.startswith(root):
+            path = b'<build>' + path[len(root):]
+    return PATHS.sub(lambda m: m.group(1) + b'#', path)
+
+
+def blank(message):
+    out, at = bytearray(), 0
+    while at < len(message):
+        if at + 4 < len(message) and (message[at + 4:at + 5] == b'/' or message[at + 5:at + 7] == b':/' or message[at + 4:at + 8] == b'\\\\?\\'):
+            n = struct.unpack_from('<I', message, at)[0]
+            path = message[at + 4:at + 4 + n]
+            if 0 < n <= len(message) - at - 4 and all(32 <= c < 127 for c in path):
+                path = blank_path(path)
+                out += struct.pack('<I', len(path)) + path
+                at += 4 + n
+                continue
+        out.append(message[at])
+        at += 1
+    return bytes(out)
 
 
 def records(data):

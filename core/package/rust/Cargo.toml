@@ -17,6 +17,8 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 # JSON, through src/json.rs, which refuses a key twice and bounds the depth.
 serde = { version = "1", default-features = false, features = ["std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
+# A new key's seed (oscairn-sign key), from the operating system.
+getrandom = { version = "0.2", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"

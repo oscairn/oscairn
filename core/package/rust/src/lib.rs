@@ -6,6 +6,7 @@
 //! panics, and nothing is repaired.
 pub mod container;
 mod json;
+pub mod libraries;
 pub mod listing;
 pub mod manifest;
 pub mod read;
@@ -31,6 +32,8 @@ pub enum Error {
     Refused(String),
     /// A file of ours (the staging folder, a key) could not be read or written.
     Io(std::io::Error, PathBuf),
+    /// Anything else a tool says: a missing key, an unknown platform.
+    Other(String),
 }
 
 impl Error {
@@ -44,6 +47,7 @@ impl fmt::Display for Error {
         match self {
             Error::Refused(why) => write!(f, "not a usable Oscairn package: {why}"),
             Error::Io(e, path) => write!(f, "{}: {e}", path.display()),
+            Error::Other(why) => f.write_str(why),
         }
     }
 }
@@ -56,7 +60,7 @@ pub(crate) fn refused(why: impl Into<String>) -> Error {
     Error::Refused(why.into())
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

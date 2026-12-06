@@ -14,7 +14,7 @@ pub struct Signature {
 }
 
 /// Exactly N bytes from 2N lowercase hex digits.
-pub(crate) fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let digits = text.as_bytes();
     if digits.len() != 2 * N {
         return None;
@@ -77,6 +77,19 @@ pub fn archive_message(manifest: &[u8]) -> Vec<u8> {
 }
 pub fn item_message(content_hash: &str) -> Vec<u8> {
     [b"oscairn-item-1\0".as_slice(), content_hash.as_bytes()].concat()
+}
+/// A repository's file (its root, or its index key), as `oscairn-sign file` signs it.
+pub fn index_message(file: &[u8]) -> Vec<u8> {
+    [b"oscairn-index-1\0".as_slice(), file].concat()
+}
+
+/// A signature file's text (a build's `.sig`, a repository file's signature): a list of signatures.
+pub fn signature_file(bytes: &[u8]) -> Result<Vec<Signature>> {
+    let v = crate::json::parse(bytes, 4).map_err(|_| refused("not a signature file"))?;
+    if !matches!(v, Value::Array(_)) {
+        return Err(refused("not a signature file"));
+    }
+    signatures(Some(&v))
 }
 
 /// `{key, signature}`: a well-formed key (it has an ID) and a 128-digit signature.

@@ -8,6 +8,7 @@ mod audio;
 #[rustfmt::skip]
 mod bindings;
 mod budget;
+pub mod bench;
 mod event;
 mod notes;
 mod route;

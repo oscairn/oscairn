@@ -15,7 +15,7 @@ fn main() {
     for (name, dir, file) in [("PROFILES", "../hosts/common/profiles", ""), ("THEMES", "../hosts/common/themes", "theme.json")] {
         println!("cargo:rerun-if-changed={dir}");
         let mut found: Vec<(String, String)> = std::fs::read_dir(dir)
-            .expect("the JUCE app's profiles and themes")
+            .expect("the built-in profiles and themes")
             .filter_map(|e| {
                 let path = e.ok()?.path();
                 let id = path.file_stem()?.to_str()?.to_string();

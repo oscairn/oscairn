@@ -83,6 +83,8 @@ int main()
         check(refused(replaced(fantomJson, "\"/dev/ttyGS0\"", "\"ttyGS0\"")), "a keyboard device outside /dev");
         check(refused(replaced(fantomJson, "\"device\": \"/dev/ttyGS0\"", "\"device\": \"/dev/ttyGS0\", \"map\": \"x\"")), "a keyboard takes no map");
         check(refused(replaced(fantomJson, "\"localOff\": true", "\"localOff\": 1")), "localOff is true or false");
+        check(!refused(fantomJson) && refused(replaced(fantomJson, "\"edge\": \"bottom\"", "\"edge\": \"left\"")) && refused(replaced(fantomJson, "\"count\": 6, \"edge\"", "\"count\": 0, \"edge\"")) && refused(replaced(fantomJson, "\"count\": 6, \"edge\"", "\"count\": 33, \"edge\"")),
+              "screenKnobs: the FANTOM-07's parses; an edge other than bottom or right, no knobs or more than 32 are refused");
         check(loadProfile("fantom-07").rolandNextBoot && refused(replaced(fantomJson, "\"rolandNextBoot\": true", "\"rolandNextBoot\": 1")), "a rolandNextBoot that is not true or false is refused");
         // Issue 217 (RFC 0028): the install block. The FANTOM-07 installs as an app and a boot hook, updates by a
         // bundle swap and has room for two; the desktop says desktop; a profile without the block states nothing.

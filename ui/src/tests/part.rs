@@ -69,7 +69,7 @@ fn press(part: &mut crate::part::Screen) {
 // What it lists for a note part, a bus and an audio part; a knob of either pane or the dial moves
 // the cursor, a press on a value starts changing it and the dial then changes it, each step sent
 // as its request; Cancel ends a change, then drops the cursor, then goes back; mute and solo; the
-// key range and transpose; a zone that passes everything goes; the devices list; the handover row.
+// key range and transpose; a zone that passes everything goes; the devices list.
 #[test]
 fn part_cursor_edits_and_requests() {
     let s = Screen::new();
@@ -272,7 +272,7 @@ fn part_pedal_receive_round_trip() {
 // Part on the shell through a fake engine: a press on a part in Play opens it (controls.changed
 // stays subscribed), its edits reach the engine, the engine's receive comes back by graph.changed,
 // a refusal is said, touch taps, Back and Cancel return to Play, a tap on a strip's name opens
-// it, the list pages, and the handover row gives the display away.
+// it, the list pages.
 #[test]
 fn part_on_the_shell() {
     let mut f = Fixture::new("part");
@@ -378,7 +378,7 @@ fn part_on_the_shell() {
     assert_eq!(ui.get_screen(), 0, "Play's Cancel goes Home, where it was opened from");
     let r = next(&mut f, "unsubscribe");
     assert_eq!((r["method"].as_str(), r["params"]["topics"][0].as_str()), (Some("unsubscribe"), Some("controls.changed")), "left only when neither Play nor Part is shown");
-    // The list pages (twelve rows fit at 720 px, the header row's room being the bar's) and the handover row gives the display away.
+    // The list pages (twelve rows fit at 720 px, the header row's room being the bar's).
     ui.global::<HomeState>().invoke_tapped(0);
     ui.global::<crate::PlayState>().invoke_part_tapped(0);
     assert_eq!(ui.get_screen(), 4);

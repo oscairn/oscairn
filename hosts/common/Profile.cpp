@@ -119,13 +119,13 @@ namespace oscairn::standalone
         Value value;
         require(json::parse(json, value), "not valid JSON");
         const auto& root = object(value, "a profile");
-        fields(root, {"format", "version", "id", "name", "platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "estimated", "rolandNextBoot", "install"}, "the profile");
+        fields(root, {"format", "version", "id", "name", "platform", "compute", "audio", "controls", "screens", "midi", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "screenKnobs", "estimated", "rolandNextBoot", "install"}, "the profile");
         require(text(root, "format") == "oscairn.profile", "format must be oscairn.profile");
         require(root["version"].isInt() && int(root["version"]) == 2, "version must be 2");
         Profile p;
         // A controller's profile (it names ports) holds its controls and ports only.
         if(root["midi"].has("ports"))
-            for(const auto* key : {"platform", "compute", "audio", "screens", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "install"})
+            for(const auto* key : {"platform", "compute", "audio", "screens", "cv", "network", "power", "panel", "keyboard", "inputKeys", "hardware", "reliability", "apps", "alwaysAvailable", "repositories", "onScreenKeyboard", "screenKnobs", "install"})
                 require(!root.has(key), std::string("a controller's profile has no ") + key);
         const bool controller = root["midi"].has("ports");
         p.id = text(root, "id"); p.name = text(root, "name");
@@ -412,6 +412,13 @@ namespace oscairn::standalone
         if(root.has("onScreenKeyboard")) p.onScreenKeyboard = flag(root, "onScreenKeyboard");
         else p.onScreenKeyboard = std::none_of(p.controls.begin(), p.controls.end(), [](const Control& c) { return c.kind == "keys" && c.role == "notes"; });
         p.rolandNextBoot = flag(root, "rolandNextBoot");
+        // The knobs beside the screen, which the UI's bar names (docs/profile.schema.json): checked here, read by the UI only.
+        if(const auto& v = root["screenKnobs"]; !v.isVoid())
+        {
+            const auto& o = object(v, "screenKnobs"); fields(o, {"count", "edge"}, "screenKnobs");
+            require(count(o, "count", 32) >= 1, "screenKnobs' count is a whole number from 1 to 32");
+            require(o["edge"].isVoid() || Names{"bottom", "right"}.contains(text(o, "edge")), "screenKnobs' edge is bottom or right");
+        }
         if(const auto& v = root["install"]; !v.isVoid())
         {
             const auto& o = object(v, "install"); fields(o, {"method", "update", "systems", "userData"}, "install");

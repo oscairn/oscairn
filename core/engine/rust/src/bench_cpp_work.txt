@@ -1,0 +1,16 @@
+work held=0 reports=none admit=no blocks=3 routed=0 ended=0 sounding=0 lists=0 limits=0 voices=0
+work held=30 reports=none admit=no blocks=3 routed=0 ended=0 sounding=90 lists=0 limits=1512 voices=0
+work held=120 reports=none admit=no blocks=3 routed=0 ended=0 sounding=360 lists=0 limits=1512 voices=0
+work held=240 reports=none admit=no blocks=3 routed=0 ended=0 sounding=720 lists=0 limits=1512 voices=0
+work held=0 reports=draft 2 admit=no blocks=3 routed=0 ended=0 sounding=0 lists=0 limits=0 voices=0
+work held=30 reports=draft 2 admit=no blocks=3 routed=0 ended=0 sounding=90 lists=12 limits=1512 voices=90
+work held=120 reports=draft 2 admit=no blocks=3 routed=0 ended=0 sounding=360 lists=12 limits=1512 voices=360
+work held=240 reports=draft 2 admit=no blocks=3 routed=0 ended=0 sounding=720 lists=12 limits=1512 voices=720
+work held=0 reports=none admit=yes blocks=3 routed=0 ended=0 sounding=0 lists=0 limits=0 voices=0
+work held=30 reports=none admit=yes blocks=3 routed=36 ended=12 sounding=90 lists=0 limits=1558 voices=0
+work held=120 reports=none admit=yes blocks=3 routed=36 ended=12 sounding=360 lists=0 limits=1524 voices=0
+work held=240 reports=none admit=yes blocks=3 routed=36 ended=12 sounding=720 lists=0 limits=1516 voices=0
+work held=0 reports=draft 2 admit=yes blocks=3 routed=0 ended=0 sounding=0 lists=0 limits=0 voices=0
+work held=30 reports=draft 2 admit=yes blocks=3 routed=36 ended=12 sounding=90 lists=12 limits=1512 voices=90
+work held=120 reports=draft 2 admit=yes blocks=3 routed=36 ended=12 sounding=360 lists=12 limits=1512 voices=360
+work held=240 reports=draft 2 admit=yes blocks=3 routed=36 ended=12 sounding=720 lists=12 limits=1512 voices=720

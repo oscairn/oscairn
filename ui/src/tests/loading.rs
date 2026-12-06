@@ -389,6 +389,7 @@ fn the_chip_s_text_is_centered_in_the_pill() {
     f.pump();
     f.reopened();
     shell::goto(shell::Screen::Play);
+    f.screen.frame(); // the shell settles: the setlist's view changes once as the bar takes its room, and its resized asks the screen to show again
     let ui = f.screen.ui.clone_strong();
     let bar = ui.global::<Bar>();
     bar.set_performance("Harbor Lights".into());

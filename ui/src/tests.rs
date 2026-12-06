@@ -1864,6 +1864,7 @@ mod library_rows;
 mod library_tabs;
 mod panel_steps;
 mod theme_pictures;
+mod knobbar;
 
 // `apply` puts every property of a theme in the window's `Theme` global: the nine colors and the
 // optional two, the metrics, the eight style choices, the wires, the splash's colors, and what is

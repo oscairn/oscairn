@@ -676,7 +676,7 @@ fn tile_density_follows_the_references_rules_and_has_more_room() {
                 let numbers = (vw.round() as i32, vh.round() as i32, columns, in_view, reference_columns, reference_in_view);
                 let expected = match what {
                     // Two pages: `auto` puts the pages in a rail at the left (one rail, 71 wide), which leaves more area.
-                    "knobs, two pages" => (743, 405, 3, 8, 2, 2),
+                    "knobs, two pages" => (737, 405, 3, 8, 2, 2),
                     "knobs, one page" => (814, 405, 3, 9, 3, 3),
                     _ => (814, 405, 3, 12, 3, 3),
                 };

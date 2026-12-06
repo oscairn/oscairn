@@ -16,7 +16,7 @@ target_include_directories(oscairn_clap_headers INTERFACE clap-host/third_party/
 # RFC 0004: hardware services. The capability, clock and event contracts and the CPU-only service,
 # in every build. Each accelerator's service is a Driver under an option of its own, on only for a
 # product whose profile declares that accelerator (none yet; os/scripts/check-image-profile.py).
-add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp hardware/src/timeline.cpp)
+add_library(oscairn_hardware STATIC hardware/src/capabilities.cpp hardware/src/service.cpp)
 target_include_directories(oscairn_hardware PUBLIC hardware/include)
 target_include_directories(oscairn_hardware SYSTEM PRIVATE control/third_party)
 target_link_libraries(oscairn_hardware PUBLIC kick_clap_host)
@@ -27,9 +27,15 @@ target_link_libraries(oscairn_hardware_sim PUBLIC oscairn_hardware)
 add_library(oscairn-hardware-fixture MODULE hardware/tests/hardware_fixture.cpp)
 target_link_libraries(oscairn-hardware-fixture PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-hardware-fixture PROPERTIES PREFIX "" SUFFIX ".clap")
-add_executable(oscairn-hardware-timeline-test hardware/tests/timeline.cpp)
-target_link_libraries(oscairn-hardware-timeline-test PRIVATE oscairn_hardware)
-add_test(NAME hardware-timeline COMMAND oscairn-hardware-timeline-test)
+# The timeline (hardware/include/oscairn/timeline.h) is Rust (hardware/rust), #23 stage 9: its test is
+# core/hardware/rust/tests/timeline_vectors.rs, which replays the C++ timeline's recorded output
+# (hardware/rust/tests/timeline_vectors.txt), and differential.rs, the deleted C++ test's checks; both
+# run by cargo as engine-core-cargo is: offline, at
+# OSCAIRN_RUST_VERSION, with its target directory under the build tree.
+add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    ${SAMPLEPACK_CARGO} test --offline --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/hardware/rust")
+set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
 # (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module
@@ -695,10 +701,11 @@ if(UNIX)
     # RFC 0034: a graph block's time, serial and parallel (tools/graph-bench).
     add_executable(oscairn-graph-bench ../tools/graph-bench/graph_bench.cpp)
     target_link_libraries(oscairn-graph-bench PRIVATE oscairn_control)
-    # RFC 0046: the voice budget's cost per block with held notes, reporting or not (tools/engine-bench).
-    add_executable(oscairn-core-bench ../tools/engine-bench/core_bench.cpp)
-    target_link_libraries(oscairn-core-bench PRIVATE oscairn_engine)
-    add_test(NAME engine-core-bench COMMAND oscairn-core-bench --check)
+    # RFC 0046: the voice budget's cost per block with held notes, reporting or not (core/engine/rust/src/bench.rs).
+    add_test(NAME engine-core-bench COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+        ${SAMPLEPACK_CARGO} run --release --locked --offline --bin core_bench --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" -- --check
+        WORKING_DIRECTORY "${engine_core_crate}")
+    set_tests_properties(engine-core-bench PROPERTIES TIMEOUT 300)
     # The engine thread's CPU per block for a session shaped like the unit's heavy take (tools/engine-bench).
     add_executable(oscairn-session-bench ../tools/engine-bench/session_bench.cpp)
     target_link_libraries(oscairn-session-bench PRIVATE oscairn_engine)

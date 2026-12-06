@@ -582,10 +582,11 @@ jobs:
       # a switch test's timeout) failed by turns, the first and the last with the C++ worker host too; alone on a macos-15
       # runner none failed in 50 runs with either host (#543). build-and-test runs them all on macOS one at a time.
       - name: Test
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = macOS ]; then ctest --test-dir build --output-on-failure -R '^worker-vectors'
-          else ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'; fi
+        if: runner.os != 'macOS'
+        run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
+        run: ctest --test-dir build --output-on-failure -R '^worker-vectors'
       - name: Keep the recorded worker vectors
         if: always()
         uses: actions/upload-artifact@v4

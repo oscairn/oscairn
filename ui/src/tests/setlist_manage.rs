@@ -92,8 +92,7 @@ fn manage(f: &mut Fixture, group: &str, entry: &str) {
     choose(f, entry);
 }
 
-/// The text typed on the keyboard that is open (the keys of a typing keyboard), replacing what it started with, and Return.
-fn type_text(f: &Fixture, text: &str) {
+pub(super) fn type_text(f: &Fixture, text: &str) {
     let ui = &f.screen.ui;
     assert!(ui.global::<KeyboardState>().get_open(), "the keyboard is asked for");
     for _ in 0..ui.global::<KeyboardState>().get_before().chars().count() {
@@ -370,6 +369,25 @@ fn a_slot_moves_to_another_bank() {
     assert!(offered(&f).iter().all(|r| r.0 != "Move to bank..."), "{:?}", offered(&f));
 }
 
+// A bank turn leaves the slot the cursor was on behind (issue #490): the cursor drops, and Manage's Slots act on the bank
+// shown, never on a slot of another bank nothing shows. The cursor on the second slot of the first bank, Next shows the
+// second, and Remove (by touch, which does not need the row to be enabled) removes nothing and asks the engine nothing.
+#[test]
+fn manage_slots_act_on_the_bank_shown_after_a_turn() {
+    let mut f = fixture("manage-turn", 2);
+    cursor_on(&f, "Song 1");
+    let first = titles(&f);
+    state(&f).invoke_tapped_stop(3); // Next: the second bank
+    let shown = titles(&f);
+    assert_eq!(stops(&f)[1].text, "Bank 2  2/2", "the second bank is shown");
+    assert!(!shown.contains(&"Song 1".to_string()), "the first bank is not shown: {shown:?}");
+    manage_touch(&mut f, "Slots", "Remove");
+    asks_nothing(&mut f, "Remove with the cursor left in another bank");
+    assert_eq!(titles(&f), shown, "the bank shown is unchanged: {:?}", titles(&f));
+    state(&f).invoke_tapped_stop(2); // Previous: the first bank again
+    assert_eq!(titles(&f), first, "the first bank is as it was: {:?}", titles(&f));
+}
+
 // The Manage Edit by touch (a tap on the bar's Manage, then the group and entry): unlike the panel's bar cursor, the touch
 // path leaves the top bar's cursor clear, so a Page after it reaches the slots (the panel's cursor would swallow it).
 fn manage_touch(f: &mut Fixture, group: &str, entry: &str) {
@@ -426,6 +444,31 @@ fn step_follows_a_slot_moved_removed_or_banked() {
     plays_then_step(&mut f, "remap-to-bank-1", "Slots", "Move to bank...>Bank 2", -1, "p7"); // p1 at the end of the second bank: Previous is the slot before it there
 }
 
+// A slot tapped while another opens is queued by index, and the opening slot is named by index: a Manage edit that changes
+// the document moves both with the slot they pointed at, so the queued load opens the Performance chosen and the loading
+// chip names it, not whatever slot now sits at the old index (issue #489).
+#[test]
+fn a_queued_slot_follows_a_manage_edit() {
+    let mut f = on_setlist("queue-edit", 2, "list", 1, 6);
+    shell::set_text_on_screen(false);
+    // Slot 5 (p4) is tapped twice: it opens, and the second tap queues it.
+    state(&f).invoke_tapped_slot(4);
+    let load = f.engine.request();
+    assert_eq!(load["params"]["id"], "p4", "{load}");
+    state(&f).invoke_tapped_slot(4);
+    // A slot before it is removed while the load is still unanswered.
+    cursor_on(&f, &song(1));
+    manage_touch(&mut f, "Slots", "Remove");
+    saved(&mut f, "queue-edit-1");
+    assert_eq!(f.screen.ui.global::<Bar>().get_loading(), "Loading Song 4", "the chip names the slot opening");
+    // The load answers: the queued slot opens, which is p4, not the slot that took its index (p5).
+    f.reply(&load, json!({"result": {}}));
+    let next = f.engine.request();
+    assert_eq!(next["params"]["id"], "p4", "{next}");
+    f.reply(&next, json!({"result": {}}));
+    quiet(&mut f);
+}
+
 // A refusal of the save is said in the top bar and nothing else changes.
 #[test]
 fn a_refused_save_is_said() {
@@ -436,6 +479,51 @@ fn a_refused_save_is_said() {
     assert!(f.screen.ui.global::<Bar>().get_notice().contains("1000"), "{}", f.screen.ui.global::<Bar>().get_notice());
     asks_nothing(&mut f, "a refused save");
     assert_eq!(stops(&f)[1].text, "Set 1  1/2", "the setlist as it was");
+}
+
+// A refused save leaves nothing changed, so a later read of the same setlist must not move `current` back to the slot it
+// pointed at when the edit began: the playing mark stays on the slot playing (issue #491).
+#[test]
+fn a_refused_save_keeps_the_playing_slot_when_read_again() {
+    // The engine's open Performance reported: a graph.changed asks for it, and the answer says which is open.
+    fn reported(f: &mut Fixture, id: &str) {
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        // A load asks for the next one to be prepared first; the Performance is asked for on its own after that.
+        let mut r = f.engine.request();
+        if r["method"] == "performance.prepare" {
+            f.reply(&r, json!({"result": {}}));
+            r = f.engine.request();
+        }
+        assert_eq!(r["method"], "performance.info", "{r}");
+        f.reply(&r, json!({"result": {"id": id, "name": format!("Song {id}"), "unsaved": false}}));
+    }
+    let playing = |f: &Fixture| slots(f).iter().filter(|s| s.playing).map(|s| s.number).collect::<Vec<_>>();
+    // Plays the slot `row` (0-based): the load, then the engine's open Performance reported.
+    fn plays(f: &mut Fixture, row: i32, id: &str) {
+        state(f).invoke_tapped_slot(row);
+        let load = f.engine.request();
+        assert_eq!((load["method"].as_str(), load["params"]["id"].as_str()), (Some("library.load"), Some(id)), "{load}");
+        f.reply(&load, json!({"result": {}}));
+        reported(f, id);
+        quiet(f);
+    }
+    let mut f = fixture("manage-refused-remap", 1);
+    plays(&mut f, 1, "p1"); // slot 2 plays
+    assert_eq!(playing(&f), [2]);
+    manage(&mut f, "Bank", "New bank"); // the engine refuses it
+    let save = f.engine.request();
+    f.reply(&save, json!({"error": {"code": -32602, "message": "a setlist holds at most 1000 slots"}}));
+    plays(&mut f, 2, "p2"); // slot 3 plays
+    assert_eq!(playing(&f), [3]);
+    // The same setlist read again (the dropdown, a reconnect): `current` stays on the slot playing.
+    state(&f).invoke_tapped_stop(0);
+    shell::act(Action::Confirm(None));
+    let get = f.engine.request();
+    assert_eq!(get["method"], "setlists.get", "{get}");
+    f.reply(&get, json!({"result": {"setlist": doc("manage-refused-remap-1", "Night 1", "list", 1, 4)}}));
+    quiet(&mut f);
+    assert_eq!(playing(&f), [3], "the playing mark stays on the slot playing");
 }
 
 // By touch: a tap on Manage in the bar, a tap on a group and on an entry (the menu's rows); a slot tapped (which opens it) is the
@@ -498,4 +586,26 @@ fn a_setlist_is_exported_from_the_file_chooser() {
     assert_eq!(export["params"]["file"], dir.join("Stage Pack.olib").display().to_string());
     f.reply(&export, json!({"result": {"exported": true, "notes": []}}));
     assert!(stops(&f)[0].text == "Night 1", "the setlist is still the one shown");
+}
+
+// A read of the same setlist with no edit (the dropdown, a reconnect) leaves the queued slot waiting: it opens once the
+// load opening answers (issue #489's remap must not drop it).
+#[test]
+fn a_queued_slot_survives_a_read_with_no_edit() {
+    let mut f = on_setlist("queue-reread", 2, "list", 1, 6);
+    shell::set_text_on_screen(false);
+    state(&f).invoke_tapped_slot(4);
+    let load = f.engine.request();
+    assert_eq!(load["params"]["id"], "p4", "{load}");
+    state(&f).invoke_tapped_slot(4); // queued
+    state(&f).invoke_tapped_stop(0);
+    shell::act(Action::Confirm(None));
+    let get = f.engine.request();
+    assert_eq!(get["method"], "setlists.get", "{get}");
+    f.reply(&get, json!({"result": {"setlist": doc("queue-reread-1", "Night 1", "list", 1, 6)}}));
+    f.reply(&load, json!({"result": {}}));
+    let next = f.engine.request();
+    assert_eq!((next["method"].as_str(), next["params"]["id"].as_str()), (Some("library.load"), Some("p4")), "{next}");
+    f.reply(&next, json!({"result": {}}));
+    quiet(&mut f);
 }

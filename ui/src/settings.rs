@@ -13,6 +13,9 @@ pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OSCAIRN_CONFIG_HOME").filter(|d| !d.is_empty()) {
         return Some(dir.into());
     }
+    if cfg!(windows) {
+        return Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Oscairn")); // the engine's, as on macOS
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     if cfg!(target_os = "macos") {
         return Some(home.join("Library/Application Support/Oscairn"));
@@ -26,6 +29,9 @@ pub fn config_dir() -> Option<PathBuf> {
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OSCAIRN_DATA_HOME").filter(|d| !d.is_empty()) {
         return Some(dir.into());
+    }
+    if cfg!(windows) {
+        return Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Oscairn"));
     }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     if cfg!(target_os = "macos") {
@@ -128,6 +134,12 @@ pub fn keep_routing_collapsed(collapsed: bool) {
     if std::fs::create_dir_all(&dir).is_ok() {
         let _ = std::fs::write(dir.join("routing-view.txt"), if collapsed { "collapsed\n" } else { "expanded\n" });
     }
+}
+
+/// Whether the control popup (issue #513) shows while a physical control moves: the line of
+/// control-popup.txt, which the Settings' Start page keeps beside the theme choice; on unless it says "off".
+pub fn control_popup() -> bool {
+    read("control-popup.txt").is_none_or(|t| t.trim() != "off")
 }
 
 /// What Oscairn opens to at start, as the Settings' Start page keeps it: the word in start.txt beside the theme ...

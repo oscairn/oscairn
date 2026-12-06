@@ -70,7 +70,7 @@ So the family has three users today: the parameter pages (two levels), and Play'
   `Theme.side-share` (**12%**) of the screen's width (99 at 826, 77 at 640, 48 at 400). It grows with `fontScale` and
   `spacing` (74.6 at spacing 1.6, 97 at font 1.4, 55.6 at spacing 0.6 and font 0.8, tests/tabs.rs
   `a_rails_width_is_the_themes_and_at_most_twelve_percent_of_the_screen`). Between the pages' rail and the tabs' there is the
-  theme's gap; the content starts one margin after the last rail.
+  theme's gap; the content starts a margin after the last rail's reach (two margins after the last rail, #430).
   **A lone rail** (the Library's, the Settings': pages and no second level) is wider when its longest label needs it: the
   label on one line at the small type in bold (a word that cannot break; a label with a space may break as before) plus the
   tab's padding each side, at most `Theme.rail-label-share` (**16%**) of the width ("Performances" is 105 logical px at 826,
@@ -260,8 +260,8 @@ version (two columns as wide as the longest name, 104 and 109 for the five pages
 | the FM fixture (one page) | 814 x 405 = 329 198 (no rows: nothing to switch) | 814 x 405 = 329 198 | 814 x 405 = 329 198 (no rails) |
 
 The strips' numbers did not change. `side` leaves the tiles the full height (465 less the bar's 48 and the 6 px margin above and
-below) and now costs 142 + 4 + 6 + 6 of the width with both rails (the rails 2 x 71, the gap between them, the margin after
-them and at the right edge): the content is 668 wide, three columns of 210 or more (the reference's rule, GRID.md), where the first
+below) and now costs 142 + 4 + 6 + 6 + 6 of the width with both rails (the rails 2 x 71, the gap between them, the margin after
+them, the content's own margin and the margin at the right edge): the content is 662 wide, three columns of 210 or more (the reference's rule, GRID.md), where the first
 version's 593 had two. The rails leave 8% more area than two strips for the five pages and 4% more for two pages, and the tabs are
 as tall as the screen.
 

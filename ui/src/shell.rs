@@ -190,6 +190,8 @@ pub struct App {
     client: Arc<Client<Request>>,
     device_memory: u64,
     shown: Shown,
+    /// What the bar of the screen's knobs says now (issue #473), as last set: only a change is written.
+    knobs: Rc<slint::VecModel<SharedString>>,
     last_meters: Option<Instant>,
     /// The app last told to the engine as in front (apps.front).
     front: Option<&'static str>,
@@ -257,6 +259,14 @@ pub struct App {
     piano_tap: slint::Timer,
     /// The graph as last read, for the playing keyboard's bands.
     last_graph: Value,
+    /// The control popup (issue #513): whether it is on (the Settings' "Control popup", on by default), the
+    /// first `controls.changed` after subscribing (it carries every control and must not pop up), and the timer
+    /// that hides the popup 1.5 s after the last move (the issue's number).
+    popup_on: bool,
+    popup_first: bool,
+    popup: slint::Timer,
+    /// Whether `controls.changed` is subscribed now.
+    subscribed_controls: bool,
     /// The profile's textEntry is onScreen: the keyboard shows its keys.
     text_on_screen: bool,
     /// Repeats Del, Left and Right while one is held.
@@ -310,12 +320,14 @@ thread_local! {
     static CURRENT: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Runs `f` on window `id`'s app, if it is made.
+/// Runs `f` on window `id`'s app, if it is made, and then shows the bar of what the screen's knobs do
+/// (issue #473) as the screen now stands.
 pub(crate) fn with_app(id: usize, f: impl FnOnce(&mut App)) {
     APPS.with(|a| {
         if let Some(app) = a[id].borrow_mut().as_mut() {
             let before = CURRENT.replace(id);
             f(app);
+            app.show_knobs();
             CURRENT.set(before);
         }
     })
@@ -332,6 +344,18 @@ pub(crate) fn later(f: impl Fn(&mut App) + 'static) -> impl FnMut() {
     move || with_app(id, &f)
 }
 
+/// The labels of a screen whose list scrolls: the up and down arrows above the first two knobs, and
+/// nothing above the rest, when the list is longer than its view; nothing at all when it fits.
+fn scroll_knobs(long: bool, count: usize) -> Vec<String> {
+    let mut labels = vec![String::new(); count];
+    if long {
+        for (i, arrow) in ["↑", "↓"].into_iter().enumerate().take(count) {
+            labels[i] = arrow.into();
+        }
+    }
+    labels
+}
+
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
     matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
@@ -340,6 +364,11 @@ fn has_actions(screen: Screen) -> bool {
 /// The screens that follow levels and mutes moved live (controls.changed).
 fn live(screen: Screen) -> bool {
     matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls)
+}
+
+/// Whether `controls.changed` is subscribed: while a live screen shows, or while the control popup is on (issue #513).
+fn follows(screen: Screen, popup: bool) -> bool {
+    live(screen) || popup
 }
 
 /// Whether a request is the meters of a screen (its answer says whether a signal is there).
@@ -409,6 +438,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     lists.on_tapped_slot(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
     lists.on_tapped_editor(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_editor(i.max(0) as usize))));
+    lists.on_tapped_bank(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_bank(i.max(0) as usize))));
     lists.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::shown)));
     lists.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
     let play = ui.global::<PlayState>();
@@ -507,6 +537,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     grid.on_drag(move |t, part, n| with_app(id, |a| a.on_params(|p| p.drag(t, part, n))));
     grid.on_release(move |t| with_app(id, |a| a.on_params(|p| p.release(t))));
     grid.on_tap(move |t, stop| with_app(id, |a| a.on_params(|p| p.tap(t, stop))));
+    grid.on_wheel(move |t, by| with_app(id, |a| a.on_params(|p| p.wheel(t, by))));
     grid.on_choose(move |k| with_app(id, |a| a.on_params(|p| p.choose(k))));
     grid.on_show_page(move |k| with_app(id, |a| a.on_params(|p| p.show_page(k))));
     grid.on_show_tab(move |k| with_app(id, |a| a.on_params(|p| p.show_tab(k))));
@@ -558,6 +589,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             watchdog: slint::Timer::default(),
             wait: wait_glue::Wait::default(),
             screen: Screen::Home,
+            knobs: Rc::new(slint::VecModel::default()),
             home,
             tiles,
             totals: nav::Totals::default(),
@@ -586,6 +618,10 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             piano: None,
             piano_tap: slint::Timer::default(),
             last_graph: Value::Null,
+            popup_on: crate::settings::control_popup(),
+            popup_first: false,
+            popup: slint::Timer::default(),
+            subscribed_controls: false,
             text_on_screen: profile.text_on_screen,
             repeat: slint::Timer::default(),
             play_from: Screen::Home,
@@ -611,6 +647,12 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         app.routing.set_collapsed(crate::settings::routing_collapsed());
         app.play.offer_keyboard(profile.on_screen_keyboard, crate::settings::keyboard_hint_dismissed());
         app.play.knobs(profile.controls.clone());
+        // The bar of what the screen's knobs do (issue #473): the profile's count and edge, and the
+        // labels the first screen gives them.
+        let knobs = ui.global::<crate::ScreenKnobs>();
+        knobs.set_count(profile.screen_knobs.map_or(0, |k| k.count as i32));
+        knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
+        knobs.set_labels(app.knobs.clone().into());
         app.show_home();
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
@@ -676,6 +718,12 @@ pub fn key_in(id: usize, text: &str) -> bool {
     APPS.with(|a| a[id].borrow_mut().as_mut().is_some_and(|app| app.key(text)))
 }
 
+/// Tests: the bar of what the screen's knobs do shown again as the screen now stands.
+#[cfg(test)]
+pub fn knobs_again() {
+    with_app(0, |_| {})
+}
+
 /// Shows `screen` at once, with whatever state it has: for the tests of what every screen has in common.
 #[cfg(test)]
 pub fn goto(screen: Screen) {
@@ -738,7 +786,17 @@ pub fn resident_bytes() -> Option<u64> {
         // SAFETY: filled in whole when it returns its size; zeroed (a valid proc_taskinfo) otherwise.
         (n == size).then(|| unsafe { info.assume_init() }.pti_resident_size).filter(|&b| b > 0)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: fills in at most `cb` bytes of the counters, which are that size, for this process's pseudo-handle.
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let read = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        (read != 0).then_some(counters.WorkingSetSize as u64).filter(|&b| b > 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         None
     }
@@ -785,7 +843,15 @@ impl App {
                 self.last_other = None;
                 self.pending_status = None;
                 self.totals.forget();
-                self.send(Request::Subscribe, "subscribe", json!({"topics": ["status", "graph.changed", "controllers", "record", "transport"]}));
+                // A new connection has no subscription; controls.changed joins the first one when it is followed
+                // (a live screen, or the control popup on, issue #513), and its first message is not shown.
+                self.subscribed_controls = follows(self.screen, self.popup_on);
+                self.popup_first = self.subscribed_controls;
+                let mut topics = vec!["status", "graph.changed", "controllers", "record", "transport"];
+                if self.subscribed_controls {
+                    topics.push("controls.changed");
+                }
+                self.send(Request::Subscribe, "subscribe", json!({"topics": topics}));
                 self.send_view();
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
@@ -801,9 +867,6 @@ impl App {
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_setlist(setlist::Screen::connected);
-                if live(self.screen) {
-                    self.send(Request::Subscribe, "subscribe", json!({"topics": ["controls.changed"]}));
-                }
                 if has_actions(self.screen) {
                     self.ask(Request::History, "edit.history");
                 }
@@ -870,6 +933,7 @@ impl App {
                     self.on_parts(|p| p.controls(&params));
                     self.on_mixer(|m| m.controls(&params));
                     self.on_controls(|c| c.changed(&params));
+                    self.popup_changed(&params);
                 }
                 // Read always, so the totals stay current; acted on only by the screen shown.
                 "controllers" => {
@@ -1243,6 +1307,54 @@ impl App {
         }
     }
 
+    /// The bar of what the screen's knobs do (issue #473): what the screen shown gives each of the
+    /// device's screen knobs, written only when it changed. A screen with no list and no parameters
+    /// leaves every knob blank; a knob with nothing to do is blank, never a dash.
+    fn show_knobs(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let count = ui.global::<crate::ScreenKnobs>().get_count().max(0) as usize;
+        let want: Vec<String> = match self.screen {
+            // The lists: the up and down arrows above the knobs that scroll them, nothing above the rest.
+            Screen::Library | Screen::Settings => {
+                let list = ui.global::<crate::PartState>();
+                scroll_knobs(list.get_total() * 1000 > list.get_rows_view(), count)
+            }
+            Screen::Setlist => {
+                // SetlistState.count is slots, rows-view thousandths of a row: compare rows, a grid row
+                // holding `columns` slots (setlist.slint's own `long`).
+                let list = ui.global::<crate::SetlistState>();
+                let across = if list.get_grid() { list.get_columns().max(1) } else { 1 };
+                let rows = (list.get_count().max(0) as usize).div_ceil(across as usize);
+                scroll_knobs(rows as i32 * 1000 > list.get_rows_view(), count)
+            }
+            Screen::Controls => {
+                // ControlsState.total is the content's height in pixels, as area-height is: the list is
+                // longer than the view when the content is taller than the area (controls.slint's own `long`).
+                let list = ui.global::<crate::ControlsState>();
+                scroll_knobs(list.get_total() as f32 > list.get_area_height(), count)
+            }
+            Screen::Params => self.params.knob_labels(count),
+            _ => vec![String::new(); count],
+        };
+        if self.knobs.row_count() == want.len() && (0..want.len()).all(|i| self.knobs.row_data(i).as_ref() == Some(&want[i].as_str().into())) {
+            return;
+        }
+        while self.knobs.row_count() > want.len() {
+            self.knobs.remove(self.knobs.row_count() - 1);
+        }
+        for (i, label) in want.into_iter().enumerate() {
+            let label: SharedString = label.into();
+            if self.knobs.row_data(i).as_ref() == Some(&label) {
+                continue;
+            }
+            if i < self.knobs.row_count() {
+                self.knobs.set_row_data(i, label);
+            } else {
+                self.knobs.push(label);
+            }
+        }
+    }
+
     /// Changes what the top bar shows and sets only what changed in the window.
     fn show(&mut self, change: impl FnOnce(&mut Shown)) {
         let mut next = self.shown.clone();
@@ -1433,6 +1545,70 @@ impl App {
                 ui.global::<Bar>().set_notice(SharedString::new());
             }
         }));
+    }
+
+    /// `controls.changed` for the control popup (issue #513): the first message after subscribing carries every
+    /// control and is not shown; after it, the last control that moved is shown with its name as the Controls
+    /// screen names it (graph.get's `controls`, else its id) and its value as that screen shows it (a whole
+    /// percent, src/row.rs `percent`), and the popup is hidden 1.5 s after the last move (the issue's number).
+    fn popup_changed(&mut self, params: &Value) {
+        if self.popup_first {
+            self.popup_first = false;
+            return;
+        }
+        if !self.popup_on {
+            return;
+        }
+        let Some(moved) = params["controls"].as_array().into_iter().flatten().last() else { return };
+        let Some(id) = moved["control"].as_u64() else { return };
+        let value = moved["value"].as_f64().unwrap_or(0.);
+        let name = self
+            .last_graph["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["id"].as_u64() == Some(id))
+            .and_then(|c| c["name"].as_str())
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| id.to_string(), String::from);
+        if let Some(ui) = self.ui() {
+            let state = ui.global::<crate::ControlPopupState>();
+            state.set_name(name.into());
+            state.set_value(value as f32);
+            state.set_text(crate::row::percent(value).into());
+            state.set_open(true);
+        }
+        // Hidden 1.5 s after the last move (the issue's number), never before.
+        self.popup.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), later(|a| a.hide_popup()));
+    }
+
+    /// The control popup is hidden (its 1.5 s are up, or the Settings' switch turned it off).
+    fn hide_popup(&mut self) {
+        self.popup.stop();
+        if let Some(ui) = self.ui() {
+            ui.global::<crate::ControlPopupState>().set_open(false);
+        }
+    }
+
+    /// Whether `controls.changed` is subscribed now, asked again when the screen or the Settings' switch changed.
+    fn subscribe_controls(&mut self) {
+        self.set_controls_subscription(follows(self.screen, self.popup_on), false);
+    }
+
+    /// Subscribes to `controls.changed` (or ends it) when that is not what the engine has, or `fresh`: ends a
+    /// subscription and subscribes again, as the engine sends everything only on the first message after
+    /// subscribing. That first message is never shown by the popup.
+    fn set_controls_subscription(&mut self, want: bool, fresh: bool) {
+        if want == self.subscribed_controls && !(want && fresh) {
+            return;
+        }
+        if want && self.subscribed_controls {
+            self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["controls.changed"]}));
+        }
+        self.subscribed_controls = want;
+        self.popup_first = want;
+        let method = if want { "subscribe" } else { "unsubscribe" };
+        self.send(Request::Subscribe, method, json!({"topics": ["controls.changed"]}));
     }
 
     /// Whether the title is the Performance's name in a field (Play's): a stop of the bar's cursor, Save As New.
@@ -1782,6 +1958,7 @@ impl App {
                     self.bar_do(at);
                 }
             }
+            Action::Reset => {}
             // Back in one step, as everywhere on a screen: the bar's Back and the device's back button do the same.
             Action::Cancel(_) => {
                 self.bar_back();
@@ -1872,7 +2049,7 @@ impl App {
     /// Whether `screen` shows lists, so a device's navigate controls navigate: Home's tiles and the Setlist's
     /// are; not where the knobs play what is shown (Play's knob row, a parameter page: its tiles by priority).
     fn shows_lists(&self, screen: Screen) -> bool {
-        screen != Screen::Params && !(screen == Screen::Play && self.play.plays_row())
+        (screen != Screen::Params || self.params.lists()) && !(screen == Screen::Play && self.play.plays_row())
     }
 
     /// The panel's button lamps `screen` wants lit or off, by the panel map's control names ("dec", "inc"), while it
@@ -2250,11 +2427,16 @@ impl App {
     }
 
     pub(crate) fn on_params<R>(&mut self, f: impl FnOnce(&mut params::Screen) -> R) -> R {
+        let lists = self.params.lists();
         let r = f(&mut self.params);
         for (request, method, params) in std::mem::take(&mut self.params.out) {
             self.send(Request::Params(request), method, params);
         }
         if self.screen == Screen::Params {
+            // A layout file picked or left (read, the window resized, the view toggled): the knobs play or navigate.
+            if lists != self.params.lists() {
+                self.send_view();
+            }
             self.show_bar();
         }
         r
@@ -2360,6 +2542,7 @@ impl App {
     fn go_back(&mut self) {
         match self.screen {
             Screen::Home => {}
+            Screen::Setlist if self.setlist.banks_open() => self.on_setlist(setlist::Screen::leave_banks),
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
@@ -2665,8 +2848,8 @@ impl App {
                 self.on_params(params::Screen::hidden);
                 self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["params.changed"]}));
             }
-            if live(self.screen) && !live(screen) {
-                self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["controls.changed"]}));
+            if !follows(screen, self.popup_on) {
+                self.set_controls_subscription(false, false);
             }
             if screen == Screen::Play && matches!(self.screen, Screen::Home | Screen::Setlist) {
                 self.play_from = self.screen;
@@ -2695,10 +2878,9 @@ impl App {
         if screen == Screen::Setlist {
             self.on_setlist(setlist::Screen::shown);
         }
-        if !live(was) && live(screen) {
-            // The first controls.changed after subscribing carries every level and mute.
-            self.send(Request::Subscribe, "subscribe", json!({"topics": ["controls.changed"]}));
-        }
+        // A live screen shown is subscribed afresh: the first controls.changed after subscribing carries every level
+        // and mute, which it shows from.
+        self.set_controls_subscription(follows(screen, self.popup_on), !live(was) && live(screen));
         if screen == Screen::Scene {
             self.on_scene(scene::Screen::shown);
         }

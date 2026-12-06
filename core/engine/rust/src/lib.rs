@@ -1,17 +1,21 @@
 //! The engine thread's core in Rust: note routing, the voice budget, the budget's per-block
 //! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the C interface in core/engine/src/engine_core.h (names rust_core_*). The
 //! differential tests (core/engine/tests: core_diff.cpp, audio_diff.cpp, run_diff.cpp) hold it to the outputs its C++
-//! reference gave, recorded in core/engine/tests/vectors. All unsafe code is in this file, at that boundary.
+//! reference gave, recorded in core/engine/tests/vectors. All unsafe code is in this file, at that boundary, and in the plugin
+//! worker process (worker/), at its boundary with the system and the shared blocks.
 
 mod audio;
 #[rustfmt::skip]
 mod bindings;
 mod budget;
+pub mod bench;
 mod event;
 mod notes;
 mod route;
 mod run;
 mod work;
+mod worker;
+mod worker_host;
 
 use audio::{Audio, Bus};
 use bindings::*;

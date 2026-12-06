@@ -969,6 +969,24 @@
       },
       "additionalProperties": false
     },
+    "screenKnobs": {
+      "type": "object",
+      "description": "The knobs beside the screen (the FANTOM-07's six under it, the Kick's four at the right) and the edge the bar that names what each of them does on the screen shown sits on. Absent: the device has no screen knobs and no bar is shown",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "description": "How many knobs the device has beside the screen"
+        },
+        "edge": {
+          "enum": ["bottom", "right"],
+          "description": "Which edge the bar sits on, matching where the knobs are: bottom (the FANTOM-07's) or right (the Kick's). Absent: bottom"
+        }
+      },
+      "required": ["count"],
+      "additionalProperties": false
+    },
     "onScreenKeyboard": {
       "type": "boolean",
       "description": "Whether the on-screen keyboard is offered: a keyboard per MIDI input and the built-in one, in a window on the desktop or a sheet over a device's screen, never shown by itself. Absent: offered unless the product has keys of its own (a controls group of kind keys with role notes)"

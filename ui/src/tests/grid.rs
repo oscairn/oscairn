@@ -122,7 +122,7 @@ fn answer(p: &mut crate::params::Screen) -> Vec<(&'static str, serde_json::Value
 
 pub(super) fn open(s: &mut Screen, list: serde_json::Value, values: &[(u32, f64)]) -> crate::params::Screen {
     s.ui.set_screen(7);
-    let mut p = crate::params::Screen::new(&s.ui);
+    let mut p = crate::params::Screen::new(&s.ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     assert_eq!(sent(&mut p.out), [("params.list", json!({"node": 2}))]);
@@ -149,7 +149,7 @@ fn the_page_is_laid_out_from_the_plugins_data() {
     let s = Screen::new();
     let ui = &s.ui;
     s.ui.set_screen(7);
-    let mut p = crate::params::Screen::new(ui);
+    let mut p = crate::params::Screen::new(ui).on_grid();
     p.open(2, "Synth");
     p.shown();
     sent(&mut p.out);
@@ -676,7 +676,7 @@ fn tile_density_follows_the_references_rules_and_has_more_room() {
                 let numbers = (vw.round() as i32, vh.round() as i32, columns, in_view, reference_columns, reference_in_view);
                 let expected = match what {
                     // Two pages: `auto` puts the pages in a rail at the left (one rail, 71 wide), which leaves more area.
-                    "knobs, two pages" => (743, 405, 3, 8, 2, 2),
+                    "knobs, two pages" => (737, 405, 3, 8, 2, 2),
                     "knobs, one page" => (814, 405, 3, 9, 3, 3),
                     _ => (814, 405, 3, 12, 3, 3),
                 };

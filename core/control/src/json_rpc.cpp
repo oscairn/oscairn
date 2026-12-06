@@ -527,7 +527,8 @@ namespace oscairn
                 scenes.push_back("{\"id\":" + std::to_string(s.id) + ",\"name\":" + quote(s.name) + ",\"scope\":" + join(scope) +
                     ",\"glide\":" + std::to_string(s.glide) + ",\"curve\":" + quote(sceneCurves[size_t(s.curve)]) + ",\"launch\":" + quote(sceneLaunches[size_t(s.launch)]) + ",\"off\":" + join(off) + ",\"offWires\":" + join(offWires) +
                     ",\"parts\":" + join(parts) + ",\"wires\":" + join(mixes) + ",\"values\":" + join(values) + ",\"controls\":" + join(macros) +
-                    ",\"master\":{\"level\":" + encode(s.masterLevel) + ",\"pan\":" + encode(s.masterPan) + "}}");
+                    ",\"master\":{\"level\":" + encode(s.masterLevel) + ",\"pan\":" + encode(s.masterPan) + '}' +
+                    (s.tempo ? ",\"tempo\":" + encode(*s.tempo) + (s.tempoLength ? ",\"tempoLength\":" + encode(s.tempoLength) + ",\"tempoCurve\":" + quote(tempoCurves[size_t(s.tempoCurve)]) : std::string()) : std::string()) + '}');
             }
             for( const auto& at : g.untouched ) parameters.push_back("{\"node\":" + std::to_string(at.node) + ",\"param\":" + std::to_string(at.param) + '}');
             return ",\"scenes\":" + join(scenes) + ",\"sceneUntouched\":" + join(parameters) + ",\"scene\":" + std::to_string(g.scene) + ",\"controls\":" + macrosJson(g.macros) +
@@ -640,13 +641,13 @@ namespace oscairn
                 {"parts.addLane",Edit},{"parts.removeLane",Edit},{"parts.lane",Edit},{"parts.input",Edit},{"parts.output",Edit},{"parts.send",Edit},{"parts.level",Edit},
                 {"parts.name",Edit},{"parts.useVersion",Edit},{"parts.solo",Edit},{"parts.pan",Edit},{"parts.midiOut",Edit},{"parts.saveSound",Edit},{"parts.loadSound",Edit},{"parts.fromSound",Edit},
                 {"wires.connect",Edit},{"wires.disconnect",Edit},{"wires.enable",Edit},{"wires.mix",Edit},{"wires.zones",Edit},
-                {"scenes.add",Edit},{"scenes.store",Edit},{"scenes.remove",Edit},{"scenes.name",Edit},{"scenes.scope",Edit},{"scenes.transition",Edit},{"scenes.untouched",Edit},
+                {"scenes.add",Edit},{"scenes.store",Edit},{"scenes.remove",Edit},{"scenes.name",Edit},{"scenes.scope",Edit},{"scenes.transition",Edit},{"scenes.tempo",Edit},{"scenes.untouched",Edit},
                 {"controls.add",Edit},{"controls.remove",Edit},{"controls.name",Edit},{"controls.targets",Edit},{"controls.source",Edit},
                 {"library.query",Library},{"library.favorite",Library},{"library.tag",Library},{"library.edit",Library},{"library.copy",Library},{"library.export",Library},{"library.exportLibrary",Library},{"setlists.get",Library},{"library.types",Library},{"library.folders",Library},{"library.addFolder",Library},{"library.removeFolder",Library},{"setlists.save",Library},
                 {"library.rescan",Library},{"library.contents",Library},{"library.install",Library},{"library.libraries",Library},{"library.uninstall",Library},
                 {"library.delete",Library},{"library.save",Library},{"library.load",Library},
                 {"versions.plan",Library},{"versions.move",Library},{"versions.job",Library},{"versions.moves",Library},{"versions.undo",Library},{"versions.forget",Library},
-                {"performance.save",Library},{"performance.load",Library},{"performance.reload",Library},{"performance.prepare",Library},{"performance.export",Library},{"performance.info",Library},
+                {"performance.save",Library},{"performance.load",Library},{"performance.reload",Library},{"performance.prepare",Library},{"performance.warmth",Library},{"performance.export",Library},{"performance.info",Library},
                 {"performance.setInfo",Library},{"performance.contents",Library},{"performance.import",Library},{"budget.estimate",Library},
                 {"audition.start",Library},{"audition.stop",Library},{"audition.switch",Library},{"audition.get",Library},
                 {"assets.register",Library},{"assets.import",Library},{"assets.libraries",Library},{"assets.uninstall",Library},{"assets.collect",Library},
@@ -659,7 +660,8 @@ namespace oscairn
                 {"controllers.get",Play|Edit|System},{"controllers",Play|Edit|System},{"controllers.set",System},{"controllers.view",System},{"panel.lamps",System},{"system.rolandNextBoot",System},{"midi.ignore",System},
                 {"controllers.inputs",System},{"controllers.choose",System},{"controllers.ignore",System},
                 {"engine.attach",System},{"engine.release",System},{"budget.set",System},{"budget.forget",System},{"performance.reopen",System},{"audio.set",System},
-                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"apps.front",System},{"memory.lock",System},{"memory.letGo",System},{"memory.unlock",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System}};
+                {"memory.alwaysAvailable",System},{"memory.launch",System},{"memory.closed",System},{"apps.front",System},{"memory.lock",System},{"memory.letGo",System},{"memory.unlock",System},{"memory.shell",System},{"memory.state",System},{"memory.release",System},{"engine.timing",System},
+                {"settings.keepTempo",Edit}};
             return table;
         }
         [[noreturn]] void refuse( std::string_view method, uint32_t needs )
@@ -684,19 +686,26 @@ namespace oscairn
                     if( const auto topic = e->value->type == json_type_string ? table.find(string(e->value)) : table.end(); topic != table.end() && topic->second && !(topic->second & granted) )
                         refuse(topic->first,topic->second);
             static const std::map<std::string_view,std::string_view> paths{
-                {"performance.save","directory"},{"performance.load","directory"},{"performance.prepare","directory"},{"budget.estimate","directory"},
+                {"performance.save","directory"},{"performance.load","directory"},{"performance.prepare","directory"},{"performance.warmth","directories"},{"budget.estimate","directory"},
                 {"performance.contents","directory"},{"performance.import","directory"},{"performance.export","file"},{"library.export","file"},{"library.exportLibrary","file"},{"library.addFolder","folder"},
                 {"library.contents","file"},{"library.install","file"},{"plugins.addBuild","path"},{"assets.register","folder"},{"assets.import","file"},
                 {"state.save","directory"},{"sounds.prepare","state"},{"graph.add","path"},{"graph.replace","path"},
                 {"packages.list","source"},{"packages.install","source"},{"packages.addRepository","address"}};
             const auto field = paths.find(method);
-            const auto v = field == paths.end() ? nullptr : member(p,field->second);
+            const auto v = field == paths.end() ? nullptr : member(p,method=="performance.prepare" && member(p,"directories") ? "directories" : field->second);
             const auto text = v && v->type == json_type_string ? std::string(string(v)) : std::string();
-            const bool reads = method == "performance.load" || method == "performance.prepare" || method == "budget.estimate" || method == "performance.contents" || method == "performance.import";
+            // A list of folders (performance.prepare's `directories`, performance.warmth's, issue 475):
+            // each is read, so each must be in the library's own storage, as the single `directory` is.
+            std::vector<std::string> listed;
+            if(v && v->type == json_type_array)for(auto e:array(v,64))if(e->type==json_type_string)listed.emplace_back(string(e));
+            const bool reads = method == "performance.load" || method == "performance.prepare" || method == "performance.warmth" || method == "budget.estimate" || method == "performance.contents" || method == "performance.import";
             const bool web = method.starts_with("packages.") && (text.starts_with("https://") || text.starts_with("http://"));
             const auto preset = method == "sounds.prepare" ? member(p,"preset") : nullptr; // a preset's URI may name a file
             const auto type = method == "properties.set" ? member(member(p,"value"),"type") : nullptr;
-            if( (v && !web && !(reads && c.inLibrary(text))) || preset || (type && type->type == json_type_string && string(type) == "path") )
+            const bool inLibrary = v && v->type == json_type_array
+                ? std::all_of(listed.begin(),listed.end(),[&](const auto& m){return c.inLibrary(m);})
+                : reads && c.inLibrary(text);
+            if( (v && !web && !inLibrary) || preset || (type && type->type == json_type_string && string(type) == "path") )
                 throw Failure{ -32008, std::string(method) + " takes no file path from an app", R"({"permissions":[]})" };
         }
 
@@ -706,7 +715,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -774,9 +783,27 @@ namespace oscairn
                 return R"({"reloaded":true})";
             }
             if(method=="performance.prepare") {
-                fields(p,{"directory"});
-                try{return c.preparePerformance(std::string(string(member(p,"directory"))))?R"({"prepared":true})":R"({"prepared":false})";}
+                // A single `directory` (as before) or a `directories` list (issue 475), nearest first.
+                fields(p,{"directory","directories"});
+                try{
+                    if(member(p,"directories")){
+                        std::vector<std::string> dirs;for(auto d:array(member(p,"directories"),64))dirs.push_back(std::string(string(d)));
+                        const auto held=c.preparePerformances(dirs);
+                        std::string out="{\"prepared\":"+(held.empty()?std::string("false"):held.front()?"true":"false")+",\"held\":[";
+                        for(size_t i=0;i<held.size();++i){if(i)out+=',';out+=held[i]?"true":"false";}
+                        return out+"]}";
+                    }
+                    return c.preparePerformance(member(p,"directory")?std::string(string(member(p,"directory"))):std::string())?R"({"prepared":true})":R"({"prepared":false})";
+                }
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
+            }
+            if(method=="performance.warmth") {
+                fields(p,{"directories"});
+                std::vector<std::string> dirs;for(auto d:array(member(p,"directories"),64))dirs.push_back(std::string(string(d)));
+                const auto warm=c.performanceWarmth(dirs);
+                std::string out="{\"warm\":[";
+                for(size_t i=0;i<warm.size();++i){if(i)out+=',';out+=warm[i]?"true":"false";}
+                return out+"]}";
             }
             // Resource budgets (RFC 0025).
             if(method=="budget.set") {
@@ -898,6 +925,17 @@ namespace oscairn
             if(method=="audition.get") {
                 fields(p,{});const auto a=c.audition();
                 return "{\"id\":"+quote(a.id)+",\"kind\":"+quote(a.kind)+",\"part\":"+std::to_string(a.part)+'}';
+            }
+            // A Settings-level option (issue #471): keep the current tempo when switching
+            // Performances. With `keep` it saves the choice; without one it answers it.
+            if(method=="settings.keepTempo") {
+                if(member(p,"keep")) {
+                    fields(p,{"keep"});
+                    c.setKeepTempo(boolean(member(p,"keep")));
+                    return "{\"accepted\":true,\"keep\":" + std::string(c.keepTempo()?"true":"false") + "}";
+                }
+                fields(p,{});
+                return std::string("{\"keep\":") + (c.keepTempo()?"true":"false") + "}";
             }
             // RFC 0020's capture as a setting (issue #19): capture.policy gives the device's
             // default and maximum; capture.buffer with `seconds` saves a choice (Off 0, 10, 15,
@@ -2007,6 +2045,26 @@ namespace oscairn
                         c.setSceneTransition(integer(member(p,"scene")), glide, Scene::Curve(pick("curve", sceneCurves)), Scene::Launch(pick("launch", sceneLaunches)));
                         return R"({"accepted":true})";
                     }
+                    if( method == "scenes.tempo" )
+                    {
+                        fields(p,{"scene","tempo","seconds","beats","curve"});
+                        const auto tempo = member(p,"tempo"), seconds = member(p,"seconds"), beats = member(p,"beats");
+                        if( seconds && beats ) invalid("A scene tempo change is over seconds or beats, not both");
+                        if( (seconds || beats || member(p,"curve")) && !tempo ) invalid("A scene tempo change needs a tempo");
+                        if( (seconds && !(number(seconds) > 0)) || (beats && !(number(beats) > 0)) ) invalid("A scene tempo change takes a positive length");
+                        Transport::TempoCurve curve = Transport::TempoCurve::Linear;
+                        if( member(p,"curve") )
+                        {
+                            const auto name = string(member(p,"curve"));
+                            if( name == "linear" ) curve = Transport::TempoCurve::Linear;
+                            else if( name == "exponential" ) curve = Transport::TempoCurve::Exponential;
+                            else if( name == "s-curve" ) curve = Transport::TempoCurve::SCurve;
+                            else invalid("Unknown tempo curve");
+                        }
+                        c.setSceneTempo(integer(member(p,"scene")), tempo ? std::optional<double>(number(tempo)) : std::nullopt,
+                                        seconds ? number(seconds) : beats ? -number(beats) : 0.0, curve);
+                        return R"({"accepted":true})";
+                    }
                     if( method == "scenes.untouched" )
                     {
                         fields(p,{"parameters"});
@@ -2296,16 +2354,38 @@ namespace oscairn
             if( method == "hardware.capabilities" ) { fields(p, {}); return hardware::current().json(); }
             if( method == "transport.set" )
             {
-                fields(p, {"playing","tempo","clockSource","clockOutputs"});
-                const auto play = member(p,"playing"), tempo = member(p,"tempo"), source = member(p,"clockSource"), outputs = member(p,"clockOutputs");
-                if( !play && !tempo && !source && !outputs ) invalid("No transport fields supplied");
+                fields(p, {"playing","tempo","clockSource","clockOutputs","ramp"});
+                const auto play = member(p,"playing"), tempo = member(p,"tempo"), source = member(p,"clockSource"), outputs = member(p,"clockOutputs"), ramp = member(p,"ramp");
+                if( !play && !tempo && !source && !outputs && !ramp ) invalid("No transport fields supplied");
                 const auto clockOutputs = outputs ? devicesFrom(outputs) : std::vector<DeviceRule>{};
                 const bool playing = play ? boolean(play) : false;
                 const double bpm = tempo ? number(tempo) : 120;
                 if( bpm < 1 || bpm > 1000 ) invalid("Tempo must be between 1 and 1000 BPM");
                 const auto clock = source ? string(source) : "internal";
                 if( clock != "internal" && clock != "midi" ) invalid("Unknown clock source");
-                if( tempo ) c.setTempo(bpm);
+                // A ramp: `seconds` or `beats` (one of them) and `curve`; it needs `tempo`.
+                double length = 0; Transport::TempoCurve curve = Transport::TempoCurve::Linear;
+                if( ramp )
+                {
+                    fields(ramp, {"seconds","beats","curve"});
+                    const auto seconds = member(ramp,"seconds"), beats = member(ramp,"beats");
+                    if( !tempo ) invalid("A tempo ramp needs a tempo");
+                    if( seconds && beats ) invalid("A ramp is over seconds or beats, not both");
+                    if( !seconds && !beats ) invalid("A ramp needs seconds or beats");
+                    length = seconds ? number(seconds) : -number(beats);
+                    if( !(std::abs(length) > 0) || (seconds ? length < 0 : length > 0) ) invalid("A ramp takes a positive length");
+                    if( member(ramp,"curve") )
+                    {
+                        const auto name = string(member(ramp,"curve"));
+                        if( name == "linear" ) curve = Transport::TempoCurve::Linear;
+                        else if( name == "exponential" ) curve = Transport::TempoCurve::Exponential;
+                        else if( name == "s-curve" ) curve = Transport::TempoCurve::SCurve;
+                        else invalid("Unknown tempo curve");
+                    }
+                    if( length == 0 ) invalid("A ramp needs a length of seconds or beats");
+                }
+                if( ramp ) c.rampTempo(bpm,length,curve);
+                else if( tempo ) c.setTempo(bpm);
                 if( play ) c.setPlaying(playing);
                 if( source ) c.setClockSource(clock == "internal" ? Transport::ClockSource::Internal : Transport::ClockSource::MidiClock);
                 if( outputs ) c.setClockOutputs(clockOutputs);

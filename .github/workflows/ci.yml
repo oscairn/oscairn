@@ -473,10 +473,12 @@ jobs:
     # the engine build, with their in-process tests, the engine core's (engine-core-cargo among them) and the CLAP host's
     # fixtures. The plugin worker builds and runs (a Job Object, page-file mappings, events), with its own tests and the
     # control tests that time it. The control library, its JSON layer and the control socket (LocalServer and LocalClient
-    # over Winsock's AF_UNIX) build too, with their tests. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the
-    # scanner, the other tests that use the worker or POSIX processes, the CLAP tools and kick-clap-host, hosts/, devices/);
-    # OSCAIRN_LV2, OSCAIRN_STANDALONE, OSCAIRN_ENGINE and OSCAIRN_UI stay at their default, off. Each port moves a part out
-    # of OSCAIRN_POSIX_HOST; the list only shrinks.
+    # over Winsock's AF_UNIX) build too, with their tests. The desktop app (OSCAIRN_STANDALONE, OSCAIRN_ENGINE, OSCAIRN_UI):
+    # oscairn-ui (Slint on winit) starts and supervises oscairn-engine, which loads the audio device library (cpal's WASAPI,
+    # midir's WinMM); the UI's headless tests and desktop-rust-ui (the app on --audio null) run, and the app's folder is kept
+    # as a zip, unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the scanner, the other tests that use the
+    # worker or POSIX processes, hosts/' POSIX tests, the CLAP tools and kick-clap-host, devices/); OSCAIRN_LV2 stays at its
+    # default, off. Each port moves a part out of OSCAIRN_POSIX_HOST; the list only shrinks.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -494,11 +496,23 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          -DOSCAIRN_POSIX_HOST=OFF
+          -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_STANDALONE=ON -DOSCAIRN_ENGINE=ON -DOSCAIRN_UI=ON
       - name: Build
         run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries
         run: cmake --build build --target samplepack_build oscairn_engine_core_build
+      - name: Package the desktop app (unsigned)
+        shell: bash
+        run: |
+          rm -rf build/package && mkdir -p build/package
+          cp -R build/hosts/standalone/app build/package/Oscairn
+          (cd build/package && 7z a -tzip ../oscairn-windows-x86_64.zip Oscairn > /dev/null)
+          ls -la build/package/Oscairn
+      - name: Keep the desktop app
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscairn-windows-x86_64
+          path: build/oscairn-windows-x86_64.zip
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
@@ -522,12 +536,90 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure -R '^clap-host-rust'
 
+  worker-replay:
+    # #23 stage 2: the plugin worker against the deleted C++ worker's recorded vectors (core/engine/tests/worker-vectors,
+    # worker-vectors), with the engine's transcript recorder built in (OSCAIRN_WORKER_TRANSCRIPT): the worker tests record,
+    # and worker-vectors-record makes new vectors from them, kept as the artifact worker-vectors-<os> (for a reviewed change
+    # of behavior). Windows builds what the windows job does of the plugin host (OSCAIRN_POSIX_HOST off).
+    name: worker vectors (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libsndfile1-dev libsamplerate0-dev python3-jsonschema
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Install Ninja (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v ninja || choco install ninja -y --no-progress
+      - name: Install Rust 1.95.0 (samplepack's pinned release)
+        shell: bash
+        run: tools/install-rust.sh
+      - name: Build
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON
+          cmake --build build
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+      - name: Keep the recorded worker vectors
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-vectors-${{ matrix.os }}
+          path: build/worker-vectors
+          if-no-files-found: ignore
+      # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): built beside the C++
+      # one, its transcripts of the recorded tests compared with the C++ host's (tools/worker-host-compare.sh), and the whole
+      # suite of that build run with it (worker-vectors-record left out: it records the C++ host's vectors).
+      - name: Build with the Rust worker host
+        if: runner.os != 'Windows'
+        run: |
+          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
+          cmake --build build-rust
+      - name: Build with the Rust worker host (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
+          cmake --build build-rust
+      - name: Compare the C++ and the Rust worker host
+        shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export PYTHON=python TESTS="worker-host worker-service"
+          tools/worker-host-compare.sh build build-rust worker-host-compare ${TESTS:-}
+      - name: Test with the Rust worker host
+        run: ctest --test-dir build-rust --output-on-failure -j3 -E 'worker-vectors-record'
+      - name: Keep the compared transcripts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-host-compare-${{ matrix.os }}
+          path: worker-host-compare
+          if-no-files-found: ignore
+
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm]
+    needs: [changes, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, clap-host-replay-arm, worker-replay]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped

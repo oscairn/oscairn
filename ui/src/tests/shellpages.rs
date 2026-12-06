@@ -76,14 +76,14 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     f.reply(&r, json!({"result": super::pages::param_list()}));
     let r = next(&mut f, "params.get");
     f.reply(&r, json!({"result": {"values": [{"node": 2, "param": 1, "value": 0.25}]}}));
-    // The filter by name (Cutoff, Resonance, Type) is one run, in the filter's order: Type first.
-    assert_eq!(tiles(&ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["Type", "Cutoff", "Resonance", "Bypass"]);
+    // A plugin without a layout file: the compact list, a row each in the plugin's priority order (#509).
+    assert_eq!(tiles(&ui).iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["Resonance", "Cutoff", "Type", "Bypass"]);
     // A change from the engine shows (the shell subscribed to params.changed on opening).
     f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "params.changed", "params": {"changes": [{"node": 2, "param": 1, "kind": "value", "value": 0.5}]}})));
     f.pump();
     std::thread::sleep(Duration::from_millis(30)); // shown a frame later (changes within a frame are one update)
     f.screen.frame();
-    assert_eq!(tiles(&ui)[2], ("Resonance".to_string(), "0.5".to_string()));
+    assert_eq!(tiles(&ui)[0], ("Resonance".to_string(), "0.5".to_string()));
     // Cancel: back to the chain, and params.changed let go.
     shell::act(Action::Cancel(None)); // the cursor was never put on a tile: back at once
     assert_eq!(ui.get_screen(), 5);
@@ -269,7 +269,7 @@ fn a_session_resync_reads_the_page_values_again() {
     shell::act(Action::Confirm(None));
     settle(&mut f);
     assert_eq!((ui.get_screen(), title(&ui)), (7, "Keys › Insert effects › Chorus".to_string()));
-    assert_eq!(tiles(&ui)[2], ("Resonance".to_string(), "0.25".to_string()));
+    assert_eq!(tiles(&ui)[0], ("Resonance".to_string(), "0.25".to_string()));
     // A `session.resync` (the engine's parameter-change history wrapped, or a pending command dropped:
     // docs/control-protocol.md) means the page's values may be stale: it reads them again, as an Undo
     // does, in requests of at most 128, and the page shows what came back.
@@ -311,7 +311,7 @@ let mut asked: Vec<usize> = Vec::new();
     assert!(!asked.is_empty(), "a session.resync with the page shown asked for its values again: nothing came");
     let shown: usize = super::pages::param_list()["parameters"].as_array().unwrap().iter().filter(|p| p["flags"].as_u64().unwrap_or(0) & 4 == 0).count(); // FLAG_HIDDEN
     assert_eq!(asked.iter().sum::<usize>(), shown, "every parameter of the page asked again");
-    assert_eq!(tiles(&ui)[2], ("Resonance".to_string(), "0.75".to_string()), "the value read again is shown");
+    assert_eq!(tiles(&ui)[0], ("Resonance".to_string(), "0.75".to_string()), "the value read again is shown");
     // Back on the chain (the page gone, params.changed let go): a resync asks nothing.
     shell::act(Action::Cancel(None));
     settle(&mut f);

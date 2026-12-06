@@ -70,6 +70,14 @@ void sceneTransition(V s,Scene& scene){
     auto pick=[&](const char* key,const auto& names){const auto name=text(field(s,key));const auto at=std::find(names.begin(),names.end(),name);if(at==names.end())bad("invalid scene "+std::string(key));return int(at-names.begin());};
     scene.curve=Scene::Curve(pick("curve",sceneCurves));scene.launch=Scene::Launch(pick("launch",sceneLaunches));
 }
+// The tempo a scene sets, if any (issue #471): tempo, and for a ramp its tempoLength (seconds, or
+// negative for beats) and tempoCurve.
+void sceneTempo(V s,Scene& scene){
+    if(member(s,"tempo")){scene.tempo=number(field(s,"tempo"));if(*scene.tempo<1 || *scene.tempo>1000)bad("invalid scene tempo");
+        if(member(s,"tempoLength"))scene.tempoLength=number(field(s,"tempoLength"));
+        if(scene.tempoLength!=0){const auto name=text(field(s,"tempoCurve"));const auto at=std::find(tempoCurves.begin(),tempoCurves.end(),name);if(at==tempoCurves.end())bad("invalid scene tempo curve");scene.tempoCurve=Transport::TempoCurve(at-tempoCurves.begin());}}
+    else if(member(s,"tempoLength") || member(s,"tempoCurve"))bad("a scene tempo change needs a tempo");
+}
 // A wire as a scene names it, its ends through `node` (a key to a node).
 template<class Node> WireRef wireRef(V r,Node&& node){
     const auto kind=text(field(r,"kind"));if(kind!="audio" && kind!="notes")bad("invalid scene wire kind");
@@ -785,7 +793,8 @@ Control::PerformanceInfo Session::writeDocument(const std::string& directory,Per
             for(const auto& m:s.wires)if(here(m.wire))mixes.push_back("{"+ref(m.wire)+",\"level\":"+numeric(m.level)+",\"pan\":"+numeric(m.pan)+",\"mute\":"+(m.mute?"true":"false")+",\"solo\":"+(m.solo?"true":"false")+'}');
             for(const auto& v:s.values)if(keys.count(v.at.node))values.push_back("{\"node\":"+quote(keys.at(v.at.node))+",\"param\":"+std::to_string(v.at.param)+",\"value\":"+numeric(v.value)+'}');
             for(const auto& [m,v]:s.macros)sc.push_back("{\"control\":"+std::to_string(m)+",\"value\":"+numeric(v)+'}');
-            scenes.push_back("{\"id\":"+std::to_string(s.id)+",\"name\":"+quote(s.name)+",\"scope\":"+join(scope)+",\"glide\":"+std::to_string(s.glide)+",\"curve\":"+quote(sceneCurves[size_t(s.curve)])+",\"launch\":"+quote(sceneLaunches[size_t(s.launch)])+",\"off\":"+join(off)+",\"offWires\":"+join(offWires)+",\"parts\":"+join(sp)+",\"wires\":"+join(mixes)+",\"values\":"+join(values)+",\"controls\":"+join(sc)+",\"master\":"+masterText(s.masterLevel,s.masterPan)+'}');
+            scenes.push_back("{\"id\":"+std::to_string(s.id)+",\"name\":"+quote(s.name)+",\"scope\":"+join(scope)+",\"glide\":"+std::to_string(s.glide)+",\"curve\":"+quote(sceneCurves[size_t(s.curve)])+",\"launch\":"+quote(sceneLaunches[size_t(s.launch)])+",\"off\":"+join(off)+",\"offWires\":"+join(offWires)+",\"parts\":"+join(sp)+",\"wires\":"+join(mixes)+",\"values\":"+join(values)+",\"controls\":"+join(sc)+",\"master\":"+masterText(s.masterLevel,s.masterPan)
+                +(s.tempo?",\"tempo\":"+numeric(*s.tempo)+(s.tempoLength?",\"tempoLength\":"+numeric(s.tempoLength)+",\"tempoCurve\":"+quote(tempoCurves[size_t(s.tempoCurve)]):std::string()):std::string())+'}');
         }
         // Physical controls' overrides, while what they name is here.
         std::vector<std::string> assigned;
@@ -900,6 +909,12 @@ void Session::openPerformance(const std::string& directory) {
     // Prepared ahead (RFC 0021), the cue only publishes it; another one prepared is let go first.
     auto prepared=std::move(prepared_);preparedOpportunistic_=false;
     if(prepared && (fresh_ || prepared->root!=root || prepared->stamp!=stamp(root)))prepared.reset(); // a fresh load reads its own
+    // Issue 475: the further entries are the list the UI gave, nearest first; the open takes the
+    // first that matches it, so a switch back is no slower than the next slot. The rest were prepared
+    // for the open that was: they go, and the UI names the new neighbors.
+    if(!prepared)for(auto it=preparedMore_.begin();it!=preparedMore_.end();++it)
+        if(!fresh_ && (*it)->root==root && (*it)->stamp==stamp(root)){prepared=std::move(*it);preparedMore_.erase(it);break;}
+    preparedMore_.clear();
     // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
     if(prepared && std::any_of(prepared->held.begin(),prepared->held.end(),[&](const auto& h){return unsaved() || edited_.count(h.first) || !nodes_.count(h.first);}))prepared.reset();
     // Issue 330 (C): what it lets go while it sounds fades out first (the memory case too, which was a cut of about 1 ms on the
@@ -1177,7 +1192,13 @@ void Session::unfade() { graph_.setLiveGain(releaseSlot,1);graph_.unfade(release
 
 // Plays a Performance prepared ahead at the next loadPerformance of the same folder. One that
 // would not fit beside what plays now is not prepared (false): it loads at the cue, as a cut.
+// A single prepare is the whole list (issue 475): the further entries prepared ahead go with it.
 bool Session::preparePerformance(const std::string& directory) {
+    preparedMore_.clear();
+    return prepareNext(directory);
+}
+
+bool Session::prepareNext(const std::string& directory) {
     // The one prepared already, unchanged since, is kept: preparing it again would only read it again.
     if(prepared_ && !directory.empty() && prepared_->root==performanceRoot(directory) && prepared_->stamp==stamp(prepared_->root))return !preparedOpportunistic_;
     prepared_.reset();preparedOpportunistic_=false;
@@ -1194,6 +1215,85 @@ bool Session::preparePerformance(const std::string& directory) {
     prepared_=readTaking(root,false,false,0,shares);preparedOpportunistic_=opportunistic;
     graph_.reserveIds(*prepared_->next); // so plugins added meanwhile cannot take its IDs
     return !opportunistic;
+}
+
+// Several Performances prepared ahead at once (issue 475), the list the UI gives, nearest first: the
+// first is the committed next entry (prepareNext), the rest are held as opportunistic data. The list
+// is the neighbor set, so an entry it does not name is no longer a neighbor and is let go; one it
+// names and that is already held is kept, not read again. An entry that would not fit beside what is
+// committed and the entries held so far is not prepared, nor any after it (the list stays a prefix of
+// the neighbors, nearest first). Returns, for each, whether it is held prepared.
+std::vector<bool> Session::preparePerformances(const std::vector<std::string>& directories) {
+    std::vector<bool> held(directories.size(),false);
+    size_t first=directories.size();
+    for(size_t i=0;i<directories.size();++i)if(!directories[i].empty()){first=i;break;}
+    if(first==directories.size()){preparePerformance({});return held;} // nothing named: nothing is held
+    // Entries the list no longer names go before anything is read, so the old and the new are never held together.
+    std::set<fs::path> named;
+    for(size_t i=first+1;i<directories.size();++i){std::error_code e;if(auto r=fs::canonical(directories[i],e);!e)named.insert(r);}
+    std::erase_if(preparedMore_,[&](const auto& p){return !named.count(p->root);});
+    const auto firstRoot=performanceRoot(directories[first]);
+    // The first is the committed next entry: kept when it is already held unchanged, else read again.
+    if(!prepared_ || prepared_->root!=firstRoot || prepared_->stamp!=stamp(firstRoot))prepareNext(directories[first]);
+    held[first]=prepared_ && prepared_->root==firstRoot;
+    // The rest, in the list's order; one already held is kept where it is, not read again.
+    std::vector<std::unique_ptr<Prepared>> keep;
+    uint64_t kept=0; // the memory of those kept so far
+    bool fits=true; // once one does not fit, the ones after it are not prepared either
+    for(size_t i=first+1;i<directories.size();++i){
+        if(directories[i].empty())continue;
+        try{
+            const auto root=performanceRoot(directories[i]);
+            if(held[first] && root==firstRoot){held[i]=true;continue;} // the same Performance as the next entry: held there
+            if(std::any_of(keep.begin(),keep.end(),[&](const auto& p){return p->root==root;})){held[i]=true;continue;} // named twice
+            auto it=std::find_if(preparedMore_.begin(),preparedMore_.end(),[&](const auto& p){return p->root==root && p->stamp==stamp(root);});
+            if(it!=preparedMore_.end()){kept+=preparedMemory(**it);keep.push_back(std::move(*it));preparedMore_.erase(it);held[i]=true;continue;}
+            if(!fits)continue;
+            std::erase_if(preparedMore_,[&](const auto& p){return p->root==root;}); // read from a folder saved over since
+            auto p=prepareMore(directories[i],kept);
+            held[i]=p!=nullptr;
+            if(!p)fits=false;
+            else{kept+=preparedMemory(*p);keep.push_back(std::move(p));}
+        }catch(const std::exception& e){std::fprintf(stderr,"oscairn: not prepared ahead: %s\n",e.what());} // a neighbor that cannot be read loads (and says why) at the cue
+    }
+    preparedMore_=std::move(keep);
+    evictOpportunistic(); // instances kept warm go first, as far as the entries need
+    for(size_t i=first;i<directories.size();++i)if(held[i])held[i]=performanceWarmth({directories[i]}).front(); // as eviction left them
+    return held;
+}
+
+// Reads one Performance into a prepared entry of its own (opportunistic), if the memory budget leaves
+// room beside what is committed, the next entry prepared to cut and `held` (the list's entries kept so
+// far). Without memory classes nothing bounds them: with a budget none is held, without one (tests) all.
+std::unique_ptr<Session::Prepared> Session::prepareMore(const std::string& directory,uint64_t held) {
+    const auto root=performanceRoot(directory);
+    Sharing shares;shares.share=sharesParts();
+    if(budget_.cpu>0){if(!memoryClasses())return nullptr;
+        shares=sharing(root.string());const auto& e=shares.estimate;
+        const auto used=reservedMemory(false)+budget_.margin+committedMemory()+(prepared_ && preparedOpportunistic_?preparedMemory():0)+held;
+        if(!e.fits || used+e.memory>budget_.device){std::fprintf(stderr,"oscairn: not prepared ahead: beside the open Performance and the entries held it would not fit; it opens at the cue\n");return nullptr;}}
+    auto p=readTaking(root,false,false,0,shares);
+    graph_.reserveIds(*p->next); // so plugins added meanwhile cannot take its IDs
+    return p;
+}
+
+// Whether each Performance is warm (issue 475): held prepared (prepared_ or preparedMore_), or the
+// open one, whose instances are resident while it plays. Only what an open would really reuse: an
+// entry whose folder was saved over since it was read is not warm (an open reads it again), and
+// neither is one named by no list. Read live, so it follows prepares and give-ups.
+std::vector<bool> Session::performanceWarmth(const std::vector<std::string>& directories) const {
+    std::vector<bool> warm;
+    for(const auto& d:directories){
+        if(d.empty()){warm.push_back(false);continue;}
+        std::error_code e;const auto root=fs::canonical(d,e);
+        if(e){warm.push_back(false);continue;}
+        bool held=opened_ && openRoot_==root;
+        std::error_code when;const auto now=fs::last_write_time(root/"performance.json",when);
+        if(!held && !when && prepared_ && prepared_->root==root && prepared_->stamp==now)held=true;
+        if(!held && !when)for(const auto& p:preparedMore_)if(p->root==root && p->stamp==now){held=true;break;}
+        warm.push_back(held);
+    }
+    return warm;
 }
 
 // Reads a Performance and loads its plugins with their state into a replacement graph, without
@@ -1640,7 +1740,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             const auto& all=next->host(at.node).parameters();if(std::none_of(all.begin(),all.end(),[&](const auto& p){return p.id==at.param;}))bad("unknown scene parameter");return at;};
         for(auto at:array(field(d,"sceneUntouched"),65536)){fields(at,{"node","param"});const auto p=parameterAt(at);if(std::find(untouched.begin(),untouched.end(),p)!=untouched.end())bad("duplicate untouched parameter");untouched.push_back(p);}
         for(auto s:array(field(d,"scenes"),256)){
-            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));
+            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));
             sceneTransition(s,scene);
             if(!scene.id || !sceneIds.insert(scene.id).second)bad("invalid or duplicate scene");
             scene.scope=sceneScope(field(s,"scope"));
@@ -1663,6 +1763,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             for(auto v:array(field(s,"values"),65536)){fields(v,{"node","param","value"});scene.values.push_back({parameterAt(v),number(field(v,"value"))});}
             for(auto c:array(field(s,"controls"),4096)){fields(c,{"control","value"});const auto v=number(field(c,"value"));if(v<0 || v>1)bad("invalid scene control value");scene.macros.push_back({integer(field(c,"control")),v});}
             std::tie(scene.masterLevel,scene.masterPan)=masterFrom(field(s,"master"));
+            sceneTempo(s,scene);
             nextScene=std::max(nextScene,scene.id+1);scenes.push_back(std::move(scene));
         }
         const auto selected=integer(field(d,"scene"));if(selected && !sceneIds.count(selected))bad("unknown selected scene");
@@ -1872,7 +1973,8 @@ void Session::open(Prepared& p,bool seamless,bool fades,const std::set<NodeId>& 
             catch(const std::exception& e){std::fprintf(stderr,"oscairn: an incoming shared sound not selected: %s\n",e.what());}
         p.claimed.sounds.clear();
         nodes_.swap(p.names);stateOf_.swap(p.states);observed_.swap(observed);parts_.swap(p.parts);wires_.swap(wires);disabled_.swap(disabled);rungOut_.swap(rungOut);leaving_.swap(leaving);nextPart_=p.nextPart;nextWire_=p.nextWire;padMap_=p.pads;key_=p.key;masterLevel_=p.masterLevel;masterPan_=p.masterPan;roles_.swap(p.roles);notices_.swap(p.notices);heldPads_={};scenes_.swap(p.scenes);untouched_.swap(p.untouched);scene_=p.selectedScene;mappingScene_=p.mappingScene;transition_.reset();pendingScene_.reset();nextScene_=p.nextScene;macros_.swap(p.macros);assignments_.swap(p.assignments);unlinked_=p.unlinked;syncUnlinked();momentary_=p.momentary;polyAftertouch_.store(p.polyAftertouch);controls_.store(p.controls);nextMacro_=p.nextMacro;edited_.clear();pending_.clear();commandCount_=0;outputDrops_.clear();parameterRevisions_.clear();valueRevisions_.clear();staged_=false;
-        tempo_.store(p.tempo);clockSource_.store(p.clock);playing_.store(false);loaded_.swap(loaded);reused_+=p.reused;keptStates_+=p.kept;
+        // The Performance's tempo is the default; with keep-tempo (issue #471) a switch keeps the tempo now.
+        tempo_.store(keepTempo_ ? tempo_.load() : p.tempo);clockSource_.store(p.clock);playing_.store(false);loaded_.swap(loaded);reused_+=p.reused;keptStates_+=p.kept;
         ++revision_;sequence_+=2;history_.swap(history);
     });
     std::erase_if(loaded_,[&](const auto& l){return !graph_.contains(l.first);});
@@ -2420,8 +2522,8 @@ Control::Imported Session::importPerformance(const std::string& directory,const 
                 return x;};
             for(auto s:sceneList){
                 const auto fileId=integer(field(s,"id"));if(!sceneIds.count(fileId))continue;
-                fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master"});Scene scene;scene.id=sceneIds.at(fileId);
-                sceneTransition(s,scene);
+                fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=sceneIds.at(fileId);
+                sceneTransition(s,scene);sceneTempo(s,scene);
                 const auto name=text(field(s,"name"));scene.name=nextFree(name,takenScene);
                 if(scene.name!=name)notes.push_back("the scene "+name+" is "+scene.name+" here");
                 scene.scope=sceneScope(field(s,"scope"));

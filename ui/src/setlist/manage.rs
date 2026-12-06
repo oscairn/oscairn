@@ -18,6 +18,8 @@ pub enum MenuFor {
     Manage,
     /// The Performances offered to add.
     Offered,
+    /// The colors offered for a slot (the editor bar's Color).
+    SlotColor,
     /// The file chooser, open to export the setlist (the Library's, setlist.rs `choose_files`).
     Files,
 }
@@ -30,6 +32,8 @@ pub enum Ask {
     Tags,
     Description,
     RenameBank,
+    /// A slot's title (the editor bar's Title).
+    SlotTitle,
     /// A file's name, in the file chooser.
     FileName,
 }
@@ -39,6 +43,8 @@ pub enum Ask {
 pub enum Sure {
     DeleteSetlist,
     DeleteBank,
+    /// A copy onto a taken slot (the editor bar's Copy).
+    ReplaceSlot(usize, usize),
 }
 
 /// The management menu's entries.
@@ -67,9 +73,9 @@ mod entry {
 }
 
 /// The most banks a setlist holds (docs/setlist-format.md).
-const MAX_BANKS: usize = 100;
+pub(super) const MAX_BANKS: usize = 100;
 
-fn pages(doc: &mut Value) -> &mut Vec<Value> {
+pub(super) fn pages(doc: &mut Value) -> &mut Vec<Value> {
     doc["pages"].as_array_mut().expect("a setlist the screen shows has pages")
 }
 
@@ -124,10 +130,11 @@ impl Screen {
         self.menu = Some(("Manage".into(), vec![Item::sub("Setlist", setlist), Item::sub("Bank", bank), Item::sub("Slots", slot)], 0));
     }
 
-    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap was on.
+    /// The slot the menu acts on (its bank and place in it): the one under the cursor, else the last one the cursor or a tap
+    /// was on, in the bank shown (a bank turn leaves the last one behind).
     fn target(&self) -> Option<(usize, usize)> {
         let s = self.setlist.as_ref()?;
-        let index = self.slots.at.map(|a| s.first(self.page) + a).or(self.picked).filter(|i| *i < s.count())?;
+        let index = self.slots.at.map(|a| s.first(self.page) + a).or_else(|| self.picked()).filter(|i| *i < s.count())?;
         let (page, _) = s.find(index)?;
         Some((page, index - s.first(page)))
     }
@@ -135,8 +142,11 @@ impl Screen {
     /// The edit made to a copy of the document and saved; `place` is where the cursor goes when it is shown again.
     pub(super) fn save(&mut self, said: impl Into<String>, edit: impl FnOnce(&mut Value) -> Option<(usize, usize)>) {
         let Some(s) = self.setlist.as_ref() else { return };
-        // Remember the slot `current` steps from, to follow it (its Performance) once the edit is read again.
+        // Remember the slot `current` steps from, and what the slot opening and the one waiting pointed at, to follow them
+        // (their Performances) once the edit is read again.
         self.slot_was = self.current.and_then(|i| s.slot(i)).map(|x| x.id.clone());
+        self.opening_was = self.opening_at().and_then(|i| s.slot(i)).map(|x| x.id.clone());
+        self.queued_was = self.queued.and_then(|i| s.slot(i)).map(|x| x.id.clone());
         let mut doc = s.doc.clone();
         let place = edit(&mut doc);
         self.out.push((Request::Save(said.into(), place), "setlists.save", json!({"setlist": doc})));
@@ -155,6 +165,18 @@ impl Screen {
         }
         self.touched = 1;
         self.bar = self.bar.clear();
+        if self.banks {
+            // The banks screen follows the bank the edit left; a cursor on a button or a setting stays on it (as far from the
+            // rows' end as before, the banks above it having grown or shrunk), so Move up can be pressed again.
+            self.bank_at = self.page;
+            let count = self.bank_rows().len();
+            let banks_before = self.bank_row.count.saturating_sub(count - s.pages.len());
+            let at = match self.bank_row.at {
+                Some(at) if at >= banks_before => count - (self.bank_row.count - at),
+                _ => self.page,
+            };
+            self.bank_row = Cursor { count, ..self.bank_row }.to(at);
+        }
     }
 
     /// A choice in the management menu.
@@ -340,6 +362,16 @@ impl Screen {
                     Some((page, 0))
                 });
             }
+            Some(Ask::SlotTitle) => {
+                let Some(index) = self.color_at.take().filter(|i| self.setlist.as_ref().is_some_and(|s| s.slot(*i).is_some_and(|t| !t.empty))) else { return };
+                let Some(s) = self.setlist.as_ref() else { return };
+                let Some((page, _)) = s.find(index) else { return };
+                let at = index - s.first(page);
+                self.save("Title saved.", |d| {
+                    manage::slots(d, page)[at]["label"] = json!(text);
+                    Some((page, at))
+                });
+            }
             Some(Ask::FileName) => {
                 // The file's name to save as: the chooser shows it so "Save here" writes it.
                 if let Some(name) = (!text.is_empty()).then(|| text.to_string()) {
@@ -376,6 +408,11 @@ impl Screen {
                 self.out.push((Request::Delete(name), "library.delete", json!({"id": id})));
             }
             (Some(Sure::DeleteBank), Some(_)) => self.delete_bank(),
+            (Some(Sure::ReplaceSlot(from, to)), Some(s)) => {
+                let (Some((p1, _)), Some((p2, _))) = (s.find(from), s.find(to)) else { return };
+                let (i1, i2) = (from - s.first(p1), to - s.first(p2));
+                self.copy_into(p1, i1, p2, i2);
+            }
             _ => {}
         }
     }

@@ -1,0 +1,15 @@
+# The LV2 host's URID map (core/lv2-host/Urids.h) in Rust: the same string to ID assignments, the
+# map/unmap a plugin calls as extern "C" functions that never unwind, serialized by a Mutex as the
+# C++'s std::mutex. No crates, so it builds offline. The C++ stays (Host.cpp, Patch.h, StateBridge.h
+# still use it); tests/differential.rs runs the same script through both (tests/urid_oracle.cpp).
+[package]
+name = "oscairn-lv2-urids"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]

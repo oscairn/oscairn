@@ -319,7 +319,7 @@ sidebar and no footer.
   size, bold; the note (why a slot does not open) the small size, under the name. The bar's dropdowns
   and buttons are the title size.
 - **Without touch**, one cursor: pane 0 (E1 on a FANTOM-07) moves it along the setlist bar's four
-  stops, pane 1 (E6) over the slots, and each drops the other's. The VALUE dial and Up and Down walk
+  stops (five in editor mode, Edit before Previous, which opens the banks screen), pane 1 (E6) over the slots, and each drops the other's. The VALUE dial and Up and Down walk
   through both: up out of the first bank's first slot is the bar's last stop, down past it the slots
   again, and up out of the bar's first stop is the top bar. A stop that is off can hold the cursor;
   a press on it does nothing. **DEC and INC** turn the bank, as Previous and Next do (nothing opens,
@@ -343,8 +343,9 @@ sidebar and no footer.
   menu of three submenus: **Setlist** (New setlist..., Rename..., Tags..., Color, Duplicate, Delete...), **Bank** (New bank,
   Rename..., Move earlier, Move later, Delete...) and **Slots** (Add a Performance..., Add an empty slot, Move up, Move down,
   Remove). Names and tags are asked on the keyboard, a delete of a setlist or of a bank that holds slots is asked first. Slot
-  entries act on the slot under the cursor, else the last one the cursor or a tap was on; Add puts the Performance (chosen by name
-  from the library's) last in the bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
+  entries act on the slot under the cursor, else the last one the cursor or a tap was on in the bank shown (a bank turn leaves
+  it behind, and no slot of another bank is acted on); Add puts the Performance (chosen by name from the library's) last in the
+  bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
   show is lost), saves it whole with `setlists.save`, then asks for the setlists and the setlist again and shows it with the cursor
   where the edit left it; a new setlist is a save of a document with no id and one empty bank, a duplicate is `library.copy`, a
   delete `library.delete`; an engine refusal is said in the top bar. Adding a Performance to a setlist from the Library
@@ -693,6 +694,27 @@ as proportions of the width, not fixed pixels.
 - **Missing from the engine:** nothing found that the JUCE page uses in process and has no
   request: every setting above has one. (The sound picker and plugin insertion go through the
   JUCE app's own scanner and library views, not tried here.)
+
+## The bar of what the screen's knobs do
+
+`ui/slint/knobbar.slint`, `ScreenKnobs` in `ui/src/shell.rs`: a bar along one edge of the screen
+that names what each of the device's screen knobs (the knobs or encoders beside the display) does on
+the screen shown, so the player never has to guess. The profile's top-level `screenKnobs` says how
+many there are and which edge the bar sits on (the FANTOM-07's six under the screen, `bottom`; the
+Kick's four at the right, `right`); a profile without it shows no bar, as a computer does. It is a
+display, not a touch target: the knobs are the device's own, and the dial scrolls the lists with a
+border cursor. The screens end where it begins (the shell's `content-bottom` and `content-right`), so
+it hides no footer: along the foot it is one compact line of its type (`Theme.footer(true)`), down the
+right edge a touch target wide.
+
+Each screen fills it: the Library, the Settings lists, the Setlist and the Controls show the up and
+down arrows above the knobs that scroll their lists and nothing above the unused ones; a parameter
+page (the generated editor) names the parameter each knob would change and the value it has now,
+live; a screen with nothing for the knobs to do leaves every knob blank (never a dash). The bar is
+drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
+
+Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements,
+the labels per screen at both placements, and a parameter page's name and live value).
 
 ## Library
 

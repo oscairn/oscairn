@@ -4,13 +4,27 @@ endif()
 add_executable(oscairn_engine_host)
 set_target_properties(oscairn_engine_host PROPERTIES OUTPUT_NAME "oscairn-engine")
 target_sources(oscairn_engine_host PRIVATE main.cpp)
+# The scanner is POSIX's until RFC 0041 step 9: without it the engine lists no plugin's presets in a helper.
+set(engine_scan "")
+if(TARGET oscairn-plugin-scan)
+    set(engine_scan "$<TARGET_FILE:oscairn-plugin-scan>")
+endif()
 target_compile_definitions(oscairn_engine_host PRIVATE
     OSCAIRN_PLUGIN_DIR="$<TARGET_FILE_DIR:oscairn_step_sequencer>"
     OSCAIRN_PLUGIN_WORKER_PATH="$<TARGET_FILE:oscairn-plugin-worker>"
-    OSCAIRN_PLUGIN_SCAN_PATH="$<TARGET_FILE:oscairn-plugin-scan>")
-target_link_libraries(oscairn_engine_host PRIVATE oscairn_audio_host oscairn_host_process)
+    OSCAIRN_PLUGIN_SCAN_PATH="${engine_scan}")
+if(WIN32)
+    # The lease (hosts/process) is flock's; the stop event and the socket pair are the transport's and the system's.
+    target_link_libraries(oscairn_engine_host PRIVATE oscairn_audio_host oscairn_control_socket oscairn_local_transport)
+    target_link_options(oscairn_engine_host PRIVATE /STACK:8388608) # Linux's 8 MiB main stack, as core's executables
+else()
+    target_link_libraries(oscairn_engine_host PRIVATE oscairn_audio_host oscairn_host_process)
+endif()
 add_dependencies(oscairn_engine_host oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 install(TARGETS oscairn_engine_host RUNTIME DESTINATION bin)
+if(NOT OSCAIRN_POSIX_HOST) # RFC 0041: the timing tool, the Python tests and the pump test are POSIX's (sockets, unistd.h)
+    return()
+endif()
 
 # The engine's audio timing over an interval, from its socket (tools/engine-timing): plain C++, no
 # the audio libraries, installed with the engine.

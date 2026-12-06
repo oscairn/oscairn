@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Plugin worker processes (RFC 0010): the block shared between the engine and a worker,
-// cross-process wait/wake, and the control-socket encoding. Internal to oscairn_plugin_host.
+// Plugin worker processes (RFC 0010; the worker is core/engine/rust/src/worker): the block shared between the engine and
+// a worker, cross-process wait/wake, and the control-socket encoding. Internal to oscairn_plugin_host.
 #pragma once
 #include <kick_clap/Host.h>
 #include "oscairn/realtime.h"
@@ -145,13 +145,38 @@ namespace oscairn::worker
         std::string str() { const auto n = u32(); need(n); std::string v = data.substr(at, n); at += n; return v; }
         void bytes(void* p, size_t n) { need(n); std::memcpy(p, data.data() + at, n); at += n; }
     };
+    // A node's description as the worker writes it (worker/mod.rs's describe): its ports, their channels, its parameters.
+    inline uint32_t channels(const std::vector<kick::clap::Port>& ports) { uint32_t n = 0; for(const auto& p : ports) n += p.channels; return n; }
+    inline std::vector<kick::clap::Port> readPorts(Reader& r)
+    {
+        std::vector<kick::clap::Port> ports(r.count(16));
+        for(auto& p : ports) { p.id = r.u32(); p.name = r.str(); p.channels = r.u32(); p.flags = r.u32(); }
+        return ports;
+    }
+    inline std::vector<kick::clap::Parameter> readParameters(Reader& r)
+    {
+        std::vector<kick::clap::Parameter> parameters(r.count(84));
+        for(auto& p : parameters)
+        {
+            p.id = r.u32(); p.name = r.str(); p.module = r.str(); p.minimum = r.f64(); p.maximum = r.f64(); p.defaultValue = r.f64(); p.flags = r.u32(); p.widget = r.u32(); p.priority = r.u32(); p.rangeHigh = r.u32(); p.group = r.u32(); p.role = r.u32();
+            p.view = r.u32(); p.field = r.u32(); p.index = r.u32();
+            const auto routings = r.u32();
+            if(routings > 128) throw std::runtime_error("Worker sent too many algorithms");
+            p.algorithms.resize(routings);
+            for(auto& a : p.algorithms) for(auto& b : a) b = r.u8();
+            const auto seconds = r.u32();
+            if(seconds > 128) throw std::runtime_error("Worker sent too many times");
+            p.seconds.resize(seconds);
+            for(auto& s : p.seconds) s = r.f64();
+        }
+        return parameters;
+    }
     // Throw on a closed or failed socket; receive enforces maxBytes.
     void send(int socket, const std::string& message);
     // A reply that did not come within the socket's timeout: the worker is alive but late.
     struct WorkerTimeout : std::runtime_error { WorkerTimeout() : std::runtime_error("Plugin worker did not answer in time") {} };
     std::string receive(int socket, size_t maxBytes = 64u << 20); // throws WorkerTimeout, or runtime_error when the connection is gone
     void sendDescriptor(int socket, int fd);
-    int receiveDescriptor(int socket);
     // A wait on a word the other process wakes (the doorbell's ring, a block's done): the futex or address wait, which reach
     // another process on Linux and macOS; on Windows through the pair's event, as WaitOnAddress is one process's.
     bool waitShared(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout, void* event) noexcept;
@@ -169,14 +194,8 @@ namespace oscairn::worker
     void* newEvent() noexcept;                          // auto-reset; null: not made
     void closeHandle(int handle) noexcept;
     inline void* handleOf(int handle) noexcept { return reinterpret_cast<void*>(intptr_t(handle)); }
-    // A worker's crash as its exit status and back: the status Windows gives the exception, and the signal it is on POSIX.
-    unsigned long crashStatus(int signal) noexcept;
+    // A worker's crash, its exit status (the status Windows gives the exception) read back as the signal it is on POSIX.
     int crashSignal(unsigned long status) noexcept; // 0: not a crash
-    int connectEngine(const char* path);            // the worker's end, its command line's path
     double secondsPerCycle() noexcept;              // QueryThreadCycleTime's and QueryProcessCycleTime's; measured at the first call (5 ms)
 #endif
-
-    // The worker process: hosts the plugins loaded into it and their effect contexts, serving control
-    // requests on `socket`, every node's blocks rendered by one audio thread.
-    int run(int socket);
 }

@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Setlist's editor mode (issue #353): the top bar's Edit turns it on, the editor bar shows along the bottom, and a tap or
 //! ENTER on a slot selects it instead of opening its Performance. An empty slot opens the Performance picker (the list the
-//! Manage menu's "Add a Performance" offers) and takes the one chosen; a filled one is deleted (made empty) or moved: Move armed,
-//! the next slot chosen (also on another bank) takes it, and a taken slot swaps. Edits save the whole document as Manage's do.
-//! Not built yet: Copy, Color, Title, the banks screen and the Library-like picker (#353).
+//! Manage menu's "Add a Performance" offers) and takes the one chosen; a filled one is deleted (made empty), moved or copied:
+//! Move and Copy armed, the next slot chosen (also on another bank) takes it, a taken slot swaps for Move and is replaced for
+//! Copy only after a question. Color and Title change the slot itself. Edits save the whole document as Manage's do.
+//! Not built yet: the Library-like picker (#353).
 
 use super::*;
 use crate::library::setlist::MAX_SLOTS;
 
-/// The editor bar's stops: Add slot, Delete, Move, Done.
-pub const STOPS: usize = 4;
+/// The editor bar's stops: Add slot, Delete, Move, Copy, Color, Title, Done.
+pub const STOPS: usize = 7;
 
 impl Screen {
-    /// The slot an edit acts on, as its index in the setlist: the one under the cursor, else the last one selected.
+    /// The slot an edit acts on, as its index in the setlist: the one under the cursor, else the last one selected, in the
+    /// bank shown (a bank turn leaves the last one behind).
     pub(super) fn target_index(&self) -> Option<usize> {
         let s = self.setlist.as_ref()?;
-        self.slots.at.map(|a| s.first(self.page) + a).or(self.picked).filter(|i| *i < s.count())
+        self.slots.at.map(|a| s.first(self.page) + a).or_else(|| self.picked()).filter(|i| *i < s.count())
     }
 
     pub fn toggle_editor(&mut self) {
@@ -32,9 +34,9 @@ impl Screen {
         self.editing
     }
 
-    /// EXIT in editor mode leaves an armed Move, then editor mode.
+    /// EXIT in editor mode leaves an armed Move or Copy, then editor mode.
     pub fn back_editor(&mut self) {
-        if self.moving.take().is_none() {
+        if self.moving.take().is_none() && self.copying.take().is_none() {
             self.leave_editor();
         }
         self.show();
@@ -43,6 +45,7 @@ impl Screen {
     pub(super) fn leave_editor(&mut self) {
         self.editing = false;
         self.moving = None;
+        self.copying = None;
         self.add_at = None;
         self.ed = self.ed.clear();
         if self.touched == 2 {
@@ -61,7 +64,10 @@ impl Screen {
                 stop(0, "Add slot", count < MAX_SLOTS),
                 stop(1, "Delete", target.is_some()),
                 stop(2, if self.moving.is_some() { "Moving..." } else { "Move" }, filled || self.moving.is_some()),
-                stop(3, "Done", true),
+                stop(3, if self.copying.is_some() { "Copying..." } else { "Copy" }, filled || self.copying.is_some()),
+                stop(4, "Color", filled),
+                stop(5, "Title", filled),
+                stop(6, "Done", true),
             ]
         } else {
             vec![]
@@ -84,14 +90,17 @@ impl Screen {
         self.ed = if self.ed.at.is_none() { self.ed.to(0) } else { self.ed.moved(by) };
     }
 
-    /// A slot chosen in editor mode (a tap, or ENTER with `enter`): it takes an armed Move, an empty one opens the picker, a
-    /// filled one is only selected (ENTER then goes on to the editor bar).
+    /// A slot chosen in editor mode (a tap, or ENTER with `enter`): it takes an armed Move or Copy, an empty one opens the
+    /// picker, a filled one is only selected (ENTER then goes on to the editor bar).
     pub(super) fn edit_slot(&mut self, index: usize, enter: bool) {
         let Some(s) = self.setlist.as_ref() else { return };
         let Some((page, slot)) = s.find(index) else { return };
         let (at, empty) = (index - s.first(page), slot.empty);
         if let Some(from) = self.moving.take() {
             return self.move_slot(from, index);
+        }
+        if let Some(from) = self.copying.take() {
+            return self.copy_slot(from, index);
         }
         if empty {
             return self.picker(page, at);
@@ -133,6 +142,32 @@ impl Screen {
         });
     }
 
+    /// The slot `from` copied to `to`: the original stays as it is, an empty target takes the copy, a taken one is replaced
+    /// only after a question (nothing is swapped back).
+    fn copy_slot(&mut self, from: usize, to: usize) {
+        if from == to {
+            return;
+        }
+        let Some(s) = self.setlist.as_ref() else { return };
+        let (Some((p1, _)), Some((p2, _))) = (s.find(from), s.find(to)) else { return };
+        let (i1, i2) = (from - s.first(p1), to - s.first(p2));
+        if s.slot(to).is_some_and(|t| t.empty) {
+            return self.copy_into(p1, i1, p2, i2);
+        }
+        let name = self.title(to);
+        self.notice = Some((format!("Replace {name}?"), "The slot there is replaced by the copy. The original stays.".into(), vec!["Copy".into(), "Cancel".into()]));
+        self.notice_for = Some(manage::Sure::ReplaceSlot(from, to));
+    }
+
+    /// The copy itself, once a taken target has been agreed to.
+    pub(super) fn copy_into(&mut self, p1: usize, i1: usize, p2: usize, i2: usize) {
+        self.save("Slot copied.", |d| {
+            let slot = manage::slots(d, p1)[i1].clone();
+            manage::slots(d, p2)[i2] = slot;
+            Some((p2, i2))
+        });
+    }
+
     /// A press on the editor bar's stop `stop`.
     pub(super) fn press_editor(&mut self, stop: usize) {
         let Some(s) = self.setlist.as_ref() else { return };
@@ -149,6 +184,7 @@ impl Screen {
             // A filled slot is emptied (the others keep their numbers); an empty one, such as one just added, is removed.
             (1, Some((_, p, i, empty))) => {
                 self.moving = None;
+                self.copying = None;
                 self.save(if empty { "Slot deleted." } else { "Slot emptied." }, |d| {
                     let list = manage::slots(d, p);
                     if !empty {
@@ -161,13 +197,54 @@ impl Screen {
             }
             (2, _) if self.moving.is_some() => self.moving = None,
             (2, Some((index, _, _, false))) => {
+                self.copying = None;
                 self.moving = Some(index);
                 self.say("Choose the slot to move it to.");
             }
-            (3, _) => self.leave_editor(),
+            (3, _) if self.copying.is_some() => self.copying = None,
+            (3, Some((index, _, _, false))) => {
+                self.moving = None;
+                self.copying = Some(index);
+                self.say("Choose the slot to copy it to.");
+            }
+            (4, Some((index, _, _, false))) => {
+                self.moving = None;
+                self.copying = None;
+                self.color_at = Some(index);
+                self.menu_for = manage::MenuFor::SlotColor;
+                self.menu = Some(("Color".into(), self.slot_colors(index), 0));
+            }
+            (5, Some((index, _, _, false))) => {
+                self.moving = None;
+                self.copying = None;
+                self.color_at = Some(index);
+                self.ask(manage::Ask::SlotTitle, "Slot title", &self.title(index));
+            }
+            (6, _) => self.leave_editor(),
             _ => {}
         }
         self.show();
+    }
+
+    /// The colors a slot can be given: None, then the nine (as the Manage menu's Color).
+    fn slot_colors(&self, index: usize) -> Vec<Item> {
+        let current = self.setlist.as_ref().and_then(|s| s.slot(index)).map_or("", |t| t.color.as_str());
+        let mut colors = vec![Item::ticked("None", 0, current.is_empty())];
+        colors.extend(crate::library::actions::COLORS.iter().enumerate().map(|(i, (name, hex))| Item::ticked(*name, i + 1, current == *hex)));
+        colors
+    }
+
+    /// A color chosen for the slot the menu was opened for: the one named, or None for no color of its own.
+    pub(super) fn slot_color(&mut self, row: usize) {
+        let Some(index) = self.color_at.take() else { return };
+        let Some(color) = (row == 0).then_some("").or_else(|| crate::library::actions::COLORS.get(row - 1).map(|c| c.1)) else { return };
+        let Some(s) = self.setlist.as_ref() else { return };
+        let Some((page, _)) = s.find(index) else { return };
+        let at = index - s.first(page);
+        self.save("Color saved.", |d| {
+            manage::slots(d, page)[at]["color"] = json!(color);
+            Some((page, at))
+        });
     }
 
     /// A tap on the editor bar's stop.

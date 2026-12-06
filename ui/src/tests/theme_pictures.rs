@@ -117,7 +117,8 @@ fn corner_run(s: &Shelf, x: usize, from_y: usize) -> usize {
         let p = px[y * w + x];
         (p.r, p.g, p.b)
     };
-    let bg = at(3, s.f.screen.h - 3);
+    // The page's background, just above the knob bar that now covers the window's foot (issue #473).
+    let bg = at(3, (s.f.screen.ui.get_content_bottom() as usize).saturating_sub(3));
     let y0 = (from_y..s.f.screen.h).find(|&y| at(x, y) != bg).expect("a box");
     let y1 = y0 + 24;
     let x0 = (0..=x).rev().find(|&xx| at(xx, y1) == bg).map_or(0, |xx| xx + 1);
@@ -217,7 +218,7 @@ fn polish_1_play_pictures() {
 // the thumb's middle are the thumb's color, not the track's or the lane's).
 #[test]
 fn the_scroll_thumb_corner_is_drawn_scaled() {
-    let mut s = super::owner::scene("scaled-thumb", 10);
+    let mut s = super::owner::scene("scaled-thumb", 40);
     let ui = s.ui();
     s.f.screen.frame();
     let t = ui.global::<crate::Theme>();

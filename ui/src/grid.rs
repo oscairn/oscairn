@@ -20,7 +20,7 @@ const MAX_LISTED: usize = 64;
 pub const SECTION_GAP: f32 = 6.;
 pub const TILE: f32 = 84.;
 pub const KNOB_EXTRA: f32 = 36.;
-const HEADING: f32 = 30.;
+pub const HEADING: f32 = 30.;
 /// The views' heights in touch mode (ParameterGrid.cpp build): envelope, LFO, filter, key map. The FM operator
 /// view has no fixed one: it is the top pane of a master and detail block that fills the area.
 const ENVELOPE: f32 = 180.;
@@ -650,6 +650,33 @@ fn master_block(out: &mut Laid, params: &[Param], members: &[usize], view: u64, 
     top + gap + detail_h(graph, per)
 }
 
+/// The generated editor as a compact list (#509): a row for each parameter of `groups`, `row` high and `gap` apart, in
+/// the plugin's priority order within each group, a group's heading over its rows (a heading is no row: the cursor
+/// passes it). A range's ends are a row each.
+pub fn list_layout(params: &[Param], groups: &[(String, Vec<usize>)], width: f32, row: f32, gap: f32, control_of: &dyn Fn(usize) -> Control) -> Laid {
+    let mut out = Laid::default();
+    let mut y = 0.;
+    for (heading, members) in groups {
+        if !heading.is_empty() {
+            out.headings.push((y, heading.replace('/', " › ")));
+            y += HEADING;
+        }
+        let mut members = members.clone();
+        by_priority(params, &mut members);
+        for param in members {
+            // shortcut: a range's ends are separate rows and may cross; a range row of its own when a plugin needs one.
+            let control = match control_of(param) {
+                Control::Range => Control::Slider,
+                c => c,
+            };
+            out.tiles.push(Tile { param, rect: Rect { x: 0., y, w: width, h: row }, control, linked: false, compact: false, stage: None });
+            y += row + gap;
+        }
+    }
+    out.height = (y - gap).max(0.);
+    out
+}
+
 /// What a row of knob tiles is as high as: a tile (84) and the knob's extra (36), as the pages' tiles with a knob.
 pub const KNOB_ROW: f32 = TILE + KNOB_EXTRA;
 
@@ -704,6 +731,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         cell: false,
         compact: false,
         op: -1,
+        default: false,
     }
 }
 

@@ -18,6 +18,13 @@
 //! the pages and tabs; a drag on the background scrolls. The shown tiles are published by priority
 //! (`controllers.view` `screen`), which the device's screen knobs play (engine side, RFC 0011).
 //! Values follow the engine (`params.changed`) except the one being changed.
+//!
+//! A plugin without a layout file that fits (the generated editor) is a compact list instead (#509, `lists`): a row per
+//! parameter (grid.rs `list_layout`) drawn by the shared list row, the headings over their rows. The dial and the left
+//! knob move the cursor over the rows, the right knob, left and right change the row's value; a tap chooses a row, a drag
+//! or a wheel changes it; Backspace puts the row back at the default the plugin reported, marked while the value
+//! differs from it (#511). A layout page's tile is marked the same way, and Backspace puts the cursor's tile back at
+//! the defaults. The engine is told the screen shows a list, so those knobs navigate rather than play.
 
 use crate::fm;
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
@@ -287,6 +294,9 @@ pub struct Screen {
     selected: HashMap<String, u64>,
     /// What the plugin declares of its pages and tabs, for the generated editor.
     declared: Option<tabs::Declared>,
+    /// The grid's own tests: the generated pages drawn on the grid a layout file's flowed elements use (`on_grid`).
+    #[cfg(test)]
+    grid: bool,
 }
 
 /// The most values a parameter has to be asked the text of all of them at once (a switch's or buttons'; a longer list's
@@ -306,7 +316,13 @@ impl Screen {
 
     pub fn open(&mut self, node: u64, name: &str) {
         let ui = self.ui.clone();
+        #[cfg(test)]
+        let grid = self.grid;
         *self = Screen { ui, node, name: name.into(), shared: false, coalesce: self.coalesce, ..Screen::new_detached() };
+        #[cfg(test)]
+        {
+            self.grid = grid;
+        }
         self.out.push((Request::List, "params.list", json!({"node": node})));
         self.show();
     }
@@ -362,6 +378,8 @@ impl Screen {
             generated: false,
             selected: HashMap::new(),
             declared: None,
+            #[cfg(test)]
+            grid: false,
         }
     }
 
@@ -522,6 +540,13 @@ impl Screen {
     /// The groups flowed on the grid, the placed controls at their cells of the layout's grid above them (a cell is the
     /// view's height over the grid's rows, never less than a tile: a page that does not fit scrolls).
     fn lay(&self, groups: &[(String, Vec<usize>)], placed: &[(usize, plugin_layout::Place)], width: f32, master: &grid::Master) -> grid::Laid {
+        if self.lists() {
+            let (row, gap) = self.ui.upgrade().map_or((22., 4.), |ui| {
+                let theme = ui.global::<crate::Theme>();
+                (theme.get_list_row(), theme.get_list_gap())
+            });
+            return grid::list_layout(&self.params, groups, width, row, gap, &|i| self.control(i));
+        }
         let mut flowed = grid::layout_with(&self.params, groups, width, self.gap, &|i| self.control(i), master);
         let Some(l) = self.picked.map(|k| &self.layouts[k]).filter(|_| !placed.is_empty()) else { return flowed };
         let (columns, rows) = (l.grid.0 as f32, l.grid.1 as f32);
@@ -554,6 +579,74 @@ impl Screen {
             flowed.tiles.splice(0..0, tiles);
         }
         flowed
+    }
+
+    /// The generated editor is a compact list (#509): no layout file is drawn. The dial and the left knob (pane 0) move
+    /// the cursor over its rows, the right knob (pane 1) changes the row's value; the engine is told the screen shows a
+    /// list, so those knobs navigate rather than play.
+    pub fn lists(&self) -> bool {
+        #[cfg(test)]
+        if self.grid {
+            return false;
+        }
+        self.picked.is_none()
+    }
+
+    /// For the grid's own tests (views, masters, every control kind): pages without a layout file drawn on the grid that
+    /// draws a layout file's flowed elements, as the generated editor was before it became a list (#509).
+    #[cfg(test)]
+    pub fn on_grid(mut self) -> Screen {
+        self.grid = true;
+        self
+    }
+
+    /// The right knob (or a wheel) on the cursor's row: its value `by` steps on, in a gesture that ends when the cursor
+    /// leaves the row. With no cursor, the first move shows it on the first row in view.
+    fn edit_row(&mut self, by: i32) {
+        let Some(k) = self.cursor else {
+            if self.strip.is_none() {
+                self.cursor = self.laid.tiles.iter().position(|t| t.rect.y >= self.scroll - 0.5);
+            }
+            return;
+        };
+        let Some(p) = self.param_of(k, 0).filter(|p| !p.readonly()) else { return };
+        if !self.gestures.contains(&p.id) {
+            self.end_gestures();
+            self.begin(p.id);
+        }
+        self.dial(k, 0, by);
+    }
+
+    /// Puts the cursor's tile back at the default the plugin reported (`params.list` `defaultValue`), through the same
+    /// `params.set` an edit sends (#511). A read-only parameter, and one already at its default, are left alone; a
+    /// range's two ends are each put back.
+    fn reset_tile(&mut self) {
+        let Some(k) = self.cursor else { return };
+        let Some(t) = self.laid.tiles.get(k) else { return };
+        let low = self.params[t.param].clone();
+        let high = if t.control == Control::Range { self.high(&low).cloned() } else { None };
+        for p in high.into_iter().chain(std::iter::once(low)) {
+            let to = default_of(&p);
+            if !p.readonly() && to != self.value(&p) {
+                self.set_once(&p, to);
+            }
+        }
+    }
+
+    /// A wheel turned over a row of the list: the row takes the cursor and its value moves `by` steps.
+    pub fn wheel(&mut self, tile: i32, by: i32) {
+        let k = tile.max(0) as usize;
+        if k >= self.laid.tiles.len() {
+            return;
+        }
+        if self.cursor != Some(k) {
+            self.end_gestures();
+        }
+        self.edit = Edit::None;
+        self.strip = None;
+        self.cursor = Some(k);
+        self.edit_row(by);
+        self.show();
     }
 
     /// The shared scroll bar's lane: its own width and the gap the tiles leave between them and it.
@@ -608,9 +701,9 @@ impl Screen {
 
     /// The tiles shown, by priority, for the device's screen knobs (as ParameterGrid::publishScreen). On a page
     /// with an FM view the selected operator's parameters come first, so the knobs play the operator in view.
-    fn publish(&mut self) {
+    fn shown_params(&self) -> Vec<usize> {
         if self.params.is_empty() {
-            return;
+            return Vec::new();
         }
         let detail = self.laid.detail.as_ref().map_or(0, |d| d.tiles);
         let mut shown: Vec<usize> = self.laid.tiles.iter().skip(detail).map(|t| t.param).collect();
@@ -639,6 +732,30 @@ impl Screen {
             });
             shown = first;
         }
+        shown
+    }
+
+    /// What the bar of the screen's knobs says (issue #473): the name and the live value of the parameter
+    /// each knob would change, in the order the knobs play them, and nothing for a knob with none.
+    pub fn knob_labels(&self, count: usize) -> Vec<String> {
+        self.shown_params()
+            .into_iter()
+            .take(count)
+            .map(|i| {
+                let p = &self.params[i];
+                let value = self.value_text(p);
+                if value.is_empty() { p.name.clone() } else { format!("{} {}", p.name, value) }
+            })
+            .chain(std::iter::repeat(String::new()))
+            .take(count)
+            .collect()
+    }
+
+    fn publish(&mut self) {
+        if self.params.is_empty() {
+            return;
+        }
+        let shown = self.shown_params();
         let name = self.entries.get(self.entry).map(|e| self.model.pages[e.page].name.clone()).unwrap_or_default();
         let params: Vec<Value> = shown.iter().take(64).map(|&i| json!({"kind": "parameter", "node": self.node, "param": self.params[i].id})).collect();
         let screen = json!({"name": name, "params": params});
@@ -803,7 +920,7 @@ impl Screen {
     }
 
     fn value(&self, p: &Param) -> f64 {
-        self.values.get(&p.id).copied().unwrap_or(p.default.clamp(p.min.min(p.max), p.max.max(p.min)))
+        self.values.get(&p.id).copied().unwrap_or_else(|| default_of(p))
     }
 
     fn value_text(&self, p: &Param) -> String {
@@ -905,6 +1022,8 @@ impl Screen {
             compact: t.compact,
             // A master's detail follows the operator in front: its controls fill in that operator's color.
             op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
+            // A range is marked when either end differs; only a range tile shows (and resets) the high end.
+            default: differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))),
         }
     }
 
@@ -1047,6 +1166,7 @@ impl Screen {
         if let Some(m) = sync_panels(g.get_panels(), panels) {
             g.set_panels(m);
         }
+        g.set_list_rows(self.lists());
         g.set_scroll(self.scroll);
         g.set_content(self.laid.height);
         let message = if self.params.is_empty() && self.entries.is_empty() && self.message.is_empty() {
@@ -1674,6 +1794,15 @@ impl Screen {
                     self.open_entry(row, i);
                 }
             }
+            // The list's rows: the right knob and left and right change the row's value; the dial, the left knob, up and down
+            // move. On the pages' or the tabs' row the knobs walk it as before.
+            // Backspace puts the cursor's tile back at its default, through the same `params.set` an edit sends (#511).
+            (Edit::None, Action::Reset) if self.strip.is_none() => self.reset_tile(),
+            (Edit::None, Action::Move { pane: Some(1), by } | Action::Arrow { dx: by, dy: 0 }) if self.lists() && self.strip.is_none() => self.edit_row(by),
+            (Edit::None, Action::Move { by, .. } | Action::Arrow { dx: 0, dy: by }) if self.lists() && self.strip.is_none() => {
+                self.end_gestures();
+                self.step(by);
+            }
             (Edit::None, Action::Move { pane: Some(0), by }) => self.arrow(by, 0),
             (Edit::None, Action::Move { pane: Some(1), by }) => self.arrow(0, by),
             (Edit::None, Action::Move { by, .. }) => self.step(by),
@@ -1693,6 +1822,7 @@ impl Screen {
             // Cancel backs out a layer: the cursor on the search, a row of tabs or a tile, the search (the
             // reference's Escape), then the screen.
             (Edit::None, Action::Cancel(_)) => {
+                self.end_gestures();
                 if self.at().is_some() {
                     self.go(At::Tile(0));
                     self.cursor = None;
@@ -1933,7 +2063,9 @@ impl Screen {
         self.cursor = Some(k);
         self.strip = None;
         let p = self.params[t.param].clone();
-        if t.control == Control::Buttons && stop >= 0 {
+        if self.lists() {
+            // A row tapped is chosen; a drag or a wheel changes it.
+        } else if t.control == Control::Buttons && stop >= 0 {
             self.set_once(&p, p.min + stop as f64);
         } else {
             self.press(k);
@@ -2174,6 +2306,23 @@ pub fn tabs_for(params: &[Param], page: &[usize]) -> Vec<String> {
 fn tidy(v: f64) -> String {
     let s = format!("{v:.4}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Whether a parameter's value differs from its reported default (`params.list` `defaultValue`): a stepped one by
+/// equality, a continuous one by more than half of one display step — the grid's dial steps a continuous parameter by
+/// `(max - min) / 100` (`dial`), so half a step is `(max - min) / 200`, the same step and not a new number.
+fn differs_from_default(p: &Param, v: f64) -> bool {
+    let d = default_of(p);
+    if p.stepped {
+        v != d
+    } else {
+        (v - d).abs() > (p.max - p.min) / 200.
+    }
+}
+
+/// The default as `value` reads it for a parameter no value has arrived for, and as Reset sends it: clamped into the range.
+fn default_of(p: &Param) -> f64 {
+    p.default.clamp(p.min.min(p.max), p.max.max(p.min))
 }
 
 

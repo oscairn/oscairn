@@ -3,6 +3,7 @@
 // busy or gone. Keys go to shell.rs, which makes navigation actions of them.
 
 import { Theme, Section, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle } from "theme.slint";
+import { KnobBar, KnobEdge, ScreenKnobs } from "knobbar.slint";
 import { Bar, BarAction, TopBar } from "topbar.slint";
 import { Home, HomeState, TileData } from "home.slint";
 import { Setlist, SetlistState, SlotData, BarStop } from "setlist.slint";
@@ -20,7 +21,8 @@ import { Piano, PianoState, PianoKey, PianoBand, PianoControl } from "piano.slin
 import { Library, LibraryState, SideGeo } from "library.slint";
 import { Settings, SettingsState } from "settings.slint";
 import { Notice, NoticeState } from "notice.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState }
+import { ControlPopup, ControlPopupState } from "popup.slint";
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState }
 
 export component Shell inherits Window {
     title: "Oscairn";
@@ -64,9 +66,22 @@ export component Shell inherits Window {
     out property <length> settings-rail-need: settings.rail-need;
     out property <float> settings-rail-fit: settings.rail-fit;
     out property <length> content-top: Theme.bar-height + (root.engine != "" ? Theme.touch : 0px); // the banner takes its own room
+    // The content area ends where the bar of what the screen's knobs do begins on its edge (knobbar.slint):
+    // the screens are shorter by the bar's thickness on that edge when it is shown, so it hides no footer.
+    // Along the foot it is one compact line of the labels' type (Theme.footer, the lists' count line), so the bar costs the
+    // stage screen little height; down the right edge a touch target wide.
+    out property <length> content-bottom: root.height - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.bottom ? Theme.footer(true) : 0px);
+    out property <length> content-right: root.width - (ScreenKnobs.count > 0 && ScreenKnobs.edge == KnobEdge.right ? Theme.touch : 0px);
     out property <int> actions-mode: bar.actions-mode;
     out property <int> meters-mode: bar.meters-mode;
     out property <int> home-columns: home.columns;
+    // The bar of what the screen's knobs do (knobbar.slint), along the edge the profile's screenKnobs
+    // says: its rectangle, so a test can hold it there, and whether it is shown at all.
+    out property <bool> knob-bar-shown: knob-bar.visible;
+    out property <length> knob-bar-x: knob-bar.x;
+    out property <length> knob-bar-y: knob-bar.y;
+    out property <length> knob-bar-w: knob-bar.width;
+    out property <length> knob-bar-h: knob-bar.height;
 
     forward-focus: keys;
     keys := FocusScope {
@@ -85,74 +100,86 @@ export component Shell inherits Window {
     }
     home := Home {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 0;
     }
     setlist := Setlist {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 1;
     }
     out property <length> setlist-bar-w: setlist.bar-w;
     Play {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 3;
     }
     // The Library's tabs, and the shared list screen in the area they leave.
     library := Library {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 13;
     }
     // The Settings app's tabs, the same way.
     settings := Settings {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 14;
     }
     list := Part {
         list-only: root.screen == 13 && LibraryState.list-only;
         x: root.screen == 14 ? settings.content-x - Theme.margin : root.screen == 13 ? library.content-x - Theme.margin : 0px;
         y: root.content-top + (root.screen == 14 ? settings.content-y - Theme.margin : root.screen == 13 ? library.content-y - Theme.margin : 0px);
-        width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : parent.width;
-        height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : parent.height - root.content-top;
+        width: root.screen == 14 ? settings.content-width + 2 * Theme.margin : root.screen == 13 ? library.content-width + 2 * Theme.margin : root.content-right;
+        height: root.screen == 14 ? settings.content-height + 2 * Theme.margin : root.screen == 13 ? library.content-height + 2 * Theme.margin : root.content-bottom - root.content-top;
         visible: (root.screen >= 4 && root.screen <= 6) || root.screen == 8 || root.screen == 13 || root.screen == 14 || root.screen == 15 || root.screen == 16;
     }
     Parts {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 9;
     }
     Mixer {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 10;
     }
     Controls {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 11;
     }
     Routing {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 12;
     }
     Grid {
         y: root.content-top;
-        width: parent.width;
-        height: parent.height - root.content-top;
+        width: root.content-right;
+        height: root.content-bottom - root.content-top;
         visible: root.screen == 7;
+    }
+    // The bar of what the screen's knobs do, on the edge the device's knobs are on (the profile's
+    // screenKnobs): over the screen's own edge, under the overlays.
+    knob-bar := KnobBar {
+        visible: ScreenKnobs.count > 0;
+        count: ScreenKnobs.count;
+        edge: ScreenKnobs.edge;
+        labels: ScreenKnobs.labels;
+        x: ScreenKnobs.edge == KnobEdge.right ? root.content-right : 0px;
+        y: ScreenKnobs.edge == KnobEdge.bottom ? root.content-bottom : root.content-top;
+        width: ScreenKnobs.edge == KnobEdge.right ? parent.width - root.content-right : parent.width;
+        height: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - root.content-bottom : parent.height - root.content-top;
     }
     // The screen above the overlay takes no touch while the keyboard is open.
     if KeyboardState.open: TouchArea {
@@ -180,6 +207,12 @@ export component Shell inherits Window {
         y: root.content-top;
         width: parent.width;
         height: parent.height - root.content-top;
+    }
+    // The control popup (issue #513), above every screen: the shell shows it while a physical control moves.
+    if ControlPopupState.open: ControlPopup {
+        width: min(Theme.overlay-width, parent.width - 2 * Theme.margin);
+        x: (parent.width - self.width) / 2;
+        y: root.content-top + Theme.gap;
     }
     if root.engine != "": Section {
         x: Theme.margin;

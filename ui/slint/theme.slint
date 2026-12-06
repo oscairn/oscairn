@@ -46,6 +46,9 @@ export global Theme {
     in property <color> warning: #a78815;
     // The text that reads on the warning color (black on a bright one, as `on-accent` is for the accent).
     in property <color> on-warning: #000000;
+    // A parameter whose value differs from its reported default (`params.list` `defaultValue`): one marker on its
+    // row in the generated parameter list (#511). The theme's attention color, as the loading chip's is.
+    in property <color> default-mark: warning;
     // A wait the player expects (a Performance opening): its chip's fill and the text on it, the theme's attention color and
     // the text paired with it unless a theme restyles the chip.
     in property <color> loading-background: warning;
@@ -115,6 +118,11 @@ export global Theme {
     // Sizes with no theme property: touch targets (RFC 0019).
     out property <length> bar-height: 48px;
     out property <length> touch: 44px;
+    // A compact list's row (the generated parameter page's, the Library's): the body type and a tight padding and a half, not a
+    // touch target, where the device is navigated by knobs, a dial or a mouse (about twice the rows); a device whose primary input
+    // is touch (`touch-primary`, set once at startup from the profile) keeps the touch target.
+    in property <bool> touch-primary: false;
+    out property <length> list-row: touch-primary ? touch : body + 1.5 * pad-tight;
     // A row of dropdowns a quarter taller than a touch target (the Setlist's bar): this factor on it.
     out property <float> tall-row-scale: 1.25;
     out property <length> tall-row: touch * tall-row-scale;
@@ -187,6 +195,12 @@ export global Theme {
     out property <length> arc: 6px;
     // A row's color mark (6 wide, rounded by half) and the playing mark's width.
     out property <length> mark: 6px;
+    // The control popup (ui/slint/popup.slint): a card above every screen while a physical control moves, its
+    // fill, the ink on it and the bar's fill (its track is the sliders' own); its height is the touch target and
+    // its width the overlay's, as the other cards over a screen (the notice's panel).
+    out property <color> popup-fill: raised;
+    out property <color> popup-ink: text;
+    out property <color> popup-bar: accent;
     // Alphas of the theme's colors: a selected row's wash, a lit scene's, a track behind a fill, a dimmed part.
     out property <float> wash: 0.25;
     out property <float> wash-light: 0.17;
@@ -1107,8 +1121,11 @@ export component TabPages inherits Rectangle {
     }
     property <length> rails: (root.has-pages ? root.rail : 0px) + (root.has-tabs ? root.rail : 0px) + (root.has-pages && root.has-tabs ? Theme.gap : 0px);
     property <length> rows: (root.has-pages ? Theme.touch + Theme.gap : 0px) + (root.has-tabs ? Theme.touch + Theme.gap : 0px);
-    // The content's room in each placement, and the one that has more of it.
-    property <length> side-x: root.rails > 0px ? root.rails + Theme.margin : Theme.margin;
+    // The content's room in each placement, and the one that has more of it. A rail's selected tab reaches a margin
+    // past its edge (Rail's `reach`), so the content leaves a margin after the rails as well: the theme's margin
+    // between side-by-side areas, as the Library's sidebar and the Part's list leave it, and the selected tab does not
+    // touch the content.
+    property <length> side-x: root.rails > 0px ? root.rails + 2 * Theme.margin : Theme.margin;
     property <length> side-w: max(0px, root.width - root.side-x - Theme.margin);
     property <length> side-h: max(0px, root.height - 2 * Theme.margin - root.reserve);
     property <length> top-w: max(0px, root.width - 2 * Theme.margin);

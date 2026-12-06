@@ -11,22 +11,26 @@ set(ui_options "")
 set(ui_env RUSTUP_AUTO_INSTALL=0 "OSCAIRN_RELEASE=${OSCAIRN_RELEASE}" "OSCAIRN_SOURCE_COMMIT=${OSCAIRN_SOURCE_COMMIT}")
 # cargo and rustup live under the invoking user's home by default; pass the real paths through
 # explicitly (resolved at configure time) so the ui-rust test still finds the toolchain and its
-# crates when a runner sets HOME to an empty or unrelated folder.
+# crates when a runner sets HOME to an empty or unrelated folder. Windows has no HOME: the user's profile there.
+set(_ui_home "$ENV{HOME}")
+if(WIN32 AND _ui_home STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{USERPROFILE}" _ui_home)
+endif()
 if(NOT "$ENV{CARGO_HOME}" STREQUAL "")
     set(_ui_cargo_home "$ENV{CARGO_HOME}")
 else()
-    set(_ui_cargo_home "$ENV{HOME}/.cargo")
+    set(_ui_cargo_home "${_ui_home}/.cargo")
 endif()
 if(NOT "$ENV{RUSTUP_HOME}" STREQUAL "")
     set(_ui_rustup_home "$ENV{RUSTUP_HOME}")
 else()
-    set(_ui_rustup_home "$ENV{HOME}/.rustup")
+    set(_ui_rustup_home "${_ui_home}/.rustup")
 endif()
 list(APPEND ui_env "CARGO_HOME=${_ui_cargo_home}" "RUSTUP_HOME=${_ui_rustup_home}")
 if(OSCAIRN_UI_VENDOR)
     list(APPEND ui_options --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
 endif()
-set(ui_binary "${ui_dir}/release/oscairn-ui")
+set(ui_binary "${ui_dir}/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}")
 if(CMAKE_CROSSCOMPILING)
     # For the target, linked by this build's C compiler (the toolchain's sysroot with it), its
     # system libraries found by this build's pkg-config (Buildroot's, at the target's staging).
@@ -55,7 +59,13 @@ endif()
 add_test(NAME ui-rust COMMAND ${CMAKE_COMMAND} -E env ${ui_env} ${ui_test_env}
     ${SAMPLEPACK_CARGO} test --release --locked ${ui_options} ${ui_features} --target-dir "${ui_dir}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
+# On Windows the build of the tests (~450 crates, 13 to 16 minutes on a hosted runner) and the 1150 tests run in this one
+# entry, 16 minutes in all in CI run 47459058219: more than the 900 s that is enough elsewhere.
+if(WIN32)
+    set_tests_properties(ui-rust PROPERTIES TIMEOUT 2400)
+else()
+    set_tests_properties(ui-rust PROPERTIES TIMEOUT 900)
+endif()
 # The device bundle's list of the crates (os/buildroot/package/oscairn-ui-crates) matches Cargo.lock.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

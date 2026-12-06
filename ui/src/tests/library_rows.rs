@@ -22,8 +22,8 @@ use super::library_shell::Shelf;
 fn row_band(s: &Shelf, i: usize) -> (usize, usize, usize, usize) {
     let ui = s.ui();
     let t = ui.global::<crate::Theme>();
-    let (x, y) = ((ui.get_list_x() + t.get_margin()) * 1.55, (ui.get_list_y() + t.get_margin() + i as f32 * (t.get_touch() + t.get_gap())) * 1.55);
-    (x as usize, 1250, y as usize, (y + t.get_touch() * 1.55) as usize)
+    let (x, y) = ((ui.get_list_x() + t.get_margin()) * 1.55, (ui.get_list_y() + t.get_margin() + i as f32 * (t.get_list_row() + t.get_gap())) * 1.55);
+    (x as usize, 1250, y as usize, (y + t.get_list_row() * 1.55) as usize)
 }
 
 // A Performance the engine says does not fit this device has a small warning icon in the row's trailing end, before the star;

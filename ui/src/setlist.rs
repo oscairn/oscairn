@@ -11,13 +11,14 @@
 //! opens opens next, the last one chosen winning (as the JUCE Engine queues library loads).
 //! Slots scroll by the row, continuously: the cursor leaving the view scrolls it the least that shows its row whole.
 
+mod banks;
 mod edit;
 mod manage;
 
 use crate::library::files;
 use crate::menu::Item;
 use crate::nav::{Action, Cursor};
-use crate::{BarStop, SetlistState, Shell, SlotData};
+use crate::{BankRow, BarStop, SetlistState, Shell, SlotData};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
 use std::collections::HashMap;
@@ -176,13 +177,21 @@ pub struct Screen {
     scroll: Cursor,
     /// The pane the dial moves: the one the cursor is in (0 the setlist bar, 1 the slots, 2 the editor bar).
     touched: u8,
-    /// Editor mode (issue #353): a slot is selected, not opened; the editor bar shows. `moving` is the slot a Move is armed on,
-    /// `add_at` the empty slot the Performance picker is open for, `ed` the editor bar's cursor.
+    /// Editor mode (issue #353): a slot is selected, not opened; the editor bar shows. `moving` and `copying` are the slot a
+    /// Move or a Copy is armed on, `add_at` the empty slot the Performance picker is open for, `color_at` the slot the color
+    /// menu or the title is open for, `ed` the editor bar's cursor.
     editing: bool,
     moving: Option<usize>,
+    copying: Option<usize>,
     add_at: Option<(usize, usize)>,
+    color_at: Option<usize>,
     ed: Cursor,
     editor: Rc<VecModel<BarStop>>,
+    /// The banks screen (issue #353): open, the bank selected, its cursor and its rows.
+    banks: bool,
+    bank_at: usize,
+    bank_row: Cursor,
+    bank_rows: Rc<VecModel<BankRow>>,
     /// A list for the shell to open as the menu, and what it is for.
     menu: Option<(String, Vec<Item>, usize)>, // its title, its rows, the row the cursor starts on (the one chosen now)
     menu_for: manage::MenuFor,
@@ -204,6 +213,9 @@ pub struct Screen {
     current: Option<usize>,
     /// The slot `current` pointed at when the document was last saved (a Manage edit), to follow it through the change.
     slot_was: Option<String>,
+    /// What the slot opening (`opening_index`) and the one waiting (`queued`) pointed at when the document was last saved.
+    opening_was: Option<String>,
+    queued_was: Option<String>,
     /// The file chooser, open over the screen (a setlist being exported as a library item).
     files: Option<files::Files>,
     /// The folder the file chooser starts in (the user's Documents; tests set a folder).
@@ -283,6 +295,8 @@ impl Screen {
         state.set_slots(ModelRc::from(rows.clone()));
         let editor = Rc::new(VecModel::default());
         state.set_editor(ModelRc::from(editor.clone()));
+        let bank_rows = Rc::new(VecModel::default());
+        state.set_bank_list(ModelRc::from(bank_rows.clone()));
         let restore = state_file.as_deref().and_then(read_state);
         Screen {
             ui: window.as_weak(),
@@ -297,9 +311,15 @@ impl Screen {
             touched: 1,
             editing: false,
             moving: None,
+            copying: None,
             add_at: None,
+            color_at: None,
             ed: Cursor::new(edit::STOPS, edit::STOPS),
             editor,
+            banks: false,
+            bank_at: 0,
+            bank_row: Cursor::default(),
+            bank_rows,
             menu: None,
             menu_for: manage::MenuFor::Setlists,
             prompt: None,
@@ -312,6 +332,8 @@ impl Screen {
             offered: vec![],
             current: None,
             slot_was: None,
+            opening_was: None,
+            queued_was: None,
             files: None,
             files_dir: None,
             open: None,
@@ -386,24 +408,30 @@ impl Screen {
     /// After a Manage edit changed the document, `current` (the slot stepped from) follows the slot it pointed at when the
     /// edit began: if that slot is still in the setlist (its Performance), it moves to its new place; if the slot was
     /// removed, it goes to where the engine's open Performance is, else none. Without this, Previous/Next would step from a
-    /// stale position until the engine happened to reassert the open Performance.
+    /// stale position until the engine happened to reassert the open Performance. The slot opening and the one waiting are
+    /// indices too: they follow the slot they pointed at in the same way, or nothing opens or waits.
     fn remap(&mut self) {
-        let Some(was) = self.slot_was.take() else { return };
-        if was.is_empty() {
-            return;
-        }
+        let (was, opening_was, queued_was) = (self.slot_was.take(), self.opening_was.take(), self.queued_was.take());
         let Some(s) = self.setlist.as_ref() else { return };
         let holds = |i: usize, id: &str| s.slot(i).is_some_and(|x| x.id == id);
-        if self.current.is_some_and(|i| holds(i, &was)) {
-            return;
+        let at = |id: Option<String>| id.filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, &id)));
+        if let Some(was) = was.filter(|was| !was.is_empty()) {
+            if !self.current.is_some_and(|i| holds(i, &was)) {
+                let mut now = at(Some(was));
+                if now.is_none() {
+                    now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+                }
+                if now != self.current {
+                    self.current = now;
+                    self.keep();
+                }
+            }
         }
-        let mut now = (0..s.count()).find(|i| holds(*i, &was));
-        if now.is_none() {
-            now = self.open.as_deref().filter(|id| !id.is_empty()).and_then(|id| (0..s.count()).find(|i| holds(*i, id)));
+        if opening_was.is_some() {
+            self.opening_index = at(opening_was);
         }
-        if now != self.current {
-            self.current = now;
-            self.keep();
+        if queued_was.is_some() {
+            self.queued = at(queued_was); // only after a save: a read with no edit leaves the slot waiting
         }
     }
 
@@ -429,6 +457,10 @@ impl Screen {
                     _ => {
                         self.pending = None;
                         self.focus = None;
+                        if matches!(request, Request::Save(..)) {
+                            // refused: the document is unchanged, so `current` and the slots opening and waiting stay where they are
+                            (self.slot_was, self.opening_was, self.queued_was) = (None, None, None);
+                        }
                         self.say(crate::client::refusal(&e));
                     }
                 }
@@ -588,27 +620,41 @@ impl Screen {
             playing: self.current == Some(index) || (!slot.id.is_empty() && self.playing() == Some(slot.id.as_str())),
             opening: self.opening_at() == Some(index),
             cursor,
-            armed: self.moving == Some(index),
+            armed: self.moving == Some(index) || self.copying == Some(index),
         }
+    }
+
+    /// The slot `picked` points at, when it is in the bank shown: the last the cursor or a tap was on. A bank turn drops
+    /// the cursor and leaves it behind, and nothing the screen does not show is acted on (issue #490).
+    fn picked(&self) -> Option<usize> {
+        let s = self.setlist.as_ref()?;
+        let index = self.picked.filter(|i| *i < s.count())?;
+        (s.find(index).map(|(p, _)| p) == Some(self.page)).then_some(index)
     }
 
     /// The window's view of it, each row set only when it changed.
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let state = ui.global::<SetlistState>();
-        // The setlist bar: the two dropdowns say what is open, Previous and Next are off at the first and last bank.
+        // The setlist bar: the two dropdowns say what is open, then Edit (editor mode only), Previous and Next, which are off
+        // at the first and last bank.
         let pages = self.setlist.as_ref().map_or(0, |s| s.pages.len());
         let open = self.setlist.as_ref().map(|s| if s.name.is_empty() { "Untitled" } else { s.name.as_str() });
         let bank = self.setlist.as_ref().map_or(String::new(), |s| format!("{}  {}/{pages}", bank_name(s, self.page), self.page + 1));
         let stop = |i: usize, text: &str, drop: bool, enabled: bool| BarStop { text: text.into(), drop, enabled, cursor: self.bar.at == Some(i) };
-        let stops = vec![
+        let mut stops = vec![
             stop(0, open.unwrap_or("No setlist"), true, !self.setlists.is_empty()),
             stop(1, &bank, true, pages > 1),
-            stop(2, "Previous", false, self.page > 0),
-            stop(3, "Next", false, self.page + 1 < pages),
         ];
+        if self.editing {
+            stops.push(stop(2, "Edit", false, self.setlist.is_some()));
+        }
+        stops.push(stop(self.stops() - 2, "Previous", false, self.page > 0));
+        stops.push(stop(self.stops() - 1, "Next", false, self.page + 1 < pages));
         update(&self.stops, stops);
+        state.set_bar_steps(if self.editing { 3 } else { 2 });
         self.show_editor(&state);
+        self.show_banks(&state);
         let Some(s) = self.setlist.as_ref() else {
             update(&self.rows, vec![]);
             state.set_count(0);
@@ -731,7 +777,7 @@ impl Screen {
             Some(a) if a + by < 0 && joined => {
                 self.slots = self.slots.clear();
                 self.touched = 0;
-                self.bar = self.bar.to(STOPS - 1);
+                self.bar = Cursor { count: self.stops(), ..self.bar }.to(self.stops() - 1);
             }
             _ => self.slots = Cursor { count: count as usize, ..self.slots }.moved(by),
         }
@@ -739,12 +785,12 @@ impl Screen {
 
     /// The setlist bar's cursor by `by` (the slots' drops: one cursor); `joined`: down past its last stop into the slots.
     fn move_bar(&mut self, by: i64, joined: bool) {
-        if joined && by > 0 && self.bar.at == Some(STOPS - 1) && self.setlist.is_some() {
+        if joined && by > 0 && self.bar.at == Some(self.stops() - 1) && self.setlist.is_some() {
             return self.move_slots(by, false);
         }
         self.touched = 0;
         self.slots = self.slots.clear();
-        self.bar = self.bar.moved(by);
+        self.bar = Cursor { count: self.stops(), ..self.bar }.moved(by);
     }
 
     /// The bank shown: nothing opens and the slot playing stays (a slot opens when it is chosen).
@@ -771,8 +817,13 @@ impl Screen {
         self.show();
     }
 
-    /// A press on a stop of the setlist bar: a dropdown's list is made for the shell to open, Previous and Next
-    /// show the bank before or after. A stop that is off does nothing.
+    /// How many stops the setlist bar has: Edit, which opens the banks screen, is one more in editor mode.
+    fn stops(&self) -> usize {
+        if self.editing { STOPS + 1 } else { STOPS }
+    }
+
+    /// A press on a stop of the setlist bar: a dropdown's list is made for the shell to open, Edit opens the banks screen,
+    /// Previous and Next show the bank before or after. A stop that is off does nothing.
     fn press(&mut self, stop: usize) {
         let pages = self.setlist.as_ref().map_or(0, |s| s.pages.len());
         match (stop, self.setlist.as_ref()) {
@@ -786,8 +837,11 @@ impl Screen {
                 self.menu_for = manage::MenuFor::Banks;
                 self.menu = Some(("Bank".into(), (0..pages).map(|i| Item::ticked(bank_name(s, i), i, i == self.page)).collect(), self.page));
             }
+            (2, _) if self.editing => self.open_banks(),
             (2, _) if self.page > 0 => self.show_bank(self.page - 1),
+            (3, _) if self.editing => self.show_bank(self.page.saturating_sub(1)),
             (3, _) => self.show_bank(self.page + 1),
+            (4, _) => self.show_bank(self.page + 1),
             _ => {}
         }
     }
@@ -804,6 +858,7 @@ impl Screen {
             manage::MenuFor::Setlists => self.open_setlist(id),
             manage::MenuFor::Manage => self.manage(id),
             manage::MenuFor::Offered => self.add_performance(id),
+            manage::MenuFor::SlotColor => self.slot_color(id),
             manage::MenuFor::Files => self.files_press(id),
         }
         self.show();
@@ -870,8 +925,29 @@ impl Screen {
         self.bar.at == Some(0)
     }
 
+    /// The banks screen takes the dial and the arrows over its rows, ENTER and a tap press one, and EXIT leaves it.
+    fn banks_act(&mut self, action: Action) -> bool {
+        if !self.banks {
+            return false;
+        }
+        match action {
+            Action::Move { by, .. } => self.move_banks(by as i64),
+            Action::Arrow { dx, .. } if dx != 0 => self.adjust_banks(dx as i64),
+            Action::Arrow { dy, .. } => self.move_banks(dy as i64),
+            Action::Page(by) | Action::End(by) => self.move_banks(by as i64),
+            Action::Confirm(_) => self.press_banks(),
+            Action::Cancel(_) => self.leave_banks(),
+            Action::Reset => {}
+        }
+        self.show();
+        true
+    }
+
     /// A navigation action; Back for Cancel with no cursor.
     pub fn act(&mut self, action: Action) -> Outcome {
+        if self.banks_act(action) {
+            return Outcome::Stay;
+        }
         let pane = |p: Option<u8>, touched: u8| p.map_or(touched, |p| p.min(1));
         match action {
             Action::Move { pane: p, by } => match pane(p, self.touched) {
@@ -911,6 +987,7 @@ impl Screen {
                     }
                 }
             },
+            Action::Reset => {}
             Action::Cancel(_) if self.editing => {
                 self.back_editor();
             }

@@ -149,10 +149,10 @@ pub enum Control {
     Range = 5,
     /// Read only: the value's text alone.
     Value = 6,
-    // shortcut: no params.list field selects these two yet (RFC 0042, draft 6); Play's slider row will.
+    // shortcut: no params.list field selects the upright slider yet (RFC 0042, draft 6); Play's slider row will.
     #[allow(dead_code)]
     VSlider = 7,
-    #[allow(dead_code)]
+    /// An organ's drawbar: upright, pulled down for more (a layout file's `drawbar`, #545).
     Drawbar = 8,
 }
 
@@ -172,6 +172,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
     let c = match p.widget.as_str() {
         "knob" => Control::Knob,
         "slider" => Control::Slider,
+        "drawbar" => Control::Drawbar,
         "buttons" if count <= 8 => Control::Buttons,
         "buttons" | "list" if count <= MAX_LISTED => Control::List,
         "buttons" | "list" => Control::Slider,
@@ -732,6 +733,7 @@ pub fn row_tile(rect: Rect, face: &Face) -> crate::GridTile {
         compact: false,
         op: -1,
         default: false,
+        ghost: -1.,
     }
 }
 

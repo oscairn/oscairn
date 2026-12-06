@@ -211,6 +211,7 @@
           "enum": [
             "knob",
             "slider",
+            "drawbar",
             "switch",
             "list",
             "label",

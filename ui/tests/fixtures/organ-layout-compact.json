@@ -1,0 +1,58 @@
+{
+  "format": "oscairn.layout",
+  "version": 1,
+  "screen": {"mode": "compact", "min": {"width": 480, "height": 270}, "grid": {"columns": 18, "rows": 4}},
+  "pages": [
+    {
+      "id": "main",
+      "title": "Organ",
+      "elements": [
+        {"element": "label", "text": "Drawbars"},
+        {"element": "drawbar", "label": "16'", "parameter": {"id": 0}, "place": {"x": 0, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "5 1/3'", "parameter": {"id": 1}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 2, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "8'", "parameter": {"id": 2}, "place": {"x": 4, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "4'", "parameter": {"id": 3}, "place": {"x": 6, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "2 2/3'", "parameter": {"id": 4}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 8, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "2'", "parameter": {"id": 5}, "place": {"x": 10, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "1 3/5'", "parameter": {"id": 6}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 12, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "1 1/3'", "parameter": {"id": 7}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 14, "y": 0, "w": 2, "h": 2}},
+        {"element": "drawbar", "label": "1'", "parameter": {"id": 8}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 16, "y": 0, "w": 2, "h": 2}},
+        {"element": "label", "text": "Percussion", "visible": {"parameter": {"id": 18}, "value": 0}},
+        {"element": "switch", "label": "Percussion", "parameter": {"id": 9}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 0, "y": 2, "w": 3, "h": 1}},
+        {"element": "switch", "label": "Harmonic", "parameter": {"id": 10}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 3, "y": 2, "w": 3, "h": 1}},
+        {"element": "switch", "label": "Decay", "parameter": {"id": 11}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 6, "y": 2, "w": 3, "h": 1}},
+        {"element": "switch", "label": "Level", "parameter": {"id": 12}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 9, "y": 2, "w": 3, "h": 1}},
+        {"element": "switch", "label": "Trigger", "parameter": {"id": 13}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 12, "y": 2, "w": 3, "h": 1}},
+        {"element": "switch", "label": "Source", "parameter": {"id": 16}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 15, "y": 2, "w": 3, "h": 1}},
+        {"element": "list", "label": "Voicing", "parameter": {"id": 19}, "visible": {"parameter": {"id": 18}, "value": 1}, "place": {"x": 0, "y": 2, "w": 6, "h": 1}},
+        {"element": "label", "text": "Generator and output"},
+        {"element": "list", "label": "Generator", "parameter": {"id": 18}, "place": {"x": 0, "y": 3, "w": 5, "h": 1}},
+        {"element": "list", "label": "Vibrato/Chorus", "parameter": {"id": 14}, "place": {"x": 5, "y": 3, "w": 5, "h": 1}},
+        {"element": "knob", "label": "Key Click", "parameter": {"id": 17}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 10, "y": 3, "w": 4, "h": 1}},
+        {"element": "knob", "label": "Volume", "parameter": {"id": 15}, "place": {"x": 14, "y": 3, "w": 4, "h": 1}}
+      ]
+    },
+    {
+      "id": "voicing",
+      "title": "Voicing",
+      "elements": [
+        {"element": "label", "text": "Voicing"},
+        {"element": "list", "label": "Generator", "parameter": {"id": 18}, "place": {"x": 0, "y": 0, "w": 5, "h": 1}},
+        {"element": "list", "label": "Voicing", "parameter": {"id": 19}, "visible": {"parameter": {"id": 18}, "value": 1}, "place": {"x": 5, "y": 0, "w": 5, "h": 1}},
+        {"element": "list", "label": "Out of Range", "parameter": {"id": 20}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 5, "y": 0, "w": 5, "h": 1}},
+        {"element": "list", "label": "Tonewheel Model", "parameter": {"id": 24}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 0, "y": 1, "w": 6, "h": 1}},
+        {"element": "knob", "label": "Key Click", "parameter": {"id": 17}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 10, "y": 0, "w": 4, "h": 1}}
+      ]
+    },
+    {
+      "id": "percussion",
+      "title": "Percussion",
+      "elements": [
+        {"element": "label", "text": "Percussion"},
+        {"element": "knob", "label": "Robbing", "parameter": {"id": 21}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 0, "y": 0, "w": 6, "h": 1}},
+        {"element": "switch", "label": "1' Cancel", "parameter": {"id": 22}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 6, "y": 0, "w": 6, "h": 1}},
+        {"element": "knob", "label": "Drawbar Drop", "parameter": {"id": 23}, "visible": {"parameter": {"id": 18}, "value": 0}, "place": {"x": 12, "y": 0, "w": 6, "h": 1}}
+      ]
+    }
+  ]
+}

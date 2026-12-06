@@ -34,6 +34,7 @@ export struct GridTile {
     compact: bool, // a compact control of a master's detail (Theme.compact-height): the name over a small control and its value
     op: int, // the operator whose color the control's fill takes (a master's detail follows the one in front), -1 the accent
     default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
+    ghost: float, // where a physical control waiting to pick the value up sits, 0 to 1 as `norm` (-1: none): a hollow handle (#545)
 }
 
 export struct GridCard {
@@ -234,6 +235,7 @@ component Knob inherits Rectangle {
     in property <string> arc: "";
     in property <float> norm;
     in property <bool> lit;
+    in property <float> ghost: -1; // a physical control waiting to pick the value up: a hollow dot on the arc where it sits (#545)
     // The disc and pointer in the box's units (drawRotarySlider: the disc 1.3 of the radius, the pointer from .15 to .55 of it).
     property <length> disc: self.width * 0.62;
     Path {
@@ -282,6 +284,41 @@ component Knob inherits Rectangle {
         stroke-width: Theme.cursor-width + Theme.hair;
         commands: "M " + (50 + 7 * cos((-225 + 270 * root.norm) * 1deg)) + " " + (50 + 7 * sin((-225 + 270 * root.norm) * 1deg)) + " L " + (50 + 26 * cos((-225 + 270 * root.norm) * 1deg)) + " " + (50 + 26 * sin((-225 + 270 * root.norm) * 1deg));
     }
+    if root.ghost >= 0: Thumb {
+        size: max(Theme.thumb * 0.75, Theme.arc * 2.5);
+        bar-cap: false;
+        hollow: true;
+        x: parent.width * (50 + 40 * cos((-225 + 270 * root.ghost) * 1deg)) / 100 - self.width / 2;
+        y: parent.height * (50 + 40 * sin((-225 + 270 * root.ghost) * 1deg)) / 100 - self.height / 2;
+    }
+}
+
+// Where a physical control waiting to pick the value up sits, for a control with no handle of its own (a list row, a
+// switch, a dropdown, split buttons): a thin track, a small solid dot at the value and the hollow handle at the control (#545).
+component GhostStrip inherits Rectangle {
+    in property <float> norm;
+    in property <float> ghost;
+    property <length> dot: Theme.thumb * 0.625;
+    height: self.dot;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: Theme.cursor-width;
+        border-radius: self.height / 2;
+        background: Theme.slider-track;
+    }
+    Rectangle {
+        x: parent.width * root.norm - self.width / 2;
+        width: root.dot;
+        height: root.dot;
+        border-radius: root.dot / 2;
+        background: Theme.accent;
+    }
+    Thumb {
+        size: root.dot;
+        bar-cap: false;
+        hollow: true;
+        x: parent.width * root.ghost - self.width / 2;
+    }
 }
 
 component Tile inherits Rectangle {
@@ -308,6 +345,9 @@ component Tile inherits Rectangle {
     property <color> ink-dim: data.op >= 0 ? Theme.operators[data.op].with-alpha(0.75) : Theme.accent-dim;
     // A split button of icons says the chosen one's name at the top right.
     property <bool> says: data.kind == 2 && data.chosen >= 0 && data.chosen < data.icons.length && data.icons[data.chosen] > 0;
+    // An upright slider or a drawbar: its name across the top over the column, its value under it (the foot).
+    property <bool> upright: data.kind == 7 || data.kind == 8;
+    property <length> foot: root.upright ? Theme.small * 1.5 + Theme.pad-narrow : 0px;
     // A tile alone is a section; one in a run is drawn by its card.
     if !data.linked: Section {
         width: parent.width;
@@ -316,11 +356,12 @@ component Tile inherits Rectangle {
     if !root.compact: Text {
         x: root.pad;
         y: root.name-y;
-        width: (data.kind == 2 && !root.says) || data.kind == 3 || data.kind == 4 || (root.compact && data.kind == 1) ? parent.width - 2 * root.pad : parent.width * 0.55 - root.pad;
+        width: (data.kind == 2 && !root.says) || data.kind == 3 || data.kind == 4 || root.upright || (root.compact && data.kind == 1) ? parent.width - 2 * root.pad : parent.width * 0.55 - root.pad;
         text: data.name;
         color: Theme.muted;
         font-size: Theme.small;
         font-weight: 700;
+        horizontal-alignment: root.upright ? center : left;
         overflow: elide;
     }
     // A compact control's name: shrunk to 70% before it is cut.
@@ -337,14 +378,14 @@ component Tile inherits Rectangle {
     }
     // The value as the plugin writes it (the control says it for lists, switches and buttons).
     if ((data.kind != 2 && data.kind != 3 && data.kind != 4) || root.says) && !(root.compact && data.kind == 1): Text {
-        x: parent.width * 0.55;
-        y: root.name-y;
-        width: parent.width * 0.45 - root.pad;
+        x: root.upright ? root.pad : parent.width * 0.55;
+        y: root.upright ? parent.height - root.foot : root.name-y;
+        width: root.upright ? parent.width - 2 * root.pad : parent.width * 0.45 - root.pad;
         text: data.value;
         color: data.editing ? Theme.accent : Theme.text;
         font-size: data.kind == 6 ? Theme.body : Theme.small;
         font-weight: data.kind == 6 ? 700 : 400;
-        horizontal-alignment: right;
+        horizontal-alignment: root.upright ? center : right;
         overflow: elide;
     }
     if data.kind == 0 || data.kind == 5: SliderBar {
@@ -358,16 +399,18 @@ component Tile inherits Rectangle {
         lit: root.lit;
         ink: root.ink;
         ink-dim: root.ink-dim;
+        ghost: data.ghost;
     }
     if data.kind == 7 || data.kind == 8: SliderBar {
         x: root.pad;
         y: root.control-y + Theme.pad-tight;
         width: parent.width - 2 * root.pad;
-        height: parent.height - self.y - Theme.pad;
+        height: parent.height - self.y - Theme.pad - root.foot;
         norm: data.norm;
         upright: true;
         from-top: data.kind == 8;
         lit: root.lit;
+        ghost: data.ghost;
     }
     property <length> knob-side: min(min(self.height - self.control-y - (self.compact ? Theme.pad-tight : Theme.margin), self.width - 2 * self.pad), self.knob-max);
     property <length> knob-x: self.compact ? self.pad : (self.width - self.knob-side) / 2;
@@ -399,6 +442,13 @@ component Tile inherits Rectangle {
             border-radius: parent.border-radius;
             background: root.lit ? root.ink : root.ink-dim;
         }
+        if data.ghost >= 0: Thumb {
+            size: Theme.thumb * 0.75;
+            bar-cap: false;
+            hollow: true;
+            x: parent.width * data.ghost - self.width / 2;
+            y: (parent.height - self.height) / 2;
+        }
     }
     if data.kind == 1 && !root.cell: Knob {
         ink: root.ink;
@@ -410,6 +460,7 @@ component Tile inherits Rectangle {
         arc: data.arc;
         norm: data.norm;
         lit: root.lit;
+        ghost: data.ghost;
     }
     // A compact knob's value beside it, shrunk to 70% before it is cut.
     if data.kind == 1 && root.compact && !root.cell: FitText {
@@ -501,12 +552,19 @@ component Tile inherits Rectangle {
             }
         }
     }
+    if data.ghost >= 0 && (data.kind == 2 || data.kind == 3 || data.kind == 4): GhostStrip {
+        x: root.pad;
+        y: min(root.control-y + root.control-h + Theme.pad-tight, parent.height - self.height - Theme.hair);
+        width: parent.width - 2 * root.pad;
+        norm: data.norm;
+        ghost: data.ghost;
+    }
     // Touch: drag on knobs and sliders (a range takes the nearer end), tap on switches and dropdowns.
     if data.kind != 2 && data.kind != 6: TouchArea {
         property <float> start;
         property <int> end;
         property <float> across: (self.mouse-x - root.pad - root.reach) / max(1px, root.width - 2 * root.pad - 2 * root.reach);
-        property <float> up: 1 - (self.mouse-y - root.control-y - Theme.pad-tight) / max(1px, root.height - root.control-y - Theme.pad - Theme.pad-tight);
+        property <float> up: 1 - (self.mouse-y - root.control-y - Theme.pad-tight) / max(1px, root.height - root.control-y - Theme.pad - Theme.pad-tight - root.foot);
         pointer-event(e) => {
             if (data.kind != 0 && data.kind != 1 && data.kind != 5 && data.kind != 7 && data.kind != 8) { return; }
             if (e.kind == PointerEventKind.down) {
@@ -846,6 +904,15 @@ export component Grid inherits Rectangle {
                         height: Theme.mark;
                         border-radius: Theme.mark / 2;
                         background: Theme.default-mark;
+                    }
+                    // A physical control waiting to pick the value up: the strip in the row's middle, between the name at
+                    // the left and the value at the right (#545).
+                    if t.ghost >= 0: GhostStrip {
+                        x: parent.width * 0.45;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.width * 0.33;
+                        norm: t.norm;
+                        ghost: t.ghost;
                     }
                     tapped => { GridState.tap(i, -1); }
                     drag-move(dy) => {

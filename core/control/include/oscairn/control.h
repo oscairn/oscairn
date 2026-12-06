@@ -1078,7 +1078,9 @@ namespace oscairn
         // The groups as set, with the part and editor page setControlView last gave and the positions: what a control surface the host drives reads.
         struct SurfaceView { std::vector<ControlGroup> groups; uint32_t part = 0; ScreenPage screen; GroupPositions positions; };
         // navigation: each Navigation key's total since the engine started (steps summed for a move, presses counted), so a client that reads now and then takes the difference
-        struct ControllerState { GroupPositions positions; std::string touched; uint64_t touches = 0; std::map<std::string, int64_t> navigation; bool operator==( const ControllerState& ) const = default; };
+        // waiting: each target an absolute control plays now that it has not picked up, and where the control sits (0 to 1 across the target's range), for a screen's hollow handle (#545)
+        struct Waiting { std::string control; Assignment target; double position = 0; bool operator==( const Waiting& ) const = default; };
+        struct ControllerState { GroupPositions positions; std::string touched; uint64_t touches = 0; std::map<std::string, int64_t> navigation; std::vector<Waiting> waiting; bool operator==( const ControllerState& ) const = default; };
         virtual ControllerState controllerState() const = 0;
         // The values controls and faders play, as they are now: each control's value, each part's
         // level and mute, the master. Cheap (no graph read), for clients showing them or sending

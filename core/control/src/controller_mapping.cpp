@@ -9,6 +9,24 @@
 
 namespace oscairn
 {
+    namespace
+    {
+        constexpr double tolerance = 1.0 / 127 + 1e-9;
+        // What a control plays: its target, or with a function and nothing assigned, each part's Sound's
+        // (none: the controller's message reaches the parts on its own).
+        std::vector<Assignment> targetsOf(const ResolvedControl& r)
+        {
+            std::vector<Assignment> targets;
+            if(r.target.kind != Assignment::Kind::None) { targets.push_back(r.target); targets.insert(targets.end(), r.also.begin(), r.also.end()); }
+            else for(const auto& [p, t] : r.parts) targets.push_back(t);
+            return targets;
+        }
+        std::string pickupKey(const std::string& control, const Assignment& t)
+        {
+            return control + "/" + std::to_string(t.node) + "." + std::to_string(t.param) + "." + std::to_string(t.id) + "." + std::to_string(int(t.kind));
+        }
+    }
+
     int relativeSteps(Encoding encoding, uint8_t value, std::array<uint8_t, 2> steps)
     {
         value &= 0x7F;
@@ -107,14 +125,9 @@ namespace oscairn
 
     std::vector<ControllerMapping::Action> ControllerMapping::play(const ResolvedControl& r, bool latch, ControlInput in, const AssignmentSource& s, const std::function<double(const Assignment&)>& value, bool jump)
     {
-        // What it plays: its target, or with a function and nothing assigned, each part's Sound's
-        // (none: the controller's message reaches the parts on its own).
-        std::vector<Assignment> targets;
-        if(r.target.kind != Assignment::Kind::None) { targets.push_back(r.target); targets.insert(targets.end(), r.also.begin(), r.also.end()); }
-        else for(const auto& [p, t] : r.parts) targets.push_back(t);
         std::vector<Action> out;
-        constexpr double tolerance = 1.0 / 127 + 1e-9;
-        for(const auto& t : targets)
+        if(in.kind == ControlInput::Kind::Absolute) places_[r.control] = std::clamp(in.value, 0.0, 1.0);
+        for(const auto& t : targetsOf(r))
         {
             if(t.kind == Assignment::Kind::Scene && !t.id)
             {
@@ -144,7 +157,7 @@ namespace oscairn
             // Absolute: pick up. Lost when the target changes or something else moves it (a value
             // that is none of this control's recent ones: values read back may lag a little).
             const double x = std::clamp(in.value, 0.0, 1.0);
-            auto& p = pickup_[r.control + "/" + std::to_string(t.node) + "." + std::to_string(t.param) + "." + std::to_string(t.id) + "." + std::to_string(int(t.kind))];
+            auto& p = pickup_[pickupKey(r.control, t)];
             const bool ours = std::any_of(p.sent.begin(), p.sent.begin() + std::min(p.sends, p.sent.size()), [&](double v) { return std::abs(v - now) <= tolerance; });
             if(p.target != t || (p.caught && !ours)) { p.target = t; p.caught = false; p.sends = 0; }
             if(!p.caught && (jump || std::abs(x - now) <= tolerance || (p.knob >= 0 && (p.knob - now) * (x - now) <= 0))) p.caught = true;
@@ -152,6 +165,40 @@ namespace oscairn
             if(!p.caught) continue;
             p.sent[p.sends++ % p.sent.size()] = x;
             out.push_back({r.control, t, x});
+        }
+        return out;
+    }
+
+    std::vector<Control::Waiting> ControllerMapping::waiting(const AssignmentSource& s, const std::vector<ControlGroup>& groups, uint32_t part, const GroupPositions& positions,
+                                                             const std::function<double(const Assignment&)>& value) const
+    {
+        // play()'s pickup rule read without a move: caught within tolerance, lost to a value none of the control's recent ones.
+        std::vector<Control::Waiting> out;
+        if(places_.empty()) return out;
+        for(const auto& r : resolveControls(s, groups, part, positions))
+        {
+            const auto place = places_.find(r.control);
+            if(place == places_.end() || (r.group < groups.size() && groups[r.group].jump)) continue;
+            const double x = place->second;
+            for(const auto& t : targetsOf(r))
+            {
+                if(t.kind == Assignment::Kind::None || t.kind == Assignment::Kind::Scene || t.kind == Assignment::Kind::Panic) continue;
+                const double now = std::clamp(value(t), 0.0, 1.0);
+                if(std::abs(x - now) <= tolerance) continue;
+                const auto p = pickup_.find(pickupKey(r.control, t));
+                if(p != pickup_.end() && p->second.target == t && p->second.caught
+                   && std::any_of(p->second.sent.begin(), p->second.sent.begin() + std::min(p->second.sends, p->second.sent.size()), [&](double v) { return std::abs(v - now) <= tolerance; }))
+                    continue;
+                out.push_back({r.control, t, x});
+                // A control (macro) waiting: its parameters too, each where the control's position puts it alone
+                // (start, end and curve: a reversed range reverses it), so a parameter page shows them.
+                if(t.kind == Assignment::Kind::Control)
+                    for(const auto& m : s.controls)
+                        if(m.id == t.id)
+                            for(const auto& mt : m.targets)
+                                if(mt.kind == MacroTarget::Kind::Parameter && !mt.relative)
+                                    out.push_back({r.control, {Assignment::Kind::Parameter, mt.node, mt.param, 0}, std::clamp(mt.map(x), 0.0, 1.0)});
+            }
         }
         return out;
     }

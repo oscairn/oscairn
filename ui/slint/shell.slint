@@ -21,7 +21,8 @@ import { Piano, PianoState, PianoKey, PianoBand, PianoControl } from "piano.slin
 import { Library, LibraryState, SideGeo } from "library.slint";
 import { Settings, SettingsState } from "settings.slint";
 import { Notice, NoticeState } from "notice.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs }
+import { ControlPopup, ControlPopupState } from "popup.slint";
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState }
 
 export component Shell inherits Window {
     title: "Oscairn";
@@ -206,6 +207,12 @@ export component Shell inherits Window {
         y: root.content-top;
         width: parent.width;
         height: parent.height - root.content-top;
+    }
+    // The control popup (issue #513), above every screen: the shell shows it while a physical control moves.
+    if ControlPopupState.open: ControlPopup {
+        width: min(Theme.overlay-width, parent.width - 2 * Theme.margin);
+        x: (parent.width - self.width) / 2;
+        y: root.content-top + Theme.gap;
     }
     if root.engine != "": Section {
         x: Theme.margin;

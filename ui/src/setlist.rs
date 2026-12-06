@@ -937,6 +937,7 @@ impl Screen {
             Action::Page(by) | Action::End(by) => self.move_banks(by as i64),
             Action::Confirm(_) => self.press_banks(),
             Action::Cancel(_) => self.leave_banks(),
+            Action::Reset => {}
         }
         self.show();
         true
@@ -986,6 +987,7 @@ impl Screen {
                     }
                 }
             },
+            Action::Reset => {}
             Action::Cancel(_) if self.editing => {
                 self.back_editor();
             }

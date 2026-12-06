@@ -1027,6 +1027,7 @@ impl Screen {
                 self.show();
                 return outcome;
             }
+            Action::Reset => {}
             Action::Cancel(_) => {
                 if self.menu.take().is_some() {
                     // the list closes

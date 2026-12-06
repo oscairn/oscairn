@@ -191,6 +191,7 @@ whole app). A refusal or a lost connection is the app's usual failed row.
 | # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
 |---|---|---|---|---|---|---|---|
 | St1 | 2 | U | What Oscairn opens to at start, the row "Opens to": Home (the default), Setlist, Performance or Library; the choice is stored at once, start.txt replaced whole by `write_atomic`, and the shell reads it after the splash (`shell.rs start`, on a boot that does not hand the display over) and `go`s to the screen — Home sends nothing | `N6` (the boot choice was the start script's); the pages the choice opens are this shell's (Setlist, the Performance app's Play, the Library) | file `<config>/start.txt` (`home`, `setlist`, `performance`, `library`; anything unknown reads as Home) | a press on the row, then the choices, as T1 | [x] `Start` (src/settings_look.rs), `settings::start_page`; tests/settings.rs `choosing_a_start_page_keeps_it` (reached by the dial) and `the_shell_opens_to_the_start_page_setting` (src/tests.rs) |
+| St2 | 2 | U | The control popup (issue #513), the row "Control popup": a card above every screen with a physical control's name and value while it moves, hidden 1.5 s after the last move; on by default, a press turns it over and stores it at once, control-popup.txt replaced whole by `write_atomic`; the shell keeps `controls.changed` subscribed while it is on | none (the JUCE app has no popup) | file `<config>/control-popup.txt` (`on`, `off`; anything but `off` reads as on) | a press on the row | [x] `Start` (src/settings_look.rs), `settings::control_popup`, `ControlPopup` (slint/popup.slint); tests/settings.rs `the_control_popup_switch_is_kept`, src/tests/popup.rs |
 
 ## N. Not in the Settings app
 
@@ -215,9 +216,9 @@ What the JUCE Settings app does that is not an engine request, and what the Rust
 the control socket and its own files; the engine is not changed):
 
 - **The chosen theme** (`appearance.txt`), **the installed themes** (`themes/`), **the top bar's choice**
-  (`top-bar.json`) and **the start page's choice** (`start.txt`, St1): files in the configuration folder
+  (`top-bar.json`), **the start page's choice** (`start.txt`, St1) and **the control popup's switch** (`control-popup.txt`, St2): files in the configuration folder
   (`OSCAIRN_CONFIG_HOME`, else `~/Library/Application Support/Oscairn` or `~/.config/Oscairn`), shared with the JUCE
-  app where it reads them; the shell reads and writes them with `std::fs` (A1-A7, T1-T4, St1). `Theme::apply` writes
+  app where it reads them; the shell reads and writes them with `std::fs` (A1-A7, T1-T4, St1, St2). `Theme::apply` writes
   through a temporary file (`Theme.cpp:50-54`); so does the shell, and `write_atomic` for the choice files.
 - **The theme install's file chooser** (A6): JUCE's `FileChooser`; the shell's own, over `std::fs`
   (`library/files.rs`).

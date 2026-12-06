@@ -33,6 +33,7 @@ export struct GridTile {
     cell: bool, // a compact knob too small to be one (src/grid.rs `knob_is_cell`): a value and a thin bar instead
     compact: bool, // a compact control of a master's detail (Theme.compact-height): the name over a small control and its value
     op: int, // the operator whose color the control's fill takes (a master's detail follows the one in front), -1 the accent
+    default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
 }
 
 export struct GridCard {
@@ -531,6 +532,17 @@ component Tile inherits Rectangle {
             if (data.kind == 3 || data.kind == 4) { root.tap(root.index, -1); }
         }
     }
+    // A parameter whose value differs from its default: one marker in the padding at the left, clear of the name, the
+    // value and the control. A compact tile's tight padding is narrower than the mark, so the mark shrinks to it (#511).
+    if data.default: Rectangle {
+        property <length> side: min(Theme.mark, root.pad);
+        x: (root.pad - self.side) / 2;
+        y: (parent.height - self.side) / 2;
+        width: self.side;
+        height: self.side;
+        border-radius: self.side / 2;
+        background: Theme.default-mark;
+    }
     Cursor {
         shown: data.cursor;
         editing: data.editing;
@@ -825,6 +837,16 @@ export component Grid inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
+                    // A parameter whose value differs from its default: one marker in the padding before its name, clear of
+                    // the value at the right edge (#511).
+                    if t.default: Rectangle {
+                        x: (Theme.pad - Theme.mark) / 2;
+                        y: (parent.height - Theme.mark) / 2;
+                        width: Theme.mark;
+                        height: Theme.mark;
+                        border-radius: Theme.mark / 2;
+                        background: Theme.default-mark;
+                    }
                     tapped => { GridState.tap(i, -1); }
                     drag-move(dy) => {
                         if (t.kind != 6) {

@@ -22,7 +22,9 @@
 //! A plugin without a layout file that fits (the generated editor) is a compact list instead (#509, `lists`): a row per
 //! parameter (grid.rs `list_layout`) drawn by the shared list row, the headings over their rows. The dial and the left
 //! knob move the cursor over the rows, the right knob, left and right change the row's value; a tap chooses a row, a drag
-//! or a wheel changes it. The engine is told the screen shows a list, so those knobs navigate rather than play.
+//! or a wheel changes it; Backspace puts the row back at the default the plugin reported, marked while the value
+//! differs from it (#511). A layout page's tile is marked the same way, and Backspace puts the cursor's tile back at
+//! the defaults. The engine is told the screen shows a list, so those knobs navigate rather than play.
 
 use crate::fm;
 use crate::grid::{self, by_priority, Control, Laid, Param, FLAG_HIDDEN};
@@ -615,6 +617,22 @@ impl Screen {
         self.dial(k, 0, by);
     }
 
+    /// Puts the cursor's tile back at the default the plugin reported (`params.list` `defaultValue`), through the same
+    /// `params.set` an edit sends (#511). A read-only parameter, and one already at its default, are left alone; a
+    /// range's two ends are each put back.
+    fn reset_tile(&mut self) {
+        let Some(k) = self.cursor else { return };
+        let Some(t) = self.laid.tiles.get(k) else { return };
+        let low = self.params[t.param].clone();
+        let high = if t.control == Control::Range { self.high(&low).cloned() } else { None };
+        for p in high.into_iter().chain(std::iter::once(low)) {
+            let to = default_of(&p);
+            if !p.readonly() && to != self.value(&p) {
+                self.set_once(&p, to);
+            }
+        }
+    }
+
     /// A wheel turned over a row of the list: the row takes the cursor and its value moves `by` steps.
     pub fn wheel(&mut self, tile: i32, by: i32) {
         let k = tile.max(0) as usize;
@@ -902,7 +920,7 @@ impl Screen {
     }
 
     fn value(&self, p: &Param) -> f64 {
-        self.values.get(&p.id).copied().unwrap_or(p.default.clamp(p.min.min(p.max), p.max.max(p.min)))
+        self.values.get(&p.id).copied().unwrap_or_else(|| default_of(p))
     }
 
     fn value_text(&self, p: &Param) -> String {
@@ -1004,6 +1022,8 @@ impl Screen {
             compact: t.compact,
             // A master's detail follows the operator in front: its controls fill in that operator's color.
             op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
+            // A range is marked when either end differs; only a range tile shows (and resets) the high end.
+            default: differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))),
         }
     }
 
@@ -1776,6 +1796,8 @@ impl Screen {
             }
             // The list's rows: the right knob and left and right change the row's value; the dial, the left knob, up and down
             // move. On the pages' or the tabs' row the knobs walk it as before.
+            // Backspace puts the cursor's tile back at its default, through the same `params.set` an edit sends (#511).
+            (Edit::None, Action::Reset) if self.strip.is_none() => self.reset_tile(),
             (Edit::None, Action::Move { pane: Some(1), by } | Action::Arrow { dx: by, dy: 0 }) if self.lists() && self.strip.is_none() => self.edit_row(by),
             (Edit::None, Action::Move { by, .. } | Action::Arrow { dx: 0, dy: by }) if self.lists() && self.strip.is_none() => {
                 self.end_gestures();
@@ -2284,6 +2306,23 @@ pub fn tabs_for(params: &[Param], page: &[usize]) -> Vec<String> {
 fn tidy(v: f64) -> String {
     let s = format!("{v:.4}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Whether a parameter's value differs from its reported default (`params.list` `defaultValue`): a stepped one by
+/// equality, a continuous one by more than half of one display step — the grid's dial steps a continuous parameter by
+/// `(max - min) / 100` (`dial`), so half a step is `(max - min) / 200`, the same step and not a new number.
+fn differs_from_default(p: &Param, v: f64) -> bool {
+    let d = default_of(p);
+    if p.stepped {
+        v != d
+    } else {
+        (v - d).abs() > (p.max - p.min) / 200.
+    }
+}
+
+/// The default as `value` reads it for a parameter no value has arrived for, and as Reset sends it: clamped into the range.
+fn default_of(p: &Param) -> f64 {
+    p.default.clamp(p.min.min(p.max), p.max.max(p.min))
 }
 
 

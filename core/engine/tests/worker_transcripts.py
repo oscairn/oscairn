@@ -14,7 +14,8 @@ same, but for a real-time worker's, whose runs can agree by chance (a CI runner'
 paced one. A transcript that does not hold to the recorded one in its place may hold to another of its process's (workers
 started at once begin their transcripts in either order). Any other (paced by the clock) is compared by its request
 sequence (services left out, as their number follows the clock), its shared blocks, and each node's block fields: the
-events it was handed, in order, without their times, and the block lengths it saw. A transcript whose recorded runs differ
+events it was handed, in order, without their times (one run's may stop short of the other's, where the test's end is the
+clock's), and the block lengths it saw. A transcript whose recorded runs differ
 even so (a restart's timing deciding what it restores) is unstable, counted and not compared. check exits 1 on any
 difference."""
 import hashlib
@@ -132,19 +133,57 @@ def loose(data):
         elif r[0] == b'F':
             requests.append((r[0], r[1][:36] + bytes(8) + r[1][44:]))  # request and done: the blocks handed before a restart
         elif r[0] == b'B':
-            node = blocks.setdefault(r[1], [b'', set()])
-            node[0] += untimed(r[3])
+            node = blocks.setdefault(r[1], [[], set()])
+            if r[3]:
+                node[0].append(untimed(r[3]))
             node[1].add(r[2][0])
     return requests, {k: (v[0], sorted(v[1])) for k, v in blocks.items()}
 
 
 def view(rs, data):
-    """A transcript's three hashes: its exact records, and the paced view's requests and blocks."""
+    """A transcript's exact records' hash and the paced view's requests' hash, and its blocks: per node (NODE:LENGTHS:HASHES,
+    '/' between nodes) the block lengths it saw and a running hash of its events after each block that had any."""
     h = lambda b: hashlib.sha256(b).hexdigest()[:16]
     flat = lambda rs: b''.join(r[0] + struct.pack('<I', len(r[-1])) + r[-1] for r in rs)
     requests, blocks = loose(data)
-    return (h(flat(rs)), h(flat(requests)),
-            h(b''.join(struct.pack(f'<II{len(v[1])}I', k, len(v[0]), *v[1]) + v[0] for k, v in sorted(blocks.items()))))
+    nodes = []
+    for k, (events, lengths) in sorted(blocks.items()):
+        running, hashes = hashlib.sha256(), []
+        for e in events:
+            running.update(e)
+            hashes.append(running.hexdigest()[:8])
+        nodes.append(f"{k}:{','.join(map(str, lengths))}:{'.'.join(hashes)}")
+    return h(flat(rs)), h(flat(requests)), '/'.join(nodes) or '-'
+
+
+def same_blocks(a, b):
+    """Whether two transcripts' blocks agree: the same nodes, each with the same block lengths and events, but where a
+    real-time test's end is the clock's (a loop that ends a stretch after a restarted host is back): one node's events may
+    be the start of the other's, if it has any."""
+    x, y = a.split('/'), b.split('/')
+    if a == b:
+        return True
+    if '-' in (a, b) or len(x) != len(y):
+        return False
+    for m, n in zip(x, y):
+        m, n = m.split(':'), n.split(':')
+        if m[:2] != n[:2]:
+            return False
+        p, q = sorted((m[2].split('.') if m[2] else [], n[2].split('.') if n[2] else []), key=len)
+        if q[:len(p)] != p or (q and not p):
+            return False
+    return True
+
+
+def longest(views):
+    """The view whose blocks the others' agree with and hold the most events of: what a paced transcript is recorded as."""
+    return max(views, key=lambda v: len(v[2]))
+
+
+def paced(views):
+    """Whether views agree as paced ones: the same requests, and blocks that agree with the one holding the most."""
+    top = longest(views)
+    return all(v[1] == top[1] and same_blocks(v[2], top[2]) for v in views)
 
 
 def record(out, runs):
@@ -161,8 +200,8 @@ def record(out, runs):
         for k, ts in enumerate(zip(*ps)):
             rs = [records(t) for t in ts]
             views = [view(r, t) for r, t in zip(rs, ts)]
-            kind = 'deterministic' if len({v[0] for v in views}) == 1 else 'paced' if len({v[1:] for v in views}) == 1 else 'unstable'
-            lines.append(f'{i} {k} {kind} {int(realtime(rs[0]))} ' + ' '.join(views[0]))
+            kind = 'deterministic' if len({v[0] for v in views}) == 1 else 'paced' if paced(views) else 'unstable'
+            lines.append(f'{i} {k} {kind} {int(realtime(rs[0]))} ' + ' '.join(longest(views) if paced(views) else views[0]))
     with open(out, 'w') as f:
         f.write('\n'.join(lines) + '\n')
     print(f'{out}: ' + ', '.join(f'{sum(f" {k}" in l for l in lines)} {k}' for k in ('deterministic', 'paced', 'unstable')))
@@ -175,9 +214,9 @@ def judge(entry, v):
     kind, rt, exact, requests, blocks = entry
     if kind == 'unstable' or (kind == 'deterministic' and v[0] == exact):
         return kind, None
-    if v[1:] == (requests, blocks) and (kind == 'paced' or rt == '1'):
+    if v[1] == requests and same_blocks(v[2], blocks) and (kind == 'paced' or rt == '1'):
         return 'paced' if kind == 'paced' else 'by chance', None  # a real-time worker whose recorded runs happened to agree
-    return kind, 'requests' if v[1] != requests else 'blocks' if v[2] != blocks else 'exact records'
+    return kind, 'requests' if v[1] != requests else 'blocks' if not same_blocks(v[2], blocks) else 'exact records'
 
 
 def check(vectors, run):

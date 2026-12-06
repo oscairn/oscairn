@@ -182,6 +182,19 @@ vectors recorded from the Rust core itself (`oscairn-core-diff-test record FILE 
 after which the header names `rust_core_` and that commit), with the reason in the commit and a review of that
 reason. A change meant to keep the behavior keeps the vectors: if they fail, the change is wrong, not the vectors.
 
+#### The graph's planner (RFC 0049 step 1)
+
+`Graph::compile` gathers what it plans over (the staged topology and what the plugins say of themselves) into plain
+data (`core/engine/src/graph_plan.h`) and a planner turns it into the plan: the C++ (`graph_cpp.cpp`, the old compile
+moved) or the Rust (`core/engine/rust/src/plan.rs`). `OSCAIRN_GRAPH_PLAN` picks it when an engine starts: `cpp` (the
+default), `rust`, or `both`, which runs the two on every plan and aborts at the first they differ on, leaving its input
+in `graph-plan-mismatch.bin`. `engine-graph-diff` compares them byte for byte on 200,000 random graphs and on the plans
+the test suite compiled, in `core/engine/tests/graph-vectors/suite.plans.tar.xz` (unpacked into the build folder
+when CMake configures). To record those again (after a change to the suite, or to `graph_plan.h`'s bytes), run the
+suite with `OSCAIRN_GRAPH_RECORD` naming an empty folder, then
+`oscairn-graph-diff-test merge suite.plans <folder>/*.plans`, which keeps each distinct input once with a 64-bit digest
+of its output, and `cmake -E tar cJf core/engine/tests/graph-vectors/suite.plans.tar.xz suite.plans`.
+
 #### Per-block cost budgets
 
 The owner's rule for the engine thread: a feature that is not acting costs nothing measurable, at rest above all.
@@ -259,6 +272,7 @@ FANTOM-0's panel device and print its messages
 | `OSCAIRN_WORKER_GROUPS` | `0`: nodes sharing a worker process each cross to it on their own. Otherwise (the default) nodes of one process whose audio flows between them render there in one round trip ([RFC 0045's plugin groups](rfcs/0045-audio-scheduling-on-small-devices.md#plugin-groups-2026-11-15)); with a worker per plugin instance nothing is grouped. Read as each plan is made |
 | `OSCAIRN_WORKER_EXTRA_BLOCK` | Experimental, off by default: plugin IDs, comma-separated (`org.oscairn.va,org.oscairn.sampler`). Each instance of a listed plugin in a worker, in real time, renders each block while the engine plays the one before: it is heard exactly one block late, and has its allowance plus a block's period for each block ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Read as each instance loads, fixed for its life; nothing switches it automatically |
 | `OSCAIRN_WORKER_REPLY_SECONDS` | Tests: how long a control call waits for a worker |
+| `OSCAIRN_TRANSCRIPT` | A file every JSON-RPC client of the C++ control layer in the process writes its requests, responses, notifications and restrictions to, in order ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3; the format and the replay are in `core/control/tests/replay.py`). Read once, at the first message. Unset, nothing is written |
 | `OSCAIRN_REQUIRE_SOCKET_BIND` | Tests: fail, rather than skip, when local sockets cannot be bound |
 
 ## Make a first CLAP plugin

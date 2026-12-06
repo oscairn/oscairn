@@ -1,0 +1,18 @@
+# 3 runs; process transcript kind realtime exact requests blocks
+0 0 unstable 0 42e94cf6fc740073 42e94cf6fc740073 -
+0 1 deterministic 0 98c4ca5bbb9f1b41 98c4ca5bbb9f1b41 -
+0 2 deterministic 1 17b1119223a5b734 17b1119223a5b734 -
+0 3 deterministic 0 9db9cbe66299fd8b fa7a510a7bacf6f5 0:64:57ff8a03
+0 4 deterministic 0 59a2a143b90f7f4f fa7a510a7bacf6f5 0:64:
+0 5 deterministic 1 0fa6609fd0c3d336 3660f6dad8778b8b 0:1,128,256:
+0 6 deterministic 1 cbc8174de7433cc8 3660f6dad8778b8b 0:128:
+0 7 deterministic 0 fd878b23503bbba8 aa364b4026f6d339 0:64:
+0 8 deterministic 1 564445a478843ae6 9c293060c37adfbf -
+0 9 deterministic 1 5e62475c7191b2e2 5e62475c7191b2e2 -
+0 10 unstable 0 7d9e5a30479677c7 13fb9aadcfc691b2 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 11 deterministic 0 e140f9e6746ca0c2 02e7e1a89fe1861a 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 12 unstable 0 af3df79e0c0caac1 8480784fdf0cba51 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 13 unstable 0 e84cf982ef71bbde 4f19a5fe3b5ce925 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 14 deterministic 0 7a3b9b313ffe857e b1d9ef053cf6c81e 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 15 unstable 0 a6056d2048d9660a 60dbb1c55fd7c6ed 0:128:82efd46d.d0a54b28.09641957.9144ac61
+0 16 deterministic 0 e2a5b800b905c666 7bf2768d7af60fb2 0:64:

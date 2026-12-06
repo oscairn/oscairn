@@ -59,12 +59,12 @@ set(engine_core_env CARGO_ENCODED_RUSTFLAGS=${engine_core_flags} RUSTUP_TOOLCHAI
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
     list(APPEND engine_core_env OSCAIRN_TSAN=1) # the Rust CLAP host tells ThreadSanitizer of its gate's handovers (clap-host/rust/build.rs)
 endif()
-# #23 stage 2: the engine side of plugin workers in Rust (engine/rust/src/worker_host) behind a C++ PluginHost face
-# (plugin-host/src/rust_worker_host.cpp) in place of WorkerHost.cpp, until it is the default.
-option(OSCAIRN_RUST_WORKER_HOST "The Rust worker host in place of WorkerHost.cpp" OFF)
+# #23 stage 2: the engine side of plugin workers is Rust (engine/rust/src/worker_host), behind a C++ PluginHost face
+# (plugin-host/src/rust_worker_host.cpp) while the Session is C++. WorkerHost.cpp, which it replaced, is kept as recorded
+# vectors (engine/tests/worker-host-vectors, tools/worker-host-vectors.sh).
 set(engine_core_features)
-if(OSCAIRN_RUST_WORKER_HOST AND OSCAIRN_WORKER_TRANSCRIPT)
-    set(engine_core_features --features transcript) # its recorder, as WorkerHost.cpp's is compiled in for the recording tests
+if(OSCAIRN_WORKER_TRANSCRIPT)
+    set(engine_core_features --features transcript) # its transcript recorder, for the recording tests (below)
 endif()
 # The workspace's crates.io crates (package/rust's, in Cargo.lock, which cargo resolves for every member): from the registry,
 # or offline from a cargo directory source when OSCAIRN_UI_VENDOR names one (the device bundle's oscairn-ui-crates, which holds
@@ -125,8 +125,7 @@ set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 # helper is POSIX's so far.
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp
-    $<IF:$<BOOL:${OSCAIRN_RUST_WORKER_HOST}>,plugin-host/src/rust_worker_host.cpp,plugin-host/src/WorkerHost.cpp>)
+    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp plugin-host/src/rust_worker_host.cpp)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
 target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
@@ -181,8 +180,9 @@ install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
 # #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in
 # engine/tests/worker-vectors to the plugin worker, each answer and each block's results against the C++ worker's (recorded
-# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (WorkerHost.cpp,
-# compiled so only in this configuration), and worker-vectors-record thins them into build/worker-vectors/<target> with
+# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (the worker
+# host's recorder, engine/rust/src/worker_host/transcript.rs, built only in this configuration; tools/worker-host-vectors.sh
+# holds those transcripts to the C++ worker host's), and worker-vectors-record thins them into build/worker-vectors/<target> with
 # what the plugin worker answers: new vectors, for a reviewed change of behavior. Called after the last recorded test is
 # defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
 option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests, and worker vectors from them" OFF)
@@ -199,7 +199,6 @@ function(oscairn_worker_transcripts)
     if(NOT OSCAIRN_WORKER_TRANSCRIPT)
         return()
     endif()
-    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_WORKER_TRANSCRIPT=1)
     set(transcripts "${CMAKE_BINARY_DIR}/worker-transcripts")
     add_test(NAME worker-transcripts-clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${transcripts}")
     add_test(NAME worker-transcripts-made COMMAND ${CMAKE_COMMAND} -E make_directory "${transcripts}")
@@ -229,6 +228,7 @@ endif()
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp
     engine/src/graph.cpp
+    engine/src/graph_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -346,6 +346,16 @@ foreach(diff IN ITEMS core audio run)
     add_test(NAME engine-${diff}-diff COMMAND oscairn-${diff}-diff-test replay "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/vectors/engine-${diff}.vec" ${engine_diff_size_${diff}})
     set_tests_properties(engine-${diff}-diff PROPERTIES TIMEOUT 300)
 endforeach()
+# RFC 0049 step 1: the Rust plan compiler against the C++ (graph_cpp.cpp), byte for byte, on random graphs and on the plans
+# the suite compiled (engine/tests/graph-vectors, recorded with OSCAIRN_GRAPH_RECORD: docs/developer-guide.md; 7 MB of
+# plans, kept as xz, which is a twentieth of that).
+set(graph_vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/suite.plans.tar.xz")
+file(ARCHIVE_EXTRACT INPUT "${graph_vectors}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${graph_vectors}")
+add_executable(oscairn-graph-diff-test engine/tests/graph_diff.cpp)
+target_link_libraries(oscairn-graph-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-diff COMMAND oscairn-graph-diff-test "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors/suite.plans")
+set_tests_properties(engine-graph-diff PROPERTIES TIMEOUT 300)
 add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
 target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)

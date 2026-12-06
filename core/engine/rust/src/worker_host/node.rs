@@ -2,7 +2,7 @@
 //! A plugin node in a worker (WorkerHost.cpp's WorkerHost): its shared block, its description, and its control requests;
 //! the recovery record a restart gives back. Its audio path is audio.rs's.
 use super::audio::Audio;
-use super::{expect, lock, os, read_pod, record, Engine, Error, Process, R};
+use super::{expect, lock, os, read_pod, record, Engine, Error, Held, Process, R};
 use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 
 const CLAP_INVALID_ID: u32 = u32::MAX;
 const CLAP_PARAM_IS_READONLY: u32 = clap_sys::ext::params::CLAP_PARAM_IS_READONLY;
@@ -421,7 +421,7 @@ impl Node {
 
     /// The control lock of the worker this node is in. A node may move to a worker of its own while its worker restarts
     /// (RFC 0045), so the worker is looked up again once the lock is held.
-    pub(super) fn locked(&self) -> MutexGuard<'_, ()> {
+    pub(super) fn locked(&self) -> Held<'_, ()> {
         loop {
             let p = self.proc_.load(Acquire);
             // SAFETY: as process(); the guard outlives no move, which needs this lock.
@@ -431,7 +431,7 @@ impl Node {
             }
         }
     }
-    pub(super) fn control_for(&self) -> R<MutexGuard<'_, ()>> {
+    pub(super) fn control_for(&self) -> R<Held<'_, ()>> {
         if self.process().failed.load(SeqCst) {
             return Err(self.process().failure().into());
         }

@@ -139,6 +139,20 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(control-json-protocol PROPERTIES TIMEOUT 30)
 endif()
 
+# RFC 0049 step 3: transcripts replayed through the control layer and compared (tests/replay.py).
+add_executable(oscairn-replay tests/replay.cpp)
+target_include_directories(oscairn-replay PRIVATE ../clap-host/tests)
+target_link_libraries(oscairn-replay PRIVATE oscairn_control_json)
+target_compile_options(oscairn-replay PRIVATE "${oscairn_warnings}")
+if(Python3_Interpreter_FOUND)
+    # Each transcript replayed twice: the first run against its recorded answers, the second against the first, audio too.
+    add_test(NAME control-replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
+        --driver $<TARGET_FILE:oscairn-replay> --driver $<TARGET_FILE:oscairn-replay>
+        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts")
+    add_test(NAME control-replay-self-test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" self-test)
+    set_tests_properties(control-replay PROPERTIES TIMEOUT 60)
+endif()
+
 add_library(oscairn-control-fixture MODULE tests/control_fixture.cpp)
 target_include_directories(oscairn-control-fixture PRIVATE ../clap-host/third_party/clap/include)
 set_target_properties(oscairn-control-fixture PROPERTIES PREFIX "" SUFFIX ".clap")

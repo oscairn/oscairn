@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The Rust worker host (core/engine/rust/src/worker_host; #23 stage 2) as a PluginHost, and plugin_host.h's worker functions
-// over it, in place of WorkerHost.cpp under OSCAIRN_RUST_WORKER_HOST. A thin face while the engine and the Session are C++
+// over it (WorkerHost.cpp, which it replaced, is kept as recorded vectors). A thin face while the engine and the Session are C++
 // (as plugin_host.cpp's ClapHost is over the Rust CLAP host): the node's description kept in the C++ types, its WorkerTiming,
 // and the AssetResolver's answers to a worker, the rest the Rust host's. It goes with the C++ Session.
 #include "Worker.h"
 #include "worker_host.h"
+#include "oscairn/realtime.h"
 #include <algorithm>
 #include <cmath>
 #include <string_view>

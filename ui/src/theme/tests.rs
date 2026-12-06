@@ -69,6 +69,7 @@ fn every_built_in_theme_loads_with_its_file_values() {
             sliders: SliderStyle::Cap,
             tabs: TabStyle::Folder,
             tab_placement: crate::TabPlacement::Auto,
+            tab_join: crate::TabJoin::Joined,
             marks: MarkStyle::Square,
             sections: SectionStyle::Joined,
             rows: RowStyle::Fill
@@ -224,6 +225,16 @@ fn a_bad_file_is_refused_as_the_reference_refuses_it() {
     }
     for bad in [json!("left"), json!("Side"), json!(""), json!(3), json!(null), json!(true), json!(["side"])] {
         assert_eq!(edit(&|d| d["style"]["tabPlacement"] = bad.clone()), Err("Theme style choice is not one of its options"), "{bad}");
+    }
+    // tabJoin is optional (absent: apart) and, when there, one of apart and joined.
+    assert_eq!(edit(&|d| {
+        d["style"].as_object_mut().unwrap().remove("tabJoin");
+    }).map(|t| t.style.tab_join), Ok(crate::TabJoin::Apart));
+    for (word, want) in [("apart", crate::TabJoin::Apart), ("joined", crate::TabJoin::Joined)] {
+        assert_eq!(edit(&|d| d["style"]["tabJoin"] = json!(word)).map(|t| t.style.tab_join), Ok(want), "{word}");
+    }
+    for bad in [json!("Joined"), json!(""), json!(3), json!(null), json!(true), json!(["joined"])] {
+        assert_eq!(edit(&|d| d["style"]["tabJoin"] = bad.clone()), Err("Theme style choice is not one of its options"), "{bad}");
     }
     for (key, bad) in [("buttons", "square"), ("edges", "thin"), ("depth", "hard"), ("sliders", "round"), ("tabs", "pills"), ("marks", "oval"), ("sections", "apart"), ("rows", "top")] {
         assert_eq!(edit(&|d| d["style"][key] = json!(bad)), Err("Theme style choice is not one of its options"), "{key}");

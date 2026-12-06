@@ -27,6 +27,7 @@
     "depth": "flat",
     "sliders": "cap",
     "tabs": "folder",
+    "tabJoin": "joined",
     "marks": "square",
     "sections": "joined",
     "rows": "fill"

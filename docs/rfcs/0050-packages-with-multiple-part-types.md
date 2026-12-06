@@ -1,7 +1,8 @@
 # RFC 0050: Repository packages with multiple part types
 
-Status: proposed, 2026-12-06, from the design the owner approved that day; awaiting the owner on
-the [open questions](#open-questions-for-the-owner); not built. Tracker: #541.
+Status: proposed, 2026-12-06, from the design the owner approved that day. The owner answered its
+questions and added part roles the same day ([decided](#decided-by-the-owner-2026-12-06)); not built.
+Tracker: #541.
 Builds on the library archive ([format](../library-archive.md)), packages and signatures
 ([RFC 0006](0006-packages-and-portability.md)), sound assets
 ([RFC 0009](0009-sound-assets-and-dependencies.md)), item types
@@ -20,13 +21,15 @@ Checked when built and tested; the sections below say how.
       packs, chunks, the container), and a shared corpus of test packages with expected verdicts (#541)
 - [ ] 2. The host reader: `readPackage` reads version 4 from an archive, a folder or a repository;
       the version 3 reader removed (#541)
-- [ ] 3. The host installer: each part kind installed by its own rule, shared asset libraries and
-      their holders, rollback across parts, `packages.json` version 2 and its migration (#541)
+- [ ] 3. The host installer: each part kind installed by its own rule, required and optional parts,
+      shared asset libraries and their holders, rollback across parts, `packages.json` version 2 and
+      its migration (#541)
 - [ ] 4. Downloads: parallel and resumable per blob, chunks, reuse of what the device already has,
       the download cache, free space (#541)
 - [ ] 5. `oscairn-sign`: `package`, the `part` lines in `verify`, and the one-kind commands writing
       version 4 (#541)
-- [ ] 6. Rust: the package reader of #24 reads version 4; the Rust Library app shows parts (#541)
+- [ ] 6. Rust: the package reader of #24 reads version 4; the Rust Library app shows parts and the
+      optional parts' checkboxes (#541)
 - [ ] 7. Repository tooling: `build-index.py`, the index's version 2, ready-made archives from parts (#541)
 - [ ] 8. `oscairn/packages`: the release schema's parts, the import workflow, the rebuild (#541)
 - [ ] 9. Engine release tooling: the organ's voicings as the first assets part, then the other forks (#541)
@@ -78,6 +81,8 @@ once per package (RFC 0031 step 1: "Not yet: … samples kept by hash across pac
 - **Install rules per kind.** Plugin builds go side by side per plugin version, as now. An asset
   library is installed at one version at a time and shared between the packages that carry it.
   Dependency checks stay.
+- **Required and optional parts.** What the plugin needs always installs. Example libraries are
+  optional: offered with a checkbox, and added or removed later without touching the plugin.
 - **Exports have the same shape.** An export, a ready-made archive and a submission are the same
   container with the same manifest.
 
@@ -142,8 +147,37 @@ install rule:
 | `app` | Reserved for [RFC 0022](0022-apps-and-requests.md)'s apps, with builds per platform like `build` | one | yes | Not specified here |
 
 A device that meets a kind it does not know refuses the whole package. It names the kind and says a
-system update may read it ([open question 6](#open-questions-for-the-owner)). Skipping the part
+system update may read it ([decision 6](#decided-by-the-owner-2026-12-06)). Skipping the part
 could leave a package installed without something it needs.
+
+### Part roles
+
+Added by the owner, 2026-12-06. Every part has a **role**:
+
+- **`required`:** the plugin builds (a device installs its own platform's), the `licenses` part,
+  every `assets` part (the asset libraries the plugins need, such as the organ's voicings), and the
+  init library: a `library` part with the engine's init patch and init Sounds. Required parts always
+  install.
+- **`optional`:** an example library, a `library` part of example Performances and Sounds. Only a
+  `library` part may be optional. The samples and waveforms only its items use go in that part too.
+
+**Rules.**
+
+- **A required part never needs an optional one.** A Performance or setlist in a required library
+  that names an item only an optional library holds is refused by `oscairn-sign package` and by the
+  reader. A plugin's `assets` are always required parts or other packages.
+- **Optional parts are opt-in on a repository install.** The install screen lists each one with a
+  checkbox, its name, item count and size. They are on by default for a first install. The choice is
+  remembered in `packages.json` and applied to each update: a chosen part is updated with the
+  package, and a part not chosen stays out. An optional part that first appears in an update is
+  listed in the update's question, off. An archive installed from a file shows the same list, all
+  on by default.
+- **Added or removed later** from the package's page in the Catalog, without touching the plugin or
+  the other parts (`packages.addPart`, `packages.removePart`). Adding one fetches only that part, at
+  the installed release.
+- **Removing an example library removes only that library** (`Libraries/<id>/`). Items the user
+  copied or edited are the user's and stay, as the locked library rule has it: saving over a locked
+  item makes a new one in the user's storage.
 
 ### The manifest
 
@@ -166,21 +200,24 @@ could leave a package installed without something it needs.
      "assets": [{"id": "org.oscairn.organ.voicings", "version": "1.0.0"}]}
   ],
   "parts": [
-    {"kind": "build", "platform": "linux-arm64",
+    {"kind": "build", "role": "required", "platform": "linux-arm64",
      "listing": {"sha256": "…", "size": 312}, "installed": 9821004,
      "builds": [{"format": "clap", "id": "org.oscairn.organ", "version": "0.4.0",
                  "path": "oscairn-organ.clap", "sha256": "<the build's digest>",
                  "signatures": [{"key": "…", "signature": "…"}],
                  "estimate": {"cpu": 0.08, "memory": 41943040}}]},
-    {"kind": "build", "platform": "macos-arm64", "…": "…"},
-    {"kind": "assets", "id": "org.oscairn.organ.voicings", "version": "1.0.0",
+    {"kind": "build", "role": "required", "platform": "macos-arm64", "…": "…"},
+    {"kind": "assets", "role": "required", "id": "org.oscairn.organ.voicings", "version": "1.0.0",
      "name": "Oscairn Organ voicings", "license": "AGPL-3.0-or-later",
      "listing": {"sha256": "…", "size": 401}, "installed": 5909},
-    {"kind": "library", "id": "org.oscairn.organ.init", "version": "0.4.0", "name": "Organ init",
-     "listing": {"sha256": "…", "size": 690}, "installed": 18211,
+    {"kind": "library", "role": "required", "id": "org.oscairn.organ.init", "version": "0.4.0",
+     "name": "Organ init", "listing": {"sha256": "…", "size": 690}, "installed": 18211,
      "items": [{"kind": "sound", "id": "init", "name": "Init", "path": "Sounds/Init",
                 "signatures": []}]},
-    {"kind": "licenses", "listing": {"sha256": "…", "size": 520}, "installed": 51388}
+    {"kind": "library", "role": "optional", "id": "org.oscairn.organ.examples", "version": "0.4.0",
+     "name": "Organ examples", "listing": {"sha256": "…", "size": 2304}, "installed": 402113,
+     "items": ["…"]},
+    {"kind": "licenses", "role": "required", "listing": {"sha256": "…", "size": 520}, "installed": 51388}
   ]
 }
 ```
@@ -194,7 +231,7 @@ could leave a package installed without something it needs.
 | `license`, `source` | As in version 3. A part under the GPL, LGPL or AGPL needs `source` and a `licenses` part (the copyleft rule moves from the package to each part) |
 | `dependencies.packages` | The packages this one needs, each `{id, version, repository?}`, as in version 3 ([package dependencies](../library-archive.md#package-dependencies)). `dependencies.assets` is gone: a plugin names its asset libraries itself (`plugins[].assets`) |
 | `plugins` | One entry per plugin, as today minus `builds`: `format`, `id`, `version`, `name`, the RFC 0043 claim (`opensStateFrom`, `soundChanges`) under today's rules, and `assets`, the asset libraries it needs, each `{id, version}` (the least version). The `assets` field replaces the package-wide `dependencies.assets` and becomes the store's `assets.tsv` |
-| `parts` | Each part, in install order within its kind. Every part has `kind`, `listing` (`{sha256, size}` of its [listing](#part-listings)) and `installed` (the bytes its files take). A `build` part has `platform` and `builds`, one entry per plugin the bundle holds: `format`, `id`, `version` (a plugin in `plugins`), `path` (the bundle within the part), `sha256` (the build's digest, `bundleDigest`, exactly as a Performance's lock records it), `signatures` and the optional `estimate` (both as in version 3). An `assets` or `library` part has `id`, `version` and `name`. An `assets` part also has `license`. A `library` part also has `items`, each as in version 3 |
+| `parts` | Each part, in install order within its kind. Every part has `kind`, `role` (`required` or `optional`, [part roles](#part-roles)), `listing` (`{sha256, size}` of its [listing](#part-listings)) and `installed` (the bytes its files take). A `build` part has `platform` and `builds`, one entry per plugin the bundle holds: `format`, `id`, `version` (a plugin in `plugins`), `path` (the bundle within the part), `sha256` (the build's digest, `bundleDigest`, exactly as a Performance's lock records it), `signatures` and the optional `estimate` (both as in version 3). An `assets` or `library` part has `id`, `version` and `name`. An `assets` part also has `license`. A `library` part also has `items`, each as in version 3 |
 
 **Rules a reader enforces,** refusing the package otherwise:
 
@@ -203,6 +240,7 @@ could leave a package installed without something it needs.
 - At most one part per (`kind`, `id`) for `assets` and `library`, one `licenses` part, and one
   `build` part per (platform, `path`). Two parts never share a listing hash.
 - `platform` is one of the five known platforms. An `assets` or `library` part has no platform.
+- Every part has a `role`, `required` or `optional`, and only a `library` part may be `optional`.
 - Part IDs pass `plainId`. In a repository they are also under the publisher's ID, so
   `org.oscairn.organ.voicings` may be carried by any `org.oscairn` package. Part versions pass `plainId`.
 - Plugin IDs and versions pass `plainToken` and today's lengths (#507), because they become words in
@@ -273,7 +311,7 @@ its hash:
   0031's [hosting](0031-package-repository-and-distribution.md#github-first)): a 20 GB piano is 1,280
   chunks. It keeps each request large enough that per-request costs do not dominate, and a chunk cut
   short still resumes by a range request inside it. Smaller chunks dedup finer at the cost of more
-  blobs and requests ([open question 2](#open-questions-for-the-owner)).
+  blobs and requests. The owner chose 16 MiB ([decision 2](#decided-by-the-owner-2026-12-06)).
 
 ### The container: archive, folder and submission
 
@@ -361,8 +399,8 @@ document nested deeper than 16.
 On a device, from a repository (the same steps read blobs from a folder or archive in place):
 
 1. **The manifest and its signature,** checked as above, before anything large is fetched.
-2. **What this device needs:** every part with no platform and the `build` parts for its own
-   platform. A part is **skipped** when the device has it already: an `assets` or `library` part
+2. **What this device needs:** every required part with no platform, the `build` parts for its own
+   platform, and the optional parts chosen ([part roles](#part-roles)). A part is **skipped** when the device has it already: an `assets` or `library` part
    installed at the same ID, version and listing hash, or a `build` part whose every build is in the
    store with the same digest. A skipped part is neither fetched nor installed. It is recorded as
    held by this package too.
@@ -408,13 +446,14 @@ source. Cancel stops every fetch.
 
 **Offline and USB.** A version 4 archive or folder on a drive is read in place, each blob hashed as
 it is read, since a drive can change underneath. A desktop preparing a drive for a device (RFC 0031
-step 7) writes that device's platform's parts only. The preinstalled snapshot is a folder repository
+step 7) writes that device's platform's parts and the optional parts chosen for it. The preinstalled snapshot is a folder repository
 of the release platform's blobs, installed by the same path (`preinstall.cpp` is unchanged).
 
 ### Install rules per kind
 
-Order within a package: the library part's `Types/` (so its items' types are known), then `assets`
-parts, then `build` parts, then the library part's items, then the record. Before any of it, every
+Order within a package: the library parts' `Types/` (so their items' types are known), then
+`assets` parts, then `build` parts, then the required library parts' items, then the chosen
+optional ones, then the record, with the optional parts chosen. Before any of it, every
 build to be added is judged against the trust store (the `checkOnly` pass, as now).
 
 - **`build`:** into `Plugins/<format>/<id>@<version>/<platform>/` for each plugin it holds, side by
@@ -430,14 +469,15 @@ build to be added is judged against the trust store (the `checkOnly` pass, as no
 - **`library`:** as a locked library in `Libraries/<id>/`, one version at a time, replacing items whose
   files differ and removing those it no longer has (today's locked library update). An export's
   library part can instead be copied into the user's storage, as `library.install` offers now.
-  Handler-kept samples and waveforms are appended to the device's packs as now.
+  Handler-kept samples and waveforms are appended to the device's packs as now. An optional library
+  is installed and removed alone ([part roles](#part-roles)).
 
 **Shared asset libraries: who keeps one when two packages carry it.**
 
 - **The signer owns the ID on a device.** An asset library is installed under the key that signed
   the manifest of the package that first installed it, recorded in `.terms`. A later part with the
   same ID from another key is not installed: the install fails, naming both keys
-  ([open question 5](#open-questions-for-the-owner)). This is the plugin store's signer rule and
+  ([decision 5](#decided-by-the-owner-2026-12-06)). This is the plugin store's signer rule and
   RFC 0023's "the first package to declare a type keeps it". In a repository, an ID is under one
   publisher, so this cannot happen within one repository.
 - **The same ID and version with another listing hash** is refused, keeping what is installed. It
@@ -445,7 +485,7 @@ build to be added is judged against the trust store (the `checkOnly` pass, as no
 - **Newer wins, never older.** An asset part satisfies the packages that carry or need it at its
   version or later, as a dependency does. A package carrying a newer version updates the shared
   library. A package carrying an older one leaves the newer one in place, and its part counts as
-  present. No install downgrades a shared asset library ([open question 7](#open-questions-for-the-owner)).
+  present. No install downgrades a shared asset library ([decision 7](#decided-by-the-owner-2026-12-06)).
 - **Holders.** `packages.json` records each package's parts. An asset library is kept while any
   installed package lists it as a part, any stored plugin needs it (`assets.tsv`), or any of
   RFC 0009's roots uses it (library items, the open Performance, saved Performances in
@@ -483,8 +523,9 @@ it needs an update. Per version:
   "plugins": [{"format": "clap", "id": "org.oscairn.organ", "version": "0.4.0",
                "platforms": ["linux-arm64", "macos-arm64"], "opensStateFrom": "0.1.0"}],
   "parts": [
-    {"kind": "assets", "id": "org.oscairn.organ.voicings", "version": "1.0.0", "size": 3712, "installed": 5909},
-    {"kind": "library", "id": "org.oscairn.organ.init", "version": "0.4.0", "size": 9104, "installed": 18211}
+    {"kind": "assets", "role": "required", "id": "org.oscairn.organ.voicings", "version": "1.0.0", "size": 3712, "installed": 5909},
+    {"kind": "library", "role": "required", "id": "org.oscairn.organ.init", "version": "0.4.0", "items": 1, "size": 9104, "installed": 18211},
+    {"kind": "library", "role": "optional", "id": "org.oscairn.organ.examples", "version": "0.4.0", "items": 24, "size": 120380, "installed": 402113}
   ],
   "platforms": {"linux-arm64": {"size": 9821004, "installed": 24117248}},
   "common": {"size": 61140, "installed": 75508},
@@ -494,9 +535,10 @@ it needs an update. Per version:
 
 - **`manifest`** and **`signature`**, by hash and size. `pieces` is gone: the manifest and its
   listings, signed by the publisher, are now what a device fetches, not a list the repository makes.
-- **`parts`:** each `assets` and `library` part's kind, ID, version and sizes (no hashes: the
-  manifest has them), about 60 bytes compressed each. With them the Catalog can say what an update
-  downloads ("Organ voicings 1.1.0, 4 KB") and which package carries an asset library, before
+- **`parts`:** each `assets` and `library` part's kind, role, ID, version, sizes and, for a library,
+  its item count (no hashes: the manifest has them), about 60 bytes compressed each. With them the
+  Catalog can say what an update downloads ("Organ voicings 1.1.0, 4 KB"), list the optional parts
+  with their item counts and sizes, and find which package carries an asset library, before
   fetching anything. `build` parts are summed in `platforms`, as now.
 - **`platforms`** and **`common`:** as now, summed from the parts.
 - **`plugins`**, **`types`**, **`requires`**, **`estimates`**, **`noExport`**, **`yanked`**: as now.
@@ -524,7 +566,8 @@ are unchanged.
 
 - **`oscairn-sign package`** packs a version 4 package from its parts and signs it:
   `--build <platform>=<bundle>` (with its `.sig`), `--plugin <id>[@<version>] <name>`,
-  `--assets <id> <version> <name> <folder>` (with `--license`), `--library <id> <version> <folder>`,
+  `--assets <id> <version> <name> <folder>` (with `--license`), `--library <id> <version> <folder>`
+  (with `--optional` for an example library),
   `--license-file`, `--package-dependency`, the claim and estimate flags as now, and the package's
   ID, name and release. It writes the listings, packs and chunks by the rules above and reads the
   result back with the reader before keeping it, as the current commands do. `plugin-package`,
@@ -532,8 +575,9 @@ are unchanged.
   kind of part, so forks' scripts keep working until they move.
 - **`oscairn/packages`:** `schemas/plugin-release.schema.json` gains `assets`, a list of
   `{id, version, name, license?, file, sha256, size}`, each a zip of the library's tree shipped as a
-  release file. The `init` field's library becomes a `library` part of the same package, not a
-  `<package id>.init` package. `import-release.py verify` checks each file. The `plugin-check` and
+  release file. The `init` field's library becomes a required `library` part of the same package,
+  not a `<package id>.init` package. A new `examples` list, each `{id, version, name, file, sha256,
+  size}`, becomes optional `library` parts. `import-release.py verify` checks each file. The `plugin-check` and
   `state-check` jobs are unchanged: they play each platform's build with the package's assets and
   init library installed (`oscairn-plugin-check` has `--asset` and `--library` already). `sign.sh`
   signs each build, then runs `oscairn-sign package` once. The re-derive and compare step before
@@ -541,29 +585,45 @@ are unchanged.
   as now. The import's `PLATFORMS` needs a `windows-x86_64` row before Windows builds are imported
   (RFC 0041).
 - **Engine release tooling** (`tools/release` in each fork, starting with `oscairn/organ`):
-  `release.conf` gains `ASSET_PARTS`, lines of `<id> <version> <folder>`. `manifest.py` zips each
-  folder as `<id>-<version>.zip` and lists it under `assets`. The fork's CI refuses a release whose
+  `release.conf` gains `ASSET_PARTS`, lines of `<id> <version> <folder>`, and `EXAMPLE_LIBRARIES`
+  in the same form. `manifest.py` zips each folder as `<id>-<version>.zip` and lists it under
+  `assets` or `examples`. The fork's CI refuses a release whose
   asset folder differs from the last release's at the same asset version ("bump the voicings
   version"), so the one-listing rule fails in the fork, not at import.
 
 ### Exports
 
-An export (`Session::exportPerformance`, `exportLibraryItem` and `exportLibrary`, setlists included) writes a
-version 4 container with every part included:
+An export (`Session::exportPerformance`, `exportLibraryItem` and `exportLibrary`, setlists
+included) writes a version 4 container holding **only what the exported items need** (amended by
+the owner, 2026-12-06):
 
-- one `library` part, holding the items, the types they need, handler-kept samples and waveforms, and
-  the loose samples under `Assets/<16 hex digits>/<file>`, exactly the tree `Session::exportArchive`
-  stages now, minus `Plugins/`;
-- one `build` part per bundle per platform the store has, every platform's, as now (CLAP only; LV2
-  is still left out and said);
+- one required `library` part, holding the items, the types they need, handler-kept samples and
+  waveforms, and the loose samples under `Assets/<16 hex digits>/<file>`, exactly the tree
+  `Session::exportArchive` stages now, minus `Plugins/`;
+- the required parts of the packages whose plugins the items use, as installed here: each `build`
+  part per bundle per platform the store has, every platform's, as now (CLAP only; LV2 is still
+  left out and said); the `assets` parts those plugins name; and the init library. They are copied
+  with their kept listings, so their listing hashes are the source package's and a device that has
+  them skips them;
 - a `licenses` part with each asset library's license texts, under `Licenses/<library ID>/` as now.
 
-An export carries only the asset files its items use, loose in its library part, as now, not whole
-asset libraries as `assets` parts. An `assets` part claims to be a library at a version, so it must
-be whole ([open question 4](#open-questions-for-the-owner)). Signing an export stays optional and
-the exporter's choice (`ExportSigning`). An export's ID and release are its item's or library's,
-with a release made from the export's time. Installing one is the same install: its parts are
-skipped where the device has them.
+**Never optional parts.** An example library the exporter has installed does not go, unless an
+exported item is in it, and then only that item, in the export's own library part. Asset files the
+items use otherwise go loose, as now, not as whole `assets` parts: an `assets` part claims to be a
+library at a version, so it must be whole ([decision 4](#decided-by-the-owner-2026-12-06)).
+
+**The export records its source packages.** `dependencies.packages` names each package whose parts
+it carries or whose plugins its items use, at the release installed here, with the repository it
+came from when that is an `https://` address (the entry RFC 0031's
+[package dependencies](../library-archive.md#package-dependencies) specified and left unbuilt). The
+recipient can then add that package's examples from the repository later: its page in the Catalog
+lists the optional parts, whether or not the package came from the repository.
+
+**Installing an export on a device that has the plugin** installs only its items and the asset files
+it lacks: each carried `build` part whose plugin version is in the store is skipped, as are the
+carried `assets` and init library parts of a package installed here (shared asset libraries follow
+"newer wins"). Signing an export stays optional and the exporter's choice (`ExportSigning`). An
+export's ID and release are its item's or library's, with a release made from the export's time.
 
 ### Migration
 
@@ -577,7 +637,7 @@ dual reader. What happens to what exists:
 - **`packages.json` goes to version 2** at the first start of the new build: each version 1 record
   becomes a package with one part of its kind (a plugin record's plugins as build parts for this
   platform, an asset record as an `assets` part with the package's ID, a library record as a
-  `library` part). The listing hash is marked unknown. Such a part is never "the same" as a new one,
+  `library` part, required). The listing hash is marked unknown. Such a part is never "the same" as a new one,
   so the next update fetches it whole (chunks cannot be reused without a kept listing). The
   Catalog's Installed for a migrated record compares versions, since its manifest hash is from the
   old format.
@@ -588,9 +648,11 @@ dual reader. What happens to what exists:
 - **The official repository is rebuilt.** The template's builder reads only version 4. Every package
   now published gets a version 4 release at a **new** version through the import, since a merged
   version never changes ([versions](0031-package-repository-and-distribution.md#versions-and-yanking))
-  ([open question 3](#open-questions-for-the-owner)). Releases that came as separate packages fold
-  into their plugin's package: `org.oscairn.sampler.init` becomes the Sampler package's `library`
-  part, and its ID goes into the repository's `removed.json`. The index (version 2) lists only
+  ([decision 3](#decided-by-the-owner-2026-12-06)). Releases that came as separate packages fold
+  into their plugin's package: `org.oscairn.sampler.init` becomes the Sampler package's required
+  `library` part, and its ID goes into the repository's `removed.json`. **Init libraries become
+  required parts, and example content becomes optional parts:** a fork's Performances and Sounds
+  beyond the init patch move from the init library into an optional `library` part. The index (version 2) lists only
   version 4 releases. The old blobs stay in the `blobs-<ab>` releases, harmless, until pruned.
 - **Order:** the device reader, installer and tooling land together. Then the packages repository
   is rebuilt with each fork's new release, and the preinstalled snapshot is regenerated
@@ -606,8 +668,8 @@ dual reader. What happens to what exists:
 - four `build` parts (`linux-arm64`, `linux-x86_64`, `macos-arm64`, and `windows-x86_64` once the
   import has its row), each about 10 MB;
 - one `assets` part, `org.oscairn.organ.voicings` at its own version, one pack;
-- a `library` part with its init Sound, when it has one (each engine's package is to carry an init
-  patch);
+- a required `library` part with its init Sound, when it has one (each engine's package is to carry
+  an init patch), and an optional example library if the organ ships example Performances;
 - a `licenses` part.
 
 The plugin entry names `{"id": "org.oscairn.organ.voicings", "version": "1.0.0"}` in `assets`.
@@ -615,8 +677,8 @@ The plugin entry names `{"id": "org.oscairn.organ.voicings", "version": "1.0.0"}
 the firmware import of organ#3): a package with one `assets` part, made and installed on a desktop
 or device, never published. **What it proves:** a voicings-only change ships as a new package
 release in which the build parts are unchanged, so a device fetches a few kilobytes and reinstalls
-nothing else. That needs a package's `release` to move without its plugin's version
-([open question 1](#open-questions-for-the-owner)).
+nothing else. A package's `release` moves without its plugin's version for this
+([decision 1](#decided-by-the-owner-2026-12-06)).
 
 ### Security and resource limits
 
@@ -660,8 +722,10 @@ A device enforces these, refusing the package with a reason:
   instrument should pause downloads while a Performance plays is RFC 0027's to say.
 - **Shared asset libraries add states:** an asset library kept by one package after another goes,
   or newer than a package carries. `packages.removal` must say why something stays.
-- **A package version apart from its plugins' versions** (if the owner agrees) can confuse: the
-  Catalog shows both.
+- **A package version apart from its plugins' versions** ([decision 1](#decided-by-the-owner-2026-12-06))
+  can confuse: the Catalog shows both.
+- **Optional parts add a remembered choice** per package. An update must apply it, and the
+  package's page must show which parts are in and let each be added or removed.
 - **Archives are no longer browsable** with an unzip tool. Oscairn's contents dialog
   (`library.contents`) and `oscairn-sign verify` show what is inside.
 - **The migration drops old archives** and needs every published package re-released before the
@@ -701,10 +765,11 @@ merge.
    are removed. Tests: `core/control/tests/package.cpp`, `archives.cpp`, `installed_types.cpp`,
    `setlists.cpp` against the corpus.
 3. **The host installer** (`performance.cpp`, `packages.cpp`): `installUnpacked` per part kind and
-   in order, rollback across parts, shared asset libraries (signer, newer wins, holders),
-   `recordPackage` and `packages.json` version 2 with its migration, `packageRemoval`.
-   `library.contents` and `packages.installed` gain `parts`, and `packages.job` reports bytes done
-   and total. `docs/control-protocol.md` updated. Tests: `control-archives`, `control-package`,
+   in order, rollback across parts, shared asset libraries (signer, newer wins, holders), optional
+   parts chosen, remembered, added and removed (`packages.install`'s `optional`, `packages.addPart`,
+   `packages.removePart`), `recordPackage` and `packages.json` version 2 with its migration,
+   `packageRemoval`. `library.contents` and `packages.installed` gain `parts` with their roles, and
+   `packages.job` reports bytes done and total. `docs/control-protocol.md` updated. Tests: `control-archives`, `control-package`,
    `control-repository`.
 4. **Downloads** (`packages.cpp`, `repository.cpp`): `restore` replaced by the parallel fetcher with
    the download cache, resume, chunk assembly, reuse from the asset store and kept listings, and the
@@ -714,40 +779,43 @@ merge.
    the one-kind commands writing version 4.
 6. **Rust:** #24's reader (`experiments/rust-package`) ported to version 4 before it becomes the
    reader. Its differential corpus is step 1's. The Rust Library app (`ui/src/library/install.rs`,
-   `catalog.rs`) shows a package's parts, what an update downloads, and why an asset library stays.
+   `catalog.rs`) shows a package's parts, the optional parts' checkboxes (name, item count, size) on
+   the install screen and the package's page, what an update downloads, and why an asset library
+   stays.
 7. **Repository tooling** (`tools/package-repository`): `build-index.py` reads version 4, checks parts
    and listings, stores blobs, writes the index's version 2 with `parts`, and builds ready-made
    archives from blobs. `test_build_index.py` and the template README are updated.
    `tools/preinstall-fetch.py` is updated.
-8. **`oscairn/packages`:** the release schema's `assets` and folded `init`, `import-release.py`,
+8. **`oscairn/packages`:** the release schema's `assets`, `examples` and folded `init`, `import-release.py`,
    `sign.sh`, `README.md`. Then the rebuild with each fork's version 4 release, and `removed.json`
    for retired IDs.
 9. **Engine release tooling:** `oscairn/organ`'s `tools/release` with the voicings as an `assets`
    part, then the VA, FM, Sampler, effects and arpeggiator forks.
-10. **Exports:** `Session::exportArchive` writes version 4. Tests: `control-archives` (export, then
-    install on a second home).
+10. **Exports:** `Session::exportArchive` writes version 4 with only what the items need and the
+    source packages recorded. Tests: `control-archives` (export, then install on a second home with
+    and without the plugin).
 11. **The cutover:** `tools/preinstalled.txt`, the macOS release snapshot, the device image, and an
     install, update and removal on the FANTOM.
 
-## Open questions for the owner
+## Decided by the owner 2026-12-06
 
-1. **May a package's release move without its plugin's version?** Recommended: yes. A voicings-only
-   update is then a new package release whose build parts are unchanged, so devices fetch only the
-   voicings. Today the import requires the tag's version to equal the plugin's. The rule would
-   become: a plugin version's builds never change once published, whatever release carries them.
-2. **Chunks: fixed 16 MiB?** Recommended: yes, as reasoned [above](#chunks). The alternatives are a
-   smaller fixed size (finer reuse, more blobs) or content-defined chunking (survives insertions,
-   harder to keep identical across four implementations).
-3. **Migration of the official repository:** re-release every package at a new version through the
-   import (recommended, since merged versions never change), or re-sign the existing versions in
-   place once, as a pre-release exception?
-4. **Exports:** carry only the asset files the items use, loose, as now (recommended: smaller), or
-   whole asset libraries as `assets` parts (the receiver gets the library at its version)?
-5. **The same asset library ID from two publishers on one device:** refuse the second (recommended,
-   like the plugin store's signer rule), or allow it after the user confirms?
-6. **A part kind the device does not know:** refuse the package (recommended), or install the known
-   parts and report the rest?
-7. **Shared asset libraries never downgrade on their own** (recommended), or should installing an
-   older package's part offer a downgrade?
-8. **Old `.olib` files:** dropped (recommended, pre-release), or a one-time converter in
-   `oscairn-sign` for exports people have made?
+The owner's answers to the eight questions of the first draft, all as recommended (#541):
+
+1. **A package's release version moves independently of its plugin's version.** Unchanged parts keep
+   their hash. A voicings-only update is a new package release whose build parts are unchanged. The
+   import's rule that the tag's version equals the plugin's becomes: a plugin version's builds never
+   change once published, whatever release carries them.
+2. **Fixed 16 MiB chunks** ([chunks](#chunks)).
+3. **The official repository migrates by re-releasing every package at new versions.** Merged
+   versions stay unchanged ([migration](#migration)).
+4. **Exports keep carrying only the asset files the items use, loose,** not whole asset libraries
+   ([exports](#exports)).
+5. **A second publisher shipping the same asset library ID is refused**
+   ([shared asset libraries](#install-rules-per-kind)).
+6. **A package with an unknown part kind is refused whole** ([parts](#parts-and-their-kinds)).
+7. **Shared asset libraries never downgrade on their own.**
+8. **Old version 3 `.olib` files stop installing** (pre-release). There is no converter.
+
+And an amendment of the same day: **part roles**, required and optional, with optional parts opt-in
+on install, remembered for updates, added or removed later, and never in exports
+([part roles](#part-roles), [exports](#exports), [migration](#migration)).

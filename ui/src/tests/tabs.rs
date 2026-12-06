@@ -636,22 +636,14 @@ fn a_rail_is_the_height_of_the_screen_under_the_bar_and_its_tabs_share_it_equall
                 let (pages, tabs) = rails(&s, scale);
                 // One continuous track: its color at the rail's left edge (x = 1) on every row under the bar, past the
                 // arrow box a rail that goes on has at a cut end (the eight operators' tabs, with the theme's gap
-                // between them, do not fit this rail: it scrolls, `a_rail_that_overflows_scrolls`). Joined, the line
-                // between two tabs crosses the track at the left edge: those rows are the boundaries, not a gap.
-                let joined = style == TabStyle::Folder && th.get_tab_join() == crate::TabJoin::Joined;
+                // between them, do not fit this rail: it scrolls, `a_rail_that_overflows_scrolls`).
                 let drop = (th.get_touch() * 0.6 * scale).round() as usize;
-                for (what, r, n) in [("pages", pages, s.ui.global::<GridState>().get_pages().row_count()), ("tabs", tabs, s.ui.global::<GridState>().get_tabs().row_count())] {
+                for (what, r) in [("pages", pages), ("tabs", tabs)] {
                     let x = r.0 + 1;
                     let rows: Vec<usize> = (r.1..s.h - drop.min(s.h.saturating_sub(r.1))).filter(|&y| (s.pixels[y * s.w + x].r, s.pixels[y * s.w + x].g, s.pixels[y * s.w + x].b) != (track.red(), track.green(), track.blue())).collect();
-                    let runs = rows.windows(2).fold(0, |n, w| n + usize::from(w[1] - w[0] > 1)) + usize::from(!rows.is_empty());
                     let missing = rows.len();
-                    if joined {
-                        // The only rows that are not the track are the lines between neighbors: one run per boundary.
-                        assert_eq!(runs, n - 1, "{label} {what}: {runs} runs of line for {n} tabs: {rows:?}");
-                    } else {
-                        assert_eq!(missing, 0, "{label} {what} {size:?}@{scale}: rows {:?}..{:?} x {x} {:?} want {:?} rail {} gap {} ", rows.first(), rows.last(), s.pixels[rows.first().copied().unwrap_or(0) * s.w + x], track, s.ui.global::<GridState>().get_rail(), s.ui.global::<Theme>().get_gap());
-                        assert_eq!(missing, 0,"{} {label} {what} {size:?}@{scale}: {missing} rows without the rail's track", t.id);
-                    }
+                    assert_eq!(missing, 0, "{label} {what} {size:?}@{scale}: rows {:?}..{:?} x {x} {:?} want {:?} rail {} gap {} ", rows.first(), rows.last(), s.pixels[rows.first().copied().unwrap_or(0) * s.w + x], track, s.ui.global::<GridState>().get_rail(), s.ui.global::<Theme>().get_gap());
+                    assert_eq!(missing, 0,"{} {label} {what} {size:?}@{scale}: {missing} rows without the rail's track", t.id);
                 }
                 // Equal tabs: the page rail has five tabs; the fill of each, selected in turn, is as tall as the others'.
                 let logical = (size.1 as f32 / scale) - 48.;

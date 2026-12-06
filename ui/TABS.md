@@ -115,7 +115,7 @@ Everything comes from the theme file: the `tabs` style, the colors, `radius`, `s
 is a literal.
 - `tabJoin` (optional, default `apart`): `joined` puts neighboring tabs together with no gap between them and one
   line between neighbors (a row, a column and a rail, in both `tabs` styles), so a strip or a rail reads as one
-  segmented control; `apart` is the theme's gap and a hairline each, as before. The app theme (oscairn-block) is
+  segmented control (a joined column's unselected tabs do not sit back from the rule); `apart` is the theme's gap and a hairline each, as before. The app theme (oscairn-block) is
   joined; the other built-in themes are apart.
 
 - `segmented`: the tabs lie in a track (the raised color, the radius + 4); the selected one is a piece lifted

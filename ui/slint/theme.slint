@@ -480,8 +480,9 @@ component TabShape inherits Rectangle {
     property <bool> segmented: Theme.tabs == TabStyle.segmented;
     property <bool> joined: Theme.tab-join == TabJoin.joined;
     property <length> inset: Theme.tab-pad;
-    // A folder's unselected tab sits back from the edge the selected one reaches.
-    property <length> back: 4px;
+    // A folder's unselected tab sits back from the edge the selected one reaches; joined, the column is one piece (the
+    // decided look, shots/part-edit tabs-vertical-v4.png).
+    property <length> back: root.joined ? 0px : 4px;
     if root.segmented && root.selected && Theme.depth == DepthStyle.soft: Rectangle {
         x: root.inset;
         y: root.inset + 1px;
@@ -529,9 +530,9 @@ component TabShape inherits Rectangle {
         border-color: Theme.rule;
     }
     if root.joined && !root.segmented && root.vertical && !root.selected: Rectangle {
-        x: 0px;
+        x: root.inset + root.back;
         y: 0px;
-        width: parent.width;
+        width: parent.width - root.reach - Theme.hair - self.x;
         height: Theme.hair;
         background: Theme.rule;
     }

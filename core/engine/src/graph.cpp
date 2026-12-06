@@ -784,43 +784,55 @@ namespace oscairn
     Graph::Plan* Graph::compile(bool ramped) const
     {
         // What the planner plans over (graph_plan.h): the staged topology and what the plugins say of themselves, with
-        // hosts, effect groups, lanes and note routes numbered by first appearance.
-        graph_plan::Input in;
-        std::map<const void*, uint32_t> hostIds, groupIds, laneIds{ { nullptr, 0 } }, routeIds;
-        std::vector<const PluginHost*> hosts;
-        auto id = []( std::map<const void*, uint32_t>& ids, const void* p ) { return ids.emplace( p, uint32_t( ids.size() ) ).first->second; };
-        auto hostId = [&]( const PluginHost* h ) { const auto n = id( hostIds, h ); if( n == hosts.size() ) hosts.push_back( h ); return n; };
+        // hosts, effect groups, lanes and note routes numbered by first appearance. Kept per thread across compiles, so
+        // its vectors keep their room: a played change commits at the control rate.
+        thread_local graph_plan::Input in;
+        thread_local std::vector<const void*> hostIds, groupIds, laneIds, routeIds;
+        hostIds.clear(); groupIds.clear(); laneIds.assign( 1, nullptr ); routeIds.clear();
+        auto id = []( std::vector<const void*>& ids, const void* p ) {
+            const auto it = std::find( ids.begin(), ids.end(), p );
+            if( it != ids.end() ) return uint32_t( it - ids.begin() );
+            ids.push_back( p );
+            return uint32_t( ids.size() - 1 ); };
+        auto hostAt = []( uint32_t n ) { return static_cast<const PluginHost*>( hostIds[n] ); };
         in.ramped = ramped; in.maxFrames = maxFrames_; in.workerGroups = worker::workerGroups(); in.workerRest = uint8_t( worker::workerRest() );
         in.inputChannels = inputChannels_; in.outputChannels = outputChannels_;
-        auto ports = []( const std::vector<kick::clap::Port>& from ) { std::vector<graph_plan::Port> out; for( const auto& p : from ) out.push_back( { p.id, p.channels } ); return out; };
-        in.layoutInputs = ports( audioLayout_.inputs ); in.layoutOutputs = ports( audioLayout_.outputs );
-        std::map<NodeId, std::set<clap_id>> targets; // the parameters lanes target, by node
-        for( const auto& [from, to] : paramTargets_ ) targets[to.first].insert( to.second );
-        for( const auto& [from, list] : controlTargets_ ) for( const auto& t : list ) targets[t.target].insert( t.param );
+        auto ports = []( std::vector<graph_plan::Port>& to, const std::vector<kick::clap::Port>& from ) { to.clear(); for( const auto& p : from ) to.push_back( { p.id, p.channels } ); };
+        ports( in.layoutInputs, audioLayout_.inputs ); ports( in.layoutOutputs, audioLayout_.outputs );
+        thread_local std::vector<std::pair<NodeId, clap_id>> targets; // the parameters lanes target, sorted
+        targets.clear();
+        for( const auto& [from, to] : paramTargets_ ) targets.push_back( to );
+        for( const auto& [from, list] : controlTargets_ ) for( const auto& t : list ) targets.emplace_back( t.target, t.param );
+        std::sort( targets.begin(), targets.end() );
+        in.nodes.resize( nodes_.size() );
+        auto n = in.nodes.begin();
         for( const auto& [nodeId, node] : nodes_ )
         {
-            graph_plan::Node n;
-            n.id = nodeId; n.host = hostId( node.host.get() ); n.group = id( groupIds, node.effectGroup.get() ); n.retiring = node.retiring;
-            n.audioInputs = node.audioInputs; n.audioOutputs = node.audioOutputs;
-            n.inputs = ports( node.host->inputPorts() ); n.outputs = ports( node.host->outputPorts() ); n.ringsOut = node.host->ringsOut();
+            n->id = nodeId; n->host = id( hostIds, node.host.get() ); n->group = id( groupIds, node.effectGroup.get() ); n->retiring = node.retiring;
+            n->audioInputs = node.audioInputs; n->audioOutputs = node.audioOutputs;
+            ports( n->inputs, node.host->inputPorts() ); ports( n->outputs, node.host->outputPorts() ); n->ringsOut = node.host->ringsOut();
+            n->context = false; n->engine = n->bus = n->engineInputs = n->engineOutputs = 0; n->channel = 0; n->engineBuses.clear();
             const PluginHost* renders = node.host.get();
             if( const auto* sound = dynamic_cast<const SoundContext*>( node.host.get() ) )
             {
                 const auto& engine = sound->engine()->host;
-                n.context = true; n.engine = hostId( engine.get() ); n.bus = sound->bus(); n.channel = sound->channel();
-                n.engineInputs = countOrBad( engine->inputPorts() ); n.engineOutputs = countOrBad( engine->outputPorts() );
-                for( const auto& p : engine->outputPorts() ) n.engineBuses.push_back( p.channels );
+                n->context = true; n->engine = id( hostIds, engine.get() ); n->bus = sound->bus(); n->channel = sound->channel();
+                n->engineInputs = countOrBad( engine->inputPorts() ); n->engineOutputs = countOrBad( engine->outputPorts() );
+                for( const auto& p : engine->outputPorts() ) n->engineBuses.push_back( p.channels );
                 renders = engine.get();
             }
-            n.lane = id( laneIds, renders->lane() ); n.groupable = renders->groupable(); n.late = renders->oneBlockLate();
-            if( const auto t = targets.find( nodeId ); t != targets.end() )
+            n->lane = id( laneIds, renders->lane() ); n->groupable = renders->groupable(); n->late = renders->oneBlockLate();
+            n->params.clear();
+            if( const auto t = std::lower_bound( targets.begin(), targets.end(), std::pair<NodeId, clap_id>{ nodeId, 0 } ); t != targets.end() && t->first == nodeId )
                 for( const auto& p : node.host->parameters() )
-                    if( t->second.count( p.id ) ) // only those a lane targets: found by ID, in the host's order
-                        n.params.push_back( { p.id, p.minimum, p.maximum, ( p.flags & CLAP_PARAM_IS_STEPPED ) != 0, ( p.flags & CLAP_PARAM_IS_READONLY ) != 0 } );
-            in.nodes.push_back( std::move( n ) );
+                    if( std::binary_search( t, targets.end(), std::pair<NodeId, clap_id>{ nodeId, p.id } ) ) // only those a lane targets: found by ID, in the host's order
+                        n->params.push_back( { p.id, p.minimum, p.maximum, ( p.flags & CLAP_PARAM_IS_STEPPED ) != 0, ( p.flags & CLAP_PARAM_IS_READONLY ) != 0 } );
+            ++n;
         }
+        in.routes.clear();
         for( const auto& r : audioRoutes_ ) in.routes.push_back( { { r.from.node, r.from.port, r.from.channel }, { r.to.node, r.to.port, r.to.channel }, r.channels, r.gain, r.live } );
-        std::vector<const std::pair<const std::pair<NodeId, NodeId>, std::shared_ptr<NoteRoute>>*> edges;
+        thread_local std::vector<const std::pair<const std::pair<NodeId, NodeId>, std::shared_ptr<NoteRoute>>*> edges;
+        edges.clear(); in.notes.clear();
         for( const auto& edge : noteEdges_ )
         {
             const auto z = noteZones_.find( edge.first );
@@ -828,25 +840,31 @@ namespace oscairn
             in.notes.push_back( { edge.first.first, edge.first.second, id( routeIds, edge.second.get() ), zones, zones ? z->second[0].part : 0, draining_.count( edge.first ) != 0 } );
             edges.push_back( &edge );
         }
+        in.mappings.clear();
         for( const auto& [from, to] : paramTargets_ ) in.mappings.push_back( { from.first, from.second, to.first, to.second } );
-        std::vector<const std::vector<ControlTarget>*> controlLanes;
+        thread_local std::vector<const std::vector<ControlTarget>*> controlLanes;
+        controlLanes.clear(); in.controls.resize( controlTargets_.size() );
+        auto c = in.controls.begin();
         for( const auto& [from, list] : controlTargets_ )
         {
-            graph_plan::ControlLane c{ from.first, from.second, {} };
-            for( const auto& t : list ) c.targets.push_back( { t.target, t.param } );
-            in.controls.push_back( std::move( c ) );
+            c->source = from.first; c->lane = from.second; c->targets.clear();
+            for( const auto& t : list ) c->targets.push_back( { t.target, t.param } );
+            ++c;
             controlLanes.push_back( &list );
         }
+        in.taps.clear();
         for( const auto& [tap, route] : taps_ ) in.taps.push_back( { tap.from } );
-        for( const auto& [harmony, held] : harmonies_ ) in.harmonies.push_back( { harmony.nodes } );
+        in.harmonies.resize( harmonies_.size() );
+        auto h = in.harmonies.begin();
+        for( const auto& [harmony, held] : harmonies_ ) ( h++ )->nodes.assign( harmony.nodes.begin(), harmony.nodes.end() );
 
         const auto out = planWith( in );
         if( out.error != 1 ) // past the cycle check: each shared engine's cost as the budget measures it is kept across plans
         {
             std::set<const PluginHost*> leads;
-            for( const auto& n : in.nodes ) if( n.context ) leads.insert( hosts[n.engine] );
+            for( const auto& n : in.nodes ) if( n.context ) leads.insert( hostAt( n.engine ) );
             for( auto it = engineCosts_.begin(); it != engineCosts_.end(); ) it = leads.count( it->first ) ? std::next( it ) : engineCosts_.erase( it );
-            for( const auto engine : out.costs ) if( auto& cost = engineCosts_[hosts[engine]]; !cost ) cost = std::make_shared<Activity>();
+            for( const auto engine : out.costs ) if( auto& cost = engineCosts_[hostAt( engine )]; !cost ) cost = std::make_shared<Activity>();
         }
         switch( out.error )
         {
@@ -860,9 +878,14 @@ namespace oscairn
         plan->replacementSerial=replacementSerial_;
         plan->grouped.assign( out.grouped.begin(), out.grouped.end() );
         plan->waves = out.waves;
-        std::vector<std::vector<oscairn_audio_route>> audioSources;
-        std::vector<std::vector<oscairn_link>> next; // where each step's audio goes, its largest gain there
-        auto audioRoute = []( const graph_plan::AudioRoute& r ) { return oscairn_audio_route{ r.source, r.from, r.to, r.gain, { r.live[0], r.live[1], r.live[2], r.live[3] } }; };
+        // The planner's routes, lane routes and links are the engine core's own layouts, handed to it as they are.
+        static_assert( sizeof( graph_plan::AudioRoute ) == sizeof( oscairn_audio_route ) && offsetof( graph_plan::AudioRoute, gain ) == offsetof( oscairn_audio_route, gain )
+                       && offsetof( graph_plan::AudioRoute, live ) == offsetof( oscairn_audio_route, live ) );
+        static_assert( sizeof( graph_plan::Link ) == sizeof( oscairn_link ) && offsetof( graph_plan::Link, gain ) == offsetof( oscairn_link, gain ) );
+        static_assert( sizeof( graph_plan::LaneRoute ) == sizeof( oscairn_lane_route ) && offsetof( graph_plan::LaneRoute, minimum ) == offsetof( oscairn_lane_route, minimum )
+                       && offsetof( graph_plan::LaneRoute, stepped ) == offsetof( oscairn_lane_route, stepped ) && offsetof( graph_plan::LaneRoute, notes ) == offsetof( oscairn_lane_route, notes )
+                       && offsetof( graph_plan::LaneRoute, channel ) == offsetof( oscairn_lane_route, channel ) && offsetof( graph_plan::LaneRoute, control ) == offsetof( oscairn_lane_route, control ) );
+        auto audioRoutes = []( const std::vector<graph_plan::AudioRoute>& r ) { return reinterpret_cast<const oscairn_audio_route*>( r.data() ); };
         for( const auto& s : out.steps )
         {
             const auto& node = nodes_.at( s.node );
@@ -890,17 +913,11 @@ namespace oscairn
                 step.noteSources.push_back( std::move( source ) );
             }
             step.harmony = s.harmony;
-            for( const auto& r : s.routes ) step.routes.push_back( { r.lane, r.target, r.param, r.minimum, r.maximum, r.stepped, r.notes, r.channel, r.control } );
+            step.routes.assign( reinterpret_cast<const oscairn_lane_route*>( s.routes.data() ), reinterpret_cast<const oscairn_lane_route*>( s.routes.data() + s.routes.size() ) );
             step.lanesIn = s.lanesIn; step.lane = s.lane; step.inProcess = s.inProcess;
             for( const auto& f : s.fused ) step.fused.push_back( { f.source, f.from, f.to, f.gain, f.live, f.first } );
-            audioSources.emplace_back();
-            for( const auto& r : s.sources ) audioSources.back().push_back( audioRoute( r ) );
-            next.emplace_back();
-            for( const auto& l : s.next ) next.back().push_back( { l.step, l.gain } );
             plan->steps.push_back( std::move( step ) );
         }
-        std::vector<oscairn_audio_route> outputRoutes; // the graph's outputs' connections
-        for( const auto& r : out.outputs ) outputRoutes.push_back( audioRoute( r ) );
         for( const auto& t : out.taps )
         {
             const auto& [tap, route] = taps_[t.tap];
@@ -926,9 +943,9 @@ namespace oscairn
                 auto& step=plan->steps[i];
                 for(const auto& c:step.contexts)buses[i].push_back({c.offset,c.channels,reinterpret_cast<Peaks>(c.peaks.get()),coreActivity(c.activity.get())});
                 steps.push_back({step.host.get(),step.audioInputs,step.audioOutputs,step.audioOutputs-(step.ringOut?Graph::ringOutChannels:0u),reinterpret_cast<Peaks>(step.peaks.get()),
-                                 coreActivity(step.activity.get()),audioSources[i].data(),uint32_t(audioSources[i].size()),buses[i].data(),uint32_t(buses[i].size())});
+                                 coreActivity(step.activity.get()),audioRoutes(out.steps[i].sources),uint32_t(out.steps[i].sources.size()),buses[i].data(),uint32_t(buses[i].size())});
             }
-            plan->audio.reset(rust_core_audio_new(steps.data(),uint32_t(steps.size()),outputRoutes.data(),uint32_t(outputRoutes.size()),inputChannels_,outputChannels_,maxFrames_));
+            plan->audio.reset(rust_core_audio_new(steps.data(),uint32_t(steps.size()),audioRoutes(out.outputs),uint32_t(out.outputs.size()),inputChannels_,outputChannels_,maxFrames_));
         }
         for(size_t i=0;i<plan->steps.size();++i)
         {
@@ -943,7 +960,7 @@ namespace oscairn
             for(auto& s:step.noteSources)sources[i].push_back({s.route->ledger,reinterpret_cast<const oscairn_zones*>(&s.zones),s.peers.data(),uint32_t(s.peers.size()),s.channel,s.draining,s.step});
             for(auto& c:step.contexts)contexts[i].push_back({c.channel,coreActivity(c.activity.get()),c.id});
             steps.push_back({coreActivity(step.activity.get()),sources[i].data(),uint32_t(sources[i].size()),contexts[i].data(),uint32_t(contexts[i].size()),step.lane,step.inProcess,out.steps[i].late,
-                             next[i].data(),uint32_t(next[i].size()),step.host.get(),step.id,step.harmony,step.routes.data(),uint32_t(step.routes.size()),step.lanesIn,
+                             reinterpret_cast<const oscairn_link*>(out.steps[i].next.data()),uint32_t(out.steps[i].next.size()),step.host.get(),step.id,step.harmony,step.routes.data(),uint32_t(step.routes.size()),step.lanesIn,
                              out.steps[i].mayRest});
         }
         const auto budgeted=std::make_unique<bool[]>(steps.size());

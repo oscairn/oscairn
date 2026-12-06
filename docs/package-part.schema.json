@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "oscairn:package-part:1",
+  "title": "An Oscairn part listing, version 1",
+  "description": "Every file one part of a package installs, and how each travels (RFC 0050, docs/library-archive.md \"Version 4\"): in a pack (a stored or deflated zip of small files), as one blob named by its SHA-256, or as 16 MiB chunks. Stored as a blob and named in the manifest by its hash (docs/package.schema.json). The schema is strict. The rules across files (no path twice, none differing only in case, none both a file and a folder, a file larger than 16,777,216 bytes chunked in exactly ceil(size / 16,777,216) chunks and a smaller one not, every pack holding at least one file, at most 65,536 files per pack and 64 MiB of names) are the reference reader's, core/package/rust/src/listing.rs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "files"],
+  "properties": {
+    "format": { "const": "oscairn.part" },
+    "version": { "const": 1 },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1048576,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "size"],
+        "properties": {
+          "path": { "type": "string", "maxLength": 1024, "pattern": "^[^./\\\\:\\u0000-\\u001f][^/\\\\:\\u0000-\\u001f]*(/[^./\\\\:\\u0000-\\u001f][^/\\\\:\\u0000-\\u001f]*)*$", "description": "Relative to the part's root; components of 1 to 255 bytes." },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 0, "maximum": 68719476736 },
+          "pack": { "type": "integer", "minimum": 0, "description": "Its pack's index in packs." },
+          "chunks": { "type": "array", "minItems": 2, "maxItems": 4096, "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+        },
+        "not": { "required": ["pack", "chunks"] }
+      }
+    },
+    "packs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sha256", "size"],
+        "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "size": { "type": "integer", "minimum": 1, "maximum": 67108864 } }
+      }
+    }
+  }
+}

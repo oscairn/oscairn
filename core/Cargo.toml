@@ -1,8 +1,9 @@
-# The engine's Rust: the engine core (engine/rust) and the CLAP host (clap-host/rust), one lock (Cargo.lock) and one
-# set of vendored crates (clap-host/rust/vendor), built offline. The engine core's static library carries the host.
+# The engine's Rust: the engine core (engine/rust), the CLAP host (clap-host/rust) and the package reader (package/rust),
+# one lock (Cargo.lock), built offline: clap-sys vendored in clap-host/rust/vendor, crates.io's crates in vendor/
+# (.cargo/config.toml). The engine core's static library carries the host.
 [workspace]
 resolver = "2"
-members = ["engine/rust", "clap-host/rust"]
+members = ["engine/rust", "clap-host/rust", "package/rust"]
 exclude = ["engine/rust/bindgen", "clap-host/rust/vendor"]
 
 [profile.release]

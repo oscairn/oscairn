@@ -11,6 +11,7 @@ mod budget;
 pub mod bench;
 mod event;
 mod notes;
+mod plan;
 mod route;
 mod run;
 mod work;

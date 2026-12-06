@@ -78,8 +78,8 @@ fn error_text(n: c_int) -> String {
 /// meanwhile (a supervisor's restart beside a load) inherited another worker's socket, so that worker's death closed
 /// nothing and a request to it waited out the whole reply timeout (control-performance-switch-stress-hosts hung).
 pub static DESCRIPTORS: Mutex<()> = Mutex::new(());
-fn descriptors() -> std::sync::MutexGuard<'static, ()> {
-    DESCRIPTORS.lock().unwrap_or_else(|e| e.into_inner())
+fn descriptors() -> super::Held<'static, ()> {
+    super::lock(&DESCRIPTORS)
 }
 
 /// A worker program started on a socket pair: the engine's end, and its pid. The worker's end reaches it as descriptor 3,

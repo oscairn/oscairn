@@ -33,6 +33,8 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use crate::worker::tsan;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -72,8 +74,45 @@ impl From<&str> for Error {
     }
 }
 pub type R<T> = Result<T, Error>;
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+fn lock<T>(m: &Mutex<T>) -> Held<'_, T> {
+    let guard = m.lock().unwrap_or_else(|e| e.into_inner());
+    tsan::acquire(m);
+    Held { mutex: m, guard: Some(guard) }
+}
+/// A lock held, told to ThreadSanitizer (worker::tsan, only in its build): Rust's Mutex is not instrumented on Linux (a
+/// futex), so what one thread hands another under a lock (a restarted worker's socket and failure, the crashed set) reads
+/// to it as a race.
+pub struct Held<'a, T> {
+    mutex: &'a Mutex<T>,
+    guard: Option<MutexGuard<'a, T>>,
+}
+impl<T> Held<'_, T> {
+    /// Condvar::wait_timeout through the lock: let go (told) while it waits, taken again (told) after.
+    fn wait_timeout(mut self, cv: &Condvar, timeout: Duration) -> Self {
+        let guard = self.guard.take().expect("held");
+        tsan::release(self.mutex);
+        self.guard = Some(cv.wait_timeout(guard, timeout).map_or_else(|e| e.into_inner().0, |r| r.0));
+        tsan::acquire(self.mutex);
+        self
+    }
+}
+impl<T> Deref for Held<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.guard.as_ref().expect("held")
+    }
+}
+impl<T> DerefMut for Held<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.guard.as_mut().expect("held")
+    }
+}
+impl<T> Drop for Held<'_, T> {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            tsan::release(self.mutex);
+        }
+    }
 }
 fn f64_of(a: &AtomicU64) -> f64 {
     f64::from_bits(a.load(Relaxed))
@@ -333,7 +372,7 @@ impl Process {
     pub fn socket(&self) -> Socket {
         self.ctl().socket
     }
-    pub fn lock_control(&self) -> MutexGuard<'_, ()> {
+    pub fn lock_control(&self) -> Held<'_, ()> {
         lock(&self.control)
     }
     pub fn doorbell(&self) -> &Doorbell {
@@ -768,7 +807,7 @@ impl Process {
         let mut s = lock(&self.supervision);
         let mut tick = 0u32;
         while !s.stopping {
-            s = self.wake_supervisor.wait_timeout(s, Duration::from_millis(10)).map_or_else(|e| e.into_inner().0, |r| r.0);
+            s = s.wait_timeout(&self.wake_supervisor, Duration::from_millis(10));
             if s.stopping || self.gave_up.load(SeqCst) {
                 continue;
             }
@@ -1218,7 +1257,7 @@ pub(crate) mod pool {
     /// meanwhile may choose it and waits for the start on its control; on a failed start unlisted again.
     fn started(
         p: Arc<Process>,
-        mut h: MutexGuard<'_, Hosts>,
+        mut h: Held<'_, Hosts>,
         list: impl Fn(&mut Hosts, &Arc<Process>),
         unlist: impl Fn(&mut Hosts, &Arc<Process>),
     ) -> R<Arc<Process>> {

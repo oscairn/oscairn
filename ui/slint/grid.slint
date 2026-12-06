@@ -532,6 +532,17 @@ component Tile inherits Rectangle {
             if (data.kind == 3 || data.kind == 4) { root.tap(root.index, -1); }
         }
     }
+    // A parameter whose value differs from its default: one marker in the padding at the left, clear of the name, the
+    // value and the control. A compact tile's tight padding is narrower than the mark, so the mark shrinks to it (#511).
+    if data.default: Rectangle {
+        property <length> side: min(Theme.mark, root.pad);
+        x: (root.pad - self.side) / 2;
+        y: (parent.height - self.side) / 2;
+        width: self.side;
+        height: self.side;
+        border-radius: self.side / 2;
+        background: Theme.default-mark;
+    }
     Cursor {
         shown: data.cursor;
         editing: data.editing;

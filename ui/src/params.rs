@@ -616,14 +616,19 @@ impl Screen {
         self.dial(k, 0, by);
     }
 
-    /// Puts the cursor's row back at the default the plugin reported (`params.list` `defaultValue`), through the same
-    /// `params.set` an edit sends (#511). A read-only row, and one already at its default, are left alone.
-    fn reset_row(&mut self) {
+    /// Puts the cursor's tile back at the default the plugin reported (`params.list` `defaultValue`), through the same
+    /// `params.set` an edit sends (#511). A read-only parameter, and one already at its default, are left alone; a
+    /// range's two ends are each put back.
+    fn reset_tile(&mut self) {
         let Some(k) = self.cursor else { return };
-        let Some(p) = self.param_of(k, 0).filter(|p| !p.readonly()) else { return };
-        let to = default_of(&p);
-        if to != self.value(&p) {
-            self.set_once(&p, to);
+        let Some(t) = self.laid.tiles.get(k) else { return };
+        let low = self.params[t.param].clone();
+        let high = if t.control == Control::Range { self.high(&low).cloned() } else { None };
+        for p in high.into_iter().chain(std::iter::once(low)) {
+            let to = default_of(&p);
+            if !p.readonly() && to != self.value(&p) {
+                self.set_once(&p, to);
+            }
         }
     }
 
@@ -1016,7 +1021,7 @@ impl Screen {
             compact: t.compact,
             // A master's detail follows the operator in front: its controls fill in that operator's color.
             op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
-            default: differs_from_default(p, v),
+            default: differs_from_default(p, v) || self.high(p).is_some_and(|h| differs_from_default(h, self.value(h))),
         }
     }
 
@@ -1789,8 +1794,8 @@ impl Screen {
             }
             // The list's rows: the right knob and left and right change the row's value; the dial, the left knob, up and down
             // move. On the pages' or the tabs' row the knobs walk it as before.
-            // Backspace puts the cursor's row back at its default, through the same `params.set` an edit sends (#511).
-            (Edit::None, Action::Reset) if self.lists() && self.strip.is_none() => self.reset_row(),
+            // Backspace puts the cursor's tile back at its default, through the same `params.set` an edit sends (#511).
+            (Edit::None, Action::Reset) if self.strip.is_none() => self.reset_tile(),
             (Edit::None, Action::Move { pane: Some(1), by } | Action::Arrow { dx: by, dy: 0 }) if self.lists() && self.strip.is_none() => self.edit_row(by),
             (Edit::None, Action::Move { by, .. } | Action::Arrow { dx: 0, dy: by }) if self.lists() && self.strip.is_none() => {
                 self.end_gestures();

@@ -1022,7 +1022,8 @@ impl Screen {
             compact: t.compact,
             // A master's detail follows the operator in front: its controls fill in that operator's color.
             op: self.laid.detail.as_ref().filter(|_| t.compact).map_or(-1, |d| (d.index as i32 - 1).clamp(0, 7)),
-            default: differs_from_default(p, v) || self.high(p).is_some_and(|h| differs_from_default(h, self.value(h))),
+            // A range is marked when either end differs; only a range tile shows (and resets) the high end.
+            default: differs_from_default(p, v) || (t.control == Control::Range && self.high(p).is_some_and(|h| differs_from_default(h, self.value(h)))),
         }
     }
 

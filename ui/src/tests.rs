@@ -192,7 +192,8 @@ pub fn within(inner: Rect, outer: Rect) -> bool {
     inner.0 >= outer.0 && inner.1 >= outer.1 && inner.0 + inner.2 <= outer.0 + outer.2 && inner.1 + inner.3 <= outer.1 + outer.3
 }
 
-/// The one config file the tests share and one of them rewrites (routing-view.txt): whoever reads or writes it holds this.
+/// The config files the tests share and one of them rewrites (routing-view.txt, control-popup.txt): whoever reads or writes
+/// one holds this.
 static ROUTING_FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The pixels outside `r` that differ between two frames.
@@ -336,13 +337,19 @@ impl Fixture {
 
     /// The shell on a profile (a built-in's id; none: a computer's).
     fn on(name: &str, profile: Option<&str>) -> Fixture {
+        // The shell reads routing-view.txt and control-popup.txt as it starts; a test that rewrites one (and puts it back)
+        // holds this meanwhile.
+        let _shared_file = ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
+        Fixture::on_held(name, profile)
+    }
+
+    /// As `on`, for a test that already holds `ROUTING_FILE` while it rewrites a file the shell reads as it starts.
+    fn on_held(name: &str, profile: Option<&str>) -> Fixture {
         let screen = Screen::new();
         let path = std::env::temp_dir().join(format!("oscairn-ui-shell-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
         let (tx, events) = mpsc::channel();
-        // The shell reads routing-view.txt as it starts; the test that toggles it (and puts it back) holds this meanwhile.
-        let _routing_file = ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
         shell::start(0, &screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
             let _ = tx.send(e);
         })
@@ -400,7 +407,8 @@ fn the_top_bar_follows_the_engine() {
     let mut f = Fixture::new("topbar");
     f.engine.answer(); // session.hello
     f.pump();
-    assert_eq!(f.engine.request()["params"]["topics"], json!(["status", "graph.changed", "controllers", "record", "transport"]));
+    // controls.changed too: the control popup (issue #513) is on by default.
+    assert_eq!(f.engine.request()["params"]["topics"], json!(["status", "graph.changed", "controllers", "record", "transport", "controls.changed"]));
     assert_eq!(f.engine.request()["params"], json!({"lists": true}));
     let shell = f.engine.request();
     assert!(shell["method"] == "memory.shell" && shell["params"]["bytes"].as_u64().unwrap() > 1 << 20, "its own memory: {shell}");
@@ -1599,9 +1607,10 @@ fn play_by_panes_touch_and_meters() {
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
     assert_eq!(f.screen.ui.get_screen(), 3);
-    // The shell's eleven on connecting, then Play's controls.changed subscription.
+    // The shell's eleven on connecting, then Play's controls.changed subscription, made afresh (unsubscribe, subscribe):
+    // the control popup (issue #513) had it subscribed on Home.
     let mut methods = vec![];
-    for _ in 0..13 {
+    for _ in 0..14 {
         let request = f.engine.request();
         let method = request["method"].as_str().unwrap().to_string();
         let result = match method.as_str() {
@@ -1728,12 +1737,10 @@ fn play_by_panes_touch_and_meters() {
     assert!(repainted.2 < 200, "a meter repaints its strip, not the screen: {repainted:?}");
     f.screen.save("play-meters");
     png(&f.screen, "play-meters");
-    // Cancel is Back in one step, the cursors where they are: Home, the subscription ended, no more meters.
+    // Cancel is Back in one step, the cursors where they are: Home, no more meters. controls.changed stays subscribed, as
+    // the control popup (issue #513) is on by default; with it off the subscription ends (tests/popup.rs).
     nav(&mut f, "cancel", 1);
     assert_eq!(f.screen.ui.get_screen(), 0);
-    let r = next_edit(&mut f);
-    assert_eq!((r["method"].as_str(), r["params"]["topics"][0].as_str()), (Some("unsubscribe"), Some("controls.changed")));
-    f.reply(&r, json!({"result": {}}));
     // Open Play again, and Edit (the top bar's last action): the Parts list, in this UI.
     f.screen.ui.global::<HomeState>().invoke_tapped(0);
     assert_eq!(f.screen.ui.get_screen(), 3);

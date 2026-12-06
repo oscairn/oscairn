@@ -11,6 +11,7 @@ export global ControlPopupState {
     in property <bool> open;
     in property <string> name;
     in property <float> value; // 0 to 1, where the control stands
+    in property <string> text; // the value as the Controls screen shows it
 }
 
 export component ControlPopup inherits Section {
@@ -18,11 +19,11 @@ export component ControlPopup inherits Section {
     // The card's height is the touch target; its width the shell sets (the overlay's, as the notice's panel).
     height: Theme.touch;
     HorizontalLayout {
-        padding: Theme.pad-tight;
-        spacing: Theme.gap;
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        spacing: Theme.pad;
         Text {
-            width: parent.width * 0.4;
-            height: parent.height;
+            horizontal-stretch: 2;
             text: ControlPopupState.name;
             color: Theme.popup-ink;
             font-size: Theme.body;
@@ -31,17 +32,14 @@ export component ControlPopup inherits Section {
             vertical-alignment: center;
         }
         SliderBar {
-            width: parent.width * 0.4;
-            height: parent.height;
+            horizontal-stretch: 2;
             norm: max(0, min(1, ControlPopupState.value));
             lit: true;
             ink: Theme.popup-bar;
-            ink-dim: Theme.popup-bar;
         }
         Text {
-            width: parent.width * 0.2;
-            height: parent.height;
-            text: ControlPopupState.value * 100;
+            horizontal-stretch: 1;
+            text: ControlPopupState.text;
             color: Theme.popup-ink;
             font-size: Theme.body;
             horizontal-alignment: right;

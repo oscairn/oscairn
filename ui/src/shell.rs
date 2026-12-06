@@ -843,7 +843,15 @@ impl App {
                 self.last_other = None;
                 self.pending_status = None;
                 self.totals.forget();
-                self.send(Request::Subscribe, "subscribe", json!({"topics": ["status", "graph.changed", "controllers", "record", "transport"]}));
+                // A new connection has no subscription; controls.changed joins the first one when it is followed
+                // (a live screen, or the control popup on, issue #513), and its first message is not shown.
+                self.subscribed_controls = follows(self.screen, self.popup_on);
+                self.popup_first = self.subscribed_controls;
+                let mut topics = vec!["status", "graph.changed", "controllers", "record", "transport"];
+                if self.subscribed_controls {
+                    topics.push("controls.changed");
+                }
+                self.send(Request::Subscribe, "subscribe", json!({"topics": topics}));
                 self.send_view();
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
@@ -859,7 +867,6 @@ impl App {
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_setlist(setlist::Screen::connected);
-                self.subscribe_controls();
                 if has_actions(self.screen) {
                     self.ask(Request::History, "edit.history");
                 }
@@ -1543,7 +1550,7 @@ impl App {
     /// `controls.changed` for the control popup (issue #513): the first message after subscribing carries every
     /// control and is not shown; after it, the last control that moved is shown with its name as the Controls
     /// screen names it (graph.get's `controls`, else its id) and its value as that screen shows it (a whole
-    /// percent, src/row.rs `percent`), and the popup fades out 1.5 s after the last move (the issue's number).
+    /// percent, src/row.rs `percent`), and the popup is hidden 1.5 s after the last move (the issue's number).
     fn popup_changed(&mut self, params: &Value) {
         if self.popup_first {
             self.popup_first = false;
@@ -1568,6 +1575,7 @@ impl App {
             let state = ui.global::<crate::ControlPopupState>();
             state.set_name(name.into());
             state.set_value(value as f32);
+            state.set_text(crate::row::percent(value).into());
             state.set_open(true);
         }
         // Hidden 1.5 s after the last move (the issue's number), never before.
@@ -1584,14 +1592,18 @@ impl App {
 
     /// Whether `controls.changed` is subscribed now, asked again when the screen or the Settings' switch changed.
     fn subscribe_controls(&mut self) {
-        self.set_controls_subscription(follows(self.screen, self.popup_on));
+        self.set_controls_subscription(follows(self.screen, self.popup_on), false);
     }
 
-    /// Subscribes to `controls.changed` (or ends it) when that is not what the engine has; the first message
-    /// after subscribing carries every control, so it is never shown.
-    fn set_controls_subscription(&mut self, want: bool) {
-        if want == self.subscribed_controls {
+    /// Subscribes to `controls.changed` (or ends it) when that is not what the engine has, or `fresh`: ends a
+    /// subscription and subscribes again, as the engine sends everything only on the first message after
+    /// subscribing. That first message is never shown by the popup.
+    fn set_controls_subscription(&mut self, want: bool, fresh: bool) {
+        if want == self.subscribed_controls && !(want && fresh) {
             return;
+        }
+        if want && self.subscribed_controls {
+            self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["controls.changed"]}));
         }
         self.subscribed_controls = want;
         self.popup_first = want;
@@ -2835,7 +2847,9 @@ impl App {
                 self.on_params(params::Screen::hidden);
                 self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["params.changed"]}));
             }
-            self.set_controls_subscription(follows(screen, self.popup_on));
+            if !follows(screen, self.popup_on) {
+                self.set_controls_subscription(false, false);
+            }
             if screen == Screen::Play && matches!(self.screen, Screen::Home | Screen::Setlist) {
                 self.play_from = self.screen;
             }
@@ -2863,7 +2877,9 @@ impl App {
         if screen == Screen::Setlist {
             self.on_setlist(setlist::Screen::shown);
         }
-        self.set_controls_subscription(follows(screen, self.popup_on));
+        // A live screen shown is subscribed afresh: the first controls.changed after subscribing carries every level
+        // and mute, which it shows from.
+        self.set_controls_subscription(follows(screen, self.popup_on), !live(was) && live(screen));
         if screen == Screen::Scene {
             self.on_scene(scene::Screen::shown);
         }

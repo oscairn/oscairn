@@ -23,7 +23,11 @@ fn popup_graph() -> serde_json::Value {
 
 /// The shell on the fake engine, opened to Home and settled (every request answered as a quiet engine would).
 fn settled(name: &str) -> Fixture {
-    let mut f = Fixture::on(name, Some("fantom-07"));
+    settle(Fixture::on(name, Some("fantom-07")))
+}
+
+/// The shell started, opened to Home and settled.
+fn settle(mut f: Fixture) -> Fixture {
     f.engine.answer(); // session.hello
     f.pump();
     let mut seen_graph = false;
@@ -73,6 +77,7 @@ fn a_change_shows_the_controls_name_and_value() {
     moved(&mut f, 3, 0.4); // the first, not shown
     moved(&mut f, 7, 0.25);
     assert_eq!(popup(&f.screen.ui), (true, "Space".to_string(), 0.25));
+    assert_eq!(f.screen.ui.global::<ControlPopupState>().get_text(), "25%", "a whole percent, as the Controls screen shows it");
     f.screen.frame();
     f.screen.save("popup");
     png(&f.screen, "popup");
@@ -113,27 +118,65 @@ fn the_popup_is_hidden_1_5_seconds_after_the_last_change() {
     assert!(!popup(&f.screen.ui).0, "hidden 1.5 s after the last change");
 }
 
-/// The tests run side by side in one process and share the config folder; the one that writes
-/// control-popup.txt holds this while it does, as tests.rs's `ROUTING_FILE` does for routing-view.txt.
-static SHARED: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 // Never shown with the Settings' switch off (the Start page's "Control popup", control-popup.txt).
 #[test]
 fn the_popup_is_never_shown_with_the_switch_off() {
     // The shell reads control-popup.txt as it starts (settings::control_popup); "off" turns it off.
-    // The tests share one config folder, so this one holds the lock the shell tests use for the files they share.
-    let _guard = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    // The tests share one config folder: this one holds the lock every shell's start takes (tests.rs `Fixture::on`)
+    // until the file is gone again, so no other shell reads "off".
+    let guard = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner());
     // The tests' config folder is the one the Screen set (tests.rs), so a Screen is made first.
     let _ = Screen::new();
     let config = crate::settings::config_dir().unwrap();
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("control-popup.txt"), "off\n").unwrap();
     assert!(!crate::settings::control_popup(), "the file says off");
-    let mut f = settled("popup-off");
+    let started = Fixture::on_held("popup-off", Some("fantom-07"));
+    let _ = std::fs::remove_file(config.join("control-popup.txt"));
+    drop(guard);
+    let mut f = settle(started);
     moved(&mut f, 3, 0.4); // the first, not shown
     moved(&mut f, 3, 0.5);
     assert!(!popup(&f.screen.ui).0, "the switch is off");
-    let _ = std::fs::remove_file(config.join("control-popup.txt"));
+    // Off, Play subscribes to controls.changed and leaving it for Home ends the subscription, as before the popup.
+    f.screen.ui.global::<HomeState>().invoke_tapped(0);
+    assert_eq!(f.screen.ui.get_screen(), 3, "Play");
+    let topic = |r: &serde_json::Value| r["params"]["topics"] == json!(["controls.changed"]);
+    let mut asked: Vec<(String, bool)> = vec![];
+    while !asked.last().is_some_and(|(m, t)| m == "subscribe" && *t) {
+        let r = f.engine.request();
+        asked.push((r["method"].as_str().unwrap_or_default().to_string(), topic(&r)));
+        f.reply(&r, json!({"result": {}}));
+    }
+    assert!(!asked.iter().any(|(m, t)| m == "unsubscribe" && *t), "nothing to end on Home: {asked:?}");
+    shell::act(Action::Cancel(None));
+    assert_eq!(f.screen.ui.get_screen(), 0, "Home");
+    loop {
+        let r = f.engine.request();
+        f.reply(&r, json!({"result": {}}));
+        if r["method"] == "unsubscribe" && topic(&r) {
+            break;
+        }
+    }
+}
+
+// A new connection has no subscription: after the engine is lost and back, controls.changed is in the first subscribe
+// again, and that connection's first message (every control) is not shown.
+#[test]
+fn a_new_connection_subscribes_again() {
+    let mut f = settled("popup-reconnect");
+    moved(&mut f, 3, 0.4); // the first, not shown
+    f.engine.writer.shutdown(std::net::Shutdown::Both).unwrap();
+    let next = FakeEngine::new(f._listener.accept().unwrap().0); // the shell tries again each second
+    f.drain(); // the lost connection
+    f.engine = next;
+    f.engine.answer(); // session.hello
+    f.pump();
+    assert_eq!(f.engine.request()["params"]["topics"], json!(["status", "graph.changed", "controllers", "record", "transport", "controls.changed"]));
+    moved(&mut f, 3, 0.5);
+    assert!(!popup(&f.screen.ui).0, "the new connection's first message is not shown");
+    moved(&mut f, 3, 0.6);
+    assert_eq!(popup(&f.screen.ui), (true, "Overdrive".to_string(), 0.6));
 }
 
 // On Home and on Play (the issue: on every screen, not only Play).
@@ -146,9 +189,12 @@ fn the_popup_shows_on_home_and_on_play() {
     assert!(popup(&f.screen.ui).0, "shown on Home");
     f.screen.ui.global::<HomeState>().invoke_tapped(0);
     assert_eq!(f.screen.ui.get_screen(), 3, "Play");
+    // Play subscribes afresh for every level and mute; that first message is not shown, the next is.
+    moved(&mut f, 3, 0.5);
     moved(&mut f, 7, 0.2);
     assert!(popup(&f.screen.ui).0, "shown on Play");
     assert_eq!(popup(&f.screen.ui).1, "Space");
+    at_fantom_scale(&mut f.screen, "popup-play", || {});
 }
 
 // At the FANTOM size (1280x720, scale 1.55) and a desktop size, the popup is above the screens: the

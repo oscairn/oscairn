@@ -52,6 +52,7 @@ impl Home {
             Action::Arrow { dx, dy } => c.moved(dx as i64 + dy as i64 * self.columns as i64),
             Action::Page(by) | Action::End(by) => c.moved(by as i64 * c.count as i64),
             Action::Cancel(_) => c.clear(),
+            Action::Reset => c,
             Action::Confirm(_) => return c.at.and_then(|at| self.tiles.get(at)).map(|&i| &APPS[i]),
         };
         self.keep_in_view();

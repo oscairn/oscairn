@@ -67,7 +67,7 @@ impl Rig {
 
     fn take(&mut self) {
         // What the shell does from its event loop: the theme chosen and the meters, shown.
-        let (theme, meters) = self.c.take_look();
+        let (theme, meters, _popup) = self.c.take_look();
         if let Some(theme) = theme {
             crate::theme::apply(&self.s.ui, &theme);
         }
@@ -511,7 +511,7 @@ fn choosing_a_start_page_keeps_it() {
     r.act(Action::Confirm(None));
     assert_eq!(r.c.path(), ["Settings", "Start"]);
     r.act(Action::Move { pane: None, by: (last - start_at + 1) as i32 });
-    assert_eq!(labels(r.ui()), ["Opens to"]);
+    assert_eq!(labels(r.ui()), ["Opens to", "Control popup"]);
     assert_eq!(value_of(r.ui(), "Opens to"), "Home ›", "Home the default");
     r.press_row("Opens to");
     assert_eq!(r.menu_labels(), ("Start".to_string(), ["Home", "Setlist", "Performance", "Library"].map(String::from).to_vec()));
@@ -527,6 +527,25 @@ fn choosing_a_start_page_keeps_it() {
     r.page(Id::Appearance);
     r.page(Id::Start);
     assert_eq!(value_of(r.ui(), "Opens to"), "Library ›");
+}
+
+// The Start page's "Control popup" switch (issue #513): on by default, a press turns it off and keeps the
+// choice in control-popup.txt at once, whole by write_atomic, which the shell reads at its start; the page
+// shown again reads what is kept.
+#[test]
+fn the_control_popup_switch_is_kept() {
+    let mut r = Rig::desktop("popup-switch");
+    r.page(Id::Start);
+    assert_eq!(value_of(r.ui(), "Control popup"), "On", "on by default");
+    r.press_row("Control popup");
+    assert_eq!(value_of(r.ui(), "Control popup"), "Off");
+    assert_eq!(std::fs::read_to_string(r.config.join("control-popup.txt")).unwrap(), "off\n");
+    r.page(Id::Appearance);
+    r.page(Id::Start);
+    assert_eq!(value_of(r.ui(), "Control popup"), "Off", "the page shown again reads what is kept");
+    r.press_row("Control popup");
+    assert_eq!(value_of(r.ui(), "Control popup"), "On");
+    assert_eq!(std::fs::read_to_string(r.config.join("control-popup.txt")).unwrap(), "on\n");
 }
 
 // ---- C: MIDI controllers ----

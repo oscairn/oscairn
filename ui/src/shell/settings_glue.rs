@@ -31,9 +31,17 @@ impl App {
                 }
             }
         }
-        // A theme chosen or the bar's meters changed are shown from the event loop: putting a theme in the window runs the
-        // handlers of the screens, which this cannot be inside of.
-        let (theme, meters) = self.settings.take_look();
+        // A theme chosen, the bar's meters or the control popup's switch changed are shown from the event loop: putting a
+        // theme in the window runs the handlers of the screens, which this cannot be inside of.
+        let (theme, meters, popup) = self.settings.take_look();
+        if let Some(popup) = popup {
+            self.popup_on = popup;
+            self.popup_first = false;
+            if !popup {
+                self.hide_popup();
+            }
+            self.subscribe_controls();
+        }
         if theme.is_some() || meters.is_some() {
             let weak = self.ui.clone();
             let id = me();

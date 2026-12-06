@@ -259,6 +259,14 @@ pub struct App {
     piano_tap: slint::Timer,
     /// The graph as last read, for the playing keyboard's bands.
     last_graph: Value,
+    /// The control popup (issue #513): whether it is on (the Settings' "Control popup", on by default), the
+    /// first `controls.changed` after subscribing (it carries every control and must not pop up), and the timer
+    /// that hides the popup 1.5 s after the last move (the issue's number).
+    popup_on: bool,
+    popup_first: bool,
+    popup: slint::Timer,
+    /// Whether `controls.changed` is subscribed now.
+    subscribed_controls: bool,
     /// The profile's textEntry is onScreen: the keyboard shows its keys.
     text_on_screen: bool,
     /// Repeats Del, Left and Right while one is held.
@@ -356,6 +364,11 @@ fn has_actions(screen: Screen) -> bool {
 /// The screens that follow levels and mutes moved live (controls.changed).
 fn live(screen: Screen) -> bool {
     matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls)
+}
+
+/// Whether `controls.changed` is subscribed: while a live screen shows, or while the control popup is on (issue #513).
+fn follows(screen: Screen, popup: bool) -> bool {
+    live(screen) || popup
 }
 
 /// Whether a request is the meters of a screen (its answer says whether a signal is there).
@@ -605,6 +618,10 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             piano: None,
             piano_tap: slint::Timer::default(),
             last_graph: Value::Null,
+            popup_on: crate::settings::control_popup(),
+            popup_first: false,
+            popup: slint::Timer::default(),
+            subscribed_controls: false,
             text_on_screen: profile.text_on_screen,
             repeat: slint::Timer::default(),
             play_from: Screen::Home,
@@ -826,7 +843,15 @@ impl App {
                 self.last_other = None;
                 self.pending_status = None;
                 self.totals.forget();
-                self.send(Request::Subscribe, "subscribe", json!({"topics": ["status", "graph.changed", "controllers", "record", "transport"]}));
+                // A new connection has no subscription; controls.changed joins the first one when it is followed
+                // (a live screen, or the control popup on, issue #513), and its first message is not shown.
+                self.subscribed_controls = follows(self.screen, self.popup_on);
+                self.popup_first = self.subscribed_controls;
+                let mut topics = vec!["status", "graph.changed", "controllers", "record", "transport"];
+                if self.subscribed_controls {
+                    topics.push("controls.changed");
+                }
+                self.send(Request::Subscribe, "subscribe", json!({"topics": topics}));
                 self.send_view();
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
@@ -842,9 +867,6 @@ impl App {
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_setlist(setlist::Screen::connected);
-                if live(self.screen) {
-                    self.send(Request::Subscribe, "subscribe", json!({"topics": ["controls.changed"]}));
-                }
                 if has_actions(self.screen) {
                     self.ask(Request::History, "edit.history");
                 }
@@ -911,6 +933,7 @@ impl App {
                     self.on_parts(|p| p.controls(&params));
                     self.on_mixer(|m| m.controls(&params));
                     self.on_controls(|c| c.changed(&params));
+                    self.popup_changed(&params);
                 }
                 // Read always, so the totals stay current; acted on only by the screen shown.
                 "controllers" => {
@@ -1522,6 +1545,70 @@ impl App {
                 ui.global::<Bar>().set_notice(SharedString::new());
             }
         }));
+    }
+
+    /// `controls.changed` for the control popup (issue #513): the first message after subscribing carries every
+    /// control and is not shown; after it, the last control that moved is shown with its name as the Controls
+    /// screen names it (graph.get's `controls`, else its id) and its value as that screen shows it (a whole
+    /// percent, src/row.rs `percent`), and the popup is hidden 1.5 s after the last move (the issue's number).
+    fn popup_changed(&mut self, params: &Value) {
+        if self.popup_first {
+            self.popup_first = false;
+            return;
+        }
+        if !self.popup_on {
+            return;
+        }
+        let Some(moved) = params["controls"].as_array().into_iter().flatten().last() else { return };
+        let Some(id) = moved["control"].as_u64() else { return };
+        let value = moved["value"].as_f64().unwrap_or(0.);
+        let name = self
+            .last_graph["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["id"].as_u64() == Some(id))
+            .and_then(|c| c["name"].as_str())
+            .filter(|n| !n.is_empty())
+            .map_or_else(|| id.to_string(), String::from);
+        if let Some(ui) = self.ui() {
+            let state = ui.global::<crate::ControlPopupState>();
+            state.set_name(name.into());
+            state.set_value(value as f32);
+            state.set_text(crate::row::percent(value).into());
+            state.set_open(true);
+        }
+        // Hidden 1.5 s after the last move (the issue's number), never before.
+        self.popup.start(slint::TimerMode::SingleShot, Duration::from_millis(1500), later(|a| a.hide_popup()));
+    }
+
+    /// The control popup is hidden (its 1.5 s are up, or the Settings' switch turned it off).
+    fn hide_popup(&mut self) {
+        self.popup.stop();
+        if let Some(ui) = self.ui() {
+            ui.global::<crate::ControlPopupState>().set_open(false);
+        }
+    }
+
+    /// Whether `controls.changed` is subscribed now, asked again when the screen or the Settings' switch changed.
+    fn subscribe_controls(&mut self) {
+        self.set_controls_subscription(follows(self.screen, self.popup_on), false);
+    }
+
+    /// Subscribes to `controls.changed` (or ends it) when that is not what the engine has, or `fresh`: ends a
+    /// subscription and subscribes again, as the engine sends everything only on the first message after
+    /// subscribing. That first message is never shown by the popup.
+    fn set_controls_subscription(&mut self, want: bool, fresh: bool) {
+        if want == self.subscribed_controls && !(want && fresh) {
+            return;
+        }
+        if want && self.subscribed_controls {
+            self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["controls.changed"]}));
+        }
+        self.subscribed_controls = want;
+        self.popup_first = want;
+        let method = if want { "subscribe" } else { "unsubscribe" };
+        self.send(Request::Subscribe, method, json!({"topics": ["controls.changed"]}));
     }
 
     /// Whether the title is the Performance's name in a field (Play's): a stop of the bar's cursor, Save As New.
@@ -2760,8 +2847,8 @@ impl App {
                 self.on_params(params::Screen::hidden);
                 self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["params.changed"]}));
             }
-            if live(self.screen) && !live(screen) {
-                self.send(Request::Subscribe, "unsubscribe", json!({"topics": ["controls.changed"]}));
+            if !follows(screen, self.popup_on) {
+                self.set_controls_subscription(false, false);
             }
             if screen == Screen::Play && matches!(self.screen, Screen::Home | Screen::Setlist) {
                 self.play_from = self.screen;
@@ -2790,10 +2877,9 @@ impl App {
         if screen == Screen::Setlist {
             self.on_setlist(setlist::Screen::shown);
         }
-        if !live(was) && live(screen) {
-            // The first controls.changed after subscribing carries every level and mute.
-            self.send(Request::Subscribe, "subscribe", json!({"topics": ["controls.changed"]}));
-        }
+        // A live screen shown is subscribed afresh: the first controls.changed after subscribing carries every level
+        // and mute, which it shows from.
+        self.set_controls_subscription(follows(screen, self.popup_on), !live(was) && live(screen));
         if screen == Screen::Scene {
             self.on_scene(scene::Screen::shown);
         }

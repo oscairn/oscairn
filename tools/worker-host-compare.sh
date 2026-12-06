@@ -7,7 +7,7 @@
 #
 # CPP_BUILD and RUST_BUILD: built with OSCAIRN_WORKER_TRANSCRIPT=ON, the second with OSCAIRN_RUST_WORKER_HOST=ON. Each test is
 # run alone, twice with the C++ host and once with the Rust one, its transcripts kept in OUT/{cpp1,cpp2,rust}/TEST; the
-# tests default to the recorded ones that keep one plugin per worker. Exit 1 when a test fails or its transcripts differ.
+# tests default to every recorded one. Exit 1 when a test fails or its transcripts differ.
 # A C++ run that fails is run once more, said (the C++ host is the reference here, not under test), a Rust run never. A Rust
 # run whose transcripts differ is recorded once more, said, and compared again: in a real-time test the clock can choose what
 # both hosts do (worker-recovery's restores take one of two paths), and two C++ runs may both have taken the other; a
@@ -15,7 +15,7 @@
 set -u
 folder() { (cd "$1" && { pwd -W 2>/dev/null || pwd; }); } # the form the tests name it in: D:/a/... in Git Bash
 cpp=$(folder "$1"); rust=$(folder "$2"); out=$3; shift 3
-tests=${*:-worker-host worker-service reset-notes sample-rate sysex free-beat harmony worker-recovery voice-importance-workers midi-effects-workers voice-extension-workers}
+tests=${*:-worker-host worker-service reset-notes sample-rate sysex free-beat harmony worker-recovery voice-budget-workers voice-importance-workers plugin-groups-rest-all plugin-groups-rest-0 midi-effects-workers midi-effects-hosts voice-extension-workers shared-engine-hosts}
 here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 rc=0
@@ -37,7 +37,7 @@ for t in $tests; do
 	if ! compare "$t"; then
 		cp "$out/$t.compared" "$out/$t.compared-first"
 		rm -rf "$out/rust/$t.first"; mv "$out/rust/$t" "$out/rust/$t.first"
-		echo "$t: the Rust run's transcripts differed ($out/$t.compared-first); recorded again"
+		echo "$t: the Rust run's transcripts differed, recorded again; the first comparison:"; sed 's/^/    /' "$out/$t.compared-first"
 		record rust "$rust" "$t" 1
 		compare "$t" || rc=1
 	fi

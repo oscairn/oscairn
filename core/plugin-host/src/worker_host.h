@@ -35,7 +35,8 @@ typedef struct oscairn_worker_group_route
 const char* oscairn_worker_host_error(int* kind); /* kind: 0 runtime_error, 1 invalid_argument */
 void oscairn_worker_host_init(const oscairn_worker_host_calls* calls);
 oscairn_worker_node* oscairn_worker_host_load(const char* program, size_t program_size, const char* path, size_t path_size, const char* id, size_t id_size,
-                                              double rate, uint32_t frames, bool offline, uint64_t memory_limit, uint64_t memory_room);
+                                              double rate, uint32_t frames, bool offline, uint64_t memory_limit, uint64_t memory_room,
+                                              uint32_t hosts, bool chain, bool own, const char* group, size_t group_size, bool alone); /* the placement */
 void oscairn_worker_host_bind(const oscairn_worker_node* node, void* timing);
 void oscairn_worker_host_free(oscairn_worker_node* node);
 void oscairn_worker_host_description(const oscairn_worker_node* node, oscairn_worker_keep keep, void* to);

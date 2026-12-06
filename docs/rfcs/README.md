@@ -57,3 +57,5 @@ tests it, with a note on what remains of a step that is partly done. The
 | [0046](0046-voice-importance-across-parts.md) | Voice importance across parts | proposed |
 | [0047](0047-daw-plugin.md) | The DAW plugin, one Performance in a wrapper | accepted 2026-11-26; not built |
 | [0048](0048-plugin-sdk.md) | Plugin SDK: plugins with their own UI on every device, and export beyond Oscairn | proposed; not built |
+| [0049](0049-control-layer-in-rust.md) | The control layer in Rust (#23 stage 4, with stage 3) | accepted 2026-12-06; not built (steps start now) |
+| [0050](0050-packages-with-multiple-part-types.md) | Repository packages with multiple part types | accepted 2026-12-06; built as RFC 0049 step 2 |

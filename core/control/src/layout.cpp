@@ -229,7 +229,7 @@ namespace oscairn
                 if(auto e = stringMember(el, "element", file, here, kind); e) return e;
                 {
                     std::vector<const char*> allowed{"element", "label", "id", "place", "visible"};
-                    if(kind == "knob" || kind == "slider" || kind == "switch" || kind == "list") allowed.push_back("parameter");
+                    if(kind == "knob" || kind == "slider" || kind == "drawbar" || kind == "switch" || kind == "list") allowed.push_back("parameter");
                     else if(kind == "label") allowed.push_back("text");
                     else if(kind == "image") allowed.push_back("source");
                     else if(kind == "view") allowed.push_back("name");
@@ -281,7 +281,7 @@ namespace oscairn
                 }
                 else
                 {
-                    if(kind == "knob" || kind == "slider" || kind == "switch" || kind == "list")
+                    if(kind == "knob" || kind == "slider" || kind == "drawbar" || kind == "switch" || kind == "list")
                     {
                         Ref r;
                         const std::string prPath = here + "/parameter";

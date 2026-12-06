@@ -7,16 +7,16 @@
 //! Read live: a new choice is seen within a second and repaints the window once.
 //!
 //! Everything a theme file can set is read: the nine colors (and the optional `warning` and
-//! `focus`), `radius`, `fontScale`, `spacing`, `scrollWidth`, the eight `style` choices, the six `wires` colors, the
+//! `focus`), `radius`, `fontScale`, `spacing`, `scrollWidth`, the nine `style` choices, the six `wires` colors, the
 //! `splash`, and the font files. A file is accepted or refused whole, as the reference does:
-//! only `fontScale`, `spacing`, `radius`, `scrollWidth`, `colors.warning`, `colors.focus`, `font.bold` and `splash` may be
-//! absent (their defaults below); anything else missing, unknown, mistyped or out of range, text
-//! contrast under 4.5:1, a folder not named after its id or a font the reference would not take
-//! refuses the theme, which then shows the default theme, else the emergency one, as `reload`
-//! does. Held per window: `apply` sets the window's `Theme` global, nothing is process-wide.
+//! only `fontScale`, `spacing`, `radius`, `scrollWidth`, `colors.warning`, `colors.focus`, `font.bold`, `splash`,
+//! `style.tabPlacement` and `style.tabJoin` may be absent (their defaults below); anything else missing, unknown,
+//! mistyped or out of range, text contrast under 4.5:1, a folder not named after its id or a font the reference would
+//! not take refuses the theme, which then shows the default theme, else the emergency one, as `reload` does. Held per
+//! window: `apply` sets the window's `Theme` global, nothing is process-wide.
 
 use crate::profile::{DEFAULT_THEME, THEMES};
-use crate::{ButtonStyle, DepthStyle, EdgeStyle, MarkStyle, RowStyle, SectionStyle, Shell, SliderStyle, TabPlacement, TabStyle, Theme};
+use crate::{ButtonStyle, DepthStyle, EdgeStyle, MarkStyle, RowStyle, SectionStyle, Shell, SliderStyle, TabJoin, TabPlacement, TabStyle, Theme};
 use serde_json::{Map, Value};
 use slint::{Color, ComponentHandle};
 use std::path::{Path, PathBuf};
@@ -39,6 +39,8 @@ pub struct Style {
     pub tabs: TabStyle,
     /// Optional: where two levels of tabs go (the pages over the tabs, two columns at the left, or by the window's height).
     pub tab_placement: TabPlacement,
+    /// Optional: whether neighboring tabs sit apart (the theme's gap) or joined (no gap, one line between them).
+    pub tab_join: TabJoin,
     pub marks: MarkStyle,
     pub sections: SectionStyle,
     pub rows: RowStyle,
@@ -53,6 +55,7 @@ impl Default for Style {
             sliders: SliderStyle::Line,
             tabs: TabStyle::Segmented,
             tab_placement: TabPlacement::Auto,
+            tab_join: TabJoin::Apart,
             marks: MarkStyle::Square,
             sections: SectionStyle::Separate,
             rows: RowStyle::Left,
@@ -246,13 +249,15 @@ impl ThemeData {
             control: hex(wires.get("control"))?,
         };
         let style = object.get("style").and_then(Value::as_object).ok_or("Theme needs a style")?;
-        fields(style, &["buttons", "edges", "depth", "sliders", "tabs", "tabPlacement", "marks", "sections", "rows"])?;
+        fields(style, &["buttons", "edges", "depth", "sliders", "tabs", "tabPlacement", "tabJoin", "marks", "sections", "rows"])?;
         let choice = |key: &str, options: &[&str]| -> Result<usize, Refused> {
             let v = style.get(key).and_then(Value::as_str);
             v.and_then(|v| options.iter().position(|o| *o == v)).ok_or("Theme style choice is not one of its options")
         };
         // Optional: absent is auto, anything present must be one of the three, as the JUCE reader has it.
         let tab_placement = if style.contains_key("tabPlacement") { [TabPlacement::Auto, TabPlacement::Top, TabPlacement::Side][choice("tabPlacement", &["auto", "top", "side"])?] } else { TabPlacement::Auto };
+        // Optional: absent is apart, anything present must be one of the two, as tabPlacement is read.
+        let tab_join = if style.contains_key("tabJoin") { [TabJoin::Apart, TabJoin::Joined][choice("tabJoin", &["apart", "joined"])?] } else { TabJoin::Apart };
         let style = Style {
             buttons: [ButtonStyle::Rounded, ButtonStyle::Pill][choice("buttons", &["rounded", "pill"])?],
             edges: [EdgeStyle::None, EdgeStyle::Hairline, EdgeStyle::Outlined][choice("edges", &["none", "hairline", "outlined"])?],
@@ -260,6 +265,7 @@ impl ThemeData {
             sliders: [SliderStyle::Filled, SliderStyle::Line, SliderStyle::Cap][choice("sliders", &["filled", "line", "cap"])?],
             tabs: [TabStyle::Folder, TabStyle::Segmented][choice("tabs", &["folder", "segmented"])?],
             tab_placement,
+            tab_join,
             marks: [MarkStyle::Square, MarkStyle::Round][choice("marks", &["square", "round"])?],
             sections: [SectionStyle::Separate, SectionStyle::Joined][choice("sections", &["separate", "joined"])?],
             rows: [RowStyle::Left, RowStyle::Right, RowStyle::Dot, RowStyle::Fill][choice("rows", &["left", "right", "dot", "fill"])?],
@@ -575,6 +581,7 @@ pub fn apply(window: &Shell, theme: &Loaded) {
     g.set_sliders(s.sliders);
     g.set_tabs(s.tabs);
     g.set_tab_placement(s.tab_placement);
+    g.set_tab_join(s.tab_join);
     g.set_marks(s.marks);
     g.set_sections(s.sections);
     g.set_rows(s.rows);

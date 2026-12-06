@@ -211,7 +211,11 @@ namespace oscairn
             for( const auto p : s.positions ) positions.push_back( std::to_string( p ) );
             std::string object;
             for( const auto& [key, total] : s.navigation ) object += ( object.empty() ? "" : "," ) + quote( key ) + ':' + std::to_string( total );
-            return "{\"positions\":" + join( positions ) + ",\"touched\":" + quote( s.touched ) + ",\"touches\":" + std::to_string( s.touches ) + ",\"navigation\":{" + object + "}}";
+            std::vector<std::string> waiting;
+            for( const auto& w : s.waiting )
+                waiting.push_back( "{\"control\":" + quote( w.control ) + ",\"kind\":\"" + assignmentKinds[size_t( w.target.kind )] + "\",\"node\":" + std::to_string( w.target.node ) +
+                                   ",\"param\":" + std::to_string( w.target.param ) + ",\"id\":" + std::to_string( w.target.id ) + ",\"position\":" + encode( w.position ) + '}' );
+            return "{\"positions\":" + join( positions ) + ",\"touched\":" + quote( s.touched ) + ",\"touches\":" + std::to_string( s.touches ) + ",\"navigation\":{" + object + "},\"waiting\":" + join( waiting ) + '}';
         }
         std::string transport( Control& c )
         {

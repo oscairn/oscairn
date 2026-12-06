@@ -39,6 +39,7 @@ audit made at 3a97dd63 (before the work) and, further down, what the work did.
 | `style.sliders` | choice | line | filled, line, cap | slider and knob look | no | no | none |
 | `style.tabs` | choice | segmented | folder, segmented | tab strips | no | no | none |
 | `style.tabPlacement` | choice, optional | auto | auto, top, side | where two levels of tabs go: two strips, two rails the height of the screen at the left, or whichever leaves the content more room | no (its own layouts do not follow it; it reads, validates and keeps it) | no | none |
+| `style.tabJoin` | choice, optional | apart | apart, joined | whether neighboring tabs sit apart (the theme's gap) or joined (no gap, one line between neighbors), in a row, a column and a rail (TABS.md) | yes | `tab-join` | TabShape, HTabs, VTabs, Rail |
 | `style.marks` | choice | square | square, round | mute and solo | no | no | none |
 | `style.sections` | choice | separate | separate, joined | cards apart or joined | no | no | none |
 | `style.rows` | choice | left | left, right, dot, fill | where a row's color goes | no | no | none |

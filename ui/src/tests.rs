@@ -1857,6 +1857,7 @@ mod controls;
 mod panel;
 mod layout;
 mod plugin_layout;
+mod drawbars;
 mod param_list;
 mod fm_layout;
 mod light_theme;
@@ -1894,7 +1895,7 @@ fn applying_a_theme_sets_every_property() {
         assert_eq!(g.get_scroll_gap(), g.get_pad_tight(), "{}: a list's gap to its scroll bar is the tight padding", t.id);
         let st = d.style;
         assert_eq!((g.get_buttons(), g.get_edges(), g.get_depth(), g.get_sliders()), (st.buttons, st.edges, st.depth, st.sliders), "{}", t.id);
-        assert_eq!((g.get_tabs(), g.get_marks(), g.get_sections(), g.get_rows()), (st.tabs, st.marks, st.sections, st.rows), "{}", t.id);
+        assert_eq!((g.get_tabs(), g.get_tab_join(), g.get_marks(), g.get_sections(), g.get_rows()), (st.tabs, st.tab_join, st.marks, st.sections, st.rows), "{}", t.id);
         let w = d.wires;
         assert_eq!([g.get_wire_audio(), g.get_wire_notes(), g.get_wire_disabled(), g.get_wire_draining(), g.get_wire_unconnected(), g.get_wire_control()], [w.audio, w.notes, w.disabled, w.draining, w.unconnected, w.control], "{}", t.id);
         assert_eq!((g.get_splash_background(), g.get_splash_ink()), (d.splash.background.unwrap_or(d.colors[0]), d.splash.ink.unwrap_or(d.colors[4])), "{}", t.id);

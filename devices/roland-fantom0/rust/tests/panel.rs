@@ -9,6 +9,7 @@
 // Rust test, so the Rust decodes with the parser's real output and not a hand-written map.
 
 use oscairn_fantom_link::{decode, Action, Control, Field, InputKind, Kind, Navigation, PanelEvent, PanelMap, Part, TurnAcceleration, TURN_FAST_STEPS};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -113,7 +114,9 @@ fn parse_map(text: &str) -> PanelMap {
         delta: Field::default(),
         analog_max: 0,
         encoder_step: 0.0,
+        analog_deadband: 0,
         controls: Vec::new(),
+        estimated: Vec::new(),
     };
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("kind ") {
@@ -163,7 +166,7 @@ fn parse_map(text: &str) -> PanelMap {
             } else {
                 (None, rest.to_string())
             };
-            map.controls.push(Control { kind, id, control, max, step, invert, navigate, mapped });
+            map.controls.push(Control { kind, id, control, max, step, invert, navigate, lamp: None, lamps: BTreeMap::new(), mapped });
         } else {
             panic!("unknown map line {line}");
         }

@@ -222,6 +222,7 @@ endif()
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp
     engine/src/graph.cpp
+    engine/src/graph_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -339,6 +340,16 @@ foreach(diff IN ITEMS core audio run)
     add_test(NAME engine-${diff}-diff COMMAND oscairn-${diff}-diff-test replay "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/vectors/engine-${diff}.vec" ${engine_diff_size_${diff}})
     set_tests_properties(engine-${diff}-diff PROPERTIES TIMEOUT 300)
 endforeach()
+# RFC 0049 step 1: the Rust plan compiler against the C++ (graph_cpp.cpp), byte for byte, on random graphs and on the plans
+# the suite compiled (engine/tests/graph-vectors, recorded with OSCAIRN_GRAPH_RECORD: docs/developer-guide.md; 7 MB of
+# plans, kept as xz, which is a twentieth of that).
+set(graph_vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/suite.plans.tar.xz")
+file(ARCHIVE_EXTRACT INPUT "${graph_vectors}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${graph_vectors}")
+add_executable(oscairn-graph-diff-test engine/tests/graph_diff.cpp)
+target_link_libraries(oscairn-graph-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-diff COMMAND oscairn-graph-diff-test "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors/suite.plans")
+set_tests_properties(engine-graph-diff PROPERTIES TIMEOUT 300)
 add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
 target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)

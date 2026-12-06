@@ -182,6 +182,19 @@ vectors recorded from the Rust core itself (`oscairn-core-diff-test record FILE 
 after which the header names `rust_core_` and that commit), with the reason in the commit and a review of that
 reason. A change meant to keep the behavior keeps the vectors: if they fail, the change is wrong, not the vectors.
 
+#### The graph's planner (RFC 0049 step 1)
+
+`Graph::compile` gathers what it plans over (the staged topology and what the plugins say of themselves) into plain
+data (`core/engine/src/graph_plan.h`) and a planner turns it into the plan: the C++ (`graph_cpp.cpp`, the old compile
+moved) or the Rust (`core/engine/rust/src/plan.rs`). `OSCAIRN_GRAPH_PLAN` picks it when an engine starts: `cpp` (the
+default), `rust`, or `both`, which runs the two on every plan and aborts at the first they differ on, leaving its input
+in `graph-plan-mismatch.bin`. `engine-graph-diff` compares them byte for byte on 200,000 random graphs and on the plans
+the test suite compiled, in `core/engine/tests/graph-vectors/suite.plans.tar.xz` (unpacked into the build folder
+when CMake configures). To record those again (after a change to the suite, or to `graph_plan.h`'s bytes), run the
+suite with `OSCAIRN_GRAPH_RECORD` naming an empty folder, then
+`oscairn-graph-diff-test merge suite.plans <folder>/*.plans`, which keeps each distinct input once with a 64-bit digest
+of its output, and `cmake -E tar cJf core/engine/tests/graph-vectors/suite.plans.tar.xz suite.plans`.
+
 #### Per-block cost budgets
 
 The owner's rule for the engine thread: a feature that is not acting costs nothing measurable, at rest above all.

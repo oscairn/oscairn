@@ -170,6 +170,13 @@
             "side"
           ]
         },
+        "tabJoin": {
+          "description": "Optional, default apart. Whether neighboring tabs sit apart (the theme's gap between them, a hairline each) or joined (no gap, one line between neighbors), in a row, a column and a rail",
+          "enum": [
+            "apart",
+            "joined"
+          ]
+        },
         "marks": {
           "enum": [
             "square",

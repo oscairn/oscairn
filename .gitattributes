@@ -1,2 +1,4 @@
 # Bundled third-party sources: left out of GitHub's language statistics.
 **/third_party/** linguist-vendored
+# Vendored crates are checked against their .cargo-checksum.json byte for byte: never convert their line endings (Windows checkouts).
+core/vendor/** -text

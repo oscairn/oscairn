@@ -275,3 +275,43 @@ fn a_range_tile_is_marked_when_only_its_second_parameter_moved() {
     assert!(!tiles(&s)[0].default, "and the marker clears");
     assert_eq!(marks(&s), 0, "and nothing is drawn");
 }
+
+// A read-only parameter's tile is marked while its value differs from the default, but Reset sends nothing: the plugin
+// owns that value. The real FM list with one parameter marked read-only (`flags` 8), drawn by a layout element.
+#[test]
+fn a_read_only_tile_is_marked_but_reset_sends_nothing() {
+    let mut list: serde_json::Value = serde_json::from_str(&fixture("fm-0.6.7-params.json")).unwrap();
+    let param = list["parameters"].as_array_mut().unwrap().iter_mut().find(|q| q["id"] == 103).unwrap();
+    param["flags"] = json!(8);
+    let text = json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 100, "height": 50}},
+        "pages": [{"id": "p", "title": "P", "elements": [{"element": "knob", "label": "Resonance", "parameter": {"id": 103}}]}]})
+    .to_string();
+    fit_to_window();
+    let mut s = Screen::new();
+    s.ui.set_screen(7);
+    app_theme(&s);
+    let mut p = crate::params::Screen::new(&s.ui);
+    p.open(2, "FM");
+    p.set_layouts(vec![text]);
+    p.shown();
+    std::mem::take(&mut p.out);
+    p.reply(Request::List, Ok(list.clone()));
+    let values: Vec<serde_json::Value> = list["parameters"].as_array().unwrap().iter().map(|q| json!({"node": 2, "param": q["id"], "value": q["defaultValue"]})).collect();
+    p.reply(Request::Values, Ok(json!({"values": values})));
+    s.frame();
+    p.shown();
+    s.frame();
+    assert_eq!(tiles(&s).len(), 1, "one tile");
+    assert_eq!(tiles(&s)[0].kind, 6, "a read-only parameter is a value");
+    assert!(!tiles(&s)[0].default, "at its default the tile is not marked");
+    p.changed(&json!({"changes": [{"node": 2, "param": 103, "kind": "value", "value": 20.0}]}));
+    p.settle();
+    s.frame();
+    assert!(tiles(&s)[0].default, "the value differs: the tile is marked");
+    assert!(marks(&s) > 0, "and the screen draws it");
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Reset);
+    s.frame();
+    assert!(sets(&mut p).is_empty(), "Reset sends nothing for a read-only parameter");
+    assert!(tiles(&s)[0].default, "and the marker stays");
+}

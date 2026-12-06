@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <string>
 
@@ -53,6 +54,44 @@ namespace
         try { m = PanelMap::parse(text); }
         catch(const std::exception& e) { std::fprintf(stderr, "oracle: the map is refused: %s\n", e.what()); return false; }
         return true;
+    }
+
+    // One map on stdin, as tests/map.rs writes it: every field of the parsed map, or the refusal.
+    int parseMode()
+    {
+        std::ostringstream ss;
+        ss << std::cin.rdbuf();
+        PanelMap m;
+        try { m = PanelMap::parse(ss.str()); }
+        catch(const std::exception& e) { std::printf("refused %s\n", e.what()); return 0; }
+        std::printf("map\n");
+        std::printf("kind ");
+        field(m.kind);
+        std::printf("kinds %lld %lld %lld %lld\n", static_cast<long long>(m.kinds[0]), static_cast<long long>(m.kinds[1]),
+                    static_cast<long long>(m.kinds[2]), static_cast<long long>(m.kinds[3]));
+        if(m.analogId.bytes.empty() && m.analogId.parts.empty()) std::printf("analog unset\n");
+        else { std::printf("analog "); field(m.analogId); }
+        std::printf("id ");
+        field(m.id);
+        std::printf("value ");
+        field(m.value);
+        std::printf("delta ");
+        field(m.delta);
+        std::printf("analogmax %lld\n", static_cast<long long>(m.analogMax));
+        std::printf("encoderstep %.17g\n", m.encoderStep);
+        std::printf("analogdeadband %lld\n", static_cast<long long>(m.analogDeadband));
+        std::printf("estimated %zu\n", m.estimated.size());
+        for(const auto& e : m.estimated) std::printf("estimated %s\n", e.c_str());
+        for(const auto& c : m.controls)
+        {
+            std::printf("control %d %d %u %lld %.17g %d", int(c.mapped), int(c.kind), c.id, static_cast<long long>(c.max), c.step,
+                        int(c.invert));
+            if(c.navigate) std::printf(" nav %d %d %d", int(c.navigate->action), c.navigate->pane, c.navigate->steps);
+            std::printf(" lamp %d lamps", c.lamp ? int(*c.lamp) : -1);
+            for(const auto& l : c.lamps) std::printf(" %s=%u", l.first.c_str(), unsigned(l.second));
+            std::printf(" %s\n", c.control.c_str());
+        }
+        return 0;
     }
 
     int mapMode(const char* path)
@@ -119,8 +158,10 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if(argc < 3) { std::fprintf(stderr, "usage: %s map|decode|turns <panel map>\n", argv[0]); return 2; }
+    if(argc < 2) { std::fprintf(stderr, "usage: %s map|decode|turns|parse <panel map>\n", argv[0]); return 2; }
     const std::string mode = argv[1];
+    if(mode == "parse") return parseMode();
+    if(argc < 3) { std::fprintf(stderr, "usage: %s map|decode|turns <panel map>\n", argv[0]); return 2; }
     if(mode == "map") return mapMode(argv[2]);
     if(mode == "decode") return decodeMode(argv[2]);
     if(mode == "turns") return turnsMode();

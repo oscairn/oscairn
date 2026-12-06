@@ -365,9 +365,10 @@ pub fn input_name(input: usize) -> String {
 // The panel's own messages (panel_reader.h's `PanelMap`, `PanelEvent`, `decode` and
 // `TurnAcceleration`), ported from devices/roland-fantom0/src/panel_reader.cpp. The C++ stays in the
 // engine (DeviceReaders.cpp calls it); tests/panel.rs feeds the same map and messages to both
-// (tests/panel_oracle.cpp). Nothing here touches a device: a message is four bytes.
+// (tests/panel_oracle.cpp), and tests/map.rs the same JSON to both parsers. Nothing here touches a
+// device: a message is four bytes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 /// The panel's message kinds (panel_reader.h's `PanelMap::Kind`).
@@ -467,7 +468,8 @@ pub struct ControlInput {
     pub value: f64,
 }
 
-/// A control the map names (panel_reader.h's `PanelMap::Control`), with only what `decode` reads.
+/// A control the map names (panel_reader.h's `PanelMap::Control`), with what `decode` reads and what
+/// `parse` fills.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Control {
     pub kind: Kind,
@@ -477,12 +479,15 @@ pub struct Control {
     pub step: f64,
     pub invert: bool,
     pub navigate: Option<Navigation>,
+    /// A switch's lamp (panel_reader.h's `lamp`); `None` for a control with none.
+    pub lamp: Option<u16>,
+    /// A switch's lamps by color (panel_reader.h's `lamps`), in the C++'s sorted order.
+    pub lamps: BTreeMap<String, u16>,
     /// False for a lamp-only entry (no id yet): `decode` never matches it.
     pub mapped: bool,
 }
 
-/// The panel map (panel_reader.h's `PanelMap`), with only what `decode` reads: the layout's fields and
-/// kind codes, and the controls. `parse` (the JSON reader) stays C++.
+/// The panel map (panel_reader.h's `PanelMap`), with what `decode` reads and what `parse` fills.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelMap {
     pub kind: Field,
@@ -493,8 +498,683 @@ pub struct PanelMap {
     pub delta: Field,
     pub analog_max: i64,
     pub encoder_step: f64,
+    /// Steps an analog control turning back by this much or less is chatter (panel_reader.h's
+    /// `analogDeadband`).
+    pub analog_deadband: i64,
     pub controls: Vec<Control>,
+    /// The fields not yet read off a real unit (panel_reader.h's `estimated`).
+    pub estimated: Vec<String>,
 }
+
+/// The panel map's JSON reader (panel_reader.cpp's `PanelMap::parse` and every helper it calls:
+/// `require`, `fields`, `member`, `text`, `number`, `whole`, `each` and `field`), over the reading in
+/// core/control/src/JsonInput.h (`jsonPreflight`) and sheredom's json.h, whose grammar with its default
+/// flags this mirrors. The C++ `PanelMap::parse` stays: DeviceReaders.cpp calls it.
+/// A map larger than this is refused (panel_reader.cpp's `parse`).
+const MAX_MAP: usize = 256 * 1024;
+/// The nesting `jsonPreflight` allows (panel_reader.cpp's `parse` passes 16).
+const MAX_DEPTH: usize = 16;
+
+/// One JSON value (json.h's `json_value_s`), every object member kept in the order it came, so
+/// `member` returns the first of a repeated key as the C++'s does.
+enum Json<'a> {
+    Null,
+    True,
+    False,
+    Number(&'a str),
+    String(Vec<u8>),
+    Array(Vec<Json<'a>>),
+    Object(Vec<(Vec<u8>, Json<'a>)>),
+}
+
+impl<'a> Json<'a> {
+    /// The value of the first member named `key` (JsonInput.h's `member`).
+    fn member(&self, key: &str) -> Option<&Json<'a>> {
+        match self {
+            Json::Object(members) => members.iter().find(|(name, _)| name == key.as_bytes()).map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    fn members(&self) -> Option<&[(Vec<u8>, Json<'a>)]> {
+        match self {
+            Json::Object(members) => Some(members),
+            _ => None,
+        }
+    }
+
+    fn items(&self) -> Option<&[Json<'a>]> {
+        match self {
+            Json::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+}
+
+/// The JSON reader (json.h's `json_parse` with its default flags): a value, an object or a list, a
+/// string with its escapes, or a number as it came. `None` is any refusal, which `parse` reports as
+/// "not valid JSON" as the C++ does.
+struct Reader<'a> {
+    text: &'a str,
+    s: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(text: &'a str) -> Self {
+        Reader { text, s: text.as_bytes(), i: 0 }
+    }
+
+    /// The whole input as one value, with only whitespace around it (json.h's `json_parse_ex`).
+    fn document(mut self) -> Option<Json<'a>> {
+        self.skip();
+        let value = self.value()?;
+        self.skip();
+        if self.i != self.s.len() {
+            return None;
+        }
+        Some(value)
+    }
+
+    fn skip(&mut self) {
+        while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\r' | b'\t' | b'\n') {
+            self.i += 1;
+        }
+    }
+
+    fn value(&mut self) -> Option<Json<'a>> {
+        match *self.s.get(self.i)? {
+            b'"' => self.string().map(Json::String),
+            b'{' => self.object(),
+            b'[' => self.array(),
+            b'-' | b'0'..=b'9' => self.number().map(Json::Number),
+            b't' if self.s[self.i..].starts_with(b"true") => {
+                self.i += 4;
+                Some(Json::True)
+            }
+            b'f' if self.s[self.i..].starts_with(b"false") => {
+                self.i += 5;
+                Some(Json::False)
+            }
+            b'n' if self.s[self.i..].starts_with(b"null") => {
+                self.i += 4;
+                Some(Json::Null)
+            }
+            _ => None,
+        }
+    }
+
+    /// A string with its escapes decoded (json.h's `json_get_string_size` and `json_parse_string`).
+    fn string(&mut self) -> Option<Vec<u8>> {
+        self.i += 1; // the opening quote
+        let mut out = Vec::new();
+        let mut high_surrogate = 0u32;
+        loop {
+            let c = *self.s.get(self.i)?;
+            if c == b'"' {
+                self.i += 1;
+                return Some(out);
+            }
+            if c == b'\\' {
+                self.i += 1;
+                match *self.s.get(self.i)? {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'/' => out.push(b'/'),
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0C),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'u' => {
+                        self.i += 1;
+                        // json.h's `offset + 5 < size`, with `offset` at the 'u'.
+                        if self.i + 4 >= self.s.len() {
+                            return None;
+                        }
+                        let cp = hex4(&self.s[self.i..self.i + 4])?;
+                        self.i += 4;
+                        if high_surrogate != 0 {
+                            if !(0xDC00..=0xDFFF).contains(&cp) {
+                                return None;
+                            }
+                            let combined = 0x10000 + ((high_surrogate - 0xD800) << 10) + (cp - 0xDC00);
+                            high_surrogate = 0;
+                            push_utf8(&mut out, combined);
+                        } else if cp <= 0x7F {
+                            out.push(cp as u8);
+                        } else if cp <= 0x7FF {
+                            push_utf8(&mut out, cp);
+                        } else if (0xD800..=0xDBFF).contains(&cp) {
+                            // The low half must follow: json.h's `offset + 11 > size` and the two bytes.
+                            if self.i + 6 > self.s.len() || self.s[self.i] != b'\\' || self.s[self.i + 1] != b'u' {
+                                return None;
+                            }
+                            high_surrogate = cp;
+                        } else if (0xDC00..=0xDFFF).contains(&cp) {
+                            return None; // a low half with no high one before it
+                        } else {
+                            push_utf8(&mut out, cp);
+                        }
+                        continue;
+                    }
+                    _ => return None,
+                }
+                self.i += 1;
+                continue;
+            }
+            if matches!(c, 0 | b'\t' | b'\n' | b'\r') {
+                return None;
+            }
+            out.push(c);
+            self.i += 1;
+        }
+    }
+
+    /// A number as it came (json.h's `json_get_number_size` with its default flags).
+    fn number(&mut self) -> Option<&'a str> {
+        let start = self.i;
+        if self.s.get(self.i) == Some(&b'-') {
+            self.i += 1;
+            if matches!(self.s.get(self.i), Some(c) if !c.is_ascii_digit()) {
+                return None;
+            }
+        }
+        if self.s.get(self.i) == Some(&b'0') {
+            self.i += 1;
+            if matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+                return None; // a leading '0' must not be followed by a digit
+            }
+        }
+        while matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+            self.i += 1;
+        }
+        if self.s.get(self.i) == Some(&b'.') {
+            self.i += 1;
+            if !matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+                return None; // no leading or trailing decimal point
+            }
+            while matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        }
+        if matches!(self.s.get(self.i), Some(b'e') | Some(b'E')) {
+            self.i += 1;
+            if matches!(self.s.get(self.i), Some(b'-') | Some(b'+')) {
+                self.i += 1;
+            }
+            if !matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+                return None;
+            }
+            // json.h's do-while, which steps past the end for a number that ends with 'e'.
+            self.i = (self.i + 1).min(self.s.len());
+            while matches!(self.s.get(self.i), Some(c) if c.is_ascii_digit()) {
+                self.i += 1;
+            }
+        }
+        if let Some(&c) = self.s.get(self.i) {
+            if !matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b'}' | b',' | b']') {
+                return None;
+            }
+        }
+        Some(&self.text[start..self.i])
+    }
+
+    fn object(&mut self) -> Option<Json<'a>> {
+        self.i += 1; // '{'
+        let mut members = Vec::new();
+        let mut allow_comma = false;
+        loop {
+            self.skip();
+            if self.i >= self.s.len() {
+                return None;
+            }
+            if self.s[self.i] == b'}' {
+                self.i += 1;
+                return Some(Json::Object(members));
+            }
+            if allow_comma {
+                if self.s[self.i] != b',' {
+                    return None;
+                }
+                self.i += 1;
+                self.skip();
+                if self.i >= self.s.len() {
+                    return None;
+                }
+            }
+            if self.s[self.i] != b'"' {
+                return None;
+            }
+            let name = self.string()?;
+            self.skip();
+            if self.s.get(self.i) != Some(&b':') {
+                return None;
+            }
+            self.i += 1;
+            self.skip();
+            let value = self.value()?;
+            members.push((name, value));
+            allow_comma = true;
+            if self.i >= self.s.len() {
+                return None;
+            }
+        }
+    }
+
+    fn array(&mut self) -> Option<Json<'a>> {
+        self.i += 1; // '['
+        let mut items = Vec::new();
+        let mut allow_comma = false;
+        loop {
+            self.skip();
+            if self.i >= self.s.len() {
+                return None;
+            }
+            if self.s[self.i] == b']' {
+                self.i += 1;
+                return Some(Json::Array(items));
+            }
+            if allow_comma {
+                if self.s[self.i] != b',' {
+                    return None;
+                }
+                self.i += 1;
+                self.skip();
+                if self.i >= self.s.len() {
+                    return None;
+                }
+            }
+            items.push(self.value()?);
+            allow_comma = true;
+            if self.i >= self.s.len() {
+                return None;
+            }
+        }
+    }
+}
+
+fn hex4(digits: &[u8]) -> Option<u32> {
+    let mut code = 0u32;
+    for &d in digits {
+        code = (code << 4) | match d {
+            b'0'..=b'9' => u32::from(d - b'0'),
+            b'a'..=b'f' => u32::from(d - b'a') + 10,
+            b'A'..=b'F' => u32::from(d - b'A') + 10,
+            _ => return None,
+        };
+    }
+    Some(code)
+}
+
+fn push_utf8(out: &mut Vec<u8>, code: u32) {
+    if code <= 0x7F {
+        out.push(code as u8);
+    } else if code <= 0x7FF {
+        out.push(0xC0 | (code >> 6) as u8);
+        out.push(0x80 | (code & 63) as u8);
+    } else if code <= 0xFFFF {
+        out.push(0xE0 | (code >> 12) as u8);
+        out.push(0x80 | ((code >> 6) & 63) as u8);
+        out.push(0x80 | (code & 63) as u8);
+    } else {
+        out.push(0xF0 | (code >> 18) as u8);
+        out.push(0x80 | ((code >> 12) & 63) as u8);
+        out.push(0x80 | ((code >> 6) & 63) as u8);
+        out.push(0x80 | (code & 63) as u8);
+    }
+}
+
+/// JsonInput.h's `jsonPreflight`: the encoding and the nesting, before the recursive parser.
+fn preflight(s: &[u8]) -> Result<(), &'static str> {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut i = 0usize;
+    while i < s.len() {
+        let ch = s[i];
+        if ch >= 128 {
+            let (n, mut code, minimum) = if (0xC2..=0xDF).contains(&ch) {
+                (1, u32::from(ch & 31), 0x80)
+            } else if (0xE0..=0xEF).contains(&ch) {
+                (2, u32::from(ch & 15), 0x800)
+            } else if (0xF0..=0xF4).contains(&ch) {
+                (3, u32::from(ch & 7), 0x10000)
+            } else {
+                return Err("Invalid UTF-8");
+            };
+            let mut n = n;
+            while n > 0 {
+                i += 1;
+                if i >= s.len() || (s[i] & 0xC0) != 0x80 {
+                    return Err("Invalid UTF-8");
+                }
+                code = (code << 6) | u32::from(s[i] & 63);
+                n -= 1;
+            }
+            if code < minimum || code > 0x10FFFF || (0xD800..=0xDFFF).contains(&code) {
+                return Err("Invalid UTF-8");
+            }
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if quoted {
+            if ch < 32 {
+                return Err("Unescaped control character");
+            }
+            if escaped {
+                escaped = false;
+            } else if ch == b'\\' {
+                escaped = true;
+            } else if ch == b'"' {
+                quoted = false;
+            }
+        } else if ch == b'"' {
+            quoted = true;
+        } else if ch == b'[' || ch == b'{' {
+            depth += 1;
+            if depth > MAX_DEPTH {
+                return Err("JSON nesting limit exceeded");
+            }
+        } else if (ch == b']' || ch == b'}') && depth > 0 {
+            depth -= 1;
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// `std::strtod` on a number the reader accepted: the longest valid prefix, or 0 when there is none.
+fn strtod(text: &str) -> f64 {
+    for end in (0..=text.len()).rev() {
+        if let Ok(v) = text[..end].parse::<f64>() {
+            return v;
+        }
+    }
+    0.0
+}
+
+fn require(ok: bool, why: String) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("panel map: {why}"))
+    }
+}
+
+/// panel_reader.cpp's `fields`.
+fn fields(v: Option<&Json>, allowed: &[&str], what: &str) -> Result<(), String> {
+    let Some(members) = v.and_then(Json::members) else {
+        return Err(format!("panel map: {what} must be an object"));
+    };
+    for (name, _) in members {
+        let name = String::from_utf8_lossy(name);
+        require(allowed.contains(&name.as_ref()), format!("unknown field {name} in {what}"))?;
+    }
+    Ok(())
+}
+
+/// panel_reader.cpp's `text`.
+fn text(v: Option<&Json>, what: &str) -> Result<String, String> {
+    let Some(Json::String(s)) = v else {
+        return Err(format!("panel map: {what} must be a string"));
+    };
+    require(!s.is_empty() && s.len() <= 256, format!("{what} must be a short string"))?;
+    Ok(String::from_utf8_lossy(s).into_owned())
+}
+
+/// panel_reader.cpp's `number`.
+fn number(v: Option<&Json>, what: &str, low: f64, high: f64) -> Result<f64, String> {
+    let Some(Json::Number(n)) = v else {
+        return Err(format!("panel map: {what} must be a number"));
+    };
+    let d = strtod(n);
+    require(d.is_finite() && d >= low && d <= high, format!("{what} must be from {low:.6} to {high:.6}"))?;
+    Ok(d)
+}
+
+/// panel_reader.cpp's `whole`.
+fn whole(v: Option<&Json>, what: &str, low: f64, high: f64) -> Result<i64, String> {
+    let d = number(v, what, low, high)?;
+    require(d == d.floor(), format!("{what} must be a whole number"))?;
+    Ok(d as i64)
+}
+
+/// panel_reader.cpp's `each`.
+fn each(v: Option<&Json>, what: &str, most: usize, mut f: impl FnMut(&Json) -> Result<(), String>) -> Result<(), String> {
+    let Some(items) = v.and_then(Json::items) else {
+        return Err(format!("panel map: {what} must be a list"));
+    };
+    require(items.len() <= most, format!("{what} is too long"))?;
+    for item in items {
+        f(item)?;
+    }
+    Ok(())
+}
+
+/// panel_reader.cpp's `field`.
+fn field(v: Option<&Json>, what: &str) -> Result<Field, String> {
+    fields(v, &["bytes", "bits", "shift", "mask", "signed", "parts"], what)?;
+    let v = v.expect("fields required an object");
+    let mut f = Field::default();
+    if let Some(parts) = v.member("parts") {
+        require(
+            v.member("bytes").is_none() && v.member("bits").is_none() && v.member("shift").is_none() && v.member("mask").is_none(),
+            format!("{what} has parts, or bytes with bits, shift and mask"),
+        )?;
+        each(Some(parts), &format!("{what}.parts"), 4, |p| {
+            fields(Some(p), &["byte", "shift", "bits"], &format!("{what}'s part"))?;
+            let mut part = Part { byte: whole(p.member("byte"), &format!("{what}'s part's byte"), 0.0, 3.0)? as u8, ..Part::default() };
+            if let Some(s) = p.member("shift") {
+                part.shift = whole(Some(s), &format!("{what}'s part's shift"), 0.0, 7.0)? as u8;
+            }
+            part.bits = whole(p.member("bits"), &format!("{what}'s part's bits"), 1.0, 8.0)? as u8;
+            require(part.shift + part.bits <= 8, format!("{what}'s part ends within its byte"))?;
+            f.parts.push(part);
+            Ok(())
+        })?;
+        require(!f.parts.is_empty(), format!("{what} has at least one part"))?;
+        if let Some(s) = v.member("signed") {
+            require(matches!(s, Json::True | Json::False), format!("{what}.signed must be true or false"))?;
+            f.sign = matches!(s, Json::True);
+        }
+        return Ok(f);
+    }
+    each(v.member("bytes"), &format!("{what}.bytes"), 4, |b| {
+        f.bytes.push(whole(Some(b), &format!("{what}.bytes"), 0.0, 3.0)? as u8);
+        Ok(())
+    })?;
+    require(!f.bytes.is_empty(), format!("{what} names at least one byte"))?;
+    if let Some(b) = v.member("bits") {
+        f.bits = whole(Some(b), &format!("{what}.bits"), 1.0, 8.0)? as u32;
+    }
+    if let Some(s) = v.member("shift") {
+        f.shift = whole(Some(s), &format!("{what}.shift"), 0.0, 31.0)? as u32;
+    }
+    if let Some(m) = v.member("mask") {
+        f.mask = whole(Some(m), &format!("{what}.mask"), 1.0, 4294967295.0)? as u32;
+    }
+    if let Some(s) = v.member("signed") {
+        require(matches!(s, Json::True | Json::False), format!("{what}.signed must be true or false"))?;
+        f.sign = matches!(s, Json::True);
+    }
+    require(!f.sign || (u64::from(f.mask) & (u64::from(f.mask) + 1)) == 0, format!("{what}: a signed field's mask is a run of low bits"))?;
+    Ok(f)
+}
+
+/// The message kinds, in the map's order (panel_reader.cpp's `kindNames`).
+const KIND_NAMES: [&str; 4] = ["encoder", "analog", "switchOn", "switchOff"];
+
+impl PanelMap {
+    /// The map as the JSON reads it (panel_reader.cpp's `PanelMap::parse`): the same limits, the same
+    /// refusal texts, every field the C++ fills. `Err` is the C++'s `std::invalid_argument::what()`.
+    pub fn parse(json: &str) -> Result<PanelMap, String> {
+        require(json.len() <= MAX_MAP, "larger than 256 KiB".into())?;
+        preflight(json.as_bytes()).map_err(|bad| format!("panel map: {bad}"))?;
+        let root = Reader::new(json).document().ok_or_else(|| "panel map: not valid JSON".to_string())?;
+        fields(Some(&root), &["format", "version", "protocol", "estimated", "layout", "controls"], "the map")?;
+        require(text(root.member("format"), "format")? == "oscairn.panel-map", "format must be oscairn.panel-map".into())?;
+        require(whole(root.member("version"), "version", 1.0, 1.0)? == 1, "version must be 1".into())?;
+        require(text(root.member("protocol"), "protocol")? == "roland-i2c-slave", "protocol must be roland-i2c-slave".into())?;
+        let mut p = PanelMap {
+            kind: Field::default(),
+            kinds: [0, 1, 2, 3],
+            analog_id: Field::default(),
+            id: Field::default(),
+            value: Field::default(),
+            delta: Field::default(),
+            analog_max: 1023,
+            encoder_step: 1.0 / 127.0,
+            analog_deadband: 0,
+            controls: Vec::new(),
+            estimated: Vec::new(),
+        };
+        if let Some(e) = root.member("estimated") {
+            each(Some(e), "estimated", 2, |v| {
+                let text = text(Some(v), "estimated")?;
+                require(text == "layout" || text == "controls", "estimated names layout or controls".into())?;
+                p.estimated.push(text);
+                Ok(())
+            })?;
+        }
+        let layout = root.member("layout");
+        fields(layout, &["kind", "kinds", "id", "analogId", "value", "delta", "analogMax", "encoderStep", "analogDeadband"], "layout")?;
+        p.kind = field(layout.and_then(|v| v.member("kind")), "layout.kind")?;
+        p.id = field(layout.and_then(|v| v.member("id")), "layout.id")?;
+        if let Some(a) = layout.and_then(|v| v.member("analogId")) {
+            p.analog_id = field(Some(a), "layout.analogId")?;
+        }
+        p.value = field(layout.and_then(|v| v.member("value")), "layout.value")?;
+        p.delta = field(layout.and_then(|v| v.member("delta")), "layout.delta")?;
+        let kinds = layout.and_then(|v| v.member("kinds"));
+        fields(kinds, &["encoder", "analog", "switchOn", "switchOff"], "layout.kinds")?;
+        let mut codes = HashSet::new();
+        for (k, name) in KIND_NAMES.iter().enumerate() {
+            p.kinds[k] = whole(kinds.and_then(|v| v.member(name)), &format!("layout.kinds.{name}"), 0.0, 4294967295.0)?;
+            require(codes.insert(p.kinds[k]), "two kinds share a value".into())?;
+        }
+        if let Some(m) = layout.and_then(|v| v.member("analogMax")) {
+            p.analog_max = whole(Some(m), "layout.analogMax", 1.0, 4294967295.0)?;
+        }
+        if let Some(s) = layout.and_then(|v| v.member("encoderStep")) {
+            p.encoder_step = number(Some(s), "layout.encoderStep", 1e-6, 1.0)?;
+        }
+        if let Some(d) = layout.and_then(|v| v.member("analogDeadband")) {
+            p.analog_deadband = whole(Some(d), "layout.analogDeadband", 0.0, 4095.0)?;
+        }
+        let mut seen = HashSet::new();
+        each(root.member("controls"), "controls", 1024, |v| {
+            fields(Some(v), &["kind", "id", "control", "max", "step", "invert", "navigate", "lamp", "lamps"], "a control")?;
+            let mut c = Control {
+                kind: Kind::Unknown,
+                id: 0,
+                control: String::new(),
+                max: 0,
+                step: 0.0,
+                invert: false,
+                navigate: None,
+                lamp: None,
+                lamps: BTreeMap::new(),
+                mapped: true,
+            };
+            let kind = text(v.member("kind"), "a control's kind")?;
+            c.kind = if kind == "encoder" {
+                Kind::Encoder
+            } else if kind == "analog" {
+                Kind::Analog
+            } else if kind == "switch" {
+                Kind::SwitchOn
+            } else {
+                Kind::Unknown
+            };
+            require(c.kind != Kind::Unknown, "a control's kind is encoder, analog or switch".into())?;
+            c.control = text(v.member("control"), "a control's control")?;
+            if let Some(m) = v.member("max") {
+                require(c.kind == Kind::Analog, "only an analog control has a max".into())?;
+                c.max = whole(Some(m), "a control's max", 1.0, 4294967295.0)?;
+            }
+            if let Some(s) = v.member("step") {
+                require(c.kind == Kind::Encoder, "only an encoder has a step".into())?;
+                c.step = number(Some(s), "a control's step", -1.0, 1.0)?;
+                require(c.step != 0.0, "a step is not 0".into())?;
+            }
+            if let Some(i) = v.member("invert") {
+                require(c.kind != Kind::Encoder, "an encoder is not inverted (give it a negative step)".into())?;
+                require(matches!(i, Json::True | Json::False), "a control's invert is true or false".into())?;
+                c.invert = matches!(i, Json::True);
+            }
+            if let Some(n) = v.member("navigate") {
+                require(!c.invert, "an inverted control does not navigate".into())?;
+                require(c.kind != Kind::Analog, "an analog control cannot navigate: an absolute position has no steps".into())?;
+                fields(Some(n), &["action", "pane", "steps"], "a control's navigate")?;
+                // physical_controls.h's `Navigation`: a move or step steps one, a pane is unset.
+                let mut nav = Navigation { action: Action::Move, pane: -1, steps: 1 };
+                let action = text(n.member("action"), "a navigate's action")?;
+                require(
+                    action == "move" || action == "confirm" || action == "cancel" || action == "step",
+                    "a navigate's action is move, confirm, cancel or step".into(),
+                )?;
+                nav.action = if action == "move" {
+                    Action::Move
+                } else if action == "confirm" {
+                    Action::Confirm
+                } else if action == "step" {
+                    Action::Step
+                } else {
+                    Action::Cancel
+                };
+                require(c.kind != Kind::Encoder || nav.action == Action::Move, "an encoder's navigate is move".into())?;
+                if let Some(pane) = n.member("pane") {
+                    nav.pane = whole(Some(pane), "a navigate's pane", 0.0, 15.0)? as i32;
+                }
+                if let Some(s) = n.member("steps") {
+                    require(
+                        c.kind == Kind::SwitchOn && (nav.action == Action::Move || nav.action == Action::Step),
+                        "only a switch that moves or steps has steps".into(),
+                    )?;
+                    nav.steps = number(Some(s), "a navigate's steps", -64.0, 64.0)? as i32;
+                    require(nav.steps != 0, "a navigate's steps is not 0".into())?;
+                }
+                c.navigate = Some(nav);
+            }
+            if let Some(l) = v.member("lamp") {
+                require(c.kind == Kind::SwitchOn, "only a switch has a lamp".into())?;
+                c.lamp = Some(whole(Some(l), "a control's lamp", 0.0, 1023.0)? as u16);
+            }
+            if let Some(ls) = v.member("lamps") {
+                require(c.kind == Kind::SwitchOn, "only a switch has lamps".into())?;
+                let Some(members) = ls.members() else {
+                    return Err("panel map: a control's lamps must be an object of colors".into());
+                };
+                for (name, value) in members {
+                    let color = String::from_utf8_lossy(name);
+                    require(
+                        color == "red" || color == "green" || color == "blue",
+                        format!("a control's lamp color must be red, green or blue, not {color}"),
+                    )?;
+                    require(
+                        c.lamps.insert(color.to_string(), whole(Some(value), "a control's lamp", 0.0, 1023.0)? as u16).is_none(),
+                        format!("a control's lamp color {color} is given twice"),
+                    )?;
+                }
+                require(!c.lamps.is_empty(), "a control's lamps has at least one color".into())?;
+            }
+            if let Some(id) = v.member("id") {
+                c.id = whole(Some(id), "a control's id", 0.0, 4294967295.0)? as u32;
+                require(seen.insert((c.kind as i32, c.id)), format!("two controls of one kind share id {}", c.id))?;
+            } else if c.lamp.is_none() && c.lamps.is_empty() {
+                return Ok(()); // neither mapped nor a lamp to carry: nothing needed, skipped
+            } else {
+                c.mapped = false;
+            }
+            p.controls.push(c);
+            Ok(())
+        })?;
+        Ok(p)
+    }
+}
+
 
 /// One message decoded (panel_reader.h's `PanelEvent`).
 #[derive(Clone, Debug, PartialEq)]

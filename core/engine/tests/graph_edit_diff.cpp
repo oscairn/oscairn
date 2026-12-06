@@ -75,6 +75,7 @@ namespace
         if( chance( 20 ) ) return source ? input : output;
         if( chance( 3 ) ) return source ? output : input;
         if( chance( 3 ) ) return 99;
+        if( nodes.empty() ) return 99; // a modulo by zero is a SIGFPE on x86
         return 1 + draw( uint32_t( nodes.size() ) );
     }
     oscairn_graph_route randomRoute()
@@ -219,7 +220,7 @@ int main()
                 cpp_graph_edits.drop_ring_out( c[g], n, older ); rust_graph_edits.drop_ring_out( r[g], n, older );
                 x = cpp_graph_edits.ring_out_routes( c[g], n ); y = rust_graph_edits.ring_out_routes( r[g], n ); break; }
             case 14: { // facts change under the routes: a node retires, rings out or goes
-                const uint32_t n = 1 + draw( uint32_t( nodes.size() ) );
+                const uint32_t n = nodes.empty() ? 99 : 1 + draw( uint32_t( nodes.size() ) );
                 const uint32_t what = draw( 3 );
                 if( what == 0 ) nodes[n].retiring = !nodes[n].retiring; else if( what == 1 ) nodes[n].ringsOut = !nodes[n].ringsOut; else nodes.erase( n );
                 break; }

@@ -195,6 +195,14 @@ suite with `OSCAIRN_GRAPH_RECORD` naming an empty folder, then
 `oscairn-graph-diff-test merge suite.plans <folder>/*.plans`, which keeps each distinct input once with a 64-bit digest
 of its output, and `cmake -E tar cJf core/engine/tests/graph-vectors/suite.plans.tar.xz suite.plans`.
 
+The graph's staged audio routes and the checks of its edits (connections and their removal, ring-out, carried-over
+routes, fades, the checks of note connections, taps and harmonies, and which taps and harmonies keep their held
+notes) are behind the table in `core/engine/src/graph_edit.h`. The C++ is `graph_edit_cpp.cpp`, the Rust
+`core/engine/rust/src/edit.rs`, and `OSCAIRN_GRAPH_PLAN` picks them with the planner; with `both`, each graph keeps
+a second copy of its routes in the Rust and stops at the first edit whose answer or routes differ.
+`engine-graph-edit-diff` runs both on the same random edit sequences and compares every answer and all the routes
+after every edit.
+
 #### Per-block cost budgets
 
 The owner's rule for the engine thread: a feature that is not acting costs nothing measurable, at rest above all.

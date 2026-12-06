@@ -81,7 +81,7 @@ pub struct Slot {
 }
 
 /// NoteZone (note_zone.h).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 #[repr(C)]
 pub struct Zone {
     low_key: u8,
@@ -102,6 +102,21 @@ pub struct Zone {
 }
 
 impl Zone {
+    /// NoteZone::valid.
+    pub(crate) fn valid(&self) -> bool {
+        self.low_key <= self.high_key
+            && self.high_key <= 127
+            && self.low_velocity >= 0.0
+            && self.low_velocity <= self.high_velocity
+            && self.high_velocity <= 1.0
+            && self.channels != 0
+            && self.transpose >= -127
+            && self.curve.is_finite()
+            && self.curve > 0.0
+            && self.curve <= 16.0
+            && self.fixed_velocity >= 0.0
+            && self.fixed_velocity <= 1.0
+    }
     fn hears(&self, source: u8) -> bool {
         source >= MAX_SOURCES || self.sources >> source & 1 != 0
     }

@@ -223,6 +223,7 @@ add_library(oscairn_engine STATIC
     engine/src/chain.cpp
     engine/src/graph.cpp
     engine/src/graph_cpp.cpp
+    engine/src/graph_edit_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -350,6 +351,11 @@ add_executable(oscairn-graph-diff-test engine/tests/graph_diff.cpp)
 target_link_libraries(oscairn-graph-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-diff COMMAND oscairn-graph-diff-test "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors/suite.plans")
 set_tests_properties(engine-graph-diff PROPERTIES TIMEOUT 300)
+# The graph's edits (graph_edit.h): the Rust against the C++ on the same random edit sequences.
+add_executable(oscairn-graph-edit-diff-test engine/tests/graph_edit_diff.cpp)
+target_link_libraries(oscairn-graph-edit-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-edit-diff COMMAND oscairn-graph-edit-diff-test)
+set_tests_properties(engine-graph-edit-diff PROPERTIES TIMEOUT 300)
 add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
 target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)

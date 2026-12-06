@@ -60,6 +60,7 @@ def fixtures_of(lines):
         variants = {text, os.path.realpath(text)}
         for v in list(variants):
             variants |= {v.replace('/', '\\'), v.replace('\\', '/')}
+        variants |= {'\\\\?\\' + v for v in variants if '\\' in v}  # Windows' extended form, as the C++ writes a plugin's path there
         for v in variants:
             raw = v.encode('utf-8', 'surrogateescape')
             forms += [(raw, key), (raw.replace(b'\\', b'\\\\'), key)]  # as written, and inside a JSON string
@@ -327,11 +328,15 @@ def self_test():
     for name, lines in differ.items():
         if not compare(base, lines):
             failures.append(f'{name}: should differ, compared equal')
+    unix = [b'! fixture synth /build/a.clap', b'> {}', b'< {"path":"/build/a.clap"}']
+    windows = [b'! fixture synth D:/a/b.clap', b'> {}', b'< {"path":"\\\\?\\D:\\a\\b.clap"}']
+    if d := compare(unix, windows):
+        failures.append(f'a Windows path in its extended form: should compare equal, got {d}')
     if not compare(base, changed(b'0123456789abcdef', b'fedcba9876543210'), audio=True):
         failures.append('an audio hash with --audio: should differ, compared equal')
     for f in failures:
         print('FAIL: ' + f)
-    print(f'{len(same) + len(differ) + 1 - len(failures)} of {len(same) + len(differ) + 1} comparison checks pass')
+    print(f'{len(same) + len(differ) + 2 - len(failures)} of {len(same) + len(differ) + 2} comparison checks pass')
     return 1 if failures else 0
 
 

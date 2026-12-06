@@ -586,9 +586,20 @@ jobs:
           name: worker-vectors-${{ matrix.os }}
           path: build/worker-vectors
           if-no-files-found: ignore
-      # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): built beside the C++
-      # one, its transcripts of the recorded tests compared with the C++ host's (tools/worker-host-compare.sh), and the whole
-      # suite of that build run with it (worker-vectors-record left out: it records the C++ host's vectors).
+      # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): the C++ host's
+      # vectors recorded (tools/worker-host-vectors.sh, kept as the artifact worker-host-vectors-<os> before WorkerHost.cpp
+      # goes, one time) and the Rust host built beside it held to them, and the whole suite of that build run with it
+      # (worker-vectors-record left out: it records the C++ host's vectors).
+      - name: Record the C++ worker host's vectors
+        shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export PYTHON=python
+          tools/worker-host-vectors.sh record build worker-host-record 3
+      - name: Keep the C++ worker host's vectors
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-host-vectors-${{ matrix.os }}
+          path: worker-host-record/*-*/*.txt
       - name: Build with the Rust worker host
         if: runner.os != 'Windows'
         run: |
@@ -599,19 +610,20 @@ jobs:
         run: |
           cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
           cmake --build build-rust
-      - name: Compare the C++ and the Rust worker host
+      - name: Hold the Rust worker host to them
         shell: bash
         run: |
-          [ "$RUNNER_OS" = Windows ] && export PYTHON=python TESTS="worker-host worker-service"
-          tools/worker-host-compare.sh build build-rust worker-host-compare ${TESTS:-}
+          [ "$RUNNER_OS" = Windows ] && export PYTHON=python
+          mkdir -p core/engine/tests/worker-host-vectors && cp -R worker-host-record/*-* core/engine/tests/worker-host-vectors/
+          tools/worker-host-vectors.sh check build-rust worker-host-check
       - name: Test with the Rust worker host
         run: ctest --test-dir build-rust --output-on-failure -j3 -E 'worker-vectors-record'
-      - name: Keep the compared transcripts
+      - name: Keep the checked transcripts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: worker-host-compare-${{ matrix.os }}
-          path: worker-host-compare
+          name: worker-host-check-${{ matrix.os }}
+          path: worker-host-check
           if-no-files-found: ignore
 
   result:

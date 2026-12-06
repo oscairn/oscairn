@@ -209,11 +209,20 @@ export component Shell inherits Window {
         height: parent.height - root.content-top;
     }
     // The control popup (issue #513), above every screen: the shell shows it while a physical control moves.
-    if ControlPopupState.open: ControlPopup {
-        width: min(Theme.overlay-width, parent.width - 2 * Theme.margin);
-        x: (parent.width - self.width) / 2;
-        y: root.content-top + Theme.gap;
+    // Centered in the area below the top bar; a tap outside the card hides it at once and reaches nothing under it.
+    popup-layer := Rectangle {
+        visible: ControlPopupState.open;
+        TouchArea { clicked => { ControlPopupState.dismiss(); } }
+        popup := ControlPopup {
+            width: min(Theme.overlay-width, root.content-right - 2 * Theme.margin);
+            x: (root.content-right - self.width) / 2;
+            y: root.content-top + (root.content-bottom - root.content-top - self.height) / 2;
+        }
     }
+    out property <length> popup-x: popup.x;
+    out property <length> popup-y: popup.y;
+    out property <length> popup-w: popup.width;
+    out property <length> popup-h: popup.height;
     if root.engine != "": Section {
         x: Theme.margin;
         y: Theme.bar-height + Theme.gap;

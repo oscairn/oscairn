@@ -223,6 +223,16 @@ if(Python3_Interpreter_FOUND)
     # Its checks of revoked.json, at least as strict as a device's reading of the list.
     add_test(NAME package-repository-revocations COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/test_revocations.py" $<TARGET_FILE:oscairn-sign>)
     set_tests_properties(package-repository-revocations PROPERTIES TIMEOUT 300)
+    if(NOT CMAKE_CROSSCOMPILING)
+        # Package format 4 (RFC 0050): the Rust oscairn-sign (core/package/rust), beside the C++ one until the cutover
+        # (#541), built by cargo as the package tests are (core/CMakeLists.txt), and the index builder's version 4 path through it.
+        set(package_sign "${CMAKE_BINARY_DIR}/package-cargo/release/oscairn-sign${CMAKE_EXECUTABLE_SUFFIX}")
+        add_custom_target(oscairn_package_sign ALL COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+            ${SAMPLEPACK_CARGO} build --release --locked ${core_cargo_source} -p oscairn-package --bin oscairn-sign --target-dir "${CMAKE_BINARY_DIR}/package-cargo"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/package/rust" BYPRODUCTS "${package_sign}" COMMENT "cargo build oscairn-sign (package format 4)" VERBATIM)
+        add_test(NAME package-repository-index-4 COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/package-repository/test_build_index_v4.py" "${package_sign}")
+        set_tests_properties(package-repository-index-4 PROPERTIES TIMEOUT 300)
+    endif()
     # Installing from a repository that index builder made (RFC 0031 step 1), through RPC.
     add_test(NAME control-repository COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/repository.py" $<TARGET_FILE:oscairn-json-rpc-test> $<TARGET_FILE:oscairn_basic_synth>
         $<TARGET_FILE:oscairn-sign> $<TARGET_FILE:kick-clap-fixture-normal> "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py")

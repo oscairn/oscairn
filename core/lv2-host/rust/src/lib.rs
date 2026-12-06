@@ -10,6 +10,8 @@
 //! `LV2_URID_Unmap`'s `unmap`, so a `Urids` can be handed to a plugin as the feature's handle. They
 //! never unwind: a panic is caught and turned into the C++ failure value (0, or a null pointer).
 
+pub mod worker;
+
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};

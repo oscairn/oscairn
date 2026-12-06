@@ -7,7 +7,7 @@
 
 use crate::library::files::{self, After, Files, Pressed, Want};
 use crate::menu;
-use crate::settings_app::{choice, failed, head, line, row, said, Ctx, Page};
+use crate::settings_app::{choice, failed, head, line, row, said, switch, Ctx, Page};
 use crate::theme::{self, Loaded, Places, ThemeData};
 use crate::topbar::{MeterSettings, Tool};
 use crate::{InfoLine, SettingData};
@@ -416,17 +416,20 @@ impl Page for TopBarPage {
 const OPTIONS: [crate::settings::StartPage; 4] = [crate::settings::StartPage::Home, crate::settings::StartPage::Setlist, crate::settings::StartPage::Performance, crate::settings::StartPage::Library];
 
 /// What Oscairn opens to at start, as the Settings' Start page keeps it: the word in start.txt beside the theme,
-/// whole by `write_atomic`, which the shell reads when it starts (`settings::start_page`).
+/// whole by `write_atomic`, which the shell reads when it starts (`settings::start_page`); and the control
+/// popup's on/off, in control-popup.txt beside it (`settings::control_popup`).
 pub struct Start {
     folder: Option<PathBuf>,
     /// The choice, by `settings::StartPage`.
     at: crate::settings::StartPage,
+    /// Whether the control popup shows (issue #513), off only when control-popup.txt says "off".
+    popup: bool,
     failure: String,
 }
 
 impl Start {
     pub fn new(folder: Option<PathBuf>) -> Start {
-        Start { folder, at: crate::settings::StartPage::Home, failure: String::new() }
+        Start { folder, at: crate::settings::StartPage::Home, popup: true, failure: String::new() }
     }
 
     #[cfg(test)]
@@ -437,6 +440,10 @@ impl Start {
     fn file(&self) -> Option<PathBuf> {
         self.folder.as_ref().map(|f| f.join("start.txt"))
     }
+
+    fn popup_file(&self) -> Option<PathBuf> {
+        self.folder.as_ref().map(|f| f.join("control-popup.txt"))
+    }
 }
 
 impl Page for Start {
@@ -444,18 +451,26 @@ impl Page for Start {
         self.failure.clear();
         let word = self.file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         self.at = crate::settings::StartPage::parse(word.trim());
+        let saved = self.popup_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        self.popup = saved.trim() != "off";
     }
 
     fn rows(&self) -> Vec<SettingData> {
-        vec![choice("Opens to", self.at.name())]
+        vec![choice("Opens to", self.at.name()), switch("Control popup", self.popup)]
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
         let mut lines = vec![head("Start")];
         lines.extend(said("What Oscairn opens to when it starts: Home, the Setlist, the Performance or the Library. The shell opens it after the splash."));
-        if at.is_some() {
-            lines.push(head("Now"));
-            lines.push(line(&format!("Opens to {}", self.at.name())));
+        if at != Some(1) {
+            if at.is_some() {
+                lines.push(head("Now"));
+                lines.push(line(&format!("Opens to {}", self.at.name())));
+            }
+        } else {
+            lines.push(head("Control popup"));
+            lines.extend(said("A small card above every screen while a physical control moves, with its name and its value; it fades out a moment after the last move."));
+            lines.push(line(&format!("Now {}", if self.popup { "on" } else { "off" })));
         }
         if !self.failure.is_empty() {
             lines.push(head("Not saved"));
@@ -465,10 +480,18 @@ impl Page for Start {
     }
 
     fn press(&mut self, at: usize, c: &mut Ctx) {
-        if at != 0 {
-            return;
+        match at {
+            0 => c.menu = Some(("Start".into(), OPTIONS.iter().enumerate().map(|(i, p)| menu::Item::ticked(p.name(), i, *p == self.at)).collect())),
+            // The switch turns over at once, and is stored whole (control-popup.txt), as the Start page writes start.txt.
+            1 => {
+                self.popup = !self.popup;
+                let text = if self.popup { "on\n" } else { "off\n" };
+                let saved = self.popup_file().is_some_and(|f| write_atomic(&f, text).is_ok());
+                self.failure = if saved { String::new() } else { format!("Not saved: {} cannot be written.", self.popup_file().map(|f| f.display().to_string()).unwrap_or_else(|| "the configuration folder".into())) };
+                c.popup = Some(self.popup);
+            }
+            _ => {}
         }
-        c.menu = Some(("Start".into(), OPTIONS.iter().enumerate().map(|(i, p)| menu::Item::ticked(p.name(), i, *p == self.at)).collect()));
     }
 
     fn chosen(&mut self, id: usize, _c: &mut Ctx) {

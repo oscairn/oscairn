@@ -102,6 +102,11 @@ pub struct Row {
     pub out: Vec<Out>,
 }
 
+/// A control's value as the Controls screen shows it: a whole percent (`described`, `Target::Control`).
+pub(crate) fn percent(v: f64) -> String {
+    format!("{:.0}%", v * 100.)
+}
+
 fn tidy(v: f64) -> String {
     if v == v.trunc() { format!("{v:.0}") } else { format!("{v:.2}") }
 }
@@ -400,7 +405,7 @@ impl Row {
                 let text = self.texts.get(&(node, param, v.to_bits())).cloned().unwrap_or_else(|| if self.values.contains_key(&(node, param)) || self.local.is_some() { tidy(v) } else { String::new() });
                 (self.param(node, param).map_or(v, |p| p.norm(v)), text)
             }
-            Target::Control(_) => (v, format!("{:.0}%", v * 100.)),
+            Target::Control(_) => (v, percent(v)),
             Target::PartLevel(_) => (v, db(v)),
             Target::PartMute(_) => (v, if v >= 0.5 { "Muted" } else { "On" }.into()),
             Target::Scene(id) => (v, if u64::from(id) == scene { "Playing" } else { "Scene" }.into()),

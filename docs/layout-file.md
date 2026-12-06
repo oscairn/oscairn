@@ -95,6 +95,7 @@ plugin declares.
 | `element` | fields | draws |
 | --- | --- | --- |
 | `knob`, `slider`, `switch`, `list` | `parameter` (+ optional `label`) | a control of the parameter |
+| `drawbar` | `parameter` (+ optional `label`) | a vertical drawbar, as on an organ: a column pulled **down** for more, its minimum at the top and its maximum at the bottom, the fill running down from the top to the handle; `label` names it (an organ's footage, `16'`). Give it a `place` taller than it is wide; a row of them side by side is a drawbar set |
 | `label` | (optional `text`) | static text |
 | `image` | `source` | an image from the package |
 | `view` | `name` — `fm`, `envelope`, `keymap` or `waveform` | a rich view, one `oscairn.ui` already draws (an FM operator view, an envelope, a key or velocity map, a waveform) |
@@ -137,8 +138,18 @@ shown only while the selected row of table `ops` is one of `rows` (each from 1 t
 - `waveform` — a waveform (`OSCAIRN_ICON_*`).
 
 A host draws a view where the parameter's tile is, beside the tiles; the elements (`knob`, `slider`,
-`switch`, `list`) are how the host shows a parameter, the rich views how it shows a whole family of
-them.
+`drawbar`, `switch`, `list`) are how the host shows a parameter, the rich views how it shows a whole
+family of them.
+
+## A physical control waiting to take over
+
+When a parameter on the page is played by a physical control (a slider, knob or wheel) that has not
+picked it up, because the control sits away from the parameter's value, the host draws a **hollow
+handle** at the control's position beside the solid handle at the value, on every kind of control:
+a drawbar, a slider, a knob (a hollow dot on the arc) and a row of the generated editor's list.
+Moving the control to the value takes it over; the hollow handle then goes. A layout file says
+nothing about it: the engine reports what waits (`controllers.get`'s `waiting`,
+[control protocol](control-protocol.md#requests-and-responses)) and the theme draws the handle.
 
 ## Example: an FM-like plugin
 
@@ -193,8 +204,8 @@ the JSON path and the problem, when:
 - `screen` is missing, `screen.mode` is not `full` or `compact`, or `screen.min` has a `width` or
   `height` below one;
 - `pages` is empty or missing, or a page has no `elements`;
-- an element's `element` is not one of `knob`, `slider`, `switch`, `list`, `label`, `image`, `table`,
-  `detail`, `view`;
+- an element's `element` is not one of `knob`, `slider`, `drawbar`, `switch`, `list`, `label`, `image`,
+  `table`, `detail`, `view`;
 - a `parameter` misses a `module` or `index`, is not an object, names `field` that is not an
   `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and
   index, or (with `{i}`) one of the table's rows misses it; more than one parameter has that

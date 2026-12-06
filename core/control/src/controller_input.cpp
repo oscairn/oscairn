@@ -84,7 +84,9 @@ namespace oscairn
     Control::ControllerState ControllerInput::state() const
     {
         std::lock_guard lock(lock_);
-        return {positions_, touched_, touches_, navigation_};
+        Control::ControllerState s{positions_, touched_, touches_, navigation_, {}};
+        if(session_.controls()) s.waiting = mapping_.waiting(source_, groups_, part_, positions_, [this](const Assignment& a) { return value(a); });
+        return s;
     }
 
     Control::SurfaceView ControllerInput::surface() const

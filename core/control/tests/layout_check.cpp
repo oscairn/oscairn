@@ -83,6 +83,7 @@ int main()
         R"({"element":"detail","id":"op-detail","label":"Selected operator","from":"ops","place":{"x":6,"y":0,"w":6,"h":8},)"
         R"("visible":{"table":"ops","rows":[1,2,3,4,5,6]},"elements":[)"
         R"({"element":"slider","label":"Level","parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}},)"
+        R"({"element":"drawbar","label":"Level","parameter":{"module":"OP{i}","field":"operatorLevel","index":"{i}"}},)"
         R"({"element":"switch","label":"Attack","parameter":{"module":"OP{i}","field":"attack","index":"{i}"}}]})"
         R"(]}]})";
     const std::string good = layoutError(valid, "panel.json", ps);
@@ -137,6 +138,7 @@ int main()
     expect(layout(R"({"element":"detail","from":"none","elements":[{"element":"label","label":"x"}]})"), "d.json", "points to no table on the page");
     // A knob without the parameter a control element needs.
     expect(layout(R"({"element":"knob","label":"X"})"), "k.json", "parameter reference is not an object");
+    expect(layout(R"({"element":"drawbar","label":"16'"})"), "db.json", "parameter reference is not an object");
     // A table with no columns.
     expect(R"({"format":"oscairn.layout","version":1,"screen":{"mode":"full","min":{"width":1,"height":1}},)"
         R"("pages":[{"id":"ops","title":"Ops","elements":[{"element":"table","id":"t","rows":8}]}]})", "c.json", "needs a \"columns\"");

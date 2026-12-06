@@ -5,8 +5,8 @@
 //! editor's own. A file that does not read, or names a parameter the plugin does not have, is left out: the screen
 //! mode it was for gets the generated editor.
 //!
-//! Drawn: pages; `label` (a heading over the controls after it); `knob`, `slider`, `switch`, `list` (the tile's
-//! control); `table` (a heading per row, its columns' parameters under it); a `visible` rule on a parameter's value.
+//! Drawn: pages; `label` (a heading over the controls after it); `knob`, `slider`, `drawbar`, `switch`, `list` (the
+//! tile's control); `table` (a heading per row, its columns' parameters under it); a `visible` rule on a parameter's value.
 //! `place` puts a control at its cells of the screen grid (a table is flowed: its `place` is not used); an element's
 //! own `label` names its tile.
 //! `detail` (a heading of the selected row of its table, its controls bound to that row: the shown row follows the
@@ -107,7 +107,7 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
         for e in page["elements"].as_array().filter(|e| !e.is_empty()).ok_or("a page has no elements")? {
             let (visible, rows) = rules(e, &tables, params)?;
             match e["element"].as_str().unwrap_or_default() {
-                kind @ ("knob" | "slider" | "switch" | "list") => {
+                kind @ ("knob" | "slider" | "drawbar" | "switch" | "list") => {
                     let label = e["label"].as_str().filter(|l| !l.is_empty()).map(String::from);
                     out.items.push(Item { heading: heading.clone(), param: resolve(&e["parameter"], None, params)?, widget: widget(kind), visible, rows, table: None, detail: None, label, place: place(&e["place"], grid)? });
                 }
@@ -131,7 +131,7 @@ pub fn parse(text: &str, params: &[Param]) -> Result<Layout, String> {
                         let title = e["label"].as_str().map_or_else(|| format!("{name} {row} detail"), String::from);
                         for c in e["elements"].as_array().ok_or("a detail has no elements")? {
                             let kind = c["element"].as_str().unwrap_or_default();
-                            if !["knob", "slider", "switch", "list"].contains(&kind) {
+                            if !["knob", "slider", "drawbar", "switch", "list"].contains(&kind) {
                                 continue; // shortcut: a detail's other elements are not drawn yet
                             }
                             // The detail's own rules apply to what it holds, unless the control has its own.
@@ -211,6 +211,7 @@ fn widget(kind: &str) -> &'static str {
     match kind {
         "knob" => "knob",
         "slider" => "slider",
+        "drawbar" => "drawbar",
         "switch" => "switch",
         _ => "list",
     }

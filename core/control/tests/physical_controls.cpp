@@ -236,12 +236,19 @@ namespace
             return out;
         };
         values[key(parameter(synth, 7))] = .5;
+        auto waiting = [&] { return mapping.waiting(source(), groups, keys, positions, value); };
+        check(waiting().empty(), "no control moved yet: nothing waits");
         check(send("smk", {0xB0, 74, 0}).empty() && send("smk", {0xB0, 74, 30}).empty(), "an absolute knob away from the value waits to pick up");
+        auto w = waiting();
+        check(w.size() == 1 && w[0].control == "knob:5" && w[0].target == parameter(synth, 7) && std::abs(w[0].position - 30 / 127.0) < 1e-9, "the knob waits for its parameter, at where it sits (#545)");
         auto out = send("smk", {0xB0, 74, 64});
         check(out.size() == 1 && out[0].control == "knob:5" && out[0].target == parameter(synth, 7) && std::abs(out[0].value - 64 / 127.0) < 1e-9, "it picks up at the value");
+        check(waiting().empty(), "picked up, it no longer waits");
         out = send("smk", {0xB0, 74, 80});
         check(out.size() == 1 && std::abs(out[0].value - 80 / 127.0) < 1e-9, "and follows");
         values[key(parameter(synth, 7))] = .2; // moved from the screen
+        w = waiting();
+        check(w.size() == 1 && std::abs(w[0].position - 80 / 127.0) < 1e-9, "moved from the screen, it waits at once, before the knob moves again");
         check(send("smk", {0xB0, 74, 81}).empty(), "moved elsewhere, it waits again");
         out = send("smk", {0xB0, 74, 20});
         check(out.size() == 1 && std::abs(out[0].value - 20 / 127.0) < 1e-9, "and picks up crossing the value");
@@ -252,6 +259,19 @@ namespace
         check(out.size() == 1 && out[0].control == "knob:11" && std::abs(out[0].value - (.5 + 3 / 127.0)) < 1e-9, "a relative knob steps from the value, with no pickup");
         out = send("smk", {0xB0, 19, 66});
         check(out.size() == 1 && std::abs(out[0].value - (.5 + 1 / 127.0)) < 1e-9, "sign-magnitude 66 steps down two");
+        {
+            // An absolute knob on a control whose parameter range is reversed (start 1, end 0, a drawbar pulled down for more):
+            // waiting, it names the control and the parameter, the parameter at the reversed place (#545).
+            MacroTarget reversed; reversed.node = synth; reversed.param = 7; reversed.start = 1; reversed.end = 0;
+            s.setMacroTargets(super, {reversed}); s.assign("knob:6", target(Assignment::Kind::Control, super)); run(s);
+            values[key(target(Assignment::Kind::Control, super))] = .5;
+            check(send("smk", {0xB0, 71, 20}).empty(), "the knob waits for its control");
+            w = waiting();
+            const auto at = [&](const Assignment& a) { return std::find_if(w.begin(), w.end(), [&](const Control::Waiting& x) { return x.control == "knob:6" && x.target == a; }); };
+            check(at(target(Assignment::Kind::Control, super)) != w.end() && at(parameter(synth, 7)) != w.end() && std::abs(at(parameter(synth, 7))->position - (1 - 20 / 127.0)) < 1e-9,
+                  "a control waiting names its parameters too, each at where the knob puts it");
+            s.resetControl("knob:6"); s.setMacroTargets(super, {}); run(s);
+        }
         // The SMK37 Elite's knobs: 1 to 6 on channel 6, 7 and 8 on channel 1 sending 69 for a step up and 1 for a step down.
         check(relativeSteps(Encoding::Steps, 69, {69, 1}) == 1 && relativeSteps(Encoding::Steps, 1, {69, 1}) == -1 && relativeSteps(Encoding::Steps, 64, {69, 1}) == 0,
               "explicit steps decode 69 and 1 to +1 and -1, and nothing else");

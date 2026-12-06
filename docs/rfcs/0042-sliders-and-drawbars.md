@@ -16,7 +16,10 @@ Checked when built and tested; the sections below say how.
 
 - [ ] 1. The engine reports each physical control's last reported position, raw, beside the
       value it plays (`controllers.get` and the `controllers` topic); Play shows both for a
-      control under pickup (#171)
+      control under pickup (#171). Built in part (#545): `controllers.get` and the topic carry
+      `waiting`, each target a control has not picked up with the control's position on that
+      target's scale (not the raw `places` below), and the parameter pages draw it as a hollow
+      handle on every control; Play's rows do not show it yet
 - [ ] 2. The `element` fader mode follows its own part (`controllers.view`'s `faderPart`), a
       Play button switches the sliders between the mixer and it, part selection keeps up, and
       the default stays part levels (#171)

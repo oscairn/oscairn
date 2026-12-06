@@ -4,7 +4,7 @@
 // screen as versioned data, one file per screen mode, validated at the plugin check so the file
 // cannot crash the Rust UI that renders it (RFC 0048, "Layout files"). This header is the
 // reference implementation of the format's validation. The format names Oscairn's elements
-// (knob, slider, switch, list, label, image, table, detail, view) and binds parameters by module
+// (knob, slider, drawbar, switch, list, label, image, table, detail, view) and binds parameters by module
 // path, oscairn.ui field and index; every reference must resolve to a parameter the plugin
 // really declares.
 #pragma once

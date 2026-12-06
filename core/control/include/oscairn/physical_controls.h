@@ -178,10 +178,16 @@ namespace oscairn
         // level) set once, to its last value, where that last value came; mutes and scenes keep every
         // action in order. A swept wheel sends a CC a millisecond: applying each in turn falls behind.
         static std::vector<Action> latest(std::vector<Action> actions);
+        // What the controls play now that their absolute control has not picked up, with where the control was
+        // last put: a control that would catch at its next move, or caught a value nothing else has moved since,
+        // is not waiting; one never moved since the engine started is not listed (and nothing is resolved).
+        std::vector<Control::Waiting> waiting(const AssignmentSource&, const std::vector<ControlGroup>&, uint32_t part, const GroupPositions& positions,
+                                              const std::function<double(const Assignment&)>& value) const;
     private:
         std::vector<Action> play(const ResolvedControl&, bool latch, ControlInput, const AssignmentSource&, const std::function<double(const Assignment&)>& value, bool jump = false);
         struct Pickup { Assignment target; bool caught = false; double knob = -1; std::array<double, 32> sent{}; size_t sends = 0; };
         std::map<std::string, Pickup> pickup_;
+        std::map<std::string, double> places_; // each absolute control's last position, 0 to 1
         std::map<std::string, uint32_t> byValue_; // the scene each control assigned to scene 0 (by value) last chose
     };
     // A target's name as the views show it ("Piano level", "Basic Synth: Cutoff"); empty when it is gone.

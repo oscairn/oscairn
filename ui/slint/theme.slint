@@ -23,6 +23,9 @@ export enum EdgeStyle { none, hairline, outlined }
 export enum DepthStyle { flat, soft }
 export enum SliderStyle { filled, line, cap }
 export enum TabStyle { folder, segmented }
+// Whether neighboring tabs sit apart (the theme's gap between them, a hairline each) or joined (no gap, one line
+// between neighbors), in a row, a column and a rail.
+export enum TabJoin { apart, joined }
 // Where two levels of tabs go on a screen: two strips (top), two columns at the left (side), or by the window's height (auto).
 export enum TabPlacement { auto, top, side }
 export enum MarkStyle { square, round }
@@ -95,6 +98,7 @@ export global Theme {
     in property <SliderStyle> sliders: SliderStyle.line;
     in property <TabStyle> tabs: TabStyle.segmented;
     in property <TabPlacement> tab-placement: TabPlacement.auto;
+    in property <TabJoin> tab-join: TabJoin.apart;
     in property <MarkStyle> marks: MarkStyle.square;
     in property <SectionStyle> sections: SectionStyle.separate;
     in property <RowStyle> rows: RowStyle.left;
@@ -474,6 +478,7 @@ component TabShape inherits Rectangle {
     // to the page it opens, and the ring stays round the tab's own part.
     in property <length> reach;
     property <bool> segmented: Theme.tabs == TabStyle.segmented;
+    property <bool> joined: Theme.tab-join == TabJoin.joined;
     property <length> inset: Theme.tab-pad;
     // A folder's unselected tab sits back from the edge the selected one reaches.
     property <length> back: 4px;
@@ -498,8 +503,17 @@ component TabShape inherits Rectangle {
         border-top-left-radius: Theme.corner;
         border-top-right-radius: Theme.corner;
         background: root.selected ? Theme.tab-on : Theme.tab-off;
-        border-width: root.selected ? 0px : Theme.hair;
+        // Apart: the tab's own hairline all round. Joined: no border of its own, and a line at its left edge, so the
+        // line it shares with the tab before it is one line, not two side by side.
+        border-width: root.selected || root.joined ? 0px : Theme.hair;
         border-color: Theme.rule;
+    }
+    if root.joined && !root.segmented && !root.vertical && !root.selected: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: Theme.hair;
+        height: parent.height;
+        background: Theme.rule;
     }
     // A column's folder tab is the whole box, selected or not (the column's gap is between them, VTabs, Rail): the
     // selected one reaches the rule and the page past it, the others stopping short of it at the rule's side.
@@ -511,8 +525,15 @@ component TabShape inherits Rectangle {
         border-top-left-radius: Theme.inner(root.inset);
         border-bottom-left-radius: Theme.inner(root.inset);
         background: root.selected ? Theme.tab-on : Theme.tab-off;
-        border-width: root.selected ? 0px : Theme.hair;
+        border-width: root.selected || root.joined ? 0px : Theme.hair;
         border-color: Theme.rule;
+    }
+    if root.joined && !root.segmented && root.vertical && !root.selected: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: Theme.hair;
+        background: Theme.rule;
     }
     Cursor {
         x: 0px;
@@ -635,6 +656,7 @@ component HTabs inherits Rectangle {
     in property <string> empty-name;
     callback picked(int);
     property <bool> segmented: Theme.tabs == TabStyle.segmented;
+    property <bool> joined: Theme.tab-join == TabJoin.joined;
     property <int> keep: root.cursor >= 0 ? root.cursor : root.current;
     property <length> more: Theme.touch * 0.6;
     // A row whose whole names do not fit shows what they share once and each tab what differs.
@@ -662,7 +684,7 @@ component HTabs inherits Rectangle {
         width: self.preferred-width;
         height: 0px;
         alignment: start;
-        spacing: root.segmented ? 0px : Theme.gap;
+        spacing: root.segmented || root.joined ? 0px : Theme.gap;
         for name in root.names: TabItem {
             text: name == "" ? root.empty-name : name;
         }
@@ -689,7 +711,7 @@ component HTabs inherits Rectangle {
             width: self.preferred-width;
             height: parent.height;
             alignment: start;
-            spacing: root.segmented ? 0px : Theme.gap;
+            spacing: root.segmented || root.joined ? 0px : Theme.gap;
             if root.short: TabHeading {
                 text: root.heading;
             }
@@ -728,9 +750,10 @@ component VTabs inherits Rectangle {
     in property <length> item;
     callback picked(int);
     property <bool> segmented: Theme.tabs == TabStyle.segmented;
+    property <bool> joined: Theme.tab-join == TabJoin.joined;
     property <int> keep: root.cursor >= 0 ? root.cursor : root.current;
     property <length> more: Theme.touch * 0.6;
-    property <length> gap: root.segmented ? 0px : Theme.gap;
+    property <length> gap: root.segmented || root.joined ? 0px : Theme.gap;
     property <length> content: root.names.length * root.item + max(0, root.names.length - 1) * root.gap;
     out property <bool> over: root.content > root.height + 0.5px;
     function settle() {
@@ -768,7 +791,7 @@ component VTabs inherits Rectangle {
             width: parent.width;
             height: root.content;
             alignment: start;
-            spacing: root.segmented ? 0px : Theme.gap;
+            spacing: root.segmented || root.joined ? 0px : Theme.gap;
             for name[i] in root.names: TabItem {
                 vertical: true;
                 min-height: root.item;
@@ -918,12 +941,13 @@ component Rail inherits Rectangle {
     in property <length> reach;
     callback picked(int);
     property <bool> segmented: Theme.tabs == TabStyle.segmented;
+    property <bool> joined: Theme.tab-join == TabJoin.joined;
     property <length> over-edge: root.segmented ? 0px : root.reach;
     property <int> keep: root.cursor >= 0 ? root.cursor : root.current;
     property <length> more: Theme.touch * 0.6;
     out property <length> head: root.heading == "" ? 0px : Theme.small * 2;
     out property <length> room: max(0px, root.height - root.head);
-    property <length> gap: root.segmented ? 0px : Theme.gap;
+    property <length> gap: root.segmented || root.joined ? 0px : Theme.gap;
     out property <length> item: max(Theme.touch, max(0px, root.room - max(0, root.labels.length - 1) * root.gap) / max(1, root.labels.length));
     property <length> content: root.labels.length * root.item + max(0, root.labels.length - 1) * root.gap;
     out property <bool> over: root.content > root.room + 0.5px;

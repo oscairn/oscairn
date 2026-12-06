@@ -113,6 +113,10 @@ is unchanged.)
 
 Everything comes from the theme file: the `tabs` style, the colors, `radius`, `spacing`, `fontScale`; nothing
 is a literal.
+- `tabJoin` (optional, default `apart`): `joined` puts neighboring tabs together with no gap between them and one
+  line between neighbors (a row, a column and a rail, in both `tabs` styles), so a strip or a rail reads as one
+  segmented control; `apart` is the theme's gap and a hairline each, as before. The app theme (oscairn-block) is
+  joined; the other built-in themes are apart.
 
 - `segmented`: the tabs lie in a track (the raised color, the radius + 4); the selected one is a piece lifted
   out of it (the soft shadow where `depth` is soft), rounded by the radius + 1. In a column the track is a
@@ -122,9 +126,10 @@ is a literal.
   the theme's gap between them, the first one at the row's left edge, rounded by the corner: the selected one differs by fill
   and ink only, not size, and the row is as tall as what stands beside it (the Library's search box: tests/library_tabs.rs, in
   every theme at 1.55 and 1). In a column or rail every tab is likewise the whole height of its row, the theme's gap
-  between them (none in a segmented style); the selected one reaches the rule and the page past it, the others stop short
-  of it and sit 4 px back, outlined by the hairline. The gap is designed: a strip of the screen between two tabs is not a
-  seam (tests/vertical_tabs.rs measures each tab's height and the gap between neighbors in every theme at 1.55 and 1).
+  between them (none in a segmented style, and none where the theme joins them, `tabJoin` above); the selected one reaches
+  the rule and the page past it, the others stop short of it and sit 4 px back, outlined by the hairline. The gap is
+  designed: a strip of the screen between two tabs is not a seam (tests/vertical_tabs.rs measures each tab's height and
+  the gap between neighbors in every theme at 1.55 and 1).
 - The selected tab is told by its fill, not an outline: `Theme.tab-on` with its text `Theme.tab-on-ink` in
   bold, against an unselected tab's `Theme.tab-off` with `Theme.tab-off-ink` in regular weight. They are set
   from the theme by src/palette.rs `tabs`: the selected fill is the accent where the accent holds

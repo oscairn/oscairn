@@ -986,6 +986,7 @@ impl Screen {
                     }
                 }
             },
+            Action::Reset => {}
             Action::Cancel(_) if self.editing => {
                 self.back_editor();
             }

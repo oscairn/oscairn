@@ -1871,6 +1871,7 @@ impl App {
                     self.bar_do(at);
                 }
             }
+            Action::Reset => {}
             // Back in one step, as everywhere on a screen: the bar's Back and the device's back button do the same.
             Action::Cancel(_) => {
                 self.bar_back();

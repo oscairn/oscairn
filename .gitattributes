@@ -1,2 +1,4 @@
 # Bundled third-party sources: left out of GitHub's language statistics.
 **/third_party/** linguist-vendored
+# Control transcripts are compared byte for byte (RFC 0049): no line ending conversion.
+core/control/tests/transcripts/** -text

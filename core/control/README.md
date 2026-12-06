@@ -60,6 +60,14 @@ controls and graph edits, with batches, subscriptions and explicit backpressure 
 Two more tests check JSON-driven audio against typed controls and validate protocol behavior
 with Python's independent decoder. JSON is never parsed on the audio thread.
 
+Transcripts ([RFC 0049](../../docs/rfcs/0049-control-layer-in-rust.md) step 3) are what proves a
+second control layer answers as this one does. With `OSCAIRN_TRANSCRIPT` set, `JsonRpc` writes what
+its clients send and get; `oscairn-replay` drives the control layer from a transcript's requests and
+host lines (session, startup node, render, poll), and `tests/replay.py` compares the two: responses
+and notifications as parsed JSON, error codes but not messages, fixture paths and clock-taken values
+normalized. `control-replay` replays `tests/transcripts/` twice, the second run against the first
+with audio hashes; `control-replay-self-test` checks what the comparison catches.
+
 `control-flow` checks coalescing under plugin-queue pressure, final-value/gesture ordering,
 held-note continuity, independent subscribers, history-gap reporting and staged graph edits.
 The desktop services the session on its own 5 ms timer and sends slider gesture boundaries.

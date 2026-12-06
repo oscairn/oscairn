@@ -57,16 +57,18 @@ ThreadSanitizer job includes this test.
 `oscairn_control_json` adds `JsonRpc`, a transport-independent JSON-RPC adapter for the
 controls and graph edits, with batches, subscriptions and explicit backpressure errors. Its
 [wire contract and schema](../../docs/control-protocol.md) describe the implemented subset.
-Two more tests check JSON-driven audio against typed controls and validate protocol behavior
-with Python's independent decoder. JSON is never parsed on the audio thread.
+`control-json-audio` checks JSON-driven audio against typed controls; the protocol's behavior is
+checked by the transcripts below. JSON is never parsed on the audio thread.
 
 Transcripts ([RFC 0049](../../docs/rfcs/0049-control-layer-in-rust.md) step 3) are what proves a
 second control layer answers as this one does. With `OSCAIRN_TRANSCRIPT` set, `JsonRpc` writes what
 its clients send and get; `oscairn-replay` drives the control layer from a transcript's requests and
-host lines (session, startup node, render, poll), and `tests/replay.py` compares the two: responses
+host lines (session, startup node, render, poll, environment, repeat), and `tests/replay.py` compares the two: responses
 and notifications as parsed JSON, error codes but not messages, fixture paths and clock-taken values
 normalized. `control-replay` replays `tests/transcripts/` twice, the second run against the first
-with audio hashes; `control-replay-self-test` checks what the comparison catches.
+with audio hashes; `control-replay-self-test` checks what the comparison catches. A change to what
+the protocol answers brings its transcript: write the requests, then `replay.py bless` fills in the
+answers, and the diff is what to review.
 
 `control-flow` checks coalescing under plugin-queue pressure, final-value/gesture ordering,
 held-note continuity, independent subscribers, history-gap reporting and staged graph edits.

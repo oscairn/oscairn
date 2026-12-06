@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""#23 stage 2's engine-side comparison: the transcripts the recorded worker tests write (OSCAIRN_WORKER_TRANSCRIPT) with
-the C++ worker host (WorkerHost.cpp) against those written with the Rust one (engine/rust/src/worker_host), the format
-worker/replay.rs reads.
+"""#23 stage 2's engine-side vectors: what the C++ worker host (WorkerHost.cpp, deleted) handed its workers in the recorded
+worker tests (OSCAIRN_WORKER_TRANSCRIPT; the transcripts worker/replay.rs reads), kept as hashes per transcript
+(core/engine/tests/worker-host-vectors/<target>/TEST.txt), and the Rust worker host (engine/rust/src/worker_host) held to them.
 
-    worker_transcripts.py CPP_RUN_1 CPP_RUN_2 RUST_RUN [BUILD_FOLDER...]
+    worker_transcripts.py record VECTORS RUN... [build=B] [source=S] [tmp=T]
+    worker_transcripts.py check VECTORS RUN [build=B] [source=S] [tmp=T]
 
-Each folder holds one run of the recorded tests, in the same order, one at a time (ctest -j1): a test process's transcripts
-are named PID-N.wt, so the processes pair up by the order of their PIDs, and each process's transcripts by N. A process
-whose two C++ runs give the same transcripts once temporary paths and PIDs are blanked is deterministic (hand-driven or
-offline blocks): its Rust transcripts must be byte for byte the same (each transcript is judged on its own), but for a
-real-time worker's, whose two C++ runs can agree by chance (a CI runner's timing), which may instead be equal as paced ones.
-A Rust transcript that does not hold to the C++ one in its place may hold to another of its process's (workers started at
-once begin their transcripts in either order). Any other (paced by the clock) is compared by its
-request sequence (services left out, as their number follows the clock), its shared blocks, and each node's block fields:
-the events it was handed, in order, without their times, and the block lengths it saw. A process whose two C++ runs differ
-even so (a restart's timing deciding what it restores) is unstable, counted and not compared. Exit 1 on any difference."""
+Each RUN folder holds one run of one test (ctest -j1): a test process's transcripts are named PID-N.wt, so the processes pair
+up by the order of their PIDs, and each process's transcripts by N. A transcript whose recorded runs are the same once
+temporary paths and PIDs are blanked is deterministic (hand-driven or offline blocks): a check's must be byte for byte the
+same, but for a real-time worker's, whose runs can agree by chance (a CI runner's timing), which may instead be equal as a
+paced one. A transcript that does not hold to the recorded one in its place may hold to another of its process's (workers
+started at once begin their transcripts in either order). Any other (paced by the clock) is compared by its request
+sequence (services left out, as their number follows the clock), its shared blocks, and each node's block fields: the
+events it was handed, in order, without their times (one run's may stop short of the other's, where the test's end is the
+clock's), and the block lengths it saw. A transcript whose recorded runs differ
+even so (a restart's timing deciding what it restores) is unstable, counted and not compared. check exits 1 on any
+difference."""
+import hashlib
 import os
 import re
 import struct
@@ -37,18 +40,19 @@ def processes(folder):
     return [[open(p, 'rb').read() for _, p in sorted(files)] for _, files in sorted(by.items())]
 
 
-# Temporary paths carry the test process's PID and counters (records folders, test folders), and the two builds' own
-# folders (ROOTS, the arguments after the runs) differ: in each absolute path a message holds (a length, then bytes beginning
-# with '/' or a drive), the builds' folders become one word and each run of digits after a temporary name one '#', the
-# length set again.
-PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|/T/[^/\0]*?)\d[\d-]*')
+# Temporary paths carry the test process's PID and counters (records folders, test folders), and the build, source and
+# temporary folders (ROOTS, the word=folder arguments) differ between machines: in each absolute path a message holds (a
+# length, then bytes beginning with '/' or a drive), those folders become a word and each run of digits after a temporary
+# name one '#', the length set again.
+PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|(?:/T/|<tmp>/)[^/\0]*?)\d[\d-]*')
 ROOTS = []
 
 
 def blank_path(path):
-    for root in ROOTS:
+    for root, word in ROOTS:
         if path.startswith(root):
-            path = b'<build>' + path[len(root):]
+            path = word + path[len(root):]
+            break
     return PATHS.sub(lambda m: m.group(1) + b'#', path)
 
 
@@ -129,66 +133,146 @@ def loose(data):
         elif r[0] == b'F':
             requests.append((r[0], r[1][:36] + bytes(8) + r[1][44:]))  # request and done: the blocks handed before a restart
         elif r[0] == b'B':
-            node = blocks.setdefault(r[1], [b'', set()])
-            node[0] += untimed(r[3])
+            node = blocks.setdefault(r[1], [[], set()])
+            if r[3]:
+                node[0].append(untimed(r[3]))
             node[1].add(r[2][0])
     return requests, {k: (v[0], sorted(v[1])) for k, v in blocks.items()}
 
 
-def judge(p, q, r):
-    """What a transcript is (deterministic, by chance, paced, unstable) by its two C++ runs, and whether the Rust run's
-    transcript r holds to it; with the first difference where it does not."""
-    rp, rq, rr = records(p), records(q), records(r)
-    if rp == rq:
-        if rp == rr:
-            return 'deterministic', True, None
-        if realtime(rp) and loose(p) == loose(r):
-            return 'by chance', True, None  # a paced worker whose two C++ runs happened to agree (a CI runner's timing)
-        at = next((n for n, (u, v) in enumerate(zip(rp, rr)) if u != v), min(len(rp), len(rr)))
-        return 'deterministic', False, (at, rp[at][:2] if at < len(rp) else None, rr[at][:2] if at < len(rr) else None)
-    lp = loose(p)
-    if lp == loose(q):
-        lr = loose(r)
-        return 'paced', lp == lr, None if lp == lr else ('requests' if lp[0] != lr[0] else 'blocks')
-    return 'unstable', True, None  # the C++ runs differ even in their requests: nothing to hold the Rust run to
+def view(rs, data):
+    """A transcript's exact records' hash and the paced view's requests' hash, and its blocks: per node (NODE:LENGTHS:HASHES,
+    '/' between nodes) the block lengths it saw and a running hash of its events after each block that had any."""
+    h = lambda b: hashlib.sha256(b).hexdigest()[:16]
+    flat = lambda rs: b''.join(r[0] + struct.pack('<I', len(r[-1])) + r[-1] for r in rs)
+    requests, blocks = loose(data)
+    nodes = []
+    for k, (events, lengths) in sorted(blocks.items()):
+        running, hashes = hashlib.sha256(), []
+        for e in events:
+            running.update(e)
+            hashes.append(running.hexdigest()[:8])
+        nodes.append(f"{k}:{','.join(map(str, lengths))}:{'.'.join(hashes)}")
+    return h(flat(rs)), h(flat(requests)), '/'.join(nodes) or '-'
 
 
-def main(cpp1, cpp2, rust):
-    a, b, c = processes(cpp1), processes(cpp2), processes(rust)
-    if not len(a) == len(b) == len(c):
-        print(f'processes: {len(a)}, {len(b)}, {len(c)}: the runs differ')
+def same_blocks(a, b):
+    """Whether two transcripts' blocks agree: the same nodes, each with the same block lengths and events, but where a
+    real-time test's end is the clock's (a loop that ends a stretch after a restarted host is back): one node's events may
+    be the start of the other's, if it has any."""
+    x, y = a.split('/'), b.split('/')
+    if a == b:
+        return True
+    if '-' in (a, b) or len(x) != len(y):
+        return False
+    for m, n in zip(x, y):
+        m, n = m.split(':'), n.split(':')
+        if m[:2] != n[:2]:
+            return False
+        p, q = sorted((m[2].split('.') if m[2] else [], n[2].split('.') if n[2] else []), key=len)
+        if q[:len(p)] != p or (q and not p):
+            return False
+    return True
+
+
+def longest(views):
+    """The view whose blocks the others' agree with and hold the most events of: what a paced transcript is recorded as."""
+    return max(views, key=lambda v: len(v[2]))
+
+
+def paced(views):
+    """Whether views agree as paced ones: the same requests, and blocks that agree with the one holding the most."""
+    top = longest(views)
+    return all(v[1] == top[1] and same_blocks(v[2], top[2]) for v in views)
+
+
+def record(out, runs):
+    """Vectors from several runs of one test: per process and transcript, what it is and its hashes."""
+    runs = [processes(r) for r in runs]
+    if len({len(r) for r in runs}) != 1:
+        print(f'processes: {[len(r) for r in runs]}: the runs differ, record again')
+        return 1
+    lines = [f'# {len(runs)} runs; process transcript kind realtime exact requests blocks']
+    for i, ps in enumerate(zip(*runs)):
+        if len({len(p) for p in ps}) != 1:
+            lines.append(f'{i} * unstable')  # the runs started different numbers of workers: nothing to hold a check to
+            continue
+        for k, ts in enumerate(zip(*ps)):
+            rs = [records(t) for t in ts]
+            views = [view(r, t) for r, t in zip(rs, ts)]
+            kind = 'deterministic' if len({v[0] for v in views}) == 1 else 'paced' if paced(views) else 'unstable'
+            lines.append(f'{i} {k} {kind} {int(realtime(rs[0]))} ' + ' '.join(longest(views) if paced(views) else views[0]))
+    with open(out, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    print(f'{out}: ' + ', '.join(f'{sum(f" {k}" in l for l in lines)} {k}' for k in ('deterministic', 'paced', 'unstable')))
+    return 0
+
+
+def judge(entry, v):
+    """Whether a transcript with hashes v holds to the recorded entry (kind, realtime, exact, requests, blocks): the kind it
+    held as, and what differs where it does not."""
+    kind, rt, exact, requests, blocks = entry
+    if kind == 'unstable' or (kind == 'deterministic' and v[0] == exact):
+        return kind, None
+    if v[1] == requests and same_blocks(v[2], blocks) and (kind == 'paced' or rt == '1'):
+        return 'paced' if kind == 'paced' else 'by chance', None  # a real-time worker whose recorded runs happened to agree
+    return kind, 'requests' if v[1] != requests else 'blocks' if not same_blocks(v[2], blocks) else 'exact records'
+
+
+def check(vectors, run):
+    """One run of a test against its recorded vectors. Exit 1 on any difference."""
+    want = {}
+    with open(vectors) as f:
+        for line in f:
+            if not line.startswith('#'):
+                want.setdefault(int(line.split()[0]), []).append(line.split()[1:])
+    got = processes(run)
+    if len(got) != len(want):
+        print(f'processes: {len(want)} recorded, {len(got)} now')
         return 1
     counts = {'deterministic': 0, 'by chance': 0, 'paced': 0, 'unstable': 0, 'out of order': 0}
     differ = 0
-    for i, (x, y, z) in enumerate(zip(a, b, c)):
-        if not len(x) == len(y) == len(z):
-            print(f'process {i}: {len(x)} and {len(y)} transcripts with C++, {len(z)} with Rust')
+    for i, ts in enumerate(got):
+        if want[i][0][0] == '*':
+            counts['unstable'] += len(ts)
+            continue
+        entries = [e[1:] for e in want[i]]
+        if len(ts) != len(entries):
+            print(f'process {i}: {len(entries)} transcripts recorded, {len(ts)} now')
             differ += 1
             continue
         used = set()
-        for k, r in enumerate(z):
-            kind, ok, why = judge(x[k], y[k], r)
-            if not ok:
+        for k, t in enumerate(ts):
+            v = view(records(t), t)
+            kind, why = judge(entries[k], v)
+            if why:
                 # Workers started at once (a restart on its supervisor beside a load) may begin their transcripts in either
-                # order: the Rust one held to whichever C++ one, not yet matched, it is equal to.
-                other = next((j for j in range(len(x)) if j != k and j not in used and judge(x[j], y[j], r)[1] and judge(x[j], y[j], r)[0] != 'unstable'), None)
+                # order: the transcript held to whichever recorded one, not yet matched, it is equal to.
+                other = next((j for j in range(len(entries)) if j != k and j not in used and entries[j][0] != 'unstable' and not judge(entries[j], v)[1]), None)
                 if other is not None:
                     used.add(other)
                     counts['out of order'] += 1
                     continue
-                print(f'process {i} transcript {k} ({kind}): ' + (f'first difference at record {why[0]}: {why[1]} {why[2]}' if kind == 'deterministic' else f'its {why} differ'))
+                print(f'process {i} transcript {k} ({kind}): its {why} differ')
                 differ += 1
                 continue
             used.add(k)
             counts[kind] += 1
-    print(f"transcripts: {counts['deterministic']} deterministic, {counts['by chance']} real time equal as paced (their C++ runs agreed by chance), "
+    print(f"transcripts: {counts['deterministic']} deterministic, {counts['by chance']} real time equal as paced (their recorded runs agreed by chance), "
           f"{counts['paced']} paced, {counts['unstable']} unstable, {counts['out of order']} matched out of order; {differ} differ")
     return 1 if differ else 0
 
 
 if __name__ == '__main__':
-    if len(sys.argv) < 4:
+    args = sys.argv[1:]
+    roots = [a for a in args[2:] if a.split('=', 1)[0] in ('build', 'source', 'tmp') and '=' in a]
+    runs = [a for a in args[2:] if a not in roots]
+    if len(args) < 3 or args[0] not in ('record', 'check') or not runs or (args[0] == 'check' and len(runs) != 1):
         print(__doc__)
         sys.exit(2)
-    ROOTS.extend(sorted((os.fsencode(r.rstrip('/')) for r in sys.argv[4:]), key=len, reverse=True))
-    sys.exit(main(*sys.argv[1:4]))
+    for word, root in (a.split('=', 1) for a in roots):
+        root = os.fsencode(root.rstrip('/\\'))
+        back = root.replace(b'/', b'\\')
+        ROOTS.extend((r, b'<' + os.fsencode(word) + b'>') for r in {root, back, b'\\\\?\\' + back})
+    ROOTS.sort(key=lambda r: len(r[0]), reverse=True)
+    sys.exit(record(args[1], runs) if args[0] == 'record' else check(args[1], runs[0]))

@@ -1,24 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The engine's side of what it shares with the plugin worker (core/engine/rust/src/worker; Worker.h): the socket's framing
-// and descriptors, the shared mappings, the cross-process wait, and realtime.h's audio-thread helpers.
-#include "Worker.h"
-#include "oscairn/plugin_host.h"
+// realtime.h's audio-thread helpers: the wait on a word, the cores, the allowances, real-time scheduling.
+#include "oscairn/realtime.h"
 #include <algorithm>
 #include <bit>
 #include <cerrno>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <string>
 #include <thread>
 #ifdef _WIN32
 #include "posix_win32.h"
-#include <afunix.h>
 #include <avrt.h>
 #include <climits>
 #else
-#include <sys/socket.h>
 #include <unistd.h>
 #endif
 #ifdef __APPLE__
@@ -36,20 +32,6 @@
 
 namespace oscairn::worker
 {
-#ifdef _WIN32
-    double secondsPerCycle() noexcept
-    {
-        // The TSC against the performance counter over 5 ms, once. shortcut: Windows says not to turn cycle counts into
-        // time; they are the invariant TSC's on the x86-64 machines Oscairn runs on. Check again for ARM64 Windows.
-        static const double seconds = [] {
-            LARGE_INTEGER frequency, from, to; QueryPerformanceFrequency(&frequency); QueryPerformanceCounter(&from);
-            const auto start = __rdtsc();
-            do QueryPerformanceCounter(&to); while(to.QuadPart - from.QuadPart < frequency.QuadPart / 200);
-            return double(to.QuadPart - from.QuadPart) / double(frequency.QuadPart) / double(__rdtsc() - start);
-        }();
-        return seconds;
-    }
-#endif
     bool waitWhileEqual(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout) noexcept
     {
         const auto until = std::chrono::steady_clock::now() + timeout;
@@ -196,146 +178,4 @@ namespace oscairn::worker
         return pthread_setschedparam(pthread_self(), SCHED_FIFO, &p) == 0;
 #endif
     }
-
-    bool waitShared(std::atomic<uint32_t>& word, uint32_t value, std::chrono::nanoseconds timeout, [[maybe_unused]] void* event) noexcept
-    {
-#ifdef _WIN32
-        // The futex's contract over an auto-reset event: the word checked, then a wait for the time left. A wake that found
-        // no one waiting leaves the event set, which costs the next wait a spurious pass, not a missed wake. The timeout is
-        // whole milliseconds and runs up to one late even at 1 ms timer resolution: so the wait ends a millisecond early and
-        // the rest is spun, or a wait to a block's deadline would overrun it.
-        const auto until = std::chrono::steady_clock::now() + timeout;
-        while(word.load(std::memory_order_acquire) == value)
-        {
-            const auto left = until - std::chrono::steady_clock::now();
-            if(left <= std::chrono::nanoseconds::zero()) return false;
-            const auto ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(left).count());
-            if(ms >= 2) WaitForSingleObject(event, DWORD(std::min<uint64_t>(ms - 1, INFINITE - 1)));
-            else relax();
-        }
-        return true;
-#else
-        return waitWhileEqual(word, value, timeout);
-#endif
-    }
-    void wakeShared(std::atomic<uint32_t>& word, [[maybe_unused]] void* event) noexcept
-    {
-#ifdef _WIN32
-        (void)word; SetEvent(event);
-#else
-        wake(word);
-#endif
-    }
-    int pollIn(int socket, int timeoutMs) noexcept
-    {
-        pollfd p{}; p.fd = decltype(p.fd)(socket); p.events = POLLIN;
-#ifdef _WIN32
-        return WSAPoll(&p, 1, timeoutMs);
-#else
-        return poll(&p, 1, timeoutMs);
-#endif
-    }
-#ifdef _WIN32
-    void closeSocket(int socket) noexcept { closesocket(SOCKET(socket)); }
-    int newMapping(size_t bytes) noexcept
-    {
-        // Committed now (SEC_COMMIT), so a full page file refuses the plugin here rather than faulting at a first write, as
-        // posix_fallocate guards on Linux. Not inherited: another worker started meanwhile must not hold it.
-        const HANDLE h = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, DWORD(uint64_t(bytes) >> 32), DWORD(bytes), nullptr);
-        return h ? int(intptr_t(h)) : -1;
-    }
-    void* mapView(int mapping, size_t& bytes) noexcept
-    {
-        void* view = MapViewOfFile(handleOf(mapping), FILE_MAP_ALL_ACCESS, 0, 0, bytes);
-        if(view && !bytes) { MEMORY_BASIC_INFORMATION about{}; bytes = VirtualQuery(view, &about, sizeof about) ? about.RegionSize : 0; }
-        return view;
-    }
-    void unmapView(void* view) noexcept { if(view) UnmapViewOfFile(view); }
-    void* newEvent() noexcept { return CreateEventW(nullptr, FALSE, FALSE, nullptr); }
-    void closeHandle(int handle) noexcept { if(handle >= 0) CloseHandle(handleOf(handle)); }
-    int crashSignal(unsigned long status) noexcept
-    {
-        if(!(status & 0x80000000)) return 0; // an exit code, or our own TerminateProcess (posix_win32.h's kill)
-        switch(status)
-        {
-        case 0xC0000005: case 0xC0000006: case 0xC00000FD: case 0xC000008C: return SIGSEGV; // access, in-page, stack, bounds
-        case 0xC000001D: case 0xC0000096: return SIGILL;
-        case 0xC000008D: case 0xC000008E: case 0xC000008F: case 0xC0000090: case 0xC0000091: case 0xC0000092: case 0xC0000093:
-        case 0xC0000094: case 0xC0000095: return SIGFPE;
-        default: return SIGABRT;
-        }
-    }
-#else
-    void closeSocket(int socket) noexcept { ::close(socket); }
-#endif
-
-    namespace
-    {
-        void writeAll(int socket, const char* data, size_t size)
-        {
-            while(size)
-            {
-#ifdef _WIN32
-                const auto n = ::send(SOCKET(socket), data, int(std::min<size_t>(size, INT_MAX)), 0);
-#elif defined(MSG_NOSIGNAL)
-                const auto n = ::send(socket, data, size, MSG_NOSIGNAL);
-#else
-                const auto n = ::send(socket, data, size, 0); // SO_NOSIGPIPE is set on the socket
-#endif
-                if(n < 0 && errno == EINTR) continue;
-                if(n <= 0) throw std::runtime_error("Plugin worker connection lost");
-                data += n; size -= size_t(n);
-            }
-        }
-        void readAll(int socket, char* data, size_t size)
-        {
-            while(size)
-            {
-#ifdef _WIN32
-                const auto n = ::recv(SOCKET(socket), data, int(std::min<size_t>(size, INT_MAX)), 0);
-                if(n < 0 && WSAGetLastError() == WSAETIMEDOUT) throw WorkerTimeout(); // SO_RCVTIMEO's
-#else
-                const auto n = ::recv(socket, data, size, 0);
-                if(n < 0 && errno == EINTR) continue;
-                if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) throw WorkerTimeout();
-#endif
-                if(n <= 0) throw std::runtime_error(n == 0 ? "Plugin worker connection closed" : "Plugin worker connection lost");
-                data += n; size -= size_t(n);
-            }
-        }
-    }
-
-    void send(int socket, const std::string& message)
-    {
-        const auto n = uint32_t(message.size());
-        writeAll(socket, reinterpret_cast<const char*>(&n), 4);
-        writeAll(socket, message.data(), message.size());
-    }
-
-    std::string receive(int socket, size_t maxBytes)
-    {
-        uint32_t n = 0; readAll(socket, reinterpret_cast<char*>(&n), 4);
-        if(n > maxBytes) throw std::runtime_error("Plugin worker message too large");
-        std::string data(n, '\0'); readAll(socket, data.data(), n);
-        return data;
-    }
-
-#ifdef _WIN32
-    // The handle's value in the engine, which the worker duplicates from the engine's process (its socket's peer).
-    void sendDescriptor(int socket, int fd)
-    {
-        const int64_t value = fd;
-        writeAll(socket, reinterpret_cast<const char*>(&value), sizeof value);
-    }
-#else
-    void sendDescriptor(int socket, int fd)
-    {
-        char byte = 0; iovec io{&byte, 1};
-        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
-        msghdr m{}; m.msg_iov = &io; m.msg_iovlen = 1; m.msg_control = control; m.msg_controllen = sizeof(control);
-        auto* c = CMSG_FIRSTHDR(&m); c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int));
-        std::memcpy(CMSG_DATA(c), &fd, sizeof(int));
-        if(sendmsg(socket, &m, 0) != 1) throw std::runtime_error("Cannot pass shared memory to the plugin worker");
-    }
-#endif
 }

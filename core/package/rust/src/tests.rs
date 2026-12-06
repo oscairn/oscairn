@@ -1,0 +1,976 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The corpus (RFC 0050 step 1): a valid package written by write.rs, then each refusal as one
+//! change to it, re-signed so that the rule under test is what refuses, not the signature; and
+//! cheap fuzzing: random bytes changed in the container, the manifest and a listing never panic,
+//! and nothing changed is accepted unless what it stages is exactly what was signed.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
+use crate::container::Container;
+use crate::manifest::{AssetNeed, Build, Item, Kind, Manifest, Part, Plugin};
+use crate::read::{read, read_manifest, PartState, Selection};
+use crate::signing::{build_message, Key};
+use crate::write::{bundle_digest, signature_json, write};
+use crate::zip::{Writer, Zip};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+const LINUX: &str = "linux-arm64";
+const MAC: &str = "macos-arm64";
+static N: AtomicU32 = AtomicU32::new(0);
+const FUZZ: &[u8] = b"{}[]\":,0123456789.-eE \\ntrufalsx";
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new() -> Temp {
+        let p = std::env::temp_dir().join(format!("oscairn-package-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        Temp(p)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn key() -> Key {
+    Key::from_seed(&[7; 32])
+}
+
+fn put(root: &Path, path: &str, bytes: &[u8]) {
+    let p = root.join(path);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, bytes).unwrap();
+}
+
+fn part(kind: Kind) -> Part {
+    Part {
+        kind,
+        optional: false,
+        listing: String::new(),
+        listing_size: 0,
+        installed: 0,
+        platform: String::new(),
+        id: String::new(),
+        version: String::new(),
+        name: String::new(),
+        license: String::new(),
+        builds: Vec::new(),
+        items: Vec::new(),
+    }
+}
+
+fn item(kind: &str, id: &str, path: &str) -> Item {
+    Item { kind: kind.into(), id: id.into(), name: id.into(), path: path.into(), signatures: Vec::new() }
+}
+
+/// The valid package: two platforms' builds (a folder bundle and a file), an asset library with a
+/// file large enough to be its own blob, an init library, an optional example library and the
+/// license texts; with `big`, a chunked file too. Signed by key() unless `signed` is false.
+fn valid(t: &Path, big: bool, signed: bool) -> PathBuf {
+    let src = t.join("src");
+    let k = key();
+    put(&src, "linux/test.clap/Contents/plugin.so", b"\x7fELF linux build");
+    put(&src, "linux/test.clap/Contents/Info.plist", b"<plist/>");
+    put(&src, "mac/test.clap", b"\xcf\xfa\xed\xfe mac build");
+    put(&src, "assets/Voicings/a.json", b"{\"a\":1}");
+    put(&src, "assets/Voicings/b.json", b"{\"b\":2}");
+    put(&src, "assets/Tables/big.bin", &vec![3u8; (1 << 20) + 7]);
+    if big {
+        let mut data = vec![0u8; (16 << 20) + 5];
+        for (i, b) in data.iter_mut().enumerate() {
+            *b = (i % 251) as u8;
+        }
+        put(&src, "assets/Tables/huge.bin", &data);
+    }
+    put(&src, "init/Sounds/Init/sound.json", b"{\"format\":\"oscairn.sound\"}");
+    put(&src, "examples/Performances/Demo/performance.json", b"{\"format\":\"oscairn.performance\"}");
+    put(&src, "examples/Performances/Demo/nodes/1.bin", b"state");
+    put(&src, "licenses/COPYING", b"AGPL text");
+    let mut builds = Vec::new();
+    for (platform, folder) in [(LINUX, "linux"), (MAC, "mac")] {
+        let digest = bundle_digest(&src.join(folder).join("test.clap")).unwrap();
+        let sig = k.sign(&build_message("clap", "org.example.test", "1.2.0", platform, &digest));
+        let mut p = part(Kind::Build);
+        p.platform = platform.into();
+        p.builds.push(Build {
+            format: "clap".into(),
+            id: "org.example.test".into(),
+            version: "1.2.0".into(),
+            path: "test.clap".into(),
+            sha256: String::new(),
+            signatures: vec![sig],
+            cpu: 0.05,
+            memory: 1 << 20,
+        });
+        builds.push(p);
+    }
+    let mut assets = part(Kind::Assets);
+    (assets.id, assets.version, assets.name, assets.license) =
+        ("org.example.test.voicings".into(), "1.0.0".into(), "Voicings".into(), "AGPL-3.0-or-later".into());
+    let mut init = part(Kind::Library);
+    (init.id, init.version, init.name) = ("org.example.test.init".into(), "1.2.0".into(), "Init".into());
+    init.items.push(item("sound", "init", "Sounds/Init"));
+    let mut examples = part(Kind::Library);
+    (examples.id, examples.version, examples.name, examples.optional) = ("org.example.test.examples".into(), "1.2.0".into(), "Examples".into(), true);
+    examples.items.push(item("performance", "demo", "Performances/Demo"));
+    let mut parts = builds;
+    parts.extend([assets, init, examples, part(Kind::Licenses)]);
+    let m = Manifest {
+        id: "org.example.test".into(),
+        name: "Test".into(),
+        release: "1.2.0".into(),
+        license: "AGPL-3.0-or-later".into(),
+        source_url: "https://example.com/test".into(),
+        source_revision: "v1.2.0".into(),
+        dependencies: Vec::new(),
+        plugins: vec![Plugin {
+            format: "clap".into(),
+            id: "org.example.test".into(),
+            version: "1.2.0".into(),
+            name: "Test".into(),
+            opens_state_from: "1.0".into(),
+            sound_changes: String::new(),
+            assets: vec![AssetNeed { id: "org.example.test.voicings".into(), version: "1.0.0".into() }],
+        }],
+        parts,
+    };
+    let folders: Vec<PathBuf> = ["linux", "mac", "assets", "init", "examples", "licenses"].iter().map(|f| src.join(f)).collect();
+    let out = t.join("test.olib");
+    write(&out, &m, &folders, signed.then_some(&k)).unwrap();
+    out
+}
+
+/// The container unpacked into a folder: the same tree.
+fn unpack(zip: &Path, to: &Path) {
+    let z = Zip::open(zip, 1 << 20).unwrap();
+    for e in &z.entries {
+        let mut bytes = Vec::new();
+        z.read(e, |d| {
+            bytes.extend_from_slice(d);
+            Ok(())
+        })
+        .unwrap();
+        put(to, &e.name, &bytes);
+    }
+}
+
+fn blob_path(folder: &Path, hash: &str) -> PathBuf {
+    folder.join("blobs").join(&hash[..2]).join(hash)
+}
+
+fn put_blob(folder: &Path, bytes: &[u8]) -> (String, u64) {
+    let h = crate::sha256(bytes);
+    put(folder, &format!("blobs/{}/{h}", &h[..2]), bytes);
+    (h, bytes.len() as u64)
+}
+
+fn manifest(folder: &Path) -> Value {
+    serde_json::from_slice(&fs::read(folder.join("library.json")).unwrap()).unwrap()
+}
+
+/// Writes the manifest's bytes and signs them again.
+fn set_manifest_bytes(folder: &Path, bytes: &[u8]) {
+    fs::write(folder.join("library.json"), bytes).unwrap();
+    fs::write(folder.join("library.sig"), signature_json(&key(), bytes)).unwrap();
+}
+
+fn set_manifest(folder: &Path, m: &Value) {
+    set_manifest_bytes(folder, serde_json::to_string(m).unwrap().as_bytes());
+}
+
+fn listing(folder: &Path, m: &Value, part: usize) -> Value {
+    serde_json::from_slice(&fs::read(blob_path(folder, m["parts"][part]["listing"]["sha256"].as_str().unwrap())).unwrap()).unwrap()
+}
+
+/// Replaces a part's listing (stored under its new hash) and signs the manifest naming it.
+fn set_listing(folder: &Path, part: usize, l: &Value) {
+    let mut m = manifest(folder);
+    let (h, n) = put_blob(folder, serde_json::to_string(l).unwrap().as_bytes());
+    m["parts"][part]["listing"] = json!({"sha256": h, "size": n});
+    set_manifest(folder, &m);
+}
+
+fn everything() -> Selection {
+    Selection { platform: Some(LINUX.into()), optional: vec!["org.example.test.examples".into()] }
+}
+
+fn try_read(source: &Path, t: &Path, sel: &Selection) -> crate::Result<crate::Package> {
+    let into = t.join(format!("staged-{}", N.fetch_add(1, Ordering::Relaxed)));
+    let r = Container::open(source).and_then(|c| read(&c, &into, sel));
+    if r.is_err() {
+        assert!(!into.exists(), "a refused read leaves its folder behind");
+    }
+    r
+}
+
+fn refused(source: &Path, t: &Path, sel: &Selection, needle: &str) {
+    match try_read(source, t, sel) {
+        Ok(_) => panic!("accepted, but should be refused for: {needle}"),
+        Err(crate::Error::Refused(why)) => assert!(why.contains(needle), "refused for {why:?}, not {needle:?}"),
+        Err(e) => panic!("failed with {e}, not refused for {needle:?}"),
+    }
+}
+
+/// A fresh folder copy of the valid package.
+fn folder(t: &Path, olib: &Path) -> PathBuf {
+    let f = t.join(format!("pkg-{}", N.fetch_add(1, Ordering::Relaxed)));
+    unpack(olib, &f);
+    f
+}
+
+#[test]
+fn a_valid_package_reads_from_an_archive_and_a_folder_and_stages_every_file() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let p = try_read(&olib, &t.0, &everything()).unwrap();
+    assert_eq!(p.signer(), crate::signing::key_id(&key().public_key()));
+    assert_eq!(p.manifest_sha256, crate::sha256(Container::open(&olib).unwrap().manifest()));
+    assert!(p.claim_signed(&p.manifest.plugins[0]));
+    assert_eq!(p.manifest.parts.len(), 6);
+    for (state, folder) in p.parts.iter().zip(["linux", "mac", "assets", "init", "examples", "licenses"]) {
+        let PartState::Read { root, listing } = state else { panic!("{folder} not read") };
+        for f in &listing.files {
+            assert_eq!(fs::read(root.join(&f.path)).unwrap(), fs::read(t.0.join("src").join(folder).join(&f.path)).unwrap(), "{folder}/{}", f.path);
+        }
+    }
+    // Packs, a whole blob, and the one-file and folder bundles.
+    let PartState::Read { listing, .. } = &p.parts[2] else { panic!() };
+    assert_eq!(listing.packs.len(), 1);
+    assert!(listing.files.iter().any(|f| f.travel == crate::listing::Travel::Whole));
+    let f = folder(&t.0, &olib);
+    assert!(try_read(&f, &t.0, &everything()).is_ok());
+    // Desktops add hidden files to folders: they are not the package's.
+    put(&f, ".DS_Store", b"x");
+    assert!(try_read(&f, &t.0, &everything()).is_ok());
+}
+
+#[test]
+fn the_same_files_make_the_same_bytes() {
+    let (a, b) = (Temp::new(), Temp::new());
+    assert_eq!(fs::read(valid(&a.0, false, true)).unwrap(), fs::read(valid(&b.0, false, true)).unwrap());
+}
+
+#[test]
+fn a_large_file_travels_in_chunks() {
+    let t = Temp::new();
+    let olib = valid(&t.0, true, true);
+    let p = try_read(&olib, &t.0, &everything()).unwrap();
+    let PartState::Read { listing: read, root } = &p.parts[2] else { panic!() };
+    let huge = read.files.iter().find(|f| f.path == "Tables/huge.bin").unwrap();
+    let crate::listing::Travel::Chunks(chunks) = &huge.travel else { panic!("not chunked") };
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(fs::read(root.join("Tables/huge.bin")).unwrap(), fs::read(t.0.join("src/assets/Tables/huge.bin")).unwrap());
+    // A changed chunk, and a chunk count that does not fit the size.
+    let f = folder(&t.0, &olib);
+    let bytes = fs::read(blob_path(&f, &chunks[1])).unwrap();
+    fs::write(blob_path(&f, &chunks[1]), bytes.iter().map(|b| b ^ 1).collect::<Vec<_>>()).unwrap();
+    refused(&f, &t.0, &everything(), "not what its listing says");
+    let f = folder(&t.0, &olib);
+    let m = manifest(&f);
+    let mut l = listing(&f, &m, 2);
+    let at = l["files"].as_array().unwrap().iter().position(|x| x["path"] == "Tables/huge.bin").unwrap();
+    l["files"][at]["chunks"].as_array_mut().unwrap().pop();
+    set_listing(&f, 2, &l);
+    refused(&f, &t.0, &everything(), "chunks do not match its size");
+}
+
+#[test]
+fn an_archive_made_for_one_device_and_parts_left_out() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let f = folder(&t.0, &olib);
+    let m = manifest(&f);
+    // The macOS build part's listing and blobs left out, the manifest and signature unchanged.
+    let mac = listing(&f, &m, 1);
+    fs::remove_file(blob_path(&f, m["parts"][1]["listing"]["sha256"].as_str().unwrap())).unwrap();
+    for blob in mac["files"].as_array().unwrap().iter().chain(mac["packs"].as_array().unwrap()) {
+        let _ = fs::remove_file(blob_path(&f, blob["sha256"].as_str().unwrap()));
+    }
+    let p = try_read(&f, &t.0, &everything()).unwrap();
+    assert!(matches!(p.parts[1], PartState::Absent));
+    refused(&f, &t.0, &Selection { platform: Some(MAC.into()), ..everything() }, "it may be the archive made for another device");
+    // Optional parts may be left out unless chosen; required ones never.
+    let ex = m["parts"][4]["listing"]["sha256"].as_str().unwrap();
+    fs::remove_file(blob_path(&f, ex)).unwrap();
+    assert!(try_read(&f, &t.0, &Selection { platform: Some(LINUX.into()), optional: vec![] }).is_ok());
+    refused(&f, &t.0, &everything(), "does not have the library part org.example.test.examples");
+    refused(&f, &t.0, &Selection { platform: None, optional: vec!["nope".into()] }, "no optional part nope");
+    fs::remove_file(blob_path(&f, m["parts"][2]["listing"]["sha256"].as_str().unwrap())).unwrap();
+    refused(&f, &t.0, &Selection::default(), "does not have the assets part org.example.test.voicings");
+    // A part whose listing is there must be whole, needed or not.
+    let f = folder(&t.0, &olib);
+    let m = manifest(&f);
+    let l = listing(&f, &m, 1);
+    fs::remove_file(blob_path(&f, l["packs"][0]["sha256"].as_str().unwrap())).unwrap();
+    refused(&f, &t.0, &Selection::default(), "a blob it does not have");
+}
+
+#[test]
+fn signatures() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let other = Temp::new();
+    let unsigned = valid(&other.0, false, false);
+    let p = try_read(&unsigned, &t.0, &Selection::default()).unwrap();
+    assert!(p.signature.is_none() && !p.claim_signed(&p.manifest.plugins[0]));
+    assert_eq!(p.signer(), "unsigned");
+    // The manifest changed under its signature.
+    let f = folder(&t.0, &olib);
+    let mut bytes = fs::read(f.join("library.json")).unwrap();
+    bytes.pop();
+    fs::write(f.join("library.json"), &bytes).unwrap();
+    refused(&f, &t.0, &Selection::default(), "its signature does not verify");
+    // Another key's signature over it is still a signature over it: the trust store judges the key.
+    let f = folder(&t.0, &olib);
+    let bytes = fs::read(f.join("library.json")).unwrap();
+    fs::write(f.join("library.sig"), signature_json(&Key::from_seed(&[9; 32]), &bytes)).unwrap();
+    let p = try_read(&f, &t.0, &Selection::default()).unwrap();
+    assert!(!p.claim_signed(&p.manifest.plugins[0]), "a claim is kept only from a build signer's manifest signature");
+    for (sig, why) in [
+        ("{", "not valid JSON"),
+        ("[]", "not an object"),
+        (&format!("{{\"key\":\"{}\",\"signature\":\"00\"}}", key().public_key()), "a malformed signature"),
+        (&format!("{{\"key\":\"{}\",\"signature\":\"{}\",\"x\":1}}", key().public_key(), "0".repeat(128)), "field the format does not have"),
+        (&" ".repeat(4097), "over 4 KiB"),
+    ] {
+        fs::write(f.join("library.sig"), sig).unwrap();
+        refused(&f, &t.0, &Selection::default(), why);
+    }
+    // A build signature that is not over this build.
+    let f = folder(&t.0, &olib);
+    let mut m = manifest(&f);
+    m["parts"][0]["builds"][0]["signatures"][0]["signature"] = json!(m["parts"][1]["builds"][0]["signatures"][0]["signature"]);
+    set_manifest(&f, &m);
+    refused(&f, &t.0, &Selection::default(), "a build's signature does not verify");
+}
+
+type Change = Box<dyn Fn(&mut Value)>;
+
+fn change(f: impl Fn(&mut Value) + 'static) -> Change {
+    Box::new(f)
+}
+
+#[test]
+fn every_manifest_rule_refuses() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let base = folder(&t.0, &olib);
+    let original = manifest(&base);
+    let cases: Vec<(&str, Change)> = vec![
+        ("an archive from an older Oscairn", change(|m| m["format"] = json!("oscairn.library"))),
+        ("not an Oscairn package", change(|m| m["format"] = json!("oscairn.other"))),
+        ("its version is not 4", change(|m| m["version"] = json!(3))),
+        ("its version is not 4", change(|m| m["version"] = json!("4"))),
+        ("its version is not 4", change(|m| m["version"] = json!(4.0))),
+        ("field the format does not have: kind", change(|m| m["kind"] = json!("plugin"))),
+        ("`id` is missing", change(|m| m.as_object_mut().unwrap().remove("id").map(drop).unwrap_or(()))),
+        ("`name` is missing or not text", change(|m| m["name"] = json!(5))),
+        ("its ID, release or name is wrong", change(|m| m["id"] = json!("../x"))),
+        ("its ID, release or name is wrong", change(|m| m["release"] = json!("1.0 beta"))),
+        ("its ID, release or name is wrong", change(|m| m["name"] = json!("n".repeat(129)))),
+        ("its license is too long", change(|m| m["license"] = json!("M".repeat(257)))),
+        ("its source is not an https:// address", change(|m| m["source"]["url"] = json!("http://example.com"))),
+        ("its source is not an https:// address", change(|m| m["source"]["revision"] = json!(""))),
+        ("its source is not an https:// address", change(|m| m["source"]["revision"] = json!("a b"))),
+        ("field the format does not have: assets", change(|m| m["dependencies"] = json!({"assets": []}))),
+        ("the package itself", change(|m| m["dependencies"] = json!({"packages": [{"id": "org.example.test", "version": "1"}]}))),
+        ("named twice", change(|m| m["dependencies"] = json!({"packages": [{"id": "a.b", "version": "1"}, {"id": "a.b", "version": "2"}]}))),
+        ("a package dependency is wrong", change(|m| m["dependencies"] = json!({"packages": [{"id": "a.b", "version": "1", "repository": "ftp://x"}]}))),
+        (
+            "more than 256 package dependencies",
+            change(|m| m["dependencies"] = json!({"packages": (0..257).map(|n| json!({"id": format!("d{n}"), "version": "1"})).collect::<Vec<_>>()})),
+        ),
+        ("a plugin's format, ID or version is wrong", change(|m| m["plugins"][0]["format"] = json!("vst3"))),
+        ("a plugin's format, ID or version is wrong", change(|m| m["plugins"][0]["id"] = json!("org.example test"))),
+        ("a plugin's format, ID or version is wrong", change(|m| m["plugins"][0]["version"] = json!("1.2.0\u{2028}build"))),
+        ("a plugin's format, ID or version is wrong", change(|m| m["plugins"][0]["id"] = json!("x".repeat(257)))),
+        (
+            "a plugin listed twice",
+            change(|m| {
+                let p = m["plugins"][0].clone();
+                m["plugins"].as_array_mut().unwrap().push(p);
+            }),
+        ),
+        (
+            "soundChanges without opensStateFrom",
+            change(|m| {
+                m["plugins"][0].as_object_mut().unwrap().remove("opensStateFrom");
+                m["plugins"][0]["soundChanges"] = json!("brighter");
+            }),
+        ),
+        ("dotted numbers", change(|m| m["plugins"][0]["opensStateFrom"] = json!("1.0-beta"))),
+        ("newer than its version", change(|m| m["plugins"][0]["opensStateFrom"] = json!("1.3"))),
+        ("soundChanges is empty", change(|m| m["plugins"][0]["soundChanges"] = json!(""))),
+        ("soundChanges is empty or over 1,000 bytes", change(|m| m["plugins"][0]["soundChanges"] = json!("x".repeat(1001)))),
+        (
+            "asset library is wrong or named twice",
+            change(|m| {
+                let a = m["plugins"][0]["assets"][0].clone();
+                m["plugins"][0]["assets"].as_array_mut().unwrap().push(a);
+            }),
+        ),
+        (
+            "more than 256 asset libraries",
+            change(|m| m["plugins"][0]["assets"] = json!((0..257).map(|n| json!({"id": format!("a{n}"), "version": "1"})).collect::<Vec<_>>())),
+        ),
+        (
+            "a plugin with no build",
+            change(|m| m["plugins"].as_array_mut().unwrap().push(json!({"format": "clap", "id": "other", "version": "1", "name": "Other"}))),
+        ),
+        ("more than 1,024 plugins", change(|m| m["plugins"] = json!(vec![Value::Null; 1025]))),
+        ("it has no parts", change(|m| m["parts"] = json!([]))),
+        ("more than 4,096 parts", change(|m| m["parts"] = json!(vec![Value::Null; 4097]))),
+        ("a kind this Oscairn cannot read: app", change(|m| m["parts"][5]["kind"] = json!("app"))),
+        ("a part without its kind", change(|m| m["parts"][5].as_object_mut().unwrap().remove("kind").map(drop).unwrap_or(()))),
+        ("role is not required", change(|m| m["parts"][2]["role"] = json!("optional"))),
+        ("role is not required", change(|m| m["parts"][0]["role"] = json!("maybe"))),
+        ("`role` is missing", change(|m| m["parts"][3].as_object_mut().unwrap().remove("role").map(drop).unwrap_or(()))),
+        ("listing is not a SHA-256", change(|m| m["parts"][5]["listing"]["sha256"] = json!("ABC"))),
+        ("listing is not a SHA-256", change(|m| m["parts"][5]["listing"]["size"] = json!(0))),
+        ("listing is not a SHA-256", change(|m| m["parts"][5]["listing"]["size"] = json!((64u64 << 20) + 1))),
+        ("`size` is missing or not a whole number", change(|m| m["parts"][5]["listing"]["size"] = json!(-1))),
+        ("`installed` is missing or not a whole number", change(|m| m["parts"][5]["installed"] = json!(1.5))),
+        ("more than 256 GiB", change(|m| m["parts"][5]["installed"] = json!((256u64 << 30) + 1))),
+        (
+            "more than 256 GiB installed",
+            change(|m| {
+                m["parts"][2]["installed"] = json!(200u64 << 30);
+                m["parts"][3]["installed"] = json!(100u64 << 30);
+            }),
+        ),
+        ("a build part for no known platform", change(|m| m["parts"][0]["platform"] = json!("linux-riscv64"))),
+        ("field the format does not have: platform", change(|m| m["parts"][2]["platform"] = json!(LINUX))),
+        ("field the format does not have: id", change(|m| m["parts"][0]["id"] = json!("x"))),
+        ("a build of a plugin the manifest does not list", change(|m| m["parts"][0]["builds"][0]["version"] = json!("9"))),
+        ("not one .clap bundle at the part's root", change(|m| m["parts"][0]["builds"][0]["path"] = json!("Plugins/test.clap"))),
+        ("not one .clap bundle at the part's root", change(|m| m["parts"][0]["builds"][0]["path"] = json!("test.so"))),
+        ("not one .clap bundle at the part's root", change(|m| m["parts"][0]["builds"][0]["path"] = json!(".clap"))),
+        ("a build's digest is not a SHA-256", change(|m| m["parts"][0]["builds"][0]["sha256"] = json!("00"))),
+        ("estimate is out of range", change(|m| m["parts"][0]["builds"][0]["estimate"]["cpu"] = json!(65))),
+        ("estimate is out of range", change(|m| m["parts"][0]["builds"][0]["estimate"]["memory"] = json!(-1))),
+        ("estimate needs its cpu and memory", change(|m| m["parts"][0]["builds"][0]["estimate"] = json!({"cpu": 1}))),
+        (
+            "too many signatures",
+            change(|m| {
+                let s = m["parts"][0]["builds"][0]["signatures"][0].clone();
+                m["parts"][0]["builds"][0]["signatures"] = json!(vec![s; 65]);
+            }),
+        ),
+        ("no builds or more than 64", change(|m| m["parts"][0]["builds"] = json!([]))),
+        (
+            "builds at two paths",
+            change(|m| {
+                let mut b = m["parts"][0]["builds"][0].clone();
+                b["id"] = json!("org.example.test2");
+                b["path"] = json!("other.clap");
+                b["signatures"] = json!([]);
+                m["parts"][0]["builds"].as_array_mut().unwrap().push(b);
+                m["plugins"].as_array_mut().unwrap().push(json!({"format": "clap", "id": "org.example.test2", "version": "1.2.0", "name": "Two"}));
+            }),
+        ),
+        (
+            "two linux-arm64 build parts for test.clap",
+            change(|m| {
+                m["parts"][1]["platform"] = json!(LINUX);
+                m["parts"][1]["builds"][0]["signatures"] = json!([]);
+            }),
+        ),
+        (
+            "two linux-arm64 builds of org.example.test",
+            change(|m| {
+                m["parts"][1]["platform"] = json!(LINUX);
+                m["parts"][1]["builds"][0]["signatures"] = json!([]);
+                m["parts"][1]["builds"][0]["path"] = json!("again.clap");
+            }),
+        ),
+        ("two parts with one listing", change(|m| m["parts"][5]["listing"] = m["parts"][4]["listing"].clone())),
+        (
+            "two assets parts with the ID",
+            change(|m| {
+                let mut p = m["parts"][2].clone();
+                p["listing"]["sha256"] = json!("a".repeat(64));
+                m["parts"].as_array_mut().unwrap().push(p);
+            }),
+        ),
+        (
+            "two licenses parts",
+            change(|m| {
+                let mut p = m["parts"][5].clone();
+                p["listing"]["sha256"] = json!("b".repeat(64));
+                m["parts"].as_array_mut().unwrap().push(p);
+            }),
+        ),
+        ("`license` is missing", change(|m| m["parts"][2].as_object_mut().unwrap().remove("license").map(drop).unwrap_or(()))),
+        ("names no license", change(|m| m["parts"][2]["license"] = json!(""))),
+        ("ID, version or name is wrong", change(|m| m["parts"][3]["version"] = json!("1 0"))),
+        ("an item's kind, ID or path is wrong", change(|m| m["parts"][3]["items"][0]["path"] = json!("Sounds/Init/x"))),
+        ("an item's kind, ID or path is wrong", change(|m| m["parts"][3]["items"][0]["id"] = json!("a/b"))),
+        (
+            "an item twice",
+            change(|m| {
+                let i = m["parts"][3]["items"][0].clone();
+                m["parts"][3]["items"].as_array_mut().unwrap().push(i);
+            }),
+        ),
+        ("a package of plugin builds names no license", change(|m| m.as_object_mut().unwrap().remove("license").map(drop).unwrap_or(()))),
+        ("without their source", change(|m| m.as_object_mut().unwrap().remove("source").map(drop).unwrap_or(()))),
+        ("or a licenses part", change(|m| m["parts"].as_array_mut().unwrap().truncate(5))),
+        (
+            "without a licenses part holding its text",
+            change(|m| {
+                m["parts"].as_array_mut().unwrap().truncate(5);
+                m["license"] = json!("LicenseRef-Mine");
+                m["parts"][2]["license"] = json!("MIT");
+            }),
+        ),
+    ];
+    for (why, edit) in cases {
+        let f = t.0.join(format!("case-{}", N.fetch_add(1, Ordering::Relaxed)));
+        copy_tree(&base, &f);
+        let mut m = original.clone();
+        edit(&mut m);
+        set_manifest(&f, &m);
+        refused(&f, &t.0, &Selection::default(), why);
+        fs::remove_dir_all(&f).unwrap();
+    }
+    // Text rules on the manifest's bytes.
+    for (bytes, why) in [
+        (b"{\"format\":\"oscairn.package\",\"format\":\"oscairn.package\"}".to_vec(), "a key twice"),
+        (format!("{}1{}", "[".repeat(17), "]".repeat(17)).into_bytes(), "nesting limit"),
+        (b"{} {}".to_vec(), "not valid JSON"),
+        (vec![b' '; (16 << 20) + 1], "over 16 MiB"),
+    ] {
+        let f = t.0.join(format!("case-{}", N.fetch_add(1, Ordering::Relaxed)));
+        copy_tree(&base, &f);
+        set_manifest_bytes(&f, &bytes);
+        refused(&f, &t.0, &Selection::default(), why);
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::create_dir_all(to).unwrap();
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn every_listing_rule_refuses() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let base = folder(&t.0, &olib);
+    let m = manifest(&base);
+    let assets = listing(&base, &m, 2);
+    let pack = assets["packs"][0].clone();
+    let file = |l: &Value, path: &str| l["files"].as_array().unwrap().iter().position(|x| x["path"] == path).unwrap();
+    let a = file(&assets, "Voicings/a.json");
+    let big = file(&assets, "Tables/big.bin");
+    let cases: Vec<(usize, &str, Change)> = vec![
+        (2, "not format oscairn.part", change(|l| l["format"] = json!("oscairn.parts"))),
+        (2, "not format oscairn.part", change(|l| l["version"] = json!(2))),
+        (2, "field the format does not have", change(|l| l["extra"] = json!(1))),
+        (2, "lists no files", change(|l| l["files"] = json!([]))),
+        (2, "path is unsafe", change(move |l| l["files"][a]["path"] = json!("../a.json"))),
+        (2, "path is unsafe", change(move |l| l["files"][a]["path"] = json!("Voicings/.hidden"))),
+        (2, "SHA-256 malformed", change(move |l| l["files"][a]["sha256"] = json!("x"))),
+        (
+            2,
+            "a file listed twice",
+            change(move |l| {
+                let f = l["files"][a].clone();
+                l["files"].as_array_mut().unwrap().push(f);
+            }),
+        ),
+        (
+            2,
+            "differ only in case",
+            change(move |l| {
+                let mut f = l["files"][a].clone();
+                f["path"] = json!("Voicings/A.json");
+                l["files"].as_array_mut().unwrap().push(f);
+            }),
+        ),
+        (
+            2,
+            "both a file and a folder: Voicings/a.json",
+            change(move |l| {
+                let mut f = l["files"][a].clone();
+                f["path"] = json!("Voicings/a.json/inner");
+                l["files"].as_array_mut().unwrap().push(f);
+            }),
+        ),
+        (2, "a pack the listing does not have", change(move |l| l["files"][a]["pack"] = json!(1))),
+        (2, "both in a pack and in chunks", change(move |l| l["files"][a]["chunks"] = json!(["0".repeat(64)]))),
+        (
+            2,
+            "chunks do not match its size",
+            change(move |l| {
+                l["files"][big].as_object_mut().unwrap().insert("chunks".into(), json!(["0".repeat(64)]));
+            }),
+        ),
+        (2, "larger than a chunk that is not chunked", change(move |l| l["files"][big]["size"] = json!((16u64 << 20) + 1))),
+        (2, "a pack no file is in", change(|l| l["packs"].as_array_mut().unwrap().push(json!({"sha256": "c".repeat(64), "size": 10})))),
+        (2, "is listed twice", change(move |l| l["packs"].as_array_mut().unwrap().push(pack.clone()))),
+        (2, "a size of at most 64 MiB", change(|l| l["packs"][0]["size"] = json!((64u64 << 20) + 1))),
+        (2, "packed file over 64 MiB", change(move |l| l["files"][a]["size"] = json!((64u64 << 20) + 1))),
+        (2, "does not take the bytes its manifest says", change(move |l| l["files"][a]["size"] = json!(8))),
+        (
+            0,
+            "holds more than its bundle",
+            change(|l| {
+                let mut f = l["files"][0].clone();
+                f["path"] = json!("extra.txt");
+                l["files"].as_array_mut().unwrap().push(f);
+            }),
+        ),
+        (0, "not what the manifest says", change(|l| l["files"][0]["sha256"] = json!("d".repeat(64)))),
+        (3, "an item is not in its part", change(|l| l["files"][0]["path"] = json!("Sounds/Other/sound.json"))),
+    ];
+    for (part, why, edit) in cases {
+        let f = t.0.join(format!("case-{}", N.fetch_add(1, Ordering::Relaxed)));
+        copy_tree(&base, &f);
+        let mut l = listing(&f, &m, part);
+        edit(&mut l);
+        set_listing(&f, part, &l);
+        // A changed size changes the bytes installed: the manifest says what the listing does, except where that is the test.
+        if why != "does not take the bytes its manifest says" {
+            let mut m = manifest(&f);
+            let total: u64 = l["files"].as_array().unwrap().iter().filter_map(|x| x["size"].as_u64()).sum();
+            m["parts"][part]["installed"] = json!(total);
+            set_manifest(&f, &m);
+        }
+        refused(&f, &t.0, &Selection::default(), why);
+        fs::remove_dir_all(&f).unwrap();
+    }
+    // A listing that is not the manifest's, by size or hash.
+    let f = t.0.join("wrong-listing");
+    copy_tree(&base, &f);
+    let mut m2 = m.clone();
+    m2["parts"][2]["listing"]["size"] = json!(m["parts"][2]["listing"]["size"].as_u64().unwrap() + 1);
+    set_manifest(&f, &m2);
+    refused(&f, &t.0, &Selection::default(), "not what its listing says");
+}
+
+/// A pack blob rewritten: `entries` are (name, bytes) in order.
+fn set_pack(f: &Path, part: usize, entries: &[(&str, &[u8])], t: &Path) {
+    let m = manifest(f);
+    let mut l = listing(f, &m, part);
+    let zip = t.join(format!("pack-{}.zip", N.fetch_add(1, Ordering::Relaxed)));
+    let mut w = Writer::create(&zip).unwrap();
+    for (name, bytes) in entries {
+        w.add(name, bytes.len() as u64, &mut &bytes[..]).unwrap();
+    }
+    w.finish().unwrap();
+    let (h, n) = put_blob(f, &fs::read(&zip).unwrap());
+    l["packs"][0] = json!({"sha256": h, "size": n});
+    set_listing(f, part, &l);
+}
+
+#[test]
+fn every_blob_rule_refuses() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let base = folder(&t.0, &olib);
+    let m = manifest(&base);
+    let fresh = |name: &str| {
+        let f = t.0.join(format!("{name}-{}", N.fetch_add(1, Ordering::Relaxed)));
+        copy_tree(&base, &f);
+        f
+    };
+    let assets = listing(&base, &m, 2);
+    let big = assets["files"].as_array().unwrap().iter().find(|x| x["path"] == "Tables/big.bin").unwrap()["sha256"].as_str().unwrap().to_owned();
+    // A whole blob changed, cut short, missing, or a link.
+    let f = fresh("changed");
+    let p = blob_path(&f, &big);
+    let mut bytes = fs::read(&p).unwrap();
+    bytes[5] ^= 1;
+    fs::write(&p, &bytes).unwrap();
+    refused(&f, &t.0, &Selection::default(), "not what its listing says");
+    bytes.pop();
+    fs::write(&p, &bytes).unwrap();
+    refused(&f, &t.0, &Selection::default(), "not what its listing says");
+    bytes.extend_from_slice(b"xy");
+    fs::write(&p, &bytes).unwrap();
+    refused(&f, &t.0, &Selection::default(), "larger than its listed size");
+    fs::remove_file(&p).unwrap();
+    refused(&f, &t.0, &Selection::default(), "a blob it does not have");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(t.0.join("src/assets/Tables/big.bin"), &p).unwrap();
+        refused(&f, &t.0, &Selection::default(), "not a file");
+    }
+    // Packs holding more, less, or other than their files.
+    let (a, b) = (&b"{\"a\":1}"[..], &b"{\"b\":2}"[..]);
+    let f = fresh("extra");
+    set_pack(&f, 2, &[("Voicings/a.json", a), ("Voicings/b.json", b), ("Voicings/c.json", b)], &t.0);
+    refused(&f, &t.0, &Selection::default(), "one its listing does not put there: Voicings/c.json");
+    let f = fresh("twice");
+    set_pack(&f, 2, &[("Voicings/a.json", a), ("Voicings/a.json", a), ("Voicings/b.json", b)], &t.0);
+    refused(&f, &t.0, &Selection::default(), "a pack holding a file twice");
+    let f = fresh("short");
+    set_pack(&f, 2, &[("Voicings/a.json", a)], &t.0);
+    refused(&f, &t.0, &Selection::default(), "without a file its listing puts there: Voicings/b.json");
+    let f = fresh("size");
+    set_pack(&f, 2, &[("Voicings/a.json", a), ("Voicings/b.json", b"{\"b\":22}")], &t.0);
+    refused(&f, &t.0, &Selection::default(), "not its listed size: Voicings/b.json");
+    let f = fresh("content");
+    set_pack(&f, 2, &[("Voicings/a.json", a), ("Voicings/b.json", b"{\"b\":3}")], &t.0);
+    refused(&f, &t.0, &Selection::default(), "a packed file that is not what its listing says");
+    let f = fresh("folder");
+    set_pack(&f, 2, &[("Voicings/", b""), ("Voicings/a.json", a), ("Voicings/b.json", b)], &t.0);
+    refused(&f, &t.0, &Selection::default(), "a folder or link in a pack");
+    let f = fresh("notzip");
+    let mut l = listing(&f, &m, 2);
+    let (h, n) = put_blob(&f, b"not a zip at all, but long enough to have no end record...");
+    l["packs"][0] = json!({"sha256": h, "size": n});
+    set_listing(&f, 2, &l);
+    refused(&f, &t.0, &Selection::default(), "a pack that is not a zip");
+    // Zip records a pack must not use: a link, a data descriptor, encryption, an unknown method.
+    for (what, at, value) in [("link", "attr", 0o120777u32 << 16), ("descriptor", "flags", 0x08), ("encrypted", "flags", 0x01), ("method", "method", 12)] {
+        let f = fresh(what);
+        let zip = t.0.join(format!("{what}.zip"));
+        let mut w = Writer::create(&zip).unwrap();
+        w.add("Voicings/a.json", a.len() as u64, &mut &a[..]).unwrap();
+        w.add("Voicings/b.json", b.len() as u64, &mut &b[..]).unwrap();
+        w.finish().unwrap();
+        let mut bytes = fs::read(&zip).unwrap();
+        let cd = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let (offset, width) = match at {
+            "attr" => (38, 4),
+            "flags" => (8, 2),
+            _ => (10, 2),
+        };
+        bytes[cd + offset..cd + offset + width].copy_from_slice(&value.to_le_bytes()[..width]);
+        let mut l = listing(&f, &m, 2);
+        let (h, n) = put_blob(&f, &bytes);
+        l["packs"][0] = json!({"sha256": h, "size": n});
+        set_listing(&f, 2, &l);
+        let why = match what {
+            "link" => "a folder or link in a pack",
+            "method" => "an entry cannot be read",
+            _ => "data descriptor",
+        };
+        refused(&f, &t.0, &Selection::default(), why);
+    }
+    // A deflated pack entry is read; one that inflates past its size is refused.
+    let f = fresh("deflated");
+    deflated_pack(&f, &m, &t.0, a, a.len() as u64);
+    assert!(try_read(&f, &t.0, &Selection::default()).is_ok());
+    let f = fresh("bomb");
+    let bomb = vec![b'{'; 100_000];
+    deflated_pack(&f, &m, &t.0, &bomb, a.len() as u64);
+    refused(&f, &t.0, &Selection::default(), "not the size it says");
+}
+
+/// The assets part's pack rewritten with Voicings/a.json deflated, declared `declared` bytes long.
+fn deflated_pack(f: &Path, m: &Value, t: &Path, content: &[u8], declared: u64) {
+    let raw = miniz_oxide::deflate::compress_to_vec(content, 6);
+    let mut crc = crate::zip::Crc32::new();
+    crc.update(content);
+    let crc = crc.value();
+    let b = b"{\"b\":2}";
+    let mut bc = crate::zip::Crc32::new();
+    bc.update(b);
+    let mut z = Vec::new();
+    let mut cd = Vec::new();
+    for (name, method, crc, compressed, size, data) in
+        [("Voicings/a.json", 8u16, crc, raw.len() as u32, declared as u32, raw.clone()), ("Voicings/b.json", 0, bc.value(), 7, 7, b.to_vec())]
+    {
+        let offset = z.len() as u32;
+        let header = |sig: &[u8], central: bool| {
+            let mut h = sig.to_vec();
+            if central {
+                h.extend_from_slice(&20u16.to_le_bytes());
+            }
+            h.extend_from_slice(&20u16.to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes());
+            h.extend_from_slice(&method.to_le_bytes());
+            h.extend_from_slice(&[0, 0, 0x21, 0]);
+            h.extend_from_slice(&crc.to_le_bytes());
+            h.extend_from_slice(&compressed.to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes());
+            if central {
+                h.extend_from_slice(&[0; 6]);
+                h.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
+                h.extend_from_slice(&offset.to_le_bytes());
+            }
+            h.extend_from_slice(name.as_bytes());
+            h
+        };
+        z.extend(header(b"PK\x03\x04", false));
+        z.extend_from_slice(&data);
+        cd.extend(header(b"PK\x01\x02", true));
+    }
+    let cd_at = z.len() as u32;
+    z.extend_from_slice(&cd);
+    z.extend_from_slice(b"PK\x05\x06\0\0\0\0\x02\0\x02\0");
+    z.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+    z.extend_from_slice(&cd_at.to_le_bytes());
+    z.extend_from_slice(&[0, 0]);
+    let _ = t;
+    let mut l = listing(f, m, 2);
+    let (h, n) = put_blob(f, &z);
+    l["packs"][0] = json!({"sha256": h, "size": n});
+    set_listing(f, 2, &l);
+}
+
+#[test]
+fn every_container_rule_refuses() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let z = Zip::open(&olib, 1 << 20).unwrap();
+    let entries: Vec<(String, Vec<u8>)> = z
+        .entries
+        .iter()
+        .map(|e| {
+            let mut b = Vec::new();
+            z.read(e, |d| {
+                b.extend_from_slice(d);
+                Ok(())
+            })
+            .unwrap();
+            (e.name.clone(), b)
+        })
+        .collect();
+    type Entries = Vec<(String, Vec<u8>)>;
+    let rezip = |edit: &dyn Fn(&mut Entries)| {
+        let mut e = entries.clone();
+        edit(&mut e);
+        let out = t.0.join(format!("c-{}.olib", N.fetch_add(1, Ordering::Relaxed)));
+        let mut w = Writer::create(&out).unwrap();
+        for (name, bytes) in &e {
+            w.add(name, bytes.len() as u64, &mut &bytes[..]).unwrap();
+        }
+        w.finish().unwrap();
+        out
+    };
+    let sel = Selection::default();
+    refused(&rezip(&|e| e.push(("readme.txt".into(), b"hi".to_vec()))), &t.0, &sel, "an entry that is not library.json");
+    refused(&rezip(&|e| e.push(("Plugins/x.clap".into(), b"hi".to_vec()))), &t.0, &sel, "an entry that is not library.json");
+    refused(&rezip(&|e| e.push(("blobs/".into(), Vec::new()))), &t.0, &sel, "a folder or link in the container");
+    refused(
+        &rezip(&|e| {
+            let blob = e.iter().find(|x| x.0.starts_with("blobs/")).unwrap().clone();
+            e.push(blob);
+        }),
+        &t.0,
+        &sel,
+        "an entry twice",
+    );
+    refused(
+        &rezip(&|e| {
+            let at = e.iter().position(|x| x.0.starts_with("blobs/")).unwrap();
+            let name = e[at].0.clone();
+            e[at].0 = format!("blobs/zz/{}", &name[9..]);
+        }),
+        &t.0,
+        &sel,
+        "an entry that is not library.json",
+    );
+    refused(&rezip(&|e| e.retain(|x| x.0 != "library.json")), &t.0, &sel, "it has no library.json");
+    refused(&rezip(&|e| e.push(("library.sig".into(), b"{}".to_vec()))), &t.0, &sel, "an entry twice");
+    let cut = t.0.join("cut.olib");
+    let bytes = fs::read(&olib).unwrap();
+    fs::write(&cut, &bytes[..100]).unwrap();
+    refused(&cut, &t.0, &sel, "not a zip file");
+    // The staging folder must be new.
+    let c = Container::open(&olib).unwrap();
+    fs::create_dir(t.0.join("taken")).unwrap();
+    assert!(matches!(read(&c, &t.0.join("taken"), &sel), Err(crate::Error::Io(..))));
+    // The manifest alone.
+    let (m, sig) = read_manifest(&c).unwrap();
+    assert_eq!(m.id, "org.example.test");
+    assert!(sig.is_some());
+}
+
+/// A small deterministic generator for the fuzzing below.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+fn staged_files(p: &crate::Package) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    for state in &p.parts {
+        if let PartState::Read { listing, root } = state {
+            for f in &listing.files {
+                out.push((f.path.clone(), fs::read(root.join(&f.path)).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn changed_bytes_never_panic_and_never_change_what_is_accepted() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let original = staged_files(&try_read(&olib, &t.0, &everything()).unwrap());
+    let bytes = fs::read(&olib).unwrap();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    // The container: a few bytes changed anywhere, signed content or zip records.
+    for _ in 0..400 {
+        let mut b = bytes.clone();
+        for _ in 0..1 + rng.below(3) {
+            let at = rng.below(b.len());
+            b[at] ^= 1 << rng.below(8);
+        }
+        let f = t.0.join("fuzz.olib");
+        fs::write(&f, &b).unwrap();
+        if let Ok(p) = try_read(&f, &t.0, &everything()) {
+            assert_eq!(staged_files(&p), original, "a change was accepted and staged something else");
+        }
+        fs::remove_file(&f).unwrap();
+    }
+    // The manifest and a listing, re-signed: whatever they become, reading them never panics.
+    let base = folder(&t.0, &olib);
+    let manifest_bytes = fs::read(base.join("library.json")).unwrap();
+    let m = manifest(&base);
+    let listing_hash = m["parts"][2]["listing"]["sha256"].as_str().unwrap().to_owned();
+    let listing_bytes = fs::read(blob_path(&base, &listing_hash)).unwrap();
+    for n in 0..300 {
+        let f = t.0.join(format!("fz-{n}"));
+        copy_tree(&base, &f);
+        let mut b = if n % 2 == 0 { manifest_bytes.clone() } else { listing_bytes.clone() };
+        for _ in 0..1 + rng.below(4) {
+            let at = rng.below(b.len());
+            match rng.below(3) {
+                0 => b[at] = FUZZ[rng.below(FUZZ.len())],
+                1 => {
+                    b.remove(at);
+                }
+                _ => b.insert(at, b"{}[]\",0"[rng.below(7)]),
+            }
+        }
+        if n % 2 == 0 {
+            set_manifest_bytes(&f, &b);
+        } else {
+            let (h, size) = put_blob(&f, &b);
+            let text = String::from_utf8_lossy(&manifest_bytes)
+                .replace(&listing_hash, &h)
+                .replace(&format!("\"size\":{}", listing_bytes.len()), &format!("\"size\":{size}"));
+            set_manifest_bytes(&f, text.as_bytes());
+        }
+        let _ = try_read(&f, &t.0, &everything());
+        fs::remove_dir_all(&f).unwrap();
+    }
+}

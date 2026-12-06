@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "oscairn:package:4",
+  "title": "An Oscairn package manifest, library.json, version 4",
+  "description": "A package's signed manifest (RFC 0050, docs/library-archive.md \"Version 4\"): the package's ID and release, its plugins, and its parts, each named by its listing's hash (docs/package-part.schema.json). The schema is strict: a field it does not define is refused. It covers the manifest's shape; the rules across fields (each build names a listed plugin, one build per plugin and platform, one part per kind and ID, no shared listing, the copyleft and license-text rules, the publisher's claim, the 256 GiB total, plugin IDs and versions free of Unicode Cc, Cf and White_Space) are the reference reader's, core/package/rust/src/manifest.rs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "id", "name", "release", "plugins", "parts"],
+  "properties": {
+    "format": { "const": "oscairn.package" },
+    "version": { "const": 4 },
+    "id": { "$ref": "#/$defs/plainId" },
+    "name": { "type": "string", "maxLength": 128 },
+    "release": { "$ref": "#/$defs/plainId", "description": "The package's own version; it moves independently of its plugins' versions." },
+    "license": { "type": "string", "maxLength": 256, "description": "An SPDX expression; required when the package has build parts." },
+    "source": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "revision"],
+          "properties": {
+            "url": { "type": "string", "pattern": "^https://[^\\s\\u007f]+$", "maxLength": 2048 },
+            "revision": { "type": "string", "pattern": "^[^\\s\\u007f]+$", "maxLength": 128 }
+          }
+        }
+      ]
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packages": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "version"],
+            "properties": {
+              "id": { "$ref": "#/$defs/plainId" },
+              "version": { "$ref": "#/$defs/plainId", "description": "The least version." },
+              "repository": { "type": "string", "pattern": "^https://[^\\s\\u007f]+$", "maxLength": 2048 }
+            }
+          }
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["format", "id", "version", "name"],
+        "properties": {
+          "format": { "enum": ["clap", "lv2"] },
+          "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "name": { "type": "string" },
+          "opensStateFrom": { "$ref": "#/$defs/dotted" },
+          "soundChanges": { "type": "string", "minLength": 1, "description": "At most 1,000 bytes; only with opensStateFrom." },
+          "assets": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "version"],
+              "properties": { "id": { "$ref": "#/$defs/plainId" }, "version": { "$ref": "#/$defs/plainId" } }
+            }
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "role", "platform", "listing", "installed", "builds"],
+            "properties": {
+              "kind": { "const": "build" },
+              "role": { "const": "required" },
+              "platform": { "$ref": "#/$defs/platform" },
+              "listing": { "$ref": "#/$defs/listing" },
+              "installed": { "$ref": "#/$defs/installed" },
+              "builds": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/build" } }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "role", "id", "version", "name", "license", "listing", "installed"],
+            "properties": {
+              "kind": { "const": "assets" },
+              "role": { "const": "required" },
+              "id": { "$ref": "#/$defs/plainId" },
+              "version": { "$ref": "#/$defs/plainId" },
+              "name": { "type": "string", "maxLength": 128 },
+              "license": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "listing": { "$ref": "#/$defs/listing" },
+              "installed": { "$ref": "#/$defs/installed" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "role", "id", "version", "name", "listing", "installed", "items"],
+            "properties": {
+              "kind": { "const": "library" },
+              "role": { "enum": ["required", "optional"] },
+              "id": { "$ref": "#/$defs/plainId" },
+              "version": { "$ref": "#/$defs/plainId" },
+              "name": { "type": "string", "maxLength": 128 },
+              "listing": { "$ref": "#/$defs/listing" },
+              "installed": { "$ref": "#/$defs/installed" },
+              "items": { "type": "array", "items": { "$ref": "#/$defs/item" } }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "role", "listing", "installed"],
+            "properties": {
+              "kind": { "const": "licenses" },
+              "role": { "const": "required" },
+              "listing": { "$ref": "#/$defs/listing" },
+              "installed": { "$ref": "#/$defs/installed" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "plainId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "not": { "pattern": "\\.$" } },
+    "dotted": { "type": "string", "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "platform": { "enum": ["linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64", "windows-x86_64"] },
+    "listing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size"],
+      "properties": { "sha256": { "$ref": "#/$defs/sha256" }, "size": { "type": "integer", "minimum": 1, "maximum": 67108864 } }
+    },
+    "installed": { "type": "integer", "minimum": 0, "maximum": 274877906944, "description": "The bytes the part's files take: the sum of its listing's sizes." },
+    "signatures": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "signature"],
+        "properties": { "key": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "signature": { "type": "string", "pattern": "^[0-9a-f]{128}$" } }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "id", "version", "path", "sha256"],
+      "properties": {
+        "format": { "enum": ["clap", "lv2"] },
+        "id": { "type": "string" },
+        "version": { "type": "string" },
+        "path": { "type": "string", "pattern": "^[^./\\\\:][^/\\\\:]*\\.(clap|lv2)$", "maxLength": 255, "description": "The bundle at the part's root; its suffix is its format's." },
+        "sha256": { "$ref": "#/$defs/sha256", "description": "bundleDigest over the bundle's files, as a Performance's lock records it." },
+        "signatures": { "$ref": "#/$defs/signatures" },
+        "estimate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory"],
+          "properties": { "cpu": { "type": "number", "minimum": 0, "maximum": 64 }, "memory": { "type": "number", "minimum": 0, "maximum": 1099511627776 } }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name", "path"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/plainId" },
+        "id": { "$ref": "#/$defs/plainId" },
+        "name": { "type": "string" },
+        "path": { "type": "string", "pattern": "^[^./\\\\:][^/\\\\:]*/[^./\\\\:][^/\\\\:]*$", "description": "<type folder>/<folder>, holding at least one of the part's files." },
+        "signatures": { "$ref": "#/$defs/signatures" }
+      }
+    }
+  }
+}

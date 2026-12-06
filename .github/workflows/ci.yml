@@ -176,6 +176,12 @@ jobs:
           name: build-${{ matrix.os }}
           dir: build
 
+      - name: Fetch the core workspace's crates
+        # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's
+        # crates.io crates for every member; the build job fetched them on its own runner.
+        working-directory: core/engine/rust
+        run: cargo fetch --locked
+
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
 
@@ -414,6 +420,12 @@ jobs:
           phase: unpack
           name: thread-sanitizer
           dir: build
+
+      - name: Fetch the core workspace's crates
+        # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's
+        # crates.io crates for every member; the build job fetched them on its own runner.
+        working-directory: core/engine/rust
+        run: cargo fetch --locked
 
       - name: Test
         # The scanner tests deliberately crash and hang plugins in child processes.

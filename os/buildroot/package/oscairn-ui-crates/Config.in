@@ -1,7 +1,8 @@
 config BR2_PACKAGE_OSCAIRN_UI_CRATES
 	bool
 	help
-	  The crates the Rust UI (oscairn-ui) builds with, from
-	  crates.io at the download step, checked against its
-	  Cargo.lock, for the oscairn package to build it offline.
+	  The crates the Rust UI (oscairn-ui), the audio devices and
+	  the core workspace build with, from crates.io at the
+	  download step, checked against their Cargo.lock files, for
+	  the oscairn package to build them offline.
 	  Nothing is installed on the target.

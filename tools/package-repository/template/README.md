@@ -253,6 +253,41 @@ the tag is missing once any release or publisher is recorded: if the tag is lost
 the last published commit. `CODEOWNERS` holds only while `main`'s branch protection requires
 review from Code Owners.
 
+### Package format 4 (being built)
+
+Version 4 packages ([RFC 0050](https://github.com/oscairn/oscairn/blob/main/docs/rfcs/0050-packages-with-multiple-part-types.md))
+carry a release's plugin builds, asset libraries, init library, optional example libraries and
+license texts as parts of one signed package. Devices read them from the cutover (#541); until
+then this repository publishes version 3. Pack one with the Rust `oscairn-sign`
+(`core/package/rust` in Oscairn: `cargo build --release -p oscairn-package`):
+
+```sh
+oscairn-sign package --key ~/oscairn/publisher.key --id com.example.organ --name "Example Organ" --release 2.1.1 \
+    --license GPL-3.0-or-later --license-file COPYING --source https://github.com/example/organ v2.1.1 \
+    --plugin com.example.organ@2.1.0 "Example Organ" \
+    --build linux-arm64=linux/Organ.clap --build macos-arm64=macos/Organ.clap \
+    --assets com.example.organ.voicings 1.0.1 "Organ voicings" voicings/ \
+    --library com.example.organ.init 2.1.1 "Organ init" init/ \
+    --library com.example.organ.examples 2.1.1 "Organ examples" examples/ --optional \
+    com.example.organ-2.1.1.olib
+```
+
+`scripts/build-index.py`, given that tool, builds a repository of version 4 releases. It checks
+each release with `oscairn-sign verify --blobs <cache>`: a submission may leave out the blobs the
+repository already holds, such as unchanged builds. It also checks:
+
+- each build and part has its line in the report;
+- every part ID is under the publisher's ID;
+- one asset or library ID and version has one listing in the whole repository, and a plugin
+  version's builds never change;
+- each asset library and plugin ID has one publisher;
+- each asset library a plugin needs is carried by its package or by a package here;
+- the record's `release` is the manifest's.
+
+It stores each blob by its hash and writes the index as version 2: each version names its
+`manifest`, `signature` and `parts`, and has no `pieces`. It assembles each platform's
+ready-made archive from the blobs. A repository holds version 3 or version 4 releases, not both.
+
 ### Keys
 
 - **The root key** is made offline and stays offline with the maintainers. It signs only the

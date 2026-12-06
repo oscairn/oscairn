@@ -1,7 +1,7 @@
 # RFC 0049: The control layer in Rust
 
-Status: proposed; the owner decided four of its questions on 2026-12-04 ([Decided](#decided)),
-three smaller ones stay open. Nothing is built. Tracker: #23 (stage 4, with stage 3 folded in as
+Status: accepted by the owner on 2026-12-06; he decided all of its questions on 2026-12-04 and 2026-12-06
+([Decided](#decided)). Step 2 (files, readers and signing) is built together with RFC 0050's package format. Tracker: #23 (stage 4, with stage 3 folded in as
 step 1).
 
 ## Progress
@@ -391,6 +391,9 @@ Where a break is proposed or would be tempting:
 - **Device**: binary size and memory on the FANTOM with new crates; the offline vendored build.
 
 ## Decided
+
+Owner, 2026-12-06: the engine shell (hosts/audio, hosts/common) is ported right after the switch, not inside step 4; error codes and which call fails must match, the message wording may differ (replays compare codes); the FANTOM gate before the Rust control layer becomes the default is equal within run-to-run noise on every measure and zero lost blocks. Step 2's package reader is written directly for RFC 0050's multi-part format (old .olib files stop installing), not ported from the old C++ reader.
+
 
 The owner, 2026-12-04 (#23):
 

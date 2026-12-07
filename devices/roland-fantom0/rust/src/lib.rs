@@ -1289,3 +1289,6 @@ impl TurnAcceleration {
         direction.wrapping_mul(if fast { TURN_FAST_STEPS } else { 1 })
     }
 }
+
+mod panel_stream;
+pub use panel_stream::PanelStream;

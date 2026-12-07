@@ -144,6 +144,19 @@ if(OSCAIRN_LV2)
     install(FILES lv2-host/third_party/jalv/ISC.txt DESTINATION share/licenses/oscairn RENAME jalv-worker-ISC.txt)
 endif()
 
+# The Rust port of pluginSearchPaths (core/clap-host/rust/src/plugin_discovery.rs, #23) against the C++
+# (plugin-host/src/discovery.cpp), through plugin-host/tests/discovery_oracle.cpp: the oracle prints the
+# search paths for the environment it is run with, and the crate's tests/plugin_discovery.rs runs it and
+# the Rust side on the same environment and compares every path. Built like the other Rust-vs-C++ oracles
+# (lv2-host-urids-rust), but as a target here because the oracle links the plugin host and the engine core.
+add_executable(oscairn-discovery-oracle plugin-host/tests/discovery_oracle.cpp)
+target_link_libraries(oscairn-discovery-oracle PRIVATE oscairn_plugin_host)
+add_test(NAME plugin-host-discovery-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
+    "OSCAIRN_DISCOVERY_ORACLE=$<TARGET_FILE:oscairn-discovery-oracle>" ${SAMPLEPACK_CARGO} test --offline
+    --test plugin_discovery --target-dir "${CMAKE_CURRENT_BINARY_DIR}/plugin-discovery-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
+set_tests_properties(plugin-host-discovery-rust PROPERTIES TIMEOUT 300)
+
 # The hardware tests that load plugins and set the process's hardware, which reach the Rust CLAP host.
 add_executable(oscairn-hardware-service-test hardware/tests/service.cpp)
 target_link_libraries(oscairn-hardware-service-test PRIVATE oscairn_hardware_sim)

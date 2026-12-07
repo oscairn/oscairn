@@ -378,6 +378,11 @@ if(NOT CMAKE_CROSSCOMPILING)
         COMMENT "cargo build the package reader's tests" VERBATIM)
     add_test(NAME package-rust COMMAND ${package_cargo} --offline WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
     set_tests_properties(package-rust PROPERTIES TIMEOUT 300)
+    # The extractor's Rust port (package/rust/src/extract.rs) against the C++ (plugin-host/src/extract.cpp):
+    # the same files through both, every byte compared (package/rust/tests/extract.rs, which builds its oracle).
+    add_test(NAME extract-rust COMMAND ${package_cargo} --offline the_rust_port_answers_what_the_cpp_does
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
+    set_tests_properties(extract-rust PROPERTIES TIMEOUT 300)
 endif()
 # The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
 # slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.

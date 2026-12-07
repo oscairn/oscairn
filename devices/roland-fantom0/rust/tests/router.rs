@@ -121,6 +121,7 @@ fn frames() -> Vec<Vec<u8>> {
     for (source, channel) in [0x81u8, 0xA1, 0xB2, 0xC8, 0xD8].iter().zip(0u8..) {
         record(short_frame(3, *source, 0x61, &[0x0B, 0xB0 | channel, 7, 99]));
     }
+    record(short_frame(3, 0x81, 0x61, &[0x0C, 0xC0, 5, 0])); // a program change: two bytes, not three
     for _ in 0..10 {
         record(short_frame(5, 0x02, 0x60, &[1, 2])); // unknown, ten a second
     }

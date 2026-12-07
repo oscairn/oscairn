@@ -87,7 +87,7 @@ impl LinkRouter {
             // The C++ passes `source - bmcSources.begin()`, which is `SOURCES.len()` when the source
             // was not found; a key or a MIDI word only decodes for a source the list holds.
             let input = source.unwrap_or(SOURCES.len());
-            self.deliver(input, &midi_bytes, &mut message);
+            self.deliver(input, &midi_bytes[..size], &mut message);
             return;
         }
         self.unknown += 1;

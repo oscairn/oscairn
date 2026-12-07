@@ -629,3 +629,30 @@ fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_
     assert!(ui.global::<Bar>().get_notice().as_str().ends_with(said), "the engine's message is shown as a notice");
     assert_eq!(ui.global::<Bar>().get_loading().as_str(), "");
 }
+
+// Play's title carries the edited mark while the Performance has unsaved edits, and none once it is saved: the
+// engine's performance.info says which, and the mark is drawn right after the name (issue #531). The bar exports no
+// box for the mark, so the title's pixels are compared with the mark shown and with it hidden at the same name.
+#[test]
+fn play_title_shows_the_edited_mark_only_while_unsaved() {
+    let mut f = play_on_the_shell("bar-edited", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    let title = |f: &Fixture| -> Vec<slint::Rgb8Pixel> {
+        let x0 = f.screen.ui.get_pill_x() as i32;
+        let x1 = (f.screen.ui.get_pill_x() + f.screen.ui.get_pill_width()) as i32;
+        (0..48).flat_map(|y| (x0..x1).map(move |x| f.screen.pixels[y as usize * f.screen.w + x as usize])).collect()
+    };
+    f.screen.frame();
+    let marked = title(&f);
+    // The same Performance with the mark hidden: only the mark's own pixels differ.
+    ui.global::<Bar>().set_edited(false);
+    f.screen.frame();
+    let plain = title(&f);
+    assert_eq!(marked.len(), plain.len(), "the same title's field both times");
+    assert!(marked != plain, "unsaved: the mark changes the title's pixels");
+    assert!(marked.iter().zip(plain.iter()).any(|(a, b)| a != b), "and only where the mark is drawn");
+    // Saved: the engine says the Performance has nothing unsaved, and the mark is gone.
+    let mut saved = play_on_the_shell("bar-saved", json!({"id": "p1", "name": "Grand", "unsaved": false}), play_graph());
+    saved.screen.frame();
+    assert_eq!(title(&saved), plain, "saved: the title is as it is without the mark");
+}

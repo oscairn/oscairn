@@ -4,7 +4,7 @@
 // part right of the Performance has a fixed width, so a changing figure never moves anything:
 // an update repaints its own digits and bar and nothing else (src/tests.rs proves it).
 
-import { Theme, Field, Button, Cursor, FitText } from "theme.slint";
+import { Theme, EditedMark, Field, Button, Cursor, FitText } from "theme.slint";
 import { Loading } from "loading.slint";
 
 // The section's columns, from the theme's small type: whole pixels, fixed for a theme.
@@ -262,6 +262,8 @@ export global Bar {
     in property <[string]> path;
     // The title is the Performance's name (Play): a field, a tap on it is Save As New.
     in property <bool> title-field;
+    // The Performance has unsaved edits: the edited mark follows its name on Play (#531).
+    in property <bool> edited;
     in property <bool> home-button;
     // Back: the screen has somewhere to go back to; the cursor on it.
     in property <bool> back;
@@ -441,6 +443,13 @@ export component TopBar inherits Rectangle {
                 size: Bar.title-field ? Theme.small : Theme.body;
                 bold: !Bar.title-field;
                 ink: Bar.notice == "" ? Theme.text : Theme.accent;
+            }
+            // The edited mark (#531): right after the name while the Performance has unsaved edits, and nowhere else.
+            if Bar.edited && Bar.title-field: EditedMark {
+                x: title.x + (title.cut ? title.width : min(title-measure.preferred-width * (title.shrunk ? 0.7 : 1.0), title.width)) + Theme.pad-tight;
+                y: (parent.height - self.height) / 2;
+                width: Theme.small;
+                height: Theme.small;
             }
             if Bar.loading != "": Loading {
                 x: parent.width - self.width - Theme.pad-tight / 2;

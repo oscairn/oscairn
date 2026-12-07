@@ -254,6 +254,7 @@ mod tests {
         Hdr,
         Tl(u64),
         Tr(u64, Vec<([u8; ID_BYTES], u64, u64, u64)>),
+        Unh(String),
     }
 
     fn render(case: &Case, script: &mut Vec<u8>) {
@@ -285,6 +286,11 @@ mod tests {
                 }
                 script.push(b'\n');
             }
+            Case::Unh(s) => {
+                script.extend_from_slice(b"UNH ");
+                script.extend_from_slice(s.as_bytes());
+                script.push(b'\n');
+            }
         }
     }
 
@@ -304,6 +310,11 @@ mod tests {
             Case::Hdr => format!("HDR {}", hex_bytes(&header())),
             Case::Tl(count) => format!("TL {}", trailer_length(*count as usize)),
             Case::Tr(at, entries) => format!("TR {}", hex_bytes(&trailer(entries, *at))),
+            Case::Unh(s) => {
+                let mut id = [0u8; ID_BYTES];
+                unhex(s, &mut id);
+                format!("UNH {}", hex(&id))
+            }
         }
     }
 
@@ -323,6 +334,9 @@ mod tests {
             Case::Ref(format!("sample:{}", "0".repeat(64))),
             Case::Ref(format!("waveform:{}", "a".repeat(64))),
             Case::Ref(format!("sample:{}", "0123456789abcdef".repeat(4))),
+            Case::Unh("0".repeat(64)),
+            Case::Unh("a".repeat(64)),
+            Case::Unh("0123456789abcdef".repeat(4)),
         ];
 
         // At least 200 generated hostile inputs: bad lengths, uppercase, non-hex, embedded control
@@ -358,6 +372,8 @@ mod tests {
             cases.push(Case::Ref(id));
             let bytes: Vec<u8> = (0..(next() % 64) as usize).map(|_| (next() & 0xff) as u8).collect();
             cases.push(Case::Crc(bytes));
+            let valid: String = (0..64).map(|_| char::from(b"0123456789abcdef"[(next() % 16) as usize])).collect();
+            cases.push(Case::Unh(valid));
         }
         // Every status code the tables name, and the gaps and out-of-range values around them.
         for code in -1..=83 {

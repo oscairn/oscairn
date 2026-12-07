@@ -9,6 +9,7 @@
 //   ID <string>            hexId            -> 1 or 0
 //   REF <string>           contentRef       -> "<handler>|<id>" or "-"
 //   ST <int>               status           -> the status string
+//   UNH <64hex>            unhex            -> the id's bytes in hex
 //   CRC <hex>              crc32c           -> 8 hex digits
 //   HDR                    header           -> the header's bytes in hex
 //   TL <count>             trailerLength    -> the length
@@ -50,6 +51,12 @@ int main()
             std::string handler, id;
             if (oscairn::assets::contentRef(line.substr(4), handler, id)) std::printf("REF %s|%s\n", handler.c_str(), id.c_str());
             else std::puts("REF -");
+        }
+        else if (line.rfind("UNH ", 0) == 0)
+        {
+            uint8_t id[SP_SAMPLE_ID_BYTES];
+            oscairn::assets::unhex(line.substr(4), id);
+            std::printf("UNH %s\n", hex(id).c_str());
         }
         else if (line.rfind("ST ", 0) == 0)
         {

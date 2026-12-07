@@ -587,6 +587,15 @@ add_executable(oscairn-sample-store-test engine/tests/sample_store.cpp)
 target_link_libraries(oscairn-sample-store-test PRIVATE oscairn_plugin_host)
 add_dependencies(oscairn-sample-store-test samplepack_cli)
 add_test(NAME sample-store COMMAND oscairn-sample-store-test "${SAMPLEPACK_CLI}")
+# The deterministic core of samples.cpp (engine/rust/src/samples.rs) against the C++ file, through
+# tests/samples_oracle.cpp (built by the test with the samplepack include and library below): the same
+# script through both, every line compared. The C++ stays in use; this proves the Rust equal.
+add_test(NAME samples-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
+    "OSCAIRN_SAMPLEPACK_INCLUDE=$<TARGET_PROPERTY:samplepack::samplepack,INTERFACE_INCLUDE_DIRECTORIES>"
+    "OSCAIRN_SAMPLEPACK_LIB=$<TARGET_FILE:samplepack::samplepack>"
+    ${SAMPLEPACK_CARGO} test --offline --lib --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" samples::tests::differential -- --nocapture
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/engine/rust")
+set_tests_properties(samples-rust PROPERTIES TIMEOUT 300)
 # A test instrument that resolves samples with oscairn.assets' resolve_sample and decodes them.
 add_library(oscairn-sample-fixture MODULE engine/tests/sample_fixture.cpp)
 target_link_libraries(oscairn-sample-fixture PRIVATE oscairn_clap_headers samplepack::samplepack)

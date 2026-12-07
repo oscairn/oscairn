@@ -339,6 +339,9 @@ fn the_edited_mark_at_the_fantom() {
     s.frame();
     assert!(tiles(&s)[row].default, "the tile is marked");
     png(&s, "edited-mark-tile-fantom");
+    s.set_scale(1.0);
+    s.frame();
+    png(&s, "edited-mark-tile-desktop");
     let mut f = play_on_the_shell("edited-mark-play", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
     f.screen.set_scale(1.55);
     f.screen.frame();

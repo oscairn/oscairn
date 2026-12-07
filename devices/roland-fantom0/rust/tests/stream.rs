@@ -411,12 +411,19 @@ fn the_panel_stream_reads_the_same_streams_as_the_cpp() {
     streams.push(vec![switch_on.to_vec()]);
     streams.push(vec![switch_off.to_vec()]);
     // An analog control moving forward, back by exactly the deadband, by the deadband plus one, sitting
-    // still, and reaching 0 and its max.
-    streams.push(vec![analog_msg(100).to_vec()]);
-    streams.push(vec![analog_msg(500).to_vec()]);
-    streams.push(vec![analog_msg(500).to_vec()]);
-    streams.push(vec![analog_msg(0).to_vec()]);
-    streams.push(vec![analog_msg(analog.max).to_vec()]);
+    // still, and reaching 0 and its max, as one stream (the map's analogDeadband is 1).
+    streams.push(vec![vec![
+        analog_msg(100).to_vec(),
+        analog_msg(200).to_vec(),
+        analog_msg(199).to_vec(),
+        analog_msg(197).to_vec(),
+        analog_msg(197).to_vec(),
+        analog_msg(0).to_vec(),
+        analog_msg(analog.max).to_vec(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<u8>>()]);
     // An encoder's navigation turns that alternate direction for one id.
     {
         let mut stream: Vec<Vec<u8>> = Vec::new();

@@ -338,6 +338,7 @@ fn the_edited_mark_at_the_fantom() {
     p.act(Action::Confirm(None));
     s.frame();
     assert!(tiles(&s)[row].default, "the tile is marked");
+    assert!(marks(&mut s) > 0, "and the screen draws the mark");
     png(&s, "edited-mark-tile-fantom");
     s.set_scale(1.0);
     s.frame();

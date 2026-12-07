@@ -363,6 +363,6 @@ fn the_patch_matches_the_cpp_for_collected_sets() {
 }
 
 #[test]
-fn the_patch_matches_the_cpp_for_a_full_queue() {
+fn the_patch_matches_the_cpp_for_one_request() {
     compare("request urn:oscairn:test:value g\npending\npop\n");
 }

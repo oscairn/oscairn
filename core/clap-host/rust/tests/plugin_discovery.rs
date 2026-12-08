@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+// The oracle the differential runs is built by the POSIX build (core/CMakeLists.txt), and the bytes below need
+// std::os::unix::ffi::OsStrExt, so the file is built only where both exist.
+#![cfg(unix)]
 //
 // The Rust `plugin_search_paths` (core/clap-host/rust/src/plugin_discovery.rs) against the C++
 // `oscairn::pluginSearchPaths` (core/plugin-host/src/discovery.cpp): the same environment through both,

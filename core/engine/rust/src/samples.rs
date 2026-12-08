@@ -19,7 +19,7 @@ pub fn hex_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-// samples.cpp:32-37 hex/unhex -- a 32-byte id as 64 lowercase hex digits, and back.
+// samples.cpp:32-38 hex/unhex -- a 32-byte id as 64 lowercase hex digits, and back.
 pub fn hex(id: &[u8; ID_BYTES]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
@@ -222,23 +222,13 @@ mod tests {
             .arg(&out)
             .output()
             .expect("runs the C++ compiler");
-        assert!(
-            built.status.success(),
-            "the oracle does not build:\n{}{}",
-            String::from_utf8_lossy(&built.stdout),
-            String::from_utf8_lossy(&built.stderr)
-        );
+        assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
         Some(out)
     }
 
     fn run_oracle(oracle: &std::path::Path, script: &[u8]) -> String {
         use std::io::Write;
-        let mut child = Command::new(oracle)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("runs the oracle");
+        let mut child = Command::new(oracle).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
         child.stdin.take().unwrap().write_all(script).unwrap();
         let out = child.wait_with_output().expect("waits for the oracle");
         assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
@@ -348,16 +338,39 @@ mod tests {
         // At least 200 generated hostile inputs: bad lengths, uppercase, non-hex, embedded control
         // characters and NUL, separators, absolute paths, "..", and very long strings.
         let hostile: Vec<String> = vec![
-            "".into(), "0".into(), "00".into(), "0".repeat(63), "0".repeat(65), "g".repeat(64), "A".repeat(64),
-            format!("{}g", "0".repeat(63)), format!("{} ", "0".repeat(63)), format!(" \n{}", "0".repeat(63)),
-            "sample:".into(), "waveform:".into(), "sample".into(), "waveform".into(), "Sample:".into(), "WAVEFORM:".into(),
-            format!("sample:{}", "0".repeat(63)), format!("sample:{}", "0".repeat(65)),
-            format!("sample:{}", "g".repeat(64)), format!("waveform:{}", "A".repeat(64)),
-            "sample:/etc/passwd".into(), "waveform:../escape".into(), "sample::".into(), ":".into(), "::".into(),
+            "".into(),
+            "0".into(),
+            "00".into(),
+            "0".repeat(63),
+            "0".repeat(65),
+            "g".repeat(64),
+            "A".repeat(64),
+            format!("{}g", "0".repeat(63)),
+            format!("{} ", "0".repeat(63)),
+            format!(" \n{}", "0".repeat(63)),
+            "sample:".into(),
+            "waveform:".into(),
+            "sample".into(),
+            "waveform".into(),
+            "Sample:".into(),
+            "WAVEFORM:".into(),
+            format!("sample:{}", "0".repeat(63)),
+            format!("sample:{}", "0".repeat(65)),
+            format!("sample:{}", "g".repeat(64)),
+            format!("waveform:{}", "A".repeat(64)),
+            "sample:/etc/passwd".into(),
+            "waveform:../escape".into(),
+            "sample::".into(),
+            ":".into(),
+            "::".into(),
             format!("sample:{}extra", "0".repeat(64)),
             "sample:0000000000000000000000000000000000000000000000000000000000000000".into(),
             "waveform:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
-            "sample:\t0".into(), "sample: 0".into(), "sample:0 ".into(), "sample:0\u{1}".into(), "sample:0\u{7f}".into(),
+            "sample:\t0".into(),
+            "sample: 0".into(),
+            "sample:0 ".into(),
+            "sample:0\u{1}".into(),
+            "sample:0\u{7f}".into(),
         ];
         for h in hostile {
             cases.push(Case::Id(h.clone()));

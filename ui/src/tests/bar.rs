@@ -715,6 +715,7 @@ fn the_edited_mark_clears_a_cut_title_and_the_loading_chip() {
         s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_background());
         s.frame();
         let plain = count(&s, text);
+        let plain_frame = s.pixels.clone();
         s.ui.global::<Bar>().set_loading("Loading Grand".into());
         s.frame();
         let (cut, chip) = (count(&s, text), count(&s, warning));
@@ -725,5 +726,6 @@ fn the_edited_mark_clears_a_cut_title_and_the_loading_chip() {
         s.ui.global::<Bar>().set_loading("".into());
         s.frame();
         assert_eq!(count(&s, text), plain, "{w}: without the chip the title is as it was");
+        assert!(s.pixels != plain_frame, "{w}: the mark draws");
     }
 }

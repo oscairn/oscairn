@@ -592,8 +592,9 @@ component Tile inherits Rectangle {
     }
     // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
     // the value and the control. A padding narrower than the mark (a compact tile's) holds a smaller box, as the #511
-    // dot's did (`side: min(Theme.mark, root.pad)` in origin/main's grid.slint); the glyph is the mark's own ink, and
-    // does not reach past the padding either (#511, #531).
+    // dot's did (`side: min(Theme.mark, root.pad)` in origin/main's grid.slint); the glyph is the mark's own ink at
+    // `Theme.small`, so on a compact tile it reaches past the box and is drawn in the background color over the
+    // surface (#511, #531).
     if data.default: EditedMark {
         property <length> side: min(Theme.small, root.pad);
         x: (root.pad - self.side) / 2;

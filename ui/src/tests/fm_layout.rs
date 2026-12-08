@@ -61,8 +61,14 @@ fn marks(s: &mut Screen) -> usize {
     n
 }
 
-#[test]
-fn the_fm_plugins_layout_draws_at_the_fantom() {
+/// A theme color as the screen's pixels hold it.
+fn ink(c: slint::Color) -> slint::Rgb8Pixel {
+    slint::Rgb8Pixel { r: c.red(), g: c.green(), b: c.blue() }
+}
+
+/// The FM layout at `scale` with every parameter of its own (`patch`: the defaults are all quiet): the screen and the
+/// params screen, shown once. The operator pictures are saved by `the_fm_plugins_layout_draws_at_the_fantom`.
+fn open_fm(scale: f32) -> (Screen, crate::params::Screen) {
     fit_to_window();
     let list: serde_json::Value = serde_json::from_str(&fixture("fm-0.6.7-params.json")).unwrap();
     let params = crate::grid::parse(&list);
@@ -80,10 +86,16 @@ fn the_fm_plugins_layout_draws_at_the_fantom() {
     std::mem::take(&mut p.out);
     p.reply(Request::List, Ok(list.clone()));
     p.reply(Request::Values, Ok(json!({"values": patch(&list)})));
-    s.set_scale(1.55);
+    s.set_scale(scale);
     s.frame();
     p.shown();
     s.frame();
+    (s, p)
+}
+
+#[test]
+fn the_fm_plugins_layout_draws_at_the_fantom() {
+    let (mut s, mut p) = open_fm(1.55);
     let pages: Vec<String> = s.ui.global::<crate::GridState>().get_pages().iter().map(|x| x.to_string()).collect();
     assert_eq!(pages.first().map(String::as_str), Some("Operators"), "the full layout's first page: {pages:?}");
 
@@ -347,4 +359,56 @@ fn the_edited_mark_at_the_fantom() {
     f.screen.set_scale(1.55);
     f.screen.frame();
     png(&f.screen, "edited-mark-play-fantom");
+}
+
+// The edited mark's box stays in the padding at the left of a compact tile: the stage rows are value cells, and a box
+// that reaches past the padding covers the value's ink. The #511 dot's rule, which the mark took over, is
+// `side: min(Theme.mark, root.pad)` in origin/main's grid.slint: the box is never wider than the padding. The mark is
+// made the background color, so what changes between the two frames is the box alone, and no changed pixel may be
+// further from a tile's left edge than the padding.
+#[test]
+fn the_edited_mark_covers_no_value_of_a_compact_tile() {
+    for scale in [1.55f32, 1.0] {
+        let (mut s, _p) = open_fm(scale);
+        let text = ink(s.ui.global::<crate::Theme>().get_text());
+        let pad = s.ui.global::<crate::Theme>().get_pad_tight() * scale;
+        let marked: Vec<String> = tiles(&s).iter().filter(|t| t.compact && t.default).map(|t| t.name.to_string()).collect();
+        assert!(!marked.is_empty(), "{scale}: the patch marks compact tiles: {:?}", tiles(&s).iter().filter(|t| t.compact).map(|t| t.name.to_string()).collect::<Vec<_>>());
+        let was = s.pixels.clone();
+        let before = was.iter().filter(|p| **p == text).count();
+        s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_background());
+        s.frame();
+        let now = s.pixels.clone();
+        let after = now.iter().filter(|p| **p == text).count();
+        assert_eq!(after, before, "{scale}: the mark's box covers no value's ink ({marked:?})");
+        // The changed pixels, in the connected patches the boxes make (the glyph is the background in both frames).
+        let changed: Vec<(usize, usize)> = (0..s.h).flat_map(|y| (0..s.w).filter(|x| was[y * s.w + *x] != now[y * s.w + *x]).map(move |x| (y, x)).collect::<Vec<_>>()).collect();
+        assert!(!changed.is_empty(), "{scale}: the marks draw");
+        let mut left = std::collections::HashSet::new();
+        let mut widest = 0;
+        for (y, x) in &changed {
+            if !left.insert((*y, *x)) {
+                continue;
+            }
+            let (mut x0, mut x1) = (*x, *x);
+            let mut stack = vec![(*y, *x)];
+            while let Some((y, x)) = stack.pop() {
+                x0 = x0.min(x); x1 = x1.max(x);
+                for dy in [-1i32, 0, 1] {
+                    for dx in [-1i32, 0, 1] {
+                        let (ny, nx) = (y as i32 + dy, x as i32 + dx);
+                        if ny < 0 || nx < 0 || ny as usize >= s.h || nx as usize >= s.w {
+                            continue;
+                        }
+                        let (ny, nx) = (ny as usize, nx as usize);
+                        if was[ny * s.w + nx] != now[ny * s.w + nx] && left.insert((ny, nx)) {
+                            stack.push((ny, nx));
+                        }
+                    }
+                }
+            }
+            widest = widest.max(x1 - x0 + 1);
+        }
+        assert!(widest as f32 <= pad + 1., "{scale}: a mark's box is {widest}px wide, the padding is {pad}px ({marked:?})");
+    }
 }

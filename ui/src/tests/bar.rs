@@ -656,3 +656,74 @@ fn play_title_shows_the_edited_mark_only_while_unsaved() {
     saved.screen.frame();
     assert_eq!(title(&saved), plain, "saved: the title is as it is without the mark");
 }
+
+// While a notice is in the name's place (shell.rs `say`: a failed save with unsaved edits, a capture, a failed record),
+// the edited mark follows the notice, not the name that is not drawn, and its box covers none of the notice's ink. The
+// notice is the accent and the mark's box is the accent too, so the mark is made the background color and the accent
+// pixels of the title's field are counted with the mark shown and hidden: the box may cover no ink.
+#[test]
+fn the_edited_mark_follows_a_notice_and_covers_none_of_it() {
+    let mut f = play_on_the_shell("bar-notice-edited", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    let accent = f.screen.ui.global::<crate::Theme>().get_accent();
+    let accent = slint::Rgb8Pixel { r: accent.red(), g: accent.green(), b: accent.blue() };
+    let ink = |f: &Fixture| -> usize {
+        let x0 = f.screen.ui.get_pill_x() as i32;
+        let x1 = (f.screen.ui.get_pill_x() + f.screen.ui.get_pill_width()) as i32;
+        (0..48).flat_map(|y| (x0..x1).map(move |x| f.screen.pixels[y as usize * f.screen.w + x as usize])).filter(|p| *p == accent).count()
+    };
+    // A save the engine refuses: the notice, and the Performance stays unsaved.
+    ui.global::<Bar>().invoke_action(2);
+    let r = request(&mut f, "library.save", &json!({"undo": "", "redo": ""}));
+    f.reply(&r, json!({"error": {"code": -32000, "message": "The disk is full"}}));
+    assert_eq!(ui.global::<Bar>().get_notice().as_str(), "Not saved: The disk is full", "the refusal is a notice");
+    let was = f.screen.pixels.clone();
+    f.screen.ui.global::<crate::Theme>().set_edited_mark(f.screen.ui.global::<crate::Theme>().get_background());
+    f.screen.frame();
+    let plain = ink(&f);
+    assert!(was.iter().zip(f.screen.pixels.iter()).any(|(a, b)| a != b), "the mark draws while the notice is shown");
+    ui.global::<Bar>().set_edited(false);
+    f.screen.frame();
+    assert_eq!(ink(&f), plain, "the mark's box covers none of the notice's ink");
+}
+
+// A name too long for the field is cut (PathTitle): the mark is drawn after what the title shows, and clear of the
+// loading chip at the field's right edge. The mark is made the background color, so what changes between the two frames
+// is the box alone; no pixel of the title's ink (the theme's text) and no pixel of the chip (the warning color) changes.
+#[test]
+fn the_edited_mark_clears_a_cut_title_and_the_loading_chip() {
+    use crate::BarAction;
+    for (w, h, scale) in [(800, 480, 1.0), (640, 480, 1.0)] {
+        let mut s = Screen::sized(w, h);
+        s.set_scale(scale);
+        let bar = s.ui.global::<Bar>();
+        bar.set_title_field(true);
+        bar.set_edited(true);
+        bar.set_actions(slint::ModelRc::new(slint::VecModel::from(vec![BarAction { label: "Undo Volume of Keys".into(), enabled: true, cursor: false, icon: 1, on: false }, BarAction { label: "Save".into(), enabled: true, cursor: false, icon: 0, on: false }])));
+        bar.set_home_button(true);
+        bar.set_back(true);
+        bar.set_path(slint::ModelRc::new(slint::VecModel::from(vec![slint::SharedString::from("Grand Piano with a rather long name that goes on and on and on and on and on and on and on and on and on")])));
+        drop(bar);
+        s.ui.set_screen(3);
+        s.frame();
+        assert!(s.ui.get_title_cut(), "{w}: the name is cut (pill {}x{})", s.ui.get_pill_x(), s.ui.get_pill_width());
+        let text = s.ui.global::<crate::Theme>().get_text();
+        let text = slint::Rgb8Pixel { r: text.red(), g: text.green(), b: text.blue() };
+        let warning = s.ui.global::<crate::Theme>().get_warning();
+        let warning = slint::Rgb8Pixel { r: warning.red(), g: warning.green(), b: warning.blue() };
+        let count = |s: &Screen, c: slint::Rgb8Pixel| s.pixels.iter().filter(|p| **p == c).count();
+        s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_background());
+        s.frame();
+        let plain = count(&s, text);
+        s.ui.global::<Bar>().set_loading("Loading Grand".into());
+        s.frame();
+        let (cut, chip) = (count(&s, text), count(&s, warning));
+        s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_accent());
+        s.frame();
+        assert_eq!(count(&s, text), cut, "{w}: the mark's box covers none of the cut title's ink");
+        assert_eq!(count(&s, warning), chip, "{w}: the mark's box covers none of the loading chip");
+        s.ui.global::<Bar>().set_loading("".into());
+        s.frame();
+        assert_eq!(count(&s, text), plain, "{w}: without the chip the title is as it was");
+    }
+}

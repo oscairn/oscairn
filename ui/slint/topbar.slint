@@ -355,6 +355,15 @@ export component TopBar inherits Rectangle {
         font-weight: Bar.title-field ? 400 : 700;
         text: Bar.path.length > 0 ? Bar.path[0] : "";
     }
+    // The title's own width, for the edited mark's place after it: the notice while one is shown (it is in the name's
+    // place then, and the mark follows what is drawn), else the name. The bar's room is measured by `title-measure`
+    // alone, so a notice does not fold the actions.
+    mark-measure := Text {
+        visible: false;
+        font-size: Bar.title-field ? Theme.small : Theme.body;
+        font-weight: Bar.title-field ? 400 : 700;
+        text: Bar.notice != "" ? Bar.notice : title-measure.text;
+    }
     chip-measure := Text {
         visible: false;
         font-size: Theme.button;
@@ -444,9 +453,10 @@ export component TopBar inherits Rectangle {
                 bold: !Bar.title-field;
                 ink: Bar.notice == "" ? Theme.text : Theme.accent;
             }
-            // The edited mark (#531): right after the name while the Performance has unsaved edits, and nowhere else.
+            // The edited mark (#531): right after what the title draws (the notice while one is shown) while the
+            // Performance has unsaved edits, and nowhere else.
             if Bar.edited && Bar.title-field: EditedMark {
-                x: title.x + (title.cut ? title.width : min(title-measure.preferred-width * (title.shrunk ? 0.7 : 1.0), title.width)) + Theme.pad-tight;
+                x: title.x + (title.cut ? title.width : min(mark-measure.preferred-width * (title.shrunk ? 0.7 : 1.0), title.width)) + Theme.pad-tight;
                 y: (parent.height - self.height) / 2;
                 width: Theme.small;
                 height: Theme.small;

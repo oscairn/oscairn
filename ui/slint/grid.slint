@@ -591,13 +591,15 @@ component Tile inherits Rectangle {
         }
     }
     // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
-    // the value and the control. A compact tile's tight padding is narrower than the mark, so the mark reaches past it
-    // into the name's line and the control's, where the glyph's own ink does not (#511, #531).
+    // the value and the control. A padding narrower than the mark (a compact tile's) holds a smaller box, as the #511
+    // dot's did (`side: min(Theme.mark, root.pad)` in origin/main's grid.slint); the glyph is the mark's own ink, and
+    // does not reach past the padding either (#511, #531).
     if data.default: EditedMark {
-        x: (root.pad - Theme.small) / 2;
-        y: (parent.height - Theme.small) / 2;
-        width: Theme.small;
-        height: Theme.small;
+        property <length> side: min(Theme.small, root.pad);
+        x: (root.pad - self.side) / 2;
+        y: (parent.height - self.side) / 2;
+        width: self.side;
+        height: self.side;
     }
     Cursor {
         shown: data.cursor;
@@ -894,12 +896,14 @@ export component Grid inherits Rectangle {
                     height: parent.height;
                     data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
                     // A parameter whose value differs from its default: one edited mark in the padding before its name,
-                    // clear of the value at the right edge (#511, #531).
+                    // clear of the value at the right edge. A padding narrower than the mark holds a smaller box, as the
+                    // #511 dot's did (#511, #531).
                     if t.default: EditedMark {
-                        x: (Theme.pad - Theme.small) / 2;
-                        y: (parent.height - Theme.small) / 2;
-                        width: Theme.small;
-                        height: Theme.small;
+                        property <length> side: min(Theme.small, Theme.pad);
+                        x: (Theme.pad - self.side) / 2;
+                        y: (parent.height - self.side) / 2;
+                        width: self.side;
+                        height: self.side;
                     }
                     // A physical control waiting to pick the value up: the strip in the row's middle, between the name at
                     // the left and the value at the right (#545).

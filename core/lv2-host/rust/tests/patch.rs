@@ -398,3 +398,17 @@ fn the_patch_matches_the_cpp_for_collected_sets() {
 fn the_patch_matches_the_cpp_for_one_request() {
     compare(&BUNDLE, "request urn:oscairn:test:value g\npending\npop\n");
 }
+
+#[test]
+fn collect_refuses_a_short_atom_without_panicking() {
+    let patch = Patch::new(Vec::new(), &Urids::new());
+    for len in [0, 1, 3, 4, 7] {
+        assert!(!patch.collect(&vec![0u8; len]), "a {len}-byte atom is refused");
+    }
+    // A declared size past the end of the slice is refused; the same atom with its bytes is taken.
+    let mut atom = 8u32.to_ne_bytes().to_vec();
+    atom.extend_from_slice(&[0u8; 4]);
+    assert!(!patch.collect(&atom), "an 8-byte atom that declares 8 bytes is refused");
+    atom.extend_from_slice(&[0u8; 8]);
+    assert!(patch.collect(&atom), "the same atom with its 8 bytes is taken");
+}

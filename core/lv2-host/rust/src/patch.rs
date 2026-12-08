@@ -574,9 +574,19 @@ impl Patch {
     }
 
     /// `Patch::collect` (`Patch.h:163`).
+    ///
+    /// The C++ reads `atom->size` and pushes `size + 8` bytes unconditionally; a slice that does not
+    /// hold them ends the push instead, so a short buffer is refused rather than panicking. The
+    /// caller (`Host.cpp:338-349`) always passes a whole packet, so the two agree there.
     pub fn collect(&self, atom: &[u8]) -> bool {
-        let size = u32::from_ne_bytes(atom[0..4].try_into().unwrap()) as usize;
-        self.output.push(&atom[..size + 8])
+        let size = match atom.get(0..4) {
+            Some(size) => u32::from_ne_bytes(size.try_into().unwrap()) as usize,
+            None => return false,
+        };
+        match atom.get(..size + 8) {
+            Some(packet) => self.output.push(packet),
+            None => false,
+        }
     }
 
     /// `Patch::service` (`Patch.h:164`).

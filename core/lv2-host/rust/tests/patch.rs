@@ -77,9 +77,10 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     out
 });
 
-/// The bundle the oracle loads: tests/manifest.ttl.in with its @-variables filled as
-/// tests/CMakeLists.txt fills them, and tests/fixture.ttl unchanged.
-static BUNDLE: LazyLock<PathBuf> = LazyLock::new(|| {
+/// A bundle the oracle loads: tests/manifest.ttl.in with its @-variables filled as
+/// tests/CMakeLists.txt fills them, and tests/fixture.ttl with `extra` appended. The default bundle
+/// is the fixture unchanged.
+fn bundle(extra: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // CMake's CMAKE_SHARED_MODULE_SUFFIX is .so on macOS and Linux and .dll on Windows; Rust's
@@ -89,13 +90,24 @@ static BUNDLE: LazyLock<PathBuf> = LazyLock::new(|| {
     std::fs::create_dir_all(&bundle).expect("the bundle directory");
     let manifest_ttl = std::fs::read_to_string(manifest.join("../tests/manifest.ttl.in")).expect("reads tests/manifest.ttl.in");
     std::fs::write(bundle.join("manifest.ttl"), manifest_ttl.replace("@CMAKE_SHARED_MODULE_SUFFIX@", suffix)).expect("writes the bundle's manifest.ttl");
-    std::fs::copy(manifest.join("../tests/fixture.ttl"), bundle.join("fixture.ttl")).expect("copies tests/fixture.ttl");
+    let fixture = std::fs::read_to_string(manifest.join("../tests/fixture.ttl")).expect("reads tests/fixture.ttl");
+    std::fs::write(bundle.join("fixture.ttl"), format!("{fixture}{extra}")).expect("writes the bundle's fixture.ttl");
     bundle
+}
+
+static BUNDLE: LazyLock<PathBuf> = LazyLock::new(|| bundle(""));
+
+/// A bundle with a third writable property, typed Path by this RDF. The fixture's own two writable
+/// properties are Float and String, so a FilePath value fails the type check on both sides before
+/// request's Path arm runs; the C++ constructor reads this property's type from the bundle and the
+/// Rust side takes it from the oracle's own `properties` output.
+static PATH_BUNDLE: LazyLock<PathBuf> = LazyLock::new(|| {
+    bundle("\n@prefix patch: <http://lv2plug.in/ns/ext/patch#> .\n<urn:oscairn:test:state> patch:writable <urn:oscairn:test:file> .\n<urn:oscairn:test:file> rdfs:range atom:Path; rdfs:label \"File\" .\n")
 });
 
-/// The oracle's output for `script` on stdin.
-fn run_oracle(script: &str) -> String {
-    let mut child = Command::new(&*ORACLE).arg(&*BUNDLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
+/// The oracle's output for `script` on stdin, with the bundle at `bundle`.
+fn run_oracle(bundle: &std::path::Path, script: &str) -> String {
+    let mut child = Command::new(&*ORACLE).arg(bundle).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
     let mut stdin = child.stdin.take().expect("the oracle's stdin");
     let script = script.to_string();
     let writer = std::thread::spawn(move || {
@@ -249,9 +261,9 @@ fn object(otype: u32, fields: &[(u32, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// The same script through both, every result compared.
-fn compare(script: &str) {
+fn compare(bundle: &std::path::Path, script: &str) {
     let script = format!("properties\n{script}");
-    let expected = run_oracle(&script);
+    let expected = run_oracle(bundle, &script);
     let actual = run_rust(&parse_properties(&expected), &script);
     assert_eq!(expected, actual, "the patch:\n--- C++\n{expected}\n--- Rust\n{actual}");
 }
@@ -265,7 +277,7 @@ fn the_patch_matches_the_cpp_for_requests() {
     let bundle = BUNDLE.display();
     let text = "x".repeat(2048);
     let too_long = "y".repeat(2049);
-    compare(&format!(
+    compare(&BUNDLE, &format!(
         "port 4096\n\
          request urn:oscairn:test:value g\npop\npending\n\
          request urn:oscairn:test:value b 1\npop\n\
@@ -304,6 +316,26 @@ fn the_patch_matches_the_cpp_for_requests() {
 }
 
 #[test]
+fn the_patch_matches_the_cpp_for_path_requests() {
+    let file = PATH_BUNDLE.join("fixture.ttl");
+    let missing = PATH_BUNDLE.join("missing.txt");
+    let file = file.display();
+    let missing = missing.display();
+    let bundle = PATH_BUNDLE.display();
+    compare(&PATH_BUNDLE, &format!(
+        "port 4096\n\
+         request urn:oscairn:test:file g\npop\n\
+         request urn:oscairn:test:file P {file}:{file}\npop\n\
+         request urn:oscairn:test:file P {missing}:{missing}\n\
+         request urn:oscairn:test:file P {bundle}:{bundle}\n\
+         request urn:oscairn:test:file s 5:hello\n\
+         request urn:oscairn:test:file P {bundle}:{bundle}\n\
+         request urn:oscairn:test:file P {file}:{file}\npop\n\
+         port 4096\n",
+    ));
+}
+
+#[test]
 fn the_patch_matches_the_cpp_for_the_queue() {
     let mut script = String::new();
     for _ in 0..33 {
@@ -314,7 +346,7 @@ fn the_patch_matches_the_cpp_for_the_queue() {
         script.push_str("pop\n");
     }
     script.push_str("pending\npop\nclear\npending\npop\n");
-    compare(&script);
+    compare(&BUNDLE, &script);
 }
 
 #[test]
@@ -359,10 +391,10 @@ fn the_patch_matches_the_cpp_for_collected_sets() {
     let put = object(PUT, &[(BODY, object(BLANK, &[(value, atom(FLOAT, &2.5f32.to_bits().to_ne_bytes()))]))]);
     let bad_body = object(PUT, &[(BODY, atom(STRING, b"a\0"))]);
     script.push_str(&format!("collect {}\nservice\nvalue urn:oscairn:test:value\nclear\ncollect {}\nservice\nvalue urn:oscairn:test:value\n", hex(&put), hex(&bad_body)));
-    compare(&script);
+    compare(&BUNDLE, &script);
 }
 
 #[test]
 fn the_patch_matches_the_cpp_for_one_request() {
-    compare("request urn:oscairn:test:value g\npending\npop\n");
+    compare(&BUNDLE, "request urn:oscairn:test:value g\npending\npop\n");
 }

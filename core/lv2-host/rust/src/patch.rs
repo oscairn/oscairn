@@ -211,6 +211,20 @@ fn bytes<T: Copy>(values: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), std::mem::size_of_val(values)) }
 }
 
+/// The bytes of a canonical path, as the C++'s `std::filesystem::path::string()` returns them
+/// (`Patch.h:146`): the native narrow encoding, which need not be UTF-8.
+#[cfg(unix)]
+fn path_bytes(path: &std::path::Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+/// The bytes of a canonical path on a platform whose paths are not a byte string.
+#[cfg(not(unix))]
+fn path_bytes(path: &std::path::Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
+
 /// `lv2_atom_forge` writing into a fixed buffer (`forge.h`): the same `raw`/`pad`/`write` sequence,
 /// the same 64-bit padding and the same `size` updates, so the bytes are the C++'s.
 struct Forge<'a> {
@@ -525,17 +539,18 @@ impl Patch {
                             _ => valid = false,
                         }
                     }
+                    let mut bytes = Vec::new();
                     if valid {
                         match std::fs::canonicalize(&text) {
                             Ok(path) => {
-                                text = path.to_string_lossy().into_owned();
-                                valid = text.len() <= 2048;
+                                bytes = path_bytes(&path);
+                                valid = bytes.len() <= 2048;
                             }
                             Err(_) => valid = false,
                         }
                     }
                     if valid {
-                        forge.typed_string(self.types_[6], text.as_bytes());
+                        forge.typed_string(self.types_[6], &bytes);
                     }
                 }
             }
@@ -698,4 +713,19 @@ fn fields<'a>(atom: &'a [u8], mut visit: impl FnMut(u32, &'a [u8])) -> bool {
         remaining -= total;
     }
     true
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The C++'s `path.string()` (`Patch.h:146`) keeps a canonical path's native bytes, which need
+    /// not be UTF-8; `to_string_lossy` would replace them.
+    #[cfg(unix)]
+    #[test]
+    fn path_bytes_keeps_a_non_utf8_path() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"a\xffb"));
+        assert_eq!(path_bytes(&path), b"a\xffb");
+        assert_ne!(path_bytes(&path), path.to_string_lossy().as_bytes());
+    }
 }

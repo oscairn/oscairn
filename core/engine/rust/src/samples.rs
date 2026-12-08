@@ -329,8 +329,8 @@ mod tests {
             Case::Unh("0123456789abcdef".repeat(4)),
         ];
         // unhex's edges the oracle survives: uppercase and mixed-case digits (both std::stoi and
-        // from_str_radix take them), and every byte value 00..ff once, so hex's nibble table is fed
-        // all 256 entries.
+        // from_str_radix take them), and every byte value 00..ff once, so the first 32 bytes
+        // (00..1f) feed hex's nibble table every index.
         cases.push(Case::Unh("A".repeat(64)));
         cases.push(Case::Unh("0123456789ABCDEF".repeat(4)));
         cases.push(Case::Unh((0..=255u8).map(|b| format!("{b:02x}")).collect()));

@@ -10,6 +10,7 @@
 // duplicate and zero-length chunks, tags that run past the end, text that is not UTF-8, and files that
 // are only a header. The extractor writes nothing, so the folder the inputs are in is compared before
 // and after.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use oscairn_package::extract::extract;
 use std::path::{Path, PathBuf};
@@ -25,32 +26,14 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     std::fs::create_dir_all(&target).expect("the target directory");
     let out = target.join("extract-oracle");
     let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0"])
-        .arg("-I")
-        .arg(&stub)
-        .arg(&source)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(
-        built.status.success(),
-        "the oracle does not build:\n{}{}",
-        String::from_utf8_lossy(&built.stdout),
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = Command::new(cxx).args(["-std=c++20", "-O0"]).arg("-I").arg(&stub).arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
+    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     out
 });
 
 /// What the C++ answers for `path`: whether it answered, and its stdout.
 fn oracle(path: &Path) -> (bool, Vec<u8>) {
-    let out = Command::new(&*ORACLE)
-        .args(["--extract", "audio"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .expect("runs the oracle");
+    let out = Command::new(&*ORACLE).args(["--extract", "audio"]).arg(path).stdin(Stdio::null()).output().expect("runs the oracle");
     (out.status.success(), out.stdout)
 }
 
@@ -58,14 +41,7 @@ fn oracle(path: &Path) -> (bool, Vec<u8>) {
 fn compare(path: &Path) {
     let (ok, want) = oracle(path);
     let got = extract("audio", path);
-    assert_eq!(
-        ok,
-        got.is_ok(),
-        "{}: the C++ answered {} and the Rust {:?}",
-        path.display(),
-        ok,
-        got
-    );
+    assert_eq!(ok, got.is_ok(), "{}: the C++ answered {} and the Rust {:?}", path.display(), ok, got);
     if let Ok(got) = got {
         assert!(
             got == want,
@@ -216,9 +192,8 @@ fn tree(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
             if path.is_dir() {
                 stack.push(path);
             } else {
-                let (size, modified) = std::fs::metadata(&path)
-                    .map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)))
-                    .unwrap_or((0, std::time::UNIX_EPOCH));
+                let (size, modified) =
+                    std::fs::metadata(&path).map(|m| (m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH))).unwrap_or((0, std::time::UNIX_EPOCH));
                 out.push((path, size, modified));
             }
         }
@@ -337,11 +312,7 @@ fn the_rust_port_answers_what_the_cpp_does() {
     // An extractor it does not have: both refuse.
     let path = scratch.file("a/one.wav", &wav("One", &audio));
     assert!(extract("nope", &path).is_err(), "the Rust refuses an extractor it does not have");
-    let out = Command::new(&*ORACLE)
-        .args(["--extract", "nope"])
-        .arg(&path)
-        .output()
-        .expect("runs the oracle");
+    let out = Command::new(&*ORACLE).args(["--extract", "nope"]).arg(&path).output().expect("runs the oracle");
     assert!(!out.status.success(), "the C++ refuses an extractor it does not have");
 
     // Nothing is written: the extractor reads, so the folder is as it was.

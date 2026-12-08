@@ -10,12 +10,13 @@
 //
 // The C++ reader's log window and turn acceleration read the real steady clock. The differential
 // streams keep the C++ deterministic: at most ten unknown messages (so every one is logged, never the
-// "after N not shown" suffix), and an encoder's navigation turns alternate direction (so the real-clock
-// acceleration never applies; it is already ported and checked in tests/panel.rs). The 11th-and-later
-// unknown path and the suffix are tested on the Rust alone below, with `now` stepping across a second,
-// following panel_reader.cpp's `PanelReader::bytes` (the `logged_`/`hidden_`/`window_` lines).
+// "after N not shown" suffix), and an encoder's navigation turns alternate direction, except for one
+// stream of two turns the same way, which the C++ reader needs microseconds to read and so takes
+// inside its 50 ms kTurnFastGap, as the Rust's zero gap does. The 11th-and-later unknown path and the
+// suffix are tested on the Rust alone below, with `now` stepping across a second, following
+// panel_reader.cpp's `PanelReader::bytes` (the `logged_`/`hidden_`/`window_` lines).
 
-use oscairn_fantom_link::{Action, Control, Field, Kind, Navigation, PanelEvent, PanelMap, PanelStream, Part};
+use oscairn_fantom_link::{Action, Control, Field, Kind, Navigation, PanelEvent, PanelMap, PanelStream, Part, StreamStats};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -391,7 +392,7 @@ fn the_panel_stream_reads_the_same_streams_as_the_cpp() {
 
     // Every stream is a list of writes; the Rust side feeds each write to `bytes` in turn, the oracle
     // gets their concatenation. At most ten unknown messages a stream, so the C++'s per-second log is
-    // not timing-dependent; an encoder's turns alternate, so the real-clock acceleration never applies.
+    // not timing-dependent; an encoder's turns alternate, except for the same-direction pair below.
     let mut streams: Vec<Vec<Vec<u8>>> = Vec::new();
 
     // An empty stream.
@@ -433,6 +434,11 @@ fn the_panel_stream_reads_the_same_streams_as_the_cpp() {
         }
         streams.push(vec![stream.into_iter().flatten().collect::<Vec<u8>>()]);
     }
+    // An encoder's navigation turns twice the same way: the second follows the first inside the C++'s
+    // 50 ms kTurnFastGap (the reader needs microseconds for eight bytes) and the Rust's zero gap, so
+    // both step four. This is the stream that shows the `turns_.steps` call (panel_reader.cpp's
+    // `PanelReader::bytes`, the `turns_.steps` line); the alternating stream above steps one either way.
+    streams.push(vec![vec![encoder_msg(1).to_vec(), encoder_msg(1).to_vec()].into_iter().flatten().collect::<Vec<u8>>()]);
     // Unknown ids: no more than ten in a stream.
     {
         let mut stream: Vec<u8> = Vec::new();
@@ -485,8 +491,10 @@ fn the_panel_stream_limits_the_unknown_log_to_ten_a_second() {
     let map = parse_map(&run("map", &[]));
     // Eleven unknown messages in one second: the first ten are logged, the eleventh is hidden.
     let mut stream = PanelStream::new();
-    // A kind the map does not list (0), an id no control has (1023): unknown, and its last byte 0x00,
-    // not 0xFF (bit 7 set would be a start byte, and no message would ever complete).
+    // A kind the map does not list (0), unknown whatever its other bytes, and its last byte 0x00, not
+    // 0xFF (bit 7 set would be a start byte, and no message would ever complete). The id field's bytes
+    // (byte 1's low 7 bits, byte 2's high 3 bits) would read 127, but decode returns before it for an
+    // unknown kind (panel_reader.cpp's `decode`), so the event's id is 0, as the log line says.
     let unknown = [0x80, 0x7F, 0x00, 0x00];
     let mut events = 0;
     for _ in 0..11 {
@@ -494,8 +502,9 @@ fn the_panel_stream_limits_the_unknown_log_to_ten_a_second() {
     }
     assert_eq!(events, 11, "every message reaches the sink");
     assert_eq!(stream.log().len(), 10, "ten lines in the first second: {}", stream.log().len());
+    assert!(stream.log()[0].contains("id 0"), "the unknown message's id is 0: {}", stream.log()[0]);
     assert!(!stream.log()[9].contains("not shown"), "the tenth line has no suffix: {}", stream.log()[9]);
-    let s = stream.stats();
+    let s: StreamStats = stream.stats();
     assert_eq!((s.messages, s.unknown), (11, 11), "eleven messages, eleven unknown");
 
     // The next second: the window resets, the next unknown is logged with " after 1 not shown", and the

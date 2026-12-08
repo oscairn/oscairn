@@ -1291,4 +1291,4 @@ impl TurnAcceleration {
 }
 
 mod panel_stream;
-pub use panel_stream::PanelStream;
+pub use panel_stream::{PanelStream, StreamStats};

@@ -120,12 +120,13 @@ namespace
                 off += size_t(w);
             }
             ::close(fds[1]);
-            // The reader returns when the pipe ends, but it may not have been scheduled yet: the poll
-            // below must not mistake "not run" for "done". Wait until the counts stop changing for a
-            // stretch in which the reader has also had time to run (50 ms), so the vectors and counts
-            // are final.
+            // The reader returns when the pipe ends, but it may not have been scheduled yet: the wait
+            // below must not mistake "not run" for "done". Wait until the counts stop changing for two
+            // consecutive 50 ms windows, so a reader descheduled past one window is still waited for.
+            // The destructor joins the reader at the block's end, so the counts are final.
             stats = reader.stats();
             auto quiet = std::chrono::steady_clock::now();
+            int still = 0;
             for(;;)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -133,12 +134,17 @@ namespace
                 const auto at = std::chrono::steady_clock::now();
                 if(now.messages == stats.messages && now.skipped == stats.skipped && now.unknown == stats.unknown)
                 {
-                    if(at - quiet >= std::chrono::milliseconds(50)) break;
+                    if(at - quiet >= std::chrono::milliseconds(50))
+                    {
+                        quiet = at;
+                        if(++still == 2) break;
+                    }
                 }
                 else
                 {
                     stats = now;
                     quiet = at;
+                    still = 0;
                 }
             }
             stats = reader.stats();

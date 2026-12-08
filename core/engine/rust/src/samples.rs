@@ -338,6 +338,12 @@ mod tests {
             Case::Unh("a".repeat(64)),
             Case::Unh("0123456789abcdef".repeat(4)),
         ];
+        // unhex's edges the oracle survives: uppercase and mixed-case digits (both std::stoi and
+        // from_str_radix take them), and every byte value 00..ff once, so hex's nibble table is fed
+        // all 256 entries.
+        cases.push(Case::Unh("A".repeat(64)));
+        cases.push(Case::Unh("0123456789ABCDEF".repeat(4)));
+        cases.push(Case::Unh((0..=255u8).map(|b| format!("{b:02x}")).collect()));
 
         // At least 200 generated hostile inputs: bad lengths, uppercase, non-hex, embedded control
         // characters and NUL, separators, absolute paths, "..", and very long strings.
@@ -383,7 +389,8 @@ mod tests {
         cases.push(Case::St(i32::MAX));
         // Header, trailer lengths, and trailers over generated entries.
         cases.push(Case::Hdr);
-        for count in [0u64, 1, 2, 3, 7, 100000] {
+        // The page boundary: 72 entries need exactly one page (32 + 56*72 + 32 = 4096), 73 need two.
+        for count in [0u64, 1, 2, 3, 7, 72, 73, 100000] {
             cases.push(Case::Tl(count));
         }
         for _ in 0..220 {

@@ -51,7 +51,12 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
     let include = std::env::var("OSCAIRN_LV2_INCLUDE").unwrap_or_default();
     let lib = std::env::var_os("OSCAIRN_LV2_LIB").map_or_else(
-        || include.split('|').find(|dir| !dir.is_empty()).map_or_else(String::new, |dir| PathBuf::from(dir).parent().unwrap().join("lib").to_string_lossy().into_owned()),
+        || {
+            include
+                .split('|')
+                .find(|dir| !dir.is_empty())
+                .map_or_else(String::new, |dir| PathBuf::from(dir).parent().unwrap().join("lib").to_string_lossy().into_owned())
+        },
         |lib| lib.to_string_lossy().into_owned(),
     );
     let built = Command::new(cxx)
@@ -277,8 +282,10 @@ fn the_patch_matches_the_cpp_for_requests() {
     let bundle = BUNDLE.display();
     let text = "x".repeat(2048);
     let too_long = "y".repeat(2049);
-    compare(&BUNDLE, &format!(
-        "port 4096\n\
+    compare(
+        &BUNDLE,
+        &format!(
+            "port 4096\n\
          request urn:oscairn:test:value g\npop\npending\n\
          request urn:oscairn:test:value b 1\npop\n\
          request urn:oscairn:test:value i -7\npop\n\
@@ -312,7 +319,8 @@ fn the_patch_matches_the_cpp_for_requests() {
          port 88\nrequest urn:oscairn:test:value b 1\npop\n\
          port 87\nrequest urn:oscairn:test:value b 1\n\
          port 4096\n",
-    ));
+        ),
+    );
 }
 
 #[test]
@@ -322,8 +330,10 @@ fn the_patch_matches_the_cpp_for_path_requests() {
     let file = file.display();
     let missing = missing.display();
     let bundle = PATH_BUNDLE.display();
-    compare(&PATH_BUNDLE, &format!(
-        "port 4096\n\
+    compare(
+        &PATH_BUNDLE,
+        &format!(
+            "port 4096\n\
          request urn:oscairn:test:file g\npop\n\
          request urn:oscairn:test:file P {file}:{file}\npop\n\
          request urn:oscairn:test:file P {missing}:{missing}\n\
@@ -332,7 +342,8 @@ fn the_patch_matches_the_cpp_for_path_requests() {
          request urn:oscairn:test:file P {bundle}:{bundle}\n\
          request urn:oscairn:test:file P {file}:{file}\npop\n\
          port 4096\n",
-    ));
+        ),
+    );
 }
 
 #[test]
@@ -390,7 +401,11 @@ fn the_patch_matches_the_cpp_for_collected_sets() {
     // A Put whose body is an object, and one whose body is the wrong type.
     let put = object(PUT, &[(BODY, object(BLANK, &[(value, atom(FLOAT, &2.5f32.to_bits().to_ne_bytes()))]))]);
     let bad_body = object(PUT, &[(BODY, atom(STRING, b"a\0"))]);
-    script.push_str(&format!("collect {}\nservice\nvalue urn:oscairn:test:value\nclear\ncollect {}\nservice\nvalue urn:oscairn:test:value\n", hex(&put), hex(&bad_body)));
+    script.push_str(&format!(
+        "collect {}\nservice\nvalue urn:oscairn:test:value\nclear\ncollect {}\nservice\nvalue urn:oscairn:test:value\n",
+        hex(&put),
+        hex(&bad_body)
+    ));
     compare(&BUNDLE, &script);
 }
 

@@ -202,7 +202,16 @@ impl ForgeUris {
         map(LV2_ATOM__URI);
         map(LV2_ATOM__URID);
         let vector = map(LV2_ATOM__Vector);
-        ForgeUris { object, vector, bool_: urids.urid(LV2_ATOM__Bool), int: urids.urid(LV2_ATOM__Int), long: urids.urid(LV2_ATOM__Long), float: urids.urid(LV2_ATOM__Float), double: urids.urid(LV2_ATOM__Double), urid: urids.urid(LV2_ATOM__URID) }
+        ForgeUris {
+            object,
+            vector,
+            bool_: urids.urid(LV2_ATOM__Bool),
+            int: urids.urid(LV2_ATOM__Int),
+            long: urids.urid(LV2_ATOM__Long),
+            float: urids.urid(LV2_ATOM__Float),
+            double: urids.urid(LV2_ATOM__Double),
+            urid: urids.urid(LV2_ATOM__URID),
+        }
     }
 }
 
@@ -410,7 +419,9 @@ impl Patch {
         let blank_ = urids.urid(LV2_ATOM__Blank);
         let urid_ = urids.urid(LV2_ATOM__URID);
         let mut types_ = [0u32; 7];
-        for (i, uri) in [LV2_ATOM__Bool, LV2_ATOM__Int, LV2_ATOM__Long, LV2_ATOM__Float, LV2_ATOM__Double, LV2_ATOM__String, LV2_ATOM__Path].into_iter().enumerate() {
+        for (i, uri) in
+            [LV2_ATOM__Bool, LV2_ATOM__Int, LV2_ATOM__Long, LV2_ATOM__Float, LV2_ATOM__Double, LV2_ATOM__String, LV2_ATOM__Path].into_iter().enumerate()
+        {
             types_[i] = urids.urid(uri);
         }
         let mut entries = Vec::with_capacity(properties.len());
@@ -531,7 +542,7 @@ impl Patch {
                     }
                 }
                 PropertyValue::Path(v) => {
-                    let mut text = v.value.clone();
+                    let text = v.value.clone();
                     valid = text.len() <= 2048 && !text.as_bytes().contains(&0);
                     if valid {
                         match std::fs::metadata(&text) {
@@ -650,9 +661,7 @@ impl Patch {
                         continue;
                     }
                 };
-                if u32::from_ne_bytes(property[4..8].try_into().unwrap()) != self.urid_
-                    || u32::from_ne_bytes(property[0..4].try_into().unwrap()) != 4
-                {
+                if u32::from_ne_bytes(property[4..8].try_into().unwrap()) != self.urid_ || u32::from_ne_bytes(property[0..4].try_into().unwrap()) != 4 {
                     errors += 1;
                     continue;
                 }
@@ -662,7 +671,8 @@ impl Patch {
                 }
             } else if otype == self.put_
                 && body.is_some()
-                && (u32::from_ne_bytes(body.unwrap()[4..8].try_into().unwrap()) == self.object_ || u32::from_ne_bytes(body.unwrap()[4..8].try_into().unwrap()) == self.blank_)
+                && (u32::from_ne_bytes(body.unwrap()[4..8].try_into().unwrap()) == self.object_
+                    || u32::from_ne_bytes(body.unwrap()[4..8].try_into().unwrap()) == self.blank_)
             {
                 let body = body.unwrap();
                 if !fields(body, |key, v| {

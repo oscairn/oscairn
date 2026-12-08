@@ -192,8 +192,9 @@ int main( int argc, char** argv )
                 done += size_t( w );
             }
         }
-        // The counts stop changing: every frame has been read and routed.
-        auto quiet = [&] { std::lock_guard l( lock ); const auto s = reader.stats(); return s.messages + s.stale + s.unknown; };
+        // The counts stop changing: every frame has been read and routed (`frames` includes the status
+        // and zone frames `frame` drops, and is stored after `parser_.feed` has returned).
+        auto quiet = [&] { std::lock_guard l( lock ); const auto s = reader.stats(); return s.frames + s.messages + s.stale + s.unknown; };
         auto still = [&]( uint64_t& last, unsigned& same ) { const auto n = quiet(); if( n == last ) { if( ++same >= 40 ) return true; } else { same = 0; last = n; } return false; };
         uint64_t last = quiet();
         unsigned same = 0;

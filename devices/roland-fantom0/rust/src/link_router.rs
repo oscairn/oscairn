@@ -66,8 +66,8 @@ impl LinkRouter {
     /// window. Every message is passed to `message` by input (an index into `SOURCES`).
     pub fn frame(&mut self, f: &Frame, settling: bool, now: Duration, mut message: impl FnMut(usize, &[u8])) {
         let source = SOURCES.iter().position(|&s| s == f.from());
-        // The long frame of kind 9 from 0xE1 (the sound engine's status) is dropped in the C++ reader's
-        // `run` before `frame` is called; a long frame is never unknown there.
+        // `BmcLinkReader::frame` drops the long frame of kind 9 from 0xE1 (the sound engine's status);
+        // any other long frame that reaches it is counted unknown and logged with its length below.
         if f.is_long && f.kind() == 9 && f.from() == 0xE1 {
             return; // the sound engine's status
         }

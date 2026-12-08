@@ -307,9 +307,9 @@ fn the_patch_matches_the_cpp_for_requests() {
          request urn:oscairn:test:value f ff800000\n\
          request urn:oscairn:test:value d 7ff8000000000000\n\
          request urn:oscairn:test:value d 7ff0000000000000\n\
-         request urn:oscairn:test:value s 2048:{text}\npop\n\
-         request urn:oscairn:test:value s 2049:{too_long}\n\
-         request urn:oscairn:test:value s 3:a\0b\n\
+         request urn:oscairn:test:text s 2048:{text}\npop\n\
+         request urn:oscairn:test:text s 2049:{too_long}\n\
+         request urn:oscairn:test:text s 3:a\0b\n\
          request urn:oscairn:test:text s 0:\npop\n\
          request urn:oscairn:test:value P {missing}:{missing}\n\
          request urn:oscairn:test:value P {bundle}:{bundle}\n\

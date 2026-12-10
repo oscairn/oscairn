@@ -1289,3 +1289,83 @@ impl TurnAcceleration {
         direction.wrapping_mul(if fast { TURN_FAST_STEPS } else { 1 })
     }
 }
+
+// The engine's device readers (devices/roland-fantom0/src/DeviceReaders.cpp), the logic the C++ still
+// runs (DeviceReaders.cpp calls the link, the panel and the map ported above): the keyboard's inputs and
+// the panel lamps' resolution. The thread, socket and env-var glue (openPanel, openKeyboard,
+// openInputKeys) stays C++; tests/device_readers.rs feeds the same inputs to both (tests/
+// device_readers_oracle.cpp). Nothing here touches a device.
+
+/// The keyboard's MIDI inputs, in order (DeviceReaders.cpp's `keyboardInputs`): each one's name
+/// (`input_name`) and the key its source number is kept by, "bmc:%x" as the C++'s `snprintf`.
+pub fn keyboard_inputs() -> Vec<(String, String)> {
+    (0..SOURCES.len()).map(|i| (input_name(i), format!("bmc:{:x}", SOURCES[i]))).collect()
+}
+
+/// One lamp a control set asks for (control.h's `Control::Lamp`): a control by name, or a lamp by
+/// number; on/off, a level 0-255, or a color's three levels.
+#[derive(Clone, Debug, Default)]
+pub struct LampSet {
+    pub control: String,
+    pub number: Option<u16>,
+    pub on: bool,
+    pub level: Option<u8>,
+    pub color: Option<[u8; 3]>,
+}
+
+/// A control set resolved against the panel map (DeviceReaders.cpp's `panelLamps`): the lamp numbers and
+/// levels to send, and the controls the map has no lamp for. A control's `lamp` is named; its `lamps` by
+/// color (red, green, blue) turn a color into those components' levels; a control with no colored lamp of
+/// a color leaves it alone and, if none of the three is set, is unknown. A level is the lamp's own, else
+/// on/off is 150 and 0; a lamp by number is sent as it is, a control by name needs the map's `lamp`.
+pub fn resolve_lamps(map: &PanelMap, set: &[LampSet]) -> (Vec<(u16, u8)>, Vec<String>) {
+    let mut named: HashMap<&str, u16> = HashMap::new();
+    let mut colors: HashMap<&str, [u16; 3]> = HashMap::new();
+    for c in &map.controls {
+        if let Some(lamp) = c.lamp {
+            named.insert(&c.control, lamp);
+        }
+        let mut rgb = [UNKNOWN, UNKNOWN, UNKNOWN];
+        if let Some(r) = c.lamps.get("red") {
+            rgb[0] = *r;
+        }
+        if let Some(g) = c.lamps.get("green") {
+            rgb[1] = *g;
+        }
+        if let Some(b) = c.lamps.get("blue") {
+            rgb[2] = *b;
+        }
+        colors.insert(&c.control, rgb);
+    }
+    let mut numbers = Vec::new();
+    let mut unknown = Vec::new();
+    for l in set {
+        if let Some(color) = l.color {
+            match colors.get(l.control.as_str()) {
+                None => unknown.push(l.control.clone()),
+                Some(rgb) => {
+                    let mut any = false;
+                    for i in 0..3 {
+                        if rgb[i] != UNKNOWN {
+                            any = true;
+                            numbers.push((rgb[i], color[i]));
+                        }
+                    }
+                    if !any {
+                        unknown.push(l.control.clone());
+                    }
+                }
+            }
+            continue;
+        }
+        let level = l.level.unwrap_or(if l.on { 150 } else { 0 });
+        if let Some(n) = l.number {
+            numbers.push((n, level));
+        } else if let Some(&n) = named.get(l.control.as_str()) {
+            numbers.push((n, level));
+        } else {
+            unknown.push(l.control.clone());
+        }
+    }
+    (numbers, unknown)
+}

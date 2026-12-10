@@ -40,6 +40,12 @@ set_tests_properties(engine-bmc-link PROPERTIES TIMEOUT 30)
 add_test(NAME devices-bmc-link-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
     --target-dir "${CMAKE_CURRENT_BINARY_DIR}/bmc-link-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
 set_tests_properties(devices-bmc-link-rust PROPERTIES TIMEOUT 300)
+# The device readers' Rust port (issue #23): keyboardInputs() and panelLamps()'s resolution, run against
+# the C++ above (tests/device_readers_oracle.cpp, which the test builds itself; the oracle opens its
+# keyboard reader on a pty, nothing touches a real device).
+add_test(NAME devices-device-readers-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/device-readers-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set_tests_properties(devices-device-readers-rust PROPERTIES TIMEOUT 300)
 
 # A control set's lamps at the device (issue 345, item 3): the engine's lamp host for the FANTOM
 # (DeviceReaders.h's panelLamps) through a real keyboard reader on a pty in place of /dev/ttyGS0,

@@ -85,6 +85,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(devices-input-keys PROPERTIES TIMEOUT 30)
 endif()
 
+# The gpio keys' Rust port (issue #23): the same byte stream through both, every control played
+# compared (tests/input_keys_oracle.cpp, which the test builds itself; nothing opens a device). Off
+# Linux the oracle builds against tests/keys_shim/linux/input.h; on Linux the system header.
+add_test(NAME devices-input-keys-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/input-keys-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set_tests_properties(devices-input-keys-rust PROPERTIES TIMEOUT 300)
+
 if(OSCAIRN_ROLAND_FANTOM0)
     # The engine's panel and keys (hosts/audio's DeviceReaders.h).
     add_library(oscairn_roland_fantom0 STATIC src/DeviceReaders.cpp src/BmcLink.cpp)

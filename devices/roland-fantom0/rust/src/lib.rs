@@ -1289,3 +1289,10 @@ impl TurnAcceleration {
         direction.wrapping_mul(if fast { TURN_FAST_STEPS } else { 1 })
     }
 }
+
+// The gpio keys' reader (InputKeys.h's `InputKeys`), ported from devices/roland-fantom0/src/
+// InputKeys.cpp. The C++ stays in the engine (DeviceReaders.cpp calls it); tests/input_keys.rs feeds
+// the same byte stream to both (tests/input_keys_oracle.cpp). Nothing here touches a device: a
+// reader is fed byte slices.
+mod input_keys;
+pub use input_keys::{Reader as KeyReader, EVENT_SIZE as KEY_EVENT_SIZE};

@@ -1,0 +1,564 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Oscairn's metadata extractors (RFC 0023 step 4), as `oscairn-plugin-scan --extract <extractor>
+//! <file>` answers them: one JSON object, `{"identity": <SHA-256 hex>, "fields": {...}}`.
+//! This is the Rust port of core/plugin-host/src/extract.cpp and its Extract.h; the C++ stays in
+//! use (core/plugin-host/src/scan.cpp calls it) and tests/extract.rs compares the two on every
+//! input the C++ tests use and on generated hostile files.
+//!
+//! Untrusted input: every read is bounded by the file's size, every length is checked before it is
+//! used, and nothing here panics or writes. The limits are the C++'s, each noted where it is used.
+//! The port is statement by statement, so it slices and indexes as the C++ does; the checks that
+//! bound each one are the C++'s, and the differential (tests/extract.rs) is what holds it to them.
+#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+/// The file, read only where asked and never past its end (extract.cpp:21-40).
+struct File_ {
+    file: File,
+    size: u64,
+}
+
+impl File_ {
+    fn open(path: &Path) -> Result<File_, String> {
+        let file = File::open(path).map_err(|_| "cannot read the file".to_owned())?;
+        let size = file.metadata().map_err(|_| "cannot read the file".to_owned())?.len();
+        Ok(File_ { file, size })
+    }
+
+    fn read(&mut self, at: u64, n: u64) -> Result<Vec<u8>, String> {
+        if at > self.size || n > self.size - at {
+            return Err("the file ends early".to_owned());
+        }
+        let mut out = vec![0u8; n as usize];
+        self.file.seek(SeekFrom::Start(at)).map_err(|_| "cannot read the file".to_owned())?;
+        self.file.read_exact(&mut out).map_err(|_| "cannot read the file".to_owned())?;
+        Ok(out)
+    }
+}
+
+// extract.cpp:41-43. `at + n` is checked, not wrapped: a length that would wrap is refused.
+fn le(s: &[u8], at: usize, n: usize) -> Result<u32, String> {
+    if at.checked_add(n).is_none_or(|end| end > s.len()) {
+        return Err("the file ends early".to_owned());
+    }
+    let mut v = 0u32;
+    for i in (0..n).rev() {
+        v = v << 8 | u32::from(s[at + i]);
+    }
+    Ok(v)
+}
+
+fn be(s: &[u8], at: usize, n: usize) -> Result<u32, String> {
+    if at.checked_add(n).is_none_or(|end| end > s.len()) {
+        return Err("the file ends early".to_owned());
+    }
+    let mut v = 0u32;
+    for i in 0..n {
+        v = v << 8 | u32::from(s[at + i]);
+    }
+    Ok(v)
+}
+
+fn syncsafe(s: &[u8], at: usize) -> Result<u32, String> {
+    let v = be(s, at, 4)?;
+    Ok((v & 0x7f) | (v >> 1 & 0x3f80) | (v >> 2 & 0x1fc000) | (v >> 3 & 0xfe00000))
+}
+
+// extract.cpp:45-51.
+fn utf8(out: &mut Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c as u8);
+    } else if c < 0x800 {
+        out.push((0xc0 | c >> 6) as u8);
+        out.push((0x80 | (c & 63)) as u8);
+    } else if c < 0x10000 {
+        out.push((0xe0 | c >> 12) as u8);
+        out.push((0x80 | (c >> 6 & 63)) as u8);
+        out.push((0x80 | (c & 63)) as u8);
+    } else {
+        out.push((0xf0 | c >> 18) as u8);
+        out.push((0x80 | (c >> 12 & 63)) as u8);
+        out.push((0x80 | (c >> 6 & 63)) as u8);
+        out.push((0x80 | (c & 63)) as u8);
+    }
+}
+
+// extract.cpp:52-65.
+fn valid_utf8(s: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < s.len() {
+        let c = s[i];
+        let n = if c < 0x80 {
+            0
+        } else if (0xc2..=0xdf).contains(&c) {
+            1
+        } else if (0xe0..=0xef).contains(&c) {
+            2
+        } else if (0xf0..=0xf4).contains(&c) {
+            3
+        } else {
+            return false;
+        };
+        if i + n >= s.len() + usize::from(n != 0) {
+            return false;
+        }
+        let mut code = if n != 0 { u32::from(c) & (0x3f >> n) } else { u32::from(c) };
+        for k in 1..=n {
+            if s[i + k] & 0xc0 != 0x80 {
+                return false;
+            }
+            code = code << 6 | u32::from(s[i + k] & 63);
+        }
+        if (n == 2 && code < 0x800)
+            || (n == 3 && !(0x10000..=0x10ffff).contains(&code))
+            || (0xd800..=0xdfff).contains(&code)
+        {
+            return false;
+        }
+        i += n + 1;
+    }
+    true
+}
+
+// extract.cpp:66.
+fn latin1(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &c in s {
+        utf8(&mut out, u32::from(c));
+    }
+    out
+}
+
+// extract.cpp:67-82.
+fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < s.len() {
+        let mut c = if big_endian { be(s, i, 2) } else { le(s, i, 2) }.unwrap_or(0);
+        if (0xd800..=0xdbff).contains(&c) && i + 3 < s.len() {
+            let low = if big_endian { be(s, i + 2, 2) } else { le(s, i + 2, 2) }.unwrap_or(0);
+            if (0xdc00..=0xdfff).contains(&low) {
+                c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+                i += 2;
+            }
+        }
+        if c == 0 {
+            break;
+        }
+        if !(0xd800..=0xdfff).contains(&c) {
+            utf8(&mut out, c);
+        }
+    }
+    out
+}
+
+// extract.cpp:83-94: tag text as the library takes it.
+fn text(s: &[u8]) -> Vec<u8> {
+    let s = &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())];
+    let s = if valid_utf8(s) { s.to_vec() } else { latin1(s) };
+    let mut s: Vec<u8> = s.into_iter().filter(|&c| c >= 32 && c != 127).collect();
+    while s.last() == Some(&b' ') {
+        s.pop();
+    }
+    while s.first() == Some(&b' ') {
+        s.remove(0);
+    }
+    if s.len() > 256 {
+        s.truncate(256);
+        while s.last().is_some_and(|&c| c & 0xc0 == 0x80) {
+            s.pop();
+        }
+        if s.last().is_some_and(|&c| c >= 0xc0) {
+            s.pop();
+        }
+    }
+    s
+}
+
+// extract.cpp:95-100.
+fn quote(s: &[u8]) -> Vec<u8> {
+    let mut out = b"\"".to_vec();
+    for &c in s {
+        if c == b'"' || c == b'\\' {
+            out.push(b'\\');
+        }
+        out.push(c);
+    }
+    out.push(b'"');
+    out
+}
+
+#[derive(Default)]
+struct Audio {
+    identity: String,
+    title: Vec<u8>,
+    artist: Vec<u8>,
+    duration: Option<f64>,
+    rate: u32,
+    channels: u32,
+}
+
+// extract.cpp:104-137.
+fn wav(f: &mut File_) -> Result<Audio, String> {
+    let mut a = Audio::default();
+    let mut align = 0u32;
+    let mut data: Option<(u64, u64)> = None;
+    let mut format = false;
+    let mut at = 12u64;
+    let mut n = 0;
+    while at + 8 <= f.size && n < 4096 {
+        let c = f.read(at, 8)?;
+        let id = &c[0..4];
+        let size = u64::from(le(&c, 4, 4)?);
+        let body = at + 8;
+        if id == b"data" {
+            data = Some((body, std::cmp::min(size, f.size - body)));
+        } else if id == b"fmt " && size >= 16 {
+            let b = f.read(body, 16)?;
+            a.channels = le(&b, 2, 2)?;
+            a.rate = le(&b, 4, 4)?;
+            align = le(&b, 12, 2)?;
+            format = true;
+        } else if id == b"LIST" && size >= 4 && size <= u64::from(1u32 << 20) && size <= f.size - body {
+            let b = f.read(body, size)?;
+            if &b[0..4] == b"INFO" {
+                let mut p = 4usize;
+                while p + 8 <= b.len() {
+                    let key = &b[p..p + 4];
+                    let len = le(&b, p + 4, 4)? as usize;
+                    if len > b.len() - p - 8 {
+                        break;
+                    }
+                    if key == b"INAM" {
+                        a.title = text(&b[p + 8..p + 8 + len]);
+                    }
+                    if key == b"IART" {
+                        a.artist = text(&b[p + 8..p + 8 + len]);
+                    }
+                    p += 8 + len + (len & 1);
+                }
+            }
+        }
+        at = body + size + (size & 1);
+        n += 1;
+    }
+    let Some((start, length)) = data else { return Err("not a WAV file it can read".to_owned()) };
+    if !format {
+        return Err("not a WAV file it can read".to_owned());
+    }
+    a.identity = sha256_file(f, start, length)?;
+    if align != 0 && a.rate != 0 {
+        a.duration = Some((length / u64::from(align)) as f64 / f64::from(a.rate));
+    }
+    Ok(a)
+}
+
+// extract.cpp:139-172.
+fn aiff(f: &mut File_) -> Result<Audio, String> {
+    let mut a = Audio::default();
+    let mut frames = 0u32;
+    let mut rate = 0f64;
+    let mut data: Option<(u64, u64)> = None;
+    let mut common = false;
+    let mut at = 12u64;
+    let mut n = 0;
+    while at + 8 <= f.size && n < 4096 {
+        let c = f.read(at, 8)?;
+        let id = &c[0..4];
+        let size = u64::from(be(&c, 4, 4)?);
+        let body = at + 8;
+        let held = std::cmp::min(size, f.size - body);
+        if id == b"COMM" && size >= 18 {
+            let b = f.read(body, 18)?;
+            a.channels = be(&b, 0, 2)?;
+            frames = be(&b, 2, 4)?;
+            let exponent = (be(&b, 8, 2)? & 0x7fff) as i32;
+            let mantissa = (u64::from(be(&b, 10, 4)?) << 32) | u64::from(be(&b, 14, 4)?);
+            rate = if exponent != 0 {
+                mantissa as f64 * 2f64.powi(exponent - 16383 - 63)
+            } else {
+                0.0
+            };
+            common = true;
+        } else if id == b"SSND" && held >= 8 {
+            let offset = be(&f.read(body, 8)?, 0, 4)?;
+            if u64::from(offset) <= held - 8 {
+                data = Some((body + 8 + u64::from(offset), held - 8 - u64::from(offset)));
+            }
+        } else if (id == b"NAME" || id == b"AUTH") && size <= 4096 && size <= f.size - body {
+            let value = text(&f.read(body, size)?);
+            if id == b"NAME" {
+                a.title = value;
+            } else {
+                a.artist = value;
+            }
+        }
+        at = body + size + (size & 1);
+        n += 1;
+    }
+    if !common || data.is_none() {
+        return Err("not an AIFF file it can read".to_owned());
+    }
+    if (1.0..=10000000.0).contains(&rate) {
+        a.rate = rate.round() as u32;
+        a.duration = Some(f64::from(frames) / rate);
+    }
+    let (start, length) = data.unwrap();
+    a.identity = sha256_file(f, start, length)?;
+    Ok(a)
+}
+
+// extract.cpp:174-211: ID3v2 tags at the start; where the audio starts.
+fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
+    let mut at = 0u64;
+    let mut n = 0;
+    while n < 4 && at + 10 <= f.size {
+        let h = f.read(at, 10)?;
+        if &h[0..3] != b"ID3" {
+            break;
+        }
+        let version = h[3];
+        let flags = h[5];
+        let size = u64::from(syncsafe(&h, 6)?);
+        let end = at + 10 + size + if flags & 0x10 != 0 { 10 } else { 0 };
+        if end > f.size {
+            return Err("an ID3 tag runs past the end of the file".to_owned());
+        }
+        if (version == 3 || version == 4) && flags & 0x80 == 0 && size <= u64::from(4u32 << 20) {
+            let tag = f.read(at + 10, size)?;
+            let mut p = 0usize;
+            if flags & 0x40 != 0 {
+                p = if version == 3 {
+                    4 + be(&tag, 0, 4)? as usize
+                } else {
+                    syncsafe(&tag, 0)? as usize
+                };
+            }
+            while p + 10 <= tag.len() && tag[p] != 0 {
+                let id = &tag[p..p + 4];
+                let len = if version == 4 {
+                    syncsafe(&tag, p + 4)? as usize
+                } else {
+                    be(&tag, p + 4, 4)? as usize
+                };
+                if len > tag.len() - p - 10 {
+                    break;
+                }
+                if (id == b"TIT2" || id == b"TPE1") && len >= 1 {
+                    let body = &tag[p + 11..p + 11 + len - 1];
+                    let encoding = tag[p + 10];
+                    let value = if encoding == 0 {
+                        latin1(&body[..body.iter().position(|&c| c == 0).unwrap_or(body.len())])
+                    } else if encoding == 1 && body.len() >= 2 {
+                        utf16(&body[2..], body[0] == 0xfe)
+                    } else if encoding == 2 {
+                        utf16(body, true)
+                    } else {
+                        body.to_vec()
+                    };
+                    let value = text(&value);
+                    if id == b"TIT2" {
+                        a.title = value;
+                    } else {
+                        a.artist = value;
+                    }
+                }
+                p += 10 + len;
+            }
+        }
+        at = end;
+        n += 1;
+    }
+    Ok(at)
+}
+
+// extract.cpp:212-230: tags at the end, which retagging changes. Where the audio ends.
+fn trailing_tags(f: &mut File_, from: u64, a: &mut Audio) -> Result<u64, String> {
+    let mut end = f.size;
+    if end - from >= 128 && f.read(end - 128, 3)? == b"TAG" {
+        let t = f.read(end - 128, 128)?;
+        if a.title.is_empty() {
+            let field = &t[3..33];
+            a.title = text(&latin1(&field[..field.iter().position(|&c| c == 0).unwrap_or(field.len())]));
+        }
+        if a.artist.is_empty() {
+            let field = &t[33..63];
+            a.artist = text(&latin1(&field[..field.iter().position(|&c| c == 0).unwrap_or(field.len())]));
+        }
+        end -= 128;
+    }
+    if end - from >= 32 && f.read(end - 32, 8)? == b"APETAGEX" {
+        let footer = f.read(end - 32, 32)?;
+        let size = u64::from(le(&footer, 12, 4)?)
+            + if le(&footer, 20, 4)? & 0x80000000 != 0 { 32 } else { 0 };
+        if size <= end - from {
+            end -= size;
+        }
+    }
+    Ok(end)
+}
+
+// extract.cpp:232-280.
+fn flac(f: &mut File_, at: u64) -> Result<Audio, String> {
+    let mut a = Audio::default();
+    if f.read(at, 4)? != b"fLaC" {
+        return Err("not a FLAC file".to_owned());
+    }
+    let mut at = at + 4;
+    let mut info = false;
+    for _ in 0..1024 {
+        let h = f.read(at, 4)?;
+        let last = h[0] & 0x80 != 0;
+        let kind = h[0] & 0x7f;
+        let len = u64::from(be(&h, 1, 3)?);
+        if kind == 0 && len >= 34 {
+            let b = f.read(at + 4, 34)?;
+            a.rate = be(&b, 10, 3)? >> 4;
+            a.channels = u32::from((b[12] >> 1) & 7) + 1;
+            let samples = (u64::from(b[13] & 0x0f) << 32) | u64::from(be(&b, 14, 4)?);
+            if a.rate != 0 && samples != 0 {
+                a.duration = Some(samples as f64 / f64::from(a.rate));
+            }
+            info = true;
+        } else if kind == 4 && len <= u64::from(1u32 << 20) {
+            let b = f.read(at + 4, len)?;
+            let mut p = 4 + le(&b, 0, 4)? as usize;
+            let count = le(&b, p, 4)?;
+            p += 4;
+            for i in 0..count {
+                if i >= 4096 {
+                    break;
+                }
+                let n = le(&b, p, 4)? as usize;
+                if n > b.len() - p - 4 {
+                    break;
+                }
+                let entry = &b[p + 4..p + 4 + n];
+                let eq = entry.iter().position(|&c| c == b'=');
+                let key = entry[..eq.unwrap_or(entry.len())].to_ascii_uppercase();
+                if let Some(eq) = eq {
+                    if key == b"TITLE" {
+                        a.title = text(&entry[eq + 1..]);
+                    }
+                    if key == b"ARTIST" {
+                        a.artist = text(&entry[eq + 1..]);
+                    }
+                }
+                p += 4 + n;
+            }
+        }
+        at += 4 + len;
+        if last {
+            break;
+        }
+    }
+    if !info || at > f.size {
+        return Err("a FLAC file with no stream information, or cut short".to_owned());
+    }
+    let mut ignored = Audio::default();
+    let end = trailing_tags(f, at, &mut ignored)?;
+    a.identity = sha256_file(f, at, end - at)?;
+    Ok(a)
+}
+
+// extract.cpp:282-290.
+fn mp3(f: &mut File_, start: u64, mut a: Audio) -> Result<Audio, String> {
+    let end = trailing_tags(f, start, &mut a)?;
+    if end - start < 4 {
+        return Err("not an MP3 file".to_owned());
+    }
+    let sync = f.read(start, 2)?;
+    if sync[0] != 0xff || sync[1] & 0xe0 != 0xe0 {
+        return Err("not an MP3 file".to_owned());
+    }
+    a.identity = sha256_file(f, start, end - start)?;
+    Ok(a)
+}
+
+// extract.cpp:292-315.
+fn audio(path: &Path) -> Result<Vec<u8>, String> {
+    let mut f = File_::open(path)?;
+    if f.size < 12 {
+        return Err("not an audio file it can read".to_owned());
+    }
+    let head = f.read(0, 12)?;
+    let a;
+    if &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE" {
+        a = wav(&mut f)?;
+    } else if &head[0..4] == b"FORM" && (&head[8..12] == b"AIFF" || &head[8..12] == b"AIFC") {
+        a = aiff(&mut f)?;
+    } else {
+        let mut tags = Audio::default();
+        let start = id3(&mut f, &mut tags)?;
+        if start + 4 <= f.size && f.read(start, 4)? == b"fLaC" {
+            a = flac(&mut f, start)?;
+        } else {
+            a = mp3(&mut f, start, tags)?;
+        }
+    }
+    let mut fields: Vec<u8> = Vec::new();
+    #[allow(unused_mut)]
+    let mut add = |fields: &mut Vec<u8>, key: &str, value: Vec<u8>| {
+        if !fields.is_empty() {
+            fields.push(b',');
+        }
+        fields.push(b'"');
+        fields.extend_from_slice(key.as_bytes());
+        fields.extend_from_slice(b"\":");
+        fields.extend_from_slice(&value);
+    };
+    if let Some(duration) = a.duration {
+        if duration >= 0.0 && duration.is_finite() {
+            add(&mut fields, "duration", format!("{duration:.3}").into_bytes());
+        }
+    }
+    if a.rate != 0 {
+        add(&mut fields, "rate", a.rate.to_string().into_bytes());
+    }
+    if a.channels != 0 {
+        add(&mut fields, "channels", a.channels.to_string().into_bytes());
+    }
+    if !a.title.is_empty() {
+        add(&mut fields, "title", quote(&a.title));
+    }
+    if !a.artist.is_empty() {
+        add(&mut fields, "artist", quote(&a.artist));
+    }
+    let mut out = b"{\"identity\":".to_vec();
+    out.extend_from_slice(&quote(a.identity.as_bytes()));
+    out.extend_from_slice(b",\"fields\":{");
+    out.extend_from_slice(&fields);
+    out.extend_from_slice(b"}}\n");
+    Ok(out)
+}
+
+/// What the extractor `extractor` answers for `file`, or why it cannot read it (Extract.h): the
+/// JSON object as bytes, since a tag's text is not always UTF-8.
+pub fn extract(extractor: &str, file: &Path) -> Result<Vec<u8>, String> {
+    if extractor == "audio" {
+        audio(file)
+    } else {
+        Err(format!("no extractor {extractor}"))
+    }
+}
+
+// assets::sha256File(file, offset, length) (core/plugin-host/src/assets.cpp:167): the SHA-256 of
+// length bytes from offset, lowercase hex.
+fn sha256_file(f: &mut File_, offset: u64, length: u64) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    let mut left = length;
+    let mut at = offset;
+    let buf = [0u8; 1 << 16];
+    while left > 0 {
+        let n = std::cmp::min(left, buf.len() as u64) as usize;
+        let bytes = f.read(at, n as u64)?;
+        hash.update(&bytes[..n]);
+        at += n as u64;
+        left -= n as u64;
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}

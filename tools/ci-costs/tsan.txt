@@ -20,7 +20,6 @@ control-import 4
 control-install-memory 99
 control-json-audio-hosts 4
 control-json-audio-workers 4
-control-json-protocol 4
 control-libraries 6
 control-library 4
 control-library-scale 41

@@ -10,6 +10,7 @@
 //! `LV2_URID_Unmap`'s `unmap`, so a `Urids` can be handed to a plugin as the feature's handle. They
 //! never unwind: a panic is caught and turned into the C++ failure value (0, or a null pointer).
 
+pub mod patch;
 pub mod worker;
 
 use std::collections::HashMap;
@@ -55,6 +56,11 @@ impl Urids {
         state.names.insert(uri.into(), id);
         state.ids.push(owned);
         id
+    }
+
+    /// The ID for `uri`, 1 upward in first-seen order, as the C++'s `urids(uri)`.
+    pub fn urid(&self, uri: &str) -> u32 {
+        self.map(uri.as_bytes())
     }
 
     /// The string for `id`, or a null pointer for 0 or an unknown ID. The address is stable.

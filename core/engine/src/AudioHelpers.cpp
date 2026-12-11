@@ -39,11 +39,15 @@ namespace oscairn
         if(const char* w = std::getenv("OSCAIRN_HELPERS_WORTH_US"); w && *w) worth_ = float(std::max(0.0, std::atof(w)));
         for(uint32_t i = 0; i < count; ++i) threads_.emplace_back([this, periodMicroseconds] { helper(periodMicroseconds); });
         for(auto& t : threads_) t.detach();
+        // Each has read the environment (makeRealtime's cores), so the caller may change it once this returns.
+        for(uint32_t s; (s = started_.load(std::memory_order_acquire)) < count;) worker::waitWhileEqual(started_, s, std::chrono::seconds(1));
     }
 
     void AudioHelpers::helper(double periodMicroseconds) noexcept
     {
         worker::makeRealtime(periodMicroseconds);
+        started_.fetch_add(1, std::memory_order_release);
+        worker::wake(started_);
         // Between dispatches a helper sleeps: on a four-core board an idle spinning helper costs
         // more than its wake, and the audio thread takes any job a helper has not woken for.
         for(uint32_t seen = generation_.load(std::memory_order_acquire);;)

@@ -8,6 +8,7 @@
 // first appearance across both graphs.
 #include "../src/engine_core.h"
 #include "../src/graph_edit.h"
+#include "graph_digests.h"
 #include "oscairn/note_zone.h"
 
 extern "C" void rust_core_route_shape( const oscairn_route* route, uint32_t* ports, uint16_t* clap_ports, uint32_t* fade_frames ); // lib.rs, for this test
@@ -73,6 +74,47 @@ namespace
     {
         if( ++failures <= 5 ) std::fprintf( stderr, "edit %zu: %s differs\n", step, what );
     }
+    // Both graphs whole into the digests: every list and field, each ledger's shape, and ledgers (and harmonies' last
+    // chords) numbered by first appearance across both graphs.
+    Digests digests;
+    void fold( const oscairn_graph_note_edits& e, oscairn_graph_notes* const* a )
+    {
+        std::vector<const void*> ids;
+        auto id = [&]( const void* p ) { for( size_t i = 0; i < ids.size(); ++i ) if( ids[i] == p ) return uint32_t( i ); ids.push_back( p ); return uint32_t( ids.size() - 1 ); };
+        auto ledger = [&]( const oscairn_route* x ) {
+            digests.add( id( x ) );
+            uint32_t p, f; uint16_t c;
+            rust_core_route_shape( x, &p, &c, &f );
+            digests.add( p ); digests.add( c ); digests.add( f ); };
+        for( int g = 0; g < 2; ++g )
+        {
+            const oscairn_graph_note* p = nullptr;
+            const uint32_t n = e.connections( a[g], &p );
+            digests.add( n );
+            for( uint32_t i = 0; i < n; ++i ) { digests.add( p[i].from ); digests.add( p[i].to ); ledger( p[i].ledger ); digests.zones( p[i].zones, p[i].zone_count ); }
+            const uint32_t* d = nullptr;
+            const uint32_t k = e.draining( a[g], &d );
+            digests.add( k );
+            for( uint32_t i = 0; i < 2 * k; ++i ) digests.add( d[i] );
+            const oscairn_graph_tap_staged* t = nullptr;
+            const uint32_t tn = e.taps( a[g], &t );
+            digests.add( tn );
+            for( uint32_t i = 0; i < tn; ++i )
+            {
+                digests.add( t[i].key ); digests.add( t[i].from ); digests.add( t[i].destination ); digests.add( t[i].ports ); digests.add( t[i].channel );
+                ledger( t[i].ledger ); digests.zones( t[i].zones, t[i].zone_count );
+            }
+            const oscairn_graph_harmony_staged* h = nullptr;
+            const uint32_t hn = e.harmonies( a[g], &h );
+            digests.add( hn );
+            for( uint32_t i = 0; i < hn; ++i )
+            {
+                digests.add( h[i].key ); digests.add( h[i].input ); digests.add( h[i].root ); digests.add( h[i].scale );
+                digests.add( h[i].node_count ); for( uint32_t j = 0; j < h[i].node_count; ++j ) digests.add( h[i].nodes[j] );
+                ledger( h[i].ledger ); digests.add( id( h[i].last ) ); digests.zones( h[i].zones, h[i].zone_count );
+            }
+        }
+    }
     // The C++ graphs (a) against the Rust (b), both at once, so ledgers shared between graphs count.
     void compare( oscairn_graph_notes* const* a, oscairn_graph_notes* const* b )
     {
@@ -123,8 +165,10 @@ namespace
     }
 }
 
-int main()
+int main( int argc, char** argv )
 {
+    bool record; const char* path; int rest;
+    if( !digestArgs( argc, argv, record, path, rest ) ) { std::fprintf( stderr, "usage: oscairn-graph-notes-diff-test [record] DIGESTS\n" ); return 2; }
     const auto& C = cpp_graph_note_edits;
     const auto& R = rust_graph_note_edits;
     std::map<int, size_t> ops;
@@ -197,7 +241,7 @@ int main()
                 }
                 std::vector<int32_t> keep( n.size() );
                 cpp_graph_edits.keep_taps( o.data(), uint32_t( o.size() ), n.data(), uint32_t( n.size() ), keep.data() );
-                for( const auto x : keep ) ++( x >= 0 ? kept : renewed );
+                for( const auto x : keep ) { ++( x >= 0 ? kept : renewed ); digests.add( x ); }
                 const oscairn_graph_tap_staged* rold = nullptr;
                 const uint32_t rno = R.taps( r[g], &rold );
                 const auto beforeC = ledgersOf( old, no ), beforeR = ledgersOf( rold, rno );
@@ -228,7 +272,7 @@ int main()
                 }
                 std::vector<int32_t> keep( n.size() );
                 cpp_graph_edits.keep_harmonies( o.data(), uint32_t( o.size() ), n.data(), uint32_t( n.size() ), keep.data() );
-                for( const auto x : keep ) ++( x >= 0 ? kept : renewed );
+                for( const auto x : keep ) { ++( x >= 0 ? kept : renewed ); digests.add( x ); }
                 const oscairn_graph_harmony_staged* rold = nullptr;
                 const uint32_t rno = R.harmonies( r[g], &rold );
                 const auto beforeC = ledgersOf( old, no ), beforeR = ledgersOf( rold, rno );
@@ -249,6 +293,7 @@ int main()
                 break;
             }
             compare( c, r );
+            fold( C, c );
             // How often edits share a ledger between the graphs (carried over, taken over).
             const oscairn_graph_note *x = nullptr, *y = nullptr;
             const uint32_t nx = C.connections( c[0], &x ), ny = C.connections( c[1], &y );
@@ -260,11 +305,13 @@ int main()
             C.destroy( c[g] ); R.destroy( r[g] );
             if( saved[g][0] ) { C.destroy( saved[g][0] ); R.destroy( saved[g][1] ); }
         }
+        if( run % 4 == 3 ) digests.end();
     }
     std::printf( "edits:" );
     for( const auto& [op, n] : ops ) std::printf( " %d:%zu", op, n );
     std::printf( "\nshared %zu (taken over %zu), kept %zu, renewed %zu\n", shared, taken, kept, renewed );
     if( shared < 100 || taken < 20 || kept < 100 || renewed < 100 ) { std::fprintf( stderr, "the random edits no longer share, take over, keep and renew ledgers\n" ); return 1; }
     if( failures ) std::fprintf( stderr, "%d differences\n", failures );
-    return failures ? 1 : 0;
+    const int replayed = digests.finish( record, path, "engine-graph-notes-diff" );
+    return failures || replayed ? 1 : 0;
 }

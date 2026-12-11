@@ -4,6 +4,7 @@
 // nodes put and replaced, erased, set retiring and back, carried over from the other table, effect sources asked, and
 // the two swapped and renewed. After every edit both tables are compared whole, every field, and every answer.
 #include "../src/graph_edit.h"
+#include "graph_digests.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -38,6 +39,14 @@ namespace
         const uint32_t n = e.list( t, &d );
         return { d, d + n };
     }
+    Digests digests;
+    void fold( const oscairn_graph_node& n ) { digests.add( n.id ); digests.add( n.retiring ); digests.add( n.audio_inputs ); digests.add( n.audio_outputs ); digests.add( n.group ); }
+    void fold( const oscairn_graph_node_edits& e, const oscairn_graph_nodes* t )
+    {
+        const auto list = listOf( e, t );
+        digests.add( uint32_t( list.size() ) );
+        for( const auto& n : list ) fold( n );
+    }
     void compare( const oscairn_graph_nodes* c, const oscairn_graph_nodes* r )
     {
         const auto a = listOf( cpp_graph_node_edits, c ), b = listOf( rust_graph_node_edits, r );
@@ -46,8 +55,10 @@ namespace
     }
 }
 
-int main()
+int main( int argc, char** argv )
 {
+    bool record; const char* path; int rest;
+    if( !digestArgs( argc, argv, record, path, rest ) ) { std::fprintf( stderr, "usage: oscairn-graph-nodes-diff-test [record] DIGESTS\n" ); return 2; }
     const auto& C = cpp_graph_node_edits;
     const auto& R = rust_graph_node_edits;
     std::map<int, size_t> ops;
@@ -77,6 +88,7 @@ int main()
                 oscairn_graph_node a{}, b{};
                 const bool x = C.get( c[g], id, &a ), y = R.get( r[g], id, &b );
                 if( x != y || ( x && ( !same( a, b ) || a.id != id ) ) ) fail( "gets" );
+                digests.add( x ); if( x ) fold( a );
                 break; }
             case 5: { // carry over from the other table: IDs it has and this one lacks
                 const auto from = listOf( C, c[1 - g] );
@@ -96,6 +108,7 @@ int main()
                 const uint32_t a = C.effect_source( c[g], id, except.data(), uint32_t( except.size() ) );
                 const uint32_t b = R.effect_source( r[g], id, except.data(), uint32_t( except.size() ) );
                 if( a != b ) fail( "effect sources" );
+                digests.add( a );
                 ++sources; foreign += a != id;
                 break; }
             case 7: // the replacement published: swapped, the old one freed and renewed
@@ -104,10 +117,12 @@ int main()
                 break;
             }
             compare( c[0], r[0] ); compare( c[1], r[1] );
+            fold( C, c[0] ); fold( C, c[1] );
         }
         for( int i = 0; i < 2; ++i ) { C.destroy( c[i] ); R.destroy( r[i] ); }
+        if( run % 4 == 3 ) digests.end();
     }
     if( carried < 1000 || sources < 1000 || foreign < 300 ) { std::fprintf( stderr, "engine-graph-nodes-diff: too little coverage (%zu carried, %zu sources, %zu elsewhere)\n", carried, sources, foreign ); return 1; }
     std::printf( "engine-graph-nodes-diff: %zu steps equal (%zu carried over, %zu effect sources, %zu elsewhere)\n", step, carried, sources, foreign );
-    return 0;
+    return digests.finish( record, path, "engine-graph-nodes-diff" );
 }

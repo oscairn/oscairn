@@ -5,6 +5,7 @@
 // connections, taps and harmonies, and which taps and harmonies keep their held notes. Every answer and the whole
 // routes (gains bit for bit) are compared after every edit.
 #include "../src/graph_edit.h"
+#include "graph_digests.h"
 #include "oscairn/note_zone.h"
 
 #include <cmath>
@@ -143,10 +144,25 @@ namespace
                 return false;
         return true;
     }
+    Digests digests;
+    void fold( const oscairn_graph_edits& e, const oscairn_graph_routes* routes )
+    {
+        const oscairn_graph_route* x = nullptr;
+        const uint32_t n = e.get( routes, &x );
+        digests.add( n );
+        for( uint32_t i = 0; i < n; ++i )
+        {
+            for( const auto* end : { &x[i].from, &x[i].to } ) { digests.add( end->node ); digests.add( end->port ); digests.add( end->channel ); }
+            digests.add( x[i].channels ); digests.add( x[i].gain );
+            for( const auto l : x[i].live ) digests.add( l );
+        }
+    }
 }
 
-int main()
+int main( int argc, char** argv )
 {
+    bool record; const char* path; int rest;
+    if( !digestArgs( argc, argv, record, path, rest ) ) { std::fprintf( stderr, "usage: oscairn-graph-edit-diff-test [record] DIGESTS\n" ); return 2; }
     std::map<int, size_t> codes; // every error reached, and success
     std::map<int, size_t> ops;   // every edit made
     for( int graph = 0; graph < 3000; ++graph )
@@ -236,6 +252,7 @@ int main()
                 cpp_graph_edits.keep_taps( old.data(), uint32_t( old.size() ), next.data(), uint32_t( next.size() ), ka.data() );
                 rust_graph_edits.keep_taps( old.data(), uint32_t( old.size() ), next.data(), uint32_t( next.size() ), kb.data() );
                 if( ka != kb ) differ( "keep_taps" );
+                for( const auto v : ka ) digests.add( v );
                 std::vector<std::vector<oscairn::NoteZone>> zoneSets;
                 for( int i = 0; i < 3; ++i ) zoneSets.push_back( randomZones() );
                 zoneSets.push_back( zoneSets[0] );
@@ -250,10 +267,12 @@ int main()
                 cpp_graph_edits.keep_harmonies( hold.data(), uint32_t( hold.size() ), hnext.data(), uint32_t( hnext.size() ), ha.data() );
                 rust_graph_edits.keep_harmonies( hold.data(), uint32_t( hold.size() ), hnext.data(), uint32_t( hnext.size() ), hb.data() );
                 if( ha != hb ) differ( "keep_harmonies" );
+                for( const auto v : ha ) digests.add( v );
                 for( const auto v : ha ) ++codes[100 + ( v >= 0 )];
                 break; }
             }
             ++codes[a];
+            digests.add( int32_t( a ) ); digests.add( x ); fold( cpp_graph_edits, c[0] ); fold( cpp_graph_edits, c[1] );
             if( a != b ) differ( "an edit's answer" );
             if( x != y ) differ( "a count (routes lost, ring-out routes)" );
             if( x ) ++codes[op == 8 ? 200 : 201];
@@ -272,10 +291,13 @@ int main()
                 const oscairn_graph_route e{ { input, ins[0].id, 0 }, { output, 0, 0 }, 1, 0.5, { uint8_t( i ), uint8_t( i >> 8 ), 0, 0 } };
                 const int a = cpp_graph_edits.connect( c[0], &facts, &e, 1 ), b = rust_graph_edits.connect( r[0], &facts, &e, 1 );
                 ++codes[a];
+                digests.add( int32_t( a ) );
                 if( a != b ) differ( "an edit's answer" );
             }
         if( !same( c[0], r[0] ) ) differ( "the routes" );
+        fold( cpp_graph_edits, c[0] );
         for( int i = 0; i < 2; ++i ) { cpp_graph_edits.destroy( c[i] ); rust_graph_edits.destroy( r[i] ); }
+        if( graph % 10 == 9 ) digests.end();
     }
     std::printf( "edits:" );
     for( const auto& [op, n] : ops ) std::printf( " %d:%zu", op, n );
@@ -287,5 +309,6 @@ int main()
     if( codes[200] < 10 || codes[201] < 10 ) { std::fprintf( stderr, "the random edits no longer lose routes in a ring-out or count ring-out routes\n" ); return 1; }
     if( codes[100] < 20 || codes[101] < 20 ) { std::fprintf( stderr, "the random harmonies no longer both keep and start fresh\n" ); return 1; }
     if( failures ) std::fprintf( stderr, "%d differences\n", failures );
-    return failures ? 1 : 0;
+    const int replayed = digests.finish( record, path, "engine-graph-edit-diff" );
+    return failures || replayed ? 1 : 0;
 }

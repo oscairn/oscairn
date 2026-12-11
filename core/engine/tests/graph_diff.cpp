@@ -3,8 +3,9 @@
 // byte for byte, on random graphs (shared engines, plugin groups and riders, ring-out routes, parts sharing a note limit,
 // lanes and controls, taps, harmonies, bad routes and cycles), and on the plans recorded from the test suite
 // (OSCAIRN_GRAPH_RECORD; the files given as arguments), whose recorded outputs both must give again.
-// Usage: oscairn-graph-diff-test [plans files...]; oscairn-graph-diff-test merge OUT FILES... (docs/developer-guide.md)
+// Usage: oscairn-graph-diff-test [record] DIGESTS [plans files...]; oscairn-graph-diff-test merge OUT FILES... (docs/developer-guide.md)
 #include "../src/graph_plan.h"
+#include "graph_digests.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -260,6 +261,10 @@ int main( int argc, char** argv )
         std::printf( "%zu distinct plans\n", seen.size() );
         return out.good() ? 0 : 1;
     }
+    bool record; const char* path; int rest;
+    if( !digestArgs( argc, argv, record, path, rest ) ) { std::fprintf( stderr, "usage: oscairn-graph-diff-test [record] DIGESTS [plans files...]\n" ); return 2; }
+    Digests digests; // each plan's bytes, a line per built graph and per 1000 random graphs
+    auto fold = [&]( const std::vector<uint8_t>& plan ) { digests.add( uint32_t( plan.size() ) ); digests.bytes( plan.data(), plan.size() ); };
     // Two rules the random graphs reach too seldom, built by hand: a group's route limit taken at exactly its 64 channels,
     // and a lane's per-note events addressing the first of the target's connections that shares its ledger.
     {
@@ -277,6 +282,7 @@ int main( int argc, char** argv )
         const auto out = planCpp( in );
         const auto bytes = encode( in );
         compare( bytes, encode( out ), rust( bytes ), "built graph", 0 );
+        fold( encode( out ) ); digests.end();
         const auto lane = std::find_if( out.steps.begin(), out.steps.end(), []( const Step& s ) { return s.node == 2; } );
         if( out.grouped != std::vector<uint32_t>{ 2 } || lane == out.steps.end() || lane->routes.size() != 1 || lane->routes[0].notes != 0 )
         {
@@ -293,6 +299,8 @@ int main( int argc, char** argv )
         const auto in = encode( input );
         const auto out = planCpp( input );
         compare( in, encode( out ), rust( in ), "random graph", i );
+        fold( encode( out ) );
+        if( i % 1000 == 999 ) digests.end();
         if( out.error == 1 ) ++cycles;
         else if( out.error == 2 ) ++invalid;
         else if( out.error == 3 ) ++ranges;
@@ -315,7 +323,7 @@ int main( int argc, char** argv )
 
     // The recorded plans: each input's recorded output, from both.
     size_t recorded = 0;
-    for( int a = 1; a < argc; ++a )
+    for( int a = rest; a < argc; ++a )
         if( !readPlans( argv[a], [&]( const std::vector<uint8_t>& in, const std::vector<uint8_t>& out ) {
                 compare( in, out, kept( out, encode( planCpp( decode<Input>( in.data(), in.size() ) ) ) ), "recorded plan (C++)", recorded );
                 compare( in, out, kept( out, rust( in ) ), "recorded plan (Rust)", recorded );
@@ -323,5 +331,6 @@ int main( int argc, char** argv )
             return 1;
     std::printf( "recorded plans: %zu\n", recorded );
     if( failures ) std::fprintf( stderr, "%d differences\n", failures );
-    return failures ? 1 : 0;
+    const int replayed = digests.finish( record, path, "engine-graph-diff" );
+    return failures || replayed ? 1 : 0;
 }

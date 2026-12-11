@@ -23,6 +23,8 @@
 
 struct oscairn_graph_routes;
 struct oscairn_graph_notes;
+struct oscairn_graph_nodes;
+struct oscairn_graph_node;
 
 namespace oscairn
 {
@@ -379,7 +381,7 @@ namespace oscairn
         /// main thread; setParameter is safe while the graph is processing.
         const PluginHost& host( NodeId node ) const;
         PluginHost&       host( NodeId node );
-        bool                    contains( NodeId node ) const { return nodes_.count( node ) != 0; }
+        bool                    contains( NodeId node ) const { return hosts_.count( node ) != 0; }
 
         struct NodeInfo
         {
@@ -569,7 +571,7 @@ namespace oscairn
             std::shared_ptr<std::array<std::atomic<float>,meterChannels>> peaks=std::make_shared<std::array<std::atomic<float>,meterChannels>>(); // see takePeaks
             uint32_t                          audioInputs = 0, audioOutputs = 0; // channels
         };
-        Node node( NodeId id ) const { return nodes_.at( id ); }
+        Node node( NodeId id ) const;
         /// Staged like add: puts a held node back under its ID, replacing (and retiring) any node
         /// there now; the node's connections are the caller's to make again.
         void restore( NodeId id, const Node& node );
@@ -620,7 +622,21 @@ namespace oscairn
         NodeId   nextId_ = 1;
         uint64_t replacementSerial_=0;
 
-        std::map<NodeId, Node>                nodes_;
+        // The node table (graph_edit.h's node edits, RFC 0049): each node's data, in the Rust or C++ as OSCAIRN_GRAPH_PLAN
+        // says, with "both" a second Rust copy compared after each change. The C++ objects stay in hosts_, keyed alike.
+        oscairn_graph_nodes* nodes_ = nullptr;
+        oscairn_graph_nodes* nodesBoth_ = nullptr;
+        struct Hosted
+        {
+            std::shared_ptr<PluginHost> host;
+            std::shared_ptr<Activity> activity;
+            std::shared_ptr<char> effectGroup; // its address is the table's group
+            std::shared_ptr<std::array<std::atomic<float>,meterChannels>> peaks;
+        };
+        std::map<NodeId, Hosted>              hosts_;
+        void put( NodeId id, const Node& node ); // into the table and hosts_
+        template<class Op> void nodeEdit( Op&& op );
+        struct oscairn_graph_node row( NodeId id ) const; // throws std::out_of_range for none
         // RFC 0021 slice 3: each shared engine's cost as the budget measures it, kept across plans.
         mutable std::map<const PluginHost*, std::shared_ptr<Activity>> engineCosts_;
         const Activity* instanceActivity( NodeId node ) const; // a sound context's shared instance's, else the node's own; null for none
@@ -649,7 +665,7 @@ namespace oscairn
         uint64_t plansCompiled_ = 0; // control thread
         std::map<NodeId, const PluginHost*> planned_; // control thread: see planned()
         std::vector<NodeId> grouped_; // control thread: see grouped()
-        void notePlanned() { planned_.clear(); for( const auto& [id, node] : nodes_ ) planned_[id] = node.host.get(); }
+        void notePlanned() { planned_.clear(); for( const auto& [id, node] : hosts_ ) planned_[id] = node.host.get(); }
         std::array<std::atomic<float>, liveGains> liveTarget_; // see setLiveGain; set to 1 by the constructor
         std::array<std::atomic<bool>, liveGains> liveJump_{};  // see setLiveGain's ramp
         std::array<float, liveGains> liveFrom_{}, liveTo_{};    // audio thread: each slot at the last block's start and this one's

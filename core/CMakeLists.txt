@@ -244,6 +244,7 @@ add_library(oscairn_engine STATIC
     engine/src/graph_cpp.cpp
     engine/src/graph_edit_cpp.cpp
     engine/src/graph_notes_cpp.cpp
+    engine/src/graph_nodes_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -381,6 +382,11 @@ add_executable(oscairn-graph-notes-diff-test engine/tests/graph_notes_diff.cpp)
 target_link_libraries(oscairn-graph-notes-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-notes-diff COMMAND oscairn-graph-notes-diff-test)
 set_tests_properties(engine-graph-notes-diff PROPERTIES TIMEOUT 300)
+# The graph's node table (graph_edit.h's node edits): the Rust against the C++ on the same random edit sequences.
+add_executable(oscairn-graph-nodes-diff-test engine/tests/graph_nodes_diff.cpp)
+target_link_libraries(oscairn-graph-nodes-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-nodes-diff COMMAND oscairn-graph-nodes-diff-test)
+set_tests_properties(engine-graph-nodes-diff PROPERTIES TIMEOUT 300)
 add_executable(oscairn-helpers-environment-test engine/tests/helpers_environment.cpp)
 target_link_libraries(oscairn-helpers-environment-test PRIVATE oscairn_engine)
 add_test(NAME engine-helpers-environment COMMAND oscairn-helpers-environment-test)

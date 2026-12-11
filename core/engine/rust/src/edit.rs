@@ -348,7 +348,7 @@ fn code(result: Result<()>) -> i32 {
 
 /// # Safety
 /// Every pointer argument below as graph_edit.h says: arrays of the counts given, live gains of 256, routes made by create.
-unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
+pub(crate) unsafe fn slice<'a, T>(data: *const T, count: u32) -> &'a [T] {
     if count == 0 || data.is_null() {
         &[]
     } else {

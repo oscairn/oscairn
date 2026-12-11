@@ -10,8 +10,8 @@ namespace oscairn
 {
     // RFC 0034: real-time threads that render a wave's plugins beside the audio thread, one per
     // core but one, at most three (OSCAIRN_AUDIO_HELPERS sets how many; 0: none), shared by every
-    // graph in the process. Started by the first call to shared(), on the main thread, and never
-    // stopped: they sleep until the process exits.
+    // graph in the process. Started by the first call to shared(), on the main thread, which returns once
+    // each has read the environment, and never stopped: they sleep until the process exits.
     class AudioHelpers
     {
     public:
@@ -37,6 +37,7 @@ namespace oscairn
         std::atomic<uint32_t> generation_{0}; // helpers sleep on it
         std::atomic<uint32_t> done_{0};       // jobs finished in this dispatch; the audio thread sleeps on it
         std::atomic<bool> busy_{false};       // a dispatch is running
+        std::atomic<uint32_t> started_{0};    // helpers past their start (the constructor waits for all)
         Job job_ = nullptr; void* context_ = nullptr; std::fenv_t environment_{}; // the dispatcher's, for its jobs
         std::vector<std::thread> threads_;
         float worth_ = 30;

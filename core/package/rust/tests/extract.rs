@@ -10,6 +10,9 @@
 // duplicate and zero-length chunks, tags that run past the end, text that is not UTF-8, and files that
 // are only a header. The extractor writes nothing, so the folder the inputs are in is compared before
 // and after.
+// The oracle is built with the POSIX `c++`, so the file is built only where there is one (the Windows build has none).
+#![cfg(unix)]
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use oscairn_package::extract::extract;

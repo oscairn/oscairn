@@ -47,6 +47,10 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
         build.arg("-I").arg(manifest.join(include));
     }
     build.arg("-isystem").arg(manifest.join("../../../core/control/third_party"));
+    // DeviceReaders.cpp calls InputKeys under __linux__, so on Linux it is linked in.
+    if cfg!(target_os = "linux") {
+        build.arg(manifest.join("../src/InputKeys.cpp"));
+    }
     let built = build.arg(&source).arg(&readers).arg(&link).arg(&panel).arg("-o").arg(&out).output().expect("runs the C++ compiler");
     assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     out

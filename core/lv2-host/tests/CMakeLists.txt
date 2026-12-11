@@ -34,7 +34,8 @@ add_custom_target(lv2-host-vectors COMMAND oscairn-lv2-host-test --record "${lv2
 # tests build themselves with lilv's include directories, where <lv2/urid/urid.h> is, and lilv's
 # library directory) and the recorded urid items. Nothing opens a device.
 list(JOIN LILV_INCLUDE_DIRS "|" lv2_urids_include)
-add_test(NAME lv2-host-urids-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 "OSCAIRN_LV2_INCLUDE=${lv2_urids_include}" "OSCAIRN_LV2_LIB=${LILV_LIBRARY_DIRS}" ${SAMPLEPACK_CARGO} test --offline
+list(JOIN LILV_LINK_LIBRARIES "|" lv2_lilv_libs)
+add_test(NAME lv2-host-urids-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 "OSCAIRN_LV2_INCLUDE=${lv2_urids_include}" "OSCAIRN_LV2_LIB=${LILV_LIBRARY_DIRS}" "OSCAIRN_LV2_LIBS=${lv2_lilv_libs}" ${SAMPLEPACK_CARGO} test --offline
     --target-dir "${CMAKE_CURRENT_BINARY_DIR}/lv2-urids-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../rust)
 set_tests_properties(lv2-host-urids-rust PROPERTIES TIMEOUT 300)
 

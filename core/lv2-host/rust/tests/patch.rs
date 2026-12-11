@@ -37,6 +37,15 @@ const DOUBLE: u32 = 4;
 const STRING: u32 = 14;
 const PATH: u32 = 10;
 
+/// How the oracle links lilv: OSCAIRN_LV2_LIBS (the build's own link libraries, separated by |; ctest sets it,
+/// and a distribution may name the library liblilv-0), else `-L<lib> -llilv`.
+fn link_args(lib: &str) -> Vec<String> {
+    match std::env::var("OSCAIRN_LV2_LIBS") {
+        Ok(libs) if !libs.is_empty() => libs.split('|').filter(|l| !l.is_empty()).map(String::from).collect(),
+        _ => vec![format!("-L{lib}"), "-llilv".into()],
+    }
+}
+
 /// The oracle, built once: the C++ Patch as a program reading a script from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -71,9 +80,7 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
         .arg("-I")
         .arg(&ext)
         .arg(&source)
-        .arg("-L")
-        .arg(&lib)
-        .arg("-llilv")
+        .args(link_args(&lib))
         .arg("-o")
         .arg(&out)
         .output()

@@ -14,3 +14,7 @@ __pycache__/
 # Local gate output (notes/scripts/gate.sh) and stray cargo targets: never committed.
 gate-logs/
 core/target/
+
+# Local Claude state: worktrees and per-user settings
+.claude/worktrees/
+.claude/settings.local.json

@@ -40,6 +40,12 @@ set_tests_properties(engine-bmc-link PROPERTIES TIMEOUT 30)
 add_test(NAME devices-bmc-link-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
     --target-dir "${CMAKE_CURRENT_BINARY_DIR}/bmc-link-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
 set_tests_properties(devices-bmc-link-rust PROPERTIES TIMEOUT 300)
+# The device readers' Rust port (issue #23): keyboardInputs() and panelLamps()'s resolution, run against
+# the C++ above (tests/device_readers_oracle.cpp, which the test builds itself; the oracle opens its
+# keyboard reader on a pty, nothing touches a real device).
+add_test(NAME devices-device-readers-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/device-readers-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set_tests_properties(devices-device-readers-rust PROPERTIES TIMEOUT 300)
 
 # A control set's lamps at the device (issue 345, item 3): the engine's lamp host for the FANTOM
 # (DeviceReaders.h's panelLamps) through a real keyboard reader on a pty in place of /dev/ttyGS0,
@@ -84,6 +90,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME devices-input-keys COMMAND oscairn-input-keys-test)
     set_tests_properties(devices-input-keys PROPERTIES TIMEOUT 30)
 endif()
+
+# The gpio keys' Rust port (issue #23): the same byte stream through both, every control played
+# compared (tests/input_keys_oracle.cpp, which the test builds itself; nothing opens a device). Off
+# Linux the oracle builds against tests/keys_shim/linux/input.h; on Linux the system header.
+add_test(NAME devices-input-keys-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/input-keys-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust)
+set_tests_properties(devices-input-keys-rust PROPERTIES TIMEOUT 300)
 
 if(OSCAIRN_ROLAND_FANTOM0)
     # The engine's panel and keys (hosts/audio's DeviceReaders.h).

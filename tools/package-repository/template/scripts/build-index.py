@@ -765,7 +765,7 @@ def check_delegation(config, tool, problems):
         return
     with tempfile.TemporaryDirectory() as temp:
         key_file, sig_file = Path(temp) / "index-key.pub", Path(temp) / "index-key.sig"
-        key_file.write_text(index["key"] + "\n")
+        key_file.write_bytes((index["key"] + "\n").encode())
         sig_file.write_text(json.dumps([{"key": root_key, "signature": index["signature"]}]))
         run = subprocess.run([tool, "verify-file", str(key_file), str(sig_file)], capture_output=True, text=True, timeout=60)
         if run.returncode != 0:

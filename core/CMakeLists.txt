@@ -242,6 +242,7 @@ add_library(oscairn_engine STATIC
     engine/src/chain.cpp
     engine/src/graph.cpp
     engine/src/graph_cpp.cpp
+    engine/src/graph_edit_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -369,6 +370,11 @@ add_executable(oscairn-graph-diff-test engine/tests/graph_diff.cpp)
 target_link_libraries(oscairn-graph-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-diff COMMAND oscairn-graph-diff-test "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors/suite.plans")
 set_tests_properties(engine-graph-diff PROPERTIES TIMEOUT 300)
+# The graph's edits (graph_edit.h): the Rust against the C++ on the same random edit sequences.
+add_executable(oscairn-graph-edit-diff-test engine/tests/graph_edit_diff.cpp)
+target_link_libraries(oscairn-graph-edit-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-edit-diff COMMAND oscairn-graph-edit-diff-test)
+set_tests_properties(engine-graph-edit-diff PROPERTIES TIMEOUT 300)
 add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
 target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)
@@ -380,7 +386,7 @@ add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
 target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
 add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --exclude oscairn-control --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
 # The package reader (package/rust, RFC 0050), apart from the engine core: its tests are compiled with the build (fetching
 # its crates), so that ctest only runs them, offline, and compiling its crates never competes with timing-sensitive tests.

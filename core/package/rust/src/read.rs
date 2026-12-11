@@ -26,6 +26,8 @@ pub struct Selection {
     pub platform: Option<String>,
     /// The IDs of the optional library parts that must be there.
     pub optional: Vec<String>,
+    /// Parts not needed, by listing SHA-256: those the device has already (RFC 0050, "Download behavior").
+    pub skip: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -79,6 +81,9 @@ pub fn read(c: &Container, into: &Path, selection: &Selection) -> Result<Package
 }
 
 fn needed(part: &Part, s: &Selection) -> bool {
+    if s.skip.contains(&part.listing) {
+        return false;
+    }
     match part.kind {
         Kind::Build => s.platform.as_deref() == Some(part.platform.as_str()),
         Kind::Library if part.optional => s.optional.contains(&part.id),
@@ -96,7 +101,7 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
     // Every listing first, small, so that a malformed or oversized part is refused before any blob is fetched.
     let mut listings = Vec::new();
     for part in &manifest.parts {
-        if !needed(part, selection) && !c.has(&part.listing) {
+        if !needed(part, selection) && (!c.has(&part.listing) || selection.skip.contains(&part.listing)) {
             listings.push(None);
             continue;
         }
@@ -130,6 +135,46 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
     }
     let manifest_sha256 = crate::sha256(c.manifest());
     Ok(Package { manifest, manifest_sha256, signature, parts })
+}
+
+/// What a download must still fetch before `read` can stage the selection (RFC 0050, "Download
+/// behavior"), each blob by SHA-256 and size: the needed listings the container lacks; once it has
+/// them all, the packs, file blobs and chunks they name that it lacks. Each listing is checked
+/// against its part as `read` checks it, so a malformed one is refused before its blobs are fetched.
+pub fn missing(c: &Container, selection: &Selection) -> Result<Vec<(String, u64)>> {
+    let (manifest, _) = read_manifest(c)?;
+    let wanted: Vec<&Part> = manifest.parts.iter().filter(|p| needed(p, selection)).collect();
+    let listings: Vec<(String, u64)> = wanted.iter().filter(|p| !c.has(&p.listing)).map(|p| (p.listing.clone(), p.listing_size)).collect();
+    if !listings.is_empty() {
+        return Ok(listings);
+    }
+    let mut out: Vec<(String, u64)> = Vec::new();
+    let mut want = |sha256: &str, size: u64| {
+        if !c.has(sha256) && !out.iter().any(|(s, _)| s == sha256) {
+            out.push((sha256.to_owned(), size));
+        }
+    };
+    for part in wanted {
+        let listing = Listing::parse(&c.blob_bytes(&part.listing, part.listing_size)?)?;
+        check_part(part, &listing)?;
+        for pack in &listing.packs {
+            want(&pack.sha256, pack.size);
+        }
+        for file in &listing.files {
+            match &file.travel {
+                Travel::Pack(_) => {}
+                Travel::Whole => want(&file.sha256, file.size),
+                Travel::Chunks(chunks) => {
+                    let mut left = file.size;
+                    for chunk in chunks {
+                        want(chunk, left.min(CHUNK));
+                        left -= left.min(CHUNK);
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn describe(part: &Part) -> String {

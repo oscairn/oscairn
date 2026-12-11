@@ -30,6 +30,8 @@ struct json_value_s; // sheredom/json.h: the document readers' parsed values
 namespace oscairn
 {
     struct Package; // package.h
+    struct Package4;
+    struct StagedParts;
     class ControllerInput; // controller_input.h
     /// Device-independent graph session. Construct/configure/service/destroy on the
     /// control thread. One audio thread calls process(); stop it before destruction.
@@ -105,7 +107,7 @@ namespace oscairn
         std::string reopenPerformance() override;
         bool inLibrary(const std::string& path) override;
         Archive archiveContents(const std::string& file) override;
-        Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false) override;
+        Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) override;
         std::vector<InstalledLibrary> libraries() override;
         void uninstallLibrary(const std::string& library) override;
         void deleteLibraryItem(const std::string& item) override;
@@ -122,7 +124,9 @@ namespace oscairn
         void removePlugin(const std::string& format, const std::string& id, const std::string& version, const std::string& platform = {}) override;
         void addPluginBuild(const std::string& format, const std::string& id, const std::string& version, const std::string& platform, const std::string& path) override;
         uint64_t listRepository(const std::string& source) override;
-        uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false) override;
+        uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) override;
+        uint64_t addPackagePart(const std::string& id, const std::string& part) override;
+        void removePackagePart(const std::string& id, const std::string& part) override;
         PackageJob packageJob(uint64_t id) override;
         std::vector<InstalledPackage> installedPackages() override;
         PackageRemoval packageRemoval(const std::string& id, const std::string& version = {}) override;
@@ -1024,6 +1028,19 @@ namespace oscairn
         // Records in packages.json in the data folder the package an install put in place (RFC 0031): a plugin or asset package, or one installed as a locked library; not an archive copied into the user's own storage.
         // sha256: the archive's; otherBuild: the install kept a different build of its plugins (Installed::otherBuild).
         void recordPackage(const Package& package, bool asLibrary, const std::string& version, const std::string& repository, const std::string& sha256, bool otherBuild);
+        // A format 4 package (RFC 0050) staged by stageParts, installed part by part in its order: asset libraries
+        // (shared: the signer's, never downgraded, one listing per version), builds, required libraries, the optional
+        // ones in `optional`. Each part already here as it is (the same listing, the same build) is left. A failure
+        // puts the device back on what it had: parts first installed removed, folders it changed (asset libraries, plugin
+        // versions, locked libraries) and packages.json restored. checkOnly: every refusal it would give, nothing installed.
+        // recordAs: records it (recordParts) from that repository address, inside the rollback; none: not recorded.
+        Installed installParts(const Package4& package, StagedParts& staged, bool asLibrary, const std::vector<std::string>& items, const std::vector<std::string>& optional,
+                               bool acceptUnsignedCode, bool checkOnly, bool replace, const std::optional<std::string>& recordAs = std::nullopt);
+        // Records a format 4 package as kind "package" with its parts and the optional ones chosen (packages.json version 2).
+        void recordParts(const Package4& package, const std::vector<std::string>& optional, const std::string& repository, bool otherBuild);
+        // The listings of the parts recorded as installed that are still here as recorded (a library part's library, an asset
+        // part's library at its version, a build part's plugins in the store), which a repository install neither fetches nor installs again.
+        std::vector<std::string> heldListings();
         // The removals, also of what something still uses (packages.uninstall's evenIfUsed): its users are not asked about.
         void uninstallLibrary(const std::string& library, bool evenIfUsed);
         void uninstallAssetLibrary(const std::string& library, bool evenIfUsed);
@@ -1046,6 +1063,7 @@ namespace oscairn
         std::vector<Repository> shipped() const;     // the official repository and the device's: their root keys trusted for repositories without trust.json
         void markWithdrawn(std::vector<InstalledPackage>& packages); // each one's withdrawal, by the revocation lists last read (packages.cpp)
         std::string revokedFile(const Package& package); // an archive from a file against those lists of the repositories on: the refusal, or empty (packages.cpp)
+        std::string revokedFile(const Package4& package);
         // Publisher keys trusted without being in trust.json, as the shipped root keys are
         // (trust.cpp): the official publisher's, unless the profile hides the official repository.
         // withBuiltIn: these after trust.json's `keys`, but for a key trust.json has an entry for.

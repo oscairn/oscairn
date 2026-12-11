@@ -18,3 +18,4 @@ core/target/
 # Local Claude state: worktrees and per-user settings
 .claude/worktrees/
 .claude/settings.local.json
+core/package/rust/target/

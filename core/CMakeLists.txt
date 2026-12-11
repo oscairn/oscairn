@@ -362,9 +362,10 @@ foreach(diff IN ITEMS core audio run)
     add_test(NAME engine-${diff}-diff COMMAND oscairn-${diff}-diff-test replay "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/vectors/engine-${diff}.vec" ${engine_diff_size_${diff}})
     set_tests_properties(engine-${diff}-diff PROPERTIES TIMEOUT 300)
 endforeach()
-# RFC 0049 step 1: the Rust plan compiler against the C++ (graph_cpp.cpp), byte for byte, on random graphs and on the plans
-# the suite compiled (engine/tests/graph-vectors, recorded with OSCAIRN_GRAPH_RECORD: docs/developer-guide.md; 7 MB of
-# plans, kept as xz, which is a twentieth of that).
+# RFC 0049 step 1: the Rust plan compiler against the C++'s recorded plans (graph_cpp.cpp, since deleted), byte for byte,
+# on random graphs (engine/tests/graph-vectors/*.digests: graph_digests.h) and on the plans the suite compiled
+# (engine/tests/graph-vectors, recorded with OSCAIRN_GRAPH_RECORD: docs/developer-guide.md; 7 MB of plans, kept as xz,
+# which is a twentieth of that).
 set(graph_vectors "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/suite.plans.tar.xz")
 file(ARCHIVE_EXTRACT INPUT "${graph_vectors}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${graph_vectors}")
@@ -372,17 +373,17 @@ add_executable(oscairn-graph-diff-test engine/tests/graph_diff.cpp)
 target_link_libraries(oscairn-graph-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-diff COMMAND oscairn-graph-diff-test "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/engine-graph-diff.digests" "${CMAKE_CURRENT_BINARY_DIR}/graph-vectors/suite.plans")
 set_tests_properties(engine-graph-diff PROPERTIES TIMEOUT 300)
-# The graph's edits (graph_edit.h): the Rust against the C++ on the same random edit sequences.
+# The graph's edits (graph_edit.h): the Rust against the C++'s recorded answers on the same random edit sequences.
 add_executable(oscairn-graph-edit-diff-test engine/tests/graph_edit_diff.cpp)
 target_link_libraries(oscairn-graph-edit-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-edit-diff COMMAND oscairn-graph-edit-diff-test "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/engine-graph-edit-diff.digests")
 set_tests_properties(engine-graph-edit-diff PROPERTIES TIMEOUT 300)
-# The graph's note side (graph_edit.h's note edits): the Rust against the C++ on the same random edit sequences.
+# The graph's note side (graph_edit.h's note edits): the Rust against the C++'s recorded answers on the same random edit sequences.
 add_executable(oscairn-graph-notes-diff-test engine/tests/graph_notes_diff.cpp)
 target_link_libraries(oscairn-graph-notes-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-notes-diff COMMAND oscairn-graph-notes-diff-test "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/engine-graph-notes-diff.digests")
 set_tests_properties(engine-graph-notes-diff PROPERTIES TIMEOUT 300)
-# The graph's node table (graph_edit.h's node edits): the Rust against the C++ on the same random edit sequences.
+# The graph's node table (graph_edit.h's node edits): the Rust against the C++'s recorded answers on the same random edit sequences.
 add_executable(oscairn-graph-nodes-diff-test engine/tests/graph_nodes_diff.cpp)
 target_link_libraries(oscairn-graph-nodes-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-nodes-diff COMMAND oscairn-graph-nodes-diff-test "${CMAKE_CURRENT_SOURCE_DIR}/engine/tests/graph-vectors/engine-graph-nodes-diff.digests")

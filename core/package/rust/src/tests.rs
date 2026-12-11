@@ -57,6 +57,8 @@ fn part(kind: Kind) -> Part {
         version: String::new(),
         name: String::new(),
         license: String::new(),
+        source_url: String::new(),
+        source_revision: String::new(),
         builds: Vec::new(),
         items: Vec::new(),
     }
@@ -354,6 +356,26 @@ fn change(f: impl Fn(&mut Value) + 'static) -> Change {
 }
 
 #[test]
+fn a_part_carries_its_own_license_and_source() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let f = folder(&t.0, &olib);
+    let mut m = manifest(&f);
+    m["parts"][0]["license"] = json!("GPL-3.0-only");
+    m["parts"][0]["source"] = json!({"url": "https://example.com/other", "revision": "v2.0"});
+    set_manifest(&f, &m);
+    let p = try_read(&f, &t.0, &everything()).unwrap();
+    let own = &p.manifest.parts[0];
+    assert_eq!((own.license.as_str(), own.source_url.as_str(), own.source_revision.as_str()), ("GPL-3.0-only", "https://example.com/other", "v2.0"));
+    // A part without its own keeps the manifest's: no license or source of its own here.
+    assert_eq!((p.manifest.parts[1].license.as_str(), p.manifest.parts[1].source_url.as_str()), ("", ""));
+    assert_eq!(p.manifest.license, "AGPL-3.0-or-later");
+    // The writer writes what the reader read.
+    let written = crate::write::manifest_json(&p.manifest);
+    assert!(written.contains(r#""license":"GPL-3.0-only","source":{"url":"https://example.com/other","revision":"v2.0"}"#), "{written}");
+}
+
+#[test]
 fn every_manifest_rule_refuses() {
     let t = Temp::new();
     let olib = valid(&t.0, false, true);
@@ -375,6 +397,16 @@ fn every_manifest_rule_refuses() {
         ("its source is not an https:// address", change(|m| m["source"]["url"] = json!("http://example.com"))),
         ("its source is not an https:// address", change(|m| m["source"]["revision"] = json!(""))),
         ("its source is not an https:// address", change(|m| m["source"]["revision"] = json!("a b"))),
+        ("its source is not an https:// address", change(|m| m["parts"][0]["source"] = json!({"url": "http://example.com", "revision": "v2"}))),
+        ("its source is not an https:// address", change(|m| m["parts"][0]["source"] = json!({"url": "https://example.com", "revision": ""}))),
+        ("a build part's license is too long", change(|m| m["parts"][0]["license"] = json!("M".repeat(257)))),
+        (
+            "its plugin builds, under AGPL-3.0-or-later, come without their source",
+            change(|m| {
+                m.as_object_mut().unwrap().remove("source");
+                m["parts"][0]["license"] = json!("AGPL-3.0-or-later");
+            }),
+        ),
         ("field the format does not have: assets", change(|m| m["dependencies"] = json!({"assets": []}))),
         ("the package itself", change(|m| m["dependencies"] = json!({"packages": [{"id": "org.example.test", "version": "1"}]}))),
         ("named twice", change(|m| m["dependencies"] = json!({"packages": [{"id": "a.b", "version": "1"}, {"id": "a.b", "version": "2"}]}))),

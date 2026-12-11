@@ -155,8 +155,11 @@ fn part_json(p: &Part) -> Json {
     if matches!(p.kind, Kind::Assets | Kind::Library) {
         o.extend([("id", s(&p.id)), ("version", s(&p.version)), ("name", s(&p.name))]);
     }
-    if p.kind == Kind::Assets {
+    if !p.license.is_empty() {
         o.push(("license", s(&p.license)));
+    }
+    if !p.source_url.is_empty() {
+        o.push(("source", Json::Obj(vec![("url", s(&p.source_url)), ("revision", s(&p.source_revision))])));
     }
     o.push(("listing", Json::Obj(vec![("sha256", s(&p.listing)), ("size", Json::Num(p.listing_size))])));
     o.push(("installed", Json::Num(p.installed)));

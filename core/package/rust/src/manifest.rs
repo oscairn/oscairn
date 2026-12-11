@@ -103,8 +103,11 @@ pub struct Part {
     pub id: String,
     pub version: String,
     pub name: String,
-    /// An assets part's license.
+    /// A build, assets or library part's own license; empty for the manifest's.
     pub license: String,
+    /// A build, assets or library part's own source (an https:// URL and a commit or tag); empty for the manifest's.
+    pub source_url: String,
+    pub source_revision: String,
     pub builds: Vec<Build>,
     pub items: Vec<Item>,
 }
@@ -165,18 +168,7 @@ impl Manifest {
             return Err(refused("its license is too long"));
         }
         if let Some(source) = d.get("source").filter(|s| **s != Value::Null) {
-            let s = Obj::new(source, "its source", &["url", "revision"])?;
-            (m.source_url, m.source_revision) = (s.str("url")?.to_owned(), s.str("revision")?.to_owned());
-            let plain = |s: &str| !s.bytes().any(|c| c <= b' ' || c == 127);
-            if !m.source_url.starts_with("https://")
-                || m.source_url.len() > 2048
-                || !plain(&m.source_url)
-                || m.source_revision.is_empty()
-                || m.source_revision.len() > 128
-                || !plain(&m.source_revision)
-            {
-                return Err(refused("its source is not an https:// address and a commit or tag"));
-            }
+            (m.source_url, m.source_revision) = source_of(source)?;
         }
         if let Some(deps) = d.get("dependencies") {
             let deps = Obj::new(deps, "its dependencies", &["packages"])?;
@@ -259,18 +251,25 @@ impl Manifest {
                 return Err(refused(format!("a plugin with no build: {} {}", plugin.id, plugin.version)));
             }
         }
-        // Licenses and source (their §6: object code goes with its source and its notices), per part.
+        // Licenses and source (their §6: object code goes with its source and its notices), per part: a build's license is its own, else the manifest's; a library names its own or none.
         let has_licenses = self.parts.iter().any(|p| p.kind == Kind::Licenses);
-        let has_builds = !builds.is_empty();
-        if has_builds && self.license.is_empty() {
-            return Err(refused("a package of plugin builds names no license"));
+        let mut licensed: Vec<(&str, &str, &str)> = Vec::new(); // license, what, source
+        for p in &self.parts {
+            let license = if p.kind == Kind::Build && p.license.is_empty() { self.license.as_str() } else { p.license.as_str() };
+            let source = if p.source_url.is_empty() { self.source_url.as_str() } else { p.source_url.as_str() };
+            match p.kind {
+                Kind::Build => {
+                    if license.is_empty() {
+                        return Err(refused("a package of plugin builds names no license"));
+                    }
+                    licensed.push((license, "its plugin builds", source));
+                }
+                Kind::Assets | Kind::Library if !license.is_empty() => licensed.push((license, p.id.as_str(), source)),
+                _ => {}
+            }
         }
-        let mut licensed: Vec<(&str, &str)> = self.parts.iter().filter(|p| p.kind == Kind::Assets).map(|p| (p.license.as_str(), p.id.as_str())).collect();
-        if has_builds {
-            licensed.push((&self.license, "its plugin builds"));
-        }
-        for (license, what) in licensed {
-            if copyleft(license) && (self.source_url.is_empty() || !has_licenses) {
+        for (license, what, source) in licensed {
+            if copyleft(license) && (source.is_empty() || !has_licenses) {
                 return Err(refused(format!(
                     "{what}, under {license}, come without their source (an https:// address and a commit or tag) or a licenses part"
                 )));
@@ -348,9 +347,9 @@ fn part(e: &Value, plugins: &[Plugin]) -> Result<Part> {
     };
     let common = ["kind", "role", "listing", "installed"];
     let own: &[&str] = match kind {
-        Kind::Build => &["platform", "builds"],
-        Kind::Assets => &["id", "version", "name", "license"],
-        Kind::Library => &["id", "version", "name", "items"],
+        Kind::Build => &["platform", "builds", "license", "source"],
+        Kind::Assets => &["id", "version", "name", "license", "source"],
+        Kind::Library => &["id", "version", "name", "items", "license", "source"],
         Kind::Licenses => &[],
     };
     let allowed: Vec<&str> = common.iter().chain(own).copied().collect();
@@ -372,11 +371,24 @@ fn part(e: &Value, plugins: &[Plugin]) -> Result<Part> {
         version: String::new(),
         name: String::new(),
         license: String::new(),
+        source_url: String::new(),
+        source_revision: String::new(),
         builds: Vec::new(),
         items: Vec::new(),
     };
     if !is_sha256(&p.listing) || p.listing_size == 0 || p.listing_size > MAX_LISTING || p.installed > MAX_INSTALLED {
         return Err(refused("a part's listing is not a SHA-256 and a size of at most 64 MiB, or it takes more than 256 GiB"));
+    }
+    if kind != Kind::Licenses {
+        if let Some(v) = o.get("source").filter(|s| **s != Value::Null) {
+            (p.source_url, p.source_revision) = source_of(v)?;
+        }
+    }
+    if matches!(kind, Kind::Build | Kind::Library) {
+        p.license = o.opt_str("license")?.unwrap_or_default().to_owned();
+        if p.license.len() > 256 {
+            return Err(refused(format!("a {} part's license is too long", kind.name())));
+        }
     }
     match kind {
         Kind::Build => {
@@ -420,6 +432,17 @@ fn part(e: &Value, plugins: &[Plugin]) -> Result<Part> {
         Kind::Licenses => {}
     }
     Ok(p)
+}
+
+/// A source as the manifest and its parts state it: an https:// address and a commit or tag.
+fn source_of(v: &Value) -> Result<(String, String)> {
+    let s = Obj::new(v, "its source", &["url", "revision"])?;
+    let (url, revision) = (s.str("url")?.to_owned(), s.str("revision")?.to_owned());
+    let plain = |s: &str| !s.bytes().any(|c| c <= b' ' || c == 127);
+    if !url.starts_with("https://") || url.len() > 2048 || !plain(&url) || revision.is_empty() || revision.len() > 128 || !plain(&revision) {
+        return Err(refused("its source is not an https:// address and a commit or tag"));
+    }
+    Ok((url, revision))
 }
 
 fn build(e: &Value, platform: &str, plugins: &[Plugin]) -> Result<Build> {

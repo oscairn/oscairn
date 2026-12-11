@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-preinstall-') as temporary:
     (factory / 'patches' / 'Lead.fxp').write_bytes(b'a patch')
     package('org.kick.factory', '1.0.0', asset_library=factory)
     package('org.kick.analog', '1.0.0', needs=('org.kick.factory', '1.0.0'))
-    (temp / 'index-key.pub').write_text(keys['index'][1] + '\n')
+    (temp / 'index-key.pub').write_bytes((keys['index'][1] + '\n').encode())
     run(tool, 'file', temp / 'root.key', temp / 'index-key.pub', temp / 'index-key.sig')
     config = json.loads((repo / 'repository-config.json').read_text())
     config.update(repository='org.example.test', name='Test repository', rootKey=keys['root'][1], mirrors=[base + 'mirror/'], blobBase=base.replace('http:', 'https:') + 'blobs-',

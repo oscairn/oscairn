@@ -144,6 +144,8 @@ struct Shown {
     sounds: Option<u64>,
     /// The plugin packages installed, which Home's Library line counts.
     plugins: usize,
+    /// The open Performance has unsaved edits (`performance.info` `unsaved`): the edited mark on Play's title (#531).
+    edited: bool,
 }
 
 /// The screen shown under the top bar.
@@ -1258,7 +1260,10 @@ impl App {
                 let name = self.performance_name.clone();
                 self.on_parts(|p| p.performance(&name));
                 self.follow();
-                self.show(|s| s.performance = topbar::performance(&r))
+                self.show(|s| {
+                    s.performance = topbar::performance(&r);
+                    s.edited = r["unsaved"] == true;
+                })
             }
             Request::Keys => {
                 if self.on_piano(|p| !p.status(&r)) == Some(true) {
@@ -1368,6 +1373,9 @@ impl App {
         let was = &self.shown;
         if next.performance != was.performance {
             bar.set_performance(next.performance.as_str().into());
+        }
+        if next.edited != was.edited {
+            bar.set_edited(next.edited);
         }
         if next.scene != was.scene {
             bar.set_scene(next.scene.as_str().into());

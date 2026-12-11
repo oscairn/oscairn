@@ -90,7 +90,7 @@ the request invalid (`-32600`, null ID); in a batch, that element's answer is th
 Neither the first nor the last of the two is taken.
 
 An ID is a string or an integer that fits in signed 64 bits (`-9223372036854775808` to
-`9223372036854775807`). A fraction, an exponent, a value out of that range, `null` or any
+`9223372036854775807`). A fraction, an exponent, a value out of that range, `-0`, `null` or any
 other type makes the request invalid (`-32600`, null ID). The ID is echoed exactly as
 written, never converted or rewritten. Omit `id` for a notification: valid notification envelopes receive no
 response, including when their method or parameters fail. Invalid envelopes receive an

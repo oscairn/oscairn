@@ -20,7 +20,9 @@
 > {"jsonrpc":"2.0","id":1.50,"method":"no.such"}
 < {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request","data":null}}
 > {"jsonrpc":"2.0","id":-0,"method":"no.such"}
-< {"jsonrpc":"2.0","id":-0,"error":{"code":-32601,"message":"Method not found","data":null}}
+< {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request","data":null}}
+> {"jsonrpc":"2.0","id":0,"method":"no.such"}
+< {"jsonrpc":"2.0","id":0,"error":{"code":-32601,"message":"Method not found","data":null}}
 > {"jsonrpc":"2.0","id":1E400,"method":"no.such"}
 < {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request","data":null}}
 > {"jsonrpc":"2.0","id":null,"method":"no.such"}

@@ -48,7 +48,7 @@ def main(tool):
 
         repo = temp / "repo"
         (repo / "publishers").mkdir(parents=True)
-        (temp / "index-key.pub").write_text(made["index"] + "\n")
+        (temp / "index-key.pub").write_bytes((made["index"] + "\n").encode())
         out = run(tool, "file", keys / "root.key", temp / "index-key.pub", temp / "index-key.sig")
         assert out.returncode == 0, out.stderr
         signature = json.loads((temp / "index-key.sig").read_text())[0]["signature"]

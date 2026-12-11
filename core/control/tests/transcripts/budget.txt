@@ -1,0 +1,7 @@
+# Moved from json_rpc.cpp's bigBudget (RFC 0049 step 3, #23): byte counts past 32 bits set over the wire,
+# as a desktop with 8 GiB does.
+! fixture basic_synth <basic_synth>
+! session 48000 512
+! startup synth <basic_synth>
+> {"jsonrpc":"2.0","id":1,"method":"budget.set","params":{"cpu":0,"device":8589934592,"system":1073741824,"floor":536870912,"margin":268435456}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}

@@ -10,6 +10,7 @@ mod host;
 mod instance;
 pub mod isolated;
 mod library;
+pub mod plugin_discovery;
 pub mod services;
 mod more;
 mod queue;

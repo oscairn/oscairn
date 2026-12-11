@@ -327,12 +327,13 @@ impl Piano {
         rules.iter().any(|r| {
             let pattern = r["pattern"].as_str().unwrap_or_default();
             // The engine's DeviceRule::named (parts.cpp): equals is the whole name, any case;
-            // contains (and the engine's default, and regex, which the UI has no crate to evaluate
-            // exactly) is a case-insensitive substring.
-            let named = |name: &str| {
-                let n = name.to_lowercase();
-                if r["match"].as_str() == Some("equals") { n == pattern.to_lowercase() }
-                else { n.contains(&pattern.to_lowercase()) }
+            // contains (and the engine's default) is a case-insensitive substring; regex is an
+            // ECMAScript pattern matched case-insensitively and unanchored (std::regex_search with
+            // icase), and an invalid pattern plays nothing (the engine refuses it as invalid).
+            let named = |name: &str| match r["match"].as_str() {
+                Some("equals") => name.to_lowercase() == pattern.to_lowercase(),
+                Some("regex") => regex::Regex::new(&format!("(?i){pattern}")).is_ok_and(|re| re.is_match(name)),
+                _ => name.to_lowercase().contains(&pattern.to_lowercase()),
             };
             match (r["kind"].as_str(), this) {
                 (Some("all"), _) => true,
@@ -565,9 +566,28 @@ mod tests {
         assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "midi", "match": "equals"}])), "usbNamed skips a port for equals too");
         assert!(p.plays(&json!([{"kind": "port", "port": 2}])), "the port rule hears the port");
         p.input = "nanoKONTROL2".into();
-        // The UI has no regex crate and no engine report here, so regex falls back to a
-        // case-insensitive contains (documented in the note, not exact).
-        assert!(p.plays(&json!([{"kind": "usbNamed", "pattern": "kontrol", "match": "regex"}])), "regex falls back to case-insensitive contains");
+        // Regex is an exact, case-insensitive, unanchored match (the engine's std::regex_search
+        // with icase), not a substring fallback.
+        assert!(p.plays(&json!([{"kind": "usbNamed", "pattern": "kontrol", "match": "regex"}])), "regex matches a case-insensitive substring");
+    }
+
+    #[test]
+    fn plays_regex_matches_the_engine_device_rule_cases() {
+        // The engine's own DeviceRule regex cases (core/control/tests/parts.cpp `devices`):
+        // std::regex_search with ECMAScript | icase, so case-insensitive and unanchored, and an
+        // invalid pattern is refused (plays nothing here).
+        let mut p = piano("");
+        p.inputs = vec![
+            json!({"name": "Arturia KeyLab 61", "source": 1, "kind": "usb", "port": 0}),
+            json!({"name": "nanoKONTROL2", "source": 2, "kind": "usb", "port": 0}),
+        ];
+        p.input = "nanoKONTROL2".into();
+        assert!(p.plays(&json!([{"kind": "usbNamed", "pattern": "^nano", "match": "regex"}])), "the engine's ^nano case matches nanoKONTROL2");
+        assert!(p.plays(&json!([{"kind": "usbNamed", "pattern": "^NANO", "match": "regex"}])), "regex is case-insensitive (icase)");
+        assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "^KONTROL", "match": "regex"}])), "regex is unanchored, so ^ only matches the start");
+        assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "(", "match": "regex"}])), "an invalid pattern plays nothing");
+        p.input = "Arturia KeyLab 61".into();
+        assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "^nano", "match": "regex"}])), "^nano does not match a different name");
     }
 
     #[test]

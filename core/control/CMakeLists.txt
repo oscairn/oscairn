@@ -133,13 +133,9 @@ target_compile_options(oscairn-json-rpc-test PRIVATE "${oscairn_warnings}")
 add_test(NAME control-json-audio COMMAND oscairn-json-rpc-test $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-json-audio PROPERTIES TIMEOUT 30)
 find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME control-json-protocol COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/json_rpc.py"
-        $<TARGET_FILE:oscairn-json-rpc-test> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
-    set_tests_properties(control-json-protocol PROPERTIES TIMEOUT 30)
-endif()
 
 # RFC 0049 step 3: transcripts replayed through the control layer and compared (tests/replay.py).
+# The protocol cases of json_rpc.py and json_rpc.cpp moved there (json_protocol, pads, budget, assignments, roland_next_boot).
 add_executable(oscairn-replay tests/replay.cpp)
 target_include_directories(oscairn-replay PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-replay PRIVATE oscairn_control_json)
@@ -180,11 +176,11 @@ if(Python3_Interpreter_FOUND)
     # Each transcript replayed twice: the first run against its recorded answers, the second against the first, audio too.
     add_test(NAME control-replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
         --driver ${control_replay_driver} --driver ${control_replay_driver}
-        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> ${control_replay_transcripts})
+        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn_delay> ${control_replay_transcripts})
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME control-replay-rust COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
             --driver $<TARGET_FILE:oscairn-replay> --driver "${oscairn_replay_rust}"
-            --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> ${control_rust_transcripts})
+            --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn_delay> ${control_rust_transcripts})
         add_test(NAME control-envelope-fuzz COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/envelope_fuzz.py"
             --driver $<TARGET_FILE:oscairn-replay> --driver "${oscairn_replay_rust}" --count 20000)
         set_tests_properties(control-replay-rust control-envelope-fuzz PROPERTIES TIMEOUT 120)

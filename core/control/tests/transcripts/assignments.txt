@@ -1,0 +1,39 @@
+# Moved from json_rpc.cpp's assignmentControls (RFC 0049 step 3, #23; issues #287 and #15): two stacked
+# assignments on one knob are both kept, a stack with a part is refused, assignments.controls shows
+# the stack over the default, assignments.reset clears the control (and refuses one with nothing),
+# and assignments.takeUp adds the part's parameters (and refuses a part not there).
+! fixture basic_synth <basic_synth>
+! session 48000 512
+! startup synth <basic_synth>
+> {"jsonrpc":"2.0","id":1,"method":"controllers.set","params":{"groups":[{"role":"assign","kind":"knobs","count":2}],"ports":[]}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":1,"method":"parts.add","params":{"name":"Keys"}}
+< {"jsonrpc":"2.0","id":1,"result":{"part":1}}
+> {"jsonrpc":"2.0","id":1,"method":"parts.insert","params":{"part":1,"index":0,"node":1}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":1,"method":"graph.commit","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"revision":2}}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+> {"jsonrpc":"2.0","id":1,"method":"params.list","params":{"node":1}}
+< {"jsonrpc":"2.0","id":1,"result":{"node":1,"parameters":[{"id":1,"name":"Brightness","minimum":0,"maximum":1,"defaultValue":1,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":1,"group":0,"role":"cutoff"},{"id":2,"name":"Level","minimum":0,"maximum":1,"defaultValue":1,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":2,"group":0,"role":"level"},{"id":3,"name":"Pressure","minimum":0,"maximum":1,"defaultValue":0.5,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":5,"group":0},{"id":4,"name":"Oscillator","minimum":0,"maximum":2,"defaultValue":0,"stepped":true,"flags":65569,"module":"","widget":"buttons","priority":3,"group":0},{"id":5,"name":"Detune","minimum":0,"maximum":50,"defaultValue":7,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":4,"group":0},{"id":6,"name":"Pitch LFO rate","minimum":0,"maximum":40,"defaultValue":0,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":6,"group":1},{"id":7,"name":"Pitch LFO depth","minimum":0,"maximum":200,"defaultValue":0,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":7,"group":1},{"id":8,"name":"Output bus","minimum":0,"maximum":8,"defaultValue":0,"stepped":true,"flags":65569,"module":"","widget":"list","priority":0,"group":0,"role":"outputBus"},{"id":9,"name":"Pitch bend range","minimum":0,"maximum":24,"defaultValue":2,"stepped":false,"flags":1056,"module":"","widget":"knob","priority":0,"group":0},{"id":10,"name":"Mod wheel","minimum":0,"maximum":1,"defaultValue":0,"stepped":true,"flags":65569,"module":"","widget":"buttons","priority":0,"group":0},{"id":11,"name":"Attack","minimum":0,"maximum":2,"defaultValue":0.002,"stepped":false,"flags":1056,"module":"Envelope","widget":"knob","priority":0,"group":2,"role":"attack","view":1,"field":"attack","index":0,"seconds":[0,0.062,0.125,0.188,0.25,0.312,0.375,0.438,0.5,0.562,0.625,0.688,0.75,0.812,0.875,0.938,1,1.062,1.125,1.188,1.25,1.312,1.375,1.438,1.5,1.562,1.625,1.688,1.75,1.812,1.875,1.938,2]},{"id":12,"name":"Decay","minimum":0,"maximum":2,"defaultValue":0.25,"stepped":false,"flags":1056,"module":"Envelope","widget":"knob","priority":0,"group":2,"role":"decay","view":1,"field":"decay","index":0,"seconds":[0,0.062,0.125,0.188,0.25,0.312,0.375,0.438,0.5,0.562,0.625,0.688,0.75,0.812,0.875,0.938,1,1.062,1.125,1.188,1.25,1.312,1.375,1.438,1.5,1.562,1.625,1.688,1.75,1.812,1.875,1.938,2]},{"id":13,"name":"Sustain","minimum":0,"maximum":1,"defaultValue":0.35,"stepped":false,"flags":1056,"module":"Envelope","widget":"knob","priority":0,"group":2,"role":"sustain","view":1,"field":"sustain","index":0},{"id":14,"name":"Release","minimum":0,"maximum":2,"defaultValue":0.12,"stepped":false,"flags":1056,"module":"Envelope","widget":"knob","priority":0,"group":2,"role":"release","view":1,"field":"release","index":0,"seconds":[0,0.062,0.125,0.188,0.25,0.312,0.375,0.438,0.5,0.562,0.625,0.688,0.75,0.812,0.875,0.938,1,1.062,1.125,1.188,1.25,1.312,1.375,1.438,1.5,1.562,1.625,1.688,1.75,1.812,1.875,1.938,2]}]}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.set","params":{"control":"knob:1","kind":"parameter","node":1,"param":1,"stack":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.set","params":{"control":"knob:1","kind":"parameter","node":1,"param":2,"stack":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.get","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"assignments":[{"control":"knob:1","kind":"parameter","node":1,"param":1,"id":0,"part":0},{"control":"knob:1","kind":"parameter","node":1,"param":2,"id":0,"part":0}],"unlinked":[],"physicalControls":{}}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.set","params":{"control":"knob:1","kind":"parameter","node":1,"param":1,"stack":true,"part":1}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"stack adds to the Performance's assignments: part is 0","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.controls","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"controls":[{"control":"knob:1","function":"","follows":"","status":"custom","default":{"target":{"kind":"none","node":0,"param":0,"id":0},"label":"","layer":""},"target":{"kind":"parameter","node":1,"param":1,"id":0},"label":"synth: Brightness","layer":"override","also":[{"kind":"parameter","node":1,"param":2,"id":0}],"parts":[],"passes":false,"unlinked":false,"momentary":false},{"control":"knob:2","function":"","follows":"","status":"default","default":{"target":{"kind":"none","node":0,"param":0,"id":0},"label":"","layer":""},"target":{"kind":"none","node":0,"param":0,"id":0},"label":"","layer":"","also":[],"parts":[],"passes":false,"unlinked":false,"momentary":false}]}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.reset","params":{"control":"knob:1"}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.get","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"assignments":[],"unlinked":[],"physicalControls":{}}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.reset","params":{"control":"slider:1"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"not a physical control","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.takeUp","params":{"part":1}}
+< {"jsonrpc":"2.0","id":1,"result":{"added":1}}
+> {"jsonrpc":"2.0","id":1,"method":"assignments.takeUp","params":{"part":999}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"unknown part","data":null}}

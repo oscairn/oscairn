@@ -2916,6 +2916,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "objc2 0.5.3",
+ "regex",
  "serde_json",
  "slint",
  "slint-build",

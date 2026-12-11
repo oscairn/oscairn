@@ -83,8 +83,8 @@ def main(tool):
         repo = temp / "packages-repo"
         shutil.copytree(HERE / "template", repo)
         signature = temp / "index-key.sig"
-        # As build-index.py writes it to check the signature (write_text: CRLF on Windows, #557), and as test_build_index.py does.
-        (temp / "index-key.pub").write_text(made["index"][1] + "\n")
+        # As build-index.py writes it to check the signature (write_bytes: exactly LF, no CR, #557), and as test_build_index.py does.
+        (temp / "index-key.pub").write_bytes((made["index"][1] + "\n").encode())
         out = run(tool, "file", keys / "root.key", temp / "index-key.pub", signature)
         check(out.returncode == 0, "the root key signs the index key: " + out.stderr.strip())
         config = json.loads((repo / "repository-config.json").read_text())

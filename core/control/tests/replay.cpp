@@ -19,6 +19,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <unistd.h>
@@ -92,8 +93,19 @@ namespace
             mark("< " + reply);
             answer(reply);
         }
+        std::optional<std::pair<uint32_t,std::vector<std::string>>> repeat; // "! repeat N" until "! end"
+
         void line( const std::string& text )
         {
+            if( repeat )
+            {
+                if( text.starts_with("! repeat") ) throw std::runtime_error("a repeat inside a repeat");
+                if( text != "! end" ) { repeat->second.push_back(text); return; }
+                const auto [times, body] = std::move(*repeat);
+                repeat.reset();
+                for( uint32_t i = 0; i < times; ++i ) for( const auto& l : body ) line(l);
+                return;
+            }
             if( text.empty() || text[0] == '#' ) { mark(text); return; }
             size_t at = 0;
             while( at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) ) ++at;
@@ -153,7 +165,24 @@ namespace
                 mark(text);
                 render(blocks,length);
             }
-            else throw std::runtime_error("unknown host line");
+            else if( word == "repeat" ) // its lines, answers included, written once
+            {
+                uint32_t times = 0;
+                words >> times;
+                if( !times ) throw std::runtime_error("repeat N, N at least 1");
+                repeat.emplace(times,std::vector<std::string>{});
+            }
+            else if( word == "env" || word == "unenv" ) // a variable the control layer reads, set or removed
+            {
+                const auto line = expand(rest,false);
+                const auto space = line.find(' ',word.size() + 1);
+                const auto name = line.substr(word.size() + 1,space == std::string::npos ? std::string::npos : space - word.size() - 1);
+                if( name.empty() || ( word == "env" ) == ( space == std::string::npos ) ) throw std::runtime_error("env NAME VALUE, unenv NAME");
+                if( word == "env" ) ::setenv(name.c_str(),line.substr(space + 1).c_str(),1);
+                else ::unsetenv(name.c_str());
+                mark("! " + line);
+            }
+            else throw std::runtime_error("unknown host line (! end without ! repeat?)");
         }
     };
 }
@@ -195,6 +224,7 @@ int main( int argc, char** argv )
         try { r.line(text); }
         catch( const std::exception& e ) { std::cerr << from << ':' << number << ": " << e.what() << '\n'; status = 1; break; }
     }
+    if( r.repeat && !status ) { std::cerr << from << ": ! repeat without ! end\n"; status = 1; }
     r.clients.clear();
     r.session.reset();
     std::error_code ignored;

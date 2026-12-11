@@ -281,7 +281,7 @@ Package4 restore4(repository::Source& from,const repository::Package& package,co
             throw std::runtime_error("refused: "+what+" is not signed by its publisher's key "+package.publisherKey);
     }
     const auto cache=downloads(),box=cache/("manifest-"+pick.manifestSha256);
-    fs::create_directories(box);
+    fs::create_directories(box/"blobs"); // a package folder: its blobs are in the cache beside it
     writeAtomically(box/"library.json",manifestBytes);writeAtomically(box/"library.sig",signatureBytes);
     PackageSource source{box,{cache},{}};
     if(const auto local=from.local(repository::blobPath(pick.manifestSha256));!local.empty())source.trees.push_back(local.parent_path().parent_path().parent_path()); // <root>/blobs/<ab>/<sha256>

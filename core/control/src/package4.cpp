@@ -10,10 +10,12 @@
 #include "oscairn/setlist.h"
 #include "JsonInput.h"
 #include "sheredom/json.h"
+#include "miniz/miniz.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -53,7 +55,7 @@ namespace oscairn
             if(!doc) bad("the package reader's answer is not JSON");
             if(const V error = detail::member(doc.get(), "error"))
             {
-                if(notContainer && detail::member(doc.get(), "notContainer")) { *notContainer = true; return Doc{nullptr, &std::free}; }
+                if(const V n = detail::member(doc.get(), "notContainer"); notContainer && n && n->type == json_type_true) { *notContainer = true; return Doc{nullptr, &std::free}; }
                 const auto why = text(error);
                 throw std::runtime_error(why.rfind("not a usable", 0) == 0 ? why : "not a usable Oscairn package: " + why);
             }
@@ -116,6 +118,23 @@ namespace oscairn
 
     std::optional<Package4> openPackage4(const fs::path& container)
     {
+        // Every package of this format holds blobs (each part's listing is one); an archive without blobs/ is version 3's.
+        std::error_code e;
+        if(fs::is_regular_file(container, e))
+        {
+            mz_zip_archive z{};
+            if(!mz_zip_reader_init_file(&z, container.string().c_str(), 0)) return std::nullopt; // not a zip: the version 3 reader says why
+            bool blobs = false;
+            for(mz_uint i = 0; i < mz_zip_reader_get_num_files(&z) && !blobs; ++i)
+            {
+                char name[16] = "";
+                mz_zip_reader_get_filename(&z, i, name, sizeof name);
+                blobs = std::string_view(name).starts_with("blobs/");
+            }
+            mz_zip_reader_end(&z);
+            if(!blobs) return std::nullopt;
+        }
+        else if(!fs::is_directory(container / "blobs", e)) return std::nullopt;
         bool notContainer = false;
         const auto doc = call("{\"op\":\"open\",\"container\":" + detail::quote(container.string()) + '}', &notContainer);
         if(notContainer) return std::nullopt;
@@ -135,6 +154,7 @@ namespace oscairn
 
     Package4 readPackage4(const PackageSource& source, const fs::path& into, const std::string& device, const std::vector<std::string>& optional, const fs::path& keep, const std::vector<std::string>& skip)
     {
+        if(into.has_parent_path()) fs::create_directories(into.parent_path());
         const auto doc = call(request("read", source, device, optional, skip) + ",\"into\":" + detail::quote(into.string()) + (keep.empty() ? std::string() : ",\"keep\":" + detail::quote(keep.string())) + '}');
         auto p = manifestOf(doc.get());
         size_t n = 0;
@@ -299,5 +319,112 @@ namespace oscairn
             }
         }
         return out;
+    }
+}
+
+namespace oscairn
+{
+    namespace { std::string seedOf(const signing::Key& key) { static const char hex[] = "0123456789abcdef"; std::string seed; for(size_t i = 0; i < 32; ++i) { seed += hex[key.secret[i] >> 4]; seed += hex[key.secret[i] & 15]; } return seed; } }
+    void signPackage4(const fs::path& archive, const signing::Key& key)
+    {
+        call("{\"op\":\"sign\",\"container\":" + detail::quote(archive.string()) + ",\"seed\":\"" + seedOf(key) + "\"}");
+    }
+    void writePackage4(const fs::path& out, const std::string& manifest, const std::vector<fs::path>& folders, const signing::Key* key)
+    {
+        const std::string seed = key ? seedOf(*key) : std::string();
+        call("{\"op\":\"write\",\"out\":" + detail::quote(out.string()) + ",\"manifest\":" + detail::quote(manifest) + ",\"folders\":" + paths(folders) + (seed.empty() ? std::string() : ",\"seed\":\"" + seed + "\"") + '}');
+    }
+}
+
+namespace oscairn
+{
+    Package packageView(const fs::path& archive, const fs::path& into, const std::string& device, const Package4& opened)
+    {
+        // Without `into`, staged all the same where nothing else is, for the files, types and contents a reader looks at, then removed.
+        struct Scratch { fs::path p; ~Scratch() { std::error_code e; if(!p.empty()) fs::remove_all(p, e); } } scratch;
+        if(into.empty())
+        {
+            scratch.p = fs::temp_directory_path() / ("oscairn-view-" + std::to_string(std::hash<std::string>{}(archive.string())) + "-" + std::to_string(std::rand()));
+            auto p = packageView(archive, scratch.p / "tree", device, opened);
+            return p;
+        }
+        auto p4 = opened;
+        const fs::path parts = fs::path(into.string() + ".parts");
+        {
+            if(fs::exists(into)) throw std::runtime_error(into.string() + " already exists");
+            std::vector<std::string> optional;
+            for(const auto& q : p4.parts) if(q.optional && q.root != "-") optional.push_back(q.id);
+            p4 = readPackage4({archive, {}, {}}, parts, device, optional);
+            fs::create_directories(into);
+        }
+        Package p;
+        p.id = p4.id; p.name = p4.name; p.license = p4.license; p.sourceUrl = p4.sourceUrl; p.sourceRevision = p4.sourceRevision;
+        p.packageDependencies = p4.dependencies; p.signature = p4.signature; p.manifestSha256 = p4.manifestSha256;
+        const bool own = std::any_of(p4.parts.begin(), p4.parts.end(), [&](const auto& q) { return q.kind == "library" && q.id == p4.id; });
+        size_t libraries = 0, assets = 0, builds = 0;
+        try
+        {
+            for(const auto& q : p4.parts)
+            {
+                const bool here = !q.root.empty() && q.root != "-";
+                auto move = [&](const fs::path& to) { fs::create_directories(to.parent_path()); fs::rename(q.root, to); };
+                if(q.kind == "library" && (!own || q.id == p4.id))
+                {
+                    ++libraries;
+                    p.items.insert(p.items.end(), q.items.begin(), q.items.end());
+                    if(!here || into.empty()) continue;
+                    const auto lib = libraryPart(p4, q);
+                    p.types.insert(p.types.end(), lib.types.begin(), lib.types.end());
+                    p.contents.insert(p.contents.end(), lib.contents.begin(), lib.contents.end());
+                    p.files.insert(lib.files.begin(), lib.files.end());
+                    for(const auto& entry : fs::directory_iterator(q.root)) fs::rename(entry.path(), into / entry.path().filename());
+                }
+                else if(q.kind == "assets")
+                {
+                    ++assets;
+                    p.assetVersion = q.version;
+                    for(const auto& [path, sha] : q.files)
+                        if(path.rfind("Licenses/", 0) != 0) { p.assets.push_back({path, sha, here ? uint64_t(fs::file_size(q.root / path)) : 0}); p.files["Assets/" + path] = sha; }
+                    if(here && !into.empty()) move(into / "Assets");
+                }
+                else if(q.kind == "licenses" && here && !into.empty())
+                {
+                    for(const auto& [path, sha] : q.files) p.files["Licenses/" + path] = sha;
+                    move(into / "Licenses");
+                }
+                else if(q.kind == "build")
+                {
+                    ++builds;
+                    for(const auto& b : q.builds)
+                    {
+                        auto at = std::find_if(p.plugins.begin(), p.plugins.end(), [&](const auto& x) { return x.format == b.format && x.id == b.id && x.version == b.version; });
+                        if(at == p.plugins.end())
+                        {
+                            const auto m = std::find_if(p4.plugins.begin(), p4.plugins.end(), [&](const auto& x) { return x.format == b.format && x.id == b.id && x.version == b.version; });
+                            p.plugins.push_back({b.format, b.id, b.version, m == p4.plugins.end() ? b.id : m->name, {}, {}, m == p4.plugins.end() ? std::string() : m->opensStateFrom, m == p4.plugins.end() ? std::string() : m->soundChanges});
+                            if(m != p4.plugins.end()) for(const auto& d : m->assets) if(std::none_of(p.assetDependencies.begin(), p.assetDependencies.end(), [&](const auto& x) { return x.id == d.id; })) p.assetDependencies.push_back(d);
+                            at = p.plugins.end() - 1;
+                        }
+                        const auto path = "Plugins/" + b.format + "/" + pluginFolderName(b.id, b.version) + "/" + q.platform + "/" + b.path;
+                        if(q.root == "-" || (!into.empty() && !here)) { at->absent.push_back(q.platform); continue; }
+                        at->builds.push_back({q.platform, path, b.sha256, b.signatures, b.cpu, b.memory});
+                        if(!into.empty())
+                        {
+                            for(const auto& [file, sha] : q.files) p.files["Plugins/" + b.format + "/" + pluginFolderName(b.id, b.version) + "/" + q.platform + "/" + file] = sha;
+                            fs::create_directories((into / path).parent_path());
+                            fs::copy(q.root / b.path, into / path, fs::copy_options::recursive); // a bundle holding several plugins is listed for each
+                        }
+                    }
+                }
+            }
+            // What the whole package is, as version 3 said: an exported item's kind, a plugin or an asset package, or a library.
+            p.kind = libraries ? (own && !p.items.empty() && p.items[0].id == p.id ? p.items[0].kind : "library") : builds ? "plugin" : assets == 1 ? "asset" : "library";
+            if(p.kind != "asset") { p.assets.clear(); p.assetVersion.clear(); }
+            if(p.kind != "plugin") p.assetDependencies.clear();
+        }
+        catch(...) { std::error_code e; if(!into.empty()) { fs::remove_all(into, e); fs::remove_all(parts, e); } throw; }
+        std::error_code e;
+        if(!parts.empty()) fs::remove_all(parts, e);
+        return p;
     }
 }

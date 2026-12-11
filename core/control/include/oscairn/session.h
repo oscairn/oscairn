@@ -1041,6 +1041,9 @@ namespace oscairn
         // The listings of the parts recorded as installed that are still here as recorded (a library part's library, an asset
         // part's library at its version, a build part's plugins in the store), which a repository install neither fetches nor installs again.
         std::vector<std::string> heldListings();
+        // The installed packages, of parts or plugins, holding this plugin version, each with its parts' listings: an export's
+        // source packages (RFC 0050). An installed export is none.
+        std::vector<std::pair<InstalledPackage, std::vector<std::string>>> packagesHolding(const std::string& format, const std::string& id, const std::string& version);
         // The removals, also of what something still uses (packages.uninstall's evenIfUsed): its users are not asked about.
         void uninstallLibrary(const std::string& library, bool evenIfUsed);
         void uninstallAssetLibrary(const std::string& library, bool evenIfUsed);

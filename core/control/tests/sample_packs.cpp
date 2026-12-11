@@ -178,7 +178,9 @@ int main(int argc, char** argv)
             a.exportLibraryItem(sound, export_.string());
             const auto p = readPackage(export_, {});
             const std::vector<std::string> carried{"Samples/" + s[0].id + ".osp", "Samples/" + s[1].id + ".osp", "Waveforms/" + wave + ".owf", "Samples/" + s[2].id + ".osp", "Samples/" + s[3].id + ".osp"};
-            check(p.contents == carried, "the export carries exactly the samples and waveform the Sound uses, in its order");
+            // A package with parts lists its files in path order (RFC 0050): every sample before the waveforms that name them.
+            check(std::is_permutation(p.contents.begin(), p.contents.end(), carried.begin(), carried.end()) && p.contents.back().starts_with("Waveforms/"),
+                  "the export carries exactly the samples and waveform the Sound uses, samples first");
         }
         // A device with an empty store: the export installs, the types with it, and the Sound plays its samples.
         {

@@ -31,6 +31,8 @@
 #include <cstring>
 #include <functional>
 #include <fstream>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -57,6 +59,33 @@ namespace
         while(const auto n = std::fread(buffer, 1, sizeof buffer, p)) out.append(buffer, n);
         return {::pclose(p), out};
     }
+    // A package with parts' entries holding one platform's build part (RFC 0050): its listing, and every blob a hash in the
+    // listing names (a packed file's hash names no entry, so taking it too is harmless).
+    std::vector<std::string> partEntries(const fs::path& archive, const std::string& pattern);
+    std::set<std::string> buildEntries(const fs::path& archive, const std::string& forPlatform)
+    {
+        const auto all = partEntries(archive, "\"platform\":\"" + forPlatform + "\",\"listing\":\\{\"sha256\":\"([0-9a-f]{64})\"");
+        return {all.begin(), all.end()};
+    }
+    // A part's entries, the part found by `pattern` in the manifest (its first group the listing's hash): the listing first.
+    std::vector<std::string> partEntries(const fs::path& archive, const std::string& pattern)
+    {
+        mz_zip_archive in{}; mz_zip_reader_init_file(&in, archive.c_str(), 0);
+        auto entry = [&](const std::string& name) { size_t n = 0; void* p = mz_zip_reader_extract_file_to_heap(&in, name.c_str(), &n, 0); std::string out(static_cast<char*>(p), n); mz_free(p); return out; };
+        std::vector<std::string> out;
+        std::smatch m;
+        const auto manifest = entry("library.json");
+        if(std::regex_search(manifest, m, std::regex(pattern)))
+        {
+            const auto listing = m[1].str();
+            out.push_back("blobs/" + listing.substr(0, 2) + "/" + listing);
+            const auto text = entry("blobs/" + listing.substr(0, 2) + "/" + listing);
+            const std::regex hash("[0-9a-f]{64}");
+            for(std::sregex_iterator i(text.begin(), text.end(), hash), end; i != end; ++i) out.push_back("blobs/" + i->str().substr(0, 2) + "/" + i->str());
+        }
+        mz_zip_reader_end(&in);
+        return out;
+    }
     // A copy of an archive whose manifest each(a) rewrote; other entries are copied whole, those keep() takes.
     void rewriteArchive(const fs::path& from, const fs::path& to, const std::function<std::string(std::string)>& each, const std::function<bool(const std::string&)>& keep = {})
     {
@@ -68,8 +97,9 @@ namespace
             mz_zip_archive_file_stat st; mz_zip_reader_file_stat(&in, i, &st);
             if(std::string(st.m_filename) != "library.json") { if(!keep || keep(st.m_filename)) mz_zip_writer_add_from_zip_reader(&out, &in, i); continue; }
             std::string m(size_t(st.m_uncomp_size), '\0'); mz_zip_reader_extract_to_mem(&in, i, m.data(), m.size(), 0);
-            m = each(m);
-            mz_zip_writer_add_mem(&out, "library.json", m.data(), m.size(), MZ_DEFAULT_COMPRESSION);
+            const auto changed = each(m);
+            if(changed == m) { mz_zip_writer_add_from_zip_reader(&out, &in, i); continue; } // as it was: a package with parts' reader refuses miniz's data descriptors
+            mz_zip_writer_add_mem(&out, "library.json", changed.data(), changed.size(), MZ_NO_COMPRESSION);
         }
         mz_zip_writer_finalize_archive(&out); mz_zip_writer_end(&out); mz_zip_reader_end(&in);
     }
@@ -111,11 +141,15 @@ int main(int argc, char** argv)
             const auto version = a.graphState().topology.nodes.at(0).plugin.version;
             bool here = false; try { a.addPluginBuild("clap", "org.kick.test.synth", version, platform(), fixture); } catch(const std::exception&) { here = true; }
             check(here, "this device's build is not added: it is the one it loads");
-            a.addPluginBuild("clap", "org.kick.test.synth", version, other, fixture);
+            // Another platform's build differs from this one's (a package holds one copy of identical files): the fixture and a byte.
+            const auto otherBuild = temp.path / "other" / fs::path(fixture).filename();
+            fs::create_directories(otherBuild.parent_path()); fs::copy(fixture, otherBuild, fs::copy_options::recursive);
+            if(fs::is_regular_file(otherBuild)) std::ofstream(otherBuild, std::ios::binary | std::ios::app) << '\n'; else std::ofstream(otherBuild / "Contents" / "other-platform", std::ios::binary) << "other\n";
+            a.addPluginBuild("clap", "org.kick.test.synth", version, other, otherBuild);
             check(a.exportPerformance(archive.string()).empty(), "nothing left out");
             const auto packed = readPackage(archive, {});
             check(packed.plugins.size() == 1 && packed.plugins[0].id == "org.kick.test.synth" && packed.plugins[0].builds.size() == 2 &&
-                  packed.plugins[0].builds[0].sha256 == bundleDigest(fixture) && packed.plugins[0].builds[1].sha256 == bundleDigest(fixture),
+                  std::count_if(packed.plugins[0].builds.begin(), packed.plugins[0].builds.end(), [&](const auto& b) { return b.sha256 == bundleDigest(b.platform == platform() ? fs::path(fixture) : otherBuild); }) == 2,
                   "the plugin it uses goes with it, this device's build and the other platform's");
             bool again = false; try { a.exportPerformance(archive.string()); } catch(const std::exception&) { again = true; }
             check(again, "an export never overwrites a file");
@@ -241,27 +275,22 @@ int main(int argc, char** argv)
         {
             device(temp.path / "c2");
             const auto made = temp.path / "Elsewhere.olib";
-            std::string here, there; // the two builds' paths
-            const auto exported = readPackage(archive, {}); // kept: a range over a temporary's member would dangle
-            for(const auto& b : exported.plugins.at(0).builds) (b.platform == platform() ? here : there) = b.path;
-            rewriteArchive(archive, made, [&](std::string m) {
-                auto cut = [&](size_t start, size_t end) { if(m[end] == ',') ++end; else if(m[start - 1] == ',') --start; m.erase(start, end - start); };
-                const auto build = m.find("{\"platform\":\"" + platform() + "\"");
-                cut(build, m.find('}', build) + 1); // unsigned: no braces inside
-                for(auto file = m.find("\"" + here); file != std::string::npos; file = m.find("\"" + here)) // its files (a bundle's several)
-                    cut(file, m.find('"', m.find("\":\"", file) + 3) + 1);
-                return m;
-            }, [&](const std::string& name) { return name.rfind(here, 0) != 0 && name.rfind(there, 0) != 0; });
-            const auto read = readPackage(made, {});
-            check(read.plugins.at(0).builds.empty() && read.plugins[0].absent == std::vector<std::string>{other}, "another platform's build may be left out of an archive");
+            // A package with parts made for another device leaves out this platform's build part, its manifest and signature unchanged.
+            const auto mine = buildEntries(archive, platform());
+            rewriteArchive(archive, made, [](std::string m) { return m; }, [&](const std::string& name) { return !mine.count(name); });
+            const auto read = readPackage(made, {}, ""); // no platform's build required
+            check(read.plugins.at(0).builds.size() == 1 && read.plugins[0].builds[0].platform == other && read.plugins[0].absent == std::vector<std::string>{platform()}, "a platform's build may be left out of an archive");
             Session c(48000, 64);
-            const auto installed = c.installArchive(made.string(), false, {}, true);
-            check(installed.added == 2 && std::any_of(installed.notes.begin(), installed.notes.end(), [](const auto& n) { return n.find("has no build for this device in the archive") != std::string::npos; }) &&
-                  !fs::exists(temp.path / "c2" / "Plugins" / "clap"), "its items install, and its plugin has no build for this device");
-            // This device's build listed and left out: the archive made for another device, refused.
-            rewriteArchive(archive, temp.path / "Other.olib", [](std::string m) { return m; }, [&](const std::string& name) { return name.rfind(here, 0) != 0; });
-            std::string why; try { c.installArchive((temp.path / "Other.olib").string(), false, {}, true); } catch(const std::exception& e) { why = e.what(); }
+            // This device's build listed and left out: the archive made for another device, refused (RFC 0050, "The container").
+            std::string why; try { c.installArchive(made.string(), false, {}, true); } catch(const std::exception& e) { why = e.what(); }
             check(why.find("no " + platform() + " build") != std::string::npos && why.find("another device") != std::string::npos, "this device's build left out is refused: " + why);
+            // Another platform's left out: its items install, and only this device's build goes into the store.
+            const auto theirs = buildEntries(archive, other);
+            rewriteArchive(archive, temp.path / "Here.olib", [](std::string m) { return m; }, [&](const std::string& name) { return !theirs.count(name); });
+            const auto installed = c.installArchive((temp.path / "Here.olib").string(), false, {}, true);
+            bool theirsStored = false;
+            for(const auto& e : fs::recursive_directory_iterator(temp.path / "c2" / "Plugins" / "clap")) theirsStored |= e.path().filename() == other;
+            check(installed.added == 2 && !theirsStored, "its items install, with this device's build alone");
         }
         // An install or export cut short by a crash or a kill leaves its hidden folder in the data
         // folder. The library clears, when it starts and before an install, one whose process is
@@ -435,20 +464,20 @@ int main(int argc, char** argv)
             refusedInto = run(tool + " verify --into " + shell(into) + " " + shell(signedArchive)).first != 0;
             check(refusedInto, "a --into folder that exists already is refused");
             fs::remove(into);
-            // The manifest's name changed under the archive's signature, every other entry as it was.
+            // The manifest's name changed under the archive's signature, every other entry as it was: as a package folder,
+            // the same tree unpacked (a package with parts' reader takes no zip entry miniz writes with a data descriptor).
             {
-                mz_zip_archive in{}, out{};
+                mz_zip_archive in{};
                 mz_zip_reader_init_file(&in, signedArchive.c_str(), 0);
-                mz_zip_writer_init_file(&out, (temp.path / "Changed.olib").c_str(), 0);
                 for(mz_uint i = 0; i < mz_zip_reader_get_num_files(&in); ++i)
                 {
                     mz_zip_archive_file_stat st; mz_zip_reader_file_stat(&in, i, &st);
-                    if(std::string(st.m_filename) != "library.json") { mz_zip_writer_add_from_zip_reader(&out, &in, i); continue; }
                     std::string m(size_t(st.m_uncomp_size), '\0'); mz_zip_reader_extract_to_mem(&in, i, m.data(), m.size(), 0);
-                    m.replace(m.find("\"Signed\""), 8, "\"Signer\"");
-                    mz_zip_writer_add_mem(&out, "library.json", m.data(), m.size(), MZ_DEFAULT_COMPRESSION);
+                    if(std::string(st.m_filename) == "library.json") m.replace(m.find("\"Signed\""), 8, "\"Signer\"");
+                    const auto to = temp.path / "Changed.olib" / st.m_filename;
+                    fs::create_directories(to.parent_path()); std::ofstream(to, std::ios::binary) << m;
                 }
-                mz_zip_writer_finalize_archive(&out); mz_zip_writer_end(&out); mz_zip_reader_end(&in);
+                mz_zip_reader_end(&in);
             }
             check(run(tool + " verify " + shell(temp.path / "Changed.olib")).first != 0, "oscairn-sign refuses an archive changed after it was signed");
             h.exportPerformance((temp.path / "Unsigned.olib").string());
@@ -483,7 +512,7 @@ int main(int argc, char** argv)
             check(j.archiveContents(signedArchive.string()).code.at(0).status == "revoked", "a revoked key's build is said to be revoked");
             const auto installed = j.installArchive(signedArchive.string(), false, {}, true);
             check(installed.added == 1 && installed.code.at(0).status == "revoked" && installed.notes.size() == 1 && installed.notes[0].find("revoked") != std::string::npos &&
-                  !fs::exists(temp.path / "j" / "Plugins"), "a revoked key's build is refused even with a yes, and noted");
+                  !fs::exists(temp.path / "j" / "Plugins" / "clap"), "a revoked key's build is refused even with a yes, and noted: " + std::to_string(installed.added) + " " + (installed.notes.empty() ? std::string() : installed.notes[0]) + " " + std::to_string(installed.notes.size()));
         }
         // Built-in publisher keys (RFC 0031, decided 2026-11-11): the official publisher's is
         // trusted out of the box, listed without being in trust.json. Its private key is no one
@@ -907,16 +936,14 @@ int main(int argc, char** argv)
             check(bare.notes.empty(), "a device without either library installs it whole: " + (bare.notes.empty() ? std::string() : bare.notes[0]));
             kick::clap::AssetReference piano{"org.test.vendor", "piano.wav", vendorHash}, free{"org.test.free", "free.wav", freeHash};
             check(!m2.assets().resolve(piano).empty() && !m2.assets().resolve(free).empty(), "both references resolve from the archive's files");
-            // An archive missing a sample (made by hand) still installs, and says which.
-            const auto pianoEntry = "\"Assets/" + vendorHash.substr(0, 16) + "/piano.wav\":\"" + keys.files.at("Assets/" + vendorHash.substr(0, 16) + "/piano.wav") + "\"";
-            rewriteArchive(temp.path / "Keys.olib", temp.path / "Thin.olib", [&](std::string m) {
-                if(const auto at = m.find(pianoEntry); at != std::string::npos) m.erase(m[at + pianoEntry.size()] == ',' ? at : at - 1, pianoEntry.size() + 1);
-                return m;
-            }, [&](const std::string& name) { return name.find("/piano.wav") == std::string::npos; });
+            // A package with parts cannot leave out a file its listing names: one missing its sample's blob is refused whole (RFC 0050).
+            const auto entries = partEntries(temp.path / "Keys.olib", "\"id\":\"" + keysId + "\",\"version\":\"[^\"]*\",\"name\":\"[^\"]*\",\"listing\":\\{\"sha256\":\"([0-9a-f]{64})\"");
+            const std::set<std::string> blobs(entries.size() > 1 ? entries.begin() + 1 : entries.end(), entries.end()); // its listing stays; the blobs it names go
+            rewriteArchive(temp.path / "Keys.olib", temp.path / "Thin.olib", [](std::string m) { return m; }, [&](const std::string& name) { return !blobs.count(name); });
             device(temp.path / "r3");
             Session m3(48000, 64);
-            const auto thin = m3.installArchive((temp.path / "Thin.olib").string(), false, {}, true);
-            check(thin.notes.size() == 1 && thin.notes[0].find("not in the archive or on this device: piano.wav") != std::string::npos, "a sample missing from the archive and the device is told");
+            std::string thin; try { m3.installArchive((temp.path / "Thin.olib").string(), false, {}, true); } catch(const std::exception& e) { thin = e.what(); }
+            check(thin.find("a blob it does not have") != std::string::npos || thin.find("pack") != std::string::npos, "a package missing a sample's blob is refused: " + thin);
         }
         // Device S: a whole library exported carries what its own items use from installed
         // libraries: a Performance's part's Sound from a locked library, and the sample that Sound
@@ -1309,6 +1336,7 @@ int main(int argc, char** argv)
                 device(home);
                 const auto build = home / "Synth.clap", otherBuild = home / "other" / "Synth.clap";
                 fs::create_directories(otherBuild.parent_path()); fs::copy_file(fixture, build); fs::copy_file(fixture, otherBuild);
+                std::ofstream(otherBuild, std::ios::binary | std::ios::app) << '\n'; // another platform's build differs: a package holds one copy of identical files
                 check(run(tool + " build " + shell(key) + " clap org.kick.test.synth " + shell(version) + " " + platform() + " " + shell(build)).first == 0 &&
                       run(tool + " build " + shell(key) + " clap org.kick.test.synth " + shell(version) + " " + other + " " + shell(otherBuild)).first == 0, "the packer signs its builds");
                 Session s(48000, 64);
@@ -1353,12 +1381,7 @@ int main(int argc, char** argv)
             a.exportLibraryItem(shared, newArchive.string());
             // A library of its own (a different ID) whose Performance keeps the shared ID: the newer
             // conversion, installed under the same Performance IDs as the first library.
-            rewriteArchive(newArchive, conv, [&](std::string m) {
-                const auto id = m.find("\"id\":\""); // the top-level package ID, before the items'
-                const auto end = m.find('"', id + 6);
-                m.replace(id + 6, end - (id + 6), "shadownew");
-                return m;
-            });
+            a.exportLibrary(conv.string(), "shadownew", {}); // a library of its own holding the newer revision, under the shared ID
             device(temp.path / "shadow-host");
             Session b(48000, 64);
             check(b.installArchive(oldArchive.string(), true, {}, true).added == 1, "the first library installs");

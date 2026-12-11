@@ -321,6 +321,7 @@ namespace oscairn
 
     void signPackage(const fs::path& archive, const signing::Key& key)
     {
+        if(openPackage4(archive)) { signPackage4(archive, key); return; } // a package with parts: its manifest and blobs as they are
         const auto unpacked = archive.parent_path() / ("." + archive.filename().string() + ".signing");
         const auto signedCopy = archive.parent_path() / ("." + archive.filename().string() + ".signed");
         std::error_code ignored;
@@ -339,6 +340,9 @@ namespace oscairn
 
     Package readPackage(const fs::path& archive, const fs::path& into, const std::string& device)
     {
+        // A package with parts (RFC 0050), as the version 3 tree and manifest it holds.
+        if(!(!into.empty() && archive == into))
+            if(auto p4 = openPackage4(archive)) return packageView(archive, into, device, *p4);
         const bool extract = !into.empty();
         // A folder read where it is, as a release restored from its pieces is (RFC 0031): checked, nothing copied.
         const bool inPlace = extract && archive == into;

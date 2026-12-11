@@ -177,6 +177,14 @@ impl Container {
         Ok(())
     }
 
+    /// Every blob a `.olib` holds, by SHA-256 and size (none for a folder: its blobs are files).
+    pub fn zip_blobs(&self) -> Vec<(String, u64)> {
+        match &self.holder {
+            Holder::Zip(zip, blobs) => blobs.iter().filter_map(|(h, &n)| zip.entries.get(n).map(|e| (h.clone(), e.size))).collect(),
+            Holder::Folder(_) => Vec::new(),
+        }
+    }
+
     /// A small blob whole (a listing), checked.
     pub fn blob_bytes(&self, sha256: &str, size: u64) -> Result<Vec<u8>> {
         let mut out = Vec::new();

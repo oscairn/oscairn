@@ -150,6 +150,7 @@ namespace oscairn
     // under its path: such a build is left out of `builds` and its platform named in `absent`
     // (RFC 0031, an archive made for one device). One for `device` must be there; an empty
     // `device` allows any to be absent. A build that is there is checked whole either way.
+    // A package of format 4 (RFC 0050) is read by the Rust reader and returned as the version 3 package it holds (packageView).
     Package readPackage(const std::filesystem::path& archive, const std::filesystem::path& into, const std::string& device = platform());
 
     /// A package of format version 4 (RFC 0050, docs/library-archive.md "Version 4"): one signed
@@ -213,4 +214,14 @@ namespace oscairn
         std::vector<Unit> assets, libraries;
     };
     StagedParts stageParts(const Package4& package, const std::filesystem::path& into, bool thisPlatformOnly);
+    // A package of format 4 seen as the version 3 package readPackage returns, for its readers that are not the installer
+    // (the item types' and plugin check's, the C++ oscairn-sign): its own library part's items (every library part's when
+    // none is its own) at their paths, its plugins and each build there is under Plugins/<format>/<id@version>/<platform>/,
+    // an asset library alone as an asset package, its licenses under Licenses/; with `into`, that tree staged there.
+    Package packageView(const std::filesystem::path& archive, const std::filesystem::path& into, const std::string& device, const Package4& opened);
+    // Writes a new package of format 4 at `out` through the Rust writer: `manifest` is its manifest's text, each part's listing,
+    // installed bytes and build digests filled in from the folder at the same index of `folders`; signed whole by `key` when given.
+    void writePackage4(const std::filesystem::path& out, const std::string& manifest, const std::vector<std::filesystem::path>& folders, const signing::Key* key = nullptr);
+    // A `.olib` of format 4 signed whole by `key` again, its manifest and blobs unchanged (signPackage's for that format).
+    void signPackage4(const std::filesystem::path& archive, const signing::Key& key);
 }

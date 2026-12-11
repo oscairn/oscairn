@@ -148,7 +148,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-removal-') as temporary:
         rpc('library.delete', {'id': item})
         rpc('library.install', {'file': str(temp / 'mine.olib'), 'asLibrary': True, 'acceptUnsignedCode': True})  # the test server's own synth is unsigned
         dependents, unused, whole = removal(SYNTH)
-        check(dependents == [('library', 'org.kick.init', 0), ('library', 'My-Pack', 1)], 'a library whose item uses it is named with its count: ' + json.dumps(whole['dependents']))
+        # An export installs as a package with parts (RFC 0050): its library is that package's.
+        check(dependents == [('library', 'org.kick.init', 0), ('package', 'My-Pack', 1)], 'a library whose item uses it is named with its count: ' + json.dumps(whole['dependents']))
         before = installed()
         error = rpc('packages.uninstall', {'id': SYNTH, 'withUnused': True}, expect_error=True)
         check('Synth Init' in error and 'My Pack (1 item)' in error and installed() == before and rpc('plugins.list')['plugins'] != [],

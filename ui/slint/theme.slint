@@ -49,9 +49,9 @@ export global Theme {
     in property <color> warning: #a78815;
     // The text that reads on the warning color (black on a bright one, as `on-accent` is for the accent).
     in property <color> on-warning: #000000;
-    // A parameter whose value differs from its reported default (`params.list` `defaultValue`): one marker on its
-    // row in the generated parameter list (#511). The theme's attention color, as the loading chip's is.
-    in property <color> default-mark: warning;
+    // Where something differs from its reference: a parameter whose value differs from its reported default
+    // (`params.list` `defaultValue`, #511), a Performance with unsaved edits (#531). The accent, as the cursor's is.
+    in property <color> edited-mark: accent;
     // A wait the player expects (a Performance opening): its chip's fill and the text on it, the theme's attention color and
     // the text paired with it unless a theme restyles the chip.
     in property <color> loading-background: warning;
@@ -421,6 +421,19 @@ export component Mark inherits Rectangle {
     }
     TouchArea {
         clicked => { root.clicked(); }
+    }
+}
+
+// Where something differs from its reference (a parameter's default, #511; a Performance's unsaved edits, #531):
+// one small accent asterisk, at no other size. No text. The glyph is the background, so it reads on the accent.
+export component EditedMark inherits Rectangle {
+    background: Theme.edited-mark;
+    Text {
+        text: "*";
+        color: Theme.background;
+        font-size: Theme.small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 

@@ -784,8 +784,9 @@ fn audio<const H: u8>(a: Arc<Audio>) {
 /// ThreadSanitizer sees only instrumented code, and Rust's atomics are not: the handovers between the control and the audio
 /// thread (a node published through `live`, a pass ended through `passes`) are told to it, or the audio thread's copies into a
 /// block read to it as racing the mapping, and an unloaded plugin's buffers as freed under it. Only in a ThreadSanitizer build
-/// (build.rs: OSCAIRN_TSAN), as the CLAP host's gate (clap-host/rust/src/host.rs, mod tsan).
-mod tsan {
+/// (build.rs: OSCAIRN_TSAN), as the CLAP host's gate (clap-host/rust/src/host.rs, mod tsan). The worker host's locks
+/// too (worker_host::Held).
+pub(crate) mod tsan {
     #[cfg(oscairn_tsan)]
     extern "C" {
         fn __tsan_acquire(addr: *mut std::ffi::c_void);

@@ -38,7 +38,7 @@ add_test(NAME hardware-timeline-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOL
 set_tests_properties(hardware-timeline-rust PROPERTIES TIMEOUT 300)
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust
-# (engine/rust), built as samplepack is: cargo, offline, for the Rust targets samplepack's module
+# (engine/rust), built as samplepack is: cargo (its workspace's crates.io crates as below), for the Rust targets samplepack's module
 # chose, at OSCAIRN_RUST_VERSION.
 set(engine_core_crate "${CMAKE_CURRENT_SOURCE_DIR}/engine/rust")
 file(STRINGS "${engine_core_crate}/rust-toolchain.toml" engine_core_toolchain REGEX "^channel = \"${OSCAIRN_RUST_VERSION}\"$")
@@ -59,17 +59,24 @@ set(engine_core_env CARGO_ENCODED_RUSTFLAGS=${engine_core_flags} RUSTUP_TOOLCHAI
 if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
     list(APPEND engine_core_env OSCAIRN_TSAN=1) # the Rust CLAP host tells ThreadSanitizer of its gate's handovers (clap-host/rust/build.rs)
 endif()
-# #23 stage 2: the engine side of plugin workers in Rust (engine/rust/src/worker_host) behind a C++ PluginHost face
-# (plugin-host/src/rust_worker_host.cpp) in place of WorkerHost.cpp, until it is the default.
-option(OSCAIRN_RUST_WORKER_HOST "The Rust worker host in place of WorkerHost.cpp" OFF)
+# #23 stage 2: the engine side of plugin workers is Rust (engine/rust/src/worker_host), behind a C++ PluginHost face
+# (plugin-host/src/rust_worker_host.cpp) while the Session is C++. WorkerHost.cpp, which it replaced, is kept as recorded
+# vectors (engine/tests/worker-host-vectors, tools/worker-host-vectors.sh).
 set(engine_core_features)
-if(OSCAIRN_RUST_WORKER_HOST AND OSCAIRN_WORKER_TRANSCRIPT)
-    set(engine_core_features --features transcript) # its recorder, as WorkerHost.cpp's is compiled in for the recording tests
+if(OSCAIRN_WORKER_TRANSCRIPT)
+    set(engine_core_features --features transcript) # its transcript recorder, for the recording tests (below)
+endif()
+# The workspace's crates.io crates (package/rust's, in Cargo.lock, which cargo resolves for every member): from the registry,
+# or offline from a cargo directory source when OSCAIRN_UI_VENDOR names one (the device bundle's oscairn-ui-crates, which holds
+# core/Cargo.lock's crates too), as the UI's are (ui/CMakeLists.txt). Tests run cargo offline on what the build fetched.
+set(core_cargo_source "")
+if(OSCAIRN_UI_VENDOR)
+    set(core_cargo_source --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
 endif()
 set(engine_core_cmds)
 set(engine_core_libs)
 foreach(triple IN LISTS _sp_triples)
-    list(APPEND engine_core_cmds COMMAND ${CMAKE_COMMAND} -E env ${engine_core_env} ${SAMPLEPACK_CARGO} build --release --locked --offline
+    list(APPEND engine_core_cmds COMMAND ${CMAKE_COMMAND} -E env ${engine_core_env} ${SAMPLEPACK_CARGO} build --release --locked ${core_cargo_source}
         --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" ${engine_core_features})
     list(APPEND engine_core_libs "${CMAKE_BINARY_DIR}/engine-core-cargo/${triple}/release/${engine_core_name}")
 endforeach()
@@ -118,8 +125,7 @@ set_tests_properties(control-local-transport PROPERTIES TIMEOUT 30)
 # helper is POSIX's so far.
 find_package(Threads REQUIRED)
 add_library(oscairn_plugin_host STATIC plugin-host/src/plugin_host.cpp plugin-host/src/unavailable_plugin.cpp plugin-host/src/discovery.cpp plugin-host/src/assets.cpp
-    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp
-    $<IF:$<BOOL:${OSCAIRN_RUST_WORKER_HOST}>,plugin-host/src/rust_worker_host.cpp,plugin-host/src/WorkerHost.cpp>)
+    plugin-host/src/samples.cpp plugin-host/src/worker_common.cpp plugin-host/src/rust_worker_host.cpp)
 target_include_directories(oscairn_plugin_host PUBLIC plugin-host/include)
 target_link_libraries(oscairn_plugin_host PUBLIC kick_clap_host samplepack::samplepack oscairn_engine_core PRIVATE Threads::Threads) # oscairn_engine_core: the Rust CLAP host (clap-host/rust) too
 target_compile_options(oscairn_plugin_host PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
@@ -174,8 +180,9 @@ install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
 # #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in
 # engine/tests/worker-vectors to the plugin worker, each answer and each block's results against the C++ worker's (recorded
-# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (WorkerHost.cpp,
-# compiled so only in this configuration), and worker-vectors-record thins them into build/worker-vectors/<target> with
+# before its deletion). With OSCAIRN_WORKER_TRANSCRIPT the tests below record what the engine hands each worker (the worker
+# host's recorder, engine/rust/src/worker_host/transcript.rs, built only in this configuration; tools/worker-host-vectors.sh
+# holds those transcripts to the C++ worker host's), and worker-vectors-record thins them into build/worker-vectors/<target> with
 # what the plugin worker answers: new vectors, for a reviewed change of behavior. Called after the last recorded test is
 # defined: at the end, or where a build without OSCAIRN_POSIX_HOST (Windows) stops.
 option(OSCAIRN_WORKER_TRANSCRIPT "Record worker transcripts in the worker tests, and worker vectors from them" OFF)
@@ -192,7 +199,6 @@ function(oscairn_worker_transcripts)
     if(NOT OSCAIRN_WORKER_TRANSCRIPT)
         return()
     endif()
-    target_compile_definitions(oscairn_plugin_host PRIVATE OSCAIRN_WORKER_TRANSCRIPT=1)
     set(transcripts "${CMAKE_BINARY_DIR}/worker-transcripts")
     add_test(NAME worker-transcripts-clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${transcripts}")
     add_test(NAME worker-transcripts-made COMMAND ${CMAKE_COMMAND} -E make_directory "${transcripts}")
@@ -361,8 +367,18 @@ add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
 target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
 add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
+# The package reader (package/rust, RFC 0050), apart from the engine core: its tests are compiled with the build (fetching
+# its crates), so that ctest only runs them, offline, and compiling its crates never competes with timing-sensitive tests.
+if(NOT CMAKE_CROSSCOMPILING)
+    set(package_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${SAMPLEPACK_CARGO} test --release --locked -p oscairn-package
+        --target-dir "${CMAKE_BINARY_DIR}/package-cargo")
+    add_custom_target(oscairn_package_tests ALL COMMAND ${package_cargo} ${core_cargo_source} --no-run WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust"
+        COMMENT "cargo build the package reader's tests" VERBATIM)
+    add_test(NAME package-rust COMMAND ${package_cargo} --offline WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
+    set_tests_properties(package-rust PROPERTIES TIMEOUT 300)
+endif()
 # The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
 # slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.
 add_test(NAME engine-cost-budget-core COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}

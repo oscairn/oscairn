@@ -1,4 +1,4 @@
-# From the locks' checksums (ui/Cargo.lock, hosts/audio-device/Cargo.lock) (os/scripts/ui-crates.py): each crate file's SHA-256
+# From the locks' checksums (ui/Cargo.lock, hosts/audio-device/Cargo.lock, core/Cargo.lock) (os/scripts/ui-crates.py): each crate file's SHA-256
 sha256  01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2  ab_glyph-0.2.32.crate
 sha256  366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618  ab_glyph_rasterizer-0.1.10.crate
 sha256  320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa  adler2-2.0.1.crate
@@ -562,3 +562,27 @@ sha256  b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403  walkdi
 sha256  5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419  winapi-0.3.9.crate
 sha256  ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6  winapi-i686-pc-windows-gnu-0.4.0.crate
 sha256  712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f  winapi-x86_64-pc-windows-gnu-0.4.0.crate
+sha256  2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06  base64ct-1.8.3.crate
+sha256  3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71  block-buffer-0.10.4.crate
+sha256  c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8  const-oid-0.9.6.crate
+sha256  59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280  cpufeatures-0.2.17.crate
+sha256  78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a  crypto-common-0.1.7.crate
+sha256  97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be  curve25519-dalek-4.1.3.crate
+sha256  f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3  curve25519-dalek-derive-0.1.1.crate
+sha256  e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb  der-0.7.10.crate
+sha256  9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292  digest-0.10.7.crate
+sha256  115531babc129696a58c64a4fef0a8bf9e9698629fb97e9e40767d235cfbcd53  ed25519-2.2.3.crate
+sha256  70e796c081cee67dc755e1a36a0a172b897fab85fc3f6bc48307991f64e4eca9  ed25519-dalek-2.2.0.crate
+sha256  28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d  fiat-crypto-0.2.9.crate
+sha256  85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a  generic-array-0.14.7.crate
+sha256  ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0  getrandom-0.2.17.crate
+sha256  4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36  memchr-2.8.4.crate
+sha256  f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7  pkcs8-0.10.2.crate
+sha256  ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c  rand_core-0.6.4.crate
+sha256  a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283  sha2-0.10.9.crate
+sha256  77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de  signature-2.2.0.crate
+sha256  d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d  spki-0.7.3.crate
+sha256  13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292  subtle-2.6.1.crate
+sha256  b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20  typenum-1.20.1.crate
+sha256  ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b  wasi-0.11.1+wasi-snapshot-preview1.crate
+sha256  85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa  zeroize-1.9.2.crate

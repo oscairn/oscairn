@@ -176,6 +176,12 @@ jobs:
           name: build-${{ matrix.os }}
           dir: build
 
+      - name: Fetch the core workspace's crates
+        # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's
+        # crates.io crates for every member; the build job fetched them on its own runner.
+        working-directory: core/engine/rust
+        run: cargo fetch --locked
+
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
 
@@ -415,6 +421,12 @@ jobs:
           name: thread-sanitizer
           dir: build
 
+      - name: Fetch the core workspace's crates
+        # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's
+        # crates.io crates for every member; the build job fetched them on its own runner.
+        working-directory: core/engine/rust
+        run: cargo fetch --locked
+
       - name: Test
         # The scanner tests deliberately crash and hang plugins in child processes.
         run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
@@ -538,7 +550,7 @@ jobs:
 
   worker-replay:
     # #23 stage 2: the plugin worker against the deleted C++ worker's recorded vectors (core/engine/tests/worker-vectors,
-    # worker-vectors), with the engine's transcript recorder built in (OSCAIRN_WORKER_TRANSCRIPT): the worker tests record,
+    # worker-vectors), with the worker host's transcript recorder built in (OSCAIRN_WORKER_TRANSCRIPT): the worker tests record,
     # and worker-vectors-record makes new vectors from them, kept as the artifact worker-vectors-<os> (for a reviewed change
     # of behavior). Windows builds what the windows job does of the plugin host (OSCAIRN_POSIX_HOST off).
     name: worker vectors (${{ matrix.os }})
@@ -577,8 +589,16 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON
           cmake --build build
+      # macOS: only what this job is for (the vectors and the recorded tests they need), one at a time. Three at a time on
+      # the runner's three cores, the CPU-timing tests (control-residents-workers, control-estimates, voice-budget-workers,
+      # a switch test's timeout) failed by turns, the first and the last with the C++ worker host too; alone on a macos-15
+      # runner none failed in 50 runs with either host (#543). build-and-test runs them all on macOS one at a time.
       - name: Test
+        if: runner.os != 'macOS'
         run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
+        run: ctest --test-dir build --output-on-failure -R '^worker-vectors'
       - name: Keep the recorded worker vectors
         if: always()
         uses: actions/upload-artifact@v4
@@ -586,32 +606,20 @@ jobs:
           name: worker-vectors-${{ matrix.os }}
           path: build/worker-vectors
           if-no-files-found: ignore
-      # The engine side of the workers in Rust (OSCAIRN_RUST_WORKER_HOST, engine/rust/src/worker_host): built beside the C++
-      # one, its transcripts of the recorded tests compared with the C++ host's (tools/worker-host-compare.sh), and the whole
-      # suite of that build run with it (worker-vectors-record left out: it records the C++ host's vectors).
-      - name: Build with the Rust worker host
-        if: runner.os != 'Windows'
-        run: |
-          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
-          cmake --build build-rust
-      - name: Build with the Rust worker host (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          cmake -S . -B build-rust -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON -DOSCAIRN_RUST_WORKER_HOST=ON
-          cmake --build build-rust
-      - name: Compare the C++ and the Rust worker host
+      # The worker host (engine/rust/src/worker_host) against the deleted C++ worker host's recorded vectors
+      # (core/engine/tests/worker-host-vectors, tools/worker-host-vectors.sh): each recorded test run alone, its transcripts
+      # held to the C++ host's.
+      - name: Hold the worker host to the C++ host's vectors
         shell: bash
         run: |
-          [ "$RUNNER_OS" = Windows ] && export PYTHON=python TESTS="worker-host worker-service"
-          tools/worker-host-compare.sh build build-rust worker-host-compare ${TESTS:-}
-      - name: Test with the Rust worker host
-        run: ctest --test-dir build-rust --output-on-failure -j3 -E 'worker-vectors-record'
-      - name: Keep the compared transcripts
+          [ "$RUNNER_OS" = Windows ] && export PYTHON=python
+          tools/worker-host-vectors.sh check build worker-host-check
+      - name: Keep the checked transcripts
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: worker-host-compare-${{ matrix.os }}
-          path: worker-host-compare
+          name: worker-host-check-${{ matrix.os }}
+          path: worker-host-check
           if-no-files-found: ignore
 
   result:

@@ -1,0 +1,595 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! oscairn-sign for package format 4 (RFC 0050; RFC 0049 step 2's Rust tool): packs a package
+//! from its parts and signs it, the one-kind short forms, verify with its `part` lines, and the
+//! format's own commands as the C++ has them (build, file, verify-file). Until the cutover (#541)
+//! the C++ tools/oscairn-sign stays beside it, writing version 3 for the devices that read it;
+//! `key` (making a key: the same key file) and `archive` (signing a package again) are only there.
+use oscairn_package::container::Container;
+use oscairn_package::libraries::outside_libraries;
+use oscairn_package::manifest::{AssetNeed, Build, Dependency, Item, Kind, Manifest, Part, Plugin};
+use oscairn_package::read::{read, PartState, Selection};
+use oscairn_package::rules::known_platform;
+use oscairn_package::signing::{build_message, key_id, verify, Key, Signature};
+use oscairn_package::write::{bundle_digest, files, write};
+use oscairn_package::{Error, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage:
+  oscairn-sign build <key-file> <format> <id> <version> <platform> <build>
+      sign a plugin build, adding the signature to <build>.sig beside it and replacing this key's
+      others there; <id> is a comma-separated list for a bundle holding several plugins, each
+      signed, and each may be <id>@<version> for a plugin whose version is not <version>
+  oscairn-sign file <key-file> <file> <signature-file>
+      sign a repository's file (its root, or its index key), writing <signature-file>
+  oscairn-sign verify-file <file> <signature-file>
+      check a repository file's signatures and say who signed it
+  oscairn-sign package [--key <key-file>] --id <id> --name <name> --release <version>
+                       [--license <spdx>] [--license-file <file>]... [--source <url> <commit-or-tag>]
+                       [--package-dependency <package-id> <least-version>]...
+                       [--plugin <id>[@<version>] <name>]... [--build <platform>=<bundle>]... [--allow-outside-libraries]
+                       [--asset-dependency <library-id> <least-version>]... [--estimate <platform> <cpu> <memory-bytes>]...
+                       [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
+                       [--assets <id> <version> <name> <folder>]... [--library <id> <version> <name> <folder> [--optional]]...
+                       <package.olib>
+      pack a version 4 package (RFC 0050) and, with --key, sign it. Each --build is a part: a .clap
+      or .lv2 bundle for a platform, holding every --plugin (its version the release unless given),
+      each signed by the signatures in <bundle>.sig beside it; one loading libraries from outside
+      the system and its bundle is refused unless --allow-outside-libraries. Each plugin needs the
+      asset libraries packed with --assets and those named by --asset-dependency. --assets packs a
+      folder as an asset library under the package's license; --library packs a folder as a library
+      part (its Performances/, Sounds/ and Setlists/ items listed from their info), optional when
+      followed by --optional. --license-file texts make the licenses part. The claim and estimate
+      flags are oscairn-sign plugin-package's. The package is read back whole before it is kept
+  oscairn-sign plugin-package [--key <key-file>] [--plugin <id> <name>]... [--allow-outside-libraries]
+                              --license <spdx> [--license-file <file>]... [--source <url> <commit-or-tag>]
+                              [--asset-dependency <library-id> <least-version>]... [--package-dependency <package-id> <least-version>]...
+                              [--estimate <platform> <cpu> <memory-bytes>]... [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
+                              <package.olib> <format> <id> <version> <name> <platform>=<build>...
+  oscairn-sign asset-package [--key <key-file>] --license <spdx> [--license-file <file>]... [--source <url> <commit-or-tag>]
+                             [--package-dependency <package-id> <least-version>]... <package.olib> <library-id> <version> <name> <folder>
+  oscairn-sign library-package [--key <key-file>] [--release <version>] [--license <spdx>] [--license-file <file>]...
+                               [--source <url> <commit-or-tag>] [--package-dependency <package-id> <least-version>]... <package.olib> <id> <name> <folder>
+      the one-kind forms of package, with version 3's arguments, writing version 4: a plugin
+      package's release is its version, an asset package's its library's version, and a library
+      package's --release (default 1) is its library's version too
+  oscairn-sign verify [--into <folder>] [--platform <platform>] [--blobs <folder>]... <package>
+      check a package (a .olib or a package folder) whole and say what it holds, one line each:
+      \"archive <id> <signer>\", \"build <format> <id> <version> <platform> <signers>\" or
+      \"absent <format> <id> <version> <platform>\" for each build, \"part <kind> <id> <version>
+      <platform> <listing sha256>\" (- for none) or \"absent-part <kind> <id> <version> <platform>
+      <listing sha256>\" for each part, and \"outside <format> <id> <version> <platform> <problem>\"
+      for what a build loads from outside the system and its bundle. With --platform, that
+      platform's builds must be there. Blobs the package leaves out are looked for in each --blobs
+      folder of <sha256> files. <folder>, which must not exist, is where it is staged (default: in
+      the OS temp folder)
+";
+
+fn usage() -> ExitCode {
+    eprint!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn fail(why: impl Into<String>) -> Error {
+    Error::Other(why.into())
+}
+
+/// An Oscairn key file: `oscairn-key-1`, then the 32-byte seed in hex, readable only by its owner.
+fn load_key(file: &Path) -> Result<Key> {
+    let meta = fs::metadata(file).map_err(|_| fail(format!("no key {}", file.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err(fail(format!("the key {} can be read by others; make it readable only by you (chmod 600)", file.display())));
+        }
+    }
+    if !meta.is_file() || meta.len() > 256 {
+        return Err(fail(format!("not an Oscairn key: {}", file.display())));
+    }
+    let text = fs::read_to_string(file).map_err(|e| Error::io(e, file))?;
+    let seed = text.strip_prefix("oscairn-key-1\n").and_then(|rest| rest.get(..64)).and_then(oscairn_package::signing::unhex::<32>);
+    seed.map(|s| Key::from_seed(&s)).ok_or_else(|| fail(format!("not an Oscairn key: {}", file.display())))
+}
+
+/// The signatures in a `.sig` file beside a build: none when there is none.
+fn read_signatures(file: &Path) -> Result<Vec<Signature>> {
+    let Ok(meta) = fs::metadata(file) else { return Ok(Vec::new()) };
+    if meta.len() > 64 * 1024 {
+        return Err(fail(format!("a signature file too large: {}", file.display())));
+    }
+    oscairn_package::signing::signature_file(&fs::read(file).map_err(|e| Error::io(e, file))?).map_err(|e| fail(format!("{}: {e}", file.display())))
+}
+
+/// Copies a build or a folder's files (hidden ones aside) into `to`.
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    if fs::symlink_metadata(from).map_err(|e| Error::io(e, from))?.is_file() {
+        fs::copy(from, to).map_err(|e| Error::io(e, to))?;
+        return Ok(());
+    }
+    for f in files(from)? {
+        let target = to.join(&f);
+        fs::create_dir_all(target.parent().unwrap_or(to)).map_err(|e| Error::io(e, &target))?;
+        fs::copy(from.join(&f), &target).map_err(|e| Error::io(e, &target))?;
+    }
+    Ok(())
+}
+
+/// A folder removed when dropped.
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new(what: &str) -> Scratch {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        Scratch(std::env::temp_dir().join(format!("oscairn-{what}-{}-{n}", std::process::id())))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct Spec {
+    key: Option<Key>,
+    id: String,
+    name: String,
+    release: String,
+    license: String,
+    source: (String, String),
+    license_files: Vec<PathBuf>,
+    dependencies: Vec<Dependency>,
+    plugins: Vec<(String, String)>, // <id>[@<version>], name
+    builds: Vec<(String, PathBuf)>,
+    allow_outside: bool,
+    asset_needs: Vec<AssetNeed>,
+    estimates: Vec<(String, f64, u64)>,
+    opens_from: Vec<(String, String)>,
+    sound_changes: Vec<(String, String)>,
+    assets: Vec<(String, String, String, PathBuf)>,
+    libraries: Vec<(String, String, String, PathBuf, bool)>,
+}
+
+/// Reads the options every package command shares; returns the arguments left, or None for a usage error.
+fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Vec<String>>> {
+    let mut rest: &[String] = args;
+    let take = |rest: &mut &[String], n: usize| -> Option<Vec<String>> {
+        let got = rest.get(1..=n)?.to_vec();
+        *rest = rest.get(n + 1..).unwrap_or_default();
+        Some(got)
+    };
+    while let Some(flag) = rest.first().filter(|a| a.starts_with("--")).cloned() {
+        let shared = ["--key", "--license", "--license-file", "--source", "--package-dependency"];
+        if !shared.contains(&flag.as_str()) && !extra.contains(&flag.as_str()) {
+            return Ok(None);
+        }
+        let n = match flag.as_str() {
+            "--allow-outside-libraries" | "--optional" => 0,
+            "--source" | "--package-dependency" | "--plugin" | "--asset-dependency" | "--opens-state-from" | "--sound-changes" => 2,
+            "--estimate" => 3,
+            "--assets" => 4,
+            "--library" => 4,
+            _ => 1,
+        };
+        let Some(v) = take(&mut rest, n) else { return Ok(None) };
+        let at = |i: usize| v.get(i).cloned().unwrap_or_default();
+        match flag.as_str() {
+            "--key" => spec.key = Some(load_key(Path::new(&at(0)))?),
+            "--license" => spec.license = at(0),
+            "--license-file" => spec.license_files.push(at(0).into()),
+            "--source" => spec.source = (at(0), at(1)),
+            "--package-dependency" => spec.dependencies.push(Dependency { id: at(0), version: at(1), repository: String::new() }),
+            "--id" => spec.id = at(0),
+            "--name" => spec.name = at(0),
+            "--release" => spec.release = at(0),
+            "--plugin" => spec.plugins.push((at(0), at(1))),
+            "--build" => {
+                let Some((platform, bundle)) = at(0).split_once('=').map(|(p, b)| (p.to_owned(), PathBuf::from(b))) else { return Ok(None) };
+                spec.builds.push((platform, bundle));
+            }
+            "--allow-outside-libraries" => spec.allow_outside = true,
+            "--asset-dependency" => spec.asset_needs.push(AssetNeed { id: at(0), version: at(1) }),
+            "--estimate" => {
+                let (Ok(cpu), Ok(memory)) = (at(1).parse(), at(2).parse()) else {
+                    return Err(fail(format!("an estimate that is not a number: {}", v.join(" "))));
+                };
+                spec.estimates.push((at(0), cpu, memory));
+            }
+            "--opens-state-from" => spec.opens_from.push((at(0), at(1))),
+            "--sound-changes" => spec.sound_changes.push((at(0), at(1))),
+            "--assets" => spec.assets.push((at(0), at(1), at(2), at(3).into())),
+            "--library" => spec.libraries.push((at(0), at(1), at(2), at(3).into(), false)),
+            "--optional" => match spec.libraries.last_mut() {
+                Some(l) => l.4 = true,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(rest.to_vec()))
+}
+
+/// The items of a library folder: each Performances/, Sounds/ and Setlists/ folder holding its
+/// document, by the ID and name in the document's info.
+fn items(folder: &Path) -> Result<Vec<Item>> {
+    let mut out = Vec::new();
+    for (top, kind, document) in
+        [("Performances", "performance", "performance.json"), ("Sounds", "sound", "sound.json"), ("Setlists", "setlist", "setlist.json")]
+    {
+        let Ok(entries) = fs::read_dir(folder.join(top)) else { continue };
+        let mut names: Vec<String> =
+            entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+        names.sort();
+        for name in names {
+            let doc = folder.join(top).join(&name).join(document);
+            let Ok(text) = fs::read(&doc) else { continue };
+            let v: serde_json::Value = serde_json::from_slice(&text).map_err(|e| fail(format!("{}: {e}", doc.display())))?;
+            let field = |k: &str| v.get("info").and_then(|i| i.get(k)).and_then(serde_json::Value::as_str);
+            let (Some(id), Some(item_name)) = (field("id"), field("name")) else { return Err(fail(format!("{} has no info.id and info.name", doc.display()))) };
+            out.push(Item { kind: kind.into(), id: id.into(), name: item_name.into(), path: format!("{top}/{name}"), signatures: Vec::new() });
+        }
+    }
+    Ok(out)
+}
+
+fn empty_part(kind: Kind) -> Part {
+    Part {
+        kind,
+        optional: false,
+        listing: String::new(),
+        listing_size: 0,
+        installed: 0,
+        platform: String::new(),
+        id: String::new(),
+        version: String::new(),
+        name: String::new(),
+        license: String::new(),
+        builds: Vec::new(),
+        items: Vec::new(),
+    }
+}
+
+/// Packs `spec` into `out`, reads it back whole, and says what it packed.
+fn pack(out: &Path, spec: Spec) -> Result<()> {
+    let scratch = Scratch::new("pack");
+    fs::create_dir_all(&scratch.0).map_err(|e| Error::io(e, &scratch.0))?;
+    let mut m = Manifest {
+        id: spec.id.clone(),
+        name: spec.name.clone(),
+        release: spec.release.clone(),
+        license: spec.license.clone(),
+        source_url: spec.source.0.clone(),
+        source_revision: spec.source.1.clone(),
+        dependencies: spec.dependencies.clone(),
+        plugins: Vec::new(),
+        parts: Vec::new(),
+    };
+    let mut folders = Vec::new();
+    let format = match spec
+        .builds
+        .iter()
+        .map(|(_, b)| if b.to_string_lossy().ends_with(".lv2") { "lv2" } else { "clap" })
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+    {
+        0 | 1 => spec.builds.first().map_or("clap", |(_, b)| if b.to_string_lossy().ends_with(".lv2") { "lv2" } else { "clap" }),
+        _ => return Err(fail("the builds are of two formats: one package holds .clap or .lv2 bundles")),
+    };
+    if !spec.builds.is_empty() && spec.plugins.is_empty() {
+        return Err(fail("each --build holds the plugins --plugin names: name at least one"));
+    }
+    let mut needs = spec.asset_needs.clone();
+    needs.extend(spec.assets.iter().map(|(id, version, _, _)| AssetNeed { id: id.clone(), version: version.clone() }));
+    for (each, name) in &spec.plugins {
+        let (id, version) = each.rsplit_once('@').map_or((each.clone(), spec.release.clone()), |(i, v)| (i.to_owned(), v.to_owned()));
+        let find = |list: &[(String, String)]| list.iter().find(|(p, _)| *p == id).map(|(_, v)| v.clone()).unwrap_or_default();
+        m.plugins.push(Plugin {
+            format: format.into(),
+            id: id.clone(),
+            version,
+            name: name.clone(),
+            opens_state_from: find(&spec.opens_from),
+            sound_changes: find(&spec.sound_changes),
+            assets: needs.clone(),
+        });
+    }
+    for (id, _) in spec.opens_from.iter().chain(&spec.sound_changes) {
+        if !m.plugins.iter().any(|p| &p.id == id) {
+            return Err(fail(format!("a claim for {id}, which the package does not hold")));
+        }
+    }
+    let mut outside = Vec::new();
+    for (n, (platform, bundle)) in spec.builds.iter().enumerate() {
+        if !known_platform(platform) {
+            return Err(fail(format!("unknown platform {platform}; one of linux-arm64, linux-x86_64, macos-arm64, macos-x86_64, windows-x86_64")));
+        }
+        let leaf = bundle.file_name().map(|f| f.to_string_lossy().into_owned()).ok_or_else(|| fail(format!("no build {}", bundle.display())))?;
+        let digest = bundle_digest(bundle).map_err(|_| fail(format!("no build {}", bundle.display())))?;
+        // Libraries from outside the system and the bundle are not on the device it installs on.
+        outside.extend(outside_libraries(bundle)?.into_iter().map(|p| format!("{platform} {p}")));
+        if !outside.is_empty() && !spec.allow_outside {
+            return Err(fail(format!(
+                "the build loads libraries from outside the system and its bundle, which a device does not have:\n  {}\nbundle them (or link them statically), or pack it anyway with --allow-outside-libraries",
+                outside.join("\n  ")
+            )));
+        }
+        // The bundle is packed once for every plugin it holds; each signature goes to the plugin it is over.
+        let sig_file = PathBuf::from(format!("{}.sig", bundle.display()));
+        let signatures = read_signatures(&sig_file)?;
+        let mut part = empty_part(Kind::Build);
+        part.platform = platform.clone();
+        let (cpu, memory) = spec.estimates.iter().find(|e| &e.0 == platform).map_or((0.0, 0), |e| (e.1, e.2));
+        for p in &m.plugins {
+            let message = build_message(&p.format, &p.id, &p.version, platform, &digest);
+            let mine: Vec<Signature> = signatures.iter().filter(|s| verify(s, &message)).cloned().collect();
+            part.builds.push(Build {
+                format: p.format.clone(),
+                id: p.id.clone(),
+                version: p.version.clone(),
+                path: leaf.clone(),
+                sha256: digest.clone(),
+                signatures: mine,
+                cpu,
+                memory,
+            });
+        }
+        if let Some(s) = signatures.iter().find(|s| !part.builds.iter().any(|b| b.signatures.contains(s))) {
+            return Err(fail(format!(
+                "a signature in {} by {} is not over this build of any --plugin (a preset-discovery provider is not a plugin, and is not signed)",
+                sig_file.display(),
+                key_id(&s.key)
+            )));
+        }
+        let folder = scratch.0.join(format!("build-{n}"));
+        fs::create_dir_all(&folder).map_err(|e| Error::io(e, &folder))?;
+        copy(bundle, &folder.join(&leaf))?;
+        m.parts.push(part);
+        folders.push(folder);
+    }
+    for (id, version, name, folder) in &spec.assets {
+        let mut part = empty_part(Kind::Assets);
+        (part.id, part.version, part.name, part.license) = (id.clone(), version.clone(), name.clone(), spec.license.clone());
+        m.parts.push(part);
+        folders.push(folder.clone());
+    }
+    for (id, version, name, folder, optional) in &spec.libraries {
+        let mut part = empty_part(Kind::Library);
+        (part.id, part.version, part.name, part.optional) = (id.clone(), version.clone(), name.clone(), *optional);
+        part.items = items(folder)?;
+        m.parts.push(part);
+        folders.push(folder.clone());
+    }
+    if !spec.license_files.is_empty() {
+        let folder = scratch.0.join("licenses");
+        fs::create_dir_all(&folder).map_err(|e| Error::io(e, &folder))?;
+        for f in &spec.license_files {
+            let to = folder.join(f.file_name().unwrap_or_default());
+            if !f.is_file() {
+                return Err(fail(format!("no license file {}", f.display())));
+            }
+            if to.exists() {
+                return Err(fail(format!("two license files named {}", to.file_name().unwrap_or_default().to_string_lossy())));
+            }
+            fs::copy(f, &to).map_err(|e| Error::io(e, &to))?;
+        }
+        m.parts.push(empty_part(Kind::Licenses));
+        folders.push(folder);
+    }
+    write(out, &m, &folders, spec.key.as_ref())?;
+    // Read back whole, every part, as a device and the repository read it.
+    let optional = spec.libraries.iter().filter(|l| l.4).map(|l| l.0.clone()).collect();
+    let back = Container::open(out).and_then(|c| read(&c, &scratch.0.join("read"), &Selection { platform: None, optional }));
+    let p = match back {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = fs::remove_file(out);
+            return Err(e);
+        }
+    };
+    let signed = spec.key.as_ref().map_or(String::new(), |k| format!(", signed by {}", key_id(&k.public_key())));
+    println!("packed {} {} with {} parts{signed}", p.manifest.id, p.manifest.release, p.manifest.parts.len());
+    if spec.key.is_none() && (!spec.opens_from.is_empty() || !spec.sound_changes.is_empty()) {
+        println!("the claim is signed by --key only: without it no device keeps the claim");
+    }
+    for o in outside {
+        println!("packed with --allow-outside-libraries, loading from outside the system and its bundle: {o}");
+    }
+    Ok(())
+}
+
+fn signers(list: &[Signature]) -> String {
+    if list.is_empty() {
+        return "unsigned".into();
+    }
+    list.iter().map(|s| key_id(&s.key)).collect::<Vec<_>>().join(",")
+}
+
+fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
+}
+
+fn verify_command(args: &[String]) -> Result<Option<()>> {
+    let (mut into, mut platform, mut stores) = (None, None, Vec::new());
+    let mut rest = args;
+    while let [flag, value, more @ ..] = rest {
+        match flag.as_str() {
+            "--into" => into = Some(PathBuf::from(value)),
+            "--platform" if known_platform(value) => platform = Some(value.clone()),
+            "--blobs" => stores.push(PathBuf::from(value)),
+            _ => break,
+        }
+        rest = more;
+    }
+    let [package] = rest else { return Ok(None) };
+    let scratch = Scratch::new("verify");
+    let into = into.unwrap_or_else(|| scratch.0.clone());
+    let mut c = Container::open(Path::new(package))?;
+    for s in stores {
+        c = c.with_store(s);
+    }
+    let p = read(&c, &into, &Selection { platform, optional: Vec::new() })?;
+    let mut lines = vec![format!("archive {} {}", p.manifest.id, p.signer())];
+    let mut outside = Vec::new();
+    for (part, state) in p.manifest.parts.iter().zip(&p.parts) {
+        let what = format!("{} {} {} {} {}", part.kind.name(), dash(&part.id), dash(&part.version), dash(&part.platform), part.listing);
+        match state {
+            PartState::Read { root, .. } => {
+                lines.push(format!("part {what}"));
+                for b in &part.builds {
+                    lines.push(format!("build {} {} {} {} {}", b.format, b.id, b.version, part.platform, signers(&b.signatures)));
+                }
+                if let Some(b) = part.builds.first() {
+                    for problem in outside_libraries(&root.join(&b.path))? {
+                        for b in &part.builds {
+                            outside.push(format!("outside {} {} {} {} {problem}", b.format, b.id, b.version, part.platform));
+                        }
+                    }
+                }
+            }
+            PartState::Absent => {
+                lines.push(format!("absent-part {what}"));
+                for b in &part.builds {
+                    lines.push(format!("absent {} {} {} {}", b.format, b.id, b.version, part.platform));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&into);
+    for l in lines.iter().chain(&outside) {
+        println!("{l}");
+    }
+    Ok(Some(()))
+}
+
+/// Writes a signature file as the C++ does: `[{"key":…,"signature":…},…]` and a newline, beside it first.
+fn write_signatures(file: &Path, list: &[Signature]) -> Result<()> {
+    let text = format!("[{}]\n", list.iter().map(|s| format!("{{\"key\":\"{}\",\"signature\":\"{}\"}}", s.key, s.signature)).collect::<Vec<_>>().join(","));
+    let partial = file.with_file_name(format!(".{}.partial", file.file_name().unwrap_or_default().to_string_lossy()));
+    fs::write(&partial, text).map_err(|e| Error::io(e, &partial))?;
+    fs::rename(&partial, file).map_err(|e| Error::io(e, file))
+}
+
+/// A repository's file (its root, or its index key), whole: a few kilobytes.
+fn repository_file(file: &Path) -> Result<Vec<u8>> {
+    match fs::metadata(file) {
+        Ok(m) if m.is_file() && m.len() <= 64 << 20 => fs::read(file).map_err(|e| Error::io(e, file)),
+        _ => Err(fail(format!("no file, or one over 64 MiB: {}", file.display()))),
+    }
+}
+
+fn run(args: &[String]) -> Result<Option<()>> {
+    let Some((command, args)) = args.split_first() else { return Ok(None) };
+    let mut spec = Spec::default();
+    let claims = ["--estimate", "--opens-state-from", "--sound-changes", "--asset-dependency", "--allow-outside-libraries", "--plugin"];
+    match command.as_str() {
+        "build" => {
+            let [key, format, ids, version, platform, build] = args else { return Ok(None) };
+            let k = load_key(Path::new(key))?;
+            if !known_platform(platform) {
+                return Err(fail(format!("unknown platform {platform}; one of linux-arm64, linux-x86_64, macos-arm64, macos-x86_64, windows-x86_64")));
+            }
+            let digest = bundle_digest(Path::new(build)).map_err(|_| fail(format!("no build {build}")))?;
+            let sig_file = PathBuf::from(format!("{build}.sig"));
+            let mut list = read_signatures(&sig_file)?;
+            list.retain(|s| s.key != k.public_key()); // this key's again, over this build
+                                                      // Several IDs, comma-separated: each plugin a bundle holds, signed together so none drops another's.
+            let mut signed = Vec::new();
+            for each in ids.split(',') {
+                let (id, v) = each.rsplit_once('@').unwrap_or((each, version));
+                if id.is_empty() || v.is_empty() {
+                    return Ok(None);
+                }
+                list.push(k.sign(&build_message(format, id, v, platform, &digest)));
+                signed.push(format!("signed {format} {id} {v} {platform} {digest} by {}", key_id(&k.public_key())));
+            }
+            write_signatures(&sig_file, &list)?;
+            println!("{}", signed.join("\n"));
+            Ok(Some(()))
+        }
+        "file" => {
+            let [key, file, sig] = args else { return Ok(None) };
+            let k = load_key(Path::new(key))?;
+            let s = k.sign(&oscairn_package::signing::index_message(&repository_file(Path::new(file))?));
+            write_signatures(Path::new(sig), &[s])?;
+            println!("signed {file} by {}", key_id(&k.public_key()));
+            Ok(Some(()))
+        }
+        "verify-file" => {
+            let [file, sig] = args else { return Ok(None) };
+            let message = oscairn_package::signing::index_message(&repository_file(Path::new(file))?);
+            let list = read_signatures(Path::new(sig))?;
+            if list.is_empty() {
+                return Err(fail(format!("no signature in {sig}")));
+            }
+            if let Some(s) = list.iter().find(|s| !verify(s, &message)) {
+                return Err(fail(format!("a signature by {} does not verify", key_id(&s.key))));
+            }
+            for s in &list {
+                println!("file {} {}", key_id(&s.key), s.key);
+            }
+            Ok(Some(()))
+        }
+        "verify" => verify_command(args),
+        "package" => {
+            let extra: Vec<&str> = claims.iter().copied().chain(["--id", "--name", "--release", "--build", "--assets", "--library", "--optional"]).collect();
+            let Some(rest) = options(args, &mut spec, &extra)? else { return Ok(None) };
+            let [out] = rest.as_slice() else { return Ok(None) };
+            pack(Path::new(out), spec).map(Some)
+        }
+        "plugin-package" => {
+            let Some(rest) = options(args, &mut spec, &claims)? else { return Ok(None) };
+            let [out, format, id, version, name, builds @ ..] = rest.as_slice() else { return Ok(None) };
+            if builds.is_empty() {
+                return Ok(None);
+            }
+            (spec.id, spec.name, spec.release) = (id.clone(), name.clone(), version.clone());
+            if spec.plugins.is_empty() {
+                spec.plugins.push((id.clone(), name.clone()));
+            }
+            for b in builds {
+                let Some((platform, bundle)) = b.split_once('=') else { return Ok(None) };
+                let suffix = if format == "lv2" { ".lv2" } else { ".clap" };
+                if !bundle.ends_with(suffix) || !matches!(format.as_str(), "clap" | "lv2") {
+                    return Err(fail(format!("a {format} build is a {suffix} bundle: {bundle}")));
+                }
+                spec.builds.push((platform.to_owned(), bundle.into()));
+            }
+            pack(Path::new(out), spec).map(Some)
+        }
+        "asset-package" => {
+            let Some(rest) = options(args, &mut spec, &[])? else { return Ok(None) };
+            let [out, id, version, name, folder] = rest.as_slice() else { return Ok(None) };
+            (spec.id, spec.name, spec.release) = (id.clone(), name.clone(), version.clone());
+            spec.assets.push((id.clone(), version.clone(), name.clone(), folder.into()));
+            pack(Path::new(out), spec).map(Some)
+        }
+        "library-package" => {
+            let Some(rest) = options(args, &mut spec, &["--release"])? else { return Ok(None) };
+            let [out, id, name, folder] = rest.as_slice() else { return Ok(None) };
+            if spec.release.is_empty() {
+                spec.release = "1".into();
+            }
+            (spec.id, spec.name) = (id.clone(), name.clone());
+            spec.libraries.push((id.clone(), spec.release.clone(), name.clone(), folder.into(), false));
+            pack(Path::new(out), spec).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(Some(())) => ExitCode::SUCCESS,
+        Ok(None) => usage(),
+        Err(e) => {
+            eprintln!("oscairn-sign: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

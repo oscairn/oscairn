@@ -416,8 +416,11 @@ fn duplicated(v: &Value) -> bool {
 }
 
 /// An ID is a string or an integer in signed 64 bits, as written: no fraction, no exponent (owner, 2026-12-11).
-/// The parser has already refused leading zeros.
+/// The parser has already refused leading zeros. -0 is refused too (owner, 2026-12-11).
 fn integer_id(n: &str) -> bool {
+    if n == "-0" {
+        return false;
+    }
     let digits = n.strip_prefix('-').unwrap_or(n);
     let max = if digits.len() == n.len() { "9223372036854775807" } else { "9223372036854775808" };
     !digits.is_empty() && digits.len() <= 19 && digits.bytes().all(|d| d.is_ascii_digit()) && (digits.len() < 19 || digits <= max)
@@ -539,7 +542,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":-9223372036854775808,"error":{"code":-32601,"message":"Method not found","data":null}}"#
         );
         assert_eq!(call(&mut rpc, r#"{"jsonrpc":"2.0","method":"x"}"#), None);
-        for id in ["null", "1.50", "1e3", "9223372036854775808", "-9223372036854775809", "-0.0", "true", "{}"] {
+        for id in ["null", "1.50", "1e3", "9223372036854775808", "-9223372036854775809", "-0", "-0.0", "true", "{}"] {
             let answer = call(&mut rpc, &format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"x"}}"#)).unwrap();
             assert!(answer.contains(r#""id":null,"error":{"code":-32600"#), "{id}: {answer}");
         }

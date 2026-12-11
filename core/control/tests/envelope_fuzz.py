@@ -17,11 +17,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import replay  # noqa: E402
 
 SEEDS = [b'{"jsonrpc":"2.0","id":1,"method":"session.hello"}', b'{"jsonrpc":"2.0","id":"a","method":"no.such","params":{"x":[1,2.5e3,true,null]}}',
-         b'{"jsonrpc":"2.0","method":"no.such","params":[]}', b'[{"jsonrpc":"2.0","id":-0,"method":"session.hello","params":{}},{"jsonrpc":"2.0","method":"x"}]',
+         b'{"jsonrpc":"2.0","method":"no.such","params":[]}', b'[{"jsonrpc":"2.0","id":0,"method":"session.hello","params":{}},{"jsonrpc":"2.0","method":"x"}]',
          b'{"jsonrpc":"2.0","id":"\\ud83d\\ude00\\u00e9\\n","method":"no.such"}',
          b'{"jsonrpc":"2.0","id":9223372036854775807,"method":"no.such","params":{"a":{"b":1,"c":[{"d":0}]}}}',
          b'[{"jsonrpc":"2.0","id":-9223372036854775808,"method":"session.hello"},{"jsonrpc":"2.0","id":"x","method":"no.such","params":{"a":1,"b":{"a":1}}}]']
-# IDs at and past the rules' edges (a string or an integer in signed 64 bits, owner 2026-12-11), each put in place of an ID.
+# IDs at and past the rules' edges (a string or an integer in signed 64 bits, not -0, owner 2026-12-11), each put in place of an ID.
 IDS = [b'0', b'-0', b'1', b'-1', b'1.0', b'1.5', b'1e3', b'1E+2', b'-0.0', b'9223372036854775807', b'9223372036854775808', b'-9223372036854775808',
        b'-9223372036854775809', b'99999999999999999999', b'null', b'true', b'[]', b'{}', b'""', b'"1"']
 PIECES = [b'{', b'}', b'[', b']', b',', b':', b'"', b'\\', b'\\u', b'\\ud800', b'\\udc00', b'0', b'-', b'.', b'e', b'+', b'1e400', b'01', b' ', b'\t', b'\r',

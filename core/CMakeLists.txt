@@ -243,6 +243,7 @@ add_library(oscairn_engine STATIC
     engine/src/graph.cpp
     engine/src/graph_cpp.cpp
     engine/src/graph_edit_cpp.cpp
+    engine/src/graph_notes_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp
@@ -375,6 +376,15 @@ add_executable(oscairn-graph-edit-diff-test engine/tests/graph_edit_diff.cpp)
 target_link_libraries(oscairn-graph-edit-diff-test PRIVATE oscairn_engine)
 add_test(NAME engine-graph-edit-diff COMMAND oscairn-graph-edit-diff-test)
 set_tests_properties(engine-graph-edit-diff PROPERTIES TIMEOUT 300)
+# The graph's note side (graph_edit.h's note edits): the Rust against the C++ on the same random edit sequences.
+add_executable(oscairn-graph-notes-diff-test engine/tests/graph_notes_diff.cpp)
+target_link_libraries(oscairn-graph-notes-diff-test PRIVATE oscairn_engine)
+add_test(NAME engine-graph-notes-diff COMMAND oscairn-graph-notes-diff-test)
+set_tests_properties(engine-graph-notes-diff PROPERTIES TIMEOUT 300)
+add_executable(oscairn-helpers-environment-test engine/tests/helpers_environment.cpp)
+target_link_libraries(oscairn-helpers-environment-test PRIVATE oscairn_engine)
+add_test(NAME engine-helpers-environment COMMAND oscairn-helpers-environment-test)
+set_tests_properties(engine-helpers-environment PROPERTIES TIMEOUT 300)
 add_executable(oscairn-core-recovery-test engine/tests/core_recovery.cpp)
 target_link_libraries(oscairn-core-recovery-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-recovery COMMAND oscairn-core-recovery-test)

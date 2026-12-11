@@ -2,10 +2,9 @@
 #pragma once
 // RFC 0049 step 1: the graph's plan compiler (Graph::compile) as a function of plain data. The graph gathers what it
 // plans over (its staged topology and what its plugins say of themselves) into an Input; a planner turns it into an
-// Output, which the graph builds its plan from. Two planners: the C++ (graph_cpp.cpp, the old compile moved) and the
-// Rust (core/engine/rust/src/plan.rs), chosen by OSCAIRN_GRAPH_PLAN (cpp, rust, or both compared at every commit).
-// Both read and write the same bytes (encode/decode below, plan.rs's), which OSCAIRN_GRAPH_RECORD keeps for replay.
-// Temporary: the graph's staging moves to Rust next, and the C++ planner is deleted once the Rust is proven.
+// Output, which the graph builds its plan from. The planner is the Rust (core/engine/rust/src/plan.rs); it reads and
+// writes the bytes below (encode/decode, plan.rs's), which OSCAIRN_GRAPH_RECORD keeps for engine-graph-diff's replay.
+// The C++ planner it replaced is kept as those recorded plans and engine/tests/graph-vectors/graph-diff.digests.
 
 #include <array>
 #include <cstddef>
@@ -110,8 +109,6 @@ namespace oscairn::graph_plan
         std::vector<ControlAt> controls; // the controls the lane routes name, in order
         uint32_t lanes = 0;
     };
-
-    Output planCpp( const Input& input ); // graph_cpp.cpp
 
     // The bytes: little-endian, a vector as its u32 count then its items, a string as its length then its bytes.
     struct Writer

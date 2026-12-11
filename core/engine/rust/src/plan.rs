@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0049 step 1: the graph's plan compiler (Graph::compile) in Rust, over the plain data of
 //! core/engine/src/graph_plan.h: an Input (the staged topology, what the plugins say of themselves)
-//! read from its bytes, an Output written to them. graph_cpp.cpp is the C++ it is proven equal to,
-//! byte for byte (OSCAIRN_GRAPH_PLAN=both, engine-graph-diff). Control thread; nothing here panics on
+//! read from its bytes, an Output written to them. engine-graph-diff replays against it, byte
+//! for byte, the plans of the C++ it replaced (graph_cpp.cpp, recorded before its deletion). Control thread; nothing here panics on
 //! any input: what cannot be read or planned is an error.
 
 use std::collections::BTreeMap;

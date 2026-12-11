@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0049 step 1: the graph's staged note side (graph_edit.h's oscairn_graph_note_edits) in Rust: note
-//! connections with their ledgers and zones, draining marks, MIDI taps and harmonies. graph_notes_cpp.cpp is the
-//! C++ it is proven equal to (engine-graph-notes-diff, OSCAIRN_GRAPH_PLAN=both). Control thread only; the audio
+//! connections with their ledgers and zones, draining marks, MIDI taps and harmonies. engine-graph-notes-diff
+//! replays against it the answers of the C++ it replaced (graph_notes_cpp.cpp, recorded before its deletion). Control thread only; the audio
 //! thread reaches the ledgers through the plans that hold them.
 
 use crate::edit::Facts;

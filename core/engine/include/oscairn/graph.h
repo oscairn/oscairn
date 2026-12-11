@@ -596,14 +596,11 @@ namespace oscairn
         };
 
         Plan* compile(bool ramped = false) const; // ramped: for commit(true), whose gains ramp (no plugin groups)
-        // The staged audio routes and the edits' checks (graph_edit.h, RFC 0049): Rust or C++ as OSCAIRN_GRAPH_PLAN says;
-        // with "both", a second copy in the Rust, each edit made on both and compared. Facts answers them for this graph.
+        // The staged audio routes and the edits' checks (graph_edit.h, RFC 0049). Facts answers them for this graph.
         oscairn_graph_routes* routes_ = nullptr;
-        oscairn_graph_routes* routesBoth_ = nullptr;
         // The staged note side likewise (graph_edit.h's note edits): connections with their ledgers and zones, draining
         // marks, taps and harmonies.
         oscairn_graph_notes* notes_ = nullptr;
-        oscairn_graph_notes* notesBoth_ = nullptr;
         friend struct GraphFacts;
         template<class Op> auto edit( Op&& op ) const;
         template<class Op> void noteEdit( Op&& op );
@@ -622,10 +619,8 @@ namespace oscairn
         NodeId   nextId_ = 1;
         uint64_t replacementSerial_=0;
 
-        // The node table (graph_edit.h's node edits, RFC 0049): each node's data, in the Rust or C++ as OSCAIRN_GRAPH_PLAN
-        // says, with "both" a second Rust copy compared after each change. The C++ objects stay in hosts_, keyed alike.
+        // The node table (graph_edit.h's node edits, RFC 0049): each node's data. The C++ objects stay in hosts_, keyed alike.
         oscairn_graph_nodes* nodes_ = nullptr;
-        oscairn_graph_nodes* nodesBoth_ = nullptr;
         struct Hosted
         {
             std::shared_ptr<PluginHost> host;

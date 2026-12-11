@@ -241,10 +241,6 @@ endif()
 add_library(oscairn_engine STATIC
     engine/src/chain.cpp
     engine/src/graph.cpp
-    engine/src/graph_cpp.cpp
-    engine/src/graph_edit_cpp.cpp
-    engine/src/graph_notes_cpp.cpp
-    engine/src/graph_nodes_cpp.cpp
     engine/src/sound_context.cpp
     engine/src/AudioHelpers.cpp
     engine/src/harmony.cpp

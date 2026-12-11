@@ -415,6 +415,11 @@ python3 -I tools/preinstall-fetch.py --oscairn-sign build/core/control/oscairn-s
     --platform macos-arm64 --out /tmp/preinstalled --licenses /tmp/preinstalled-licenses
 ```
 
+Once the official repository is rebuilt with packages with parts (its index version 2,
+[RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)), the snapshot holds each package's manifest,
+signature, and the listings and blobs of every part but other platforms' builds, checked with the Rust
+`oscairn-sign` (`--oscairn-sign build/package-cargo/release/oscairn-sign`), which reads that format.
+
 The Linux tarballs run it with `--platform linux-<arch>` into `bin/Preinstalled` ([above](#the-linux-tarball)).
 
 The 2026-11-11 set adds 11.8 MB of archives to the app (Analog's factory patches 7.4 MB of it).

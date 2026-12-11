@@ -9,6 +9,7 @@ mod audio;
 mod bindings;
 mod budget;
 pub mod bench;
+mod edit;
 mod event;
 mod notes;
 mod plan;

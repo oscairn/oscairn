@@ -4,7 +4,7 @@
 // operations. Two implementations: the C++ (graph_edit_cpp.cpp, Graph's code moved) and the Rust
 // (core/engine/rust/src/edit.rs), chosen with the planner by OSCAIRN_GRAPH_PLAN (both: every edit on both, the
 // routes compared after each). What the edits ask of the plugins comes through oscairn_graph_facts. The note side
-// (below) is the same; the node table follows, then the C++ goes.
+// and the node table (below) are the same; then the C++ goes.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -130,6 +130,29 @@ typedef struct
 
 extern const oscairn_graph_note_edits rust_graph_note_edits; /* edit_notes.rs */
 extern const oscairn_graph_note_edits cpp_graph_note_edits;  /* graph_notes_cpp.cpp */
+
+/* The graph's node table: each node's data as plain values, in ID order. Its plugin host and the objects the audio
+ * thread shares with it (activity, peaks, the effect group's owner) stay in the graph's C++ registry under the same
+ * ID. `group` names a node's effect group (the nodes sharing one plugin instance's effects): equal for the same group. */
+typedef struct oscairn_graph_node { uint32_t id; bool retiring; uint32_t audio_inputs, audio_outputs; uint64_t group; } oscairn_graph_node;
+typedef struct oscairn_graph_nodes oscairn_graph_nodes;
+typedef struct
+{
+    oscairn_graph_nodes* (*create)(void);
+    void (*destroy)(oscairn_graph_nodes* nodes);
+    void (*put)(oscairn_graph_nodes* nodes, const oscairn_graph_node* node); /* added, or replacing the one under its ID */
+    void (*erase)(oscairn_graph_nodes* nodes, uint32_t id);
+    void (*set_retiring)(oscairn_graph_nodes* nodes, uint32_t id, bool retiring); /* none there: nothing */
+    bool (*get)(const oscairn_graph_nodes* nodes, uint32_t id, oscairn_graph_node* node);
+    uint32_t (*list)(const oscairn_graph_nodes* nodes, const oscairn_graph_node** data); /* valid until the next change */
+    /* Graph::carryOver's nodes: each of `ids` copied from `current` (all there, none here), not retiring. */
+    void (*carry_over)(oscairn_graph_nodes* nodes, const oscairn_graph_nodes* current, const uint32_t* ids, uint32_t count);
+    /* The first node in ID order in `id`'s effect group and not in `except`, else `id` (which is there). */
+    uint32_t (*effect_source)(const oscairn_graph_nodes* nodes, uint32_t id, const uint32_t* except, uint32_t count);
+} oscairn_graph_node_edits;
+
+extern const oscairn_graph_node_edits rust_graph_node_edits; /* edit_nodes.rs */
+extern const oscairn_graph_node_edits cpp_graph_node_edits;  /* graph_nodes_cpp.cpp */
 
 #ifdef __cplusplus
 }

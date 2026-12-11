@@ -10,6 +10,7 @@ mod bindings;
 mod budget;
 pub mod bench;
 mod edit;
+mod edit_nodes;
 mod edit_notes;
 mod event;
 mod notes;

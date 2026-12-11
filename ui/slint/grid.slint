@@ -6,7 +6,7 @@
 // envelope's curve) above them. Without touch the cursor is a focus border and a tile being changed
 // an accent one; by touch knobs and sliders drag, switches, stops and dropdowns tap.
 
-import { Theme, Section, Button, Cursor, Field, FitText, TabPages, TabLabel, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
+import { Theme, Section, Button, Cursor, EditedMark, Field, FitText, TabPages, TabLabel, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
 import { Row, ScrollBar } from "part.slint";
 
 export struct GridTile {
@@ -590,16 +590,17 @@ component Tile inherits Rectangle {
             if (data.kind == 3 || data.kind == 4) { root.tap(root.index, -1); }
         }
     }
-    // A parameter whose value differs from its default: one marker in the padding at the left, clear of the name, the
-    // value and the control. A compact tile's tight padding is narrower than the mark, so the mark shrinks to it (#511).
-    if data.default: Rectangle {
-        property <length> side: min(Theme.mark, root.pad);
+    // A parameter whose value differs from its default: one edited mark in the padding at the left, clear of the name,
+    // the value and the control. A padding narrower than the mark (a compact tile's) holds a smaller box, as the #511
+    // dot's did (`side: min(Theme.mark, root.pad)` in origin/main's grid.slint); the glyph is the mark's own ink at
+    // `Theme.small`, so on a compact tile it reaches past the box and is drawn in the background color over the
+    // surface (#511, #531).
+    if data.default: EditedMark {
+        property <length> side: min(Theme.small, root.pad);
         x: (root.pad - self.side) / 2;
         y: (parent.height - self.side) / 2;
         width: self.side;
         height: self.side;
-        border-radius: self.side / 2;
-        background: Theme.default-mark;
     }
     Cursor {
         shown: data.cursor;
@@ -895,15 +896,15 @@ export component Grid inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     data: { label: t.name, value: t.value, kind: 2, cursor: t.cursor, editing: t.editing };
-                    // A parameter whose value differs from its default: one marker in the padding before its name, clear of
-                    // the value at the right edge (#511).
-                    if t.default: Rectangle {
-                        x: (Theme.pad - Theme.mark) / 2;
-                        y: (parent.height - Theme.mark) / 2;
-                        width: Theme.mark;
-                        height: Theme.mark;
-                        border-radius: Theme.mark / 2;
-                        background: Theme.default-mark;
+                    // A parameter whose value differs from its default: one edited mark in the padding before its name,
+                    // clear of the value at the right edge. A padding narrower than the mark holds a smaller box, as the
+                    // #511 dot's did (#511, #531).
+                    if t.default: EditedMark {
+                        property <length> side: min(Theme.small, Theme.pad);
+                        x: (Theme.pad - self.side) / 2;
+                        y: (parent.height - self.side) / 2;
+                        width: self.side;
+                        height: self.side;
                     }
                     // A physical control waiting to pick the value up: the strip in the row's middle, between the name at
                     // the left and the value at the right (#545).

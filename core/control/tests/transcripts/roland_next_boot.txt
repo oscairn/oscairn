@@ -1,0 +1,26 @@
+# Moved from json_rpc.cpp's rolandNextBoot (RFC 0049 step 3, #23): not supported, quietly, without
+# OSCAIRN_ROLAND_NEXT_BOOT; with it the file is written and removed and each answer says whether it
+# is there; a non-boolean is -32602, and a folder not there is -32005.
+! fixture basic_synth <basic_synth>
+! session 48000 512
+! startup synth <basic_synth>
+! unenv OSCAIRN_ROLAND_NEXT_BOOT
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":false,"set":false}}
+! env OSCAIRN_ROLAND_NEXT_BOOT <data>/stock-next-boot
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":true,"set":false}}
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":true,"set":true}}
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":true,"set":true}}
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":false}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":true,"set":false}}
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":false}}
+< {"jsonrpc":"2.0","id":1,"result":{"supported":true,"set":false}}
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":1}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
+! env OSCAIRN_ROLAND_NEXT_BOOT <data>/absent/stock-next-boot
+> {"jsonrpc":"2.0","id":1,"method":"system.rolandNextBoot","params":{"set":true}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"cannot write <data>/absent/stock-next-boot","data":null}}
+! unenv OSCAIRN_ROLAND_NEXT_BOOT

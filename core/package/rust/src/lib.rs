@@ -5,6 +5,7 @@
 //! blob store). Packages are untrusted: every field is checked, every refusal says why, nothing
 //! panics, and nothing is repaired.
 pub mod container;
+pub mod extract;
 mod json;
 pub mod libraries;
 pub mod listing;

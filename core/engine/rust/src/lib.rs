@@ -16,6 +16,7 @@ mod package;
 mod plan;
 mod route;
 mod run;
+mod samples;
 mod work;
 mod worker;
 mod worker_host;

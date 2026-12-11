@@ -85,7 +85,7 @@ def main(tool):
         repo = temp / "packages-repo"
         shutil.copytree(HERE / "template", repo)
         signature = temp / "index-key.sig"
-        (temp / "index-key.pub").write_text(made["index"][1] + "\n")
+        (temp / "index-key.pub").write_bytes((made["index"][1] + "\n").encode())
         out = run(tool, "file", keys / "root.key", temp / "index-key.pub", signature)
         check(out.returncode == 0, "the root key signs the index key: " + out.stderr.strip())
         config = json.loads((repo / "repository-config.json").read_text())
@@ -111,6 +111,35 @@ def main(tool):
 
         def pieces_of(cache, version):
             return json.loads((cache / version["pieces"]["sha256"]).read_bytes())["pieces"]
+
+        # #557: build-index writes the index key to a temporary file for verify-file; a device signs
+        # the key and exactly one LF, so the file must hold those bytes with no CR (write_text writes
+        # CRLF on Windows). A CRLF key file is refused, and what build-index writes is the key and one LF.
+        crlf_key = temp / "crlf-key.pub"
+        crlf_key.write_bytes((made["index"][1] + "\r\n").encode())
+        out = run(tool, "verify-file", crlf_key, signature)
+        check(out.returncode != 0, "verify-file refuses a key file whose line end is CRLF, not LF: " + (out.stderr + out.stdout).strip())
+        spec = importlib.util.spec_from_file_location("build_index", BUILDER)
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        kept = temp / "kept-temp"
+        kept.mkdir()
+        class KeepTemp:
+            def __init__(self, *a, **k):
+                pass
+            def __enter__(self):
+                return kept
+            def __exit__(self, *a):
+                return False
+        real_tempfile = builder.tempfile
+        builder.tempfile = type("FakeTempfile", (), {"TemporaryDirectory": KeepTemp})
+        try:
+            builder.check_delegation(config, tool, builder.Problems())
+        finally:
+            builder.tempfile = real_tempfile
+        key_bytes = (kept / "index-key.pub").read_bytes()
+        check(key_bytes == made["index"][1].encode() + b"\n" and b"\r" not in key_bytes,
+              "build-index writes the key file as the key and exactly one LF, with no CR: " + repr(key_bytes))
 
         # A good build.
         site = temp / "site"

@@ -4,7 +4,8 @@
 A transcript is what a client and the control layer said, one line each, in order. Lines are bytes:
 a request may hold any byte but LF (the transports' framing).
 
-  N> MESSAGE            a message to client N's JSON-RPC adapter (N left out for client 1)
+  N> MESSAGE            a message to client N's JSON-RPC adapter (N left out for client 1; clients
+                        are numbered in the order of their first line, as the recorder numbers them)
   N< RESPONSE           what it answered; "N<" alone for nothing (a notification)
   N! poll NOW           client N's notifications at NOW nanoseconds; the next "N<" line lists them
   N! restrict BITS      client N is an app's connection with those permissions
@@ -13,6 +14,9 @@ a request may hold any byte but LF (the transports' framing).
   ! startup NAME PATH   a node from PATH, notes in, audio out, committed, the undo history cleared
   ! render BLOCKS FRAMES  each block a control tick, FRAMES of audio and a tick, then
   < {"silent":B,"hash":"H"}  whether they were all silent, and a hash of their samples
+  ! env NAME VALUE      an environment variable the control layer reads, set (! unenv NAME: removed)
+  ! repeat N            the lines up to "! end", answers included, happen N times in a row; their
+                        answers must be the same each time (a recording has them written out)
   # TEXT                a comment
 
 The C++ JsonRpc writes the client lines when OSCAIRN_TRANSCRIPT names a file; the host lines come from
@@ -29,7 +33,8 @@ Audio hashes are compared only with --audio, between runs on one machine.
       transcript, each later one with the first, audio included (the Rust against the C++, or a
       second run of one build for determinism).
   replay.py bless --driver D [--fixture KEY=PATH]... TRANSCRIPT...
-      Rewrites each transcript with what the driver answers now, normalized. Read the diff.
+      Writes into each transcript what the driver answers now, normalized, in place of its answers;
+      its requests, host lines, comments and repeats stay as they are. Read the diff.
   replay.py normalize RAW      a recorded transcript, normalized, to stdout
   replay.py self-test          checks the comparison catches what it must and only that
 """
@@ -82,12 +87,47 @@ def normalize(lines):
     return out
 
 
-def events(lines):
+def unroll(lines):
+    """The lines with each repeat written out, and the line number in the transcript of each."""
+    out, numbers, block, times = [], [], None, 0
+    for number, line in enumerate(lines, 1):
+        if line.startswith(b'! repeat'):
+            if block is not None:
+                raise ValueError(f'line {number}: a repeat inside a repeat')
+            block, times = [], int(line.split()[2])
+        elif block is not None and line == b'! end':
+            for _ in range(times):
+                for n, l in block:
+                    out.append(l)
+                    numbers.append(n)
+            block = None
+        elif block is not None:
+            block.append((number, line))
+        else:
+            out.append(line)
+            numbers.append(number)
+    if block is not None:
+        raise ValueError('! repeat without ! end')
+    return out, numbers
+
+
+def tag(line):
+    at = 0
+    while at < len(line) and line[at:at + 1].isdigit():
+        at += 1
+    return line[at:at + 1]
+
+
+def ignored(line):
+    return not line or line.startswith(b'#') or line.startswith(b'! fixture ')
+
+
+def events(lines, numbers=None):
     """(line number, client, tag, payload, what it answers) for each line that is compared."""
     result = []
     last = {}
-    for number, line in enumerate(lines, 1):
-        if not line or line.startswith(b'#') or line.startswith(b'! fixture '):
+    for number, line in zip(numbers or range(1, len(lines) + 1), lines):
+        if ignored(line):
             continue
         at = 0
         while at < len(line) and line[at:at + 1].isdigit():
@@ -146,7 +186,8 @@ def parse(payload, audio, names, render):
 
 def compare(expected, got, audio=False, limit=5):
     """The differences between two transcripts' lines, as text; empty when equal."""
-    a, b = events(normalize(expected)), events(normalize(got))
+    lines, numbers = unroll(expected)
+    a, b = events(normalize(lines), numbers), events(normalize(got))
     out = []
     names = ({}, {})
     for i in range(max(len(a), len(b))):
@@ -258,6 +299,39 @@ def run(argv):
     return 1 if failed else 0
 
 
+def fill(transcript, got):
+    """The transcript with the answers the driver gave (got) in place of its own."""
+    lines, numbers = unroll(transcript)
+    out = [line for line in normalize(got) if not ignored(line)]
+    answers, j = {}, 0
+    for line, number in zip(normalize(lines), numbers):
+        if ignored(line) or tag(line) == b'<':
+            continue
+        if j >= len(out) or out[j] != line:
+            raise ValueError(f'line {number}: the driver went another way: {out[j][:200] if j < len(out) else b"(nothing)"}')
+        j += 1
+        if j < len(out) and tag(out[j]) == b'<':
+            answers.setdefault(number, []).append(out[j])
+            j += 1
+    if j < len(out):
+        raise ValueError(f'the driver wrote more than the transcript asks: {out[j][:200]}')
+    def same(x, y, audio):
+        return parse(x[x.find(b'<') + 2:], audio, {}, True) == parse(y[y.find(b'<') + 2:], audio, {}, True)
+    result = []
+    for number, line in enumerate(transcript, 1):
+        if not ignored(line) and tag(line) == b'<':
+            continue
+        result.append(line)
+        if number in answers:
+            first = answers[number][0]
+            for other in answers[number][1:]:
+                if not same(first, other, False):
+                    raise ValueError(f'line {number}: answered differently within its repeat: {first[:200]} then {other[:200]}')
+            old = transcript[number] if number < len(transcript) and tag(transcript[number]) == b'<' else None
+            result.append(old if old is not None and same(old, first, True) else first)  # an answer equal but for a clock's value stays as it was
+    return result
+
+
 def bless(argv):
     drivers, fixtures, paths = options(argv)
     if len(drivers) != 1 or not paths:
@@ -266,8 +340,12 @@ def bless(argv):
         got, error = replay(drivers[0], fixtures, path)
         if error:
             sys.exit(f'{path}: {error}')
+        try:
+            filled = fill(lines_of(path), got)
+        except ValueError as e:
+            sys.exit(f'{path}: {e}')
         with open(path, 'wb') as f:
-            f.write(b''.join(line + b'\n' for line in normalize(got)))
+            f.write(b''.join(line + b'\n' for line in filled))
         print(f'blessed: {path}')
     return 0
 
@@ -334,9 +412,28 @@ def self_test():
         failures.append(f'a Windows path in its extended form: should compare equal, got {d}')
     if not compare(base, changed(b'0123456789abcdef', b'fedcba9876543210'), audio=True):
         failures.append('an audio hash with --audio: should differ, compared equal')
+    # Repeats: written once, compared as written out; bless fills answers in and keeps the repeat.
+    once = [b'! session 48000 512', b'! repeat 3', b'> {"id":1}', b'< {"r":1}', b'! end', b'> {"id":2}', b'< {"r":2}']
+    out = [b'! session 48000 512'] + [b'> {"id":1}', b'< {"r":1}'] * 3 + [b'> {"id":2}', b'< {"r":2}']
+    if d := compare(once, out):
+        failures.append(f'a repeat written out: should compare equal, got {d}')
+    if not compare(once, out[:3] + out[5:]):
+        failures.append('a repeat that happened twice, not three times: should differ, compared equal')
+    if not compare(once, out[:5] + [b'> {"id":1}', b'< {"r":9}'] + out[7:]):
+        failures.append('a repeat answered differently its third time: should differ, compared equal')
+    try:
+        if fill([l for l in once if not l.startswith(b'<')], out) != once:
+            failures.append('bless: the answers were not filled in under their requests, the repeat kept')
+    except ValueError as e:
+        failures.append(f'bless: {e}')
+    try:
+        fill(once, out[:5] + [b'> {"id":1}', b'< {"r":9}'] + out[7:])
+        failures.append('bless: a repeat answered differently was taken')
+    except ValueError:
+        pass
     for f in failures:
         print('FAIL: ' + f)
-    print(f'{len(same) + len(differ) + 2 - len(failures)} of {len(same) + len(differ) + 2} comparison checks pass')
+    print(f'{len(same) + len(differ) + 7 - len(failures)} of {len(same) + len(differ) + 7} comparison checks pass')
     return 1 if failures else 0
 
 

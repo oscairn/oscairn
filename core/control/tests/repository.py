@@ -145,7 +145,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
     # A plugin package with builds for this platform and another (RFC 0031: stored in pieces, so a
     # device fetches only its own).
     duo = package('org.kick.duo', '1.0.0', [here, elsewhere])
-    (temp / 'index-key.pub').write_text(keys['index'][1] + '\n')
+    (temp / 'index-key.pub').write_bytes((keys['index'][1] + '\n').encode())
     run(tool, 'file', temp / 'root.key', temp / 'index-key.pub', temp / 'index-key.sig')
     config = json.loads((repo / 'repository-config.json').read_text())
     config.update(repository='org.example.test', name='Test repository', rootKey=keys['root'][1],
@@ -582,7 +582,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
         fake = temp / 'impostor-submissions'
         shutil.copytree(repo, fake)
         shutil.rmtree(fake / 'packages' / 'org.kick.other')
-        (temp / 'impostor-index-key.pub').write_text(keys['impostor-index'][1] + '\n')
+        (temp / 'impostor-index-key.pub').write_bytes((keys['impostor-index'][1] + '\n').encode())
         run(tool, 'file', temp / 'impostor.key', temp / 'impostor-index-key.pub', temp / 'impostor-index-key.sig')
         fake_config = json.loads((fake / 'repository-config.json').read_text())
         fake_config.update(name='Impostor', rootKey=keys['impostor'][1],

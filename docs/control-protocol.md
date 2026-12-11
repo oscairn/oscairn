@@ -610,9 +610,11 @@ package or network download, and JSON types do not appear in the public `Control
 
 `control-json-audio` compares JSON-driven and typed-control audio sample for sample under
 uneven block sizes, parameter changes and note releases, with a render allocation guard.
-`control-json-protocol` uses Python's independent JSON decoder to check requests, replies,
-IDs, errors, notifications, batches, limits and queue refusal/recovery. Python is optional
-for the build; CI environments include it. `control-flow` additionally checks retained final
+`control-replay` replays the transcripts in `core/control/tests/transcripts/`
+([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3) and compares the replies as parsed
+JSON, error codes but not messages: requests, replies, IDs, errors, notifications, batches,
+limits, queue refusal/recovery, app permissions, pads, assignments and budgets. Python is
+optional for the build; CI environments include it. `control-flow` additionally checks retained final
 values, ordered gestures, independent subscribers, explicit history gaps and staged graph edits without interrupting held notes.
 These tests are included in the existing ThreadSanitizer job.
 

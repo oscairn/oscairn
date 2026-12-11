@@ -6,6 +6,7 @@
 //! indexes, the algorithm table), `fm-layout.json` and `fm-layout-compact.json` are copies of the plugin's layout files.
 //! The pictures are saved to target/screens (fm-layout-fantom-op1.png, -op3.png).
 
+use super::bar::play_on_the_shell;
 use super::shots::panels;
 use super::*;
 use crate::params::Request;
@@ -45,16 +46,29 @@ fn tiles(s: &Screen) -> Vec<crate::GridTile> {
     s.ui.global::<crate::GridState>().get_tiles().iter().collect()
 }
 
-/// The pixels of the theme's default marker (`Theme.default-mark`, the warning color no theme here restyles): what the
-/// screen really draws, not only the tile's flag.
-fn marks(s: &Screen) -> usize {
-    let c = s.ui.global::<crate::Theme>().get_default_mark();
-    let want = slint::Rgb8Pixel { r: c.red(), g: c.green(), b: c.blue() };
-    s.pixels.iter().filter(|p| **p == want).count()
+/// The pixels the edited mark adds to a marked tile: the frame as it is, then the same frame with the mark made the
+/// background color (through the theme's own token, as a theme that restyles it would), and the count of what changed.
+/// The accent also colors knobs, sliders and the cursor, so a count of the accent color would need the mark's own box,
+/// which the grid does not report; the difference is the mark's own pixels and nothing else.
+fn marks(s: &mut Screen) -> usize {
+    let marked = s.pixels.clone();
+    let was = s.ui.global::<crate::Theme>().get_edited_mark();
+    s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_background());
+    s.frame();
+    let n = marked.iter().zip(s.pixels.iter()).filter(|(a, b)| a != b).count();
+    s.ui.global::<crate::Theme>().set_edited_mark(was);
+    s.frame();
+    n
 }
 
-#[test]
-fn the_fm_plugins_layout_draws_at_the_fantom() {
+/// A theme color as the screen's pixels hold it.
+fn ink(c: slint::Color) -> slint::Rgb8Pixel {
+    slint::Rgb8Pixel { r: c.red(), g: c.green(), b: c.blue() }
+}
+
+/// The FM layout at `scale` with every parameter of its own (`patch`: the defaults are all quiet): the screen and the
+/// params screen, shown once. The operator pictures are saved by `the_fm_plugins_layout_draws_at_the_fantom`.
+fn open_fm(scale: f32) -> (Screen, crate::params::Screen) {
     fit_to_window();
     let list: serde_json::Value = serde_json::from_str(&fixture("fm-0.6.7-params.json")).unwrap();
     let params = crate::grid::parse(&list);
@@ -72,10 +86,16 @@ fn the_fm_plugins_layout_draws_at_the_fantom() {
     std::mem::take(&mut p.out);
     p.reply(Request::List, Ok(list.clone()));
     p.reply(Request::Values, Ok(json!({"values": patch(&list)})));
-    s.set_scale(1.55);
+    s.set_scale(scale);
     s.frame();
     p.shown();
     s.frame();
+    (s, p)
+}
+
+#[test]
+fn the_fm_plugins_layout_draws_at_the_fantom() {
+    let (mut s, mut p) = open_fm(1.55);
     let pages: Vec<String> = s.ui.global::<crate::GridState>().get_pages().iter().map(|x| x.to_string()).collect();
     assert_eq!(pages.first().map(String::as_str), Some("Operators"), "the full layout's first page: {pages:?}");
 
@@ -189,7 +209,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         let (mut s, mut p) = open_at(scale);
         let at = |s: &Screen, name: &str| tiles(s).iter().position(|t| t.name == name).unwrap_or_else(|| panic!("{size}: no tile {name}: {:?}", tiles(s).iter().map(|t| t.name.to_string()).collect::<Vec<_>>()));
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: every value is at its default, no marker");
-        assert_eq!(marks(&s), 0, "{size}: nothing drawn");
+        assert_eq!(marks(&mut s), 0, "{size}: nothing drawn");
         // Speed (id 23, 0 to 99, default 30): the dial onto it, a press, one step of the dial away.
         let row = at(&s, "Speed") as i32;
         walk(&mut s, &mut p, "Speed");
@@ -198,7 +218,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         p.act(Action::Confirm(None));
         s.frame();
         assert!(tiles(&s)[row as usize].default, "{size}: one marker, on the tile whose value moved");
-        assert!(marks(&s) > 0, "{size}: and the screen draws it");
+        assert!(marks(&mut s) > 0, "{size}: and the screen draws it");
         assert_eq!(sets(&mut p), [(23, 31.)], "{size}: the edit is the one the tile shows");
         if size == "fantom" {
             png(&s, "param-tile-default-fantom");
@@ -209,7 +229,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         p.act(Action::Confirm(None));
         s.frame();
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: the marker clears at the default");
-        assert_eq!(marks(&s), 0, "{size}: and nothing is drawn");
+        assert_eq!(marks(&mut s), 0, "{size}: and nothing is drawn");
         assert_eq!(sets(&mut p), [(23, 30.)], "{size}: the edit back is the default");
         // Away again, then Reset puts the tile back at its default, through the same request an edit sends.
         p.act(Action::Confirm(None));
@@ -221,7 +241,7 @@ fn a_layout_tile_shows_one_marker_while_its_value_differs_from_its_default() {
         s.frame();
         assert_eq!(sets(&mut p), [(23, 30.)], "{size}: Reset sends the default the list reported");
         assert!(tiles(&s).iter().all(|t| !t.default), "{size}: and the marker clears");
-        assert_eq!(marks(&s), 0, "{size}: and nothing is drawn");
+        assert_eq!(marks(&mut s), 0, "{size}: and nothing is drawn");
         // A tile already at its default: Reset sends nothing.
         p.act(Action::Reset);
         assert!(sets(&mut p).is_empty(), "{size}: nothing to reset");
@@ -260,20 +280,20 @@ fn a_range_tile_is_marked_when_only_its_second_parameter_moved() {
     assert_eq!(all.len(), 1, "one tile: the table's column");
     assert_eq!(all[0].kind, 5, "a range");
     assert!(!all[0].default, "at both defaults the tile is not marked");
-    assert_eq!(marks(&s), 0, "nothing drawn");
+    assert_eq!(marks(&mut s), 0, "nothing drawn");
     p.act(Action::Move { pane: None, by: 1 });
     // Only the second end moved (id 102, -64 to 63, default 0): the tile is marked.
     p.changed(&json!({"changes": [{"node": 2, "param": 102, "kind": "value", "value": 1.0}]}));
     p.settle();
     s.frame();
     assert!(tiles(&s)[0].default, "only the second end moved: the tile is marked");
-    assert!(marks(&s) > 0, "and the screen draws it");
+    assert!(marks(&mut s) > 0, "and the screen draws it");
     // Reset sends the second end's default alone, and the marker clears.
     p.act(Action::Reset);
     s.frame();
     assert_eq!(sets(&mut p), [(102, 0.)], "Reset sends the moved end's default");
     assert!(!tiles(&s)[0].default, "and the marker clears");
-    assert_eq!(marks(&s), 0, "and nothing is drawn");
+    assert_eq!(marks(&mut s), 0, "and nothing is drawn");
 }
 
 // A read-only parameter's tile is marked while its value differs from the default, but Reset sends nothing: the plugin
@@ -308,10 +328,87 @@ fn a_read_only_tile_is_marked_but_reset_sends_nothing() {
     p.settle();
     s.frame();
     assert!(tiles(&s)[0].default, "the value differs: the tile is marked");
-    assert!(marks(&s) > 0, "and the screen draws it");
+    assert!(marks(&mut s) > 0, "and the screen draws it");
     p.act(Action::Move { pane: None, by: 1 });
     p.act(Action::Reset);
     s.frame();
     assert!(sets(&mut p).is_empty(), "Reset sends nothing for a read-only parameter");
     assert!(tiles(&s)[0].default, "and the marker stays");
+}
+
+// The edited mark at the FANTOM's window (1280x720 at 1.55) in the app's own theme: a marked list row, a marked
+// compact layout tile and Play's title with the mark, saved to target/screens for a look by eye (#531).
+#[test]
+fn the_edited_mark_at_the_fantom() {
+    fit_to_window();
+    let (mut s, mut p) = open_at(1.55);
+    app_theme(&s);
+    let row = tiles(&s).iter().position(|t| t.name == "Speed").unwrap_or_else(|| panic!("no tile Speed: {:?}", tiles(&s).iter().map(|t| t.name.to_string()).collect::<Vec<_>>()));
+    walk(&mut s, &mut p, "Speed");
+    p.act(Action::Confirm(None));
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Confirm(None));
+    s.frame();
+    assert!(tiles(&s)[row].default, "the tile is marked");
+    assert!(marks(&mut s) > 0, "and the screen draws the mark");
+    png(&s, "edited-mark-tile-fantom");
+    s.set_scale(1.0);
+    s.frame();
+    png(&s, "edited-mark-tile-desktop");
+    let mut f = play_on_the_shell("edited-mark-play", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    f.screen.set_scale(1.55);
+    f.screen.frame();
+    png(&f.screen, "edited-mark-play-fantom");
+}
+
+// The edited mark's box stays in the padding at the left of a compact tile: the stage rows are value cells, and a box
+// that reaches past the padding covers the value's ink. The #511 dot's rule, which the mark took over, is
+// `side: min(Theme.mark, root.pad)` in origin/main's grid.slint: the box is never wider than the padding. The mark is
+// made the background color, so what changes between the two frames is the box alone, and no changed pixel may be
+// further from a tile's left edge than the padding.
+#[test]
+fn the_edited_mark_covers_no_value_of_a_compact_tile() {
+    for scale in [1.55f32, 1.0] {
+        let (mut s, _p) = open_fm(scale);
+        let text = ink(s.ui.global::<crate::Theme>().get_text());
+        let pad = s.ui.global::<crate::Theme>().get_pad_tight() * scale;
+        let marked: Vec<String> = tiles(&s).iter().filter(|t| t.compact && t.default).map(|t| t.name.to_string()).collect();
+        assert!(!marked.is_empty(), "{scale}: the patch marks compact tiles: {:?}", tiles(&s).iter().filter(|t| t.compact).map(|t| t.name.to_string()).collect::<Vec<_>>());
+        let was = s.pixels.clone();
+        let before = was.iter().filter(|p| **p == text).count();
+        s.ui.global::<crate::Theme>().set_edited_mark(s.ui.global::<crate::Theme>().get_background());
+        s.frame();
+        let now = s.pixels.clone();
+        let after = now.iter().filter(|p| **p == text).count();
+        assert_eq!(after, before, "{scale}: the mark's box covers no value's ink ({marked:?})");
+        // The changed pixels, in the connected patches the boxes make (the glyph is the background in both frames).
+        let changed: Vec<(usize, usize)> = (0..s.h).flat_map(|y| (0..s.w).filter(|x| was[y * s.w + *x] != now[y * s.w + *x]).map(move |x| (y, x)).collect::<Vec<_>>()).collect();
+        assert!(!changed.is_empty(), "{scale}: the marks draw");
+        let mut left = std::collections::HashSet::new();
+        let mut widest = 0;
+        for (y, x) in &changed {
+            if !left.insert((*y, *x)) {
+                continue;
+            }
+            let (mut x0, mut x1) = (*x, *x);
+            let mut stack = vec![(*y, *x)];
+            while let Some((y, x)) = stack.pop() {
+                x0 = x0.min(x); x1 = x1.max(x);
+                for dy in [-1i32, 0, 1] {
+                    for dx in [-1i32, 0, 1] {
+                        let (ny, nx) = (y as i32 + dy, x as i32 + dx);
+                        if ny < 0 || nx < 0 || ny as usize >= s.h || nx as usize >= s.w {
+                            continue;
+                        }
+                        let (ny, nx) = (ny as usize, nx as usize);
+                        if was[ny * s.w + nx] != now[ny * s.w + nx] && left.insert((ny, nx)) {
+                            stack.push((ny, nx));
+                        }
+                    }
+                }
+            }
+            widest = widest.max(x1 - x0 + 1);
+        }
+        assert!(widest as f32 <= pad + 1., "{scale}: a mark's box is {widest}px wide, the padding is {pad}px ({marked:?})");
+    }
 }

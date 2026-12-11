@@ -316,7 +316,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         # From a repository (index version 2): the optional part chosen off, then added.
         repo = temp / 'repository'
         shutil.copytree(builder.parents[1], repo)
-        (temp / 'index-key.pub').write_text(keys['index'][1] + '\n')
+        (temp / 'index-key.pub').write_bytes((keys['index'][1] + '\n').encode())  # exactly LF, as build-index.py writes it (#557)
         run(tool, 'file', temp / 'root.key', temp / 'index-key.pub', temp / 'index-key.sig')
         config = json.loads((repo / 'repository-config.json').read_text())
         config['blobBase'] = 'https://127.0.0.1:9/blobs-'  # refused at once: blobs come from the site itself, nothing from the network

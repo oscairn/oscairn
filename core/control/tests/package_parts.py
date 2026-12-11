@@ -295,7 +295,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
                                                'archive': {'path': '2.1.0.olib', 'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)}, 'yanked': None}))
         site = temp / 'site'
         built = run(sys.executable, '-I', builder, '--repo', repo, '--oscairn-sign', tool, '--cache', temp / 'cache', '--out', site, '--serial', '1', '--exports', temp / 'exports', ok=False)
-        assert built.returncode == 0, built.stderr
+        assert built.returncode == 0, (built.stderr, (temp / 'index-key.pub').read_bytes(), run(tool, 'verify-file', temp / 'index-key.pub', temp / 'index-key.sig', ok=False).stdout,
+                                       keys['root'][0], json.loads((repo / 'repository-config.json').read_text())['indexKey'])
         run(tool, 'file', temp / 'index.key', site / 'repository.json', site / 'repository.sig')
         for blob in (site / 'blobs.txt').read_text().split():
             (site / 'blobs' / blob[:2]).mkdir(parents=True, exist_ok=True)

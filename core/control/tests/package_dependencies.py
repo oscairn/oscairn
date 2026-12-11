@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-dependencies-') as temporary:
     library('org.kick.absent', requires='99')
     library('org.kick.needy', needs=['org.kick.absent'])
 
-    (temp / 'index-key.pub').write_text(keys['index'][1] + '\n')
+    (temp / 'index-key.pub').write_bytes((keys['index'][1] + '\n').encode())
     run(tool, 'file', temp / 'root.key', temp / 'index-key.pub', temp / 'index-key.sig')
     config = json.loads((repo / 'repository-config.json').read_text())
     config.update(repository='org.example.dependencies', name='Test repository', rootKey=keys['root'][1],

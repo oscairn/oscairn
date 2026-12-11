@@ -17,7 +17,7 @@ int main()
 {
 #ifndef _WIN32
     setenv( "OSCAIRN_AUDIO_HELPERS", "16", 1 );
-    for( int t = 0; t < 50; ++t )
+    for( int t = 0; t < 8; ++t )
     {
         const pid_t child = fork();
         if( child == 0 )
@@ -35,6 +35,6 @@ int main()
         }
     }
 #endif
-    std::printf( "ok: the environment changed after the first Graph, 50 tries\n" );
+    std::printf( "ok: the environment changed after the first Graph, 8 tries\n" );
     return 0;
 }

@@ -220,7 +220,7 @@ number. Loops, layers, articulations, filters, pan and preprocessing are step 3.
 
 ### AWM2 gap matrix (documentation level)
 
-Terms come from the MONTAGE M manuals and the [ESP observations](../yamaha-esp-samples-research.md).
+Terms come from the MONTAGE M manuals and the [ESP notes](../yamaha-esp-samples-research.md).
 Units, curves and selection rules are **not** verified against exports or hardware.
 [RFC 0013](0013-awm2-class-sample-engine.md) makes full AWM2 capability the Sampler's target:
 "approximated" below is a step toward that, not the end state.

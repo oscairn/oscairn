@@ -658,7 +658,7 @@ namespace oscairn
                 {"assets.register",Library},{"assets.import",Library},{"assets.libraries",Library},{"assets.uninstall",Library},{"assets.collect",Library},
                 {"record.start",Library},{"record.stop",Library},{"record.retro",Library},{"record.get",Library},{"record.takes",Library},{"record.delete",Library},
                 {"record.rename",Library},{"record.play",Library},{"record.storage",Library},{"record.export",Library},{"record.exportJob",Library},{"record.exportCancel",Library},{"record",Library},
-                {"packages.list",System},{"packages.install",System},{"packages.job",System},{"packages.installed",System},{"packages.removal",System},{"packages.uninstall",System},{"packages.preinstalled",System},{"packages.repositories",System},{"packages.addRepository",System},
+                {"packages.list",System},{"packages.install",System},{"packages.addPart",System},{"packages.removePart",System},{"packages.job",System},{"packages.installed",System},{"packages.removal",System},{"packages.uninstall",System},{"packages.preinstalled",System},{"packages.repositories",System},{"packages.addRepository",System},
                 {"packages.removeRepository",System},{"packages.enableRepository",System},{"packages.setDeviceRepositories",System},
                 {"trust.list",System},{"trust.set",System},{"trust.remove",System},{"keys.list",System},{"keys.make",System},
                 {"plugins.list",System},{"plugins.remove",System},{"plugins.addBuild",System},{"plugins.keep",System},{"plugins.removeUnused",System},
@@ -720,7 +720,7 @@ namespace oscairn
             if( method == "session.hello" )
             {
                 fields(p, {});
-                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
+                return R"({"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.install","packages.addPart","packages.removePart","packages.job","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}})";
             }
             if( method == "engine.attach" || method == "engine.release" )
             {
@@ -1201,10 +1201,14 @@ namespace oscairn
                 for(const auto& tag:r.hiddenTags)hidden.push_back(quote(tag));
                 return "{\"items\":"+join(items)+",\"tags\":"+join(counts)+",\"total\":"+std::to_string(r.total)+",\"tagColors\":"+join(colors)+",\"hiddenTags\":"+join(hidden)+'}';
             }
+            // A package's parts (RFC 0050), and the optional ones an install names (absent: the default).
+            auto partsJson=[](const std::vector<Control::PackagePartInfo>& list){std::vector<std::string> out;for(const auto& q:list)out.push_back("{\"kind\":"+quote(q.kind)+",\"role\":"+quote(q.role)+",\"id\":"+quote(q.id)+
+                ",\"version\":"+quote(q.version)+",\"name\":"+quote(q.name)+",\"platform\":"+quote(q.platform)+",\"items\":"+std::to_string(q.items)+",\"size\":"+std::to_string(q.size)+",\"installed\":"+std::to_string(q.installed)+",\"here\":"+(q.here?"true":"false")+'}');return join(out);};
+            auto optionalOf=[&](Value v){std::optional<std::vector<std::string>> out;if(const auto o=member(v,"optional")){out.emplace();for(auto t:array(o,4096,0))out->push_back(std::string(string(t)));}return out;};
             // Libraries from archives (RFC 0021).
             if(method=="library.contents" || method=="library.install") {
                 const bool install=method=="library.install";
-                if(install)fields(p,{"file","asLibrary","items","acceptUnsignedCode"});else fields(p,{"file"});
+                if(install)fields(p,{"file","asLibrary","items","acceptUnsignedCode","optional"});else fields(p,{"file"});
                 const auto file=std::string(string(member(p,"file")));
                 std::vector<std::string> chosen;
                 if(install && member(p,"items"))for(auto t:array(member(p,"items"),65536,0))chosen.push_back(std::string(string(t)));
@@ -1217,9 +1221,9 @@ namespace oscairn
                         for(const auto& i:a.items)items.push_back("{\"kind\":"+quote(i.kind)+",\"id\":"+quote(i.id)+",\"name\":"+quote(i.name)+'}');
                         const auto source=a.sourceUrl.empty()?std::string("null"):"{\"url\":"+quote(a.sourceUrl)+",\"revision\":"+quote(a.sourceRevision)+'}';
                         return "{\"id\":"+quote(a.id)+",\"name\":"+quote(a.name)+",\"kind\":"+quote(a.kind)+",\"items\":"+join(items)+",\"code\":"+code(a.code)+",\"signer\":"+signer(a.signer)+
-                               ",\"license\":"+quote(a.license)+",\"source\":"+source+'}';
+                               ",\"license\":"+quote(a.license)+",\"source\":"+source+",\"format\":"+std::to_string(a.format)+",\"release\":"+quote(a.release)+",\"parts\":"+partsJson(a.parts)+'}';
                     }
-                    const auto r=c.installArchive(file,member(p,"asLibrary") && boolean(member(p,"asLibrary")),chosen,member(p,"acceptUnsignedCode") && boolean(member(p,"acceptUnsignedCode")));
+                    const auto r=c.installArchive(file,member(p,"asLibrary") && boolean(member(p,"asLibrary")),chosen,member(p,"acceptUnsignedCode") && boolean(member(p,"acceptUnsignedCode")),optionalOf(p));
                     std::vector<std::string> notes;
                     for(const auto& n:r.notes)notes.push_back(quote(n));
                     return "{\"added\":"+std::to_string(r.added)+",\"skipped\":"+std::to_string(r.skipped)+",\"notes\":"+join(notes)+",\"code\":"+code(r.code)+'}';
@@ -1387,13 +1391,24 @@ namespace oscairn
             // Package repositories (RFC 0031): jobs off the control thread, asked about by number.
             if(method=="packages.list" || method=="packages.install") {
                 const bool install=method=="packages.install";
-                if(install)fields(p,{"source","id","version","acceptUnsignedCode","replace"});else fields(p,{"source"});
+                if(install)fields(p,{"source","id","version","acceptUnsignedCode","replace","optional"});else fields(p,{"source"});
                 const auto source=std::string(string(member(p,"source")));
                 try{
                     const auto job=install?c.installFromRepository(source,std::string(string(member(p,"id"))),member(p,"version")?std::string(string(member(p,"version"))):std::string(),
-                                                                   member(p,"acceptUnsignedCode") && boolean(member(p,"acceptUnsignedCode")),member(p,"replace") && boolean(member(p,"replace")))
+                                                                   member(p,"acceptUnsignedCode") && boolean(member(p,"acceptUnsignedCode")),member(p,"replace") && boolean(member(p,"replace")),optionalOf(p))
                                           :c.listRepository(source);
                     return "{\"job\":"+std::to_string(job)+'}';
+                }catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
+                catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
+                catch(const std::exception& e){throw Failure{-32005,e.what()};}
+            }
+            // An installed package's optional part, added from its repository or removed alone (RFC 0050).
+            if(method=="packages.addPart" || method=="packages.removePart") {
+                fields(p,{"id","part"});
+                const auto id=std::string(string(member(p,"id"))),part=std::string(string(member(p,"part")));
+                try{
+                    if(method=="packages.addPart")return "{\"job\":"+std::to_string(c.addPackagePart(id,part))+'}';
+                    c.removePackagePart(id,part);return R"({"accepted":true})";
                 }catch(const std::invalid_argument& e){throw Failure{-32602,e.what()};}
                 catch(const std::logic_error& e){throw Failure{-32007,e.what(),R"({"reason":"busy"})"};}
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
@@ -1404,7 +1419,7 @@ namespace oscairn
                 try{for(const auto& x:c.installedPackages()){
                     std::vector<std::string> signers;for(const auto& k:x.signers)signers.push_back(quote(k));
                     out.push_back("{\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"kind\":"+quote(x.kind)+",\"repository\":"+quote(x.repository)+
-                                  ",\"sha256\":"+quote(x.sha256)+",\"signers\":"+join(signers)+",\"otherBuild\":"+(x.otherBuild?"true":"false")+",\"withdrawn\":"+withdrawn(x.withdrawn)+",\"dependency\":"+(x.dependency?"true":"false")+",\"name\":"+quote(x.name)+'}');
+                                  ",\"sha256\":"+quote(x.sha256)+",\"signers\":"+join(signers)+",\"otherBuild\":"+(x.otherBuild?"true":"false")+",\"withdrawn\":"+withdrawn(x.withdrawn)+",\"dependency\":"+(x.dependency?"true":"false")+",\"name\":"+quote(x.name)+(x.kind=="package"?",\"parts\":"+partsJson(x.parts):std::string())+'}');
                 }}
                 catch(const std::exception& e){throw Failure{-32005,e.what()};}
                 return "{\"packages\":"+join(out)+'}';
@@ -1480,7 +1495,7 @@ namespace oscairn
                         for(const auto& [platform,address]:v.exports)exports.push_back("{\"platform\":"+quote(platform)+",\"address\":"+quote(address)+'}');
                         versions.push_back("{\"version\":"+quote(v.version)+",\"channel\":"+quote(v.channel)+",\"yanked\":"+quote(v.yanked)+",\"incompatible\":"+quote(v.incompatible)+",\"sha256\":"+quote(v.sha256)+
                                            ",\"size\":"+std::to_string(v.size)+",\"installed\":"+std::to_string(v.installed)+",\"types\":{"+types+"},\"dependencies\":"+join(needs)+",\"withdrawn\":"+withdrawn(v.withdrawn)+
-                                           ",\"exports\":"+join(exports)+'}');
+                                           ",\"exports\":"+join(exports)+(v.parts.empty()?std::string():",\"parts\":"+partsJson(v.parts))+'}');
                     }
                     packages.push_back("{\"id\":"+quote(x.id)+",\"name\":"+quote(x.name)+",\"summary\":"+quote(x.summary)+",\"license\":"+quote(x.license)+",\"publisher\":"+quote(x.publisher)+
                                        ",\"publisherKey\":"+quote(x.publisherKey)+",\"tags\":"+join(tags)+",\"versions\":"+join(versions)+'}');

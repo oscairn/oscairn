@@ -205,6 +205,8 @@ dependencies = [
  "clap-sys",
  "oscairn-clap-host",
  "oscairn-clap-sys",
+ "oscairn-package",
+ "serde_json",
 ]
 
 [[package]]

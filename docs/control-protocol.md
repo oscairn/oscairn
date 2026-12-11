@@ -1846,6 +1846,41 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   library is beside the engine's plugin package. (An archive copied into the user's own storage installs
   no package. The plugin builds a library archive carried go into the plugin store and stay there when
   the library is removed: `plugins.list`, `plugins.remove`.)
+- **Packages with parts** (package format 4, [RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)).
+  The Rust reader (`core/package/rust`) reads them; version 3 archives still install as above until the
+  cutover (#541). `library.contents` of one returns `kind` `package`, `format` 4, `release` (the
+  package's own version) and `parts`, each `{kind,role,id,version,name,platform,items,size,installed,here}`:
+  `kind` `build`, `assets`, `library` or `licenses`, `role` `required` or `optional` (only a library part
+  may be optional: an example library), `items` a library part's item count, `installed` the bytes it
+  installs and `here` whether the archive holds it (an archive made for one device leaves out other
+  platforms' builds). Its `items` and `code` are those of the parts it holds. `library.install` and
+  `packages.install` take an optional `optional`, the IDs of the optional parts to install: absent, from a
+  file every one the archive holds, from a repository the ones its last install chose (a part new since
+  then is left out) or, for a first install, every one. Required parts always install, in order: asset
+  libraries, this device's builds (from a file, every platform's build the archive holds), the required
+  libraries, then the optional ones chosen. A part already here as it is (the same listing, the same
+  build) is left; a failure undoes the parts the install moved into place. An asset library is shared:
+  it is installed only under the key that signed the package that installed it first, so another
+  publisher's of the same ID refuses the package, naming both keys; the same ID and version with another
+  listing is refused ("one version has one set of files"); one newer here is kept, and said, never
+  downgraded. A part of a kind this device does not know refuses the whole package ("a system update may
+  read it"). A required library holding a Performance that needs an item only an optional part holds is
+  refused. From a repository (index version 2) the job fetches the manifest and its signature first, then
+  the listings of the parts this device needs, then, once there is room for what is left and what it
+  installs, only the blobs it lacks into `.download/` in the data folder, each checked as it arrives and
+  resumed by the next attempt; parts this device has are not fetched, and the cache is cleared once the
+  install succeeds. Each part's listing is kept in `Parts/<sha256>.json`. A plugin's asset libraries
+  that the package does not carry come from the newest stable release of a package in the same
+  repository carrying them. `packages.list`'s versions gain `parts` (the assets and library parts, with
+  `size`, without names or platforms; absent for a version 3 release). `packages.installed` lists such a
+  package as `kind` `package` at its release, with the `parts` it holds (only such a package has `parts`); its parts are not rows of their own. `packages.json` is
+  then version 2. `packages.addPart` (`{id,part}`) adds an optional part to an installed package from the
+  repository it came from, at its installed release, fetching only that part, and returns `{job}`
+  (refused for a package installed from a file: install the file again with the part chosen).
+  `packages.removePart` (`{id,part}`) removes an optional part alone: its library goes, the user's copies
+  and edits stay, and the choice is remembered for updates. Removing the package (`packages.uninstall`)
+  removes its libraries and builds, and each asset library it carries unless another package carries it
+  or something uses it.
 - `packages.removal` takes `{id}` and optional `version` (absent: every installed version of the ID, as
   plugin packages install side by side) and says, changing nothing, what removing that package means:
   `{package,dependents,unused}`. `package` is `{id,version,kind,name,bytes}` (`version` empty when

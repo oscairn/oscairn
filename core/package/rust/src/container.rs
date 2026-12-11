@@ -24,6 +24,7 @@ enum Holder {
 pub struct Container {
     holder: Holder,
     stores: Vec<PathBuf>,
+    trees: Vec<PathBuf>,
     manifest: Vec<u8>,
     signature: Option<Vec<u8>>,
 }
@@ -55,7 +56,7 @@ impl Container {
         if fs::symlink_metadata(path).map_err(|e| Error::io(e, path))?.is_dir() {
             let manifest = small_file(&path.join("library.json"), MAX_MANIFEST, "the manifest", "16 MiB")?.ok_or_else(|| refused("it has no library.json"))?;
             let signature = small_file(&path.join("library.sig"), MAX_SIGNATURE, "its signature", "4 KiB")?;
-            return Ok(Container { holder: Holder::Folder(path.to_owned()), stores: Vec::new(), manifest, signature });
+            return Ok(Container { holder: Holder::Folder(path.to_owned()), stores: Vec::new(), trees: Vec::new(), manifest, signature });
         }
         let zip = Zip::open(path, MAX_ENTRIES)?;
         let mut blobs = HashMap::new();
@@ -88,12 +89,19 @@ impl Container {
         };
         let manifest = whole(manifest)?.ok_or_else(|| refused("it has no library.json"))?;
         let signature = whole(signature)?;
-        Ok(Container { holder: Holder::Zip(zip, blobs), stores: Vec::new(), manifest, signature })
+        Ok(Container { holder: Holder::Zip(zip, blobs), stores: Vec::new(), trees: Vec::new(), manifest, signature })
     }
 
     /// Blobs not in the container are looked for in `store`, a folder of `<sha256>` files.
     pub fn with_store(mut self, store: PathBuf) -> Container {
         self.stores.push(store);
+        self
+    }
+
+    /// Blobs not in the container are looked for in `tree` too, a folder holding `blobs/<ab>/<sha256>`
+    /// (a folder repository's, or a drive's copy of one).
+    pub fn with_tree(mut self, tree: PathBuf) -> Container {
+        self.trees.push(tree);
         self
     }
 
@@ -106,10 +114,12 @@ impl Container {
     }
 
     fn file(&self, sha256: &str) -> Option<PathBuf> {
+        let in_tree = |root: &PathBuf| root.join("blobs").join(sha256.get(..2).unwrap_or_default()).join(sha256);
         let mut places: Vec<PathBuf> = Vec::new();
         if let Holder::Folder(root) = &self.holder {
-            places.push(root.join("blobs").join(sha256.get(..2).unwrap_or_default()).join(sha256));
+            places.push(in_tree(root));
         }
+        places.extend(self.trees.iter().map(in_tree));
         places.extend(self.stores.iter().map(|s| s.join(sha256)));
         places.into_iter().find(|p| fs::symlink_metadata(p).is_ok())
     }

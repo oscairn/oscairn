@@ -723,7 +723,16 @@ parts of the reading device's platform and the optional parts chosen must be the
 build or optional part may be absent, but a part whose listing is there is read whole. Every other
 part must be there. The first break refuses the package, and nothing staged is kept.
 
-Not yet read: each item type's own rules (the item's document in its folder, item signatures over
-the content hash, setlists naming the Performances they hold, declared item types) and the rule
-that a required library names no item only an optional one holds. They come with the item types'
-port (RFC 0049 step 2) before the cutover.
+Not yet read by the Rust reader: each item type's own rules (the item's document in its folder, item
+signatures over the content hash, setlists naming the Performances they hold, declared item types) and
+the rule that a required library names no item only an optional one holds. The installer checks them on
+each staged library part (`libraryPart` and `stageParts` in `core/control/src/package4.cpp`) until they
+come with the item types' port (RFC 0049 step 2).
+
+**Installing.** The installer (`Session::installParts`, `core/control/src/performance.cpp`) reaches the
+reader through one C call into the engine's Rust library (`core/engine/rust/src/package.rs`), from a
+file (`library.install`) or a repository whose index is version 2 (`packages.install`), and installs
+each part by its kind's rule: an `assets` part as an asset library (shared, the first signer's, never
+downgraded), the build parts into the plugin store with the licenses part beside them, each `library`
+part as a locked library. The rules, as clients see them, are in the
+[control protocol](control-protocol.md) under "Packages with parts".

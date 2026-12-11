@@ -59,6 +59,13 @@ namespace oscairn::repository
         // The platforms with a ready-made archive (RFC 0031): each in `platforms` the index's
         // noExport leaves; one empty name for a package with no builds whose archive exists.
         std::vector<std::string> exports;
+        // Index version 2 (RFC 0050): the release is a package with parts, its manifest and its
+        // signature named by hash and size (no pieces), and its assets and library parts listed:
+        // kind, role, ID, version, items (a library's), size and installed.
+        uint64_t manifestSize = 0, signatureSize = 0;
+        std::string signatureSha256;
+        struct Part { std::string kind, role, id, version; uint64_t items = 0, size = 0, installed = 0; };
+        std::vector<Part> parts;
     };
     // A piece of a release (RFC 0031, "Pieces: the format"): a blob by its SHA-256 and size, the
     // bytes its entries restore to, its type ("file", the entry itself; "zip", its entries at or
@@ -77,7 +84,8 @@ namespace oscairn::repository
     struct Revocations { std::vector<Revoked> keys, versions, builds; };
     // A revocation list's JSON read and checked; one that is not whole and well formed is refused.
     Revocations revocations(const std::string& json);
-    struct Index { std::string repository, name, rootKey, indexKey, blobBase; uint64_t serial = 0; std::vector<std::string> mirrors; std::vector<Package> packages;
+    // format: the index's version, 2 for packages with parts (RFC 0050).
+    struct Index { std::string repository, name, rootKey, indexKey, blobBase; uint64_t serial = 0, format = 1; std::vector<std::string> mirrors; std::vector<Package> packages;
                    Revocations revoked; std::string revocationsJson; }; // its revocation list, read and as published
     // Whether a repository ID can name a file: letters, digits, '.', '-' and '_', at most 64, not starting with '.'.
     bool plainId(const std::string& id);

@@ -522,7 +522,15 @@ namespace oscairn
         // whole archive's. Signatures that do not verify refuse the archive. license: its SPDX
         // expression; sourceUrl and sourceRevision: where its source is, the commit or tag (empty
         // when it names none; a plugin package under the GPL, LGPL or AGPL always does).
-        struct Archive { std::string id, name, kind; std::vector<LibraryItem> items; std::vector<Signer> code; Signer signer; std::string license, sourceUrl, sourceRevision; }; // items: kind, id, name
+        // A part of a package of format 4 (RFC 0050): its kind ("build", "assets", "library" or
+        // "licenses"), role ("required" or "optional"), ID, version and name (an assets or library
+        // part's), platform (a build part's), items (a library part's count), size (to download,
+        // where known) and installed (the bytes it installs). here: in the archive (an archive made
+        // for one device leaves out other platforms' builds, an export its optional parts).
+        struct PackagePartInfo { std::string kind, role, id = {}, version = {}, name = {}, platform = {}; uint32_t items = 0; uint64_t size = 0, installed = 0; bool here = true; };
+        // format: the archive's version (3, or 4 for a package with parts); release and parts: a
+        // format 4 package's own version and its parts, which installArchive's `optional` chooses from.
+        struct Archive { std::string id, name, kind; std::vector<LibraryItem> items; std::vector<Signer> code; Signer signer; std::string license, sourceUrl, sourceRevision; uint32_t format = 3; std::string release = {}; std::vector<PackagePartInfo> parts = {}; }; // items: kind, id, name
         virtual Archive archiveContents(const std::string& file) = 0;
         // Installs an archive, all of it or the chosen items (IDs), with the samples they use.
         // asLibrary: locked, under its name and its items' IDs; installing again puts back what
@@ -539,7 +547,14 @@ namespace oscairn
         // plugins was here already and kept (said in notes; not sent on its own). dependencies: a
         // repository install's packages it installed first because the package needs them, each ID and version.
         struct Installed { uint32_t added = 0, skipped = 0; std::vector<std::string> notes; std::vector<Signer> code; bool otherBuild = false; std::vector<std::pair<std::string, std::string>> dependencies = {}; };
-        virtual Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false) = 0;
+        // A format 4 package (RFC 0050) installs every required part (this device's builds), and
+        // the optional parts named in `optional` (their IDs), every one the archive holds when it
+        // is not given; its library parts go in as locked libraries unless !asLibrary. Its asset
+        // libraries are shared: one is installed only under the key that signed the package that
+        // first installed it, never downgraded, and the same ID and version with another listing is
+        // refused; a newer one here is kept. A part of a kind this device does not know refuses the
+        // whole package. A failure undoes the parts already moved into place.
+        virtual Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) = 0;
         struct InstalledLibrary { std::string id, name; uint32_t items = 0; };
         virtual std::vector<InstalledLibrary> libraries() = 0;
         virtual void uninstallLibrary(const std::string& library) = 0; // its items go; Performances keep their parts, copies, and samples
@@ -649,7 +664,7 @@ namespace oscairn
         // platform. exports: each ready-made archive (RFC 0031), its platform (empty for a package with no
         // builds) and its address under the repository's web address; none from a folder no web address is known for.
         struct RepositoryVersion { std::string version, channel, yanked, incompatible, sha256; uint64_t size = 0, installed = 0; std::vector<std::pair<std::string, uint64_t>> types; std::vector<std::pair<std::string, std::string>> dependencies; Withdrawal withdrawn;
-                                   std::vector<std::pair<std::string, std::string>> exports = {}; };
+                                   std::vector<std::pair<std::string, std::string>> exports = {}; std::vector<PackagePartInfo> parts = {}; }; // parts: a format 4 package's assets and library parts (RFC 0050)
         struct RepositoryPackage { std::string id, name, summary, license, publisher, publisherKey; std::vector<std::string> tags; std::vector<RepositoryVersion> versions; };
         // state: "running", "done" or "failed" (error says why). rootKey: the repository's root key
         // once read. name: this device's name for the repository read (repositories(), by the
@@ -660,7 +675,17 @@ namespace oscairn
         // package and version: what an install installed, and installed what installArchive returns.
         struct PackageJob { uint64_t id = 0; std::string state, error, repository, name, rootKey; uint64_t serial = 0; std::vector<RepositoryPackage> packages; std::string package, version; Installed installed; std::string claimedName; };
         virtual uint64_t listRepository(const std::string& source) = 0;
-        virtual uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false) = 0;
+        // optional (RFC 0050): the optional parts of a format 4 package to install, by ID; when not
+        // given, the choice remembered from its last install (a part new since then left out), or
+        // every one for a first install.
+        virtual uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false,
+                                               const std::optional<std::vector<std::string>>& optional = std::nullopt) = 0;
+        // An installed format 4 package's optional part (RFC 0050, packages.addPart and
+        // packages.removePart): added from the repository it came from, at its installed release,
+        // fetching only that part (a job, as installFromRepository's), or removed alone, its locked
+        // library going and the user's copies staying. The choice is remembered for updates.
+        virtual uint64_t addPackagePart(const std::string& id, const std::string& part) = 0;
+        virtual void removePackagePart(const std::string& id, const std::string& part) = 0;
         virtual PackageJob packageJob(uint64_t id) = 0;
         // The packages installed here (RFC 0031), each version once: its ID, version, kind
         // ("plugin", "asset" or "library") and the repository's address it came from. Each install
@@ -678,7 +703,10 @@ namespace oscairn
         // signed it, as each was last read (empty reason when not): said, never acted on, so the user
         // can remove or replace it; nothing removes or disables it. dependency: an asset library
         // installed only because a package needed it (RFC 0009), not by hand.
-        struct InstalledPackage { std::string id, version, kind, repository, sha256; std::vector<std::string> signers; bool otherBuild = false; Withdrawal withdrawn; bool dependency = false; std::string name = {}; }; // name: to show (a library's, a plugin package's product name)
+        // A format 4 package (RFC 0050) is kind "package", its version its release; parts: what it
+        // installed or holds (an asset library kept newer here counts), each with its role, and the
+        // optional ones chosen.
+        struct InstalledPackage { std::string id, version, kind, repository, sha256; std::vector<std::string> signers; bool otherBuild = false; Withdrawal withdrawn; bool dependency = false; std::string name = {}; std::vector<PackagePartInfo> parts = {}; }; // name: to show (a library's, a plugin package's product name)
         virtual std::vector<InstalledPackage> installedPackages() = 0;
         // What removing an installed package means, nothing changed (packages.removal). dependents:
         // what needs it, by kind: "library" (an installed library whose dependencies name it or

@@ -445,7 +445,7 @@ namespace oscairn::repository
                             each(detail::member(old.get(), "packages"), record);
                             each(detail::member(c, "packages"), record);
                             each(detail::member(c, "removed"), [&](V id) { records.erase(text(id, "removed")); });
-                            text_ = "{\"format\":\"oscairn.repository-index\",\"version\":1,\"repository\":" + detail::quote(index.repository) + ",\"serial\":" + std::to_string(index.serial) + ",\"packages\":[";
+                            text_ = "{\"format\":\"oscairn.repository-index\",\"version\":" + std::to_string(number(detail::member(old.get(), "version"), "version")) + ",\"repository\":" + detail::quote(index.repository) + ",\"serial\":" + std::to_string(index.serial) + ",\"packages\":[";
                             bool first = true;
                             for(const auto& [id, json] : records) { text_ += (first ? "" : ",") + json; first = false; }
                             text_ += "]}";
@@ -457,7 +457,9 @@ namespace oscairn::repository
         if(text_.empty()) text_ = named(detail::member(r, "index"), ".json.gz");
         const auto doc = parse(text_, "the index");
         V d = doc.get();
-        if(text(detail::member(d, "format"), "format") != "oscairn.repository-index" || number(detail::member(d, "version"), "version") != 1) bad("the index is not format oscairn.repository-index, version 1");
+        if(text(detail::member(d, "format"), "format") != "oscairn.repository-index") bad("the index is not format oscairn.repository-index");
+        index.format = number(detail::member(d, "version"), "version");
+        if(index.format != 1 && index.format != 2) bad("the index is version " + std::to_string(index.format) + ", which this system does not read: it needs an update");
         if(text(detail::member(d, "repository"), "repository") != index.repository || number(detail::member(d, "serial"), "serial") != index.serial) bad("the index is not the root's");
         each(detail::member(d, "packages"), [&](V p) {
             Package package;
@@ -474,10 +476,26 @@ namespace oscairn::repository
                 version.yanked = text(detail::member(v, "yanked"), "yanked", true);
                 version.needs = text(detail::member(detail::member(v, "requires"), "oscairn"), "requires.oscairn", true);
                 version.manifestSha256 = text(detail::member(detail::member(v, "manifest"), "sha256"), "manifest.sha256");
-                const V listed = detail::member(v, "pieces"); // a release in pieces (RFC 0031); a whole archive (`archive`, before 2026-11-12) is not read
-                version.piecesSha256 = text(detail::member(listed, "sha256"), "pieces.sha256");
-                version.piecesSize = number(detail::member(listed, "size"), "pieces.size");
-                if(!hex(version.manifestSha256, 64) || !hex(version.piecesSha256, 64) || version.piecesSize > maxPieces) bad("a version's files are named wrongly: " + package.id + " " + version.version);
+                if(index.format == 2)
+                {
+                    // A package with parts (RFC 0050): its manifest and signature by hash and size, which the device fetches first.
+                    version.manifestSize = number(detail::member(detail::member(v, "manifest"), "size"), "manifest.size");
+                    version.signatureSha256 = text(detail::member(detail::member(v, "signature"), "sha256"), "signature.sha256");
+                    version.signatureSize = number(detail::member(detail::member(v, "signature"), "size"), "signature.size");
+                    if(!hex(version.manifestSha256, 64) || !hex(version.signatureSha256, 64) || version.manifestSize > (16u << 20) || version.signatureSize > 4096)
+                        bad("a version's files are named wrongly: " + package.id + " " + version.version);
+                    each(detail::member(v, "parts"), [&](V q) {
+                        version.parts.push_back({text(detail::member(q, "kind"), "parts.kind"), text(detail::member(q, "role"), "parts.role"), text(detail::member(q, "id"), "parts.id"), text(detail::member(q, "version"), "parts.version"),
+                                                 detail::member(q, "items") ? number(detail::member(q, "items"), "parts.items") : 0, number(detail::member(q, "size"), "parts.size"), number(detail::member(q, "installed"), "parts.installed")});
+                    });
+                }
+                else
+                {
+                    const V listed = detail::member(v, "pieces"); // a release in pieces (RFC 0031); a whole archive (`archive`, before 2026-11-12) is not read
+                    version.piecesSha256 = text(detail::member(listed, "sha256"), "pieces.sha256");
+                    version.piecesSize = number(detail::member(listed, "size"), "pieces.size");
+                    if(!hex(version.manifestSha256, 64) || !hex(version.piecesSha256, 64) || version.piecesSize > maxPieces) bad("a version's files are named wrongly: " + package.id + " " + version.version);
+                }
                 members(detail::member(v, "types"), [&](const std::string& type, V n) { version.types.push_back({type, number(n, "types")}); if((type == "clap" || type == "lv2") && version.types.back().second) version.code = true; });
                 each(detail::member(detail::member(v, "requires"), "packages"), [&](V d) { version.dependencies.push_back({text(detail::member(d, "id"), "requires.packages.id"), text(detail::member(d, "version"), "requires.packages.version")}); });
                 auto sizes = [&](V s) { version.size += number(detail::member(s, "size"), "size"); version.installed += number(detail::member(s, "installed"), "installed"); };

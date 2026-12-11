@@ -379,7 +379,7 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
     write(out, &m, &folders, spec.key.as_ref())?;
     // Read back whole, every part, as a device and the repository read it.
     let optional = spec.libraries.iter().filter(|l| l.4).map(|l| l.0.clone()).collect();
-    let back = Container::open(out).and_then(|c| read(&c, &scratch.0.join("read"), &Selection { platform: None, optional }));
+    let back = Container::open(out).and_then(|c| read(&c, &scratch.0.join("read"), &Selection { platform: None, optional, skip: Vec::new() }));
     let p = match back {
         Ok(p) => p,
         Err(e) => {
@@ -432,7 +432,7 @@ fn verify_command(args: &[String]) -> Result<Option<()>> {
     for s in stores {
         c = c.with_store(s);
     }
-    let p = read(&c, &into, &Selection { platform, optional: Vec::new() })?;
+    let p = read(&c, &into, &Selection { platform, optional: Vec::new(), skip: Vec::new() })?;
     let mut lines = vec![format!("archive {} {}", p.manifest.id, p.signer())];
     let mut outside = Vec::new();
     for (part, state) in p.manifest.parts.iter().zip(&p.parts) {

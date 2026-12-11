@@ -228,8 +228,11 @@ impl Screen {
         let rows = install.rows().len();
         if at < radios {
             install.own = at == 0;
+        } else if at < radios + install.parts.len() {
+            let q = at - radios;
+            install.parts[q].ticked = !install.parts[q].ticked;
         } else if at < rows - 2 {
-            let i = at - radios;
+            let i = at - radios - install.parts.len();
             install.items[i].ticked = !install.items[i].ticked;
         } else if at == rows - 2 {
             match install.request() {

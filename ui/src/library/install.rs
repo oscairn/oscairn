@@ -60,6 +60,8 @@ pub struct Install {
     pub name: String,
     pub kind: String,
     pub items: Vec<Held>,
+    /// A package with parts (RFC 0050): its optional parts the archive holds, each a checkbox, on by default.
+    pub parts: Vec<Held>,
     pub code: Vec<Signer>,
     pub signer: Signer,
     pub license: String,
@@ -84,12 +86,25 @@ impl Install {
             _ => 3,
         };
         items.sort_by_key(|i| rank(&i.kind));
+        let parts = v["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|q| q["role"] == "optional" && q["here"] != false)
+            .map(|q| {
+                let items = q["items"].as_u64().unwrap_or_default();
+                let size = super::files::size_text(q["installed"].as_u64().unwrap_or_default());
+                let what = format!("{items} {}, {size}", if items == 1 { "item" } else { "items" });
+                Held { kind: what, id: q["id"].as_str().unwrap_or_default().into(), name: q["name"].as_str().unwrap_or_default().into(), ticked: true }
+            })
+            .collect();
         Install {
             file,
             name: v["name"].as_str().unwrap_or_default().into(),
-            own: kind != "library",
+            own: kind != "library" && kind != "package",
             kind,
             items,
+            parts,
             code,
             signer: Signer::from_json(&v["signer"]),
             license: v["license"].as_str().unwrap_or_default().into(),
@@ -99,8 +114,9 @@ impl Install {
     }
 
     /// A plugin or asset package holds no items, so offers no choice of how: its builds go into the store either way.
+    /// So does a package with parts (RFC 0050) that has no library part.
     pub fn package(&self) -> bool {
-        self.kind == "plugin" || self.kind == "asset"
+        self.kind == "plugin" || self.kind == "asset" || (self.kind == "package" && self.items.is_empty())
     }
 
     pub fn rows(&self) -> Vec<SettingData> {
@@ -109,6 +125,10 @@ impl Install {
         if !self.package() {
             rows.push(radio("Into my own, to edit", self.own));
             rows.push(radio("As a locked library", !self.own));
+        }
+        // Each optional part: its name, then its item count and size (Held.kind).
+        for q in &self.parts {
+            rows.push(SettingData { label: q.name.as_str().into(), value: q.kind.as_str().into(), kind: 1, on: q.ticked, switch: true, ..Default::default() });
         }
         for i in &self.items {
             let what = super::item::Kind::from_key(&i.kind).map_or(i.kind.clone(), |k| k.singular().to_string());
@@ -176,7 +196,11 @@ impl Install {
         }
         // All of it is an empty list.
         let items: Vec<&str> = if ticked.len() == self.items.len() { vec![] } else { ticked.iter().map(|i| i.id.as_str()).collect() };
-        Ok(json!({"file": self.file.display().to_string(), "asLibrary": !self.own, "items": items, "acceptUnsignedCode": self.asks}))
+        let mut request = json!({"file": self.file.display().to_string(), "asLibrary": !self.own, "items": items, "acceptUnsignedCode": self.asks});
+        if !self.parts.is_empty() {
+            request["optional"] = self.parts.iter().filter(|q| q.ticked).map(|q| q.id.as_str()).collect::<Vec<_>>().into();
+        }
+        Ok(request)
     }
 }
 
@@ -366,6 +390,28 @@ mod tests {
         assert_eq!(i.request(), Err("Choose at least one item."));
         let p = Install::from_json("f".into(), &json!({"kind": "plugin"}));
         assert!(p.request().is_ok(), "a package holds no items, so nothing to choose is not a refusal");
+    }
+
+    #[test]
+    fn a_package_with_parts_offers_each_optional_part_it_holds_ticked_and_sends_the_ticked_ones() {
+        let mut i = Install::from_json("organ.olib".into(), &json!({"kind": "package", "items": [{"kind": "sound", "id": "init", "name": "Init"}], "parts": [
+            {"kind": "library", "role": "required", "id": "o.init", "name": "Init", "items": 1, "installed": 10, "here": true},
+            {"kind": "library", "role": "optional", "id": "o.examples", "name": "Examples", "items": 24, "installed": 402113, "here": true},
+            {"kind": "library", "role": "optional", "id": "o.more", "name": "More", "items": 2, "installed": 5, "here": false},
+        ]}));
+        assert!(!i.own, "its libraries go in locked by default");
+        assert_eq!(i.parts.len(), 1, "only the optional parts the archive holds are offered");
+        let rows = i.rows();
+        assert_eq!(rows[2].label.to_string(), "Examples");
+        assert!(rows[2].on && rows[2].switch, "on by default, as a checkbox");
+        assert!(rows[2].value.to_string().starts_with("24 items, "), "with its item count and size: {}", rows[2].value);
+        assert_eq!(i.request().unwrap()["optional"], json!(["o.examples"]));
+        i.parts[0].ticked = false;
+        assert_eq!(i.request().unwrap()["optional"], json!([]), "unticked, none is sent");
+        let plain = Install::from_json("f".into(), &json!({"kind": "sound", "items": [{"id": "a"}]}));
+        assert!(plain.request().unwrap().get("optional").is_none(), "an archive without parts sends no optional list");
+        let builds = Install::from_json("f".into(), &json!({"kind": "package", "parts": [{"kind": "build", "role": "required"}]}));
+        assert!(builds.package() && builds.request().is_ok(), "a package of builds alone has no items to choose");
     }
 
     #[test]

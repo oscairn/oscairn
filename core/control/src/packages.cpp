@@ -745,8 +745,7 @@ Control::PackageJob Session::packageJob(uint64_t id){
             for(auto& x:parts){
                 if(done.state!="failed")try{
                     const bool dependency=&x!=&parts.back();
-                    const auto installed=installParts(x.package,x.staged,true,{},x.optional,w.acceptUnsignedCode,false,w.replace && !dependency);
-                    recordParts(x.package,x.optional,w.source,installed.otherBuild);
+                    const auto installed=installParts(x.package,x.staged,true,{},x.optional,w.acceptUnsignedCode,false,w.replace && !dependency,w.source);
                     if(dependency)done.installed.dependencies.push_back({x.package.id,x.package.release});
                     done.installed.added+=installed.added;done.installed.skipped+=installed.skipped;
                     done.installed.notes.insert(done.installed.notes.end(),installed.notes.begin(),installed.notes.end());

@@ -248,7 +248,7 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(package-repository-index-4 PROPERTIES TIMEOUT 300)
         # Installing packages with parts (RFC 0050) from a file and from a repository, each install rule, through RPC.
         add_test(NAME control-package-parts COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/package_parts.py" $<TARGET_FILE:oscairn-json-rpc-test> $<TARGET_FILE:oscairn_basic_synth>
-            "${package_sign}" "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py")
+            "${package_sign}" "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py" $<TARGET_FILE:kick-clap-fixture-normal>)
         set_tests_properties(control-package-parts PROPERTIES TIMEOUT 300)
     endif()
     # Installing from a repository that index builder made (RFC 0031 step 1), through RPC.

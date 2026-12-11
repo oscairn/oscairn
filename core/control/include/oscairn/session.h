@@ -1031,9 +1031,11 @@ namespace oscairn
         // A format 4 package (RFC 0050) staged by stageParts, installed part by part in its order: asset libraries
         // (shared: the signer's, never downgraded, one listing per version), builds, required libraries, the optional
         // ones in `optional`. Each part already here as it is (the same listing, the same build) is left. A failure
-        // undoes the parts this call moved into place. checkOnly: every refusal it would give, nothing installed.
+        // puts the device back on what it had: parts first installed removed, folders it changed (asset libraries, plugin
+        // versions, locked libraries) and packages.json restored. checkOnly: every refusal it would give, nothing installed.
+        // recordAs: records it (recordParts) from that repository address, inside the rollback; none: not recorded.
         Installed installParts(const Package4& package, StagedParts& staged, bool asLibrary, const std::vector<std::string>& items, const std::vector<std::string>& optional,
-                               bool acceptUnsignedCode, bool checkOnly, bool replace);
+                               bool acceptUnsignedCode, bool checkOnly, bool replace, const std::optional<std::string>& recordAs = std::nullopt);
         // Records a format 4 package as kind "package" with its parts and the optional ones chosen (packages.json version 2).
         void recordParts(const Package4& package, const std::vector<std::string>& optional, const std::string& repository, bool otherBuild);
         // The listings of the parts recorded as installed that are still here as recorded (a library part's library, an asset

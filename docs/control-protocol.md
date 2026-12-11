@@ -1859,7 +1859,9 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   then is left out) or, for a first install, every one. Required parts always install, in order: asset
   libraries, this device's builds (from a file, every platform's build the archive holds), the required
   libraries, then the optional ones chosen. A part already here as it is (the same listing, the same
-  build) is left; a failure undoes the parts the install moved into place. An asset library is shared:
+  build) is left. An install or update is all or nothing: a failure at any step removes what it added
+  and puts back every asset library, plugin version, locked library and `packages.json` it changed, so
+  the device is on the old version whole. An asset library is shared:
   it is installed only under the key that signed the package that installed it first, so another
   publisher's of the same ID refuses the package, naming both keys; the same ID and version with another
   listing is refused ("one version has one set of files"); one newer here is kept, and said, never

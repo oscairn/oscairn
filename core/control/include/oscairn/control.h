@@ -553,7 +553,7 @@ namespace oscairn
         // libraries are shared: one is installed only under the key that signed the package that
         // first installed it, never downgraded, and the same ID and version with another listing is
         // refused; a newer one here is kept. A part of a kind this device does not know refuses the
-        // whole package. A failure undoes the parts already moved into place.
+        // whole package. A failure at any step leaves the device on what it had: an update is all or nothing.
         virtual Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) = 0;
         struct InstalledLibrary { std::string id, name; uint32_t items = 0; };
         virtual std::vector<InstalledLibrary> libraries() = 0;

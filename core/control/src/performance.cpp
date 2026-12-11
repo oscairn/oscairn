@@ -2683,10 +2683,9 @@ Control::Installed Session::installArchive(const std::string& file,bool asLibrar
         try{
             if(const auto why=revokedFile(p);!why.empty())throw std::runtime_error(why);
             auto staged=stageParts(p,into,false);
-            out=installParts(p,staged,asLibrary,chosen,picked,acceptUnsignedCode,false,false);
+            out=installParts(p,staged,asLibrary,chosen,picked,acceptUnsignedCode,false,false,std::string());
         }catch(...){std::error_code e;fs::remove_all(into,e);throw;}
         std::error_code e;fs::remove_all(into,e);
-        recordParts(p,picked,{},out.otherBuild);
         return out;
     }
     const auto p=readPackage(file,into);
@@ -3184,7 +3183,7 @@ std::string recordedListing(const std::vector<Recorded>& all,const std::string& 
 }
 }
 
-Control::Installed Session::installParts(const Package4& p,StagedParts& staged,bool asLibrary,const std::vector<std::string>& chosen,const std::vector<std::string>& optional,bool acceptUnsignedCode,bool checkOnly,bool replace) {
+Control::Installed Session::installParts(const Package4& p,StagedParts& staged,bool asLibrary,const std::vector<std::string>& chosen,const std::vector<std::string>& optional,bool acceptUnsignedCode,bool checkOnly,bool replace,const std::optional<std::string>& recordAs) {
     Installed out;
     std::vector<Recorded> records;
     {std::lock_guard lock(recordedMutex);records=readRecorded();}
@@ -3225,20 +3224,48 @@ Control::Installed Session::installParts(const Package4& p,StagedParts& staged,b
     if(staged.plugins)add(installUnpacked(staged.plugins->package,staged.plugins->into,false,{},acceptUnsignedCode,false,true,false,replace));
     if(checkOnly)return out;
     out.code.clear(); // judged again as each build goes in; the notes above stay
-    // Undone if a later part fails: what this call made, in reverse.
+    // An update is all or nothing (#220): each folder it changes is kept aside first, large files as hard links (every
+    // writer here replaces those by rename), and put back with packages.json if any step fails, so the device is on the old version whole.
+    // What this call adds fresh is removed instead.
+    const auto aside=stagingFolder("install");
+    std::vector<std::pair<fs::path,fs::path>> kept; // each folder and its copy
+    std::vector<std::pair<std::string,std::string>> keptAssets; // each asset library kept aside, and its version then
     std::vector<std::function<void()>> undo;
+    auto keep=[&](const fs::path& folder){
+        std::error_code e;
+        if(!fs::is_directory(fs::symlink_status(folder,e)) || std::any_of(kept.begin(),kept.end(),[&](const auto& k){return k.first==folder;}))return;
+        const auto to=aside/std::to_string(kept.size());
+        fs::create_directories(to);
+        for(auto i=fs::recursive_directory_iterator(folder);i!=fs::recursive_directory_iterator();++i){
+            const auto there=to/fs::relative(i->path(),folder);
+            if(i->is_symlink())fs::copy_symlink(i->path(),there);
+            else if(i->is_directory())fs::create_directories(there);
+            // Small files copied: some are rewritten in place (plugin.json, assets.tsv), which would change a link's copy too.
+            else if(fs::file_size(i->path())<(1u<<20))fs::copy_file(i->path(),there);
+            else{fs::create_hard_link(i->path(),there,e);if(e){e.clear();fs::copy_file(i->path(),there);}}
+        }
+        kept.push_back({folder,to});
+    };
+    std::string recorded;
+    {std::lock_guard lock(recordedMutex);std::error_code e;if(fs::exists(recordedFile(),e)){const auto bytes=state_files::read(recordedFile(),16*1024*1024);recorded.assign(bytes.begin(),bytes.end());}}
+    // A failure injected after a step (tests of the rollback): OSCAIRN_INSTALL_FAULT=assets, builds, libraries or record.
+    auto step=[](const char* done){if(const char* f=std::getenv("OSCAIRN_INSTALL_FAULT");f && std::string(f)==done)throw std::runtime_error(std::string("a failure injected after the ")+done);};
     try{
         for(auto* u:assetsToInstall){
             const auto& part=p.parts[u->part];
-            const bool fresh=assets_.libraryVersion(part.id).empty();
+            const auto before=assets_.libraryVersion(part.id);
+            if(before.empty())undo.push_back([this,id=part.id]{try{assets_.removeLibrary(id);}catch(const std::exception&){}});
+            else{keep(assets_.root().parent_path()/"AssetLibraries"/part.id);keptAssets.push_back({part.id,before});}
             add(installUnpacked(u->package,u->into,false,{},acceptUnsignedCode,false,false,true,false));
-            // shortcut: an asset library or locked library this call updated (not first installed) is not put back as it was; keep the old tree aside when an update fails in practice.
-            if(fresh)undo.push_back([this,id=part.id]{try{assets_.removeLibrary(id);}catch(const std::exception&){}});
             writeAtomically(signerFile(assets_,part.id),signer+'\n');
         }
+        step("assets");
         if(staged.plugins){
             std::vector<fs::path> made;
-            for(const auto& q:staged.plugins->package.plugins)if(!fs::exists(storeFolder(q.format,q.id,q.version)))made.push_back(storeFolder(q.format,q.id,q.version));
+            for(const auto& q:staged.plugins->package.plugins){
+                const auto folder=storeFolder(q.format,q.id,q.version);
+                if(fs::exists(folder))keep(folder);else made.push_back(folder);
+            }
             undo.push_back([made]{std::error_code e;for(const auto& f:made)fs::remove_all(f,e);});
             add(installUnpacked(staged.plugins->package,staged.plugins->into,false,{},acceptUnsignedCode,false,false,false,replace));
             // Each plugin's own asset libraries (plugins[].assets), a root they stay installed for.
@@ -3250,18 +3277,29 @@ Control::Installed Session::installParts(const Package4& p,StagedParts& staged,b
                 if(needs.empty())fs::remove(list,e);else state_files::write(list,needs.data(),needs.size());
             }
         }
+        step("builds");
         // Required libraries, then the optional ones chosen (stageParts keeps the manifest's order; the roles sort them here).
         std::stable_sort(librariesToInstall.begin(),librariesToInstall.end(),[&](const auto& a,const auto& b){return !p.parts[a.first->part].optional && p.parts[b.first->part].optional;});
         for(auto& [u,items]:librariesToInstall){
             const auto root=library().libraries()/u->package.id;
-            const bool fresh=asLibrary && !fs::exists(root);
+            if(asLibrary && !fs::exists(root))undo.push_back([this,root]{std::error_code e;fs::remove_all(root,e);});
+            else if(asLibrary)keep(root);
             add(installUnpacked(u->package,u->into,asLibrary,items,acceptUnsignedCode,false,false,false,false));
-            if(fresh)undo.push_back([this,root]{std::error_code e;fs::remove_all(root,e);library().rescan();});
         }
+        step("libraries");
+        if(recordAs)recordParts(p,optional,*recordAs,out.otherBuild);
+        step("record");
     }catch(...){
+        std::error_code e;
         for(auto at=undo.rbegin();at!=undo.rend();++at)(*at)();
+        for(const auto& [folder,copy]:kept){fs::remove_all(folder,e);fs::rename(copy,folder,e);}
+        for(const auto& [id,version]:keptAssets)try{assets_.registerFolder(assets_.root().parent_path()/"AssetLibraries"/id/version,id);}catch(const std::exception&){}
+        {std::lock_guard lock(recordedMutex);if(recorded.empty())fs::remove(recordedFile(),e);else writeAtomically(recordedFile(),recorded);}
+        fs::remove_all(aside,e);
+        library().rescan();
         throw;
     }
+    {std::error_code e;fs::remove_all(aside,e);}
     // What it needs that it does not carry: each plugin's asset libraries, and the packages it names.
     for(const auto& q:p.plugins)for(const auto& d:q.assets)
         if(assets_.libraryRoot(d.id,d.version).empty())

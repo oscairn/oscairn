@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Installing packages with parts (RFC 0050, package format 4), through RPC.
 
-usage: package_parts.py RPC-SERVER PLUGIN OSCAIRN-SIGN-4 BUILD-INDEX.py
+usage: package_parts.py RPC-SERVER PLUGIN OSCAIRN-SIGN-4 BUILD-INDEX.py FIXTURE.clap
 
 Packs packages with the Rust oscairn-sign: an organ with this platform's and another platform's
 builds, an asset library, a required init library, an optional example library and a licenses
@@ -10,7 +10,9 @@ are removed alone; it uninstalls whole. Each install rule refuses what breaks it
 installed: another publisher's asset library ID, the same asset version with other files, a part
 kind this device does not know, a tampered blob, a required library needing an optional item.
 A shared asset library is never downgraded and stays while another package carries it, and a
-failure partway undoes the parts already installed. From a repository (index version 2): it
+failure partway undoes the parts already installed, and an update that fails at any step (each
+failure injected in turn) leaves the old version whole: its builds, asset library, libraries and
+record as they were, its plugin still loading and playing. From a repository (index version 2): it
 installs with the optional parts chosen, and an optional part is added later.
 """
 import hashlib
@@ -25,7 +27,7 @@ import zipfile
 import platform as host
 from pathlib import Path
 
-server, plugin, tool, builder = (Path(a).resolve() for a in sys.argv[1:5])
+server, plugin, tool, builder, fixture = (Path(a).resolve() for a in sys.argv[1:6])
 machine = {'arm64': 'arm64', 'aarch64': 'arm64', 'x86_64': 'x86_64', 'AMD64': 'x86_64'}[host.machine()]
 here = ('macos' if sys.platform == 'darwin' else 'windows' if sys.platform == 'win32' else 'linux') + '-' + machine
 other = 'linux-arm64' if here != 'linux-arm64' else 'linux-x86_64'
@@ -66,12 +68,16 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         put(folder / f'{kind.capitalize()}s' / name / f'{kind}.json', json.dumps({'format': f'oscairn.{kind}', 'version': version, 'info': {'id': item_id, 'name': name, 'description': '', 'tags': [], 'color': '', 'revision': item_id, 'parent': '', 'hash': '', 'origin': None}, **(extra or {})}, separators=(',', ':')))
 
     def package(out, package_id='com.example.organ', release='2.1.0', plugin_id='com.example.organ', voicings='{"drawbars":"888000000"}', voicings_version='1.0.0',
-                assets_id='com.example.organ.voicings', key='publisher', init=None, sign=True):
+                assets_id='com.example.organ.voicings', key='publisher', init=None, sign=True, real=False, plugin_version='2.1.0'):
         src = temp / 'src' / out.stem
         for platform in (here, other):
             build = src / platform / 'Organ.clap'
-            put(build, f'not really a plugin for {platform}')
-            run(tool, 'build', temp / f'{key}.key', 'clap', plugin_id, '2.1.0', platform, build)
+            if real and platform == here:  # a plugin that loads: the test fixture
+                build.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(fixture, build)
+            else:
+                put(build, f'not really a plugin for {platform}')
+            run(tool, 'build', temp / f'{key}.key', 'clap', plugin_id, plugin_version, platform, build)
         put(src / 'COPYING', 'GNU GENERAL PUBLIC LICENSE\n')
         put(src / 'voicings' / 'Voicings' / 'b3.json', voicings)
         (init or (lambda f: item(f, 'sound', 'init', 'Init')))(src / 'init')
@@ -79,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         out.unlink(missing_ok=True)
         return run(tool, 'package', *(['--key', temp / f'{key}.key'] if sign else []), '--id', package_id, '--name', 'Example Organ', '--release', release,
                    '--license', 'GPL-3.0-or-later', '--license-file', src / 'COPYING', '--source', 'https://example.com/organ.git', 'v2.1.0',
-                   '--plugin', f'{plugin_id}@2.1.0', 'Example Organ', '--build', f'{here}={src / here / "Organ.clap"}', '--build', f'{other}={src / other / "Organ.clap"}',
+                   '--plugin', f'{plugin_id}@{plugin_version}', 'Example Organ', *(['--allow-outside-libraries'] if real else []), '--build', f'{here}={src / here / "Organ.clap"}', '--build', f'{other}={src / other / "Organ.clap"}',
                    '--assets', assets_id, voicings_version, 'Organ voicings', src / 'voicings',
                    '--library', f'{package_id}.init', release, 'Init', src / 'init',
                    '--library', f'{package_id}.examples', release, 'Examples', src / 'examples', '--optional', out)
@@ -90,14 +96,18 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
     p = None
     home = None
 
-    def start():
+    def start(fault=None, same_home=False):
         global p, home
         if p:
             p.stdin.close()
             p.wait(timeout=30)
-        home = Path(tempfile.mkdtemp(prefix='home-', dir=temp))
-        p = subprocess.Popen([server, plugin, '--stdio'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8',
-                             env={**os.environ, 'OSCAIRN_DATA_HOME': str(home)})
+        if not same_home:
+            home = Path(tempfile.mkdtemp(prefix='home-', dir=temp))
+        env = {**os.environ, 'OSCAIRN_DATA_HOME': str(home)}
+        env.pop('OSCAIRN_INSTALL_FAULT', None)
+        if fault:
+            env['OSCAIRN_INSTALL_FAULT'] = fault
+        p = subprocess.Popen([server, plugin, '--stdio'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8', env=env)
         rpc('trust.set', {'key': keys['publisher'][1], 'name': 'Example', 'scope': ['plugins']})
         rpc('trust.set', {'key': keys['other'][1], 'name': 'Other', 'scope': ['plugins']})
 
@@ -225,6 +235,44 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         rpc('library.install', {'file': str(organ), 'asLibrary': True}, expect_error=True)
         (home / 'Libraries' / 'com.example.organ.init').unlink()
         check(asset_libraries() == {} and not stored() and 'com.example.organ' not in installed(), 'a failure in a later part undoes the asset library and builds it installed')
+
+        # An update that fails at any step leaves the old version whole (#220): each failure injected in turn.
+        start()
+        old, new = temp / 'old.olib', temp / 'new.olib'
+        synth = 'org.kick.test.synth'
+        package(old, plugin_id=synth, plugin_version='1.0.0', real=True)
+        package(new, release='2.2.0', plugin_id=synth, plugin_version='1.0.0', real=True, voicings='{"drawbars":"000000088"}', voicings_version='1.0.1',
+                init=lambda f: (item(f, 'sound', 'init', 'Init renamed'), item(f, 'sound', 'second', 'Second')))
+        rpc('library.install', {'file': str(old), 'asLibrary': True})
+
+        def state():  # every file the package installed, by its SHA-256, and the record
+            out = {}
+            for top in ('Plugins', 'AssetLibraries', 'Libraries'):
+                for f in sorted((home / top).rglob('*')):
+                    if f.is_file() and not any(part.startswith('.') and part not in ('.signer', '.terms') for part in f.relative_to(home).parts):
+                        out[str(f.relative_to(home))] = hashlib.sha256(f.read_bytes()).hexdigest()
+            out['packages.json'] = (home / 'packages.json').read_text()
+            return out
+
+        before = state()
+        build = home / 'Plugins' / 'clap' / f'{synth}@1.0.0' / here / 'Organ.clap'
+        for fault in ('assets', 'builds', 'libraries', 'record'):
+            start(fault, same_home=True)
+            error = rpc('library.install', {'file': str(new), 'asLibrary': True}, expect_error=True)
+            after = state()
+            changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+            check('injected after the ' + fault in error['message'] and not changed and installed()['com.example.organ']['version'] == '2.1.0',
+                  f'an update failing after its {fault} leaves the old version as it was: ' + error['message'] + ' ' + json.dumps(changed))
+            start(same_home=True)
+            node = rpc('graph.add', {'path': str(build), 'pluginId': synth, 'name': 'keys'})['node']
+            rpc('graph.commit')
+            played = rpc('notes.send', {'on': True, 'key': 60})['accepted'] and rpc('notes.send', {'on': False, 'key': 60})['accepted']
+            check(played and rpc('session.status')['failures'] == [], f'and its plugin still loads and plays (after {fault})')
+            rpc('graph.remove', {'node': node})
+            rpc('graph.commit')
+        rpc('library.install', {'file': str(new), 'asLibrary': True})
+        check(installed()['com.example.organ']['version'] == '2.2.0' and asset_libraries() == {'com.example.organ.voicings': '1.0.1'} and
+              (home / 'Libraries' / 'com.example.organ.init' / 'Sounds' / 'Second').is_dir(), 'with no failure, the update installs')
 
         # From a repository (index version 2): the optional part chosen off, then added.
         repo = temp / 'repository'

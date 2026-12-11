@@ -4,7 +4,7 @@ Research and implementation plan, 2026-10-29. The first native slice below is im
 see [RFC 0008 step 2 status](rfcs/0008-sfz-native-samples-and-conversion.md#step-2-status). This records the prior-art pass and a headless reuse experiment before changing
 Oscairn's plugin contract. It is not a claim of full format compatibility or a production
 engine selection. [RFC 0008](rfcs/0008-sfz-native-samples-and-conversion.md) owns the
-SFZ-based native format and conversion plan. [ESP observations](yamaha-esp-samples-research.md)
+SFZ-based native format and conversion plan. [ESP notes](yamaha-esp-samples-research.md)
 are separate.
 
 ## Players worth reusing or learning from

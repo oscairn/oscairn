@@ -3,8 +3,8 @@
 // RFC 0049 step 1: the graph's staged audio routes and the checks of its edits, as plain data behind a C table of
 // operations. Two implementations: the C++ (graph_edit_cpp.cpp, Graph's code moved) and the Rust
 // (core/engine/rust/src/edit.rs), chosen with the planner by OSCAIRN_GRAPH_PLAN (both: every edit on both, the
-// routes compared after each). What the edits ask of the plugins comes through oscairn_graph_facts. Temporary: the
-// note connections and the node table follow, then the C++ goes.
+// routes compared after each). What the edits ask of the plugins comes through oscairn_graph_facts. The note side
+// (below) is the same; the node table follows, then the C++ goes.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -79,6 +79,57 @@ typedef struct
 
 extern const oscairn_graph_edits rust_graph_edits; /* edit.rs */
 extern const oscairn_graph_edits cpp_graph_edits;  /* graph_edit_cpp.cpp */
+
+/* The graph's staged note side: its note connections (each with its ledger, an engine core oscairn_route, and its
+ * zones), which of them drain, its MIDI taps and its harmonies (each with its ledger, a harmony's with the last
+ * harmony sent). Ledgers are shared: by graphs (carry_over, take_notes), by successive notes, and by plans, which
+ * hold them (hold) until they are freed. Lists are in order (connections by their ends) and valid until the next
+ * change. */
+struct oscairn_route;
+typedef struct oscairn_graph_notes oscairn_graph_notes;
+typedef struct oscairn_graph_hold oscairn_graph_hold;
+typedef struct { uint32_t from, to; struct oscairn_route* ledger; const void* zones; uint32_t zone_count; } oscairn_graph_note;
+typedef struct
+{
+    uint32_t key, from; uint64_t destination, ports; uint8_t channel; const void* zones; uint32_t zone_count;
+    struct oscairn_route* ledger; /* ignored by set_taps */
+} oscairn_graph_tap_staged;
+typedef struct
+{
+    uint32_t key; bool input; uint8_t root; uint16_t scale; const void* zones; uint32_t zone_count; const uint32_t* nodes; uint32_t node_count;
+    struct oscairn_route* ledger; void* last; /* oscairn_harmony_t; both ignored by set_harmonies */
+} oscairn_graph_harmony_staged;
+typedef struct
+{
+    oscairn_graph_notes* (*create)(void);
+    void (*destroy)(oscairn_graph_notes* notes);
+    /* A connection made, or its zones replaced (none: every note passes); a new one gets a ledger of `ports`, `clap`
+     * and `fade_frames` (rust_core_route_new's). The edits' check_notes comes first. */
+    void (*connect)(oscairn_graph_notes* notes, uint32_t from, uint32_t to, const void* zones, uint32_t zone_count, uint32_t ports, uint16_t clap, uint32_t fade_frames);
+    void (*disconnect)(oscairn_graph_notes* notes, uint32_t from, uint32_t to); /* its draining mark too */
+    void (*set_draining)(oscairn_graph_notes* notes, uint32_t from, uint32_t to, bool draining);
+    /* Connections to or from `node` dropped, their draining marks too when `draining` (remove), not (replace). */
+    void (*erase_node)(oscairn_graph_notes* notes, uint32_t node, bool draining);
+    /* A copy of the connections and zones (save), put back over them, draining marks left (restore). */
+    oscairn_graph_notes* (*save)(const oscairn_graph_notes* notes);
+    void (*restore)(oscairn_graph_notes* notes, const oscairn_graph_notes* saved);
+    /* Graph::carryOver's and takeNotes' note side, from `current`; facts say which nodes retire. */
+    void (*carry_over)(oscairn_graph_notes* notes, const oscairn_graph_notes* current, const uint32_t* ids, uint32_t count);
+    void (*take_notes)(oscairn_graph_notes* notes, const oscairn_graph_facts* facts, const oscairn_graph_notes* current, uint32_t from, uint32_t node);
+    /* Every tap or harmony replaced; `kept` (the edits' keep_taps or keep_harmonies) names whose ledger each keeps. */
+    void (*set_taps)(oscairn_graph_notes* notes, const oscairn_graph_tap_staged* taps, uint32_t count, const int32_t* kept);
+    void (*set_harmonies)(oscairn_graph_notes* notes, const oscairn_graph_harmony_staged* harmonies, uint32_t count, const int32_t* kept);
+    uint32_t (*connections)(const oscairn_graph_notes* notes, const oscairn_graph_note** data);
+    uint32_t (*draining)(const oscairn_graph_notes* notes, const uint32_t** pairs); /* from, to; count pairs */
+    uint32_t (*taps)(const oscairn_graph_notes* notes, const oscairn_graph_tap_staged** data);
+    uint32_t (*harmonies)(const oscairn_graph_notes* notes, const oscairn_graph_harmony_staged** data);
+    /* Every ledger the notes name now, kept alive until released (a plan's). */
+    oscairn_graph_hold* (*hold)(const oscairn_graph_notes* notes);
+    void (*release)(oscairn_graph_hold* hold);
+} oscairn_graph_note_edits;
+
+extern const oscairn_graph_note_edits rust_graph_note_edits; /* edit_notes.rs */
+extern const oscairn_graph_note_edits cpp_graph_note_edits;  /* graph_notes_cpp.cpp */
 
 #ifdef __cplusplus
 }

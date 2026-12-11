@@ -22,6 +22,7 @@
 #include <vector>
 
 struct oscairn_graph_routes;
+struct oscairn_graph_notes;
 
 namespace oscairn
 {
@@ -597,8 +598,13 @@ namespace oscairn
         // with "both", a second copy in the Rust, each edit made on both and compared. Facts answers them for this graph.
         oscairn_graph_routes* routes_ = nullptr;
         oscairn_graph_routes* routesBoth_ = nullptr;
+        // The staged note side likewise (graph_edit.h's note edits): connections with their ledgers and zones, draining
+        // marks, taps and harmonies.
+        oscairn_graph_notes* notes_ = nullptr;
+        oscairn_graph_notes* notesBoth_ = nullptr;
         friend struct GraphFacts;
         template<class Op> auto edit( Op&& op ) const;
+        template<class Op> void noteEdit( Op&& op );
         std::vector<AudioConnection> audioRoutes() const;
 
         double   sampleRate_;
@@ -618,17 +624,11 @@ namespace oscairn
         // RFC 0021 slice 3: each shared engine's cost as the budget measures it, kept across plans.
         mutable std::map<const PluginHost*, std::shared_ptr<Activity>> engineCosts_;
         const Activity* instanceActivity( NodeId node ) const; // a sound context's shared instance's, else the node's own; null for none
-        std::map<std::pair<NodeId, NodeId>,std::shared_ptr<NoteRoute>> noteEdges_;
-        std::map<std::pair<NodeId, NodeId>,std::vector<NoteZone>> noteZones_;
-        std::set<std::pair<NodeId, NodeId>> draining_;
         // shortcut: after 2^31 notes recreate the graph; add safe ID recycling for longer lifetimes.
         uint32_t nextNoteId_=0; // audio thread; IDs are never reused within this graph
         std::map<std::pair<NodeId, uint32_t>, std::pair<NodeId, clap_id>> paramTargets_; // (source, lane) -> (target, param)
         ControlTargets controlTargets_; // see setControlTargets
 
-        std::vector<std::pair<MidiTap, std::shared_ptr<NoteRoute>>> taps_; // see setMidiTaps
-        struct HeldKeys; // a harmony's keys held at its input, kept across plans
-        std::vector<std::pair<Harmony, std::shared_ptr<HeldKeys>>> harmonies_; // see setHarmonies
         std::array<MidiMessage, maxMidiOut> midiOut_{}; // audio thread
         uint32_t midiOutCount_ = 0;
         std::atomic<Plan*> pending_{ nullptr };

@@ -49,23 +49,10 @@ static_assert(sizeof(oscairn::Graph::Activity)==sizeof(oscairn_activity));
 
 namespace oscairn
 {
-    // One audio-thread ledger per note connection, in the engine core; shared by successive compiled plans.
-    // ports: its note ports, MIDI's notes on every one; clap: a bit for each taking CLAP notes.
-    struct NoteRoute
-    {
-        oscairn_route* const ledger;
-        explicit NoteRoute(uint32_t ports,uint16_t clap=0,uint32_t fadeFrames=0):ledger(rust_core_route_new(ports,clap,fadeFrames)) {}
-        ~NoteRoute() { rust_core_route_free(ledger); }
-        NoteRoute(const NoteRoute&)=delete;
-        NoteRoute& operator=(const NoteRoute&)=delete;
-    };
     // A C callback (engine_core.h) calling `emit` with each event.
     template<class Emit> static bool emitTo(void* emit,const oscairn_event* e) { return (*static_cast<Emit*>(emit))(*reinterpret_cast<const kick::clap::Event*>(e)); }
     static const oscairn_event* coreEvents(const kick::clap::Event* e) { return reinterpret_cast<const oscairn_event*>(e); }
     static oscairn_activity* coreActivity(Graph::Activity* a) { return reinterpret_cast<oscairn_activity*>(a); }
-
-    // A harmony's input (setHarmonies): the notes through its zones, and the last harmony sent.
-    struct Graph::HeldKeys { NoteRoute route{16u}; oscairn_harmony_t last{}; };
 
     namespace
     {
@@ -82,6 +69,14 @@ namespace oscairn
         }
         // OSCAIRN_GRAPH_PLAN picks the edits too (graph_edit.h): Rust for rust, C++ for cpp and for both (whose second copy is the Rust).
         const oscairn_graph_edits& edits() { return planner() == Planner::rust ? rust_graph_edits : cpp_graph_edits; }
+        // One of the note side's lists (graph_edit.h), valid until its next change.
+        template<class T> std::span<const T> listed( uint32_t ( *list )( const oscairn_graph_notes*, const T** ), const oscairn_graph_notes* notes )
+        {
+            const T* data = nullptr;
+            const uint32_t count = list( notes, &data );
+            return { data, count };
+        }
+        const oscairn_graph_note_edits& noteEdits() { return planner() == Planner::rust ? rust_graph_note_edits : cpp_graph_note_edits; }
         void throwIf( int code )
         {
             static const char* const messages[] = { "", "no such source node", "the source has no audio outputs", "the source has no note outputs",
@@ -101,6 +96,40 @@ namespace oscairn
                 return p.from.node == q.from.node && p.from.port == q.from.port && p.from.channel == q.from.channel && p.to.node == q.to.node && p.to.port == q.to.port
                     && p.to.channel == q.to.channel && p.channels == q.channels && std::memcmp( &p.gain, &q.gain, sizeof p.gain ) == 0 && std::memcmp( p.live, q.live, 4 ) == 0; };
             return n == m && std::equal( x, x + n, y, same );
+        }
+        // The C++ note side (a, and c beside it) against the Rust (b, and d): the same lists, zones bit for bit, and
+        // the same ledgers shared the same way, numbered by first appearance across both graphs.
+        bool sameNotes( const oscairn_graph_notes* a, const oscairn_graph_notes* b, const oscairn_graph_notes* c = nullptr, const oscairn_graph_notes* d = nullptr )
+        {
+            std::vector<const void*> ids[2];
+            auto id = [&]( int side, const void* p ) { auto& v = ids[side]; const auto it = std::find( v.begin(), v.end(), p ); if( it != v.end() ) return size_t( it - v.begin() ); v.push_back( p ); return v.size() - 1; };
+            auto zones = []( const void* x, uint32_t n, const void* y, uint32_t m ) { return n == m && ( !n || std::memcmp( x, y, n * sizeof( NoteZone ) ) == 0 ); };
+            for( const auto [x, y] : { std::pair{ a, b }, std::pair{ c, d } } )
+            {
+                if( !x ) break;
+                const oscairn_graph_note *p = nullptr, *q = nullptr;
+                const uint32_t n = cpp_graph_note_edits.connections( x, &p ), m = rust_graph_note_edits.connections( y, &q );
+                if( n != m ) return false;
+                for( uint32_t i = 0; i < n; ++i )
+                    if( p[i].from != q[i].from || p[i].to != q[i].to || id( 0, p[i].ledger ) != id( 1, q[i].ledger ) || !zones( p[i].zones, p[i].zone_count, q[i].zones, q[i].zone_count ) ) return false;
+                const uint32_t *e = nullptr, *f = nullptr;
+                const uint32_t k = cpp_graph_note_edits.draining( x, &e ), l = rust_graph_note_edits.draining( y, &f );
+                if( k != l || !std::equal( e, e + 2 * k, f ) ) return false;
+                const oscairn_graph_tap_staged *t = nullptr, *u = nullptr;
+                const uint32_t tn = cpp_graph_note_edits.taps( x, &t ), tm = rust_graph_note_edits.taps( y, &u );
+                if( tn != tm ) return false;
+                for( uint32_t i = 0; i < tn; ++i )
+                    if( t[i].key != u[i].key || t[i].from != u[i].from || t[i].destination != u[i].destination || t[i].ports != u[i].ports || t[i].channel != u[i].channel
+                        || id( 0, t[i].ledger ) != id( 1, u[i].ledger ) || !zones( t[i].zones, t[i].zone_count, u[i].zones, u[i].zone_count ) ) return false;
+                const oscairn_graph_harmony_staged *h = nullptr, *g = nullptr;
+                const uint32_t hn = cpp_graph_note_edits.harmonies( x, &h ), hm = rust_graph_note_edits.harmonies( y, &g );
+                if( hn != hm ) return false;
+                for( uint32_t i = 0; i < hn; ++i )
+                    if( h[i].key != g[i].key || h[i].input != g[i].input || h[i].root != g[i].root || h[i].scale != g[i].scale || id( 0, h[i].ledger ) != id( 1, g[i].ledger )
+                        || !zones( h[i].zones, h[i].zone_count, g[i].zones, g[i].zone_count ) || h[i].node_count != g[i].node_count || !std::equal( h[i].nodes, h[i].nodes + h[i].node_count, g[i].nodes ) )
+                        return false;
+            }
+            return true;
         }
     }
 
@@ -146,6 +175,20 @@ namespace oscairn
         }
         return result;
     }
+    // One note-side edit through the chosen implementation, or both, compared after (current: the other graph it read).
+    template<class Op> void Graph::noteEdit( Op&& op )
+    {
+        op( noteEdits(), notes_, false );
+        if( notesBoth_ )
+        {
+            op( rust_graph_note_edits, notesBoth_, true );
+            if( !sameNotes( notes_, notesBoth_ ) )
+            {
+                std::fprintf( stderr, "OSCAIRN_GRAPH_PLAN=both: the Rust and C++ note edits differ\n" );
+                std::abort();
+            }
+        }
+    }
     std::vector<AudioConnection> Graph::audioRoutes() const
     {
         const oscairn_graph_route* data = nullptr;
@@ -161,7 +204,10 @@ namespace oscairn
         uint64_t replacementSerial=0;
         bool rampGains=false; // see commit()
         std::vector<NodeId> grouped; // see Graph::grouped
-        struct Harmony { std::shared_ptr<Graph::HeldKeys> held; NoteZones zones; bool input=false; uint8_t root=0; uint16_t scale=1; }; // see setHarmonies
+        // The ledgers its note sources, taps and harmonies name (graph_edit.h's hold); first, so freed after what uses them.
+        struct Release { void (*release)(oscairn_graph_hold*); void operator()(oscairn_graph_hold* h) const noexcept { release(h); } };
+        std::unique_ptr<oscairn_graph_hold,Release> held{nullptr,{nullptr}};
+        struct Harmony { oscairn_route* route; oscairn_harmony_t* last; NoteZones zones; bool input=false; uint8_t root=0; uint16_t scale=1; }; // see setHarmonies
         std::vector<Harmony> harmonies;
         std::vector<Graph::ControlTarget> controls; // see setControlTargets
         struct Step
@@ -173,7 +219,7 @@ namespace oscairn
             bool ringOut = false; // the last four of audioOutputs are the plugin's ring-out buffer (Graph::ringOutPort)
             // peers: the routes sharing its part's note limit (NoteZone::part), itself included; channel:
             // into a shared engine's context (RFC 0021 slice 3), the context's MIDI channel, else -1.
-            struct NoteSource {int step;std::shared_ptr<NoteRoute> route;NoteZones zones;bool draining=false;std::vector<oscairn_route*> peers;int16_t channel=-1;};
+            struct NoteSource {int step;oscairn_route* route;NoteZones zones;bool draining=false;std::vector<oscairn_route*> peers;int16_t channel=-1;};
             bool retiring=false;std::shared_ptr<Graph::Activity> activity; // see Graph::setRetiring
             int harmony=-1; // the part's harmony it gets, in Plan::harmonies
             std::vector<NoteSource> noteSources;
@@ -198,7 +244,7 @@ namespace oscairn
             std::vector<Fused> fused;
         };
 
-        struct Tap { int step; std::shared_ptr<NoteRoute> route; NoteZones zones; uint64_t ports; uint8_t channel; }; // see setMidiTaps; step -1: the input
+        struct Tap { int step; oscairn_route* route; NoteZones zones; uint64_t ports; uint8_t channel; }; // see setMidiTaps; step -1: the input
         std::vector<Tap>               taps;
         std::vector<Step>              steps;
         std::vector<uint32_t> waves; // RFC 0034: where each wave of steps ends; a wave's steps render at the same time
@@ -265,6 +311,8 @@ namespace oscairn
         const auto in=layoutPorts(audioLayout_.inputs),out=layoutPorts(audioLayout_.outputs);
         routes_=edits().create(in.data(),uint32_t(in.size()),out.data(),uint32_t(out.size()));
         if(planner()==Planner::both)routesBoth_=rust_graph_edits.create(in.data(),uint32_t(in.size()),out.data(),uint32_t(out.size()));
+        notes_=noteEdits().create();
+        if(planner()==Planner::both)notesBoth_=rust_graph_note_edits.create();
     }
 
     Graph::~Graph()
@@ -275,6 +323,8 @@ namespace oscairn
         collect();
         edits().destroy( routes_ );
         if( routesBoth_ ) rust_graph_edits.destroy( routesBoth_ );
+        noteEdits().destroy( notes_ );
+        if( notesBoth_ ) rust_graph_note_edits.destroy( notesBoth_ );
     }
 
     NodeId Graph::add( const std::string& path, const std::string& pluginId, uint64_t memoryRoom )
@@ -335,20 +385,13 @@ namespace oscairn
         // Their routes come along, live gains frozen (graph_edit.h's carry_over).
         const auto live=liveGainsOf(current);const std::vector<NodeId> list(ids.begin(),ids.end());
         edit([&](const oscairn_graph_edits& e,oscairn_graph_routes* r,bool second){e.carry_over(r,second?current.routesBoth_:current.routes_,live.data(),list.data(),uint32_t(list.size()));return 0;});
-        for(const auto& [edge,route]:current.noteEdges_)if(ids.count(edge.second) && (ids.count(edge.first) || edge.first==graphInput)){
-            noteEdges_.emplace(edge,route);draining_.insert(edge);
-            if(const auto z=current.noteZones_.find(edge);z!=current.noteZones_.end())noteZones_[edge]=z->second;}
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool second){e.carry_over(n,second?current.notesBoth_:current.notes_,list.data(),uint32_t(list.size()));});
+        if(notesBoth_ && !sameNotes(notes_,notesBoth_,current.notes_,current.notesBoth_)){std::fprintf(stderr,"OSCAIRN_GRAPH_PLAN=both: the Rust and C++ note edits differ\n");std::abort();}
     }
     void Graph::takeNotes(const Graph& current,NodeId from,NodeId node) {
-        for(const auto& [edge,route]:current.noteEdges_){
-            if(edge.second!=from)continue;
-            const std::pair key{edge.first,node};
-            if(edge.first==graphInput){if(auto it=noteEdges_.find(key);it!=noteEdges_.end())it->second=route;continue;} // with none, they are released
-            const auto source=nodes_.find(edge.first);
-            if(source==nodes_.end() || !source->second.retiring || noteEdges_.contains(key))continue;
-            noteEdges_.emplace(key,route);draining_.insert(key);
-            if(const auto z=current.noteZones_.find(edge);z!=current.noteZones_.end())noteZones_[key]=z->second;
-        }
+        // The input's connection takes over the old ledger (with none, the held notes are released); retiring sources' come along draining.
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool second){const auto f=GraphFacts::of(*this);e.take_notes(n,&f,second?current.notesBoth_:current.notes_,from,node);});
+        if(notesBoth_ && !sameNotes(notes_,notesBoth_,current.notes_,current.notesBoth_)){std::fprintf(stderr,"OSCAIRN_GRAPH_PLAN=both: the Rust and C++ note edits differ\n");std::abort();}
     }
     size_t Graph::ringOut(const Graph& current,NodeId from,NodeId node) {
         const auto live=liveGainsOf(current);
@@ -383,7 +426,7 @@ namespace oscairn
         std::set<const PluginHost*> staying;for(const auto& [id,node]:next.nodes_)staying.insert(node.host.get());
         onPublish(); // caller supplies a nonthrowing metadata/transport commit
         for(const auto& [id,node]:nodes_)if(!staying.count(node.host.get()))removedHosts_.push_back(node.host);
-        nodes_.swap(next.nodes_);std::swap(routes_,next.routes_);std::swap(routesBoth_,next.routesBoth_);noteEdges_.swap(next.noteEdges_);noteZones_.swap(next.noteZones_);draining_.swap(next.draining_);paramTargets_.swap(next.paramTargets_);controlTargets_.swap(next.controlTargets_);taps_.swap(next.taps_);harmonies_.swap(next.harmonies_);
+        nodes_.swap(next.nodes_);std::swap(routes_,next.routes_);std::swap(routesBoth_,next.routesBoth_);std::swap(notes_,next.notes_);std::swap(notesBoth_,next.notesBoth_);paramTargets_.swap(next.paramTargets_);controlTargets_.swap(next.controlTargets_);
         nextId_=next.nextId_;replacementSerial_=next.replacementSerial_;
         notePlanned();
         delete pending_.exchange(plan.release(),std::memory_order_acq_rel);
@@ -399,10 +442,11 @@ namespace oscairn
         if(!preset.empty())loaded->loadPreset(preset);
         next.host=preparedInstrument(std::move(loaded),sampleRate_,maxFrames_,mode_,lv2Buffers_);next.host->setAssets(assets_);
         next.audioInputs=countChannels(next.host->inputPorts());next.audioOutputs=countChannels(next.host->outputPorts());
-        const auto routes=audioRoutes();const auto notes=noteEdges_;const auto zones=noteZones_;
+        const auto routes=audioRoutes();
+        struct Saved { const oscairn_graph_note_edits* e; oscairn_graph_notes* n; ~Saved() { if( n ) e->destroy( n ); } };
+        const Saved notes{&noteEdits(),noteEdits().save(notes_)},notesBoth{&rust_graph_note_edits,notesBoth_?rust_graph_note_edits.save(notesBoth_):nullptr};
         edit([&](const oscairn_graph_edits& e,oscairn_graph_routes* r,bool){e.erase_node(r,id);return 0;});
-        std::erase_if(noteEdges_,[&](const auto& edge){return edge.first.first==id || edge.first.second==id;});
-        std::erase_if(noteZones_,[&](const auto& edge){return edge.first.first==id || edge.first.second==id;});
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.erase_node(n,id,false);});
         nodes_.at(id)=std::move(next);
         try
         {
@@ -412,7 +456,8 @@ namespace oscairn
             collect();delete pending_.exchange(plan.release(),std::memory_order_acq_rel);
         }
         catch(...){
-            nodes_.at(id)=old;noteEdges_=notes;noteZones_=zones;
+            nodes_.at(id)=old;
+            noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool second){e.restore(n,second?notesBoth.n:notes.n);});
             edit([&](const oscairn_graph_edits& e,oscairn_graph_routes* r,bool){e.set(r,reinterpret_cast<const oscairn_graph_route*>(routes.data()),uint32_t(routes.size()));return 0;});
             throw;}
     }
@@ -437,10 +482,7 @@ namespace oscairn
             std::erase_if( it->second, [&]( const ControlTarget& t ) { return t.target == node; } );
             it = it->first.first == node || it->second.empty() ? controlTargets_.erase( it ) : std::next( it );
         }
-        auto touches = [&]( const std::pair<NodeId, NodeId>& e ) { return e.first == node || e.second == node; };
-        std::erase_if(noteEdges_,[&](const auto& edge){return touches(edge.first);});
-        std::erase_if(noteZones_,[&](const auto& edge){return touches(edge.first);});
-        std::erase_if(draining_,touches);
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.erase_node(n,node,true);});
     }
 
     std::shared_ptr<PluginHost> Graph::release( NodeId node )
@@ -470,14 +512,11 @@ namespace oscairn
     void Graph::connectNotes( NodeId from, NodeId to, const std::vector<NoteZone>& zones )
     {
         throwIf(edit([&](const oscairn_graph_edits& e,oscairn_graph_routes*,bool){const auto f=GraphFacts::of(*this);return e.check_notes(&f,from,to,zones.data(),uint32_t(zones.size()));}));
-        const auto key=std::make_pair(from,to);
-        if(!noteEdges_.contains(key))
-        {
-            const auto& h=host(to);uint16_t clap=0;
-            for(uint32_t p=0;p<16;++p)clap|=uint16_t(h.usesClapNotes(p))<<p;
-            noteEdges_.emplace(key,std::make_shared<NoteRoute>(h.noteInputPorts(),clap,uint32_t(sampleRate_*.005))); // RFC 0018's 5 ms steal fade
-        }
-        if(zones.empty())noteZones_.erase(key);else noteZones_[key]=zones;
+        // A new connection's ledger: the destination's note ports and which take CLAP notes, and RFC 0018's 5 ms steal fade.
+        const auto& h=host(to);uint16_t clap=0;
+        for(uint32_t p=0;p<16;++p)clap|=uint16_t(h.usesClapNotes(p))<<p;
+        const uint32_t ports=h.noteInputPorts(),fade=uint32_t(sampleRate_*.005);
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.connect(n,from,to,zones.data(),uint32_t(zones.size()),ports,clap,fade);});
     }
 
     void Graph::disconnectAudio( NodeId from, NodeId to )
@@ -487,7 +526,7 @@ namespace oscairn
 
     void Graph::disconnectNotes( NodeId from, NodeId to )
     {
-        noteEdges_.erase({from,to});noteZones_.erase({from,to});draining_.erase({from,to});
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.disconnect(n,from,to);});
     }
 
     void Graph::setMidiTaps( std::vector<MidiTap> taps )
@@ -497,12 +536,11 @@ namespace oscairn
         // A tap whose chosen destination changed is a different tap: the old route is gone, and
         // beginBlock sends its held notes' offs with the old ports and channel.
         std::vector<oscairn_graph_tap> old,next;
-        for(const auto& [t,route]:taps_)old.push_back({t.key,t.from,t.destination});
-        for(const auto& t:taps)next.push_back({t.key,t.from,t.destination});
+        for(const auto& t:listed(noteEdits().taps,notes_))old.push_back({t.key,t.from,t.destination});
+        std::vector<oscairn_graph_tap_staged> set;
+        for(const auto& t:taps){next.push_back({t.key,t.from,t.destination});set.push_back({t.key,t.from,t.destination,t.ports,t.channel,t.zones.data(),uint32_t(t.zones.size()),nullptr});}
         const auto kept=edit([&](const oscairn_graph_edits& e,oscairn_graph_routes*,bool){std::vector<int32_t> k(next.size());e.keep_taps(old.data(),uint32_t(old.size()),next.data(),uint32_t(next.size()),k.data());return k;});
-        decltype(taps_) taken;
-        for(size_t i=0;i<taps.size();++i)taken.emplace_back(std::move(taps[i]),kept[i]>=0?taps_[size_t(kept[i])].second:std::make_shared<NoteRoute>(16u));
-        taps_.swap(taken);
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.set_taps(n,set.data(),uint32_t(set.size()),kept.data());});
     }
 
     void Graph::setHarmonies( std::vector<Harmony> harmonies )
@@ -510,23 +548,24 @@ namespace oscairn
         for(const auto& h:harmonies)
             throwIf(edit([&](const oscairn_graph_edits& e,oscairn_graph_routes*,bool){return e.check_harmony(h.zones.data(),uint32_t(h.zones.size()),h.root,h.scale);}));
         std::vector<oscairn_graph_harmony> old,next;
-        for(const auto& [h,held]:harmonies_)old.push_back({h.key,h.input,h.zones.data(),uint32_t(h.zones.size())});
-        for(const auto& h:harmonies)next.push_back({h.key,h.input,h.zones.data(),uint32_t(h.zones.size())});
+        for(const auto& h:listed(noteEdits().harmonies,notes_))old.push_back({h.key,h.input,h.zones,h.zone_count});
+        std::vector<oscairn_graph_harmony_staged> set;
+        for(const auto& h:harmonies){next.push_back({h.key,h.input,h.zones.data(),uint32_t(h.zones.size())});set.push_back({h.key,h.input,h.root,h.scale,h.zones.data(),uint32_t(h.zones.size()),h.nodes.data(),uint32_t(h.nodes.size()),nullptr,nullptr});}
         // Held keys are routed through the old input and zones: if either changed, they start fresh (graph_edit.h's keep_harmonies).
         const auto kept=edit([&](const oscairn_graph_edits& e,oscairn_graph_routes*,bool){std::vector<int32_t> k(next.size());e.keep_harmonies(old.data(),uint32_t(old.size()),next.data(),uint32_t(next.size()),k.data());return k;});
-        decltype(harmonies_) taken;
-        for(size_t i=0;i<harmonies.size();++i)taken.emplace_back(std::move(harmonies[i]),kept[i]>=0?harmonies_[size_t(kept[i])].second:std::make_shared<HeldKeys>());
-        harmonies_.swap(taken);
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.set_harmonies(n,set.data(),uint32_t(set.size()),kept.data());});
     }
 
     std::vector<Graph::MidiTap> Graph::midiTaps() const
     {
-        std::vector<MidiTap> out;for(const auto& [t,route]:taps_)out.push_back(t);return out;
+        std::vector<MidiTap> out;
+        for(const auto& t:listed(noteEdits().taps,notes_)){const auto* z=static_cast<const NoteZone*>(t.zones);out.push_back({t.key,t.from,{z,z+t.zone_count},t.ports,t.channel,t.destination});}
+        return out;
     }
 
     void Graph::setDraining( NodeId from, NodeId to, bool draining )
     {
-        if(draining)draining_.insert({from,to});else draining_.erase({from,to});
+        noteEdit([&](const oscairn_graph_note_edits& e,oscairn_graph_notes* n,bool){e.set_draining(n,from,to,draining);});
     }
 
     void Graph::setRetiring( NodeId node, bool retiring )
@@ -663,8 +702,11 @@ namespace oscairn
                                     node.host->noteInputPorts(),node.host->noteOutputPorts()});
         for(const auto& r:audioRoutes())if(r.from.port!=ringOutPort)result.audioRoutes.push_back(r); // internal: see ringOutPort
         result.audioLayout=audioLayout_;
-        for(const auto& [edge,state]:noteEdges_)result.notes.push_back(edge);
-        result.noteZones=noteZones_;result.draining=draining_;
+        for(const auto& c:listed(noteEdits().connections,notes_)){
+            result.notes.emplace_back(c.from,c.to);
+            if(c.zone_count){const auto* z=static_cast<const NoteZone*>(c.zones);result.noteZones[{c.from,c.to}].assign(z,z+c.zone_count);}}
+        const uint32_t* draining=nullptr;const uint32_t drainingCount=noteEdits().draining(notes_,&draining);
+        for(uint32_t i=0;i<drainingCount;++i)result.draining.emplace(draining[2*i],draining[2*i+1]);
         result.mappings = mappings();
         return result;
     }
@@ -785,14 +827,16 @@ namespace oscairn
         const oscairn_graph_route* staged = nullptr;
         const uint32_t stagedCount = edits().get( routes_, &staged );
         for( const auto& r : std::span( staged, stagedCount ) ) in.routes.push_back( { { r.from.node, r.from.port, r.from.channel }, { r.to.node, r.to.port, r.to.channel }, r.channels, r.gain, { r.live[0], r.live[1], r.live[2], r.live[3] } } );
-        thread_local std::vector<const std::pair<const std::pair<NodeId, NodeId>, std::shared_ptr<NoteRoute>>*> edges;
-        edges.clear(); in.notes.clear();
-        for( const auto& edge : noteEdges_ )
+        const auto edges = listed( noteEdits().connections, notes_ );
+        const uint32_t* drainingData = nullptr;
+        const uint32_t drainingCount = noteEdits().draining( notes_, &drainingData );
+        const auto drainingPairs = std::span( reinterpret_cast<const std::array<uint32_t, 2>*>( drainingData ), drainingCount );
+        in.notes.clear();
+        for( const auto& edge : edges )
         {
-            const auto z = noteZones_.find( edge.first );
-            const uint32_t zones = z == noteZones_.end() ? 0 : uint32_t( z->second.size() );
-            in.notes.push_back( { edge.first.first, edge.first.second, id( routeIds, edge.second.get() ), zones, zones ? z->second[0].part : 0, draining_.count( edge.first ) != 0 } );
-            edges.push_back( &edge );
+            const auto* zones = static_cast<const NoteZone*>( edge.zones );
+            const bool drains = std::binary_search( drainingPairs.begin(), drainingPairs.end(), std::array<uint32_t, 2>{ edge.from, edge.to } );
+            in.notes.push_back( { edge.from, edge.to, id( routeIds, edge.ledger ), edge.zone_count, edge.zone_count ? zones[0].part : 0, drains } );
         }
         in.mappings.clear();
         for( const auto& [from, to] : paramTargets_ ) in.mappings.push_back( { from.first, from.second, to.first, to.second } );
@@ -806,11 +850,13 @@ namespace oscairn
             ++c;
             controlLanes.push_back( &list );
         }
+        const auto tapList = listed( noteEdits().taps, notes_ );
         in.taps.clear();
-        for( const auto& [tap, route] : taps_ ) in.taps.push_back( { tap.from } );
-        in.harmonies.resize( harmonies_.size() );
+        for( const auto& tap : tapList ) in.taps.push_back( { tap.from } );
+        const auto harmonyList = listed( noteEdits().harmonies, notes_ );
+        in.harmonies.resize( harmonyList.size() );
         auto h = in.harmonies.begin();
-        for( const auto& [harmony, held] : harmonies_ ) ( h++ )->nodes.assign( harmony.nodes.begin(), harmony.nodes.end() );
+        for( const auto& harmony : harmonyList ) ( h++ )->nodes.assign( harmony.nodes, harmony.nodes + harmony.node_count );
 
         const auto out = planWith( in );
         if( out.error != 1 ) // past the cycle check: each shared engine's cost as the budget measures it is kept across plans
@@ -829,6 +875,7 @@ namespace oscairn
         }
 
         auto plan = std::make_unique<Plan>();
+        plan->held = { noteEdits().hold( notes_ ), { noteEdits().release } };
         plan->replacementSerial=replacementSerial_;
         plan->grouped.assign( out.grouped.begin(), out.grouped.end() );
         plan->waves = out.waves;
@@ -859,11 +906,11 @@ namespace oscairn
             }
             for( const auto& ns : s.notes )
             {
-                const auto& [edge, route] = *edges[ns.edge];
+                const auto& edge = edges[ns.edge];
                 NoteZones zones;
-                if( const auto z = noteZones_.find( edge ); z != noteZones_.end() ) { zones.count = z->second.size(); std::copy( z->second.begin(), z->second.end(), zones.zones.begin() ); }
-                Plan::Step::NoteSource source{ ns.step, route, zones, ns.draining, {}, ns.channel };
-                for( const auto p : ns.peers ) source.peers.push_back( edges[p]->second->ledger );
+                zones.count = edge.zone_count; std::copy_n( static_cast<const NoteZone*>( edge.zones ), edge.zone_count, zones.zones.begin() );
+                Plan::Step::NoteSource source{ ns.step, edge.ledger, zones, ns.draining, {}, ns.channel };
+                for( const auto p : ns.peers ) source.peers.push_back( edges[p].ledger );
                 step.noteSources.push_back( std::move( source ) );
             }
             step.harmony = s.harmony;
@@ -874,15 +921,15 @@ namespace oscairn
         }
         for( const auto& t : out.taps )
         {
-            const auto& [tap, route] = taps_[t.tap];
-            Plan::Tap p{ t.step, route, {}, tap.ports, tap.channel };
-            p.zones.count = tap.zones.size(); std::copy( tap.zones.begin(), tap.zones.end(), p.zones.zones.begin() );
+            const auto& tap = tapList[t.tap];
+            Plan::Tap p{ t.step, tap.ledger, {}, tap.ports, tap.channel };
+            p.zones.count = tap.zone_count; std::copy_n( static_cast<const NoteZone*>( tap.zones ), tap.zone_count, p.zones.zones.begin() );
             plan->taps.push_back( std::move( p ) );
         }
-        for( const auto& [harmony, held] : harmonies_ )
+        for( const auto& harmony : harmonyList )
         {
-            Plan::Harmony h{ held, {}, harmony.input, harmony.root, harmony.scale };
-            h.zones.count = harmony.zones.size(); std::copy( harmony.zones.begin(), harmony.zones.end(), h.zones.zones.begin() );
+            Plan::Harmony h{ harmony.ledger, static_cast<oscairn_harmony_t*>( harmony.last ), {}, harmony.input, harmony.root, harmony.scale };
+            h.zones.count = harmony.zone_count; std::copy_n( static_cast<const NoteZone*>( harmony.zones ), harmony.zone_count, h.zones.zones.begin() );
             plan->harmonies.push_back( std::move( h ) );
         }
         for( const auto& c : out.controls ) plan->controls.push_back( ( *controlLanes[c.lane] )[c.target] );
@@ -911,7 +958,7 @@ namespace oscairn
         for(size_t i=0;i<plan->steps.size();++i)
         {
             auto& step=plan->steps[i];
-            for(auto& s:step.noteSources)sources[i].push_back({s.route->ledger,reinterpret_cast<const oscairn_zones*>(&s.zones),s.peers.data(),uint32_t(s.peers.size()),s.channel,s.draining,s.step});
+            for(auto& s:step.noteSources)sources[i].push_back({s.route,reinterpret_cast<const oscairn_zones*>(&s.zones),s.peers.data(),uint32_t(s.peers.size()),s.channel,s.draining,s.step});
             for(auto& c:step.contexts)contexts[i].push_back({c.channel,coreActivity(c.activity.get()),c.id});
             steps.push_back({coreActivity(step.activity.get()),sources[i].data(),uint32_t(sources[i].size()),contexts[i].data(),uint32_t(contexts[i].size()),step.lane,step.inProcess,out.steps[i].late,
                              reinterpret_cast<const oscairn_link*>(out.steps[i].next.data()),uint32_t(out.steps[i].next.size()),step.host.get(),step.id,step.harmony,step.routes.data(),uint32_t(step.routes.size()),step.lanesIn,
@@ -920,9 +967,9 @@ namespace oscairn
         const auto budgeted=std::make_unique<bool[]>(steps.size());
         plan->notes.reset(rust_core_notes_new(steps.data(),uint32_t(steps.size()),out.lanes,budgeted.get()));
         std::vector<oscairn_harmony_source> harmonies;
-        for(auto& h:plan->harmonies)harmonies.push_back({h.held->route.ledger,reinterpret_cast<const oscairn_zones*>(&h.zones),h.input,h.root,h.scale,&h.held->last});
+        for(auto& h:plan->harmonies)harmonies.push_back({h.route,reinterpret_cast<const oscairn_zones*>(&h.zones),h.input,h.root,h.scale,reinterpret_cast<oscairn_harmony*>(h.last)});
         std::vector<oscairn_tap> taps;
-        for(auto& t:plan->taps)taps.push_back({t.step,t.route->ledger,reinterpret_cast<const oscairn_zones*>(&t.zones),t.ports,t.channel});
+        for(auto& t:plan->taps)taps.push_back({t.step,t.route,reinterpret_cast<const oscairn_zones*>(&t.zones),t.ports,t.channel});
         std::vector<oscairn_control> controls;
         static_assert(sizeof(ControlCurve)==sizeof(oscairn_curve) && offsetof(ControlCurve,start)==offsetof(oscairn_curve,start) && offsetof(ControlCurve,exponent)==offsetof(oscairn_curve,exponent));
         for(auto& c:plan->controls)controls.push_back({reinterpret_cast<const oscairn_curve*>(c.path.data()),uint32_t(c.path.size()),c.origin,c.modulate});

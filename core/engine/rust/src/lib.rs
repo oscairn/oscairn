@@ -10,6 +10,7 @@ mod bindings;
 mod budget;
 pub mod bench;
 mod edit;
+mod edit_notes;
 mod event;
 mod notes;
 mod plan;
@@ -211,6 +212,14 @@ pub unsafe extern "C" fn rust_core_route_free(route: *mut NoteRoute) {
 pub unsafe extern "C" fn rust_core_route_live(route: *const NoteRoute) -> u32 {
     // SAFETY: a live route (engine_core.h's contract).
     unsafe { &*route }.live()
+}
+
+/// # Safety
+/// `route` is a live route; the others are writable.
+#[no_mangle]
+pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *mut u32, clap_ports: *mut u16, fade_frames: *mut u32) {
+    // SAFETY: the caller's contract.
+    unsafe { (*ports, *clap_ports, *fade_frames) = (*route).shape() };
 }
 
 /// # Safety

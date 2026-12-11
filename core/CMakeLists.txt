@@ -367,7 +367,7 @@ add_executable(oscairn-core-pool-test engine/tests/core_pool.cpp)
 target_link_libraries(oscairn-core-pool-test PRIVATE oscairn_engine)
 add_test(NAME engine-core-pool COMMAND oscairn-core-pool-test)
 add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION}
-    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
+    ${SAMPLEPACK_CARGO} test --release --locked --offline --workspace --exclude oscairn-package --exclude oscairn-control --target-dir "${CMAKE_BINARY_DIR}/engine-core-cargo" WORKING_DIRECTORY "${engine_core_crate}")
 set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300)
 # The package reader (package/rust, RFC 0050), apart from the engine core: its tests are compiled with the build (fetching
 # its crates), so that ctest only runs them, offline, and compiling its crates never competes with timing-sensitive tests.

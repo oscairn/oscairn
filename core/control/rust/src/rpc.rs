@@ -402,16 +402,39 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, method: &str, p: &Value) 
     Err(Failure::new(-32601, "Method not found"))
 }
 
+/// A key twice in any object of a request, at any depth (owner, 2026-12-11: neither first nor last wins).
+fn duplicated(v: &Value) -> bool {
+    match v {
+        Value::Array(items) => items.iter().any(duplicated),
+        Value::Object(members) => {
+            members.iter().enumerate().any(|(i, (name, value))| members.iter().take(i).any(|(seen, _)| seen == name) || duplicated(value))
+        }
+        _ => false,
+    }
+}
+
+/// An ID is a string or an integer in signed 64 bits, as written: no fraction, no exponent (owner, 2026-12-11).
+/// The parser has already refused leading zeros.
+fn integer_id(n: &str) -> bool {
+    let digits = n.strip_prefix('-').unwrap_or(n);
+    let max = if digits.len() == n.len() { "9223372036854775807" } else { "9223372036854775808" };
+    !digits.is_empty() && digits.len() <= 19 && digits.bytes().all(|d| d.is_ascii_digit()) && (digits.len() < 19 || digits <= max)
+}
+
 /// One request of a message: its response, or none for a notification.
 fn request(session: &mut Session, client: &mut JsonRpc, v: &Value) -> Option<String> {
-    let Value::Object(members) = v else { return Some(error("null", &Failure::new(-32600, "Invalid Request"))) };
-    if members.iter().enumerate().any(|(i, (name, _))| members.iter().take(i).any(|(seen, _)| seen == name)) {
+    let Value::Object(_) = v else { return Some(error("null", &Failure::new(-32600, "Invalid Request"))) };
+    if duplicated(v) {
         return Some(error("null", &Failure::new(-32600, "Duplicate request member")));
     }
     let (version, method, id, params) = (v.member("jsonrpc"), v.member("method"), v.member("id"), v.member("params"));
     let well_formed = matches!(version, Some(Value::String(s)) if s == "2.0")
         && matches!(method, Some(Value::String(_)))
-        && matches!(id, None | Some(Value::Null | Value::String(_) | Value::Number(_)))
+        && match id {
+            None | Some(Value::String(_)) => true,
+            Some(Value::Number(n)) => integer_id(n),
+            _ => false,
+        }
         && matches!(params, None | Some(Value::Object(_) | Value::Array(_)));
     let (true, Some(Value::String(method))) = (well_formed, method) else {
         return Some(error("null", &Failure::new(-32600, "Invalid Request")));
@@ -423,7 +446,7 @@ fn request(session: &mut Session, client: &mut JsonRpc, v: &Value) -> Option<Str
     };
     let empty = Value::Object(Vec::new());
     let answer = invoke(session, client, method, params.unwrap_or(&empty));
-    // A request with an ID, null included, is answered; a notification is not, even when it fails.
+    // A request with an ID is answered; a notification is not, even when it fails.
     id?;
     Some(match answer {
         Ok(result) => format!(r#"{{"jsonrpc":"2.0","id":{token},"result":{result}}}"#),
@@ -510,11 +533,18 @@ mod tests {
     fn envelope() {
         let mut rpc = JsonRpc::new();
         assert_eq!(
-            call(&mut rpc, r#"{"jsonrpc":"2.0","id":1.50,"method":"x"}"#).unwrap(),
-            r#"{"jsonrpc":"2.0","id":1.50,"error":{"code":-32601,"message":"Method not found","data":null}}"#
+            call(&mut rpc, r#"{"jsonrpc":"2.0","id":-9223372036854775808,"method":"x"}"#).unwrap(),
+            r#"{"jsonrpc":"2.0","id":-9223372036854775808,"error":{"code":-32601,"message":"Method not found","data":null}}"#
         );
         assert_eq!(call(&mut rpc, r#"{"jsonrpc":"2.0","method":"x"}"#), None);
-        assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","id":null,"method":"x"}"#).unwrap().contains(r#""id":null"#));
+        for id in ["null", "1.50", "1e3", "9223372036854775808", "-9223372036854775809", "-0.0", "true", "{}"] {
+            let answer = call(&mut rpc, &format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"x"}}"#)).unwrap();
+            assert!(answer.contains(r#""id":null,"error":{"code":-32600"#), "{id}: {answer}");
+        }
+        assert!(call(&mut rpc, r#"{"jsonrpc":"2.0","method":"x","params":{"a":[{"b":1,"b":2}]}}"#).unwrap().contains("-32600"));
+        assert!(call(&mut rpc, r#"[{"jsonrpc":"2.0","id":1,"method":"x"},{"jsonrpc":"2.0","id":2,"method":"x","params":{"a":1,"a":1}}]"#)
+            .unwrap()
+            .ends_with(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Duplicate request member","data":null}}]"#));
         assert!(call(&mut rpc, "[]").unwrap().contains("-32600"));
         assert!(call(&mut rpc, "-").unwrap().contains("-32600"));
         assert!(call(&mut rpc, "{").unwrap().contains("-32700"));

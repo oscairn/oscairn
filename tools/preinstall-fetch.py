@@ -2,7 +2,10 @@
 """Fetches the packages a release ships (RFC 0031, "Preinstalled packages") and lays them out as
 a repository snapshot: the official repository's signed root, index key and index exactly as
 published, and as blobs only the listed packages' pieces for --platform (each one's pieces list,
-what every platform shares and that platform's builds; RFC 0031, "Pieces: the format"). The engine
+what every platform shares and that platform's builds; RFC 0031, "Pieces: the format"), or for a
+package with parts (an index of version 2, RFC 0050) its manifest, signature, and the listings and
+blobs of every part but other platforms' builds. A version 2 index needs the Rust oscairn-sign
+(core/package/rust, built as package-cargo/release/oscairn-sign). The engine
 installs from it on first run through the normal installer, which checks every signature and hash
 again.
 
@@ -171,6 +174,9 @@ def main():
             if data is None or len(data) != size or hashlib.sha256(data).hexdigest() != sha:
                 fail(f'a piece of {what} is missing or not the one the index names: {path}')
             return keep(path, data)
+        if 'pieces' not in release:  # a package with parts (RFC 0050), in an index of version 2
+            fetch4(a, root, package, release, what, blob, keep)
+            continue
         pieces_list = json.loads(blob(release['pieces']['sha256'], release['pieces']['size']).read_bytes())
         if pieces_list.get('format') != 'oscairn.repository-pieces' or pieces_list.get('version') != 1:
             fail(f'the pieces list of {what} is not format oscairn.repository-pieces, version 1')
@@ -214,6 +220,71 @@ def main():
                     f'License: {manifest.get("license") or package.get("license", "")}\n'
                     + (f'Source: {source["url"]} at {source["revision"]}\n' if source.get('url') else 'Source: not named in the package\n'))
     print(f'{len(wanted)} packages from {root["name"]} serial {root["serial"]} in {a.out}')
+
+
+def fetch4(a, root, package, release, what, blob, keep):
+    """A package with parts (RFC 0050): its manifest and signature, the listings of the parts a device
+    of --platform installs (every part but other platforms' builds: optional parts are on for a first
+    install), then every pack, file blob and chunk they name, each by its size and SHA-256; then the
+    Rust oscairn-sign verifies the package those blobs make for the platform, and its licenses part
+    gives the license texts (a license text over 16 MiB, chunked, is not read here)."""
+    manifest_bytes = blob(release['manifest']['sha256'], release['manifest']['size']).read_bytes()
+    blob(release['signature']['sha256'], release['signature']['size'])
+    manifest = json.loads(manifest_bytes)
+    size = 0
+    for part in manifest['parts']:
+        if part['kind'] == 'build' and part['platform'] != a.platform:
+            continue
+        listing = json.loads(blob(part['listing']['sha256'], part['listing']['size']).read_bytes())
+        for pack in listing.get('packs', []):
+            size += blob(pack['sha256'], pack['size']).stat().st_size
+        for f in listing['files']:
+            if 'pack' in f:
+                continue
+            if 'chunks' not in f:
+                size += blob(f['sha256'], f['size']).stat().st_size
+                continue
+            left = f['size']
+            for chunk in f['chunks']:
+                size += blob(chunk, min(left, 16 << 20)).stat().st_size
+                left -= min(left, 16 << 20)
+    publisher = package['publisher']['key']
+    with tempfile.TemporaryDirectory() as work:
+        # The package as a folder of the snapshot's blobs, verified for the platform as a device reads it.
+        folder = Path(work) / 'package'
+        folder.mkdir()
+        (folder / 'library.json').write_bytes(manifest_bytes)
+        sig = release['signature']['sha256']
+        (folder / 'library.sig').write_bytes((a.out / 'blobs' / sig[:2] / sig).read_bytes())
+        (folder / 'blobs').symlink_to((a.out / 'blobs').resolve(), target_is_directory=True)
+        lines = [l.split() for l in sign(a.oscairn_sign, 'verify', '--platform', a.platform, folder).splitlines()]
+        signed = [l for l in lines if l[0] == 'archive']
+        builds = [l for l in lines if l[0] == 'build' and l[4] == a.platform]
+        if signed != [['archive', package['id'], publisher]] or any(l[-1] != publisher for l in builds):
+            fail(f'{what} is not signed throughout by its publisher\'s key {publisher}: ' + '; '.join(' '.join(l) for l in signed + builds))
+        print(f'{what}: {size} bytes in parts for {a.platform}, signed by {publisher}')
+        if a.licenses:
+            out = a.licenses / package['id']
+            out.mkdir(parents=True)
+            for part in manifest['parts']:
+                if part['kind'] != 'licenses':
+                    continue
+                # Its texts from the blobs verify checked: a packed file from its pack, another from its own blob.
+                sha = part['listing']['sha256']
+                listing = json.loads((a.out / 'blobs' / sha[:2] / sha).read_bytes())
+                for f in listing['files']:
+                    if 'pack' in f:
+                        pack = listing['packs'][f['pack']]['sha256']
+                        with zipfile.ZipFile(a.out / 'blobs' / pack[:2] / pack) as z:
+                            data = z.read(f['path'])
+                    else:
+                        data = (a.out / 'blobs' / f['sha256'][:2] / f['sha256']).read_bytes()
+                    (out / PurePosixPath(f['path']).name).write_bytes(data)
+            source = manifest.get('source') or {}
+            (out / 'PACKAGE.txt').write_text(
+                f'{package["name"]} ({package["id"]}) {release["version"]}, published by {package["publisher"]["name"]} at {REPOSITORY}\n'
+                f'License: {manifest.get("license") or package.get("license", "")}\n'
+                + (f'Source: {source["url"]} at {source["revision"]}\n' if source.get('url') else 'Source: not named in the package\n'))
 
 
 if __name__ == '__main__':

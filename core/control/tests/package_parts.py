@@ -280,6 +280,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         (temp / 'index-key.pub').write_text(keys['index'][1] + '\n')
         run(tool, 'file', temp / 'root.key', temp / 'index-key.pub', temp / 'index-key.sig')
         config = json.loads((repo / 'repository-config.json').read_text())
+        config['blobBase'] = 'https://127.0.0.1:9/blobs-'  # refused at once: blobs come from the site itself, nothing from the network
         config.update(repository='org.example.parts', name='Test repository', rootKey=keys['root'][1],
                       indexKey={'key': keys['index'][1], 'signature': json.loads((temp / 'index-key.sig').read_text())[0]['signature']})
         (repo / 'repository-config.json').write_text(json.dumps(config))
@@ -326,6 +327,32 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
               'an optional part is added later, the parts it has left as they are: ' + json.dumps(state)[:400])
         state = job('packages.install', {'source': str(site), 'id': 'com.example.organ'})
         check(state['state'] == 'done' and libraries() == ['com.example.organ.examples', 'com.example.organ.init'], 'an update keeps the optional parts chosen')
+
+        # Preinstalled (the device image's snapshot, RFC 0031): tools/preinstall-fetch.py takes this platform's parts from a
+        # version 2 index, checks them with the Rust oscairn-sign, and a first start installs them through the same installer.
+        snapshot = temp / 'Preinstalled'
+        (temp / 'preinstalled.txt').write_text('com.example.organ 2.1.0\n')
+        fetched = run(sys.executable, '-I', builder.parents[3] / 'preinstall-fetch.py', '--oscairn-sign', tool, '--out', snapshot, '--platform', here,
+                      '--list', temp / 'preinstalled.txt', '--repository', site.as_uri(), '--root-key', keys['root'][1], '--licenses', temp / 'licenses', ok=False)
+        listings = {q['platform']: q['listing']['sha256'] for q in json.loads(zipfile.ZipFile(organ).read('library.json'))['parts'] if q['kind'] == 'build'}
+        check(fetched.returncode == 0 and (temp / 'licenses' / 'com.example.organ' / 'COPYING').is_file() and
+              (snapshot / 'blobs' / listings[here][:2] / listings[here]).is_file() and not (snapshot / 'blobs' / listings[other][:2] / listings[other]).exists(),
+              'preinstall-fetch.py takes a package with parts, this platform\'s builds only, and its license texts: ' + fetched.stdout + fetched.stderr[-1000:])
+        if p:
+            p.stdin.close()
+            p.wait(timeout=30)
+        home = Path(tempfile.mkdtemp(prefix='home-', dir=temp))
+        p = subprocess.Popen([str(c) for c in (server, plugin, '--stdio', snapshot, 'https://packages.example.org', keys['root'][1])], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True, encoding='utf-8', env={**os.environ, 'OSCAIRN_DATA_HOME': str(home)})
+        rpc('trust.set', {'key': keys['publisher'][1], 'name': 'Example', 'scope': ['plugins']})
+        for _ in range(1200):
+            pre = rpc('packages.preinstalled')
+            if pre['state'] != 'running':
+                break
+            time.sleep(0.05)
+        check(pre['state'] == 'done' and [q['state'] for q in pre['packages']] == ['installed'] and stored() and
+              libraries() == ['com.example.organ.examples', 'com.example.organ.init'] and installed()['com.example.organ']['repository'] == 'https://packages.example.org',
+              'a first start installs it from the snapshot, recorded as the shipped repository\'s: ' + json.dumps(pre))
     finally:
         if p:
             p.stdin.close()

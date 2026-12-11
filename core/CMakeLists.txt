@@ -62,9 +62,9 @@ endif()
 # #23 stage 2: the engine side of plugin workers is Rust (engine/rust/src/worker_host), behind a C++ PluginHost face
 # (plugin-host/src/rust_worker_host.cpp) while the Session is C++. WorkerHost.cpp, which it replaced, is kept as recorded
 # vectors (engine/tests/worker-host-vectors, tools/worker-host-vectors.sh).
-set(engine_core_features)
+set(engine_core_features --features package) # the package reader's C call (engine/rust/src/package.rs), for the installer
 if(OSCAIRN_WORKER_TRANSCRIPT)
-    set(engine_core_features --features transcript) # its transcript recorder, for the recording tests (below)
+    list(APPEND engine_core_features --features transcript) # its transcript recorder, for the recording tests (below)
 endif()
 # The workspace's crates.io crates (package/rust's, in Cargo.lock, which cargo resolves for every member): from the registry,
 # or offline from a cargo directory source when OSCAIRN_UI_VENDOR names one (the device bundle's oscairn-ui-crates, which holds

@@ -194,7 +194,7 @@ fn set_listing(folder: &Path, part: usize, l: &Value) {
 }
 
 fn everything() -> Selection {
-    Selection { platform: Some(LINUX.into()), optional: vec!["org.example.test.examples".into()] }
+    Selection { platform: Some(LINUX.into()), optional: vec!["org.example.test.examples".into()], skip: vec![] }
 }
 
 fn try_read(source: &Path, t: &Path, sel: &Selection) -> crate::Result<crate::Package> {
@@ -295,9 +295,9 @@ fn an_archive_made_for_one_device_and_parts_left_out() {
     // Optional parts may be left out unless chosen; required ones never.
     let ex = m["parts"][4]["listing"]["sha256"].as_str().unwrap();
     fs::remove_file(blob_path(&f, ex)).unwrap();
-    assert!(try_read(&f, &t.0, &Selection { platform: Some(LINUX.into()), optional: vec![] }).is_ok());
+    assert!(try_read(&f, &t.0, &Selection { platform: Some(LINUX.into()), optional: vec![], skip: vec![] }).is_ok());
     refused(&f, &t.0, &everything(), "does not have the library part org.example.test.examples");
-    refused(&f, &t.0, &Selection { platform: None, optional: vec!["nope".into()] }, "no optional part nope");
+    refused(&f, &t.0, &Selection { platform: None, optional: vec!["nope".into()], skip: vec![] }, "no optional part nope");
     fs::remove_file(blob_path(&f, m["parts"][2]["listing"]["sha256"].as_str().unwrap())).unwrap();
     refused(&f, &t.0, &Selection::default(), "does not have the assets part org.example.test.voicings");
     // A part whose listing is there must be whole, needed or not.

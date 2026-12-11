@@ -1215,6 +1215,13 @@ What changes for the plugin:
   named by your plugin package with `--asset-dependency <library-id> <least-version>`: the
   Catalog lists it under Content, and one installed only because your package needed it says
   Installed with your package's name.
+  Package format 4 ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)) puts all of this in one
+  package: the Rust `oscairn-sign package` (built as `package-cargo/release/oscairn-sign`) packs your
+  builds, your asset libraries (`--assets`), your init library (`--library`) and example libraries
+  (`--library ... --optional`) with one signature, and Oscairn installs it with `library.install` or
+  from a repository: every required part, and the example libraries the user leaves ticked. Your asset
+  library's ID is yours on a device: another publisher's package carrying the same ID is refused, and a
+  version once published must keep its files (give changed voicings a new version).
   To publish to Oscairn's package repository, sign the archive too and follow
   [Publishing a package](developer-guide.md#publishing-a-package). Submit one archive holding
   every platform's builds, signed once; the repository stores it in pieces, so a device

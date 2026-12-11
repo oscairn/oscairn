@@ -87,7 +87,7 @@ namespace oscairn
         void loadPerformanceFromLibrary(const std::string& id, bool fresh = false) override;
         std::string reopenPerformance() override;
         Archive archiveContents(const std::string& file) override;
-        Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false) override;
+        Installed installArchive(const std::string& file, bool asLibrary, const std::vector<std::string>& items = {}, bool acceptUnsignedCode = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) override;
         std::vector<InstalledLibrary> libraries() override;
         void uninstallLibrary(const std::string& library) override;
         void deleteLibraryItem(const std::string& item) override;
@@ -107,7 +107,9 @@ namespace oscairn
         void setTrustedKey(const TrustedKey& key) override;
         void removeTrustedKey(const std::string& id) override;
         uint64_t listRepository(const std::string& source) override;
-        uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false) override;
+        uint64_t installFromRepository(const std::string& source, const std::string& id, const std::string& version = {}, bool acceptUnsignedCode = false, bool replace = false, const std::optional<std::vector<std::string>>& optional = std::nullopt) override;
+        uint64_t addPackagePart(const std::string& id, const std::string& part) override;
+        void removePackagePart(const std::string& id, const std::string& part) override;
         PackageJob packageJob(uint64_t id) override;
         Preinstall preinstalled() override;
         std::vector<InstalledPackage> installedPackages() override;

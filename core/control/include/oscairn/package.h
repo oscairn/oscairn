@@ -151,4 +151,66 @@ namespace oscairn
     // (RFC 0031, an archive made for one device). One for `device` must be there; an empty
     // `device` allows any to be absent. A build that is there is checked whole either way.
     Package readPackage(const std::filesystem::path& archive, const std::filesystem::path& into, const std::string& device = platform());
+
+    /// A package of format version 4 (RFC 0050, docs/library-archive.md "Version 4"): one signed
+    /// manifest listing typed parts, read by the Rust reader (core/package/rust), which checks the
+    /// manifest, the listings and every blob. Each part as its manifest gives it: kind "build",
+    /// "assets", "library" or "licenses" (any other refuses the package), optional (only a library
+    /// part may be), its listing's SHA-256 (its identity) and size, the bytes it installs, and per
+    /// kind its platform and builds, or its ID, version, name, license and items. root: where it
+    /// was staged, empty when it was not read; files: each file's path in it and SHA-256.
+    struct Package4
+    {
+        struct Build { std::string format, id, version, path, sha256; std::vector<signing::Signature> signatures; double cpu = 0; uint64_t memory = 0; };
+        struct Part
+        {
+            std::string kind; bool optional = false; std::string listing; uint64_t listingSize = 0, installed = 0;
+            std::string platform, id, version, name, license; std::vector<Build> builds; std::vector<Package::Item> items;
+            std::filesystem::path root; std::vector<std::pair<std::string, std::string>> files;
+        };
+        // Each plugin: assets, the asset libraries it needs (ID and least version); the claim as in version 3.
+        struct Plugin { std::string format, id, version, name, opensStateFrom, soundChanges; std::vector<Package::Dependency> assets; };
+        std::string id, name, release, license, sourceUrl, sourceRevision;
+        std::vector<Package::Dependency> dependencies; // dependencies.packages
+        std::vector<Plugin> plugins;
+        std::vector<Part> parts;
+        signing::Signature signature; // library.sig, verified over the manifest; an empty key for none
+        std::string manifestSha256;
+    };
+    // Where a format 4 package's blobs are: the container (a .olib or a package folder), blob
+    // stores (folders of <sha256> files) and blob trees (folders holding blobs/<ab>/<sha256>, a
+    // folder repository's).
+    struct PackageSource { std::filesystem::path container; std::vector<std::filesystem::path> stores, trees; };
+    // The manifest alone, checked, when `container` is a format 4 container; nullopt when it is
+    // not one (a version 3 archive), and a refusal when it is one whose manifest does not hold.
+    // A part whose listing the container lacks has the root "-"; the others none.
+    std::optional<Package4> openPackage4(const std::filesystem::path& container);
+    // The blobs a download must still fetch to read the parts this device needs (its platform's
+    // builds, every other required part and the optional parts named), by SHA-256 and size: the
+    // listings first, then once they are there what they name.
+    // skip: parts the device has already, by listing SHA-256: not needed.
+    std::vector<std::pair<std::string, uint64_t>> missingBlobs(const PackageSource& source, const std::string& device, const std::vector<std::string>& optional, const std::vector<std::string>& skip = {});
+    // Reads and checks the package whole and stages each part it holds into `into` (which must not
+    // exist), its kept listing written to `keep` as <sha256>.json. The parts this device needs must
+    // be there; another platform's build or an optional part not named may be absent, and is
+    // checked whole when it is there. On refusal `into` is removed.
+    Package4 readPackage4(const PackageSource& source, const std::filesystem::path& into, const std::string& device, const std::vector<std::string>& optional, const std::filesystem::path& keep = {}, const std::vector<std::string>& skip = {});
+    // A staged library part as the version 3 package its install takes (kind "library"): its
+    // items, the item types it declares under Types/, the files of handler-kept types and every
+    // file's SHA-256, each item checked as readPackage checks one: in its type's folder, its
+    // signatures verifying, a setlist naming only Performances the part holds.
+    Package libraryPart(const Package4& package, const Package4::Part& part);
+    // A read package's staged parts as the version 3 packages the installer takes, each in a folder
+    // of its own under the folder readPackage4 staged into (an install removes its folder): every
+    // build part read (only this device's when thisPlatformOnly) as one plugin package, with the
+    // licenses part under Licenses/; each assets part read as an asset package, its own Licenses/
+    // or else the licenses part beside it; each library part read (libraryPart). part: the index of
+    // the part in the manifest. A required library naming an item only an optional part holds is refused.
+    struct StagedParts
+    {
+        struct Unit { size_t part = 0; Package package; std::filesystem::path into; };
+        std::optional<Unit> plugins;
+        std::vector<Unit> assets, libraries;
+    };
+    StagedParts stageParts(const Package4& package, const std::filesystem::path& into, bool thisPlatformOnly);
 }

@@ -259,6 +259,58 @@ Package restore(repository::Source& from,const repository::Package& package,cons
     }
     return readPackage(into,into); // in place: every path, hash and signature, this device's builds there
 }
+// The download cache (RFC 0050, "Download behavior"): each blob whole and checked as <sha256>, one being fetched as
+// <sha256>.partial, resumed by the next attempt; cleared when an install succeeds.
+// shortcut: not yet cleared on cancel, after 7 days unused or before another package's install; blobs are fetched one at a
+// time, not 4 in parallel, and not reused from the asset store or kept listings (RFC 0050 step 4).
+fs::path downloads(){return dataHome()/".download";}
+// A release with parts (RFC 0050) fetched and staged into `into`: its manifest and signature, the index's, by the
+// publisher's key the index names, before anything large; then the listings of the parts this device needs, then room
+// for what is left to fetch and what it installs, then the blobs, each checked as it lands, one at a time; then the
+// Rust reader checks it all and stages the parts. A folder repository's blobs are read in place. `skip`: parts this device has;
+// assetVersions: the asset libraries here, by ID.
+Package4 restore4(repository::Source& from,const repository::Package& package,const repository::Version& pick,const fs::path& into,const std::vector<std::string>& optional,std::vector<std::string> skip,
+                  const std::map<std::string,std::string>& assetVersions){
+    const auto what=package.id+" "+pick.version;
+    const auto manifestBytes=blobBytes(from,pick.manifestSha256,pick.manifestSize,what),signatureBytes=blobBytes(from,pick.signatureSha256,pick.signatureSize,what);
+    {
+        const std::unique_ptr<json_value_s,decltype(&std::free)> doc{detail::jsonPreflight(signatureBytes,2).empty()?json_parse(signatureBytes.data(),signatureBytes.size()):nullptr,&std::free};
+        signing::Signature s;
+        if(doc)try{s=signing::signatureFrom(doc.get());}catch(const std::exception&){}
+        if(s.key.empty() || signing::keyId(s.key)!=package.publisherKey || !signing::verify(s,signing::archiveMessage(manifestBytes)))
+            throw std::runtime_error("refused: "+what+" is not signed by its publisher's key "+package.publisherKey);
+    }
+    const auto cache=downloads(),box=cache/("manifest-"+pick.manifestSha256);
+    fs::create_directories(box);
+    writeAtomically(box/"library.json",manifestBytes);writeAtomically(box/"library.sig",signatureBytes);
+    PackageSource source{box,{cache},{}};
+    if(const auto local=from.local(repository::blobPath(pick.manifestSha256));!local.empty())source.trees.push_back(local.parent_path().parent_path().parent_path()); // <root>/blobs/<ab>/<sha256>
+    const auto manifest=openPackage4(box);
+    if(!manifest)throw std::runtime_error("refused: "+what+" is not a package with parts, though its index says so");
+    // An asset library newer here than the one it carries stays (RFC 0050, decision 7): that part is not fetched.
+    for(const auto& q:manifest->parts)
+        if(const auto a=assetVersions.find(q.id);q.kind=="assets" && a!=assetVersions.end() && repository::older(q.version,a->second))skip.push_back(q.listing);
+    for(int round=0;;++round){
+        const auto missing=missingBlobs(source,platform(),optional,skip);
+        if(missing.empty())break;
+        if(round==2)throw std::runtime_error("refused: the repository does not hold every file of "+what);
+        if(round==1){
+            // Room for what is fetched and, beside it, what is staged from it (RFC 0050's free space check, one blob in flight at a time).
+            uint64_t bytes=0;
+            for(const auto& m:missing)bytes+=m.second;
+            for(const auto& q:manifest->parts)
+                if(!std::count(skip.begin(),skip.end(),q.listing) && (q.kind=="build"?q.platform==platform():!q.optional || std::count(optional.begin(),optional.end(),q.id)))bytes+=q.installed;
+            if(fs::space(cache).available<bytes)
+                throw std::runtime_error("not a usable Oscairn package: there is not room for it on this device: it needs "+std::to_string(bytes>>20)+" MiB");
+        }
+        for(const auto& [sha256,size]:missing){
+            const auto partial=cache/(sha256+".partial");
+            from.fetch(sha256,size,partial); // checked by its hash, resumed where an earlier attempt stopped
+            fs::rename(partial,cache/sha256);
+        }
+    }
+    return readPackage4(source,into,platform(),optional,dataHome()/"Parts",skip);
+}
 }
 
 struct Session::PackageWork {
@@ -269,12 +321,16 @@ struct Session::PackageWork {
     std::vector<std::pair<Package,fs::path>> packages; // the packages it needs, each after its own, then the package
     std::map<std::string,std::string> manifests; // each one's manifest SHA-256 (its identity) as the index lists it, by package ID
     std::map<std::string,std::string> versions;  // each one's version as the index lists it, by package ID
+    // Packages with parts (RFC 0050), in place of `packages` when the index is version 2: each staged, with the optional
+    // parts chosen for it, its version and its manifest's SHA-256, each after the packages it needs, then the package.
+    struct Staged4 { Package4 package; StagedParts staged; fs::path into; std::vector<std::string> optional; };
+    std::vector<Staged4> parts;
     bool acceptUnsignedCode=false;
     bool replace=false;      // the user chose the repository's build over a different one installed
     std::string source;      // the repository's address, recorded with what it installs
     std::atomic<bool> cancel=false; // set when the session goes: a download stops
     std::thread thread;
-    ~PackageWork(){cancel=true;if(thread.joinable())thread.join();for(const auto& [p,into]:packages){std::error_code e;fs::remove_all(into,e);}}
+    ~PackageWork(){cancel=true;if(thread.joinable())thread.join();for(const auto& [p,into]:packages){std::error_code e;fs::remove_all(into,e);}for(const auto& x:parts){std::error_code e;fs::remove_all(x.into,e);}}
 };
 
 namespace {
@@ -402,6 +458,7 @@ uint64_t Session::listRepository(const std::string& source){
                 for(const auto& v:p.versions){
                     listed.versions.push_back({v.version,v.channel,v.yanked,repository::incompatible(v,OSCAIRN_VERSION,platform()),v.manifestSha256,v.size,v.installed,v.types,v.dependencies,
                                                withdrawal(lists,p.id,v.version,{p.publisherKey})});
+                    for(const auto& q:v.parts)listed.versions.back().parts.push_back({q.kind,q.role,q.id,q.version,{},{},uint32_t(q.items),q.size,q.installed});
                     if(!address.empty())for(const auto& e:v.exports)
                         listed.versions.back().exports.push_back({e,address+"/exports/"+p.id+"/"+v.version+"/"+p.id+"-"+v.version+(e.empty()?"":"-"+e)+".olib"});
                 }
@@ -415,7 +472,7 @@ uint64_t Session::listRepository(const std::string& source){
     return packageJobs_;
 }
 
-uint64_t Session::installFromRepository(const std::string& source,const std::string& id,const std::string& version,bool acceptUnsignedCode,bool replace){
+uint64_t Session::installFromRepository(const std::string& source,const std::string& id,const std::string& version,bool acceptUnsignedCode,bool replace,const std::optional<std::vector<std::string>>& optional){
     if(packageWork_ && packageJob(packageWork_->id).state=="running")throw std::logic_error("a package job is running; wait for it to finish");
     if(id.empty())throw std::invalid_argument("which package?");
     std::vector<std::string> trusted,revoked;keys(trustedKeys(),trusted,revoked);
@@ -429,11 +486,15 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
     const auto ships=shipped();
     const auto known=repositories();
     const auto expected=recordedKeys(known,ships,source,preinstallFolder_);
-    w->thread=std::thread([w,source,id,version,trusted,revoked,assetRoot,have,ships,known,expected,officialName=known.front().name]{
+    const auto held=heldListings(); // parts this device has: neither fetched nor installed again (RFC 0050)
+    std::map<std::string,std::string> assetVersions; // each asset library here, at its version
+    for(const auto& a:assets_.installedLibraries())assetVersions[a]=assets_.libraryVersion(a);
+    w->thread=std::thread([w,source,id,version,trusted,revoked,assetRoot,have,ships,known,expected,officialName=known.front().name,held,assetVersions,optional]{
         std::string rootKey,error,chosen,repositoryId,name,claimed;uint64_t serial=0;
         std::vector<std::pair<Package,fs::path>> unpacked; // the package, then each package it needs, as found
         std::vector<size_t> order; // indices into unpacked: each package after those it needs
         std::map<std::string,std::string> manifests,versions;
+        std::vector<PackageWork::Staged4> staged4; // a package with parts and those it needs, as found
         try{
             auto from=sourceFor(source,&w->cancel);
             const auto index=repository::open(*from,trusted,revoked,rootKey,claimed,kept(),expected);
@@ -479,6 +540,82 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
             if(const auto w=withdrawal(lists,id,pick->version,{package->publisherKey});!w.reason.empty())throw std::runtime_error("refused: "+withdrawnSaying(id,pick->version,w));
             if(const auto why=repository::incompatible(*pick,OSCAIRN_VERSION,platform());!why.empty())throw std::runtime_error(id+" "+pick->version+" cannot be installed here: "+why);
             chosen=pick->version;
+            if(index.format==2){
+                // Packages with parts (RFC 0050): each fetched and staged with the optional parts chosen for it, a part this
+                // device has (the same listing) or an asset library newer here left out; then what it needs, depth first.
+                auto fetch=[&](const repository::Package& p,const repository::Version& v,const std::optional<std::vector<std::string>>& named){
+                    std::vector<std::string> picked,skip=held;
+                    if(named)picked=*named;
+                    else{
+                        const auto there=std::find_if(have.begin(),have.end(),[&](const auto& x){return x.id==p.id && x.kind=="package";});
+                        for(const auto& q:v.parts)if(q.role=="optional" && (there==have.end() || std::any_of(there->parts.begin(),there->parts.end(),[&](const auto& h){return h.id==q.id;})))picked.push_back(q.id);
+                    }
+                    staged4.push_back({{},{},scratch(""),picked});
+                    auto& back=staged4.back();
+                    back.package=restore4(*from,p,v,back.into,picked,skip,assetVersions);
+                    const auto& got=back.package;
+                    if(got.manifestSha256!=v.manifestSha256 || got.id!=p.id || got.release!=v.version)
+                        throw std::runtime_error("refused: the package file for "+p.id+" "+v.version+" is not the release the index names");
+                    std::vector<std::string> signers{p.publisherKey},builds;
+                    for(const auto& q:got.parts)for(const auto& b:q.builds){if(q.platform==platform())builds.push_back(b.sha256);for(const auto& s:b.signatures)signers.push_back(signing::keyId(s.key));}
+                    if(const auto w=withdrawal(lists,p.id,v.version,signers,builds);!w.reason.empty())throw std::runtime_error("refused: "+withdrawnSaying(p.id,v.version,w));
+                    manifests[p.id]=v.manifestSha256;versions[p.id]=v.version;
+                };
+                fetch(*package,*pick,optional);
+                constexpr size_t deepest=16;
+                std::vector<std::string> chain{id};
+                std::set<std::string> planned{id};
+                auto named=[&](const std::vector<std::string>& ids){std::string s;for(const auto& x:ids)s+=(s.empty()?"":" -> ")+x;return s;};
+                std::vector<size_t> order4;
+                std::function<void(size_t)> visit=[&](size_t at){
+                    std::vector<std::pair<Package::Dependency,bool>> needs; // and whether it is an asset library, found by the package carrying it
+                    const auto& got=staged4[at].package;
+                    for(const auto& d:got.dependencies)needs.push_back({d,false});
+                    for(const auto& q:got.plugins)for(const auto& d:q.assets)
+                        if(std::none_of(got.parts.begin(),got.parts.end(),[&](const auto& part){return part.kind=="assets" && part.id==d.id && !repository::older(part.version,d.version);}))needs.push_back({d,true});
+                    for(const auto& [d,asset]:needs){
+                        if(asset){if(const auto a=assetVersions.find(d.id);a!=assetVersions.end() && !repository::older(a->second,d.version))continue;}
+                        else if(std::any_of(have.begin(),have.end(),[&](const auto& h){return h.id==d.id && (h.version.empty() || !repository::older(h.version,d.version));}))continue;
+                        if(std::find(chain.begin(),chain.end(),d.id)!=chain.end()){auto cycle=chain;cycle.push_back(d.id);throw std::runtime_error("refused: a cycle of package dependencies: "+named(cycle));}
+                        if(planned.count(d.id))continue;
+                        if(chain.size()>=deepest)throw std::runtime_error("refused: package dependencies nested deeper than "+std::to_string(deepest)+": "+named(chain)+" -> "+d.id);
+                        // An asset library: the newest stable release of a package here carrying it at that version or later (the index's parts).
+                        const repository::Package* dependency=nullptr;const repository::Version* release=nullptr;
+                        for(const auto& p:index.packages){
+                            const auto* v=newest(p,{});
+                            if(asset){
+                                v=nullptr;
+                                for(const auto& c:p.versions)
+                                    if(std::any_of(c.parts.begin(),c.parts.end(),[&](const auto& q){return q.kind=="assets" && q.id==d.id && !repository::older(q.version,d.version);}) &&
+                                       c.yanked.empty() && (c.channel.empty() || c.channel=="stable") && (!v || repository::older(v->version,c.version)))v=&c;
+                            }
+                            else if(p.id!=d.id)continue;
+                            else v=newest(p,d.version);
+                            if(v){dependency=&p;release=v;break;}
+                        }
+                        if(!release)throw std::runtime_error(named(chain)+" needs the "+(asset?"asset library ":"package ")+d.id+" "+d.version+" or later, which "+called+" does not have");
+                        if(planned.count(dependency->id))continue;
+                        fetch(*dependency,*release,std::nullopt);
+                        planned.insert(dependency->id);planned.insert(d.id);chain.push_back(d.id);visit(staged4.size()-1);chain.pop_back();
+                    }
+                    order4.push_back(at);
+                };
+                visit(0);
+                // Each one's parts as the installer takes them; its asset libraries' files into the store and their trees, made here.
+                const assets::Store installed(assetRoot);
+                std::vector<PackageWork::Staged4> ordered;
+                for(const auto at:order4){
+                    auto& x=staged4[at];
+                    x.staged=stageParts(x.package,x.into,true);
+                    for(auto& u:x.staged.assets){
+                        std::vector<assets::Store::LibraryFile> files;
+                        for(const auto& a:u.package.assets)files.push_back({a.path,a.sha256,u.into/"Assets"/a.path});
+                        installed.stageLibrary(files,u.into/"Staged");
+                    }
+                    ordered.push_back(std::move(x));
+                }
+                staged4=std::move(ordered);
+            }else
             unpack(*package,*pick);
             // The packages it needs that this device lacks, or has too old, from the same repository, and
             // the ones they need in turn, depth first: each installed after those it needs. All of them
@@ -506,7 +643,7 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
                 }
                 order.push_back(at);
             };
-            visit(0);
+            if(index.format!=2)visit(0);
             const assets::Store installed(assetRoot);
             // An asset library's files into the store and its tree of links, made here, a file at a
             // time: the control thread moves the tree into place whole (installUnpacked).
@@ -515,7 +652,7 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
                 for(const auto& a:got.assets)files.push_back({a.path,a.sha256,into/"Assets"/a.path});
                 installed.stageLibrary(files,into/"Staged");
             }
-        }catch(const std::exception& x){error=x.what();for(const auto& [p,into]:unpacked){std::error_code e;fs::remove_all(into,e);}unpacked.clear();}
+        }catch(const std::exception& x){error=x.what();for(const auto& [p,into]:unpacked){std::error_code e;fs::remove_all(into,e);}unpacked.clear();for(const auto& s:staged4){std::error_code e;fs::remove_all(s.into,e);}staged4.clear();}
         std::lock_guard lock(w->mutex);
         // A folder holding a copy of a repository this device ships (a USB drive, or the packages
         // that come with the app) is recorded as that repository, where updates come from.
@@ -524,10 +661,21 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
         if(!error.empty()){w->job.state="failed";w->job.error=error;return;}
         std::vector<std::pair<Package,fs::path>> ordered; // what it needs first, so each finds them installed
         for(const auto at:order)ordered.push_back(std::move(unpacked[at]));
-        w->packages=std::move(ordered);w->manifests=std::move(manifests);w->versions=std::move(versions);w->unpacked=true;
+        w->packages=std::move(ordered);w->parts=std::move(staged4);w->manifests=std::move(manifests);w->versions=std::move(versions);w->unpacked=true;
     });
     packageWork_=std::move(work);
     return packageJobs_;
+}
+
+uint64_t Session::addPackagePart(const std::string& id,const std::string& part){
+    const auto all=installedPackages();
+    const auto p=std::find_if(all.begin(),all.end(),[&](const auto& x){return x.id==id && x.kind=="package";});
+    if(p==all.end())throw std::invalid_argument("no package "+id+" with parts is installed");
+    if(p->repository.empty())throw std::invalid_argument(id+" was installed from a file: install that file again with "+part+" chosen");
+    std::vector<std::string> optional{part};
+    for(const auto& q:p->parts)if(q.role=="optional" && q.id!=part)optional.push_back(q.id);
+    // At the installed release, from the repository it came from: every part it has is left out, so only this one is fetched.
+    return installFromRepository(p->repository,id,p->version,false,false,optional);
 }
 
 // An archive installed from a file (RFC 0031, decided 2026-11-12): checked against the list last
@@ -545,6 +693,19 @@ std::string Session::revokedFile(const Package& p){
     const auto version=p.kind=="asset"?p.assetVersion:p.plugins.empty()?std::string():p.plugins.front().version;
     for(const auto& r:repositories())if(r.enabled)
         if(const auto w=withdrawal(Lists{keptRevocations(r.key),{},r.name,{}},p.id,version,signers,builds);!w.reason.empty())return "refused: "+withdrawnSaying(p.id,version,w);
+    return {};
+}
+
+// The same for a package with parts (RFC 0050): by its release, its signers and this device's builds.
+std::string Session::revokedFile(const Package4& p){
+    std::vector<std::string> signers,builds;
+    if(!p.signature.key.empty())signers.push_back(signing::keyId(p.signature.key));
+    for(const auto& part:p.parts)for(const auto& b:part.builds){
+        for(const auto& s:b.signatures)signers.push_back(signing::keyId(s.key));
+        if(part.platform==platform())builds.push_back(b.sha256);
+    }
+    for(const auto& r:repositories())if(r.enabled)
+        if(const auto w=withdrawal(Lists{keptRevocations(r.key),{},r.name,{}},p.id,p.release,signers,builds);!w.reason.empty())return "refused: "+withdrawnSaying(p.id,p.release,w);
     return {};
 }
 
@@ -572,7 +733,32 @@ Control::PackageJob Session::packageJob(uint64_t id){
         // Moved into place here, on the control thread, which owns the library and the store: renames, not copies.
         if(w.thread.joinable())w.thread.join();
         auto packages=std::move(w.packages);w.packages.clear();
+        auto parts=std::move(w.parts);w.parts.clear();
         PackageJob done;done.state="done";
+        if(!parts.empty()){
+            // Packages with parts (RFC 0050): the package's code judged before anything goes in, then each package it
+            // needs, then the package, each part by its own rule, each recorded with its parts and the optional ones chosen.
+            auto& top=parts.back();
+            try{installParts(top.package,top.staged,true,{},top.optional,w.acceptUnsignedCode,true,w.replace);}
+            catch(const CodeRefused& e){done.state="failed";done.error=e.what();done.installed.code=e.code;}
+            catch(const std::exception& e){done.state="failed";done.error=e.what();}
+            for(auto& x:parts){
+                if(done.state!="failed")try{
+                    const bool dependency=&x!=&parts.back();
+                    const auto installed=installParts(x.package,x.staged,true,{},x.optional,w.acceptUnsignedCode,false,w.replace && !dependency,w.source);
+                    if(dependency)done.installed.dependencies.push_back({x.package.id,x.package.release});
+                    done.installed.added+=installed.added;done.installed.skipped+=installed.skipped;
+                    done.installed.notes.insert(done.installed.notes.end(),installed.notes.begin(),installed.notes.end());
+                    done.installed.code.insert(done.installed.code.end(),installed.code.begin(),installed.code.end());
+                }catch(const CodeRefused& e){done.state="failed";done.error=e.what();done.installed.code=e.code;}
+                catch(const std::exception& e){done.state="failed";done.error=e.what();}
+                std::error_code e;fs::remove_all(x.into,e);
+            }
+            std::error_code e;
+            if(done.state=="done")fs::remove_all(downloads(),e); // the cache is cleared once the install succeeds; kept to resume otherwise
+            std::lock_guard lock(w.mutex);w.job.state=done.state;w.job.error=done.error;w.job.installed=done.installed;
+            return w.job;
+        }
         // The package's code is acceptable before anything goes in: a refusal installs none of the libraries it needs either.
         try{installUnpacked(packages.back().first,packages.back().second,true,{},w.acceptUnsignedCode,true,true,false,w.replace);}
         catch(const CodeRefused& e){done.state="failed";done.error=e.what();done.installed.code=e.code;} // its signers' keys, to trust

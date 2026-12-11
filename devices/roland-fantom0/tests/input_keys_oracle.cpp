@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <sys/ioctl.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -61,9 +62,15 @@ int main( int argc, char** argv )
             // The reader reads until the descriptor ends (not owned): closing it ends the read, and
             // the reader is joined as it leaves scope before the lines below are printed.
             ::close( fds[1] );
-            // The reader is joined as it leaves scope; a reader that ends before the pipe is drained
-            // (a poll/read race on a fast writer) would drop the last records, so give it a moment.
-            std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+            // The reader is joined as it leaves scope, but it may exit at the top of its loop before the pipe is
+            // drained: wait until the pipe is empty (the reader has read it all; the join then waits out its
+            // handling of the last chunk), bounded at two seconds.
+            for( int i = 0; i < 2000; ++i )
+            {
+                int pending = 0;
+                if( ::ioctl( fds[0], FIONREAD, &pending ) != 0 || pending == 0 ) break;
+                std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+            }
         }
         ::close( fds[0] );
         std::lock_guard g( lock );

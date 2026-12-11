@@ -2517,19 +2517,41 @@ namespace oscairn
             throw Failure{ -32601, "Method not found" };
         }
 
+        // A key twice in any object of a request, at any depth (owner, 2026-12-11: neither first nor last wins).
+        bool duplicated( Value v )
+        {
+            if( v->type == json_type_array )
+            {
+                for( auto* e = static_cast<const json_array_s*>(v->payload)->start; e; e = e->next ) if( duplicated(e->value) ) return true;
+                return false;
+            }
+            if( v->type != json_type_object ) return false;
+            std::set<std::string_view> seen;
+            for( auto* e = static_cast<const json_object_s*>(v->payload)->start; e; e = e->next )
+                if( !seen.insert(view(e->name)).second || duplicated(e->value) ) return true;
+            return false;
+        }
+        // An ID is a string or an integer in signed 64 bits, as written: no fraction, no exponent (owner, 2026-12-11).
+        // The parser has already refused leading zeros.
+        bool integerId( std::string_view n )
+        {
+            const bool negative = n.starts_with('-');
+            const auto digits = n.substr(negative ? 1 : 0);
+            if( digits.empty() || digits.size() > 19 || !std::all_of(digits.begin(),digits.end(),[](char d){ return d >= '0' && d <= '9'; }) ) return false;
+            return digits.size() < 19 || digits <= (negative ? "9223372036854775808" : "9223372036854775807");
+        }
+
         std::optional<std::string> request( Control& c, JsonRpc& client, Value v )
         {
             if( v->type != json_type_object ) return error("null", {-32600,"Invalid Request"});
-            std::set<std::string_view> seen;
-            for( auto* e = static_cast<const json_object_s*>(v->payload)->start; e; e = e->next )
-                if( !seen.insert(view(e->name)).second ) return error("null", {-32600,"Duplicate request member"});
+            if( duplicated(v) ) return error("null", {-32600,"Duplicate request member"});
             const auto version = member(v,"jsonrpc"), method = member(v,"method"), id = member(v,"id"), params = member(v,"params");
             if( !version || version->type != json_type_string || string(version) != "2.0" ||
                 !method || method->type != json_type_string ||
-                (id && id->type != json_type_null && id->type != json_type_string && id->type != json_type_number) ||
+                (id && id->type != json_type_string && !(id->type == json_type_number && integerId(numberText(id)))) ||
                 (params && params->type != json_type_object && params->type != json_type_array) )
                 return error("null", {-32600,"Invalid Request"});
-            const std::string token = !id || id->type == json_type_null ? "null" :
+            const std::string token = !id ? "null" :
                 id->type == json_type_string ? quote(string(id)) : std::string(numberText(id));
             json_object_s emptyObject{nullptr,0};
             json_value_s emptyParams{&emptyObject,json_type_object};

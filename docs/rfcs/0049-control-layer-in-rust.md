@@ -281,7 +281,15 @@ checks is gone (`RemoteControl`); each drop is named in its PR.
 
 ## Replacements for the third-party C
 
-- **JSON (sheredom):** `serde_json`, already a dependency of the UI, vendored into the core workspace. The writer must give the C++'s
+- **JSON (sheredom):** the JSON-RPC envelope reads requests with its own small parser
+  (`core/control/rust/src/json.rs`), not `serde_json` (decided in step 4's first PR, #566). It
+  accepts exactly what `jsonPreflight` and sheredom's strict parser accept, keeps every member of
+  an object in order so a key given twice is seen and refused, and keeps a number's text, so an ID
+  is echoed as written. `serde_json`'s `Value` keeps only the last of two keys and rewrites numbers.
+  The owner's rules of 2026-12-11 hold in both layers: a key twice anywhere in a request, and an ID
+  that is not a string or an integer in signed 64 bits, are Invalid Requests. A fuzz differential
+  sends both layers hostile messages. Files the control layer reads may still use `serde_json`.
+  The writer must give the C++'s
   bytes: keys in the C++'s order, and numbers as `std::to_chars` writes them, which is not what
   `serde_json` does (`to_chars` writes 1.0 as `1` and 1e21 as `1e+21`), and `%.6g` where the C++
   uses it (`measurements.json`, `estimate.json`). A small number writer, checked by the step 2

@@ -330,6 +330,15 @@ oscairn-sign plugin-package --key author.key --license GPL-3.0-or-later --licens
     Organ.olib clap com.example.organ 2.1.0 "Example Organ" linux-arm64=Organ.clap
 ```
 
+A build, assets or library part of a version 4 package may name its own `license` and `source`. A
+package whose plugins come from different repositories names each build part's source. A build part
+that names neither takes the manifest's; an assets or library part's `source` is its own, else the
+manifest's. An export copies each build part's license and source from the package its plugin came
+from. It refuses a build part under the GPL, LGPL or AGPL that has no source (or whose builds name
+two sources, which one part cannot name); a build under no copyleft license exports without a
+source, so a local development build exports as it is. An export's copyleft build parts carry each
+plugin's license texts in its licenses part, under the plugin's ID.
+
 `library.contents` gives the license and source, and the desktop's install dialog shows them
 under **License**, the source as a link. Installing a plugin package copies `Licenses/` into
 each of its plugins' folders in the [plugin store](#the-plugin-store), beside the builds. A
@@ -677,9 +686,9 @@ bytes its files take, which must be the sum of its listing's sizes):
 
 | Kind | Its own fields |
 | --- | --- |
-| `build` | `platform` (one of the five), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` or `.lv2` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
-| `assets` | `id`, `version`, `name`, `license` |
-| `library` | `id`, `version`, `name`, `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
+| `build` | `platform` (one of the five), `license?` and `source?` (its own, [below](#license-and-source)), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` or `.lv2` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
+| `assets` | `id`, `version`, `name`, `license`, `source?` (its own, else the manifest's) |
+| `library` | `id`, `version`, `name`, `license?` (its own, or none) and `source?` (its own, else the manifest's), `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
 | `licenses` | none |
 
 A kind this reader does not know refuses the whole package, naming it (`app` is reserved). A
@@ -693,8 +702,10 @@ plugin appears once and has a build; each build names a plugin; a plugin has at 
 platform; one part per (kind, ID) for assets and library parts, one licenses part, one build part
 per (platform, path); no two parts share a listing; package and part names at most 128 characters; at most 4,096
 parts, 1,024 plugins, 256 package dependencies, 256 asset libraries per plugin and 256 GiB
-installed. A package with build parts names its license. Builds under the GPL, LGPL or AGPL (the
-package's license), and an assets part under one of them, need `source` and a licenses part; a
+installed. A package with build parts names its license, or each build part names its own. A build
+part's `license` is its own, else the manifest's; an assets or library part's is its own (a library
+part may name none). A part's `source` is its own, else the manifest's. A build under the GPL, LGPL
+or AGPL, and an assets or library part under one of them, needs a source and a licenses part; a
 `LicenseRef-` license needs a licenses part.
 
 **A part listing**, format `oscairn.part`, version 1 ([schema](package-part.schema.json)): `files`,

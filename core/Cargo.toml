@@ -4,7 +4,7 @@
 # library carries the host.
 [workspace]
 resolver = "2"
-members = ["engine/rust", "clap-host/rust", "package/rust"]
+members = ["engine/rust", "clap-host/rust", "package/rust", "control/rust"]
 exclude = ["engine/rust/bindgen", "clap-host/rust/vendor"]
 
 [profile.release]

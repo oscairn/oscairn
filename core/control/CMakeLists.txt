@@ -140,11 +140,51 @@ add_executable(oscairn-replay tests/replay.cpp)
 target_include_directories(oscairn-replay PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-replay PRIVATE oscairn_control_json)
 target_compile_options(oscairn-replay PRIVATE "${oscairn_warnings}")
+# RFC 0049 step 4: the control layer in Rust (rust/, the oscairn-control crate), grown section by section beside the C++.
+# OSCAIRN_CONTROL picks the one control-replay replays: cpp (the default) over every transcript, or rust over those its
+# sections answer so far (control_rust_transcripts, which grows with them). In every build control-replay-rust replays
+# those through both, the Rust against the transcript and against the C++, and envelope-fuzz sends both random messages.
+set(OSCAIRN_CONTROL cpp CACHE STRING "The control layer control-replay replays: cpp or rust (RFC 0049 step 4)")
+set_property(CACHE OSCAIRN_CONTROL PROPERTY STRINGS cpp rust)
+if(NOT OSCAIRN_CONTROL MATCHES "^(cpp|rust)$")
+    message(FATAL_ERROR "OSCAIRN_CONTROL is cpp or rust, not ${OSCAIRN_CONTROL}")
+endif()
+set(control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/protocol_envelope.txt")
+set(control_replay_driver $<TARGET_FILE:oscairn-replay>)
+set(control_replay_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts")
+if(NOT CMAKE_CROSSCOMPILING)
+    # Compiled with the build, as the package reader's tests are, so ctest only runs them, offline.
+    set(control_cargo_dir "${CMAKE_BINARY_DIR}/control-cargo")
+    set(control_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${SAMPLEPACK_CARGO} test --release --locked
+        -p oscairn-control --target-dir "${control_cargo_dir}")
+    set(oscairn_replay_rust "${control_cargo_dir}/release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
+    add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
+        COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${SAMPLEPACK_CARGO} build --release --locked
+            -p oscairn-control --bins --target-dir "${control_cargo_dir}" ${core_cargo_source}
+        BYPRODUCTS "${oscairn_replay_rust}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
+        COMMENT "cargo build the Rust control layer and its tests" VERBATIM)
+    add_test(NAME control-rust COMMAND ${control_cargo} --offline WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+    set_tests_properties(control-rust PROPERTIES TIMEOUT 300)
+    if(OSCAIRN_CONTROL STREQUAL "rust")
+        set(control_replay_driver "${oscairn_replay_rust}")
+        set(control_replay_transcripts ${control_rust_transcripts})
+    endif()
+elseif(OSCAIRN_CONTROL STREQUAL "rust")
+    message(FATAL_ERROR "OSCAIRN_CONTROL=rust is not built in a cross build yet")
+endif()
 if(Python3_Interpreter_FOUND)
     # Each transcript replayed twice: the first run against its recorded answers, the second against the first, audio too.
     add_test(NAME control-replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
-        --driver $<TARGET_FILE:oscairn-replay> --driver $<TARGET_FILE:oscairn-replay>
-        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn_delay> "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts")
+        --driver ${control_replay_driver} --driver ${control_replay_driver}
+        --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn_delay> ${control_replay_transcripts})
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME control-replay-rust COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" run
+            --driver $<TARGET_FILE:oscairn-replay> --driver "${oscairn_replay_rust}"
+            --fixture basic_synth=$<TARGET_FILE:oscairn_basic_synth> --fixture delay=$<TARGET_FILE:oscairn_delay> ${control_rust_transcripts})
+        add_test(NAME control-envelope-fuzz COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/envelope_fuzz.py"
+            --driver $<TARGET_FILE:oscairn-replay> --driver "${oscairn_replay_rust}" --count 20000)
+        set_tests_properties(control-replay-rust control-envelope-fuzz PROPERTIES TIMEOUT 120)
+    endif()
     add_test(NAME control-replay-self-test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/replay.py" self-test)
     set_tests_properties(control-replay PROPERTIES TIMEOUT 60)
 endif()

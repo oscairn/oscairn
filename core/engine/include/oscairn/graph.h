@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+struct oscairn_graph_routes;
+
 namespace oscairn
 {
     /// Keeps the audio thread out of a block while the control thread changes what blocks use (a
@@ -61,6 +63,7 @@ namespace oscairn
     };
 
     struct NoteRoute;
+    struct GraphFacts;
     class AudioHelpers;
     using NodeId = uint32_t;
 
@@ -571,8 +574,6 @@ namespace oscairn
         void restore( NodeId id, const Node& node );
 
     private:
-        void connectAudioBatch(const std::vector<AudioConnection>&);
-        uint32_t resolve( const AudioEndpoint&, bool source, uint32_t count ) const;
         struct Plan;
         std::vector<std::shared_ptr<PluginHost>> removedHosts_; // control thread ownership until plan retirement
         std::atomic<uint64_t> eventDrops_{0};
@@ -592,8 +593,13 @@ namespace oscairn
         };
 
         Plan* compile(bool ramped = false) const; // ramped: for commit(true), whose gains ramp (no plugin groups)
-        void  checkSource( NodeId from, bool audio ) const;
-        void  checkDestination( NodeId to, bool audio ) const;
+        // The staged audio routes and the edits' checks (graph_edit.h, RFC 0049): Rust or C++ as OSCAIRN_GRAPH_PLAN says;
+        // with "both", a second copy in the Rust, each edit made on both and compared. Facts answers them for this graph.
+        oscairn_graph_routes* routes_ = nullptr;
+        oscairn_graph_routes* routesBoth_ = nullptr;
+        friend struct GraphFacts;
+        template<class Op> auto edit( Op&& op ) const;
+        std::vector<AudioConnection> audioRoutes() const;
 
         double   sampleRate_;
         uint32_t maxFrames_;
@@ -605,7 +611,6 @@ namespace oscairn
         const AudioLayout& audioLayout() const noexcept { return audioLayout_; }
     private:
         uint32_t inputChannels_=0, outputChannels_=0;
-        std::vector<AudioConnection> audioRoutes_;
         NodeId   nextId_ = 1;
         uint64_t replacementSerial_=0;
 

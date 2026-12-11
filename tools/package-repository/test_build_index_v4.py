@@ -77,7 +77,8 @@ def main(tool):
                          "--build", f"linux-arm64={src / 'linux-arm64' / 'Organ.clap'}", "--build", f"macos-arm64={src / 'macos-arm64' / 'Organ.clap'}",
                          "--assets", assets_id, voicings_version, "Organ voicings", folder,
                          "--library", "com.example.organ.init", release, "Init", src / "init",
-                         "--library", "com.example.organ.examples", release, "Examples", src / "examples", "--optional", *extra, out)
+                         "--library", "com.example.organ.examples", release, "Examples", src / "examples", "--optional",
+                         "--part-license", "library:com.example.organ.init", "CC0-1.0", "--part-source", "library:com.example.organ.init", "https://example.com/init.git", "v2.1.0", *extra, out)
             return result
 
         repo = temp / "packages-repo"
@@ -125,6 +126,9 @@ def main(tool):
         check([(p["kind"], p["role"], p["id"], p.get("items")) for p in v["parts"]] == [
             ("assets", "required", "com.example.organ.voicings", None), ("library", "required", "com.example.organ.init", 1), ("library", "optional", "com.example.organ.examples", 1)],
             "its parts: the asset library, the init library and the optional examples: " + json.dumps(v["parts"]))
+        init = next(p for p in v["parts"] if p["id"] == "com.example.organ.init")
+        check(init["license"] == "CC0-1.0" and init["source"] == {"url": "https://example.com/init.git", "revision": "v2.1.0"} and "license" not in next(p for p in v["parts"] if p["id"] == "com.example.organ.examples"),
+              "the index keeps a library part's own license and source, and names none for a part that has none: " + json.dumps(v["parts"]))
         check(sorted(v["platforms"]) == ["linux-arm64", "macos-arm64"] and v["common"]["size"] > 0 and v["plugins"][0]["platforms"] == ["linux-arm64", "macos-arm64"], "its platforms and common sizes")
         check(v["types"] == {"oscairn.sound": 1, "oscairn.performance": 1, "oscairn.asset": 1, "clap": 1}, "its types: " + json.dumps(v["types"]))
         blobs = (site / "blobs.txt").read_text().split()

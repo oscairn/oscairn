@@ -10,6 +10,8 @@
 //!   and staged into `into`, one folder per part, each part's root and files (path and SHA-256);
 //!   each listing read is kept in `keep` as `<sha256>.json` (RFC 0050, "Chunks").
 //!
+//! - `{"op":"write",...}`: writes a package (write_package below), for exports.
+//!
 //! Any refusal is `{"error":"<why>"}`. Packages are untrusted; the reader checks them.
 use oscairn_package::container::Container;
 use oscairn_package::read::{missing, read, read_manifest, PartState, Selection};
@@ -46,8 +48,36 @@ fn signature(c: &Container) -> Result<Value, String> {
     Ok(signature.map_or(Value::Null, |s| json!({"key": s.key, "signature": s.signature})))
 }
 
+/// `{"op":"write","out","manifest","folders","seed"}`: a new package at `out` (write::write), each part of the manifest
+/// (its text; listings, installed bytes and build digests are filled in) from the folder at the same index, signed by
+/// the key with this seed (64 hex digits) when given. Answers `{"manifest"}`, the manifest written.
+fn write_package(r: &Value) -> Result<Value, String> {
+    use oscairn_package::manifest::Manifest;
+    let text = r["manifest"].as_str().ok_or("no manifest")?;
+    let m = Manifest::parse(text.as_bytes()).map_err(|e| e.to_string())?;
+    let folders: Vec<PathBuf> = r["folders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect();
+    let key = r["seed"]
+        .as_str()
+        .map(|s| oscairn_package::signing::unhex::<32>(s).map(|seed| oscairn_package::signing::Key::from_seed(&seed)).ok_or("a key's seed is 64 hex digits"))
+        .transpose()?;
+    let out = PathBuf::from(r["out"].as_str().ok_or("no file to write")?);
+    let manifest = oscairn_package::write::write(&out, &m, &folders, key.as_ref()).map_err(|e| e.to_string())?;
+    Ok(json!({"manifest": String::from_utf8_lossy(&manifest)}))
+}
+
 fn answer(r: &Value) -> Result<Value, Value> {
-    let c = container(r).map_err(|e| json!({"error": e, "notContainer": true}))?;
+    if r["op"] == "write" {
+        return write_package(r).map_err(|e| json!({"error": e}));
+    }
+    if r["op"] == "sign" {
+        // `{"op":"sign","container","seed"}`: a `.olib` signed whole again (write::sign_again).
+        let seed = r["seed"].as_str().and_then(oscairn_package::signing::unhex::<32>).ok_or_else(|| json!({"error": "a key's seed is 64 hex digits"}))?;
+        let path = PathBuf::from(r["container"].as_str().unwrap_or_default());
+        return oscairn_package::write::sign_again(&path, &oscairn_package::signing::Key::from_seed(&seed)).map(|_| json!({})).map_err(|e| json!({"error": e.to_string()}));
+    }
+    // Not a container of this format at all (a version 3 archive or folder): its entries or its manifest's format say so.
+    // Any other refusal is a package of this format that does not hold.
+    let c = container(r).map_err(|e| json!({"error": e, "notContainer": e.contains("an entry that is not library.json") || e.contains("not a package of format 4")}))?;
     answer_from(r, &c).map_err(|e| json!({"error": e}))
 }
 

@@ -1510,6 +1510,21 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   for an item that does not play `id` at `from`, a version not newer or not installed, or without
   the claim; `audition.switch` with no compare running. A refused compare leaves nothing
   auditioned. A compared Performance's info, tempo and scene are side `b`'s on both sides.
+- **Exports are packages with parts** ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md#exports)):
+  `performance.export`, `library.export` and `library.exportLibrary` write format 4. The export's own
+  library part holds its items, their types, handler-kept samples and waveforms and the loose asset
+  files they use under `Assets/`. Each plugin they use goes as build parts, every platform's the store has
+  (a build the same file for file as another platform's goes once, said in the notes). The required
+  libraries of the packages those plugins came from (their init libraries) go as published: every file
+  their kept listing names, found here by its hash, so a device with the package leaves them as they
+  are; one that cannot be made so stays out, said in the notes. A licenses part holds each asset
+  library's and plugin's license texts under its ID. Never an optional part, never a whole asset
+  library. Its `dependencies.packages` name those packages at the release installed here, with their
+  repository when it is `https://`. Its release is its time (`YYYY.MM.DD.HHMMSSmmm`). Its license is
+  its plugins' licenses joined with `AND` (`NOASSERTION` for one not known), and its source is theirs
+  when they all name one; plugins under the GPL, LGPL or AGPL from different sources cannot be named
+  in one manifest, and such an export is refused. Installed, the export's own library part goes where
+  `asLibrary` says; a library part it carries from another package goes in locked.
 - `library.export` takes `{id,file}` and optional `editedSounds` and `sign`, and returns the same: a
   library item as it is saved, without opening it. A Performance comes with its parts' Sounds
   by the same rule (from what its file records), a Sound alone, a setlist with every Performance

@@ -14,6 +14,9 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
+#include <chrono>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <locale>
@@ -614,9 +617,14 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
         }
         for(const auto& library:licensed)if(const auto from=assets_.libraryTerms(library).licenses;!from.empty())
             {fs::create_directories(stage/"Licenses");fs::copy(from,stage/"Licenses"/library,fs::copy_options::recursive);}
-        // Every plugin they use (RFC 0006), each build there is: this device's from its saved path,
-        // else the store, and the store's for other platforms; one not here, or not CLAP yet, is
-        // said and left out.
+        // A package with parts (RFC 0050, "Exports"): its own library part (the tree staged above), each build part of the
+        // plugins its items use, every platform's the store has (this device's from its saved path while it holds the locked
+        // build), the required libraries of the packages those plugins came from (their init libraries), and a licenses part.
+        // Never an optional part, never a whole asset library: the asset files the items use go loose, as above.
+        const auto parts=stagingFolder("export");
+        struct Build { std::string format,id,version,name; std::vector<signing::Signature> signatures; };
+        std::map<std::pair<std::string,std::string>,std::pair<fs::path,std::vector<Build>>> builds; // by platform and digest: the bundle and the plugins it holds
+        std::vector<std::tuple<std::string,std::string,std::string,std::string>> plugins; // format, id, version, name
         std::set<std::string> bundled,said;
         for(const auto& m:manifests){
             const auto bytes=state_files::read(m,4*1024*1024);
@@ -630,28 +638,143 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
                 // The saved path only while it still holds the build the document locked, else the store's.
                 std::string locked;
                 for(const auto& l:readLock(doc.get()))if(l.format==format && l.id==id && l.version==version && l.platform==platform())locked=l.sha256;
-                // Other platforms' builds come from the store.
-                auto builds=storedBuilds(format,id,version);
+                auto here=storedBuilds(format,id,version);
                 std::error_code e;fs::path build=text(field(plugin,"pathHint"));
-                if(!locked.empty() && fs::exists(build,e) && bundleDigest(build)==locked)builds[platform()]=build;
+                if(!locked.empty() && fs::exists(build,e) && bundleDigest(build)==locked)here[platform()]=build;
                 std::string pluginName=storedName(format,id,version);
                 for(const auto& n:nodes_)if(const auto& d=graph_.host(n.first).descriptor();d.id==id && d.version==version && !d.name.empty())pluginName=d.name;
-                if(builds.empty()){if(said.insert(name).second)notes.push_back(name+" was left out: it is not here");continue;}
-                Package::Plugin packed{format,id,version,pluginName,{}};
-                for(const auto& [forPlatform,from]:builds){
-                    const auto to=fs::path("Plugins")/format/storeName(id,version)/forPlatform/from.filename();
-                    fs::create_directories((stage/to).parent_path());
-                    fs::copy(from,stage/to,fs::copy_options::recursive);
-                    const auto digest=bundleDigest(stage/to);
-                    packed.builds.push_back({forPlatform,to.generic_string(),digest,buildSignatures(from,format,id,version,forPlatform,digest,&notes)});
+                if(here.empty()){if(said.insert(name).second)notes.push_back(name+" was left out: it is not here");continue;}
+                plugins.push_back({format,id,version,pluginName});
+                for(const auto& [forPlatform,from]:here){
+                    const auto digest=bundleDigest(from);
+                    // Two parts never share a listing (RFC 0050): a build the same, file for file, as another platform's goes once.
+                    if(const auto same=std::find_if(builds.begin(),builds.end(),[&](const auto& b){return b.first.second==digest && b.first.first!=forPlatform;});same!=builds.end()){
+                        notes.push_back(pluginName+" "+version+" ("+forPlatform+") was left out: it is the same as its "+same->first.first+" build, and a package holds one copy");continue;}
+                    auto& b=builds[{forPlatform,digest}];
+                    if(b.first.empty()){b.first=parts/("build-"+std::to_string(builds.size()));fs::create_directories(b.first);fs::copy(from,b.first/from.filename(),fs::copy_options::recursive);}
+                    b.second.push_back({format,id,version,pluginName,buildSignatures(from,format,id,version,forPlatform,digest,&notes)});
                 }
-                package.plugins.push_back(std::move(packed));
             }
         }
-        // The exporter's signatures, when chosen: each item's over its content hash, and the whole archive's.
+        // The exporter's signatures, when chosen: each item's over its content hash, and the whole package's.
         if(sign.items)for(auto& i:package.items)
             i.signatures.push_back({key->publicKey,signing::sign(*key,signing::itemMessage(contentHash(stage/i.path/documentOf(i.kind))))});
-        writePackage(archive,package,stage,sign.archive?&*key:nullptr);
+        auto signatures=[](const std::vector<signing::Signature>& list){std::string out;for(const auto& s:list)out+=(out.empty()?"":",")+signing::json(s);return "["+out+"]";};
+        auto items=[&](const std::vector<Package::Item>& list){std::string out;for(const auto& i:list)out+=std::string(out.empty()?"":",")+"{\"kind\":"+quote(i.kind)+",\"id\":"+quote(i.id)+",\"name\":"+quote(i.name)+
+                                                                                                    ",\"path\":"+quote(i.path)+",\"signatures\":"+signatures(i.signatures)+'}';return out;};
+        // Each part's listing is the writer's to fill in; until then a placeholder of its own (two parts never share one).
+        std::vector<std::string> partJson;std::vector<fs::path> folders;
+        auto placeholder=[&]{auto n=std::to_string(partJson.size()+1);return "\"listing\":{\"sha256\":"+quote(std::string(64-n.size(),'0')+n)+",\"size\":1},\"installed\":1";};
+        // The export's release: its time, as a version (an export is never updated in place).
+        char release[32];{const auto t=std::time(nullptr);std::tm tm{};
+#ifdef _WIN32
+        gmtime_s(&tm,&t);
+#else
+        gmtime_r(&t,&tm);
+#endif
+        std::strftime(release,sizeof(release),"%Y.%m.%d.%H%M%S",&tm);
+        std::snprintf(release+std::strlen(release),sizeof(release)-std::strlen(release),"%03d",int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()%1000));}
+        // The licenses part holds what goes under Licenses/: each asset library's texts in a folder named by its ID.
+        if(fs::exists(stage/"Licenses")){fs::create_directories(parts);fs::rename(stage/"Licenses",parts/"licenses");}
+        partJson.push_back("{\"kind\":\"library\",\"role\":\"required\",\"id\":"+quote(package.id)+",\"version\":"+quote(release)+",\"name\":"+quote(package.name)+","+placeholder()+",\"items\":["+items(package.items)+"]}");
+        folders.push_back(stage);
+        // A plugin's source as its package named it (source.json): {url, revision}; empty when it has none.
+        const auto sourceOf=[](const fs::path& folder){std::pair<std::string,std::string> out;std::error_code e;
+            if(fs::exists(folder/"source.json",e)){const auto bytes=state_files::read(folder/"source.json",8192);const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+                if(doc)try{out={text(field(doc.get(),"url")),text(field(doc.get(),"revision"))};}catch(const std::exception&){}}
+            return out;};
+        // A set of license expressions as one: joined by AND, each in parentheses when it has a space.
+        const auto andOf=[](const std::set<std::string>& terms){std::string out;for(const auto& l:terms)out+=(out.empty()?"":" AND ")+(l.find(' ')!=std::string::npos?"("+l+")":l);return out;};
+        for(const auto& [key2,b]:builds){
+            // A build part's terms are its plugins' (their packages'): the licenses, and the sources they name. Copyleft needs its one source (their §6); a build under no copyleft, or with no license, exports without one.
+            std::set<std::string> terms;std::set<std::pair<std::string,std::string>> sources;
+            for(const auto& x:b.second){const auto folder=storeFolder(x.format,x.id,x.version);const auto license=storedIdentity(folder).license;terms.insert(license.empty()?"NOASSERTION":license);if(const auto s=sourceOf(folder);!s.first.empty())sources.insert(s);
+                // Its notices go with it (the licenses part, under its ID), as a copyleft build's must (their §6).
+                std::error_code ec;if(fs::is_directory(folder/"Licenses",ec)){fs::create_directories(parts/"licenses"/x.id);fs::copy(folder/"Licenses",parts/"licenses"/x.id,fs::copy_options::recursive|fs::copy_options::overwrite_existing);}}
+            const auto license=andOf(terms);
+            if(copyleft(license) && sources.size()!=1)
+                throw std::runtime_error(b.second.front().name+(sources.size()>1?" has builds from two sources in one part":" is under "+license+" and has no source")+"; an export carries each copyleft build with its source");
+            const auto [url,revision]=sources.empty()?std::pair<std::string,std::string>{}:*sources.begin();
+            std::string list;
+            for(const auto& x:b.second)list+=std::string(list.empty()?"":",")+"{\"format\":"+quote(x.format)+",\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"path\":"+quote(fs::directory_iterator(b.first)->path().filename().string())+
+                                              ",\"sha256\":"+quote(key2.second)+",\"signatures\":"+signatures(x.signatures)+'}';
+            partJson.push_back("{\"kind\":\"build\",\"role\":\"required\",\"platform\":"+quote(key2.first)+",\"license\":"+quote(license)+(url.empty()?std::string():",\"source\":{\"url\":"+quote(url)+",\"revision\":"+quote(revision)+"}")+","+placeholder()+",\"builds\":["+list+"]}");
+            folders.push_back(b.first);
+        }
+        // The packages its plugins came from, recorded (dependencies.packages), with the required libraries they installed.
+        std::string dependencies;std::set<std::string> sources,carried;
+        for(const auto& [format,id,version,name]:plugins)for(const auto& [source,listings]:packagesHolding(format,id,version)){
+            if(!sources.insert(source.id).second)continue;
+            dependencies+=std::string(dependencies.empty()?"":",")+"{\"id\":"+quote(source.id)+",\"version\":"+quote(source.version)+(source.repository.rfind("https://",0)==0?",\"repository\":"+quote(source.repository):"")+'}';
+            for(size_t n=0;n<source.parts.size();++n){
+                const auto& q=source.parts[n];
+                if(q.kind!="library" || q.role!="required" || !carried.insert(q.id).second)continue;
+                // Carried as published (RFC 0050, "Exports"): every file its kept listing names, found here by its hash, so its
+                // listing is the source package's and a device that has it leaves it as it is. One that cannot be made so stays out.
+                const auto listing=n<listings.size()?listings[n]:std::string();
+                const auto to=parts/("library-"+std::to_string(carried.size()));
+                std::string missing=listing.empty()?"its listing is not kept here":"";
+                std::vector<Package::Item> held;
+                try{
+                    if(missing.empty()){
+                        const auto bytes=state_files::read(dataHome()/"Parts"/(listing+".json"),64u<<20);
+                        const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+                        for(auto f:array(field(doc.get(),"files"),1u<<20)){
+                            const auto path=text(field(f,"path")),sha=text(field(f,"sha256"));
+                            const auto out=to/path;
+                            fs::create_directories(out.parent_path());
+                            std::error_code e;
+                            for(const auto& from:{library().libraries()/q.id/path,dataHome()/path})
+                                if(!fs::exists(out,e) && fs::is_regular_file(from,e) && assets::sha256File(from)==sha)fs::copy_file(from,out);
+                            const auto top=path.substr(0,path.find('/')),file=path.substr(path.find('/')+1);
+                            for(const char* handler:{"sample","waveform"})
+                                if(const auto t=handlerType(handler);!fs::exists(out,e) && t && t->folder==top && file.ends_with(t->extensions.at(0))){
+                                    const auto content=file.substr(0,file.size()-t->extensions.at(0).size());
+                                    try{if(std::string(handler)=="sample")assets_.samples().exportSample(content,out);else fs::copy_file(assets_.waveforms().path(content),out);}catch(const std::exception&){}
+                                    if(fs::exists(out,e) && assets::sha256File(out)!=sha)fs::remove(out,e);
+                                }
+                            if(!fs::exists(out,e)){missing=path+" is not here as published";break;}
+                        }
+                        const auto installed=state_files::read(library().libraries()/q.id/"library.json",maxManifestBytes);
+                        const std::unique_ptr<json_value_s,decltype(&std::free)> lib{json_parse(installed.data(),installed.size()),&std::free};
+                        for(auto i:array(field(lib.get(),"items"),1u<<20)){Package::Item item{text(field(i,"kind")),text(field(i,"id")),text(field(i,"name")),text(field(i,"path"))};
+                            for(auto s:array(field(i,"signatures"),64))item.signatures.push_back({text(field(s,"key")),text(field(s,"signature"))});held.push_back(item);}
+                    }
+                }catch(const std::exception& x){missing=x.what();}
+                if(!missing.empty()){std::error_code e;fs::remove_all(to,e);notes.push_back(q.name+" ("+q.id+") was left out: "+missing+"; it comes with "+source.name+" from its repository");continue;}
+                partJson.push_back("{\"kind\":\"library\",\"role\":\"required\",\"id\":"+quote(q.id)+",\"version\":"+quote(q.version)+",\"name\":"+quote(q.name)+","+placeholder()+",\"items\":["+items(held)+"]}");
+                folders.push_back(to);
+            }
+        }
+        std::string pluginJson;
+        for(const auto& [format,id,version,name]:plugins){
+            std::string needs;std::ifstream in(storeFolder(format,id,version)/"assets.tsv");std::string line;
+            while(std::getline(in,line))if(const auto tab=line.find('\t');tab!=std::string::npos)needs+=std::string(needs.empty()?"":",")+"{\"id\":"+quote(line.substr(0,tab))+",\"version\":"+quote(line.substr(tab+1))+'}';
+            pluginJson+=std::string(pluginJson.empty()?"":",")+"{\"format\":"+quote(format)+",\"id\":"+quote(id)+",\"version\":"+quote(version)+",\"name\":"+quote(name)+(needs.empty()?"":",\"assets\":["+needs+"]")+'}';
+        }
+        // The builds' terms: each plugin's license as its package recorded it (unknown: NOASSERTION), its license texts in
+        // the licenses part, and where its source is when they all name one.
+        std::set<std::string> licenses,sourcesSeen;
+        for(const auto& [format,id,version,name]:plugins){
+            const auto folder=storeFolder(format,id,version);
+            const auto license=storedIdentity(folder).license;
+            licenses.insert(license.empty()?"NOASSERTION":license);
+            std::error_code e;
+            if(fs::is_directory(folder/"Licenses",e)){fs::create_directories(parts/"licenses");fs::copy(folder/"Licenses",parts/"licenses"/id,fs::copy_options::recursive|fs::copy_options::skip_existing);}
+            if(fs::exists(folder/"source.json",e)){const auto bytes=state_files::read(folder/"source.json",8192);sourcesSeen.insert(std::string(bytes.begin(),bytes.end()));}
+        }
+        if(fs::exists(parts/"licenses") && std::none_of(partJson.begin(),partJson.end(),[](const auto& j){return j.find("\"kind\":\"licenses\"")!=std::string::npos;}))
+            {partJson.push_back("{\"kind\":\"licenses\",\"role\":\"required\","+placeholder()+'}');folders.push_back(parts/"licenses");}
+        const auto license=andOf(licenses);
+        std::string source;
+        if(sourcesSeen.size()==1){const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(sourcesSeen.begin()->data(),sourcesSeen.begin()->size()),&std::free};
+            if(doc)try{source=",\"source\":{\"url\":"+quote(text(field(doc.get(),"url")))+",\"revision\":"+quote(text(field(doc.get(),"revision")))+'}';}catch(const std::exception&){}}
+        std::string all;for(const auto& j:partJson)all+=(all.empty()?"":",")+j;
+        const auto manifest="{\"format\":\"oscairn.package\",\"version\":4,\"id\":"+quote(package.id)+",\"name\":"+quote(package.name)+",\"release\":"+quote(release)+
+                            (license.empty()?std::string():",\"license\":"+quote(license))+source+
+                            (dependencies.empty()?std::string():",\"dependencies\":{\"packages\":["+dependencies+"]}")+",\"plugins\":["+pluginJson+"],\"parts\":["+all+"]}";
+        try{writePackage4(archive,manifest,folders,sign.archive?&*key:nullptr);}catch(...){std::error_code e;fs::remove_all(parts,e);throw;}
+        std::error_code e;fs::remove_all(parts,e);
     }catch(...){std::error_code ignored;fs::remove_all(stage,ignored);throw;}
     std::error_code ignored;fs::remove_all(stage,ignored);
     return notes;
@@ -2646,7 +2769,10 @@ Control::Archive Session::archiveContents(const std::string& file) {
     // A package with parts (RFC 0050): its parts, which are here, and the code of the builds that are.
     if(const auto p4=openPackage4(file)){
         const auto& p=*p4;
-        Archive out{p.id,p.name,"package",{},{},judge("archive",p.signature.key.empty()?std::vector<signing::Signature>{}:std::vector<signing::Signature>{p.signature}),p.license,p.sourceUrl,p.sourceRevision,4,p.release,{}};
+        // An export's kind is its item's, as version 3 said (the item is first and its ID is the package's); any other package's "package".
+        std::string kind="package";
+        for(const auto& part:p.parts)if(part.kind=="library" && part.id==p.id && !part.items.empty() && part.items[0].id==p.id)kind=part.items[0].kind;
+        Archive out{p.id,p.name,kind,{},{},judge("archive",p.signature.key.empty()?std::vector<signing::Signature>{}:std::vector<signing::Signature>{p.signature}),p.license,p.sourceUrl,p.sourceRevision,4,p.release,{}};
         for(const auto& part:p.parts){
             const bool here=part.root!="-";
             out.parts.push_back({part.kind,part.optional?"optional":"required",part.id,part.version,part.name,part.platform,uint32_t(part.items.size()),0,part.installed,here});
@@ -2839,7 +2965,13 @@ Control::Installed Session::installUnpacked(const Package& p,const fs::path& int
                 if(revoked.count({plugin.id,build.path}))continue;
                 // A bundle that holds several plugins is copied for each but the last, which takes it.
                 const bool later=std::any_of(p.plugins.begin(),p.plugins.end(),[&](const auto& q){return &q>&plugin && std::any_of(q.builds.begin(),q.builds.end(),[&](const auto& b){return b.path==build.path;});});
-                storeBuild(plugin.format,plugin.id,plugin.version,plugin.name,build.platform,into/build.path,build.signatures,!later,pluginPackage?p.license:std::string(),build.cpu,build.memory);
+                storeBuild(plugin.format,plugin.id,plugin.version,plugin.name,build.platform,into/build.path,build.signatures,!later,pluginPackage?(build.license.empty()?p.license:build.license):std::string(),build.cpu,build.memory);
+                // Where its source is (source.json, {url,revision}): the build part's own, else the package's. An export carrying the build names it (RFC 0050, "Exports").
+                const bool own=!build.sourceUrl.empty();
+                if(pluginPackage && !(own?build.sourceUrl:p.sourceUrl).empty()){
+                    const auto json="{\"url\":"+quote(own?build.sourceUrl:p.sourceUrl)+",\"revision\":"+quote(own?build.sourceRevision:p.sourceRevision)+"}\n";
+                    state_files::write(storeFolder(plugin.format,plugin.id,plugin.version)/"source.json",json.data(),json.size());
+                }
             }
             // The publisher's claim (RFC 0043), kept only from an archive signed whole by a key that
             // also signed this plugin's builds in it and a build that is in the store now (one already
@@ -3043,7 +3175,7 @@ void refuseDependents(Session& s,const std::string& id,const std::string& versio
     if(p==all.end())return; // not installed as a package: nothing names it
     std::string list;size_t n=0;
     for(const auto& d:s.packageRemoval(id,p->version).dependents)
-        if(d.kind=="library" || d.kind=="plugin" || d.kind=="asset"){list+=(list.empty()?"":", ")+d.id+(d.version.empty()?"":" "+d.version);++n;}
+        if(d.kind=="library" || d.kind=="plugin" || d.kind=="asset" || d.kind=="package"){list+=(list.empty()?"":", ")+d.id+(d.version.empty()?"":" "+d.version);++n;}
     if(n)bad(id+" is needed by "+list+"; remove "+(n==1?"it":"them")+" first");
 }
 }
@@ -3183,7 +3315,7 @@ std::string recordedListing(const std::vector<Recorded>& all,const std::string& 
 }
 }
 
-Control::Installed Session::installParts(const Package4& p,StagedParts& staged,bool asLibrary,const std::vector<std::string>& chosen,const std::vector<std::string>& optional,bool acceptUnsignedCode,bool checkOnly,bool replace,const std::optional<std::string>& recordAs) {
+Control::Installed Session::installParts(const Package4& p,StagedParts& staged,bool asLibraryOwn,const std::vector<std::string>& chosen,const std::vector<std::string>& optional,bool acceptUnsignedCode,bool checkOnly,bool replace,const std::optional<std::string>& recordAs) {
     Installed out;
     std::vector<Recorded> records;
     {std::lock_guard lock(recordedMutex);records=readRecorded();}
@@ -3221,9 +3353,10 @@ Control::Installed Session::installParts(const Package4& p,StagedParts& staged,b
     for(const auto& id:chosen)if(std::none_of(staged.libraries.begin(),staged.libraries.end(),[&](const auto& u){const auto& i=p.parts[u.part].items;return std::any_of(i.begin(),i.end(),[&](const auto& x){return x.id==id;});}))
         refuse("no item "+id+" in that package");
     // Its code is judged before anything goes in (RFC 0006): unknown code refuses the whole package.
+    const auto decided=out.notes;
     if(staged.plugins)add(installUnpacked(staged.plugins->package,staged.plugins->into,false,{},acceptUnsignedCode,false,true,false,replace));
     if(checkOnly)return out;
-    out.code.clear(); // judged again as each build goes in; the notes above stay
+    out.code.clear();out.notes=decided; // judged again as each build goes in
     // An update is all or nothing (#220): each folder it changes is kept aside first, large files as hard links (every
     // writer here replaces those by rename), and put back with packages.json if any step fails, so the device is on the old version whole.
     // What this call adds fresh is removed instead.
@@ -3281,6 +3414,9 @@ Control::Installed Session::installParts(const Package4& p,StagedParts& staged,b
         // Required libraries, then the optional ones chosen (stageParts keeps the manifest's order; the roles sort them here).
         std::stable_sort(librariesToInstall.begin(),librariesToInstall.end(),[&](const auto& a,const auto& b){return !p.parts[a.first->part].optional && p.parts[b.first->part].optional;});
         for(auto& [u,items]:librariesToInstall){
+            // The package's own library (an export's items) goes where the user chose; one it carries from another package
+            // (an init library) is that package's, locked.
+            const bool asLibrary=asLibraryOwn || u->package.id!=p.id;
             const auto root=library().libraries()/u->package.id;
             if(asLibrary && !fs::exists(root))undo.push_back([this,root]{std::error_code e;fs::remove_all(root,e);});
             else if(asLibrary)keep(root);
@@ -3346,6 +3482,18 @@ std::vector<std::string> Session::heldListings() {
                         q.kind=="build"?q.platform==platform() && std::all_of(r.plugins.begin(),r.plugins.end(),[](const auto& p){return !storedPlugin(std::get<0>(p),std::get<1>(p),std::get<2>(p)).empty();}):
                         false; // a licenses part goes beside each new build, so it is always read
         if(here && !r.listings[i].empty())out.push_back(r.listings[i]);
+    }
+    return out;
+}
+
+std::vector<std::pair<Control::InstalledPackage,std::vector<std::string>>> Session::packagesHolding(const std::string& format,const std::string& id,const std::string& version) {
+    const auto libraries=library().installed();
+    std::vector<std::pair<InstalledPackage,std::vector<std::string>>> out;
+    std::lock_guard lock(recordedMutex);
+    for(const auto& r:readRecorded()){
+        // An export installed here holds builds too, but it is no plugin's source: its own library part has its ID.
+        if(std::any_of(r.package.parts.begin(),r.package.parts.end(),[&](const auto& q){return q.kind=="library" && q.id==r.package.id;}))continue;
+        if((r.package.kind=="package" || r.package.kind=="plugin") && present(r,libraries,assets_) && std::count(r.plugins.begin(),r.plugins.end(),std::make_tuple(format,id,version)))out.push_back({r.package,r.listings});
     }
     return out;
 }
@@ -3727,7 +3875,7 @@ std::vector<Control::PackagePart> Session::uninstallPackage(const std::string& i
     for(const auto& d:removal.dependents){
         if(d.kind=="open")bad("the open Performance uses "+name+"; remove it from the Performance or open another first");
         if(d.kind=="warm")bad("an instance of "+name+" is kept warm for the next Performance change; let it go first (memory.release)");
-        list+=(list.empty()?"":", ")+(d.kind=="own"?std::to_string(d.items)+" of your own":d.name+(d.kind=="library"?d.items?" ("+std::to_string(d.items)+(d.items==1?" item)":" items)"):"":d.version.empty()?"":" "+d.version));
+        list+=(list.empty()?"":", ")+(d.kind=="own"?std::to_string(d.items)+" of your own":d.name+((d.kind=="library" || d.kind=="package") && d.items?" ("+std::to_string(d.items)+(d.items==1?" item)":" items)"):d.kind=="library" || d.version.empty()?"":" "+d.version));
     }
     if(!list.empty() && !evenIfUsed)bad(name+" is used by "+list+"; nothing was removed");
     std::vector<Recorded> records;
@@ -3741,10 +3889,14 @@ std::vector<Control::PackagePart> Session::uninstallPackage(const std::string& i
             else if(p.kind=="package"){
                 // Its libraries and builds go; each asset library it carries goes too unless another package carries it or a root uses it (RFC 0050).
                 {std::lock_guard lock(recordedMutex);auto all=readRecorded();std::erase_if(all,[&](const auto& x){return x.package.id==p.id && x.package.kind=="package";});writeRecorded(all);}
-                for(const auto& q:p.parts)if(q.kind=="library"){std::error_code e;fs::remove_all(library().libraries()/q.id,e);}
+                // What another installed package holds too (an export and the package it came from) stays.
+                auto heldElsewhere=[&](auto&& holds){return std::any_of(records.begin(),records.end(),[&](const Recorded& r){return r.package.id!=p.id && holds(r);});};
+                for(const auto& q:p.parts)if(q.kind=="library" && !heldElsewhere([&](const Recorded& r){return std::any_of(r.package.parts.begin(),r.package.parts.end(),[&](const auto& x){return x.kind=="library" && x.id==q.id;});}))
+                    {std::error_code e;fs::remove_all(library().libraries()/q.id,e);}
                 library().rescan();library().forgetOrphans();
                 for(const auto& r:records)if(r.package.id==p.id && r.package.kind=="package")
-                    for(const auto& [f,i,v]:r.plugins)if(storedIdentity(storeFolder(f,i,v)).id==i)removePlugin(f,i,v,{},anyway);
+                    for(const auto& [f,i,v]:r.plugins)
+                        if(storedIdentity(storeFolder(f,i,v)).id==i && !heldElsewhere([&](const Recorded& o){return std::count(o.plugins.begin(),o.plugins.end(),std::make_tuple(f,i,v))>0;}))removePlugin(f,i,v,{},anyway);
                 for(const auto& q:p.parts)if(q.kind=="assets" && !assets_.libraryVersion(q.id).empty())
                     try{uninstallAssetLibrary(q.id,false);}catch(const std::exception&){} // still used or carried: kept
             }

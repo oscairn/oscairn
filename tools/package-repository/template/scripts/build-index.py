@@ -571,7 +571,8 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
         into["size"] += size["size"]
         into["installed"] += size["installed"]
         if p["kind"] in ("assets", "library"):
-            index_parts.append({"kind": p["kind"], "role": p["role"], "id": p["id"], "version": p["version"], **({"items": len(p["items"])} if p["kind"] == "library" else {}), **size})
+            index_parts.append({"kind": p["kind"], "role": p["role"], "id": p["id"], "version": p["version"], **({"items": len(p["items"])} if p["kind"] == "library" else {}),
+                                **{k: p[k] for k in ("license", "source") if k in p}, **size})  # a part's own license and source, as its manifest names them
     for plugin in plugins:
         types[plugin["format"]] = types.get(plugin["format"], 0) + 1
     r["name"] = manifest["name"]

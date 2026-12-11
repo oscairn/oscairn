@@ -149,6 +149,18 @@ struct Spec {
     sound_changes: Vec<(String, String)>,
     assets: Vec<(String, String, String, PathBuf)>,
     libraries: Vec<(String, String, String, PathBuf, bool)>,
+    part_licenses: Vec<(String, String)>,         // selector, license
+    part_sources: Vec<(String, String, String)>,  // selector, url, revision
+}
+
+/// A part's selector for --part-license and --part-source: build:<platform>, assets:<ID> or library:<ID>.
+fn selector(p: &Part) -> String {
+    match p.kind {
+        Kind::Build => format!("build:{}", p.platform),
+        Kind::Assets => format!("assets:{}", p.id),
+        Kind::Library => format!("library:{}", p.id),
+        Kind::Licenses => String::new(),
+    }
 }
 
 /// Reads the options every package command shares; returns the arguments left, or None for a usage error.
@@ -166,7 +178,8 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
         }
         let n = match flag.as_str() {
             "--allow-outside-libraries" | "--optional" => 0,
-            "--source" | "--package-dependency" | "--plugin" | "--asset-dependency" | "--opens-state-from" | "--sound-changes" => 2,
+            "--source" | "--package-dependency" | "--plugin" | "--asset-dependency" | "--opens-state-from" | "--sound-changes" | "--part-license" => 2,
+            "--part-source" => 3,
             "--estimate" => 3,
             "--assets" => 4,
             "--library" => 4,
@@ -198,6 +211,8 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
             }
             "--opens-state-from" => spec.opens_from.push((at(0), at(1))),
             "--sound-changes" => spec.sound_changes.push((at(0), at(1))),
+            "--part-license" => spec.part_licenses.push((at(0), at(1))),
+            "--part-source" => spec.part_sources.push((at(0), at(1), at(2))),
             "--assets" => spec.assets.push((at(0), at(1), at(2), at(3).into())),
             "--library" => spec.libraries.push((at(0), at(1), at(2), at(3).into(), false)),
             "--optional" => match spec.libraries.last_mut() {
@@ -245,6 +260,8 @@ fn empty_part(kind: Kind) -> Part {
         version: String::new(),
         name: String::new(),
         license: String::new(),
+        source_url: String::new(),
+        source_revision: String::new(),
         builds: Vec::new(),
         items: Vec::new(),
     }
@@ -375,6 +392,21 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
         }
         m.parts.push(empty_part(Kind::Licenses));
         folders.push(folder);
+    }
+    // A part's own license and source (RFC 0050): each named part must exist, and the read back below checks them.
+    for key in spec.part_licenses.iter().map(|x| &x.0).chain(spec.part_sources.iter().map(|x| &x.0)) {
+        if !m.parts.iter().any(|p| &selector(p) == key) {
+            return Err(fail(format!("--part-license or --part-source names no part: {key}")));
+        }
+    }
+    for part in m.parts.iter_mut() {
+        let key = selector(part);
+        if let Some((_, license)) = spec.part_licenses.iter().find(|x| x.0 == key) {
+            part.license = license.clone();
+        }
+        if let Some((_, url, revision)) = spec.part_sources.iter().find(|x| x.0 == key) {
+            (part.source_url, part.source_revision) = (url.clone(), revision.clone());
+        }
     }
     write(out, &m, &folders, spec.key.as_ref())?;
     // Read back whole, every part, as a device and the repository read it.
@@ -536,7 +568,7 @@ fn run(args: &[String]) -> Result<Option<()>> {
         }
         "verify" => verify_command(args),
         "package" => {
-            let extra: Vec<&str> = claims.iter().copied().chain(["--id", "--name", "--release", "--build", "--assets", "--library", "--optional"]).collect();
+            let extra: Vec<&str> = claims.iter().copied().chain(["--id", "--name", "--release", "--build", "--assets", "--library", "--optional", "--part-license", "--part-source"]).collect();
             let Some(rest) = options(args, &mut spec, &extra)? else { return Ok(None) };
             let [out] = rest.as_slice() else { return Ok(None) };
             pack(Path::new(out), spec).map(Some)

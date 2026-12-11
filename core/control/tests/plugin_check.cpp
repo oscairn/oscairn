@@ -217,7 +217,11 @@ std::vector<float> installAndOpen(const fs::path& archive, const fs::path& home,
     Session b(rate, block, {}, stereoIn);
     midiOutput(b);
     const auto installed = b.installArchive(archive.string(), false, {}, true); // the plugin under test is likely unsigned (RFC 0006)
-    check(installed.notes.empty(), "installs with nothing to report");
+    // An export names the package its plugin came from (RFC 0050, dependencies.packages); a fresh device says it lacks that
+    // package, which it can install later. Anything else said is a problem.
+    std::vector<std::string> said;
+    for(const auto& n : installed.notes) if(n.find("needs the package") == std::string::npos) said.push_back(n);
+    check(said.empty(), "installs with nothing to report" + (said.empty() ? std::string() : ": " + said[0]));
     Control::LibraryQuery q; q.kind = "performance";
     const auto item = b.libraryQuery(q).items.at(0);
     if(!plugin.empty())

@@ -88,6 +88,16 @@
               "kind": { "const": "build" },
               "role": { "const": "required" },
               "platform": { "$ref": "#/$defs/platform" },
+              "license": { "type": "string", "maxLength": 256, "description": "This build's own SPDX expression; absent: the manifest's." },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url", "revision"],
+                "properties": {
+                  "url": { "type": "string", "pattern": "^https://[^\\s\\u007f]+$", "maxLength": 2048 },
+                  "revision": { "type": "string", "pattern": "^[^\\s\\u007f]+$", "maxLength": 128 }
+                }
+              },
               "listing": { "$ref": "#/$defs/listing" },
               "installed": { "$ref": "#/$defs/installed" },
               "builds": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/build" } }
@@ -104,6 +114,15 @@
               "version": { "$ref": "#/$defs/plainId" },
               "name": { "type": "string", "maxLength": 128 },
               "license": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url", "revision"],
+                "properties": {
+                  "url": { "type": "string", "pattern": "^https://[^\\s\\u007f]+$", "maxLength": 2048 },
+                  "revision": { "type": "string", "pattern": "^[^\\s\\u007f]+$", "maxLength": 128 }
+                }
+              },
               "listing": { "$ref": "#/$defs/listing" },
               "installed": { "$ref": "#/$defs/installed" }
             }
@@ -118,6 +137,16 @@
               "id": { "$ref": "#/$defs/plainId" },
               "version": { "$ref": "#/$defs/plainId" },
               "name": { "type": "string", "maxLength": 128 },
+              "license": { "type": "string", "maxLength": 256, "description": "Its own SPDX expression; absent: none (the manifest's does not apply to a library)." },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["url", "revision"],
+                "properties": {
+                  "url": { "type": "string", "pattern": "^https://[^\\s\\u007f]+$", "maxLength": 2048 },
+                  "revision": { "type": "string", "pattern": "^[^\\s\\u007f]+$", "maxLength": 128 }
+                }
+              },
               "listing": { "$ref": "#/$defs/listing" },
               "installed": { "$ref": "#/$defs/installed" },
               "items": { "type": "array", "items": { "$ref": "#/$defs/item" } }

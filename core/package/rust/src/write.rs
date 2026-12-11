@@ -155,8 +155,11 @@ fn part_json(p: &Part) -> Json {
     if matches!(p.kind, Kind::Assets | Kind::Library) {
         o.extend([("id", s(&p.id)), ("version", s(&p.version)), ("name", s(&p.name))]);
     }
-    if p.kind == Kind::Assets {
+    if !p.license.is_empty() {
         o.push(("license", s(&p.license)));
+    }
+    if !p.source_url.is_empty() {
+        o.push(("source", Json::Obj(vec![("url", s(&p.source_url)), ("revision", s(&p.source_revision))])));
     }
     o.push(("listing", Json::Obj(vec![("sha256", s(&p.listing)), ("size", Json::Num(p.listing_size))])));
     o.push(("installed", Json::Num(p.installed)));
@@ -378,4 +381,33 @@ pub fn write(out: &Path, m: &Manifest, folders: &[PathBuf], key: Option<&Key>) -
 pub fn signature_json(key: &Key, manifest: &[u8]) -> String {
     let sig = key.sign(&crate::signing::archive_message(manifest));
     Json::Obj(vec![("key", s(&sig.key)), ("signature", s(&sig.signature))]).text() + "\n"
+}
+
+/// Signs a `.olib` whole again (RFC 0050, "Signing and verification"): the same manifest and blobs, each checked as it is
+/// copied, and library.sig by `key` in place of any there. Written beside it and moved in once complete.
+pub fn sign_again(path: &Path, key: &Key) -> Result<()> {
+    let c = crate::container::Container::open(path)?;
+    crate::manifest::Manifest::parse(c.manifest())?;
+    let partial = path.with_file_name(format!(".{}.signing", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let result = (|| {
+        let mut z = Writer::create(&partial)?;
+        let manifest = c.manifest().to_vec();
+        z.add("library.json", manifest.len() as u64, &mut manifest.as_slice()).map_err(io(&partial))?;
+        let text = signature_json(key, &manifest);
+        z.add("library.sig", text.len() as u64, &mut text.as_bytes()).map_err(io(&partial))?;
+        let mut blobs = c.zip_blobs();
+        blobs.sort();
+        for (h, size) in blobs {
+            let mut bytes = Vec::new();
+            c.blob(&h, size, |d| {
+                bytes.extend_from_slice(d);
+                Ok(())
+            })?;
+            z.add(&format!("blobs/{}/{h}", h.get(..2).unwrap_or_default()), size, &mut bytes.as_slice()).map_err(io(&partial))?;
+        }
+        z.finish().map_err(io(&partial))?;
+        fs::rename(&partial, path).map_err(io(path))
+    })();
+    let _ = fs::remove_file(&partial);
+    result
 }

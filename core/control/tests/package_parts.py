@@ -240,8 +240,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         start()
         old, new = temp / 'old.olib', temp / 'new.olib'
         synth = 'org.kick.test.synth'
-        package(old, plugin_id=synth, plugin_version='1.0.0', real=True)
-        package(new, release='2.2.0', plugin_id=synth, plugin_version='1.0.0', real=True, voicings='{"drawbars":"000000088"}', voicings_version='1.0.1',
+        package(old, plugin_id=synth, plugin_version='1', real=True)  # the fixture says it is version 1
+        package(new, release='2.2.0', plugin_id=synth, plugin_version='1', real=True, voicings='{"drawbars":"000000088"}', voicings_version='1.0.1',
                 init=lambda f: (item(f, 'sound', 'init', 'Init renamed'), item(f, 'sound', 'second', 'Second')))
         rpc('library.install', {'file': str(old), 'asLibrary': True})
 
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
             return out
 
         before = state()
-        build = home / 'Plugins' / 'clap' / f'{synth}@1.0.0' / here / 'Organ.clap'
+        build = home / 'Plugins' / 'clap' / f'{synth}@1' / here / 'Organ.clap'
         for fault in ('assets', 'builds', 'libraries', 'record'):
             start(fault, same_home=True)
             error = rpc('library.install', {'file': str(new), 'asLibrary': True}, expect_error=True)
@@ -273,6 +273,45 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         rpc('library.install', {'file': str(new), 'asLibrary': True})
         check(installed()['com.example.organ']['version'] == '2.2.0' and asset_libraries() == {'com.example.organ.voicings': '1.0.1'} and
               (home / 'Libraries' / 'com.example.organ.init' / 'Sounds' / 'Second').is_dir(), 'with no failure, the update installs')
+
+        # Exports (RFC 0050, "Exports"): a Performance playing the package's plugin, exported: its own library, the plugin's
+        # builds, the package's init library as published, and never its examples or its asset library.
+        node = rpc('graph.add', {'path': str(build), 'pluginId': synth, 'name': 'keys'})['node']
+        rpc('graph.commit')
+        song = rpc('library.save', {'name': 'Song'})['id']
+        export = temp / 'Song.olib'
+        notes = rpc('library.export', {'id': song, 'file': str(export)})['notes']
+        rpc('graph.remove', {'node': node})
+        rpc('graph.commit')
+        contents = rpc('library.contents', {'file': str(export)})
+        manifest = json.loads(zipfile.ZipFile(export).read('library.json'))
+        # The server's own plugin plays in the open Performance too: its build goes as well; the package's are what is checked here.
+        kinds = sorted((q['kind'], q.get('id') or q.get('platform')) for q in manifest['parts'] if q['kind'] != 'build' or q['builds'][0]['id'] == synth)
+        source = json.loads(zipfile.ZipFile(new).read('library.json'))
+        init_listing = {q['id']: q['listing']['sha256'] for q in source['parts'] if q['kind'] == 'library'}['com.example.organ.init']
+        check(contents['format'] == 4 and contents['kind'] == 'performance' and
+              kinds == sorted([('library', song), ('library', 'com.example.organ.init'), ('build', here), ('build', other), ('licenses', None)]),
+              'an export carries its items, the plugin\'s builds, the init library and the licenses, no examples or asset library: ' + json.dumps(kinds) + json.dumps(notes))
+        check(any(q['kind'] == 'library' and q['id'] == 'com.example.organ.init' and q['listing']['sha256'] == init_listing for q in manifest['parts']),
+              'the init library goes as published: its listing is the package\'s')
+        check(manifest['dependencies']['packages'] == [{'id': 'com.example.organ', 'version': '2.2.0'}], 'it names the package it came from: ' + json.dumps(manifest.get('dependencies')))
+        listed = {q['platform']: q['listing']['sha256'] for q in source['parts'] if q['kind'] == 'build'}
+        check(all(q['listing']['sha256'] == listed[q['platform']] for q in manifest['parts'] if q['kind'] == 'build' and q['builds'][0]['id'] == synth), 'its build parts are the package\'s, listing for listing')
+        # Where the package is installed: only the items go in; the build and the init library are left as they are.
+        start()
+        rpc('library.install', {'file': str(new), 'asLibrary': True})
+        result = rpc('library.install', {'file': str(export), 'asLibrary': False, 'acceptUnsignedCode': True})  # the server's own synth is unsigned
+        check(result['added'] == 1 and all(c['name'] != 'Example Organ' for c in result['code']) and not [n for n in result['notes'] if 'one version has one set of files' in n],
+              'on a device with the package, an export adds only its items: ' + json.dumps(result))
+        # Where it is not: the plugin's build and the init library come with it, locked, and the Performance plays.
+        start()
+        result = rpc('library.install', {'file': str(export), 'asLibrary': False, 'acceptUnsignedCode': True})
+        build_b = home / 'Plugins' / 'clap' / f'{synth}@1' / here / 'Organ.clap'
+        check(result['added'] >= 1 and build_b.is_file() and libraries() == ['com.example.organ.init'] and asset_libraries() == {},
+              'on a fresh device, an export brings the plugin\'s build and the init library, no asset library: ' + json.dumps(result) + json.dumps(libraries()))
+        rpc('library.load', {'id': next(i['id'] for i in rpc('library.query', {'kind': 'performance'})['items'])})
+        played = rpc('notes.send', {'on': True, 'key': 60})['accepted'] and rpc('notes.send', {'on': False, 'key': 60})['accepted']
+        check(played and rpc('session.status')['failures'] == [], 'and its Performance loads and plays there')
 
         # From a repository (index version 2): the optional part chosen off, then added.
         repo = temp / 'repository'

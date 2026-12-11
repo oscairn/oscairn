@@ -93,7 +93,7 @@ impl Facts {
         // SAFETY: as above.
         unsafe { (self.channels)(self.context, node, outputs) }
     }
-    fn retiring(&self, node: u32) -> bool {
+    pub(crate) fn retiring(&self, node: u32) -> bool {
         // SAFETY: as above.
         unsafe { (self.retiring)(self.context, node) }
     }

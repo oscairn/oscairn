@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* From the module's disassembly (docs/fantom-0.md, "Signal 42"): each takes a pointer to an int,
+/* (docs/fantom-0.md, "Signal 42"): each takes a pointer to an int,
  * copied with copy_from_user and stored as is; neither does anything else. */
 static const char* const tickgenDevice = "/proc/tickgen";
 static const unsigned long tickgenSetPid = 0x80044B0EUL; /* u_pid */

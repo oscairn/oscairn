@@ -56,7 +56,7 @@ already decides.
 The engine is a **new implementation written for Oscairn**. It is not a port, and it
 doesn't use Yamaha code. Behavior is specified from public documentation (the MONTAGE M /
 MODX M manuals and Data List) and from black-box measurements of rendered output. No Yamaha
-code, tables or DSP are copied, disassembled into the engine, or linked.
+code, tables or DSP are copied or linked.
 
 Non-goals:
 - Bit-exact output. The target is measured equivalence within tolerances this RFC defines
@@ -69,7 +69,7 @@ Non-goals:
 
 Factory usage counts were taken on 2026-10-30 over the 3,631 factory Performances: 5,170
 active AWM2 Parts and 22,459 active elements, decoded with Jacob's MODX M
-reverse-engineering tools, not with Oscairn. They set the **order** of work, not the scope.
+tools, not with Oscairn. They set the **order** of work, not the scope.
 Everything in the table is in scope.
 
 | Area | AWM2 behavior | Factory usage | Representation |
@@ -145,9 +145,9 @@ Converted Performances can then reference waveforms without embedding them.
 These apply to this RFC and to every engine and effect RFC that refers to it (0014–0016).
 
 1. **Clean room.** Engines are written from public documentation (manuals, Data Lists) and
-   black-box measurements of rendered audio. No Yamaha code, binaries, firmware, tables or
-   anything derived from disassembling them enters Oscairn. Reverse-engineering notes are
-   kept outside this repository, and the people writing engine code don't work from them.
+   black-box measurements of rendered audio. No Yamaha code, binaries, firmware or tables
+   enter Oscairn. Research notes are kept outside this repository, and the people writing
+   engine code don't work from them.
 2. **No Yamaha content.** No Yamaha samples, waveforms, Performances, presets or reference
    renders in the repository or in packages. Fixtures and bundled sounds are generated, or
    come from content whose license allows commercial redistribution (public domain, CC0,

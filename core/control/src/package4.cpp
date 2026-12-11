@@ -95,6 +95,7 @@ namespace oscairn
                 part.installed = uint64_t(number(detail::member(e, "installed")));
                 part.platform = text(detail::member(e, "platform")); part.id = text(detail::member(e, "id")); part.version = text(detail::member(e, "version"));
                 part.name = text(detail::member(e, "name")); part.license = text(detail::member(e, "license"));
+                if(const V source = detail::member(e, "source")) { part.sourceUrl = text(detail::member(source, "url")); part.sourceRevision = text(detail::member(source, "revision")); }
                 each(detail::member(e, "builds"), [&](V b) {
                     const V estimate = detail::member(b, "estimate");
                     part.builds.push_back({text(detail::member(b, "format")), text(detail::member(b, "id")), text(detail::member(b, "version")), text(detail::member(b, "path")), text(detail::member(b, "sha256")),
@@ -314,7 +315,7 @@ namespace oscairn
                         list.push_back({m->format, m->id, m->version, m->name, {}, {}, m->opensStateFrom, m->soundChanges});
                         at = list.end() - 1;
                     }
-                    at->builds.push_back({part.platform, part.listing + "/" + b.path, b.sha256, b.signatures, b.cpu, b.memory});
+                    at->builds.push_back({part.platform, part.listing + "/" + b.path, b.sha256, b.signatures, b.cpu, b.memory, part.license, part.sourceUrl, part.sourceRevision});
                 }
             }
         }
@@ -407,7 +408,7 @@ namespace oscairn
                         }
                         const auto path = "Plugins/" + b.format + "/" + pluginFolderName(b.id, b.version) + "/" + q.platform + "/" + b.path;
                         if(q.root == "-" || (!into.empty() && !here)) { at->absent.push_back(q.platform); continue; }
-                        at->builds.push_back({q.platform, path, b.sha256, b.signatures, b.cpu, b.memory});
+                        at->builds.push_back({q.platform, path, b.sha256, b.signatures, b.cpu, b.memory, q.license, q.sourceUrl, q.sourceRevision});
                         if(!into.empty())
                         {
                             for(const auto& [file, sha] : q.files) p.files["Plugins/" + b.format + "/" + pluginFolderName(b.id, b.version) + "/" + q.platform + "/" + file] = sha;

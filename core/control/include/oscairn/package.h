@@ -10,6 +10,9 @@
 
 namespace oscairn
 {
+    /// A license expression naming the GPL, LGPL or AGPL, any version (package.cpp).
+    bool copyleft(const std::string& license);
+
     /// A library or an exported Performance as one archive file (RFC 0021, RFC 0006): a zip
     /// holding library.json, the manifest, its items' folders under Performances/ and Sounds/, as
     /// the library keeps them, the samples they use under Assets/, each named by its SHA-256, and
@@ -26,7 +29,8 @@ namespace oscairn
         // memory: its declared estimate (RFC 0025), as oscairn-plugin-check measures it on that
         // platform: its busiest block's share of the block's time and the bytes it holds; 0 for
         // none. A device counts a plugin it has not measured itself at this, not at a default.
-        struct Build { std::string platform, path, sha256; std::vector<signing::Signature> signatures = {}; double cpu = 0; uint64_t memory = 0; };
+        // license, sourceUrl and sourceRevision: the build part's own, empty when it has none (the package's then).
+        struct Build { std::string platform, path, sha256; std::vector<signing::Signature> signatures = {}; double cpu = 0; uint64_t memory = 0; std::string license = {}, sourceUrl = {}, sourceRevision = {}; };
         // absent: the platforms whose builds the manifest lists and the archive leaves out, as an
         // archive made for one device may (RFC 0031); those builds are not in `builds`.
         // opensStateFrom and soundChanges: the publisher's claim (RFC 0043), empty for none: the
@@ -166,7 +170,7 @@ namespace oscairn
         struct Part
         {
             std::string kind; bool optional = false; std::string listing; uint64_t listingSize = 0, installed = 0;
-            std::string platform, id, version, name, license; std::vector<Build> builds; std::vector<Package::Item> items;
+            std::string platform, id, version, name, license, sourceUrl, sourceRevision; std::vector<Build> builds; std::vector<Package::Item> items;
             std::filesystem::path root; std::vector<std::pair<std::string, std::string>> files;
         };
         // Each plugin: assets, the asset libraries it needs (ID and least version); the claim as in version 3.

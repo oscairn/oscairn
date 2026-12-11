@@ -678,11 +678,27 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
         if(fs::exists(stage/"Licenses")){fs::create_directories(parts);fs::rename(stage/"Licenses",parts/"licenses");}
         partJson.push_back("{\"kind\":\"library\",\"role\":\"required\",\"id\":"+quote(package.id)+",\"version\":"+quote(release)+",\"name\":"+quote(package.name)+","+placeholder()+",\"items\":["+items(package.items)+"]}");
         folders.push_back(stage);
+        // A plugin's source as its package named it (source.json): {url, revision}; empty when it has none.
+        const auto sourceOf=[](const fs::path& folder){std::pair<std::string,std::string> out;std::error_code e;
+            if(fs::exists(folder/"source.json",e)){const auto bytes=state_files::read(folder/"source.json",8192);const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+                if(doc)try{out={text(field(doc.get(),"url")),text(field(doc.get(),"revision"))};}catch(const std::exception&){}}
+            return out;};
+        // A set of license expressions as one: joined by AND, each in parentheses when it has a space.
+        const auto andOf=[](const std::set<std::string>& terms){std::string out;for(const auto& l:terms)out+=(out.empty()?"":" AND ")+(l.find(' ')!=std::string::npos?"("+l+")":l);return out;};
         for(const auto& [key2,b]:builds){
+            // A build part's terms are its plugins' (their packages'): the licenses, and the sources they name. Copyleft needs its one source (their §6); a build under no copyleft, or with no license, exports without one.
+            std::set<std::string> terms;std::set<std::pair<std::string,std::string>> sources;
+            for(const auto& x:b.second){const auto folder=storeFolder(x.format,x.id,x.version);const auto license=storedIdentity(folder).license;terms.insert(license.empty()?"NOASSERTION":license);if(const auto s=sourceOf(folder);!s.first.empty())sources.insert(s);
+                // Its notices go with it (the licenses part, under its ID), as a copyleft build's must (their §6).
+                std::error_code ec;if(fs::is_directory(folder/"Licenses",ec)){fs::create_directories(parts/"licenses"/x.id);fs::copy(folder/"Licenses",parts/"licenses"/x.id,fs::copy_options::recursive|fs::copy_options::overwrite_existing);}}
+            const auto license=andOf(terms);
+            if(copyleft(license) && sources.size()!=1)
+                throw std::runtime_error(b.second.front().name+(sources.size()>1?" has builds from two sources in one part":" is under "+license+" and has no source")+"; an export carries each copyleft build with its source");
+            const auto [url,revision]=sources.empty()?std::pair<std::string,std::string>{}:*sources.begin();
             std::string list;
             for(const auto& x:b.second)list+=std::string(list.empty()?"":",")+"{\"format\":"+quote(x.format)+",\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"path\":"+quote(fs::directory_iterator(b.first)->path().filename().string())+
                                               ",\"sha256\":"+quote(key2.second)+",\"signatures\":"+signatures(x.signatures)+'}';
-            partJson.push_back("{\"kind\":\"build\",\"role\":\"required\",\"platform\":"+quote(key2.first)+","+placeholder()+",\"builds\":["+list+"]}");
+            partJson.push_back("{\"kind\":\"build\",\"role\":\"required\",\"platform\":"+quote(key2.first)+",\"license\":"+quote(license)+(url.empty()?std::string():",\"source\":{\"url\":"+quote(url)+",\"revision\":"+quote(revision)+"}")+","+placeholder()+",\"builds\":["+list+"]}");
             folders.push_back(b.first);
         }
         // The packages its plugins came from, recorded (dependencies.packages), with the required libraries they installed.
@@ -749,11 +765,10 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
         }
         if(fs::exists(parts/"licenses") && std::none_of(partJson.begin(),partJson.end(),[](const auto& j){return j.find("\"kind\":\"licenses\"")!=std::string::npos;}))
             {partJson.push_back("{\"kind\":\"licenses\",\"role\":\"required\","+placeholder()+'}');folders.push_back(parts/"licenses");}
-        std::string license;for(const auto& l:licenses)license+=(license.empty()?"":" AND ")+(l.find(' ')!=std::string::npos?"("+l+")":l);
+        const auto license=andOf(licenses);
         std::string source;
         if(sourcesSeen.size()==1){const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(sourcesSeen.begin()->data(),sourcesSeen.begin()->size()),&std::free};
             if(doc)try{source=",\"source\":{\"url\":"+quote(text(field(doc.get(),"url")))+",\"revision\":"+quote(text(field(doc.get(),"revision")))+'}';}catch(const std::exception&){}}
-        // shortcut: one manifest names one source; builds of copyleft plugins from different sources cannot all be named, and such an export is refused (owner question on #541).
         std::string all;for(const auto& j:partJson)all+=(all.empty()?"":",")+j;
         const auto manifest="{\"format\":\"oscairn.package\",\"version\":4,\"id\":"+quote(package.id)+",\"name\":"+quote(package.name)+",\"release\":"+quote(release)+
                             (license.empty()?std::string():",\"license\":"+quote(license))+source+
@@ -2950,7 +2965,13 @@ Control::Installed Session::installUnpacked(const Package& p,const fs::path& int
                 if(revoked.count({plugin.id,build.path}))continue;
                 // A bundle that holds several plugins is copied for each but the last, which takes it.
                 const bool later=std::any_of(p.plugins.begin(),p.plugins.end(),[&](const auto& q){return &q>&plugin && std::any_of(q.builds.begin(),q.builds.end(),[&](const auto& b){return b.path==build.path;});});
-                storeBuild(plugin.format,plugin.id,plugin.version,plugin.name,build.platform,into/build.path,build.signatures,!later,pluginPackage?p.license:std::string(),build.cpu,build.memory);
+                storeBuild(plugin.format,plugin.id,plugin.version,plugin.name,build.platform,into/build.path,build.signatures,!later,pluginPackage?(build.license.empty()?p.license:build.license):std::string(),build.cpu,build.memory);
+                // Where its source is (source.json, {url,revision}): the build part's own, else the package's. An export carrying the build names it (RFC 0050, "Exports").
+                const bool own=!build.sourceUrl.empty();
+                if(pluginPackage && !(own?build.sourceUrl:p.sourceUrl).empty()){
+                    const auto json="{\"url\":"+quote(own?build.sourceUrl:p.sourceUrl)+",\"revision\":"+quote(own?build.sourceRevision:p.sourceRevision)+"}\n";
+                    state_files::write(storeFolder(plugin.format,plugin.id,plugin.version)/"source.json",json.data(),json.size());
+                }
             }
             // The publisher's claim (RFC 0043), kept only from an archive signed whole by a key that
             // also signed this plugin's builds in it and a build that is in the store now (one already
@@ -2972,11 +2993,6 @@ Control::Installed Session::installUnpacked(const Package& p,const fs::path& int
                 std::string needs;for(const auto& d:p.assetDependencies)needs+=d.id+'\t'+d.version+'\n';
                 const auto list=storeFolder(plugin.format,plugin.id,plugin.version)/"assets.tsv";
                 if(needs.empty())fs::remove(list,e);else state_files::write(list,needs.data(),needs.size());
-            }
-            // Where its source is (source.json, {url,revision}): an export carrying the build names it (RFC 0050, "Exports").
-            if(pluginPackage && !p.sourceUrl.empty() && fs::is_directory(storeFolder(plugin.format,plugin.id,plugin.version),e)){
-                const auto text="{\"url\":"+quote(p.sourceUrl)+",\"revision\":"+quote(p.sourceRevision)+"}\n";
-                state_files::write(storeFolder(plugin.format,plugin.id,plugin.version)/"source.json",text.data(),text.size());
             }
             if(pluginPackage && fs::is_directory(into/"Licenses",e) && fs::is_directory(storeFolder(plugin.format,plugin.id,plugin.version),e)){
                 const auto to=storeFolder(plugin.format,plugin.id,plugin.version)/"Licenses";

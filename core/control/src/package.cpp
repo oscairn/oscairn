@@ -22,6 +22,20 @@
 
 namespace oscairn
 {
+    // A license expression naming the GPL, LGPL or AGPL, any version: object code under them
+    // goes with its source, or directions to it (their §6), and its notices.
+    bool copyleft(const std::string& license)
+    {
+        for(size_t at = 0; at < license.size();)
+        {
+            const auto end = std::min(license.find_first_of(" ()", at), license.size());
+            const auto word = license.substr(at, end - at);
+            if(word.rfind("GPL-", 0) == 0 || word.rfind("LGPL-", 0) == 0 || word.rfind("AGPL-", 0) == 0) return true;
+            at = end + 1;
+        }
+        return false;
+    }
+
     namespace
     {
         namespace fs = std::filesystem;
@@ -34,19 +48,6 @@ namespace oscairn
             std::set<std::string> out{"Plugins", "Licenses", "Types"};
             for(const auto& t : itemTypes()) out.insert(t.folder);
             return out;
-        }
-        // A license expression naming the GPL, LGPL or AGPL, any version: object code under them
-        // goes with its source, or directions to it (their §6), and its notices.
-        bool copyleft(const std::string& license)
-        {
-            for(size_t at = 0; at < license.size();)
-            {
-                const auto end = std::min(license.find_first_of(" ()", at), license.size());
-                const auto word = license.substr(at, end - at);
-                if(word.rfind("GPL-", 0) == 0 || word.rfind("LGPL-", 0) == 0 || word.rfind("AGPL-", 0) == 0) return true;
-                at = end + 1;
-            }
-            return false;
         }
         bool licenseRef(const std::string& license) { return license.find("LicenseRef-") != std::string::npos; }
         bool hidden(const fs::path& relative) { for(const auto& part : relative) if(!part.empty() && part.string()[0] == '.') return true; return false; }

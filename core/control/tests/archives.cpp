@@ -64,7 +64,7 @@ namespace
     std::vector<std::string> partEntries(const fs::path& archive, const std::string& pattern);
     std::set<std::string> buildEntries(const fs::path& archive, const std::string& forPlatform)
     {
-        const auto all = partEntries(archive, "\"platform\":\"" + forPlatform + "\",\"listing\":\\{\"sha256\":\"([0-9a-f]{64})\"");
+        const auto all = partEntries(archive, "\"platform\":\"" + forPlatform + "\",(?:\"license\":\"[^\"]*\",)?(?:\"source\":\\{[^}]*\\},)?\"listing\":\\{\"sha256\":\"([0-9a-f]{64})\"");
         return {all.begin(), all.end()};
     }
     // A part's entries, the part found by `pattern` in the manifest (its first group the listing's hash): the listing first.
@@ -753,6 +753,32 @@ int main(int argc, char** argv)
             check(fs::exists(split.parent_path().parent_path() / "Licenses" / "COPYING") && fs::exists(join.parent_path().parent_path() / "Licenses" / "COPYING"), "and the license text beside it");
             s.add("split", split.string(), "org.oscairn.split"); s.add("join", join.string(), "org.oscairn.join"); s.commit();
             check(s.sessionStatus().failures.empty() && s.graphState().topology.nodes.size() == 2, "both load from the store");
+            // A second copyleft plugin, from another repository: a Performance playing both exports each build part with its own source (RFC 0050, "Exports").
+            const auto otherBuild = temp.path / "s-other" / "Kick.clap";
+            fs::create_directories(otherBuild.parent_path());
+            fs::copy_file(fixture, otherBuild);
+            Session probe(48000, 64);
+            probe.add("other", otherBuild.string(), "org.kick.test.synth"); probe.commit();
+            const auto otherVersion = probe.graphState().topology.nodes.at(0).plugin.version;
+            check(run(tool + " build " + shell(author) + " clap org.kick.test.synth " + shell(otherVersion) + " " + platform() + " " + shell(otherBuild)).first == 0, "the other plugin is signed");
+            const auto otherPackage = temp.path / "Other.olib";
+            const auto otherPacked = run(tool + " plugin-package --key " + shell(author) + " --license AGPL-3.0-or-later --license-file " + shell(copying) +
+                                         " --source https://example.com/other 1111111111111111111111111111111111111111 " + shell(otherPackage) + " clap org.kick.test.synth " + shell(otherVersion) + " 'KICK Synth' " +
+                                         platform() + "=" + shell(otherBuild) + " 2>&1");
+            check(otherPacked.first == 0 && s.installArchive(otherPackage.string(), false).code.size() == 1, "a second AGPL plugin package, from another repository: " + otherPacked.second);
+            const auto otherStored = temp.path / "s" / "Plugins" / "clap" / pluginFolderName("org.kick.test.synth", otherVersion);
+            s.add("other", (otherStored / platform() / otherBuild.filename()).string(), "org.kick.test.synth"); s.commit();
+            const auto pair = temp.path / "Pair.olib";
+            s.exportPerformance(pair.string());
+            const auto exported = readPackage(pair, {});
+            const auto sourceOf = [&](const char* id) { for(const auto& p : exported.plugins) if(p.id == id) return p.builds.at(0).sourceUrl + " " + p.builds.at(0).sourceRevision; return std::string("none"); };
+            check(sourceOf("org.oscairn.split") == "https://github.com/oscairn/oscairn 0123456789abcdef0123456789abcdef01234567" &&
+                  sourceOf("org.kick.test.synth") == "https://example.com/other 1111111111111111111111111111111111111111",
+                  "two AGPL plugins from two repositories export, each build part with its own source: " + sourceOf("org.oscairn.split") + " / " + sourceOf("org.kick.test.synth"));
+            // Without its source, a copyleft build part is refused, and no archive is left.
+            fs::remove(otherStored / "source.json");
+            std::string refused; try { s.exportPerformance((temp.path / "Refused.olib").string()); } catch(const std::exception& e) { refused = e.what(); }
+            check(refused.find("has no source") != std::string::npos && !fs::exists(temp.path / "Refused.olib"), "a copyleft build with no source is refused by an export: " + refused);
         }
         // Device V: the plugins in one bundle at their own versions (setBfree's organ and Leslie),
         // each given as <id>@<version>: signed, packed, installed and listed each at its own.

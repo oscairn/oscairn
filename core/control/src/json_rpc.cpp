@@ -2532,10 +2532,11 @@ namespace oscairn
             return false;
         }
         // An ID is a string or an integer in signed 64 bits, as written: no fraction, no exponent (owner, 2026-12-11).
-        // The parser has already refused leading zeros.
+        // The parser has already refused leading zeros. -0 is refused too (owner, 2026-12-11).
         bool integerId( std::string_view n )
         {
             const bool negative = n.starts_with('-');
+            if( n == "-0" ) return false;
             const auto digits = n.substr(negative ? 1 : 0);
             if( digits.empty() || digits.size() > 19 || !std::all_of(digits.begin(),digits.end(),[](char d){ return d >= '0' && d <= '9'; }) ) return false;
             return digits.size() < 19 || digits <= (negative ? "9223372036854775808" : "9223372036854775807");

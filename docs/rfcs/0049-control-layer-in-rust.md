@@ -287,7 +287,7 @@ checks is gone (`RemoteControl`); each drop is named in its PR.
   an object in order so a key given twice is seen and refused, and keeps a number's text, so an ID
   is echoed as written. `serde_json`'s `Value` keeps only the last of two keys and rewrites numbers.
   The owner's rules of 2026-12-11 hold in both layers: a key twice anywhere in a request, and an ID
-  that is not a string or an integer in signed 64 bits, are Invalid Requests. A fuzz differential
+  that is not a string or an integer in signed 64 bits (`-0` included), are Invalid Requests. A fuzz differential
   sends both layers hostile messages. Files the control layer reads may still use `serde_json`.
   The writer must give the C++'s
   bytes: keys in the C++'s order, and numbers as `std::to_chars` writes them, which is not what

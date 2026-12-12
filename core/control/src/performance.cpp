@@ -3343,7 +3343,7 @@ std::vector<std::string> Session::heldListings() {
         const auto& q=r.package.parts[i];
         const bool here=q.kind=="library"?std::any_of(libraries.begin(),libraries.end(),[&](const auto& l){return l.id==q.id;}):
                         q.kind=="assets"?assets_.libraryVersion(q.id)==q.version:
-                        q.kind=="build"?q.platform==platform() && std::all_of(r.plugins.begin(),r.plugins.end(),[](const auto& p){return !storedPlugin(std::get<0>(p),std::get<1>(p),std::get<2>(p)).empty();}):
+                        q.kind=="build"?!r.package.otherBuild && q.platform==platform() && std::all_of(r.plugins.begin(),r.plugins.end(),[](const auto& p){return !storedPlugin(std::get<0>(p),std::get<1>(p),std::get<2>(p)).empty();}):
                         false; // a licenses part goes beside each new build, so it is always read
         if(here && !r.listings[i].empty())out.push_back(r.listings[i]);
     }

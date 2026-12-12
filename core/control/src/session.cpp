@@ -8,9 +8,6 @@
 #include "sheredom/json.h"
 #include "JsonInput.h"
 
-#include <atomic> // DIAG
-#include <thread> // DIAG
-#include <chrono> // DIAG
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -24,7 +21,6 @@
 #include <cmath>
 #include <stdexcept>
 
-extern std::atomic<const char*> oscairn_diag_phase; // DIAG #23: temporary
 namespace oscairn
 {
     thread_local std::timed_mutex* LoadWindow::gate=nullptr;
@@ -836,63 +832,43 @@ namespace oscairn
 
     void Session::service()
     {
-        oscairn_diag_phase="session:controllers_service";
         controllers_->service(); // first: what the controls played reaches the model before anything reads it
-        oscairn_diag_phase="session:ifstopped_.exchangef";
         if( stopped_.exchange( false, std::memory_order_acquire ) ) stopNoteEffects();
-        oscairn_diag_phase="session:ifrecordPressed_.excha";
         if( recordPressed_.exchange( false, std::memory_order_acquire ) ) // as the Recordings app's button: a take of the default taps, or the one recording ends
             try { if( const auto take = recorder_.recording() ) recordStop( take ); else recordStart(); }
             catch( const std::exception& e ) { std::fprintf( stderr, "oscairn: the record button: %s\n", e.what() ); }
-        oscairn_diag_phase="session:graph_.service";
         graph_.service();
-        oscairn_diag_phase="session:tendResidentsinst";
         tendResidents(); // instances kept warm: serviced once a second, let go when stale or when memory runs short
-        oscairn_diag_phase="session:ifprepared_prepared";
         if( prepared_ ) prepared_->next->service(); // its plugins' main-thread callbacks while it waits
-        oscairn_diag_phase="session:forconstautoppre";
         for( const auto& p : preparedMore_ ) p->next->service(); // the further prepared entries' too (issue 475)
-        oscairn_diag_phase="session:fadeachangeover";
         fade(); // a change over the CPU budget: the last Performance's tail fading out fast
-        oscairn_diag_phase="session:ringOut";
         ringOut();
-        oscairn_diag_phase="session:retireSoundsRFC";
         retireSounds(); // RFC 0021: outgoing sounds beside the incoming ones go once idle
-        oscairn_diag_phase="session:meter";
         meter();
-        oscairn_diag_phase="session:recorder_.service";
         recorder_.service();
         // The panel's record button lamp (issue 345): follows a take the record button toggles
         // (recorder_.recording()), off when it ends any way (a stop, an error, a set length) and
         // once on startup, so one left lit by an engine before a restart goes off. A device whose
         // panel map has no "record" lamp reports it unknown and sends nothing.
-        oscairn_diag_phase="session:ifconstboolrecording";
         if( const bool recording = recorder_.recording() != 0; !recordLampSeen_ || recording != recordLamp_ )
         {
             recordLampSeen_ = true;
             recordLamp_ = recording;
             setLamps( { Control::Lamp{ "record", {}, recording } } );
         }
-        oscairn_diag_phase="session:advancePreinstall";
         advancePreinstall(); // RFC 0031: the packages that come with the release, one job at a time
         // Each live take's taps follow the wires: a fader moved, a plugin replaced, a Performance
         // changed. A take that no longer feeds rings of its own is dropped from the list.
-        oscairn_diag_phase="session:ifrecordTaps_.empty";
         if( ( !recordTaps_.empty() || !retroTaps_.empty() ) && ( revision_ != recordRevision_ || wires_ != recordWires_ ) )
         {
             std::erase_if( recordTaps_, [&]( const auto& t ) { return !recorder_.update( t.first, compileTaps( t.second, false ) ); } );
             if( !retroTaps_.empty() ) recorder_.updateRetro( compileTaps( retroTaps_, false ) );
             recordRevision_ = revision_; recordWires_ = wires_;
         }
-        oscairn_diag_phase="session:measure";
         measure();
-        oscairn_diag_phase="session:pollPressure";
         pollPressure();
-        oscairn_diag_phase="session:ifstaged_record";
         if( !staged_ ) record(); // changes that need no commit (scenes, controls, pads) are steps too
-        oscairn_diag_phase="session:advanceScenes";
         advanceScenes();
-        oscairn_diag_phase="session:forconstautonoden";
         for( const auto& [node,name] : nodes_ )
         {
             auto& host = graph_.host(node);
@@ -958,7 +934,6 @@ namespace oscairn
                 }
             }
         }
-        oscairn_diag_phase="session:sendParameters";
         sendParameters();
     }
 

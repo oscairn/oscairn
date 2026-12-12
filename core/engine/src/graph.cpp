@@ -10,9 +10,6 @@
 
 #include "oscairn/harmony.h"
 #include "oscairn/sound_context.h"
-#include <atomic> // DIAG
-#include <thread> // DIAG
-#include <chrono> // DIAG
 #include <oscairn-clap/beat.h>
 #include <oscairn-clap/param-target.h>
 
@@ -50,7 +47,6 @@ OSCAIRN_SAME(voiceLimit,voice_limit) OSCAIRN_SAME(overLimit,over_limit) OSCAIRN_
 #undef OSCAIRN_SAME
 static_assert(sizeof(oscairn::Graph::Activity)==sizeof(oscairn_activity));
 
-std::atomic<const char*> oscairn_diag_phase{"start"}; // DIAG #23: temporary
 namespace oscairn
 {
     // A C callback (engine_core.h) calling `emit` with each event.

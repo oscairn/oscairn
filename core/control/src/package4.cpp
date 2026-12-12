@@ -188,7 +188,13 @@ namespace oscairn
         for(const auto& [path, sha] : part.files)
         {
             const auto top = path.substr(0, path.find('/'));
-            if(!folders.count(top)) bad("a file in a folder of no item type this device knows: " + path);
+            if(!folders.count(top))
+            {
+                // Most often the folder of an item type a package it needs declares (samples, waveforms): name them, as version 3 does.
+                std::string needs;
+                for(const auto& d : p4.dependencies) needs += (needs.empty() ? "" : ", ") + d.id + " " + d.version + " or later";
+                bad("a file in a folder of no item type this device knows: " + path + (needs.empty() ? "" : "; it needs the packages " + needs + ", which may declare it"));
+            }
             if(const auto k = kept.find(top); k != kept.end())
             {
                 const auto file = path.size() > top.size() ? path.substr(top.size() + 1) : std::string();

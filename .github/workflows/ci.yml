@@ -509,6 +509,8 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_STANDALONE=ON -DOSCAIRN_ENGINE=ON -DOSCAIRN_UI=ON
+          "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7" "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7"
+          "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF"
       - name: Build
         run: cmake --build build -- -k 0 # every file that does not compile yet, not only the first
       - name: Build the Rust libraries

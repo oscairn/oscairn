@@ -1476,6 +1476,7 @@ fn session_setup_is_the_fantom_07s() {
         (&json!(0.75), &json!(992 * MIB), &json!(300 * MIB), &json!(992 * MIB / 20), &json!(200 * MIB), &always, &json!(30)),
         "the FANTOM-07's, as measured on a unit"
     );
+    panic!("DIAG #23 (temporary): the engine's log on a pass:\n{}", rust.log());
 }
 
 fn play_graph() -> serde_json::Value {

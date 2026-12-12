@@ -494,7 +494,7 @@ namespace oscairn::host
     void AudioEngine::service()
     {
         static std::atomic<unsigned long> diagTicks{0}; ++diagTicks; // DIAG #23: temporary
-        static const bool diagWatch = [] { if( std::getenv("OSCAIRN_DIAG") ) std::thread([] { for(;;) { std::this_thread::sleep_for(std::chrono::seconds(3)); std::fprintf(stderr, "diag watch ticks=%lu phase=%s\n", diagTicks.load(), oscairn_diag_phase.load()); } }).detach(); return true; }(); (void)diagWatch;
+        static const bool diagWatch = [] { if( std::getenv("OSCAIRN_DIAG") ) std::thread([] { for(;;) { std::this_thread::sleep_for(std::chrono::seconds(1)); std::fprintf(stderr, "diag watch ms=%lld ticks=%lu phase=%s\n", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), diagTicks.load(), oscairn_diag_phase.load()); } }).detach(); return true; }(); (void)diagWatch;
         oscairn_diag_phase="engine:applyRate";
         applyRate();
         if( const auto generation = backend_->generation(); generation != seenGeneration_ ) { seenGeneration_ = generation; devicesChanged(); }

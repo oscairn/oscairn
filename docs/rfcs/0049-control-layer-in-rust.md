@@ -8,7 +8,7 @@ step 1).
 
 Checked when built and tested; the sections below say how.
 
-- [ ] 1. Graph planning in Rust (#23 stage 3: the rest of `graph.cpp`)
+- [x] 1. Graph planning in Rust (#23 stage 3: the rest of `graph.cpp`)
 - [ ] 2. Files, readers and signing in Rust
 - [ ] 3. Transcript recorder, replay harness, and the C++ tests moved onto it (no port)
 - [ ] 4. The Session core in Rust, grown behind `OSCAIRN_CONTROL` and made the default

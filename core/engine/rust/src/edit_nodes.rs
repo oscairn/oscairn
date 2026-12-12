@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0049 step 1: the graph's node table (graph_edit.h's oscairn_graph_node_edits) in Rust: each node's data in ID
-//! order; the plugin hosts stay in the graph's C++ registry under the same IDs. graph_nodes_cpp.cpp is the C++ it is
-//! proven equal to (engine-graph-nodes-diff, OSCAIRN_GRAPH_PLAN=both). Control thread only.
+//! order; the plugin hosts stay in the graph's C++ registry under the same IDs. engine-graph-nodes-diff replays
+//! against it the answers of the C++ it replaced (graph_nodes_cpp.cpp, recorded before its deletion). Control thread only.
 
 /// graph_edit.h's oscairn_graph_node.
 #[repr(C)]

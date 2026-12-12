@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! RFC 0049 step 1: the graph's staged audio routes and the checks of its edits (graph_edit.h's
-//! table), in Rust. graph_edit_cpp.cpp is the C++ it is proven equal to (engine-graph-edit-diff,
-//! OSCAIRN_GRAPH_PLAN=both). Control thread; what the edits ask of the plugins comes through the
+//! table), in Rust. engine-graph-edit-diff replays against it the answers of the C++ it
+//! replaced (graph_edit_cpp.cpp, recorded before its deletion). Control thread; what the edits ask of the plugins comes through the
 //! graph's facts callbacks.
 
 use crate::route::Zone;

@@ -185,11 +185,10 @@ reason. A change meant to keep the behavior keeps the vectors: if they fail, the
 #### The graph's planner (RFC 0049 step 1)
 
 `Graph::compile` gathers what it plans over (the staged topology and what the plugins say of themselves) into plain
-data (`core/engine/src/graph_plan.h`) and a planner turns it into the plan: the C++ (`graph_cpp.cpp`, the old compile
-moved) or the Rust (`core/engine/rust/src/plan.rs`). `OSCAIRN_GRAPH_PLAN` picks it when an engine starts: `cpp` (the
-default), `rust`, or `both`, which runs the two on every plan and aborts at the first they differ on, leaving its input
-in `graph-plan-mismatch.bin`. `engine-graph-diff` compares them byte for byte on 200,000 random graphs and on the plans
-the test suite compiled, in `core/engine/tests/graph-vectors/suite.plans.tar.xz` (unpacked into the build folder
+data (`core/engine/src/graph_plan.h`) and the Rust planner (`core/engine/rust/src/plan.rs`) turns it into the plan.
+The C++ planner it replaced was deleted; `engine-graph-diff` replays its answers against the Rust, byte for byte: on
+200,000 random graphs (their plans' digests in `core/engine/tests/graph-vectors/engine-graph-diff.digests`) and on the
+plans the test suite compiled, in `core/engine/tests/graph-vectors/suite.plans.tar.xz` (unpacked into the build folder
 when CMake configures). To record those again (after a change to the suite, or to `graph_plan.h`'s bytes), run the
 suite with `OSCAIRN_GRAPH_RECORD` naming an empty folder, then
 `oscairn-graph-diff-test merge suite.plans <folder>/*.plans`, which keeps each distinct input once with a 64-bit digest
@@ -197,11 +196,12 @@ of its output, and `cmake -E tar cJf core/engine/tests/graph-vectors/suite.plans
 
 The graph's staged audio routes and the checks of its edits (connections and their removal, ring-out, carried-over
 routes, fades, the checks of note connections, taps and harmonies, and which taps and harmonies keep their held
-notes) are behind the table in `core/engine/src/graph_edit.h`. The C++ is `graph_edit_cpp.cpp`, the Rust
-`core/engine/rust/src/edit.rs`, and `OSCAIRN_GRAPH_PLAN` picks them with the planner; with `both`, each graph keeps
-a second copy of its routes in the Rust and stops at the first edit whose answer or routes differ.
-`engine-graph-edit-diff` runs both on the same random edit sequences and compares every answer and all the routes
-after every edit.
+notes) are behind the table in `core/engine/src/graph_edit.h`, in Rust (`core/engine/rust/src/edit.rs`), with the note
+side (`edit_notes.rs`) and the node table (`edit_nodes.rs`). The C++ they replaced was deleted after its answers were
+recorded: `engine-graph-edit-diff`, `engine-graph-notes-diff` and `engine-graph-nodes-diff` run the same seeded random
+edit sequences on the Rust and compare a digest of every answer and the whole state after every edit, per stretch of
+steps, with `core/engine/tests/graph-vectors/engine-graph-*-diff.digests`. A test's `record FILE` mode writes them;
+recording again needs the C++ back (`git show` before the deletion), since only it is the reference.
 
 #### Per-block cost budgets
 

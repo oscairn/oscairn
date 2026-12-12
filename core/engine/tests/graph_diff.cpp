@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// engine-graph-diff (RFC 0049 step 1): the Rust planner (core/engine/rust/src/plan.rs) against the C++ (graph_cpp.cpp),
-// byte for byte, on random graphs (shared engines, plugin groups and riders, ring-out routes, parts sharing a note limit,
-// lanes and controls, taps, harmonies, bad routes and cycles), and on the plans recorded from the test suite
-// (OSCAIRN_GRAPH_RECORD; the files given as arguments), whose recorded outputs both must give again.
-// Usage: oscairn-graph-diff-test [plans files...]; oscairn-graph-diff-test merge OUT FILES... (docs/developer-guide.md)
+// engine-graph-diff (RFC 0049 step 1): the Rust planner (core/engine/rust/src/plan.rs) against what the C++ (graph_cpp.cpp,
+// since deleted) planned, byte for byte: on random graphs (shared engines, plugin groups and riders, ring-out routes, parts
+// sharing a note limit, lanes and controls, taps, harmonies, bad routes and cycles), whose C++ plans are recorded as
+// digests (graph-vectors/engine-graph-diff.digests; `record DIGESTS` writes them again), and on the plans recorded from
+// the test suite (OSCAIRN_GRAPH_RECORD; the plans files given after the digests), whose recorded outputs it must give again.
+// Usage: oscairn-graph-diff-test [record] DIGESTS [plans files...]; oscairn-graph-diff-test merge OUT FILES... (docs/developer-guide.md)
 #include "../src/graph_plan.h"
+#include "graph_digests.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -230,12 +232,12 @@ namespace
     std::vector<uint8_t> kept( const std::vector<uint8_t>& recorded, std::vector<uint8_t> plan ) { return recorded.size() == 8 ? digest( plan ) : plan; }
 
     int failures = 0;
-    void compare( const std::vector<uint8_t>& in, const std::vector<uint8_t>& cpp, const std::vector<uint8_t>& rs, const char* what, size_t index )
+    void compare( const std::vector<uint8_t>& in, const std::vector<uint8_t>& recorded, const std::vector<uint8_t>& rs, const char* what, size_t index )
     {
-        if( cpp == rs ) return;
+        if( recorded == rs ) return;
         if( ++failures <= 3 )
         {
-            std::fprintf( stderr, "%s %zu: the planners differ\n", what, index );
+            std::fprintf( stderr, "%s %zu: the Rust plan differs from the recorded one\n", what, index );
             std::ofstream( "graph-diff-input.bin", std::ios::binary ).write( reinterpret_cast<const char*>( in.data() ), std::streamsize( in.size() ) );
         }
     }
@@ -260,6 +262,10 @@ int main( int argc, char** argv )
         std::printf( "%zu distinct plans\n", seen.size() );
         return out.good() ? 0 : 1;
     }
+    bool record; const char* path; int rest;
+    if( !digestArgs( argc, argv, record, path, rest ) ) { std::fprintf( stderr, "usage: oscairn-graph-diff-test [record] DIGESTS [plans files...]\n" ); return 2; }
+    Digests digests; // each plan's bytes, a line per built graph and per 1000 random graphs
+    auto fold = [&]( const std::vector<uint8_t>& plan ) { digests.add( uint32_t( plan.size() ) ); digests.bytes( plan.data(), plan.size() ); };
     // Two rules the random graphs reach too seldom, built by hand: a group's route limit taken at exactly its 64 channels,
     // and a lane's per-note events addressing the first of the target's connections that shares its ledger.
     {
@@ -274,9 +280,9 @@ int main( int argc, char** argv )
         in.routes.push_back( { { 1, 0, 0 }, { 2, 0, 0 }, 64, 1, {} } );
         in.notes = { { 1, 3, 7, 0, 0, false }, { 2, 3, 7, 0, 0, false } }; // one ledger for both (as takeNotes can leave)
         in.mappings = { { 2, 0, 3, 5 } };
-        const auto out = planCpp( in );
-        const auto bytes = encode( in );
-        compare( bytes, encode( out ), rust( bytes ), "built graph", 0 );
+        const auto plan = rust( encode( in ) );
+        const auto out = decode<Output>( plan.data(), plan.size() );
+        fold( plan ); digests.end();
         const auto lane = std::find_if( out.steps.begin(), out.steps.end(), []( const Step& s ) { return s.node == 2; } );
         if( out.grouped != std::vector<uint32_t>{ 2 } || lane == out.steps.end() || lane->routes.size() != 1 || lane->routes[0].notes != 0 )
         {
@@ -290,9 +296,10 @@ int main( int argc, char** argv )
     for( size_t i = 0; i < 200000; ++i )
     {
         const auto input = randomInput();
-        const auto in = encode( input );
-        const auto out = planCpp( input );
-        compare( in, encode( out ), rust( in ), "random graph", i );
+        const auto plan = rust( encode( input ) );
+        const auto out = decode<Output>( plan.data(), plan.size() );
+        fold( plan );
+        if( i % 1000 == 999 ) digests.end();
         if( out.error == 1 ) ++cycles;
         else if( out.error == 2 ) ++invalid;
         else if( out.error == 3 ) ++ranges;
@@ -313,15 +320,15 @@ int main( int argc, char** argv )
     for( const size_t reached : { planned, cycles, invalid, ranges, grouped, fused, contexts, peers, laneNotes, controls, taps, harmonies, rests, late, ringOuts } )
         if( reached < 20 ) { std::fprintf( stderr, "the random graphs no longer reach every rule\n" ); return 1; }
 
-    // The recorded plans: each input's recorded output, from both.
+    // The recorded plans: each input's recorded output.
     size_t recorded = 0;
-    for( int a = 1; a < argc; ++a )
+    for( int a = rest; a < argc; ++a )
         if( !readPlans( argv[a], [&]( const std::vector<uint8_t>& in, const std::vector<uint8_t>& out ) {
-                compare( in, out, kept( out, encode( planCpp( decode<Input>( in.data(), in.size() ) ) ) ), "recorded plan (C++)", recorded );
-                compare( in, out, kept( out, rust( in ) ), "recorded plan (Rust)", recorded );
+                compare( in, out, kept( out, rust( in ) ), "recorded plan", recorded );
                 ++recorded; } ) )
             return 1;
     std::printf( "recorded plans: %zu\n", recorded );
     if( failures ) std::fprintf( stderr, "%d differences\n", failures );
-    return failures ? 1 : 0;
+    const int replayed = digests.finish( record, path, "engine-graph-diff" );
+    return failures || replayed ? 1 : 0;
 }

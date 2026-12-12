@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #pragma once
 // RFC 0049 step 1: the graph's staged audio routes and the checks of its edits, as plain data behind a C table of
-// operations. Two implementations: the C++ (graph_edit_cpp.cpp, Graph's code moved) and the Rust
-// (core/engine/rust/src/edit.rs), chosen with the planner by OSCAIRN_GRAPH_PLAN (both: every edit on both, the
-// routes compared after each). What the edits ask of the plugins comes through oscairn_graph_facts. The note side
-// and the node table (below) are the same; then the C++ goes.
+// operations, implemented in Rust (core/engine/rust/src/edit.rs). What the edits ask of the plugins comes through
+// oscairn_graph_facts. The note side (edit_notes.rs) and the node table (edit_nodes.rs) below are the same. The C++
+// they replaced is kept as recorded answers (engine/tests/graph-vectors, replayed by the engine-graph-*-diff tests).
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -78,7 +77,6 @@ typedef struct
 } oscairn_graph_edits;
 
 extern const oscairn_graph_edits rust_graph_edits; /* edit.rs */
-extern const oscairn_graph_edits cpp_graph_edits;  /* graph_edit_cpp.cpp */
 
 /* The graph's staged note side: its note connections (each with its ledger, an engine core oscairn_route, and its
  * zones), which of them drain, its MIDI taps and its harmonies (each with its ledger, a harmony's with the last
@@ -129,7 +127,6 @@ typedef struct
 } oscairn_graph_note_edits;
 
 extern const oscairn_graph_note_edits rust_graph_note_edits; /* edit_notes.rs */
-extern const oscairn_graph_note_edits cpp_graph_note_edits;  /* graph_notes_cpp.cpp */
 
 /* The graph's node table: each node's data as plain values, in ID order. Its plugin host and the objects the audio
  * thread shares with it (activity, peaks, the effect group's owner) stay in the graph's C++ registry under the same
@@ -152,7 +149,6 @@ typedef struct
 } oscairn_graph_node_edits;
 
 extern const oscairn_graph_node_edits rust_graph_node_edits; /* edit_nodes.rs */
-extern const oscairn_graph_node_edits cpp_graph_node_edits;  /* graph_nodes_cpp.cpp */
 
 #ifdef __cplusplus
 }

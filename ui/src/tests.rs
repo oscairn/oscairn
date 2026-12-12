@@ -1338,6 +1338,7 @@ impl RealEngine {
         let log = std::fs::File::create(home.join("engine.log")).unwrap();
         let process = std::process::Command::new(engine)
             .args(["--socket", socket.to_str().unwrap(), "--audio", "null", "--buffer-frames", "128"])
+            .env("OSCAIRN_DIAG", "1") // DIAG #23: temporary
             .args(options)
             .envs(Self::folders(&home))
             .stdout(log.try_clone().unwrap())

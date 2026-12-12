@@ -1352,17 +1352,6 @@ impl RealEngine {
         [("HOME", home.to_path_buf()), ("OSCAIRN_DATA_HOME", home.join("data")), ("OSCAIRN_CONFIG_HOME", home.join("config"))]
     }
 
-    // DIAG #23 (temporary): every thread's stack of a stuck engine, by cdb on Windows.
-    fn stacks(&self) -> String {
-        let cdb = r"C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe";
-        let exe = std::path::PathBuf::from(std::env::var_os("OSCAIRN_ENGINE").unwrap_or_default());
-        let dir = exe.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        match std::process::Command::new(cdb).args(["-p", &self.process.id().to_string(), "-pv", "-y", &format!("{dir};srv*"), "-c", ".lines -d; ~*kn 40; q"]).output() {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
-            Err(e) => format!("cdb: {e}"),
-        }
-    }
-
     fn log(&self) -> String {
         std::fs::read_to_string(self.home.join("engine.log")).unwrap_or_default()
     }
@@ -1381,7 +1370,7 @@ impl RealEngine {
         stream.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
         writeln!(&stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).unwrap();
         for line in std::io::BufReader::new(&stream).lines() {
-            let line = line.unwrap_or_else(|e| panic!("{method}: {e}; the engine's log:\n{}\nDIAG #23 stacks:\n{}", self.log(), self.stacks()));
+            let line = line.unwrap_or_else(|e| panic!("{method}: {e}; the engine's log:\n{}", self.log()));
             let doc: serde_json::Value = serde_json::from_str(&line).unwrap();
             if doc["id"] == 1 {
                 assert!(doc.get("error").is_none(), "{method}: {doc}");

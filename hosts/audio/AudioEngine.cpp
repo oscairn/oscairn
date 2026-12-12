@@ -11,6 +11,9 @@
 #include "oscairn/midi_input.h"
 #include "oscairn/realtime.h"
 
+#include <atomic> // DIAG
+#include <thread> // DIAG
+#include <chrono> // DIAG
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -20,6 +23,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
+extern std::atomic<const char*> oscairn_diag_phase; // DIAG #23: temporary
 namespace oscairn::host
 {
     namespace
@@ -489,11 +493,15 @@ namespace oscairn::host
 
     void AudioEngine::service()
     {
-        { static unsigned long diagTicks = 0; if( std::getenv("OSCAIRN_DIAG") && ++diagTicks % 200 == 0 ) std::fprintf(stderr, "diag tick %lu\n", diagTicks); } // DIAG #23: temporary
+        static std::atomic<unsigned long> diagTicks{0}; ++diagTicks; // DIAG #23: temporary
+        static const bool diagWatch = [] { if( std::getenv("OSCAIRN_DIAG") ) std::thread([] { for(;;) { std::this_thread::sleep_for(std::chrono::seconds(3)); std::fprintf(stderr, "diag watch ticks=%lu phase=%s\n", diagTicks.load(), oscairn_diag_phase.load()); } }).detach(); return true; }(); (void)diagWatch;
+        oscairn_diag_phase="engine:applyRate";
         applyRate();
         if( const auto generation = backend_->generation(); generation != seenGeneration_ ) { seenGeneration_ = generation; devicesChanged(); }
         watchDevice();
+        oscairn_diag_phase="engine:session";
         session_->service();
+        oscairn_diag_phase="engine:status";
         if(
 #ifdef __linux__
             !rawMidi_ &&
@@ -531,12 +539,15 @@ namespace oscairn::host
         session_->setHostStatus(std::move(status));
         // The inputs or a choice changed: the controllers they make played (after the status, which names the inputs).
         if( changes != controllerChanges_ ) { controllerChanges_ = changes; auto a = controllers_->applied(); session_->setHostControllers( std::move( a.groups ), std::move( a.ports ), std::move( a.ignored ) ); bindSurfaces(); }
+        oscairn_diag_phase="engine:surfaces";
         surfaces_->service( [this]( const ControllerSurfaces::Key& port, const uint8_t* bytes, size_t size ) {
             std::lock_guard lock( outputLock_ );
             if( const auto outputs = surfaceOutputs_.find( port ); outputs != surfaceOutputs_.end() )
                 for( const auto i : outputs->second ) if( i < midiOutputs_.size() ) midiOutputs_[i]->send( bytes, size );
         } );
+        oscairn_diag_phase="engine:serviced";
         if( serviced_ ) serviced_();
+        oscairn_diag_phase="engine:idle";
     }
 
     void AudioEngine::run( const volatile std::sig_atomic_t& stopping )

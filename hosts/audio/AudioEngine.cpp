@@ -489,7 +489,6 @@ namespace oscairn::host
 
     void AudioEngine::service()
     {
-        { static unsigned long diagTicks = 0; if( std::getenv("OSCAIRN_DIAG") && ++diagTicks % 200 == 0 ) std::fprintf(stderr, "diag tick %lu\n", diagTicks); } // DIAG #23: temporary
         applyRate();
         if( const auto generation = backend_->generation(); generation != seenGeneration_ ) { seenGeneration_ = generation; devicesChanged(); }
         watchDevice();

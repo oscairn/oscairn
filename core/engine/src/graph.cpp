@@ -913,9 +913,7 @@ namespace oscairn
 
     void Graph::commit(bool rampGains)
     {
-        if( std::getenv("OSCAIRN_DIAG") ) std::fprintf(stderr, "diag commit begin\n"); // DIAG #23: temporary
         Plan* plan = compile(rampGains); // throws on a cycle, before anything changes
-        if( std::getenv("OSCAIRN_DIAG") ) std::fprintf(stderr, "diag commit compiled\n"); // DIAG #23: temporary
         ++plansCompiled_;
         grouped_ = plan->grouped;
         plan->rampGains = rampGains;

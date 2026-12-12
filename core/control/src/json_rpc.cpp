@@ -2796,13 +2796,6 @@ namespace oscairn
 
     std::optional<std::string> JsonRpc::dispatch( std::string_view message )
     {
-        if( std::getenv("OSCAIRN_DIAG") ) { // DIAG #23: temporary
-            const auto t0 = std::chrono::steady_clock::now();
-            std::fprintf(stderr, "diag rpc> %.*s\n", int(std::min<size_t>(message.size(), 160)), message.data());
-            auto r = respond(message);
-            std::fprintf(stderr, "diag rpc< %lld ms\n", (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-            return r;
-        }
         if( !recorder().file ) return respond(message);
         record('>',message);
         auto response = respond(message);

@@ -3231,9 +3231,12 @@ Control::Installed Session::installParts(const Package4& p,StagedParts& staged,b
     std::vector<std::pair<fs::path,fs::path>> kept; // each folder and its copy
     std::vector<std::pair<std::string,std::string>> keptAssets; // each asset library kept aside, and its version then
     std::vector<std::function<void()>> undo;
-    auto keep=[&](const fs::path& folder){
+    auto keep=[&](fs::path folder){
         std::error_code e;
-        if(!fs::is_directory(fs::symlink_status(folder,e)) || std::any_of(kept.begin(),kept.end(),[&](const auto& k){return k.first==folder;}))return;
+        if(!fs::is_directory(fs::symlink_status(folder,e)))return;
+        // Under its name on disk: on a case-insensitive file system an ID differing only in case finds it, and a rollback puts it back as it was.
+        for(const auto& entry:fs::directory_iterator(folder.parent_path(),e))if(fs::equivalent(entry.path(),folder,e))folder=entry.path();
+        if(std::any_of(kept.begin(),kept.end(),[&](const auto& k){return k.first==folder;}))return;
         const auto to=aside/std::to_string(kept.size());
         fs::create_directories(to);
         for(auto i=fs::recursive_directory_iterator(folder);i!=fs::recursive_directory_iterator();++i){

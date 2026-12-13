@@ -319,9 +319,16 @@ keep_ui() {
 	ours() { [ ! -e "$state/run/stopped" ] && read -r t < "$state/run/ui.keeper" && [ "$t" = "$token" ]; }
 	while ours; do
 		t0=$(date +%s)
+		# Spike (#263): var/oscairn/ui-spike.sh, when present, starts the UI instead (a compositor and
+		# the UI as its client, or the UI with measuring variables), in the chroot.
+		if [ -f "$state/ui-spike.sh" ]; then
+			"$root/start-chroot.sh" env ROTATION="$rotation" PROFILE="$OSCAIRN_PROFILE" sh /var/oscairn/ui-spike.sh \
+				< /dev/null >> "$state/log/oscairn-ui.log" 2>&1
+		else
 		"$root/start-chroot.sh" env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="$rotation" \
 			/usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock \
 			< /dev/null >> "$state/log/oscairn-ui.log" 2>&1
+		fi
 		status=$?
 		ours || exit 0
 		[ $(($(date +%s) - t0)) -lt 60 ] || fails=0

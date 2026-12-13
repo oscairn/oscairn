@@ -12,6 +12,8 @@ default = ["desktop"]
 desktop = ["slint/backend-winit"]
 # Straight to a device's display (DRM dumb buffers, else /dev/fb), touch and keys through libinput: no X server.
 kms = ["slint/backend-linuxkms-noseat"]
+# Spike (#263): a Wayland client too, for a device compositor (SLINT_BACKEND=winit-software).
+wayland = ["slint/backend-winit-wayland"]
 
 [dependencies]
 # Slint under the GPLv3 (it offers GPL-3.0-only, which an AGPL-3.0-or-later program may combine with).

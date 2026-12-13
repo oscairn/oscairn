@@ -1,0 +1,17 @@
+# A measurement spike for the device Wayland shell (#263): a minimal Smithay compositor that owns
+# the FANTOM's display (DRM dumb buffers, software copy) and shows one client full screen. Not a
+# product: no input, no second surface, no recovery. Results in the #263 comment.
+[package]
+name = "oscairn-wl-spike"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend", "backend_drm"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

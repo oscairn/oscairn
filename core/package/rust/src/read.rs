@@ -193,7 +193,7 @@ pub fn missing(c: &Container, selection: &Selection) -> Result<Vec<(String, u64)
         }
     };
     for part in wanted {
-        let listing = Listing::parse(&c.blob_bytes(&part.listing, part.listing_size)?)?;
+        let listing = Listing::parse_within(&c.blob_bytes(&part.listing, part.listing_size)?, MAX_PACKAGE_FILES)?;
         check_part(part, &listing)?;
         for pack in &listing.packs {
             want(&pack.sha256, pack.size);

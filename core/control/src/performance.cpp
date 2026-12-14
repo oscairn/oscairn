@@ -1863,7 +1863,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             const auto& all=next->host(at.node).parameters();if(std::none_of(all.begin(),all.end(),[&](const auto& p){return p.id==at.param;}))bad("unknown scene parameter");return at;};
         for(auto at:array(field(d,"sceneUntouched"),65536)){fields(at,{"node","param"});const auto p=parameterAt(at);if(std::find(untouched.begin(),untouched.end(),p)!=untouched.end())bad("duplicate untouched parameter");untouched.push_back(p);}
         for(auto s:array(field(d,"scenes"),256)){
-            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));
+            fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=newId(field(s,"id"));scene.name=text(field(s,"name"));if(scene.name.size()>128)bad("a scene's name is at most 128 bytes");
             sceneTransition(s,scene);
             if(!scene.id || !sceneIds.insert(scene.id).second)bad("invalid or duplicate scene");
             scene.scope=sceneScope(field(s,"scope"));
@@ -2535,7 +2535,7 @@ Control::Imported Session::importPerformance(const std::string& directory,const 
         for(auto p:partList){
             const auto fileId=integer(field(p,"id"));if(!taking.count(fileId))continue;
             fields(p,{"id","name","input","chain","splits","output","bus","sends","level","pan","mute","solo","midiOut","key","from"});
-            Part part;part.id=partIds.at(fileId);part.name=text(field(p,"name"));
+            Part part;part.id=partIds.at(fileId);part.name=text(field(p,"name"));if(part.name.size()>128)bad("a part's name is at most 128 bytes");
             const auto input=field(p,"input");fields(input,{"kind","port","zones","devices","maxNotes","reserve","priority","receive"});const auto kind=text(field(input,"kind"));
             part.input.kind=kind=="notes"?PartInput::Kind::Notes:kind=="audio"?PartInput::Kind::Audio:kind=="none"?PartInput::Kind::None:kind=="bus"?PartInput::Kind::Bus:(bad("invalid part input"),PartInput::Kind::None);
             part.input.port=integer(field(input,"port"));part.input.zones=zonesFrom(field(input,"zones"));part.input.devices=devicesFrom(field(input,"devices"));part.input.maxNotes=uint16_t(integer(field(input,"maxNotes"),128));part.input.reserve=uint16_t(integer(field(input,"reserve"),128));part.input.priority=uint8_t(integer(field(input,"priority"),10));part.input.pedals=pedalsIn(input);part.input.functions=functionsIn(input);part.midiOut=midiOutFrom(field(p,"midiOut"));if(const V k=field(p,"key");k->type!=json_type_null)part.key=keyFrom(k);
@@ -2647,7 +2647,7 @@ Control::Imported Session::importPerformance(const std::string& directory,const 
                 const auto fileId=integer(field(s,"id"));if(!sceneIds.count(fileId))continue;
                 fields(s,{"id","name","scope","glide","curve","launch","off","offWires","parts","wires","values","controls","master","tempo","tempoLength","tempoCurve"});Scene scene;scene.id=sceneIds.at(fileId);
                 sceneTransition(s,scene);sceneTempo(s,scene);
-                const auto name=text(field(s,"name"));scene.name=nextFree(name,takenScene);
+                const auto name=text(field(s,"name"));if(name.size()>128)bad("a scene's name is at most 128 bytes");scene.name=nextFree(name,takenScene);
                 if(scene.name!=name)notes.push_back("the scene "+name+" is "+scene.name+" here");
                 scene.scope=sceneScope(field(s,"scope"));
                 for(auto n:array(field(s,"off"),256))if(has(n))scene.off.push_back(node(n));
@@ -2666,6 +2666,8 @@ Control::Imported Session::importPerformance(const std::string& directory,const 
                 scenes.push_back(std::move(scene));
             }
         }
+        // What it adds within what a Performance holds, as its document does (#645).
+        if(parts_.size()+parts.size()>256 || scenes_.size()+scenes.size()>256)bad("a Performance has at most 256 parts and 256 scenes");
     }catch(const std::out_of_range&){
         for(const auto n:added)dropNode(n);graph_.commit();staged_=false;bad("a reference to something not in that Performance");
     }catch(...){for(const auto n:added)dropNode(n);graph_.commit();staged_=false;throw;}

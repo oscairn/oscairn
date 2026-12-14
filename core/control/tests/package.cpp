@@ -355,6 +355,22 @@ int main()
         check(refused(root / "OtherBuildKey.olib", {}, "a build signature by another key"), "a build signature by another key is refused");
     }
     catch(const std::exception& e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); ++failures; }
+    // The device's package limit from OSCAIRN_PACKAGE_LIMIT_GIB (#645): a nonsense value is ignored, a huge one clamped.
+    {
+        auto limitWith = [](const char* value) {
+#ifdef _WIN32
+            _putenv_s("OSCAIRN_PACKAGE_LIMIT_GIB", value ? value : "");
+#else
+            if(value) ::setenv("OSCAIRN_PACKAGE_LIMIT_GIB", value, 1); else ::unsetenv("OSCAIRN_PACKAGE_LIMIT_GIB");
+#endif
+            return packageLimit();
+        };
+        const uint64_t gib = uint64_t(1) << 30;
+        check(limitWith(nullptr) == 8 * gib && limitWith("64") == 64 * gib, "the limit is 8 GiB, or what the variable sets");
+        for(const char* nonsense : {"0", "", "-1", "abc", "12x", " 4"}) check(limitWith(nonsense) == 8 * gib, std::string("a nonsense limit is ignored: ") + nonsense);
+        for(const char* huge : {"17179869184", "99999999999999999999999"}) check(limitWith(huge) == (uint64_t(1) << 50), std::string("a huge limit is clamped, not wrapped: ") + huge);
+        limitWith(nullptr);
+    }
     fs::remove_all(root);
     if(!failures) std::puts("ok: archives round-trip, and unsafe ones are refused");
     return failures ? 1 : 0;

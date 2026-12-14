@@ -18,6 +18,10 @@ use std::path::{Path, PathBuf};
 pub const MAX_CHUNKS: u64 = 262_144;
 /// Files in one package, all its parts together: empty files take no bytes but do take memory and inodes.
 pub const MAX_PACKAGE_FILES: usize = 262_144;
+pub(crate) const TOO_MANY_FILES: &str = "it has more than 262,144 files";
+/// The free room a package's files need beyond their bytes: a block for each, and a margin the system keeps.
+const ROOM_PER_FILE: u64 = 4096;
+const ROOM_MARGIN: u64 = 64 << 20;
 /// How often one chunk blob may stand in a package's files: more is an expansion, not a real file.
 pub const MAX_CHUNK_USES: usize = 64;
 
@@ -125,16 +129,13 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
                 _ => refused(format!("it does not have the {} part {}", part.kind.name(), describe(part))),
             });
         }
-        let listing = Listing::parse(&c.blob_bytes(&part.listing, part.listing_size)?)?;
+        let listing = Listing::parse_within(&c.blob_bytes(&part.listing, part.listing_size)?, MAX_PACKAGE_FILES - files)?;
         check_part(part, &listing)?;
         chunks += listing.chunks();
         if chunks > MAX_CHUNKS {
             return Err(refused("it has more than 262,144 chunks"));
         }
-        files += listing.files.len();
-        if files > MAX_PACKAGE_FILES {
-            return Err(refused("it has more than 262,144 files"));
-        }
+        files += listing.files.len(); // at most MAX_PACKAGE_FILES: parse_within refused more
         for f in &listing.files {
             if let Travel::Chunks(c) = &f.travel {
                 for chunk in c {
@@ -155,8 +156,10 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
     if let Some(limit) = selection.limit.filter(|l| need > *l) {
         return Err(refused(format!("it takes {} MiB installed, more than this device's limit of {} MiB", need >> 20, limit >> 20)));
     }
-    if let Some(room) = selection.room.filter(|r| need > *r) {
-        return Err(refused(format!("there is not room for it on this device: it needs {} MiB, {} MiB are free", need >> 20, room >> 20)));
+    // The room with a margin: each file rounds up to a block, and the system keeps some room to work in.
+    let need_room = need.saturating_add(files as u64 * ROOM_PER_FILE).saturating_add(ROOM_MARGIN);
+    if let Some(room) = selection.room.filter(|r| need_room > *r) {
+        return Err(refused(format!("there is not room for it on this device: it needs {} MiB, {} MiB are free", need_room.div_ceil(1 << 20), room >> 20)));
     }
     for (part, listing) in manifest.parts.iter().zip(listings) {
         let Some(listing) = listing else {

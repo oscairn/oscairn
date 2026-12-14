@@ -48,6 +48,12 @@ pub struct Listing {
 impl Listing {
     /// Reads a listing's bytes (already checked against the manifest's hash) and every listing rule.
     pub fn parse(bytes: &[u8]) -> Result<Listing> {
+        Self::parse_within(bytes, MAX_FILES)
+    }
+
+    /// As parse, a listing of more than `most` files refused before any of them is read: what a package's other parts
+    /// leave of its file limit (#645).
+    pub fn parse_within(bytes: &[u8], most: usize) -> Result<Listing> {
         let v = crate::json::parse(bytes, DEPTH).map_err(|e| refused(format!("a part's listing is not valid JSON: {e}")))?;
         let d = Obj::new(&v, "a part's listing", &["format", "version", "files", "packs"])?;
         if d.get("format") != Some(&Value::String("oscairn.part".into())) || d.get("version") != Some(&Value::U64(1)) {
@@ -66,6 +72,9 @@ impl Listing {
         let files = d.array("files")?;
         if files.is_empty() || files.len() > MAX_FILES {
             return Err(refused("a part lists no files, or more than 1,048,576"));
+        }
+        if files.len() > most {
+            return Err(refused(crate::read::TOO_MANY_FILES));
         }
         let mut in_pack = vec![0usize; l.packs.len()];
         let mut names = 0usize;

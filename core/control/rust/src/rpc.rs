@@ -45,10 +45,8 @@ fn invalid(message: &str) -> Failure {
 /// `fields`: named parameters, each one of `allowed`, none twice.
 fn fields(v: &Value, allowed: &[&str]) -> Result<()> {
     let Value::Object(members) = v else { return Err(invalid("Expected named parameters")) };
-    for (i, (name, _)) in members.iter().enumerate() {
-        if members.iter().take(i).any(|(seen, _)| seen == name) || !allowed.contains(&name.as_str()) {
-            return Err(invalid("Unknown or duplicate parameter field"));
-        }
+    if json::repeats(members) || members.iter().any(|(name, _)| !allowed.contains(&name.as_str())) {
+        return Err(invalid("Unknown or duplicate parameter field"));
     }
     Ok(())
 }
@@ -1312,7 +1310,7 @@ fn duplicated(v: &Value) -> bool {
     match v {
         Value::Array(items) => items.iter().any(duplicated),
         Value::Object(members) => {
-            members.iter().enumerate().any(|(i, (name, value))| members.iter().take(i).any(|(seen, _)| seen == name) || duplicated(value))
+            json::repeats(members) || members.iter().any(|(_, value)| duplicated(value))
         }
         _ => false,
     }

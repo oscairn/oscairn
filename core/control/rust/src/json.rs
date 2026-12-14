@@ -25,6 +25,12 @@ impl Value {
     }
 }
 
+/// Whether an object's members name one key twice: in one pass, as the C++'s `std::set`.
+pub fn repeats(members: &[(String, Value)]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity(members.len());
+    members.iter().any(|(name, _)| !seen.insert(name.as_str()))
+}
+
 /// `jsonPreflight`: invalid UTF-8, a control character inside a string, or nesting deeper than
 /// `max_depth`, each by the C++'s message; none when the text may go to the parser.
 pub fn preflight(s: &[u8], max_depth: usize) -> Option<&'static str> {
@@ -312,6 +318,17 @@ mod tests {
 
     fn ok(s: &str) -> bool {
         preflight(s.as_bytes(), 32).is_none() && parse(s.as_bytes()).is_some()
+    }
+
+    #[test]
+    fn a_key_twice_is_found_in_linear_time() {
+        // 200,000 members: one pass takes milliseconds; comparing each with every earlier one, minutes.
+        let mut members: Vec<(String, Value)> = (0..200_000).map(|i| (format!("k{i}"), Value::Null)).collect();
+        let started = std::time::Instant::now();
+        assert!(!repeats(&members));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        members.push(("k7".into(), Value::Null));
+        assert!(repeats(&members));
     }
 
     #[test]

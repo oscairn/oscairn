@@ -314,7 +314,7 @@ fn frame(line: &[u8]) -> io::Result<Value> {
         _ => return Err(failure("Missing RPC version")),
     }
     if let Value::Object(members) = &doc {
-        if members.iter().enumerate().any(|(i, (name, _))| members.iter().take(i).any(|(seen, _)| seen == name)) {
+        if json::repeats(members) {
             return Err(failure("Duplicate RPC envelope field"));
         }
     }

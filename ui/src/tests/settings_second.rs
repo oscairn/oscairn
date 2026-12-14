@@ -729,8 +729,11 @@ fn an_svg_splash_is_drawn_at_install_or_refused() {
     r.settle();
     assert!(r.danger_lines().is_empty(), "{:?}", r.danger_lines());
     let kept = r.config.join("themes/drawn-splash");
-    let drawn: Vec<_> = std::fs::read_dir(kept.join(".splash")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert!(drawn.len() == 1 && drawn[0].starts_with("splash-") && drawn[0].ends_with(".png"), "{drawn:?}");
+    assert!(kept.join("splash.svg").is_file() && !kept.join(".splash").exists(), "the drawing is not kept in the theme");
+    let place = crate::splash::folder(&crate::splash::root().unwrap(), "drawn-splash", crate::splash::tests::NORMAL.as_bytes());
+    let drawn: Vec<_> = std::fs::read_dir(&place).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".png")).collect();
+    // The size of the window last shown; the window here may start one more at its own size.
+    assert!(!drawn.is_empty(), "{drawn:?}");
     assert_eq!(r.ui().global::<crate::Theme>().get_id().as_str(), "drawn-splash");
     for (i, (what, bytes)) in crate::splash::tests::hostile().into_iter().enumerate() {
         let id = format!("hostile-{i}");

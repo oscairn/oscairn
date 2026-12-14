@@ -337,6 +337,8 @@ fn inside(folder: &Path, relative: &str, limit: u64) -> Result<PathBuf, Refused>
         "Theme file paths must be relative names inside the theme",
     )?;
     require(relative.split('/').all(|p| !p.is_empty() && p != "." && p != ".."), "Theme file paths must stay inside the theme")?;
+    // A name starting with a dot is the host's, never a theme's (#653).
+    require(relative.split('/').all(|p| !p.starts_with('.')), "Theme file names must not start with a dot")?;
     let file = folder.join(relative);
     let mut at = file.as_path();
     while at != folder {
@@ -617,7 +619,7 @@ pub fn apply(window: &Shell, theme: &Loaded) {
     let image = theme.folder.as_deref().filter(|_| d.splash.image.ends_with(".png")).and_then(|f| slint::Image::load_from_path(&f.join(&d.splash.image)).ok());
     g.set_has_splash_image(image.is_some());
     g.set_splash_image(image.unwrap_or_default());
-    crate::splash::set_shown(svg);
+    crate::splash::set_shown(&theme.id, svg);
     crate::splash::show(window);
     let family = theme.regular.as_deref().and_then(register_font);
     if let Some(bold) = theme.bold.as_deref() {
@@ -629,15 +631,15 @@ pub fn apply(window: &Shell, theme: &Loaded) {
 }
 
 /// Watches the user's choice, once a second (a file read; nothing is drawn unless it changed),
-/// and applies a new one; and the window's scale (moved to a screen of another density), at which an SVG splash is
-/// drawn again. The timer lives as long as the window's event loop.
+/// and applies a new one; and the window's size class (resized, or moved to a screen of another density), at which an
+/// SVG splash is drawn again. The timer lives as long as the window's event loop.
 pub fn follow(window: &Shell, places: Places, screen: String, timer: &slint::Timer) {
     let weak = window.as_weak();
     let mut shown = crate::settings::chosen_theme();
-    let mut scale = window.window().scale_factor();
+    let mut size = crate::splash::window_class(window);
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
-        if let Some(window) = weak.upgrade().filter(|w| w.window().scale_factor() != scale) {
-            scale = window.window().scale_factor();
+        if let Some(window) = weak.upgrade().filter(|w| crate::splash::window_class(w) != size) {
+            size = crate::splash::window_class(&window);
             crate::splash::show(&window);
         }
         let choice = crate::settings::chosen_theme();

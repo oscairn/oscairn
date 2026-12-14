@@ -65,15 +65,16 @@ pub(crate) fn hostile() -> Vec<(&'static str, Vec<u8>)> {
 pub(crate) const NORMAL: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="#204060"/><text x="20" y="60" font-size="30" fill="#ffffff">Oscairn</text></svg>"##;
 
 // A normal SVG, text in it, is drawn fitted within the size asked: 200 by 100 within 400 by 400 is 400 by 200, its
-// pixels drawn (the rectangle's color), and the PNG is where `cached` says.
+// pixels drawn (the rectangle's color), and the PNG is where `cached` says: in the host's folder, keyed by the theme's
+// id and the SVG's hash.
 #[test]
 fn a_normal_splash_is_drawn_at_the_size_asked() {
     let dir = temp("normal");
     let svg = dir.join("splash.svg");
     std::fs::write(&svg, NORMAL).unwrap();
-    let out = cached(&svg, (400, 400));
-    assert_eq!(out, dir.join(".splash/splash-400x400.png"));
-    assert_eq!(draw_contained(&svg, &out, (400, 400)), Ok(()));
+    let out = cached(&folder(&dir.join("cache"), "mine", NORMAL.as_bytes()), (400, 400));
+    assert_eq!(out, dir.join(format!("cache/mine-{}/400x400.png", hash(NORMAL.as_bytes()))));
+    assert_eq!(draw_contained(&svg, &svg, &out, (400, 400)), Ok(()));
     let png = std::fs::read(&out).unwrap();
     assert_eq!(crate::theme::png_size(&png), Some((400, 200)));
     assert!(!out.with_extension("part").exists());
@@ -91,9 +92,9 @@ fn hostile_splashes_are_refused_and_leave_nothing() {
         let svg = dir.join("splash.svg");
         std::fs::write(&svg, &bytes).unwrap();
         assert!(bytes.len() as u64 <= MAX_SVG, "{what}: within the file limit");
-        let out = cached(&svg, (1280, 720));
+        let out = cached(&dir.join("cache"), (1280, 720));
         let start = Instant::now();
-        assert!(draw_contained(&svg, &out, (1280, 720)).is_err(), "{what}");
+        assert!(draw_contained(&svg, &svg, &out, (1280, 720)).is_err(), "{what}");
         assert!(start.elapsed() < TIME_LIMIT + Duration::from_secs(2), "{what}: {:?}", start.elapsed());
         assert!(!out.exists() && !out.with_extension("part").exists(), "{what}: nothing left");
     }
@@ -107,6 +108,62 @@ fn the_helper_refuses_what_it_cannot_draw() {
     assert_eq!(draw(NORMAL.as_bytes(), MAX_SIDE + 1, 10), None);
     assert_eq!(draw(b"<svg not closed", 10, 10), None);
     let dir = temp("missing");
-    assert!(draw_contained(&dir.join("none.svg"), &dir.join("out.png"), (10, 10)).is_err());
+    assert!(draw_contained(&dir.join("none.svg"), &dir.join("none.svg"), &dir.join("out.png"), (10, 10)).is_err());
     assert!(!dir.join("out.png").exists() && !dir.join("out.part").exists());
+}
+
+// A drawing whose header is out of bounds for its size (planted or tampered with) is not decoded; the helper's own is.
+#[test]
+fn a_tampered_drawing_is_refused_by_its_header() {
+    let dir = temp("tampered");
+    let out = cached(&dir, (1280, 768));
+    std::fs::write(&out, big_png(2000)).unwrap();
+    assert!(usable(&out, (1280, 768)).is_none(), "a 2000 px square PNG in a 1280 by 768 place");
+    std::fs::write(dir.join("splash.svg"), NORMAL).unwrap();
+    assert_eq!(draw_contained(&dir.join("splash.svg"), &dir.join("splash.svg"), &out, (1280, 768)), Ok(()));
+    assert!(usable(&out, (1280, 768)).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A drawing that failed at a size is remembered: not tried again there, even when it would now draw; another size is.
+#[test]
+fn a_failed_drawing_is_not_tried_again() {
+    let dir = temp("memo");
+    let (svg, place) = (dir.join("splash.svg"), dir.join("cache"));
+    let (_, gz) = hostile().pop().unwrap();
+    std::fs::write(&svg, gz).unwrap();
+    assert!(draw_cached(&svg, &place, (640, 384)).is_err());
+    std::fs::write(&svg, NORMAL).unwrap();
+    assert!(draw_cached(&svg, &place, (640, 384)).is_err(), "remembered");
+    assert!(!cached(&place, (640, 384)).exists());
+    assert_eq!(draw_cached(&svg, &place, (512, 384)), Ok(()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Drawings of an SVG that changed or is gone are removed; the current ones and the one kept stay.
+#[test]
+fn stale_drawings_are_pruned() {
+    let dir = temp("prune");
+    let root = dir.join("cache");
+    let (svg, gone) = (dir.join("a.svg"), dir.join("gone.svg"));
+    std::fs::write(&svg, NORMAL).unwrap();
+    let current = folder(&root, "a", NORMAL.as_bytes());
+    let changed = folder(&root, "a", b"<svg/>");
+    let removed = folder(&root, "b", NORMAL.as_bytes());
+    let kept = root.join("kept");
+    for (place, source) in [(&current, &svg), (&changed, &svg), (&removed, &gone), (&kept, &gone)] {
+        std::fs::create_dir_all(place).unwrap();
+        record(place, source);
+    }
+    prune(&root, Some(&kept));
+    assert!(current.is_dir() && kept.is_dir() && !changed.exists() && !removed.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A size class rounds each side up to a step, within the largest side.
+#[test]
+fn window_sizes_fall_into_classes() {
+    assert_eq!(class(1280, 720), (1280, 768));
+    assert_eq!(class(1, 129), (128, 256));
+    assert_eq!(class(9000, 0), (MAX_SIDE, 128));
 }

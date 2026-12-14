@@ -54,7 +54,9 @@ impl Listing {
     /// As parse, a listing of more than `most` files refused before any of them is read: what a package's other parts
     /// leave of its file limit (#645).
     pub fn parse_within(bytes: &[u8], most: usize) -> Result<Listing> {
-        let v = crate::json::parse(bytes, DEPTH).map_err(|e| refused(format!("a part's listing is not valid JSON: {e}")))?;
+        // Values a listing of `most` files can hold: five a file, three a pack (each holds a file), the chunks, the top.
+        let values = most.saturating_mul(8).saturating_add(crate::read::MAX_CHUNKS as usize).saturating_add(16);
+        let v = crate::json::parse_within(bytes, DEPTH, values).map_err(|e| refused(format!("a part's listing is not valid JSON: {e}")))?;
         let d = Obj::new(&v, "a part's listing", &["format", "version", "files", "packs"])?;
         if d.get("format") != Some(&Value::String("oscairn.part".into())) || d.get("version") != Some(&Value::U64(1)) {
             return Err(refused("a part's listing is not format oscairn.part, version 1"));

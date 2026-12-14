@@ -3,6 +3,7 @@
 //! refused (a signed manifest must mean one thing to every reader), and nesting is bounded.
 //! From the #24 experiment (experiments/rust-package), with `Obj` for strict field reads.
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
+use std::cell::Cell;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -51,22 +52,33 @@ impl Value {
 
 /// Parses `text` as one JSON value nested at most `depth` arrays and objects deep.
 pub fn parse(text: &[u8], depth: usize) -> Result<Value, String> {
+    parse_within(text, depth, usize::MAX)
+}
+
+/// As parse, refused as soon as it has read more than `values` values (an object's members
+/// count once each), so a flood of small values stops before it fills memory (#645).
+pub fn parse_within(text: &[u8], depth: usize, values: usize) -> Result<Value, String> {
+    let left = Cell::new(values);
     let mut de = serde_json::Deserializer::from_slice(text);
-    let value = Seed(depth).deserialize(&mut de).map_err(|e| e.to_string())?;
+    let value = Seed(depth, &left).deserialize(&mut de).map_err(|e| e.to_string())?;
     de.end().map_err(|e| e.to_string())?;
     Ok(value)
 }
 
-struct Seed(usize);
+/// The nesting left and the values left.
+#[derive(Clone, Copy)]
+struct Seed<'a>(usize, &'a Cell<usize>);
 
-impl<'de> DeserializeSeed<'de> for Seed {
+impl<'de> DeserializeSeed<'de> for Seed<'_> {
     type Value = Value;
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        let left = self.1.get().checked_sub(1).ok_or_else(|| D::Error::custom("JSON value limit exceeded"))?;
+        self.1.set(left);
         d.deserialize_any(self)
     }
 }
 
-impl<'de> Visitor<'de> for Seed {
+impl<'de> Visitor<'de> for Seed<'_> {
     type Value = Value;
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("a JSON value")
@@ -95,9 +107,10 @@ impl<'de> Visitor<'de> for Seed {
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let inner = self.0.checked_sub(1).ok_or_else(|| A::Error::custom("JSON nesting limit exceeded"))?;
         let mut out = Vec::new();
-        while let Some(v) = seq.next_element_seed(Seed(inner))? {
+        while let Some(v) = seq.next_element_seed(Seed(inner, self.1))? {
             out.push(v);
         }
+        out.shrink_to_fit(); // a small list keeps no spare room: what a flood of them costs is what it holds
         Ok(Value::Array(out))
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
@@ -107,9 +120,10 @@ impl<'de> Visitor<'de> for Seed {
             if out.iter().any(|(k, _)| *k == key) {
                 return Err(A::Error::custom(format!("a key twice: {key}")));
             }
-            let value = map.next_value_seed(Seed(inner))?;
+            let value = map.next_value_seed(Seed(inner, self.1))?;
             out.push((key, value));
         }
+        out.shrink_to_fit();
         Ok(Value::Object(out))
     }
 }
@@ -172,5 +186,7 @@ mod tests {
         assert!(parse(b"{} x", 4).is_err());
         assert_eq!(parse(br#"{"v":3}"#, 2), Ok(Value::Object(vec![("v".into(), Value::U64(3))])));
         assert_eq!(parse(br#"3.0"#, 2), Ok(Value::F64(3.0)));
+        assert!(parse_within(br#"{"a":[1,2]}"#, 4, 4).is_ok());
+        assert!(parse_within(br#"{"a":[1,2]}"#, 4, 3).is_err());
     }
 }

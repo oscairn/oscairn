@@ -280,7 +280,10 @@ impl ThemeData {
             let s = s.as_object().ok_or("Theme splash must be an object")?;
             fields(s, &["image", "background", "ink"])?;
             if let Some(image) = s.get("image") {
-                let image = image.as_str().filter(|i| i.ends_with(".svg") || i.ends_with(".png")).ok_or("Theme splash image must be an .svg or .png file")?;
+                // SVG splashes come back with install-time drawing (#653): drawing one in the UI has no bounded cost.
+                let image = image.as_str().ok_or("Theme splash image must be a .png file")?;
+                require(!image.ends_with(".svg"), "Theme splash SVGs are not taken yet; use a .png file")?;
+                require(image.ends_with(".png"), "Theme splash image must be a .png file")?;
                 splash.image = image.to_string();
             }
             if let Some(v) = s.get("background") {
@@ -399,29 +402,6 @@ fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     Some((word(16)?, word(20)?))
 }
 
-/// Whether an SVG holds an image, parsed as the renderer parses it: an `<image>` or `<feImage>` under any prefix, its
-/// picture embedded or another file's. Each would be decoded with no pixel limit, so none is taken; the resolver sees
-/// every one and reads nothing.
-fn svg_has_images(bytes: &[u8]) -> Result<bool, Refused> {
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-    let found = AtomicBool::new(false);
-    let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| {
-                found.store(true, Relaxed);
-                None
-            }),
-            resolve_string: Box::new(|_, _| {
-                found.store(true, Relaxed);
-                None
-            }),
-        },
-        ..usvg::Options::default()
-    };
-    usvg::Tree::from_data(bytes, &options).map_err(|_| "Theme splash image cannot be read")?;
-    Ok(found.load(Relaxed))
-}
-
 /// `Theme::load`: a theme folder, checked as the reference checks it.
 pub fn load_folder(folder: &Path) -> Result<Loaded, Refused> {
     let file = inside(folder, "theme.json", MAX_THEME_BYTES)?;
@@ -433,16 +413,10 @@ pub fn load_folder(folder: &Path) -> Result<Loaded, Refused> {
     inside(folder, &data.font.license, MAX_LICENSE_BYTES)?;
     if !data.splash.image.is_empty() {
         let image = inside(folder, &data.splash.image, MAX_SPLASH_BYTES)?;
-        // The reference decodes it; here its form is checked (a PNG's header, an SVG parsed without its images), before anything decodes it.
+        // The reference decodes it; here its header is checked, before anything decodes it.
         let bytes = std::fs::read(image).map_err(|_| "Cannot read theme splash image")?;
-        if data.splash.image.ends_with(".png") {
-            let (w, h) = png_size(&bytes).ok_or("Theme splash image cannot be read")?;
-            require(w <= MAX_SPLASH_SIDE && h <= MAX_SPLASH_SIDE, "Theme splash image is larger than 4096 by 4096 pixels")?;
-        } else {
-            // A compressed SVG could unpack far past the file's limit before anything checks it.
-            require(!bytes.starts_with(b"\x1f\x8b"), "Theme splash SVG must not be compressed")?;
-            require(!svg_has_images(&bytes)?, "Theme splash SVG must not hold images")?;
-        }
+        let (w, h) = png_size(&bytes).ok_or("Theme splash image cannot be read")?;
+        require(w <= MAX_SPLASH_SIDE && h <= MAX_SPLASH_SIDE, "Theme splash image is larger than 4096 by 4096 pixels")?;
     }
     Ok(Loaded { id: data.id.clone(), data, folder: Some(folder.to_path_buf()), regular: Some(regular), bold, refused: None })
 }

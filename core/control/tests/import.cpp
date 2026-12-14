@@ -154,6 +154,40 @@ int main(int argc, char** argv)
         bool refused = false; try { c.importPerformance(folder.string(), {99}, {listed.scenes[0].id}); } catch(const std::exception&) { refused = true; }
         check(refused && c.parts().size() == 2, "a part that is not there is refused, nothing changed");
 
+        // What it adds stays within what a Performance holds (#645): its three parts on 254 are too many, and a
+        // part's name past 128 bytes is refused as a document's is.
+        {
+            Session full(48000, frames);
+            for(int i = 0; i < 254; ++i) full.addPart("P");
+            full.commit();
+            std::string why; try { full.importPerformance(folder.string()); } catch(const std::exception& e) { why = e.what(); }
+            check(why.find("at most 256 parts") != std::string::npos && full.parts().size() == 254 && full.graphState().names.empty(), "an import past 256 parts is refused, nothing changed: " + why);
+            const auto named = std::filesystem::path(home.path) / "Long.oscairn";
+            std::filesystem::copy(folder, named, std::filesystem::copy_options::recursive);
+            std::string doc; { std::ifstream in(named / "performance.json", std::ios::binary); doc.assign(std::istreambuf_iterator<char>(in), {}); }
+            const auto at = doc.find("\"Keys\"");
+            check(at != std::string::npos, "the document names Keys");
+            if(at != std::string::npos) doc.replace(at, 6, '"' + std::string(129, 'k') + '"');
+            std::ofstream(named / "performance.json", std::ios::binary) << doc;
+            Session other(48000, frames);
+            why.clear(); try { other.importPerformance(named.string()); } catch(const std::exception& e) { why = e.what(); }
+            check(why.find("a part's name is at most 128 bytes") != std::string::npos && other.parts().empty(), "a part's long name is refused: " + why);
+            // A scene's too, imported or opened.
+            const auto verse = std::filesystem::path(home.path) / "LongScene.oscairn";
+            std::filesystem::copy(folder, verse, std::filesystem::copy_options::recursive);
+            { std::ifstream in(verse / "performance.json", std::ios::binary); doc.assign(std::istreambuf_iterator<char>(in), {}); }
+            const auto v = doc.find("\"Verse\"");
+            check(v != std::string::npos, "the document names Verse");
+            if(v != std::string::npos) doc.replace(v, 7, '"' + std::string(129, 'v') + '"');
+            std::ofstream(verse / "performance.json", std::ios::binary) << doc;
+            for(const bool open : {false, true})
+            {
+                Session fresh(48000, frames);
+                why.clear(); try { if(open) fresh.loadPerformance(verse.string()); else fresh.importPerformance(verse.string()); } catch(const std::exception& e) { why = e.what(); }
+                check(why.find("a scene's name is at most 128 bytes") != std::string::npos, std::string(open ? "opened" : "imported") + ", a scene's long name is refused: " + why);
+            }
+        }
+
         // A note held while importing plays on as if nothing happened (the imported parts had no
         // note-on, so its release does nothing there).
         {

@@ -34,7 +34,8 @@ pub(super) struct Model {
 }
 
 impl Model {
-    // shortcut: an estimate from the parts, wires and nodes, the parts' strings counted, as undo.cpp's; exact sizes would walk every field.
+    // shortcut: an estimate from the parts, wires and nodes, the strings counted, as undo.cpp's; exact sizes would walk every field.
+    // A compiled device pattern is counted by kept_bytes, once however many models share it.
     fn bytes(&self) -> usize {
         let parts: usize = self
             .parts
@@ -47,7 +48,8 @@ impl Model {
                     + p.input.devices.iter().map(|d| std::mem::size_of_val(d) + d.pattern.len()).sum::<usize>()
             })
             .sum();
-        std::mem::size_of::<Model>() + parts + self.wires.len() * std::mem::size_of::<Wire>() + self.nodes.len() * 256
+        let names: usize = self.nodes.values().map(|n| n.0.len()).sum();
+        std::mem::size_of::<Model>() + parts + self.wires.len() * std::mem::size_of::<Wire>() + self.nodes.len() * 256 + names
     }
 }
 
@@ -205,10 +207,14 @@ impl Session {
             self.undo.remove(0);
         }
     }
-    /// The bytes of the models the history keeps, each counted once.
+    /// The bytes of the models the history keeps, and of the device patterns they hold compiled at the most each may
+    /// take, each model and each pattern counted once.
     fn kept_bytes(&self) -> usize {
         let mut seen = BTreeSet::new();
-        self.undo.iter().flat_map(|s| [&s.before, &s.after]).flatten().filter(|m| seen.insert(Arc::as_ptr(m))).map(|m| m.bytes()).sum()
+        let models: Vec<_> = self.undo.iter().flat_map(|s| [&s.before, &s.after]).flatten().filter(|m| seen.insert(Arc::as_ptr(m))).collect();
+        let mut regexes = BTreeSet::new();
+        let compiled = models.iter().flat_map(|m| &m.parts).flat_map(|p| &p.input.devices).filter_map(|d| d.compiled_regex()).filter(|r| regexes.insert(*r)).count();
+        models.iter().map(|m| m.bytes()).sum::<usize>() + compiled * super::parts::REGEX_BYTES
     }
     fn held(&self) -> usize {
         let live: BTreeSet<_> = self.nodes.keys().filter_map(|&id| self.graph.node(id)).map(|n| Arc::as_ptr(&n.host)).collect();

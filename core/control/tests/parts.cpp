@@ -2342,6 +2342,37 @@ namespace
         check(steps > 0 && steps < 100, "the history of about 1.4 MB models keeps fewer than its 100 steps: " + std::to_string(steps));
     }
 
+    // Scenes are bounded as parts are (#645), and the history counts what scenes and controls hold: scenes that
+    // capture many parts, and controls with long names, were counted at their fixed size only, so every step kept
+    // its copy of them.
+    void sceneLimits()
+    {
+        auto refusal = [](auto f) { try { f(); } catch(const std::invalid_argument& x) { return std::string(x.what()); } return std::string(); };
+        auto stepsAfterRenames = [](Session& s) {
+            s.commit(); s.clearHistory();
+            const auto parts = s.parts();
+            for(size_t i = 0; i < 100; ++i) { s.setPartName(parts[i % parts.size()].id, "renamed " + std::to_string(i)); s.commit(); }
+            int steps = 0;
+            while(steps < 200 && s.undo()) ++steps;
+            return steps;
+        };
+        Session s(48000, frames);
+        check(refusal([&] { s.addScene(std::string(129, 's')); }) == "a scene's name is at most 128 bytes", "a long scene name is refused");
+        for(int i = 0; i < 64; ++i) s.addPart("p");
+        const auto first = s.addScene(std::string(128, 's'));
+        for(int i = 1; i < 256; ++i) s.addScene(std::string(128, 's'));
+        check(refusal([&] { s.addScene("one more"); }) == "a Performance has at most 256 scenes", "a 257th scene is refused");
+        check(refusal([&] { s.setSceneName(first, std::string(129, 's')); }) == "a scene's name is at most 128 bytes", "and a long new name");
+        const int scenes = stepsAfterRenames(s);
+        check(scenes > 0 && scenes < 100, "models of 256 scenes of 64 parts keep fewer than their 100 steps: " + std::to_string(scenes));
+
+        Session c(48000, frames);
+        c.addPart("p"); c.addPart("q"); // renamed in turn, so no two steps merge
+        for(int i = 0; i < 16; ++i) c.addMacro(std::string(60000, 'c'));
+        const int controls = stepsAfterRenames(c);
+        check(controls > 0 && controls < 100, "models of 16 controls with long names keep fewer than their 100 steps: " + std::to_string(controls));
+    }
+
     void summing(const char* fixture)
     {
         Session s(48000, frames);
@@ -3025,6 +3056,7 @@ int main(int argc, char** argv)
         controls(argv[1], temp.path);
         summing(argv[1]);
         editLimits();
+        sceneLimits();
         presentEnds(argv[1]);
         master(argv[1], temp.path);
         roles(argv[1], temp.path);

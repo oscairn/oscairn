@@ -7,7 +7,7 @@ use super::{channels_of, main_port, pairs, sends_audio, sends_notes, takes_audio
 use super::{GRAPH_INPUT, GRAPH_OUTPUT, MASTER_SLOTS};
 use oscairn_engine_core::graph::{self, Connection, Zone};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const FIRST_PART_SLOT: u32 = 3; // Session::firstPartSlot
 const RELEASE_SLOT: u8 = 254; // Session::releaseSlot: what a change lets go
@@ -118,7 +118,8 @@ pub struct DeviceRule {
     pub port: u32,
     pub pattern: String,
     /// The compiled `regex` for `pattern`, or None for an invalid one; a rule's fields are set before it is validated.
-    compiled: OnceLock<Option<regex::bytes::Regex>>,
+    /// Shared by the rule's copies (the undo history's models), so the history counts each one once (#645).
+    compiled: OnceLock<Option<Arc<regex::bytes::Regex>>>,
 }
 
 // The cache is not part of a rule's identity: rules that parse to the same four fields are equal.
@@ -170,11 +171,15 @@ thread_local! {
 /// `\z`, named groups) are taken where the C++ refuses them. A pattern past a compiled size of 32 KiB (nested counted
 /// repeats, `(?:a{0,150}){0,150}`) is refused too, and its matching cache held to 64 KiB, which bounds the time and the
 /// memory a hostile one takes (#645); a device name's pattern needs a few KiB.
-fn regex(pattern: &str) -> Option<regex::bytes::Regex> {
+fn regex(pattern: &str) -> Option<Arc<regex::bytes::Regex>> {
     #[cfg(test)]
     COMPILES.with(|c| c.set(c.get() + 1));
-    regex::bytes::RegexBuilder::new(pattern).unicode(false).case_insensitive(true).size_limit(32 << 10).dfa_size_limit(64 << 10).build().ok()
+    regex::bytes::RegexBuilder::new(pattern).unicode(false).case_insensitive(true).size_limit(REGEX_SIZE).dfa_size_limit(REGEX_CACHE).build().ok().map(Arc::new)
 }
+const REGEX_SIZE: usize = 32 << 10;
+const REGEX_CACHE: usize = 64 << 10;
+/// The most a compiled pattern may take, its program and its matching cache: what the undo history counts for one.
+pub(super) const REGEX_BYTES: usize = REGEX_SIZE + REGEX_CACHE;
 
 impl DeviceRule {
     /// DeviceRule::valid: a usable pattern where one is needed, and none past 256 bytes.
@@ -209,7 +214,11 @@ impl DeviceRule {
     }
     /// The pattern's regex, compiled on the first check or match and kept; None when it does not compile.
     fn compiled(&self) -> Option<&regex::bytes::Regex> {
-        self.compiled.get_or_init(|| regex(&self.pattern)).as_ref()
+        self.compiled.get_or_init(|| regex(&self.pattern)).as_deref()
+    }
+    /// The compiled pattern, when there is one yet, as the undo history tells copies of it apart.
+    pub(super) fn compiled_regex(&self) -> Option<*const regex::bytes::Regex> {
+        self.compiled.get()?.as_ref().map(Arc::as_ptr)
     }
 }
 
@@ -857,6 +866,31 @@ mod tests {
             steps += 1;
         }
         assert!(steps > 0 && steps < 100, "the history of models of about a megabyte keeps fewer than its 100 steps: {steps}");
+    }
+
+    // The history counts each compiled device pattern its models hold (#645), once however many share it: parts of 16
+    // pattern rules, removed and added again with new patterns round after round, kept every round's compiled patterns
+    // while only their text was counted.
+    #[test]
+    fn the_history_counts_compiled_patterns() {
+        let mut s = crate::session::Session::new(48000.0, 512).unwrap();
+        s.commit().unwrap();
+        s.clear_history();
+        for round in 0..10 {
+            for id in s.parts().iter().map(|p| p.id).collect::<Vec<_>>() {
+                s.remove_part(id).unwrap();
+            }
+            for part in 0..8 {
+                let devices = (0..16).map(|i| rule(USB_NAMED, REGEX, &format!("^r{round}p{part}d{i}[a-z]{{0,200}}$"))).collect();
+                s.add_part("p", PartInput { devices, ..PartInput::default() }, None).unwrap();
+            }
+            s.commit().unwrap();
+        }
+        let mut steps = 0;
+        while steps < 20 && s.undo().unwrap() {
+            steps += 1;
+        }
+        assert!(steps > 0 && steps < 10, "rounds of 128 compiled patterns keep fewer than their 10 steps: {steps}");
     }
 
     #[test]

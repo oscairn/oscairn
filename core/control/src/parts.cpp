@@ -912,9 +912,9 @@ namespace oscairn
                 throw std::invalid_argument("invalid or too many note zones");
         }
         // A part's name, as edits and documents give it: bounded, since every undo step keeps the model (#645).
-        void checkName(const std::string& name)
+        void checkName(const std::string& name, const char* what = "a part's name is at most 128 bytes")
         {
-            if(name.size() > 128) throw std::invalid_argument("a part's name is at most 128 bytes");
+            if(name.size() > 128) throw std::invalid_argument(what);
         }
         void checkInput(const PartInput& input)
         {
@@ -1820,6 +1820,8 @@ namespace oscairn
 
     uint32_t Session::addScene(const std::string& name)
     {
+        checkName(name, "a scene's name is at most 128 bytes");
+        if(scenes_.size() >= 256) throw std::invalid_argument("a Performance has at most 256 scenes"); // as its document holds
         Scene scene; scene.id = nextScene_; scene.name = name;
         capture(scene);
         scenes_.push_back(std::move(scene)); scene_ = nextScene_;
@@ -2039,7 +2041,12 @@ namespace oscairn
         syncModulation();
     }
 
-    void Session::setSceneName(uint32_t id, const std::string& name) { findScene(id).name = name; }
+    void Session::setSceneName(uint32_t id, const std::string& name)
+    {
+        auto& scene = findScene(id);
+        checkName(name, "a scene's name is at most 128 bytes");
+        scene.name = name;
+    }
 
     void Session::setSceneTransition(uint32_t id, uint32_t glide, Scene::Curve curve, Scene::Launch launch)
     {

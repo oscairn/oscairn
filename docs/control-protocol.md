@@ -169,10 +169,10 @@ request members.
 | `wires.enable` | `wire`, `enabled`: switches a wire off or on. Off, a note wire takes no new notes (held ones are still released); an audio wire is silent. An edit, staged until commit | `{"accepted":true}` |
 | `wires.mix` | `wire`, `level`, `pan`, `mute`, `solo` | `{"accepted":true}` |
 | `wires.zones` | `wire` (a note wire), `zones` | `{"accepted":true}` |
-| `scenes.add` | optional `name`: captures all of it as it is now (below) | numeric `scene` |
+| `scenes.add` | optional `name` (at most 128 bytes): captures all of it as it is now (below); a Performance has at most 256 scenes | numeric `scene` |
 | `scenes.store` | `scene`: captures it into that scene again | `{"accepted":true}` |
 | `scenes.select` | `scene`: applies the kinds in its scope at once and commits staged graph edits; plugins switched off ring out | `{"accepted":true}` |
-| `scenes.remove`, `scenes.name` | `scene` (and `name`); removing one takes it from every mapping's `offIn` | `{"accepted":true}` |
+| `scenes.remove`, `scenes.name` | `scene` (and `name`, at most 128 bytes); removing one takes it from every mapping's `offIn` | `{"accepted":true}` |
 | `scenes.scope` | `scene`, `scope`: the kinds selecting it applies, of `enabled`, `mutes`, `mix`, `parameters`, `mappings`, `zones`; the rest stay as they are | `{"accepted":true}` |
 | `scenes.transition` | `scene`, optional `glide` (milliseconds, at most 60000; 0 or absent: at once), `curve` (`linear`, `ease` or `equal-power`) and `launch` (`now`, `beat` or `bar`): how selecting it moves there (below) | `{"accepted":true}` |
 | `scenes.tempo` | `scene`, optional `tempo` (1..1000), `seconds` or `beats` (one of them) and optional `curve` (`linear`, `exponential` or `s-curve`): the tempo the scene sets when recalled, instant with neither `seconds` nor `beats`, else a ramp over that time or that many beats; without `tempo`, clears the scene's tempo (it leaves the tempo alone) | `{"accepted":true}` |

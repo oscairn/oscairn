@@ -172,14 +172,27 @@ namespace oscairn
             return gone.size();
         };
         while(undo_.size() > 1 && held() > maxHeldPlugins) { floor_ = undo_.front().serial; undo_.erase(undo_.begin()); }
-        // shortcut: an estimate from the parts, wires and nodes, the parts' strings counted; exact sizes would walk every field.
+        // shortcut: an estimate from the parts, wires, scenes, controls and nodes, their lists and strings counted; exact sizes would walk every field.
         auto bytesOf = [](const Model& m) {
-            size_t n = sizeof m + m.wires.size() * sizeof(Wire) + m.scenes.size() * sizeof(Scene) + m.macros.size() * sizeof(Macro) + m.nodes.size() * 256;
+            size_t n = sizeof m + m.wires.size() * sizeof(Wire) + m.nodes.size() * 256 + m.untouched.size() * sizeof(SceneParameter) + m.mappings.size() * sizeof(Graph::Mapping);
             for(const auto& p : m.parts)
             {
                 n += sizeof p + p.name.size() + p.input.zones.size() * sizeof(NoteZone) + p.chain.size() * sizeof(NodeId) + p.splits.size() * sizeof(Split) + p.sends.size() * sizeof(Send);
                 for(const auto& d : p.input.devices) n += sizeof d + d.pattern.size();
             }
+            for(const auto& s : m.scenes)
+            {
+                n += sizeof s + s.name.size() + s.off.size() * sizeof(NodeId) + s.offWires.size() * sizeof(WireRef) + s.wires.size() * sizeof(Scene::WireMix) + s.values.size() * sizeof(Scene::Value) + s.macros.size() * sizeof(s.macros[0]);
+                for(const auto& p : s.parts) n += sizeof p + p.sends.size() * sizeof(Send) + p.lanes.size() * sizeof(Scene::LaneState) + (p.zones ? p.zones->size() * sizeof(NoteZone) : 0);
+            }
+            for(const auto& c : m.macros)
+            {
+                n += sizeof c + c.name.size();
+                for(const auto& t : c.targets) n += sizeof t + t.offIn.size() * sizeof(uint32_t) + t.points.size() * sizeof(double);
+            }
+            for(const auto& a : m.assignments) n += sizeof a + a.control.size();
+            for(const auto& [id, node] : m.nodes) n += node.first.size();
+            for(const auto* list : {&m.unlinked, &m.momentary}) for(const auto& x : *list) n += sizeof x + x.size();
             return n;
         };
         auto kept = [&] {

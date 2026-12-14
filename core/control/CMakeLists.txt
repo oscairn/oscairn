@@ -159,6 +159,7 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/graph_edits.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_chain.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/parts_limits.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo_order.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/undo_startup.txt"

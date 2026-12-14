@@ -2321,6 +2321,27 @@ namespace
     // to its range; the base survives the clamp; a direct edit moves the base under the offsets.
     // Relative targets sum into the value only on a parameter that takes no CLAP modulation (the
     // effect fixture's gain); on one that does they modulate it (control-source).
+    // What edits may keep (#645): a part's name and the number of parts are bounded, and the undo
+    // history drops its oldest steps once the models it keeps pass their byte limit, so a client
+    // adding large parts and committing cannot take the engine's memory.
+    void editLimits()
+    {
+        Session s(48000, frames);
+        auto refusal = [](auto f) { try { f(); } catch(const std::invalid_argument& x) { return std::string(x.what()); } return std::string(); };
+        check(refusal([&] { s.addPart(std::string(129, 'n')); }) == "a part's name is at most 128 bytes", "a long name is refused");
+        PartInput large;
+        for(int i = 0; i < 16; ++i) large.devices.push_back({DeviceRule::Kind::UsbNamed, DeviceRule::Match::Contains, 0, std::string(250, char('a' + i))});
+        for(int i = 0; i < 256; ++i) s.addPart(std::string(128, 'p'), large);
+        check(refusal([&] { s.addPart("one more"); }) == "a Performance has at most 256 parts", "a 257th part is refused");
+        check(refusal([&] { s.setPartName(s.parts().front().id, std::string(129, 'n')); }) == "a part's name is at most 128 bytes", "and a long new name");
+        s.commit(); s.clearHistory();
+        const auto parts = s.parts();
+        for(size_t i = 0; i < 100; ++i) { s.setPartName(parts[i].id, "renamed"); s.commit(); }
+        int steps = 0;
+        while(steps < 200 && s.undo()) ++steps;
+        check(steps > 0 && steps < 100, "the history of about 1.4 MB models keeps fewer than its 100 steps: " + std::to_string(steps));
+    }
+
     void summing(const char* fixture)
     {
         Session s(48000, frames);
@@ -3003,6 +3024,7 @@ int main(int argc, char** argv)
         memoryClasses(argv[1], temp.path);
         controls(argv[1], temp.path);
         summing(argv[1]);
+        editLimits();
         presentEnds(argv[1]);
         master(argv[1], temp.path);
         roles(argv[1], temp.path);

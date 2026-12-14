@@ -911,6 +911,11 @@ namespace oscairn
             if(zones.size() > NoteZones::capacity || std::any_of(zones.begin(), zones.end(), [](const NoteZone& z) { return !z.valid(); }))
                 throw std::invalid_argument("invalid or too many note zones");
         }
+        // A part's name, as edits and documents give it: bounded, since every undo step keeps the model (#645).
+        void checkName(const std::string& name)
+        {
+            if(name.size() > 128) throw std::invalid_argument("a part's name is at most 128 bytes");
+        }
         void checkInput(const PartInput& input)
         {
             checkZones(input.zones);
@@ -933,6 +938,8 @@ namespace oscairn
     {
         const auto layout = graph_.describe().audioLayout;
         if(layout.outputs.empty()) throw std::invalid_argument("the graph has no audio outputs");
+        checkName(name);
+        if(parts_.size() >= 256) throw std::invalid_argument("a Performance has at most 256 parts"); // as its document holds
         checkInput(input);
         Part part{nextPart_, name, input, {}, {}, output.value_or(layout.outputs.front().id)};
         if(!channelsOf(graph_, layout, graphOutput, part.output, true)) throw std::invalid_argument("no such graph output port");
@@ -1241,6 +1248,7 @@ namespace oscairn
     void Session::setPartName(uint32_t id, const std::string& name)
     {
         findPart(id);
+        checkName(name);
         editWires([&] { findPart(id).name = name; });
     }
 

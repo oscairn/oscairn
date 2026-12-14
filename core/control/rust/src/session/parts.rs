@@ -167,12 +167,13 @@ thread_local! {
 /// `^`, `$`, `\d`, `\w`, `\s`, `\b`). ECMAScript accepts these and the crate refuses them, so the rule is invalid here:
 /// backreferences, lookarounds, control escapes (`\cA`), a backspace in a class (`[\b]`), `\0`, an empty negated class
 /// (`[^]`), and a non-ASCII character in a class (`[é]`). The crate's own extensions (inline flags such as `(?i)`, `\A`,
-/// `\z`, named groups) are taken where the C++ refuses them. A pattern past the crate's compiled size limit (nested
-/// counted repeats, `a{1000}{1000}`) is refused too, which bounds the time a hostile one takes.
+/// `\z`, named groups) are taken where the C++ refuses them. A pattern past a compiled size of 32 KiB (nested counted
+/// repeats, `(?:a{0,150}){0,150}`) is refused too, and its matching cache held to 64 KiB, which bounds the time and the
+/// memory a hostile one takes (#645); a device name's pattern needs a few KiB.
 fn regex(pattern: &str) -> Option<regex::bytes::Regex> {
     #[cfg(test)]
     COMPILES.with(|c| c.set(c.get() + 1));
-    regex::bytes::RegexBuilder::new(pattern).unicode(false).case_insensitive(true).build().ok()
+    regex::bytes::RegexBuilder::new(pattern).unicode(false).case_insensitive(true).size_limit(32 << 10).dfa_size_limit(64 << 10).build().ok()
 }
 
 impl DeviceRule {
@@ -338,6 +339,14 @@ pub struct Part {
     pub solo: bool,
 }
 
+/// checkName: bounded, since every undo step keeps the model (#645).
+fn check_name(name: &str) -> Result<(), String> {
+    if name.len() > 128 {
+        return Err("a part's name is at most 128 bytes".into());
+    }
+    Ok(())
+}
+
 /// checkInput.
 fn check_input(input: &PartInput) -> Result<(), String> {
     if input.zones.len() > ZONE_CAPACITY || input.zones.iter().any(|z| !z.valid()) {
@@ -388,6 +397,10 @@ impl Session {
     /// Session::addPart: a part playing to `output` (the first graph output when none), its chain empty.
     pub fn add_part(&mut self, name: &str, input: PartInput, output: Option<u32>) -> Result<u32, String> {
         let first = self.graph.output_ports().first().map(|p| p.id).ok_or("the graph has no audio outputs")?;
+        check_name(name)?;
+        if self.parts.len() >= 256 {
+            return Err("a Performance has at most 256 parts".into()); // as its document holds
+        }
         check_input(&input)?;
         let part = Part {
             id: self.next_part,
@@ -814,6 +827,36 @@ mod tests {
         assert!(!bad.valid());
         assert!(!bad.valid());
         assert_eq!(compiles() - before, 1, "an invalid pattern is compiled once too");
+    }
+
+    // A 19-byte pattern of nested counted repeats compiles to megabytes in the crate's default limits; 16 of them in a
+    // part kept about 27 MB (#645). Past the compiled size limit it is refused; a device name's pattern still compiles.
+    #[test]
+    fn a_pattern_that_compiles_large_is_refused() {
+        assert!(!rule(USB_NAMED, REGEX, "(?:a{0,150}){0,150}").valid());
+        assert!(rule(USB_NAMED, REGEX, r"^(arturia|novation) (keystep|launchkey)( mk\d)?( \d+)?$").valid());
+    }
+
+    // What edits may keep (#645), as parts.cpp and undo.cpp: a name of at most 128 bytes, at most 256 parts, and a
+    // history that drops its oldest steps once the models it keeps pass their byte limit.
+    #[test]
+    fn parts_names_and_the_history_are_bounded() {
+        let mut s = crate::session::Session::new(48000.0, 512).unwrap();
+        assert_eq!(s.add_part(&"n".repeat(129), PartInput::default(), None).unwrap_err(), "a part's name is at most 128 bytes");
+        let large = PartInput { devices: (0..16).map(|i| rule(USB_NAMED, CONTAINS, &((b'a' + i) as char).to_string().repeat(250))).collect(), ..PartInput::default() };
+        let ids: Vec<u32> = (0..256).map(|_| s.add_part(&"p".repeat(128), large.clone(), None).unwrap()).collect();
+        assert_eq!(s.add_part("one more", PartInput::default(), None).unwrap_err(), "a Performance has at most 256 parts");
+        s.commit().unwrap();
+        s.clear_history();
+        for id in &ids[..100] {
+            s.remove_part(*id).unwrap();
+            s.commit().unwrap();
+        }
+        let mut steps = 0;
+        while steps < 200 && s.undo().unwrap() {
+            steps += 1;
+        }
+        assert!(steps > 0 && steps < 100, "the history of models of about a megabyte keeps fewer than its 100 steps: {steps}");
     }
 
     #[test]

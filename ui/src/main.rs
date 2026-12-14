@@ -64,6 +64,7 @@ mod settings_installed;
 mod settings_look;
 mod settings_repos;
 mod shell;
+mod splash;
 mod theme;
 mod windows;
 mod topbar;
@@ -77,6 +78,10 @@ use profile::Profile;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    // The theme splash helper (splash.rs): one SVG drawn into a PNG, nothing else started.
+    if std::env::args().nth(1).as_deref() == Some("--draw-splash") {
+        std::process::exit(splash::helper(&std::env::args().skip(2).collect::<Vec<_>>()));
+    }
     // The wall clock in milliseconds, for a device run to lay beside the keeper's timing lines
     // (the backend prints "shell first frame" the same way, vendor/README.md).
     eprintln!("oscairn-timing: shell started ms={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));

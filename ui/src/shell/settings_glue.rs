@@ -15,6 +15,17 @@ pub fn theme_followed() {
     })
 }
 
+/// A theme install's thread is done (settings_look.rs): the Settings app that started it takes its outcome.
+pub fn theme_installed() {
+    for id in 0..WINDOWS {
+        with_app(id, |a| {
+            if a.settings.is_installing() {
+                a.on_settings(|s| s.theme_installed());
+            }
+        })
+    }
+}
+
 impl App {
     /// Something for the Settings app, then what it asks the engine sent, and the menu or question it has ready opened.
     pub(super) fn on_settings<R>(&mut self, f: impl FnOnce(&mut settings_app::Screen) -> R) -> R {

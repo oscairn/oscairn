@@ -44,7 +44,7 @@ audit made at 3a97dd63 (before the work) and, further down, what the work did.
 | `style.sections` | choice | separate | separate, joined | cards apart or joined | no | no | none |
 | `style.rows` | choice | left | left, right, dot, fill | where a row's color goes | no | no | none |
 | `wires.audio` .. `wires.control` (6) | #RRGGBB | #8CC2FF #C29CFF #6B7480 #FF9A45 #FF6B63 #6FE0A8 | required | routing wires | no | no | none (no routing view yet) |
-| `splash.image` | path | none | .png in the folder, 1 MiB, at most 4096 by 4096 pixels (SVG comes back drawn at install, #653) | splash | no | no | none (no splash yet) |
+| `splash.image` | path | none | .svg or .png in the folder, 1 MiB; a PNG at most 4096 by 4096 pixels; an SVG drawn into a PNG at install (below) | splash | no | no | none (no splash yet) |
 | `splash.background`, `splash.ink` | #RRGGBB | background, text | 4.5:1 together | splash | no | no | none |
 
 Behavior of the reference that the Rust loader did not have: a file is refused whole (not merged
@@ -184,8 +184,12 @@ Checked in renders only on the Rust side (the odd themes: "Odd" spacing 1.6, "Od
   `colors.warning`, `colors.focus`, `font.bold` and `splash`.
 - Font checking is the reference's container check (`fontContainer`); not JUCE's
   `createSystemTypefaceFor` and the 'A' glyph test. A splash image is checked for its form (PNG
-  signature and header) and size, not decoded. SVG splashes are refused until they are drawn once at
-  install, outside the UI (#653).
+  signature and header) and size, not decoded. An SVG splash is never parsed by the UI: at install it is
+  drawn into a PNG at the window's pixel size by the UI program run as a helper (`--draw-splash`,
+  src/splash.rs, #653) with a 10 s time limit, a 256 MiB memory limit (polled; on Linux its address space
+  limited too), no core file, only the UI's own font (Inter), no compressed files and no pictures from other
+  files. A drawing that fails refuses the install with a message and leaves nothing behind. The PNG is kept in
+  the theme's `.splash/` folder; a window size or scale with no drawing yet gets one, drawn in a thread.
 - Cursors are rounded in the shape of what they mark (`focus` color, 2 px), not the reference's square
   accent `drawRect`. Rows apart (Setlist, Part, chain and sounds lists) are drawn as sections, not as
   `drawListRow` bands (alternate row lift, the colored row only where a theme has a row color).

@@ -295,6 +295,18 @@ impl Screen {
         self.show();
     }
 
+    /// Whether a theme install is under way.
+    pub fn is_installing(&self) -> bool {
+        self.appearance.is_installing()
+    }
+
+    /// A theme install's thread is done: its outcome taken (the theme chosen, or why not) and shown.
+    pub fn theme_installed(&mut self) {
+        self.appearance.installed(false, &mut self.ctx);
+        self.take_up();
+        self.show();
+    }
+
     /// Another program chose a theme and it is shown: the Appearance page marks it.
     pub fn theme_shown(&mut self) {
         if let Some(ui) = self.ui.upgrade() {

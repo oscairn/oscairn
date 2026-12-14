@@ -49,7 +49,7 @@ pub fn installed(places: &Places) -> Vec<Entry> {
     let folders = |dir: &Path| -> Vec<(String, String)> {
         let mut names: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
-        names.into_iter().filter_map(|n| Some((n.clone(), std::fs::read_to_string(dir.join(&n).join("theme.json")).ok()?))).collect()
+        names.into_iter().filter_map(|n| Some((n.clone(), theme::read_theme_json(&dir.join(&n))?))).collect()
     };
     match &places.built_in {
         Some(dir) => found.extend(folders(dir).into_iter().filter_map(|(n, t)| entry(&t, Some(&n)))),

@@ -335,8 +335,22 @@ fn a_folder_is_refused_as_the_reference_refuses_it() {
     assert_eq!(load_folder(&splash).err(), Some("Theme file is missing"));
     std::fs::write(splash.join("splash.png"), b"not a png").unwrap();
     assert_eq!(load_folder(&splash).err(), Some("Theme splash image cannot be read"));
-    std::fs::write(splash.join("splash.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+    let png = |w: u32, h: u32| [&b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"[..], &w.to_be_bytes(), &h.to_be_bytes(), b"\x08\x06\0\0\0rest"].concat();
+    std::fs::write(splash.join("splash.png"), png(1280, 720)).unwrap();
     assert_eq!(load_folder(&splash).map(|l| l.data.splash.image), Ok("splash.png".to_string()));
+    // A small file whose header says 11,500 pixels square would decode to about 529 MB: refused before decoding.
+    std::fs::write(splash.join("splash.png"), png(11_500, 11_500)).unwrap();
+    assert_eq!(load_folder(&splash).err(), Some("Theme splash image is larger than 4096 by 4096 pixels"));
+    std::fs::write(splash.join("splash.png"), png(4096, 4097)).unwrap();
+    assert!(load_folder(&splash).is_err());
+    std::fs::write(splash.join("splash.png"), &png(1, 1)[..20]).unwrap();
+    assert_eq!(load_folder(&splash).err(), Some("Theme splash image cannot be read"), "a header cut short");
+    doc["splash"] = json!({"image": "splash.svg"});
+    std::fs::write(splash.join("theme.json"), doc.to_string()).unwrap();
+    std::fs::write(splash.join("splash.svg"), br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#).unwrap();
+    assert!(load_folder(&splash).is_ok());
+    std::fs::write(splash.join("splash.svg"), br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="big.png"/></svg>"#).unwrap();
+    assert_eq!(load_folder(&splash).err(), Some("Theme splash SVG must not hold images"));
 }
 
 // The choice, as `reload` and `defaultId` make it: the user's, else the screen's, else

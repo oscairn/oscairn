@@ -25,6 +25,8 @@ const MAX_THEME_BYTES: u64 = 16384;
 const MAX_FONT_BYTES: u64 = 4 << 20;
 const MAX_LICENSE_BYTES: u64 = 64 << 10;
 const MAX_SPLASH_BYTES: u64 = 1 << 20;
+/// A splash PNG's largest side in pixels, read from its header: a few hundred KiB can otherwise decode to gigabytes (#645).
+const MAX_SPLASH_SIDE: u32 = 4096;
 
 /// The colors by role, in the reference's order (`Ink`).
 pub const INKS: [&str; 9] = ["background", "surface", "raised", "border", "text", "muted", "accent", "positive", "danger"];
@@ -383,6 +385,20 @@ fn typeface(file: &Path) -> Result<Vec<u8>, Refused> {
     Ok(data)
 }
 
+/// A theme folder's theme.json for a list, its size checked before it is read; None when it is no file or too large.
+pub fn read_theme_json(folder: &Path) -> Option<String> {
+    let file = folder.join("theme.json");
+    std::fs::metadata(&file).ok().filter(|m| m.is_file() && m.len() <= MAX_THEME_BYTES)?;
+    std::fs::read_to_string(file).ok()
+}
+
+/// A PNG's width and height from its first chunk, IHDR; None for anything else.
+fn png_size(b: &[u8]) -> Option<(u32, u32)> {
+    let word = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    (b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR")).then_some(())?;
+    Some((word(16)?, word(20)?))
+}
+
 /// `Theme::load`: a theme folder, checked as the reference checks it.
 pub fn load_folder(folder: &Path) -> Result<Loaded, Refused> {
     let file = inside(folder, "theme.json", MAX_THEME_BYTES)?;
@@ -394,10 +410,17 @@ pub fn load_folder(folder: &Path) -> Result<Loaded, Refused> {
     inside(folder, &data.font.license, MAX_LICENSE_BYTES)?;
     if !data.splash.image.is_empty() {
         let image = inside(folder, &data.splash.image, MAX_SPLASH_BYTES)?;
-        // The reference decodes it; here its form is checked (a PNG's signature, an SVG's root), not its pixels.
+        // The reference decodes it; here its form is checked (a PNG's header, an SVG's root), before anything decodes it.
         let bytes = std::fs::read(image).map_err(|_| "Cannot read theme splash image")?;
-        let readable = if data.splash.image.ends_with(".png") { bytes.starts_with(b"\x89PNG\r\n\x1a\n") } else { String::from_utf8_lossy(&bytes).contains("<svg") };
-        require(readable, "Theme splash image cannot be read")?;
+        if data.splash.image.ends_with(".png") {
+            let (w, h) = png_size(&bytes).ok_or("Theme splash image cannot be read")?;
+            require(w <= MAX_SPLASH_SIDE && h <= MAX_SPLASH_SIDE, "Theme splash image is larger than 4096 by 4096 pixels")?;
+        } else {
+            let text = String::from_utf8_lossy(&bytes);
+            require(text.contains("<svg"), "Theme splash image cannot be read")?;
+            // An SVG's raster images (embedded or another file's) would be decoded with no pixel limit.
+            require(!text.contains("<image"), "Theme splash SVG must not hold images")?;
+        }
     }
     Ok(Loaded { id: data.id.clone(), data, folder: Some(folder.to_path_buf()), regular: Some(regular), bold, refused: None })
 }

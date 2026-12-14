@@ -20,19 +20,19 @@
       "properties": {
         "regular": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
           "maxLength": 128,
           "description": "TrueType/OpenType font for regular text, at most 4 MiB"
         },
         "bold": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
           "maxLength": 128,
           "description": "Optional bold font, at most 4 MiB"
         },
         "license": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
           "maxLength": 128,
           "description": "The font's license text, at most 64 KiB"
         }
@@ -256,9 +256,9 @@
       "properties": {
         "image": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.png$",
+          "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\.(svg|png)$",
           "maxLength": 128,
-          "description": "A PNG file in the theme's folder, at most 1 MiB and 4096 by 4096 pixels, shown in place of the mark (SVG comes back drawn at install, #653)"
+          "description": "An SVG or PNG file in the theme's folder, at most 1 MiB, shown in place of the mark; a PNG at most 4096 by 4096 pixels; an SVG is drawn into a PNG once, at install, with time and memory limits, and refused if it cannot be"
         },
         "background": {
           "type": "string",

@@ -194,7 +194,7 @@ fonts, so text never depends on what a device has installed.
 | `colors` | All nine semantic colors below, opaque `#RRGGBB` |
 | `style` | How controls are drawn: one choice for each of the eight below |
 | `wires` | The routing views' wire colors, opaque `#RRGGBB`: `audio` and `notes` for enabled wires, `disabled` (muted, or off in a scene), `draining` (taking no new notes while held ones ring out, in a seamless change), `unconnected` (no longer fits its plugin's ports), and `control` for control lines (a plugin's param-target lane to a control or a parameter, and a control to the plugins it drives; RFC 0011). Disabled and draining wires are drawn dashed |
-| `splash` | Optional: the splash screen (below). `image`, a `.png` file inside the folder (≤ 1 MiB, at most 4096 by 4096 pixels; SVG comes back drawn at install, #653) shown in place of the mark; `background` and `ink`, opaque `#RRGGBB`, the colors behind it and of its name and status line, with at least 4.5:1 contrast. Each is optional; without them the splash shows the built-in mark on the theme's `background` in its `text` color |
+| `splash` | Optional: the splash screen (below). `image`, an `.svg` or `.png` file inside the folder (≤ 1 MiB; a PNG at most 4096 by 4096 pixels; an SVG is drawn into a PNG at install, with time and memory limits, and the install refused if it cannot be) shown in place of the mark; `background` and `ink`, opaque `#RRGGBB`, the colors behind it and of its name and status line, with at least 4.5:1 contrast. Each is optional; without them the splash shows the built-in mark on the theme's `background` in its `text` color |
 
 | Style | Choices | Draws |
 | --- | --- | --- |
@@ -225,7 +225,7 @@ round marks). Which control is used (a pan knob or a slider) is the surface's, n
 | `danger` | Errors and unavailable resources |
 
 `theme.json` is limited to 16 KiB. Unknown fields, malformed colors, unsafe IDs,
-out-of-range metrics, paths leaving the folder, linked files, missing licenses, files
+out-of-range metrics, paths leaving the folder, names starting with a dot, linked files, missing licenses, files
 that are not TrueType/OpenType fonts and splash images the UI cannot read are rejected before
 installation. Only the files a theme names are copied. Fonts and splash images are parsed in
 the UI process by the platform's font engine and the loader's own form checks, which are not hardened

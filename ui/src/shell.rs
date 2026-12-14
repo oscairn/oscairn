@@ -54,7 +54,7 @@ mod recorder_glue;
 mod settings_glue;
 mod wait_glue;
 
-pub use settings_glue::theme_followed;
+pub use settings_glue::{theme_followed, theme_installed};
 #[cfg(test)]
 pub use settings_glue::{settings_files_dir, settings_folders};
 

@@ -39,7 +39,7 @@ const MAX_LINE: usize = 2 << 20;
 
 /// Held around this host's spawns and, where recvmsg cannot mark a received descriptor close-on-exec itself, from the
 /// recvmsg to the mark: an app started meanwhile never inherits another app's connection.
-static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 enum Msg {
     /// From the shell: `action` with `argument` for `app`, answered through `post` with `token`.

@@ -280,10 +280,7 @@ impl ThemeData {
             let s = s.as_object().ok_or("Theme splash must be an object")?;
             fields(s, &["image", "background", "ink"])?;
             if let Some(image) = s.get("image") {
-                // SVG splashes come back with install-time drawing (#653): drawing one in the UI has no bounded cost.
-                let image = image.as_str().ok_or("Theme splash image must be a .png file")?;
-                require(!image.ends_with(".svg"), "Theme splash SVGs are not taken yet; use a .png file")?;
-                require(image.ends_with(".png"), "Theme splash image must be a .png file")?;
+                let image = image.as_str().filter(|i| i.ends_with(".svg") || i.ends_with(".png")).ok_or("Theme splash image must be an .svg or .png file")?;
                 splash.image = image.to_string();
             }
             if let Some(v) = s.get("background") {
@@ -340,6 +337,8 @@ fn inside(folder: &Path, relative: &str, limit: u64) -> Result<PathBuf, Refused>
         "Theme file paths must be relative names inside the theme",
     )?;
     require(relative.split('/').all(|p| !p.is_empty() && p != "." && p != ".."), "Theme file paths must stay inside the theme")?;
+    // A name starting with a dot is the host's, never a theme's (#653).
+    require(relative.split('/').all(|p| !p.starts_with('.')), "Theme file names must not start with a dot")?;
     let file = folder.join(relative);
     let mut at = file.as_path();
     while at != folder {
@@ -396,7 +395,7 @@ pub fn read_theme_json(folder: &Path) -> Option<String> {
 }
 
 /// A PNG's width and height from its first chunk, IHDR; None for anything else.
-fn png_size(b: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     let word = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
     (b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR")).then_some(())?;
     Some((word(16)?, word(20)?))
@@ -413,10 +412,13 @@ pub fn load_folder(folder: &Path) -> Result<Loaded, Refused> {
     inside(folder, &data.font.license, MAX_LICENSE_BYTES)?;
     if !data.splash.image.is_empty() {
         let image = inside(folder, &data.splash.image, MAX_SPLASH_BYTES)?;
-        // The reference decodes it; here its header is checked, before anything decodes it.
-        let bytes = std::fs::read(image).map_err(|_| "Cannot read theme splash image")?;
-        let (w, h) = png_size(&bytes).ok_or("Theme splash image cannot be read")?;
-        require(w <= MAX_SPLASH_SIDE && h <= MAX_SPLASH_SIDE, "Theme splash image is larger than 4096 by 4096 pixels")?;
+        // The reference decodes it; here a PNG's header is checked, before anything decodes it. An SVG is never parsed
+        // here: it is drawn into a PNG at install, by a helper process with limits of its own (splash.rs, #653).
+        if data.splash.image.ends_with(".png") {
+            let bytes = std::fs::read(image).map_err(|_| "Cannot read theme splash image")?;
+            let (w, h) = png_size(&bytes).ok_or("Theme splash image cannot be read")?;
+            require(w <= MAX_SPLASH_SIDE && h <= MAX_SPLASH_SIDE, "Theme splash image is larger than 4096 by 4096 pixels")?;
+        }
     }
     Ok(Loaded { id: data.id.clone(), data, folder: Some(folder.to_path_buf()), regular: Some(regular), bold, refused: None })
 }
@@ -612,9 +614,13 @@ pub fn apply(window: &Shell, theme: &Loaded) {
     g.set_wire_control(d.wires.control);
     g.set_splash_background(d.splash.background.unwrap_or(c("background")));
     g.set_splash_ink(d.splash.ink.unwrap_or(c("text")));
-    let image = theme.folder.as_deref().filter(|_| !d.splash.image.is_empty()).and_then(|f| slint::Image::load_from_path(&f.join(&d.splash.image)).ok());
+    // An SVG splash is shown only as the PNG the helper drew of it (splash.rs), never decoded here.
+    let svg = theme.folder.as_deref().filter(|_| d.splash.image.ends_with(".svg")).map(|f| f.join(&d.splash.image));
+    let image = theme.folder.as_deref().filter(|_| d.splash.image.ends_with(".png")).and_then(|f| slint::Image::load_from_path(&f.join(&d.splash.image)).ok());
     g.set_has_splash_image(image.is_some());
     g.set_splash_image(image.unwrap_or_default());
+    crate::splash::set_shown(&theme.id, svg);
+    crate::splash::show(window);
     let family = theme.regular.as_deref().and_then(register_font);
     if let Some(bold) = theme.bold.as_deref() {
         register_font(bold);
@@ -625,11 +631,17 @@ pub fn apply(window: &Shell, theme: &Loaded) {
 }
 
 /// Watches the user's choice, once a second (a file read; nothing is drawn unless it changed),
-/// and applies a new one. The timer lives as long as the window's event loop.
+/// and applies a new one; and the window's size class (resized, or moved to a screen of another density), at which an
+/// SVG splash is drawn again. The timer lives as long as the window's event loop.
 pub fn follow(window: &Shell, places: Places, screen: String, timer: &slint::Timer) {
     let weak = window.as_weak();
     let mut shown = crate::settings::chosen_theme();
+    let mut size = crate::splash::window_class(window);
     timer.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
+        if let Some(window) = weak.upgrade().filter(|w| crate::splash::window_class(w) != size) {
+            size = crate::splash::window_class(&window);
+            crate::splash::show(&window);
+        }
         let choice = crate::settings::chosen_theme();
         if choice == shown {
             return;

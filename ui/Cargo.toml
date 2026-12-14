@@ -21,6 +21,8 @@ libc = "0.2"
 # DeviceRule regex matching in the piano's plays() (ui/src/piano.rs), the engine's ECMAScript
 # icase semantics; already in Cargo.lock (a transitive dependency) at this version.
 regex = "1.13.1"
+# Theme splash SVGs drawn into PNGs by the helper (src/splash.rs), at the version and with the features Slint brings.
+resvg = { version = "=0.48.1", default-features = false, features = ["text"] }
 
 # macOS: the winit event loop's activation policy, for the child of the desktop app (main.rs, no Dock icon of its own).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -32,6 +34,10 @@ objc2 = "0.5"
 uds_windows = "1"
 # Windows: the runtime folder's DACL and the stop events (src/desktop.rs), at the version uds_windows already brings.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+# Tests: the splash helper's test files (src/splash/tests.rs), at the version already in Cargo.lock.
+[dev-dependencies]
+flate2 = "=1.1.11"
 
 [build-dependencies]
 slint-build = "=1.18.1"

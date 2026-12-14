@@ -236,8 +236,14 @@ impl Appearance {
             return Err("Cannot copy theme files");
         }
         if splash.image.ends_with(".svg") {
+            // Drawn into the host's own folder, never the theme's (splash.rs); a drawing whose theme is not installed
+            // after all is removed with the next theme shown.
             let svg = staging.join(&splash.image);
-            if let Err(why) = crate::splash::draw_contained(&svg, &crate::splash::cached(&svg, screen), screen) {
+            let drawn = std::fs::read(&svg).ok().zip(crate::splash::root()).ok_or("Theme splash SVG cannot be drawn").and_then(|(bytes, root)| {
+                let folder = crate::splash::folder(&root, &id, &bytes);
+                crate::splash::draw_contained(&svg, &destination.join(&splash.image), &crate::splash::cached(&folder, screen), screen)
+            });
+            if let Err(why) = drawn {
                 let _ = std::fs::remove_dir_all(&staging);
                 return Err(why);
             }

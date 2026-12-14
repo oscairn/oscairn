@@ -187,9 +187,14 @@ Checked in renders only on the Rust side (the odd themes: "Odd" spacing 1.6, "Od
   signature and header) and size, not decoded. An SVG splash is never parsed by the UI: at install it is
   drawn into a PNG at the window's pixel size by the UI program run as a helper (`--draw-splash`,
   src/splash.rs, #653) with a 10 s time limit, a 256 MiB memory limit (polled; on Linux its address space
-  limited too), no core file, only the UI's own font (Inter), no compressed files and no pictures from other
-  files. A drawing that fails refuses the install with a message and leaves nothing behind. The PNG is kept in
-  the theme's `.splash/` folder; a window size or scale with no drawing yet gets one, drawn in a thread.
+  limited too; a memory reading that fails ends the drawing), no core file or crash report, no environment, only
+  the UI's own font (Inter), no compressed files and no pictures from other files. A drawing that fails refuses the
+  install with a message and leaves nothing behind. The PNG is kept in the host's own folder, outside every theme
+  (`<config>/splash-cache/<id>-<hash of the SVG>/<width>x<height>.png`), its header checked against its size before
+  it is decoded; a theme file path may not have a part starting with a dot. A window size class (each side rounded up
+  to 128 pixels) or scale with no drawing yet gets one, drawn in a thread; a drawing that failed at a size is
+  remembered there and not tried again. Drawings of an SVG that changed or whose theme is gone are removed when a
+  theme is shown.
 - Cursors are rounded in the shape of what they mark (`focus` color, 2 px), not the reference's square
   accent `drawRect`. Rows apart (Setlist, Part, chain and sounds lists) are drawn as sections, not as
   `drawListRow` bands (alternate row lift, the colored row only where a theme has a row color).

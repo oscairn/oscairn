@@ -225,7 +225,7 @@ round marks). Which control is used (a pan knob or a slider) is the surface's, n
 | `danger` | Errors and unavailable resources |
 
 `theme.json` is limited to 16 KiB. Unknown fields, malformed colors, unsafe IDs,
-out-of-range metrics, paths leaving the folder, linked files, missing licenses, files
+out-of-range metrics, paths leaving the folder, names starting with a dot, linked files, missing licenses, files
 that are not TrueType/OpenType fonts and splash images the UI cannot read are rejected before
 installation. Only the files a theme names are copied. Fonts and splash images are parsed in
 the UI process by the platform's font engine and the loader's own form checks, which are not hardened

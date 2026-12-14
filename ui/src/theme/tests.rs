@@ -351,6 +351,15 @@ fn a_folder_is_refused_as_the_reference_refuses_it() {
     std::fs::write(splash.join("theme.json"), doc.to_string()).unwrap();
     std::fs::write(splash.join("splash.svg"), b"<svg not closed").unwrap();
     assert!(load_folder(&splash).is_ok());
+    // A theme cannot plant a file where the host keeps drawings (the old `.splash/` cache) or any name of the host's:
+    // a path with a part starting with a dot is refused, the file there or not.
+    std::fs::create_dir_all(splash.join(".splash")).unwrap();
+    std::fs::write(splash.join(".splash/splash-1920x1080.png"), png(1920, 1080)).unwrap();
+    for path in [".splash/splash-1920x1080.png", "fonts/.hidden.txt", ".x"] {
+        doc["font"]["license"] = json!(path);
+        std::fs::write(splash.join("theme.json"), doc.to_string()).unwrap();
+        assert_eq!(load_folder(&splash).err(), Some("Theme file names must not start with a dot"), "{path}");
+    }
 }
 
 // The choice, as `reload` and `defaultId` make it: the user's, else the screen's, else

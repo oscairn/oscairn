@@ -351,6 +351,21 @@ fn a_folder_is_refused_as_the_reference_refuses_it() {
     assert!(load_folder(&splash).is_ok());
     std::fs::write(splash.join("splash.svg"), br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="big.png"/></svg>"#).unwrap();
     assert_eq!(load_folder(&splash).err(), Some("Theme splash SVG must not hold images"));
+    // Images the renderer would decode however they are written (#645): the 11,500-pixel PNG header above, embedded
+    // under another prefix, in a filter's feImage, and in a compressed SVG whose header comment reads "<svg".
+    let big = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAALOwAACzsCAYAAAByZXN0";
+    let prefixed = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><s:image xmlns:s="http://www.w3.org/2000/svg" width="10" height="10" href="{big}"/></svg>"#);
+    let filtered = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="f"><feImage href="{big}"/></filter><rect width="10" height="10" filter="url(#f)"/></svg>"#);
+    for svg in [prefixed, filtered] {
+        std::fs::write(splash.join("splash.svg"), &svg).unwrap();
+        assert_eq!(load_folder(&splash).err(), Some("Theme splash SVG must not hold images"), "{svg}");
+    }
+    let gzipped = "1f8b08100000000000ff3c73766700758e5f0b823000c4bfcad873b85911b85498123d140a8591bd2d5cdbc87fb8d1ac4f9fadd7baa7e3ee7770a17e08303675ab23288de90942d65acf2ebc6e10688e31461301bf08196bd5de7f817e1004c8b51058551919411f4320b912d2381f87aa6182ff6981db1239f05b042b66187134ea5bb1be32cd57cb993a25f9c1e2dd56747452762ce4a61094ee734b69fad2292da738795ece1986280e3fbfe33718b49d84df000000";
+    let gzipped: Vec<u8> = (0..gzipped.len()).step_by(2).map(|i| u8::from_str_radix(&gzipped[i..i + 2], 16).unwrap()).collect();
+    std::fs::write(splash.join("splash.svg"), gzipped).unwrap();
+    assert_eq!(load_folder(&splash).err(), Some("Theme splash SVG must not be compressed"));
+    std::fs::write(splash.join("splash.svg"), b"<svg not closed").unwrap();
+    assert_eq!(load_folder(&splash).err(), Some("Theme splash image cannot be read"));
 }
 
 // The choice, as `reload` and `defaultId` make it: the user's, else the screen's, else

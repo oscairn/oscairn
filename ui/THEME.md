@@ -44,7 +44,7 @@ audit made at 3a97dd63 (before the work) and, further down, what the work did.
 | `style.sections` | choice | separate | separate, joined | cards apart or joined | no | no | none |
 | `style.rows` | choice | left | left, right, dot, fill | where a row's color goes | no | no | none |
 | `wires.audio` .. `wires.control` (6) | #RRGGBB | #8CC2FF #C29CFF #6B7480 #FF9A45 #FF6B63 #6FE0A8 | required | routing wires | no | no | none (no routing view yet) |
-| `splash.image` | path | none | .svg or .png in the folder, 1 MiB; PNG at most 4096 by 4096 pixels, SVG without images | splash | no | no | none (no splash yet) |
+| `splash.image` | path | none | .svg or .png in the folder, 1 MiB; PNG at most 4096 by 4096 pixels, SVG uncompressed, without images | splash | no | no | none (no splash yet) |
 | `splash.background`, `splash.ink` | #RRGGBB | background, text | 4.5:1 together | splash | no | no | none |
 
 Behavior of the reference that the Rust loader did not have: a file is refused whole (not merged

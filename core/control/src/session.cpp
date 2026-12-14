@@ -1322,6 +1322,8 @@ namespace oscairn
         // A take's take.json, as the writer leaves it; nothing for a file that is not one.
         std::optional<Control::Take> readTake( const std::filesystem::path& folder )
         {
+            std::error_code e;
+            if( std::filesystem::file_size( folder / "take.json", e ) > ( 1u << 20 ) || e ) return {};
             std::ifstream in( folder / "take.json", std::ios::binary );
             const std::string text{ std::istreambuf_iterator<char>( in ), {} };
             if( text.empty() || text.size() > ( 1u << 20 ) ) return {};

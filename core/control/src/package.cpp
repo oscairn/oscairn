@@ -275,6 +275,7 @@ namespace oscairn
             for(const auto& f : fs::directory_iterator(owner.path(), error))
                 try
                 {
+                    if(fs::file_size(f.path()) > 64 * 1024) continue; // packed as it is; a reader refuses it
                     std::ifstream in(f.path(), std::ios::binary);
                     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                     folders.insert(readItemType(text).folder);

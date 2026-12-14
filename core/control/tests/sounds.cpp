@@ -17,6 +17,9 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 using namespace oscairn;
 
@@ -25,6 +28,22 @@ namespace
     int failures = 0;
     void check(bool ok, const std::string& what) { if(!ok) { std::fprintf(stderr, "FAIL: %s\n", what.c_str()); ++failures; } }
     constexpr uint32_t frames = 64;
+
+    // The process's peak resident size in bytes; 0 where it is not measured.
+    uint64_t peakResident()
+    {
+#ifdef _WIN32
+        return 0;
+#else
+        rusage u{};
+        getrusage(RUSAGE_SELF, &u);
+#ifdef __APPLE__
+        return uint64_t(u.ru_maxrss);
+#else
+        return uint64_t(u.ru_maxrss) * 1024;
+#endif
+#endif
+    }
 
     // The Keys part: a copy split, low and high layers in their lanes, joining into an echo, a
     // user wire from the low layer straight into the echo, and two controls of its own.
@@ -176,6 +195,20 @@ int main(int argc, char** argv)
         t.setParameter(t.nodeId("High"), 7, .5);
         const auto latestSave = t.savePartAsSound(seat, "");
         check(readInfo(next, "oscairn.sound").hash == info.hash, "and putting it back gives the first hash again");
+        // A document far over the 4 MiB limit, as a library from outside may hold (#645): refused by
+        // its size, never read into memory. Sparse, so it takes no disk.
+        {
+            const auto huge = std::filesystem::path(home.path) / "huge.json";
+            { std::ofstream create(huge, std::ios::binary); }
+            std::filesystem::resize_file(huge, uint64_t(1) << 30);
+            const auto before = peakResident();
+            std::string why;
+            try { readInfo(huge, "oscairn.sound"); } catch(const std::runtime_error& x) { why = x.what(); }
+            check(why.find("too large") != std::string::npos, "a 1 GiB document is refused as too large: " + why);
+            const auto grew = peakResident() - before;
+            check(grew < (uint64_t(256) << 20), "without reading it: peak memory rose by " + std::to_string(grew >> 20) + " MiB");
+            std::filesystem::remove(huge);
+        }
         // An edit to its chain marks it within its step, so undoing it unmarks it.
         Lane quieter = t.parts()[0].splits[0].lanes[0]; quieter.level = .3;
         t.setLane(seat, t.parts()[0].splits[0].id, 0, quieter); t.commit();

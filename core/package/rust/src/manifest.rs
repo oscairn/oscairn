@@ -8,6 +8,13 @@ use crate::{is_sha256, refused, Result};
 use std::collections::BTreeSet;
 
 pub const MAX_MANIFEST: u64 = 16 << 20;
+/// The most values a manifest may hold (#645): one per four bytes of its 16 MiB, well above what
+/// any manifest reaches. The densest value the format repeats is a plugin's assets entry, three
+/// values in 24 bytes (`{"id":"a","version":"1"}`), eight bytes a value, so 16 MiB holds at most
+/// 2.1 million; the format's own maxima (1,024 plugins of 256 assets, 4,096 parts) come to under a
+/// million, as tests::the_manifest_the_format_allows_parses_under_the_value_cap counts. A flood of
+/// one-digit values is stopped at half of what 16 MiB can hold.
+const MAX_VALUES: usize = (MAX_MANIFEST / 4) as usize;
 pub const MAX_SIGNATURE: u64 = 4096;
 pub const MAX_LISTING: u64 = 64 << 20;
 pub const MAX_PARTS: usize = 4096;
@@ -136,7 +143,7 @@ impl Manifest {
         if bytes.len() as u64 > MAX_MANIFEST {
             return Err(refused("the manifest is over 16 MiB"));
         }
-        let v = crate::json::parse(bytes, DEPTH).map_err(|e| refused(format!("the manifest is not valid JSON: {e}")))?;
+        let v = crate::json::parse_within(bytes, DEPTH, MAX_VALUES).map_err(|e| refused(format!("the manifest is not valid JSON: {e}")))?;
         let d = Obj::new(&v, "the manifest", &["format", "version", "id", "name", "release", "license", "source", "dependencies", "plugins", "parts"])?;
         // The format first, so that another format's manifest is named as such, not as a missing field.
         if d.get("format") != Some(&Value::String("oscairn.package".into())) {

@@ -5,7 +5,7 @@
 //! and nothing changed is accepted unless what it stages is exactly what was signed.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 use crate::container::Container;
-use crate::manifest::{AssetNeed, Build, Item, Kind, Manifest, Part, Plugin};
+use crate::manifest::{AssetNeed, Build, Item, Kind, Manifest, Part, Plugin, MAX_BUILDS_PER_PART, MAX_MANIFEST, MAX_PARTS, MAX_PLUGINS};
 use crate::read::{read, read_manifest, PartState, Selection};
 use crate::signing::{build_message, Key};
 use crate::write::{bundle_digest, signature_json, write};
@@ -593,6 +593,69 @@ fn copy_tree(from: &Path, to: &Path) {
             fs::copy(entry.path(), target).unwrap();
         }
     }
+}
+
+/// #645: the value cap is above the format's own maxima: 1,024 plugins of 256 assets each, every
+/// plugin with a build, and 4,096 parts, all in one manifest of under 16 MiB, parses.
+#[test]
+fn the_manifest_the_format_allows_parses_under_the_value_cap() {
+    let k = key();
+    let mut m = Manifest {
+        id: "org.example.max".into(),
+        name: "Max".into(),
+        release: "1".into(),
+        license: "MIT".into(),
+        source_url: String::new(),
+        source_revision: String::new(),
+        dependencies: Vec::new(),
+        plugins: Vec::new(),
+        parts: Vec::new(),
+    };
+    for n in 0..MAX_PLUGINS {
+        m.plugins.push(Plugin {
+            format: "clap".into(),
+            id: format!("org.example.p{n}"),
+            version: "1.0.0".into(),
+            name: format!("p{n}"),
+            opens_state_from: String::new(),
+            sound_changes: String::new(),
+            assets: (0..256).map(|a| AssetNeed { id: format!("org.example.a{a}"), version: "1".into() }).collect(),
+        });
+    }
+    // One bundle a build part, 64 builds each: 16 parts for the 1,024 plugins.
+    for b in 0..MAX_PLUGINS / MAX_BUILDS_PER_PART {
+        let mut p = part(Kind::Build);
+        p.platform = LINUX.into();
+        for i in 0..MAX_BUILDS_PER_PART {
+            let n = b * MAX_BUILDS_PER_PART + i;
+            let (id, version, digest) = (format!("org.example.p{n}"), "1.0.0".to_owned(), format!("{n:064x}"));
+            let sig = k.sign(&build_message("clap", &id, &version, LINUX, &digest));
+            p.builds.push(Build { format: "clap".into(), id, version, path: format!("b{b}.clap"), sha256: digest, signatures: vec![sig], cpu: 0.0, memory: 0 });
+        }
+        (p.listing, p.listing_size) = (format!("{b:064x}"), 1);
+        m.parts.push(p);
+    }
+    // The rest as assets parts, each with its own ID and listing.
+    while m.parts.len() < MAX_PARTS {
+        let n = m.parts.len();
+        let mut p = part(Kind::Assets);
+        (p.id, p.version, p.name, p.license) = (format!("org.example.v{n}"), "1".into(), "v".into(), "MIT".into());
+        (p.listing, p.listing_size) = (format!("{n:064x}"), 1);
+        m.parts.push(p);
+    }
+    let bytes = crate::write::manifest_json(&m);
+    fn values(v: &serde_json::Value) -> usize {
+        1 + match v {
+            serde_json::Value::Array(a) => a.iter().map(values).sum::<usize>(),
+            serde_json::Value::Object(o) => o.values().map(values).sum::<usize>(),
+            _ => 0,
+        }
+    }
+    let values = values(&serde_json::from_str(&bytes).unwrap());
+    assert!(values < 1 << 20, "{values} values");
+    assert!(bytes.len() <= MAX_MANIFEST as usize, "{} bytes", bytes.len());
+    let parsed = Manifest::parse(bytes.as_bytes()).unwrap();
+    assert_eq!((parsed.plugins.len(), parsed.parts.len()), (MAX_PLUGINS, MAX_PARTS));
 }
 
 #[test]

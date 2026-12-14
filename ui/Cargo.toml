@@ -21,8 +21,6 @@ libc = "0.2"
 # DeviceRule regex matching in the piano's plays() (ui/src/piano.rs), the engine's ECMAScript
 # icase semantics; already in Cargo.lock (a transitive dependency) at this version.
 regex = "1.13.1"
-# The theme splash SVG's check (src/theme.rs): parsed as Slint's renderer parses it, at the version Slint brings.
-usvg = { version = "=0.48.1", default-features = false }
 
 # macOS: the winit event loop's activation policy, for the child of the desktop app (main.rs, no Dock icon of its own).
 [target.'cfg(target_os = "macos")'.dependencies]

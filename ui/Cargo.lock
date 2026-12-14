@@ -2921,7 +2921,6 @@ dependencies = [
  "slint",
  "slint-build",
  "uds_windows",
- "usvg",
  "windows-sys 0.61.2",
 ]
 

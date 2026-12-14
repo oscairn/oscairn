@@ -702,7 +702,9 @@ plugin appears once and has a build; each build names a plugin; a plugin has at 
 platform; one part per (kind, ID) for assets and library parts, one licenses part, one build part
 per (platform, path); no two parts share a listing; package and part names at most 128 characters; at most 4,096
 parts, 1,024 plugins, 256 package dependencies, 256 asset libraries per plugin and 256 GiB
-installed. A package with build parts names its license, or each build part names its own. A build
+installed. Installing also refuses, before anything is staged, a package of more than 262,144 files
+in all, one whose chunk stands in more than 64 places, and one that takes more than the device's
+limit (8 GiB unless `OSCAIRN_PACKAGE_LIMIT_GIB` sets another) or more than the free space. A package with build parts names its license, or each build part names its own. A build
 part's `license` is its own, else the manifest's; an assets or library part's is its own (a library
 part may name none). A part's `source` is its own, else the manifest's. A build under the GPL, LGPL
 or AGPL, and an assets or library part under one of them, needs a source and a licenses part; a

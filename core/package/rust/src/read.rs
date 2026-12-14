@@ -16,6 +16,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const MAX_CHUNKS: u64 = 262_144;
+/// Files in one package, all its parts together: empty files take no bytes but do take memory and inodes.
+pub const MAX_PACKAGE_FILES: usize = 262_144;
+/// How often one chunk blob may stand in a package's files: more is an expansion, not a real file.
+pub const MAX_CHUNK_USES: usize = 64;
 
 /// Which parts must be there: the build parts of one platform and the optional parts chosen.
 /// Every other part may be absent (an archive made for one device, a drive prepared for one, an
@@ -28,6 +32,10 @@ pub struct Selection {
     pub optional: Vec<String>,
     /// Parts not needed, by listing SHA-256: those the device has already (RFC 0050, "Download behavior").
     pub skip: Vec<String>,
+    /// The most bytes the parts read may take installed, staging included; None for the format's own limit.
+    pub limit: Option<u64>,
+    /// The bytes free where they are staged; None when not known.
+    pub room: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -97,6 +105,8 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
         return Err(refused(format!("no optional part {id}")));
     }
     let mut chunks = 0u64;
+    let (mut files, mut installed, mut largest) = (0usize, 0u64, 0u64);
+    let mut uses: HashMap<String, usize> = HashMap::new();
     let mut parts = Vec::new();
     // Every listing first, small, so that a malformed or oversized part is refused before any blob is fetched.
     let mut listings = Vec::new();
@@ -121,7 +131,32 @@ fn read_into(c: &Container, into: &Path, selection: &Selection) -> Result<Packag
         if chunks > MAX_CHUNKS {
             return Err(refused("it has more than 262,144 chunks"));
         }
+        files += listing.files.len();
+        if files > MAX_PACKAGE_FILES {
+            return Err(refused("it has more than 262,144 files"));
+        }
+        for f in &listing.files {
+            if let Travel::Chunks(c) = &f.travel {
+                for chunk in c {
+                    let n = uses.entry(chunk.clone()).or_default();
+                    *n += 1;
+                    if *n > MAX_CHUNK_USES {
+                        return Err(refused(format!("a chunk stands in more than 64 places: {}", f.path)));
+                    }
+                }
+            }
+        }
+        installed = installed.saturating_add(listing.installed());
+        largest = listing.packs.iter().map(|p| p.size).fold(largest, u64::max);
         listings.push(Some(listing));
+    }
+    // Before anything is staged: what it takes, each pack's scratch copy included, against the limit and the room.
+    let need = installed.saturating_add(largest);
+    if let Some(limit) = selection.limit.filter(|l| need > *l) {
+        return Err(refused(format!("it takes {} MiB installed, more than this device's limit of {} MiB", need >> 20, limit >> 20)));
+    }
+    if let Some(room) = selection.room.filter(|r| need > *r) {
+        return Err(refused(format!("there is not room for it on this device: it needs {} MiB, {} MiB are free", need >> 20, room >> 20)));
     }
     for (part, listing) in manifest.parts.iter().zip(listings) {
         let Some(listing) = listing else {

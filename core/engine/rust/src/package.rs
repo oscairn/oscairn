@@ -6,9 +6,10 @@
 //!   container at all, or its manifest's format is not `oscairn.package` (a version 3 archive or package folder).
 //! - `{"op":"missing","container","stores","trees","platform","optional","skip"}`: the blobs a download must still
 //!   fetch (read::missing), each `{sha256,size}`.
-//! - `{"op":"read","container","stores","trees","into","platform","optional","skip","keep"}`: everything checked
+//! - `{"op":"read","container","stores","trees","into","platform","optional","skip","keep","limit","room"}`: everything checked
 //!   and staged into `into`, one folder per part, each part's root and files (path and SHA-256);
-//!   each listing read is kept in `keep` as `<sha256>.json` (RFC 0050, "Chunks").
+//!   each listing read is kept in `keep` as `<sha256>.json` (RFC 0050, "Chunks"); refused before staging when the
+//!   parts take more than `limit` or `room` bytes, when given.
 //!
 //! - `{"op":"write",...}`: writes a package (write_package below), for exports.
 //!
@@ -40,6 +41,8 @@ fn selection(r: &Value) -> Selection {
         platform: r["platform"].as_str().map(str::to_owned),
         optional: r["optional"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
         skip: r["skip"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+        limit: r["limit"].as_u64(),
+        room: r["room"].as_u64(),
     }
 }
 

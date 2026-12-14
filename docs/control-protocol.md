@@ -139,7 +139,7 @@ request members.
 | `graph.map` | `from`, `lane`, `to`, `param` | `{"accepted":true}` |
 | `graph.unmap` | `from`, `lane` | `{"accepted":true}` |
 | `graph.commit` | omitted or `{}` | new `revision` |
-| `parts.add` | optional `name`, `input` (`{"kind":"notes"\|"audio"\|"none","port":N}`, default notes) and `output` port | numeric `part` |
+| `parts.add` | optional `name` (at most 128 bytes), `input` (`{"kind":"notes"\|"audio"\|"none","port":N}`, default notes) and `output` port; a Performance has at most 256 parts | numeric `part` |
 | `parts.remove` | `part` | `{"accepted":true}` |
 | `parts.insert` | `part`, `index`, `node`; optional `split` and `lane` for a lane's chain | `{"accepted":true}` |
 | `parts.removeNode` | `part`, `node`, wherever it is in the part | `{"accepted":true}` |
@@ -156,7 +156,7 @@ request members.
 | `parts.output` | `part`, and `bus` (play through that bus) or optional `port` (a graph output) | `{"accepted":true}` |
 | `parts.send` | `part`, `bus`, optional `level` (without one, the send is removed) | `{"accepted":true}`: a new level for an existing send is a live gain like `parts.level`'s (followed by `graph.changed`, for the views' wires), unless its routes share another wire's into a bus with no box, or come from an empty bus's send; adding or removing a send is an edit to commit |
 | `parts.level` | `part`, `level`, `mute`: its fader; sends are post-fader | `{"accepted":true}`: a live gain ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#instant-controls)): heard from the next block, ramped across it, with no plan compiled (`graph.commit` after it compiles none unless other edits are staged), whatever the wiring: ways to one place through different live gains (the part's fader wire and its send to an empty bus that plays where it does, as the converter writes buses it did not build) are routes of their own, each live. Only a fader on a way with more than three faders on it (buses within buses), or on two ways an empty bus merges into one wire, stages an edit |
-| `parts.name` | `part`, `name` | `{"accepted":true}` |
+| `parts.name` | `part`, `name`, at most 128 bytes | `{"accepted":true}` |
 | `parts.pan` | `part`, `pan` (-1 left .. 1 right): where it plays; its sends keep their own | `{"accepted":true}`: a live gain like `parts.level`'s (each of the part's fader wires into a stereo input scaled by the part's left or right slot), unless a wire's pan also has a lane's or an empty bus's in it, or its wires cannot be live; then an edit to commit |
 | `master.set` | `level` (0..2, a gain) and `pan` (-1 left .. 1 right): the Performance's level and pan on its main output, after every part, bus and user wire playing there; `graph.get` gives them as `master`, and each scene its own | `{"accepted":true}`; a live gain like `parts.level`'s, always: every route into the main output carries the master's slot, whatever the wiring, so `graph.get`'s `staged` stays false (an engine before 2026-11-21 staged it where a part's send and fader shared a route, and an app committing after each move heard it only then); an edit, undone with `edit.undo`, stored by scenes with the mix |
 | `parts.solo` | `part`, `solo`: while any part is soloed, only soloed parts, the parts feeding them and the buses they feed are heard | `{"accepted":true}` |
@@ -356,7 +356,8 @@ report the compiled per-channel routes.
   `lane`; with the other kinds it enters the Split node.
 - **Undo** (`edit.*`): edits to parts, wires, splits, Mix settings, scenes, controls and pads,
   nodes added, removed or replaced, parameter mappings, and parameter values set with
-  `params.set` can be undone and redone, up to 100 steps. Everything up to a `graph.commit`
+  `params.set` can be undone and redone, up to 100 steps, fewer when the models they keep pass about
+  32 MiB (the oldest go first). Everything up to a `graph.commit`
   is one step, as is a change that needs no commit (taken as a step when `edit.history`
   or `edit.undo` is asked, or at the next control tick, whichever comes first, so
   `edit.history` always names the latest edit), and so are the values of one `params.set` and a part made by `parts.fromSound`; repeated changes to the same thing within

@@ -23,6 +23,8 @@ namespace oscairn
         // large (a sampler's samples, a worker process). Past this, the oldest steps go.
         constexpr size_t maxHeldPlugins = 8;
         constexpr auto mergeWindow = std::chrono::milliseconds(1500);
+        // The models the history keeps, in bytes, past which the oldest steps go (#645): each step keeps whole models.
+        constexpr size_t maxHistoryBytes = 32u << 20;
 
         // A part's wires are rebuilt from the part, with new IDs; they are known by where they go.
         using WireKey = std::tuple<uint32_t, int, NodeId, uint32_t, NodeId, uint32_t, uint32_t, uint32_t, uint32_t, bool>;
@@ -170,6 +172,24 @@ namespace oscairn
             return gone.size();
         };
         while(undo_.size() > 1 && held() > maxHeldPlugins) { floor_ = undo_.front().serial; undo_.erase(undo_.begin()); }
+        // shortcut: an estimate from the parts, wires and nodes, the parts' strings counted; exact sizes would walk every field.
+        auto bytesOf = [](const Model& m) {
+            size_t n = sizeof m + m.wires.size() * sizeof(Wire) + m.scenes.size() * sizeof(Scene) + m.macros.size() * sizeof(Macro) + m.nodes.size() * 256;
+            for(const auto& p : m.parts)
+            {
+                n += sizeof p + p.name.size() + p.input.zones.size() * sizeof(NoteZone) + p.chain.size() * sizeof(NodeId) + p.splits.size() * sizeof(Split) + p.sends.size() * sizeof(Send);
+                for(const auto& d : p.input.devices) n += sizeof d + d.pattern.size();
+            }
+            return n;
+        };
+        auto kept = [&] {
+            std::set<const Model*> models;
+            for(const auto& s : undo_) for(const auto* m : {s.before.get(), s.after.get()}) if(m) models.insert(m);
+            size_t n = 0;
+            for(const auto* m : models) n += bytesOf(*m);
+            return n;
+        };
+        while(undo_.size() > 1 && kept() > maxHistoryBytes) { floor_ = undo_.front().serial; undo_.erase(undo_.begin()); }
     }
 
     bool Session::setParameter(NodeId node, uint32_t param, double value)

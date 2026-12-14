@@ -21,6 +21,8 @@ const HISTORY_DEPTH: usize = 100;
 /// steps go.
 const MAX_HELD_PLUGINS: usize = 8;
 const MERGE_WINDOW: Duration = Duration::from_millis(1500);
+/// The models the history keeps, in bytes, past which the oldest steps go (#645): each step keeps whole models.
+const MAX_HISTORY_BYTES: usize = 32 << 20;
 
 /// What an edit can change, with the nodes it holds (Session::Model).
 #[derive(Clone)]
@@ -29,6 +31,24 @@ pub(super) struct Model {
     wires: Vec<Wire>,
     pads: PadMap,
     nodes: BTreeMap<u32, (String, Hosted)>,
+}
+
+impl Model {
+    // shortcut: an estimate from the parts, wires and nodes, the parts' strings counted, as undo.cpp's; exact sizes would walk every field.
+    fn bytes(&self) -> usize {
+        let parts: usize = self
+            .parts
+            .iter()
+            .map(|p| {
+                std::mem::size_of::<Part>()
+                    + p.name.len()
+                    + std::mem::size_of_val(&p.input.zones[..])
+                    + std::mem::size_of_val(&p.chain[..])
+                    + p.input.devices.iter().map(|d| std::mem::size_of_val(d) + d.pattern.len()).sum::<usize>()
+            })
+            .sum();
+        std::mem::size_of::<Model>() + parts + self.wires.len() * std::mem::size_of::<Wire>() + self.nodes.len() * 256
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +201,14 @@ impl Session {
         while self.undo.len() > 1 && self.held() > MAX_HELD_PLUGINS {
             self.undo.remove(0);
         }
+        while self.undo.len() > 1 && self.kept_bytes() > MAX_HISTORY_BYTES {
+            self.undo.remove(0);
+        }
+    }
+    /// The bytes of the models the history keeps, each counted once.
+    fn kept_bytes(&self) -> usize {
+        let mut seen = BTreeSet::new();
+        self.undo.iter().flat_map(|s| [&s.before, &s.after]).flatten().filter(|m| seen.insert(Arc::as_ptr(m))).map(|m| m.bytes()).sum()
     }
     fn held(&self) -> usize {
         let live: BTreeSet<_> = self.nodes.keys().filter_map(|&id| self.graph.node(id)).map(|n| Arc::as_ptr(&n.host)).collect();

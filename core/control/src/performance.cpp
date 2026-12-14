@@ -1783,7 +1783,7 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
         std::set<uint32_t> partIds;
         std::set<NodeId> partNodes; // a node belongs to one part
         for(auto p:array(field(d,"parts"),256)){
-            fields(p,{"id","name","input","chain","splits","output","bus","sends","level","pan","mute","solo","midiOut","key","from"});Part part;part.id=newId(field(p,"id"));part.name=text(field(p,"name"));
+            fields(p,{"id","name","input","chain","splits","output","bus","sends","level","pan","mute","solo","midiOut","key","from"});Part part;part.id=newId(field(p,"id"));part.name=text(field(p,"name"));if(part.name.size()>128)bad("a part's name is at most 128 bytes");
             if(const auto from=field(p,"from");from->type!=json_type_null){
                 fields(from,{"sound","revision","name","modified"});
                 part.from={text(field(from,"sound")),text(field(from,"revision")),text(field(from,"name")),boolean(field(from,"modified"))};

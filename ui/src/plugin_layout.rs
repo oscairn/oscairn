@@ -85,7 +85,8 @@ pub fn files(build: &str) -> Vec<String> {
     let Ok(read) = std::fs::read_dir(folder) else { return vec![] };
     let mut paths: Vec<_> = read.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     paths.sort();
-    paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect()
+    // Bounded before reading (#645): regular files of at most 1 MiB, the first 64 by name.
+    paths.iter().filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 1 << 20)).take(64).filter_map(|p| std::fs::read_to_string(p).ok()).collect()
 }
 
 /// The layout a screen of `width` by `height` shows: the first mode whose `min` fits, full before compact (RFC 0048

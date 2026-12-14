@@ -28,7 +28,8 @@ crash the host that draws it.
 A plugin's layout files live in a `Layouts/` folder [beside its build](./plugin-porting.md) — in the
 build folder itself when the build is a directory, or in the folder that holds a build file.
 `oscairn-plugin-check` finds and checks every `*.json` there. A package carries them inside the
-plugin's build, and installs them with it.
+plugin's build, and installs them with it. The UI reads at most 64 of them, by name, and skips a
+file over 1 MiB.
 
 The host uses the same format for a page of its own: the PART page of Part Edit (#531) is
 `ui/layouts/part.json`, read against the part's settings as parameters (module `Part`, referred to

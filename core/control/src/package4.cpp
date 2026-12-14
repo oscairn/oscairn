@@ -156,7 +156,15 @@ namespace oscairn
     Package4 readPackage4(const PackageSource& source, const fs::path& into, const std::string& device, const std::vector<std::string>& optional, const fs::path& keep, const std::vector<std::string>& skip)
     {
         if(into.has_parent_path()) fs::create_directories(into.parent_path());
-        const auto doc = call(request("read", source, device, optional, skip) + ",\"into\":" + detail::quote(into.string()) + (keep.empty() ? std::string() : ",\"keep\":" + detail::quote(keep.string())) + '}');
+        // What the parts may take, refused by the reader before anything is staged (#645): this device's
+        // limit, 8 GiB unless OSCAIRN_PACKAGE_LIMIT_GIB sets another (a desktop's large libraries), and the room free.
+        const char* gib = std::getenv("OSCAIRN_PACKAGE_LIMIT_GIB");
+        const uint64_t limit = gib && std::strtoull(gib, nullptr, 10) > 0 ? std::strtoull(gib, nullptr, 10) << 30 : uint64_t(8) << 30;
+        std::error_code e;
+        const auto space = fs::space(into.has_parent_path() ? into.parent_path() : fs::current_path(), e);
+        const std::string room = e ? std::string() : ",\"room\":" + std::to_string(space.available);
+        const auto doc = call(request("read", source, device, optional, skip) + ",\"into\":" + detail::quote(into.string()) + (keep.empty() ? std::string() : ",\"keep\":" + detail::quote(keep.string())) +
+                              ",\"limit\":" + std::to_string(limit) + room + '}');
         auto p = manifestOf(doc.get());
         size_t n = 0;
         each(detail::member(doc.get(), "parts"), [&](V e) {

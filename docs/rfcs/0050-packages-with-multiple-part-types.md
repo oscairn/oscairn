@@ -700,7 +700,9 @@ A device enforces these, refusing the package with a reason:
 | Pack | 64 MiB as stored, 65,536 entries, each entry at most its listed size |
 | File | 64 GiB (4,096 chunks of 16 MiB) |
 | Chunks per package | 262,144 |
-| Package, installed | 256 GiB, and never more than the free space check allows |
+| Files per package | 262,144, all parts together (#645) |
+| One chunk's uses | 64 places in a package (#645) |
+| Package, installed | 256 GiB, a device's own limit (8 GiB unless `OSCAIRN_PACKAGE_LIMIT_GIB` sets another), and never more than the free space, checked before staging (#645) |
 | Dependencies | 256 per package, chains at most 16 deep, as now |
 
 - **Path traversal:** every path is checked by the archive's rules before use, relative to its

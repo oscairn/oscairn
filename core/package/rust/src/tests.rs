@@ -196,7 +196,7 @@ fn set_listing(folder: &Path, part: usize, l: &Value) {
 }
 
 fn everything() -> Selection {
-    Selection { platform: Some(LINUX.into()), optional: vec!["org.example.test.examples".into()], skip: vec![] }
+    Selection { platform: Some(LINUX.into()), optional: vec!["org.example.test.examples".into()], ..Selection::default() }
 }
 
 fn try_read(source: &Path, t: &Path, sel: &Selection) -> crate::Result<crate::Package> {
@@ -297,9 +297,9 @@ fn an_archive_made_for_one_device_and_parts_left_out() {
     // Optional parts may be left out unless chosen; required ones never.
     let ex = m["parts"][4]["listing"]["sha256"].as_str().unwrap();
     fs::remove_file(blob_path(&f, ex)).unwrap();
-    assert!(try_read(&f, &t.0, &Selection { platform: Some(LINUX.into()), optional: vec![], skip: vec![] }).is_ok());
+    assert!(try_read(&f, &t.0, &Selection { platform: Some(LINUX.into()), ..Selection::default() }).is_ok());
     refused(&f, &t.0, &everything(), "does not have the library part org.example.test.examples");
-    refused(&f, &t.0, &Selection { platform: None, optional: vec!["nope".into()], skip: vec![] }, "no optional part nope");
+    refused(&f, &t.0, &Selection { optional: vec!["nope".into()], ..Selection::default() }, "no optional part nope");
     fs::remove_file(blob_path(&f, m["parts"][2]["listing"]["sha256"].as_str().unwrap())).unwrap();
     refused(&f, &t.0, &Selection::default(), "does not have the assets part org.example.test.voicings");
     // A part whose listing is there must be whole, needed or not.
@@ -690,6 +690,46 @@ fn every_listing_rule_refuses() {
     m2["parts"][2]["listing"]["size"] = json!(m["parts"][2]["listing"]["size"].as_u64().unwrap() + 1);
     set_manifest(&f, &m2);
     refused(&f, &t.0, &Selection::default(), "not what its listing says");
+}
+
+/// The asset part's listing changed by `edit`, its installed bytes set to match, in a fresh copy of `base`.
+fn with_assets(base: &Path, t: &Path, edit: impl Fn(&mut Value)) -> PathBuf {
+    let f = t.join(format!("case-{}", N.fetch_add(1, Ordering::Relaxed)));
+    copy_tree(base, &f);
+    let mut l = listing(&f, &manifest(&f), 2);
+    edit(&mut l);
+    set_listing(&f, 2, &l);
+    let mut m = manifest(&f);
+    m["parts"][2]["installed"] = json!(l["files"].as_array().unwrap().iter().filter_map(|x| x["size"].as_u64()).sum::<u64>());
+    set_manifest(&f, &m);
+    f
+}
+
+#[test]
+fn what_a_package_takes_is_bounded_before_anything_is_staged() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let base = folder(&t.0, &olib);
+    // One chunk named 65 times: a file of 1 GiB and more from a 16 MiB blob, which deflates to kilobytes.
+    let chunk = crate::sha256(&vec![0u8; 16 << 20]);
+    let f = with_assets(&base, &t.0, |l| {
+        let n = 65u64;
+        l["files"].as_array_mut().unwrap().push(json!({"path": "Tables/zero.bin", "sha256": "b".repeat(64), "size": n << 24, "chunks": vec![chunk.clone(); n as usize]}));
+    });
+    refused(&f, &t.0, &everything(), "a chunk stands in more than 64 places");
+    // Empty files take no bytes, but one past the package's count is refused.
+    let empty = crate::sha256(b"");
+    let f = with_assets(&base, &t.0, |l| {
+        let files = l["files"].as_array_mut().unwrap();
+        for i in 0..=crate::read::MAX_PACKAGE_FILES {
+            files.push(json!({"path": format!("Empty/{i}"), "sha256": empty, "size": 0}));
+        }
+    });
+    refused(&f, &t.0, &everything(), "it has more than 262,144 files");
+    // The device's limit and its free room, before a byte is staged.
+    refused(&olib, &t.0, &Selection { limit: Some(1 << 10), ..everything() }, "more than this device's limit");
+    refused(&olib, &t.0, &Selection { room: Some(1 << 10), ..everything() }, "there is not room for it");
+    assert!(try_read(&olib, &t.0, &Selection { limit: Some(1 << 30), room: Some(1 << 30), ..everything() }).is_ok());
 }
 
 /// A pack blob rewritten: `entries` are (name, bytes) in order.

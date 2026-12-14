@@ -31,6 +31,8 @@ namespace oscairn
         using V = const json_value_s*;
         using Doc = std::unique_ptr<json_value_s, decltype(&std::free)>;
         [[noreturn]] void bad(const std::string& why) { throw std::runtime_error("not a usable Oscairn package: " + why); }
+        // What one package may take installed here unless OSCAIRN_PACKAGE_LIMIT_GIB sets another (#645), and the most it may set.
+        constexpr uint64_t defaultPackageLimitGib = 8, mostPackageLimitGib = uint64_t(1) << 20;
         std::string text(V v)
         {
             if(!v || v->type != json_type_string) return {};
@@ -153,13 +155,20 @@ namespace oscairn
         return out;
     }
 
+    uint64_t packageLimit()
+    {
+        const char* gib = std::getenv("OSCAIRN_PACKAGE_LIMIT_GIB");
+        char* end = nullptr;
+        const uint64_t n = gib && *gib >= '0' && *gib <= '9' ? std::strtoull(gib, &end, 10) : 0; // past ULLONG_MAX: ULLONG_MAX
+        return std::min(n > 0 && *end == '\0' ? n : defaultPackageLimitGib, mostPackageLimitGib) << 30;
+    }
+
     Package4 readPackage4(const PackageSource& source, const fs::path& into, const std::string& device, const std::vector<std::string>& optional, const fs::path& keep, const std::vector<std::string>& skip)
     {
         if(into.has_parent_path()) fs::create_directories(into.parent_path());
         // What the parts may take, refused by the reader before anything is staged (#645): this device's
-        // limit, 8 GiB unless OSCAIRN_PACKAGE_LIMIT_GIB sets another (a desktop's large libraries), and the room free.
-        const char* gib = std::getenv("OSCAIRN_PACKAGE_LIMIT_GIB");
-        const uint64_t limit = gib && std::strtoull(gib, nullptr, 10) > 0 ? std::strtoull(gib, nullptr, 10) << 30 : uint64_t(8) << 30;
+        // limit (packageLimit) and the room free.
+        const auto limit = packageLimit();
         std::error_code e;
         const auto space = fs::space(into.has_parent_path() ? into.parent_path() : fs::current_path(), e);
         const std::string room = e ? std::string() : ",\"room\":" + std::to_string(space.available);
@@ -286,7 +295,9 @@ namespace oscairn
                     {
                         if(i.kind != "performance") continue;
                         std::error_code e;
-                        if(fs::file_size(part.root / i.path / "performance.json", e) > 4 * 1024 * 1024) bad("a Performance larger than 4 MiB: " + i.path);
+                        const auto size = fs::file_size(part.root / i.path / "performance.json", e);
+                        if(e) bad("the Performance " + i.path + " has no performance.json that can be read");
+                        if(size > 4 * 1024 * 1024) bad("a Performance larger than 4 MiB: " + i.path);
                         std::ifstream in(part.root / i.path / "performance.json", std::ios::binary);
                         const std::string doc((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                         for(const auto& id : optionalOnly)

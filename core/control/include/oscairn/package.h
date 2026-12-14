@@ -200,6 +200,9 @@ namespace oscairn
     // be there; another platform's build or an optional part not named may be absent, and is
     // checked whole when it is there. On refusal `into` is removed.
     Package4 readPackage4(const PackageSource& source, const std::filesystem::path& into, const std::string& device, const std::vector<std::string>& optional, const std::filesystem::path& keep = {}, const std::vector<std::string>& skip = {});
+    // The most bytes one package may take installed on this device, as readPackage4 limits it (#645): 8 GiB, or the
+    // whole GiB OSCAIRN_PACKAGE_LIMIT_GIB sets, at most 1 PiB; a value that is not a whole number above 0 is ignored.
+    uint64_t packageLimit();
     // A staged library part as the version 3 package its install takes (kind "library"): its
     // items, the item types it declares under Types/, the files of handler-kept types and every
     // file's SHA-256, each item checked as readPackage checks one: in its type's folder, its

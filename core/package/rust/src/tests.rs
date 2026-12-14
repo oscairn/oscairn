@@ -729,6 +729,13 @@ fn what_a_package_takes_is_bounded_before_anything_is_staged() {
     // The device's limit and its free room, before a byte is staged.
     refused(&olib, &t.0, &Selection { limit: Some(1 << 10), ..everything() }, "more than this device's limit");
     refused(&olib, &t.0, &Selection { room: Some(1 << 10), ..everything() }, "there is not room for it");
+    // Room for its bytes alone is not enough: the files' blocks and a margin come on top.
+    let installed: u64 = manifest(&base)["parts"].as_array().unwrap().iter().filter_map(|p| p["installed"].as_u64()).sum();
+    refused(&olib, &t.0, &Selection { room: Some(installed + (1 << 20)), ..everything() }, "there is not room for it");
+    // A listing is refused past the files the package's other parts leave, before its files are read.
+    let listing = |n: usize| serde_json::to_vec(&json!({"format": "oscairn.part", "version": 1, "files": (0..n).map(|i| json!({"path": format!("E/{i}"), "sha256": crate::sha256(b""), "size": 0})).collect::<Vec<_>>()})).unwrap();
+    assert!(crate::listing::Listing::parse_within(&listing(2), 2).is_ok());
+    assert_eq!(crate::listing::Listing::parse_within(&listing(3), 2).unwrap_err().to_string(), format!("not a usable Oscairn package: {}", crate::read::TOO_MANY_FILES));
     assert!(try_read(&olib, &t.0, &Selection { limit: Some(1 << 30), room: Some(1 << 30), ..everything() }).is_ok());
 }
 

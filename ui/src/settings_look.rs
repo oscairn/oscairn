@@ -79,11 +79,13 @@ pub struct Appearance {
     chooser: Option<Files>,
     /// Where the chooser starts (none: the player's Documents folder).
     files_dir: Option<PathBuf>,
+    /// An install under way in a thread of its own (an SVG splash takes up to splash::TIME_LIMIT to draw): its outcome.
+    installing: Option<std::sync::mpsc::Receiver<Result<String, &'static str>>>,
 }
 
 impl Appearance {
     pub fn new(places: Places, screen: String, config: Option<PathBuf>) -> Appearance {
-        Appearance { places, screen, config, themes: vec![], chosen: String::new(), in_use: String::new(), refused: String::new(), failure: String::new(), said: String::new(), chooser: None, files_dir: None }
+        Appearance { places, screen, config, themes: vec![], chosen: String::new(), in_use: String::new(), refused: String::new(), failure: String::new(), said: String::new(), chooser: None, files_dir: None, installing: None }
     }
 
     #[cfg(test)]
@@ -146,10 +148,40 @@ impl Appearance {
 
 impl Appearance {
     /// `Theme::install`: a theme folder or its theme.json, read and checked as `load` does, its id not a built-in's, the files
-    /// it names copied into a staging folder that is renamed into place (an id installed already must be identical), then chosen.
-    pub fn install(&mut self, source: &Path, c: &mut Ctx) {
+    /// it names copied into a staging folder (an SVG splash drawn there into a PNG, splash.rs) that is renamed into place
+    /// (an id installed already must be identical), then chosen. The copy and the drawing run in a thread, the page
+    /// saying so meanwhile; `installed` takes the outcome, and the shell is woken for it (`shell::theme_installed`).
+    pub fn install(&mut self, source: &Path, _c: &mut Ctx) {
+        if self.installing.is_some() {
+            return;
+        }
+        self.failure.clear();
+        self.said = "Installing the theme...".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (places, source, size) = (self.places.clone(), source.to_path_buf(), crate::splash::screen());
+        std::thread::spawn(move || {
+            let _ = tx.send(Self::copy_in(&places, &source, size));
+            let _ = slint::invoke_from_event_loop(crate::shell::theme_installed);
+        });
+        self.installing = Some(rx);
+        // The headless tests have no event loop to wake the shell: the install is waited for.
+        #[cfg(test)]
+        self.installed(true, _c);
+    }
+
+    /// Whether an install is under way.
+    pub fn is_installing(&self) -> bool {
+        self.installing.is_some()
+    }
+
+    /// The install's outcome, if it is done (`wait`: waited for): the theme chosen, or why not.
+    pub fn installed(&mut self, wait: bool, c: &mut Ctx) {
+        let Some(rx) = &self.installing else { return };
+        let outcome = if wait { rx.recv().ok() } else { rx.try_recv().ok() };
+        let Some(outcome) = outcome else { return };
+        self.installing = None;
         self.said.clear();
-        match self.copy_in(source) {
+        match outcome {
             Ok(id) => {
                 self.read();
                 self.pick(&id, c);
@@ -158,14 +190,14 @@ impl Appearance {
         }
     }
 
-    fn copy_in(&mut self, source: &Path) -> Result<String, &'static str> {
+    fn copy_in(places: &Places, source: &Path, screen: (u32, u32)) -> Result<String, &'static str> {
         let folder = if source.is_dir() { source } else { source.parent().unwrap_or(source) };
         if !source.is_dir() && source.file_name().and_then(|n| n.to_str()) != Some("theme.json") {
             return Err("Choose a theme folder or its theme.json");
         }
         let loaded = theme::load_folder(folder)?;
         let id = loaded.data.id.clone();
-        let reserved = match &self.places.built_in {
+        let reserved = match &places.built_in {
             Some(dir) => dir.join(&id).is_dir(),
             None => crate::profile::THEMES.iter().any(|(t, _)| *t == id),
         };
@@ -180,7 +212,7 @@ impl Appearance {
         if !splash.image.is_empty() {
             names.push(splash.image.as_str());
         }
-        let themes = self.places.installed.clone().ok_or("Cannot create theme directory")?;
+        let themes = places.installed.clone().ok_or("Cannot create theme directory")?;
         let destination = themes.join(&id);
         if destination.exists() {
             let same = names.iter().all(|n| matches!((std::fs::read(destination.join(n)), std::fs::read(folder.join(n))), (Ok(a), Ok(b)) if a == b));
@@ -202,6 +234,19 @@ impl Appearance {
         if copied.is_err() {
             let _ = std::fs::remove_dir_all(&staging);
             return Err("Cannot copy theme files");
+        }
+        if splash.image.ends_with(".svg") {
+            // Drawn into the host's own folder, never the theme's (splash.rs); a drawing whose theme is not installed
+            // after all is removed with the next theme shown.
+            let svg = staging.join(&splash.image);
+            let drawn = std::fs::read(&svg).ok().zip(crate::splash::root()).ok_or("Theme splash SVG cannot be drawn").and_then(|(bytes, root)| {
+                let folder = crate::splash::folder(&root, &id, &bytes);
+                crate::splash::draw_contained(&svg, &destination.join(&splash.image), &crate::splash::cached(&folder, screen), screen)
+            });
+            if let Err(why) = drawn {
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(why);
+            }
         }
         std::fs::rename(&staging, &destination).map_err(|_| {
             let _ = std::fs::remove_dir_all(&staging);
@@ -284,7 +329,7 @@ impl Page for Appearance {
     }
 
     fn tools(&self, _at: Option<usize>) -> Vec<Tool> {
-        vec![Tool { label: "Install...".into(), enabled: self.chooser.is_none(), on: false }]
+        vec![Tool { label: "Install...".into(), enabled: self.chooser.is_none() && self.installing.is_none(), on: false }]
     }
 
     fn tool(&mut self, _i: usize, _at: Option<usize>, _c: &mut Ctx) {
@@ -621,14 +666,12 @@ mod tests {
         let base = temp("copy");
         let places = Places { built_in: Some(base.join("built-in")), installed: Some(base.join("installed")) };
         std::fs::create_dir_all(places.built_in.as_ref().unwrap()).unwrap();
-        let mut a = Appearance::new(places.clone(), "screen".into(), None);
         let folder = theme_folder(&base, "mine", "Mine");
-        assert_eq!(a.copy_in(&folder), Ok("mine".into()));
+        assert_eq!(Appearance::copy_in(&places, &folder, (1280, 720)), Ok("mine".into()));
         let dest = places.installed.as_ref().unwrap().join("mine");
         assert!(dest.join("theme.json").is_file() && dest.join("fonts/Inter-Regular.ttf").is_file(), "the theme's files are copied");
         // Its theme.json itself is a mountable source too.
-        let mut a = Appearance::new(places.clone(), "screen".into(), None);
-        assert_eq!(a.copy_in(&folder.join("theme.json")), Ok("mine".into()));
+        assert_eq!(Appearance::copy_in(&places, &folder.join("theme.json"), (1280, 720)), Ok("mine".into()));
     }
 
     // `copy_in` refuses a file that is not a theme.json, a theme whose id a built-in has, a folder already installed
@@ -639,18 +682,17 @@ mod tests {
         let built_in = base.join("built-in");
         std::fs::create_dir_all(built_in.join("built")).unwrap();
         let places = Places { built_in: Some(built_in), installed: Some(base.join("installed")) };
-        let mut a = Appearance::new(places.clone(), "screen".into(), None);
         let folder = theme_folder(&base, "mine", "Mine");
         std::fs::write(base.join("else.txt"), "not a theme").unwrap();
-        assert_eq!(a.copy_in(&base.join("else.txt")), Err("Choose a theme folder or its theme.json"));
+        assert_eq!(Appearance::copy_in(&places, &base.join("else.txt"), (1280, 720)), Err("Choose a theme folder or its theme.json"));
         let built = theme_folder(&base, "built", "Built");
-        assert_eq!(a.copy_in(&built), Err("Built-in theme IDs are reserved"));
+        assert_eq!(Appearance::copy_in(&places, &built, (1280, 720)), Err("Built-in theme IDs are reserved"));
         // A second, identical install is accepted; a different file is not.
-        assert_eq!(a.copy_in(&folder), Ok("mine".into()));
-        assert_eq!(a.copy_in(&folder), Ok("mine".into()));
+        assert_eq!(Appearance::copy_in(&places, &folder, (1280, 720)), Ok("mine".into()));
+        assert_eq!(Appearance::copy_in(&places, &folder, (1280, 720)), Ok("mine".into()));
         let json = folder.join("theme.json");
         std::fs::write(&json, format!("{}\n", theme("mine", "Mine"))).unwrap();
-        assert_eq!(a.copy_in(&folder), Err("That theme ID is already installed; use a new ID for a different theme"));
+        assert_eq!(Appearance::copy_in(&places, &folder, (1280, 720)), Err("That theme ID is already installed; use a new ID for a different theme"));
     }
 
     // `document` holds each meter's `KEYS` word, leaving a meter at the default out.

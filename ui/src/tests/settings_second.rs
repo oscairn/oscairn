@@ -717,6 +717,37 @@ fn a_theme_that_cannot_be_installed_is_refused() {
     assert_eq!(r.danger_lines(), wrapped("Choose a theme folder or its theme.json"));
 }
 
+// An SVG splash is drawn into a PNG at install, in the helper (#653): a normal one is installed with its drawing; one
+// whose drawing is out of bounds is refused with a message, nothing installed, and the page goes on.
+#[test]
+fn an_svg_splash_is_drawn_at_install_or_refused() {
+    let mut r = Rig::desktop("install-svg");
+    let svg = |doc: &mut Value| doc["splash"] = json!({"image": "splash.svg"});
+    let good = source_of("install-svg-good", "drawn-splash", svg);
+    std::fs::write(good.join("splash.svg"), crate::splash::tests::NORMAL).unwrap();
+    r.c.choose_file(&good.join("theme.json"));
+    r.settle();
+    assert!(r.danger_lines().is_empty(), "{:?}", r.danger_lines());
+    let kept = r.config.join("themes/drawn-splash");
+    assert!(kept.join("splash.svg").is_file() && !kept.join(".splash").exists(), "the drawing is not kept in the theme");
+    let place = crate::splash::folder(&crate::splash::root().unwrap(), "drawn-splash", crate::splash::tests::NORMAL.as_bytes());
+    let drawn: Vec<_> = std::fs::read_dir(&place).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".png")).collect();
+    // The size of the window last shown; the window here may start one more at its own size.
+    assert!(!drawn.is_empty(), "{drawn:?}");
+    assert_eq!(r.ui().global::<crate::Theme>().get_id().as_str(), "drawn-splash");
+    for (i, (what, bytes)) in crate::splash::tests::hostile().into_iter().enumerate() {
+        let id = format!("hostile-{i}");
+        let bad = source_of(&format!("install-svg-bad-{i}"), &id, svg);
+        std::fs::write(bad.join("splash.svg"), bytes).unwrap();
+        r.c.choose_file(&bad.join("theme.json"));
+        r.settle();
+        assert!(r.danger_lines().join(" ").starts_with("Theme splash SVG"), "{what}: {:?}", r.danger_lines());
+        assert!(!r.config.join("themes").join(&id).exists(), "{what}: not installed");
+        assert_eq!(r.ui().global::<crate::Theme>().get_id().as_str(), "drawn-splash", "{what}: the theme shown stays");
+    }
+    assert!(std::fs::read_dir(r.config.join("themes")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')), "no staging folder is left");
+}
+
 // ---- P1: Available ----
 
 // What one repository offers, as `packages.job` returns it (the handler's shape; `types` decide the kind).

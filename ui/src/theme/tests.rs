@@ -248,10 +248,8 @@ fn a_bad_file_is_refused_as_the_reference_refuses_it() {
     assert_eq!(edit(&|d| d["colors"]["raised"] = json!("#F6F8FA")), Err("Theme text contrast must be at least 4.5:1"));
     assert_eq!(edit(&|d| d["splash"] = json!(3)), Err("Theme splash must be an object"));
     assert_eq!(edit(&|d| d["splash"] = json!({"x": 1})), Err("Unknown theme field"));
-    assert_eq!(edit(&|d| d["splash"] = json!({"image": "s.gif"})), Err("Theme splash image must be a .png file"));
-    assert_eq!(edit(&|d| d["splash"] = json!({"image": 3})), Err("Theme splash image must be a .png file"));
-    // SVG splashes come back with install-time drawing (#653).
-    assert_eq!(edit(&|d| d["splash"] = json!({"image": "s.svg"})), Err("Theme splash SVGs are not taken yet; use a .png file"));
+    assert_eq!(edit(&|d| d["splash"] = json!({"image": "s.gif"})), Err("Theme splash image must be an .svg or .png file"));
+    assert_eq!(edit(&|d| d["splash"] = json!({"image": 3})), Err("Theme splash image must be an .svg or .png file"));
     assert_eq!(edit(&|d| d["splash"] = json!({"ink": "#222222"})), Err("Theme splash text contrast must be at least 4.5:1"));
     assert_eq!(edit(&|d| d["splash"] = json!({"background": "#FFFFFF"})), Err("Theme splash text contrast must be at least 4.5:1"));
     assert_eq!(edit(&|d| d["splash"] = json!({"background": "white"})), Err("Theme colors must be #RRGGBB"));
@@ -347,6 +345,21 @@ fn a_folder_is_refused_as_the_reference_refuses_it() {
     assert!(load_folder(&splash).is_err());
     std::fs::write(splash.join("splash.png"), &png(1, 1)[..20]).unwrap();
     assert_eq!(load_folder(&splash).err(), Some("Theme splash image cannot be read"), "a header cut short");
+    // An SVG is not parsed here at all (#653): it is drawn into a PNG at install, in the helper (splash.rs), which
+    // refuses what it cannot draw.
+    doc["splash"] = json!({"image": "splash.svg"});
+    std::fs::write(splash.join("theme.json"), doc.to_string()).unwrap();
+    std::fs::write(splash.join("splash.svg"), b"<svg not closed").unwrap();
+    assert!(load_folder(&splash).is_ok());
+    // A theme cannot plant a file where the host keeps drawings (the old `.splash/` cache) or any name of the host's:
+    // a path with a part starting with a dot is refused, the file there or not.
+    std::fs::create_dir_all(splash.join(".splash")).unwrap();
+    std::fs::write(splash.join(".splash/splash-1920x1080.png"), png(1920, 1080)).unwrap();
+    for path in [".splash/splash-1920x1080.png", "fonts/.hidden.txt", ".x"] {
+        doc["font"]["license"] = json!(path);
+        std::fs::write(splash.join("theme.json"), doc.to_string()).unwrap();
+        assert_eq!(load_folder(&splash).err(), Some("Theme file names must not start with a dot"), "{path}");
+    }
 }
 
 // The choice, as `reload` and `defaultId` make it: the user's, else the screen's, else

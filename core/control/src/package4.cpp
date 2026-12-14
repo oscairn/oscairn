@@ -277,6 +277,8 @@ namespace oscairn
                     for(const auto& i : part.items)
                     {
                         if(i.kind != "performance") continue;
+                        std::error_code e;
+                        if(fs::file_size(part.root / i.path / "performance.json", e) > 4 * 1024 * 1024) bad("a Performance larger than 4 MiB: " + i.path);
                         std::ifstream in(part.root / i.path / "performance.json", std::ios::binary);
                         const std::string doc((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                         for(const auto& id : optionalOnly)

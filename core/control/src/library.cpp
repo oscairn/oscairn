@@ -55,11 +55,17 @@ namespace oscairn
 
         std::string slurp(const fs::path& file, size_t limit = maxFile)
         {
+            // The size before any byte: a file from outside may be far larger than any document (#645).
+            std::error_code e;
+            if(!fs::is_regular_file(file, e)) throw std::runtime_error("cannot read " + file.string());
+            const auto size = fs::file_size(file, e);
+            if(e) throw std::runtime_error("cannot read " + file.string());
+            if(size > limit) throw std::runtime_error(file.string() + " is too large");
             std::ifstream in(file, std::ios::binary);
             if(!in) throw std::runtime_error("cannot read " + file.string());
-            std::ostringstream out; out << in.rdbuf();
-            auto text = out.str();
-            if(text.size() > limit) throw std::runtime_error(file.string() + " is too large");
+            std::string text(size_t(size), '\0');
+            in.read(text.data(), std::streamsize(text.size()));
+            text.resize(size_t(in.gcount()));
             return text;
         }
         Doc parse(const std::string& text)

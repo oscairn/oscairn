@@ -180,9 +180,22 @@ pub fn folder_name_ok(id: &str) -> bool {
     !id.eq_ignore_ascii_case(WIDGETS) && (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) && plain_name(id)
 }
 
-/// The `Layouts/` folder beside a build: in the build folder, or in the folder holding a build file.
+/// The `Layouts/` folder beside a build: in the build folder (for a directory bundle, falling back to `Layouts/` beside
+/// the bundle when the bundle itself has none), or in the folder holding a build file.
 fn layouts(build: &std::path::Path) -> std::path::PathBuf {
-    if build.is_dir() { build.to_path_buf() } else { build.parent().map(|p| p.to_path_buf()).unwrap_or_default() }.join("Layouts")
+    if build.is_dir() {
+        let inside = build.join("Layouts");
+        if std::fs::symlink_metadata(&inside).is_ok() {
+            return inside;
+        }
+        if let Some(beside) = build.parent().map(|p| p.join("Layouts")) {
+            if std::fs::symlink_metadata(&beside).is_ok() {
+                return beside;
+            }
+        }
+        return inside;
+    }
+    build.parent().map(|p| p.to_path_buf()).unwrap_or_default().join("Layouts")
 }
 
 /// The folder a plugin's layout files are read from (docs/layout-file.md "Where the files live"): `Layouts/<id>/` beside

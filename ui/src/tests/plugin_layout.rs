@@ -472,3 +472,25 @@ fn nested_pages_and_the_tabs_block_read_into_the_model() {
     assert_eq!((m.pages[0].third(0), m.pages[0].third(1)), (0..0, 0..0));
     assert_eq!(crate::plugin_layout::parse(&nested(json!({"levels": [{"placement": "middle"}]}), three), &params).unwrap_err(), "layout/tabs/levels/0/placement is not top, bottom, left, right or host: \"middle\"");
 }
+
+#[test]
+fn directory_bundle_falls_back_to_parent_layouts() {
+    let root = std::env::temp_dir().join(format!("oscairn-ui-plugin-layout-fallback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let bundle = root.join("fm.clap");
+    std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+    std::fs::create_dir_all(root.join("Layouts")).unwrap();
+    std::fs::write(root.join("Layouts/parent.json"), full()).unwrap();
+
+    let bundle_str = bundle.to_str().unwrap();
+    assert_eq!(crate::plugin_layout::folder(bundle_str, "org.example.fm"), root.join("Layouts"));
+    assert_eq!(crate::plugin_layout::files(bundle_str, "org.example.fm"), vec![full()]);
+
+    // Prefer bundle/Layouts when both exist.
+    std::fs::create_dir_all(bundle.join("Layouts")).unwrap();
+    std::fs::write(bundle.join("Layouts/inside.json"), compact()).unwrap();
+    assert_eq!(crate::plugin_layout::folder(bundle_str, "org.example.fm"), bundle.join("Layouts"));
+    assert_eq!(crate::plugin_layout::files(bundle_str, "org.example.fm"), vec![compact()]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

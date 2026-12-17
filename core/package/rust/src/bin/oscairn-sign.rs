@@ -8,7 +8,7 @@ use oscairn_package::container::Container;
 use oscairn_package::libraries::outside_libraries;
 use oscairn_package::manifest::{AssetNeed, Build, Dependency, Item, Kind, Manifest, Part, Plugin};
 use oscairn_package::read::{read, PartState, Selection};
-use oscairn_package::rules::{known_platform, PLATFORMS};
+use oscairn_package::rules::{known_platform, safe_path, PLATFORMS};
 use oscairn_package::signing::{app_message, build_message, key_id, verify, Key, Signature};
 use oscairn_package::space;
 use oscairn_package::write::{bundle_digest, files, sign_again, write};
@@ -37,7 +37,7 @@ const USAGE: &str = "usage:
   oscairn-sign package [--key <key-file>] --id <id> --name <name> --release <version>
                        [--license <spdx>] [--license-file <file>]... [--source <url> <commit-or-tag>]
                        [--package-dependency <package-id> <least-version>]...
-                       [--plugin <id>[@<version>] <name>]... [--build <platform>=<bundle>]... [--allow-outside-libraries]
+                       [--plugin <id>[@<version>] <name>]... [--build <platform>=<bundle>]... [--layouts <folder>] [--allow-outside-libraries]
                        [--asset-dependency <library-id> <least-version>]... [--estimate <platform> <cpu> <memory-bytes>]...
                        [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
                        [--assets <id> <version> <name> <folder>]... [--library <id> <version> <name> <folder> [--optional]]...
@@ -54,7 +54,7 @@ const USAGE: &str = "usage:
       platform its app.json names a build for, signed by the signatures in <folder>.sig beside it.
       --license-file texts make the licenses part. The claim and estimate
       flags are oscairn-sign plugin-package's. The package is read back whole before it is kept
-  oscairn-sign plugin-package [--key <key-file>] [--plugin <id> <name>]... [--allow-outside-libraries]
+  oscairn-sign plugin-package [--key <key-file>] [--plugin <id> <name>]... [--layouts <folder>] [--allow-outside-libraries]
                               --license <spdx> [--license-file <file>]... [--source <url> <commit-or-tag>]
                               [--asset-dependency <library-id> <least-version>]... [--package-dependency <package-id> <least-version>]...
                               [--estimate <platform> <cpu> <memory-bytes>]... [--opens-state-from <id> <version>]... [--sound-changes <id> <text>]...
@@ -170,6 +170,46 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Validates a `--layouts` folder and collects its regular files (relative paths with `/`):
+/// rejects missing paths, non-directories, symlinks, non-regular files, and unsafe paths.
+fn collect_layouts(root: &Path) -> Result<Vec<String>> {
+    let meta = fs::symlink_metadata(root).map_err(|_| fail(format!("no layouts folder {}", root.display())))?;
+    if !meta.is_dir() {
+        return Err(fail(format!("--layouts is not a folder (or is a link): {}", root.display())));
+    }
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
+        for entry in fs::read_dir(dir).map_err(|e| Error::io(e, dir))? {
+            let entry = entry.map_err(|e| Error::io(e, dir))?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|e| Error::io(e, &path))?;
+            if kind.is_symlink() {
+                return Err(fail(format!("a link in layouts folder: {}", path.display())));
+            }
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if kind.is_dir() {
+                walk(root, &path, out)?;
+            } else if kind.is_file() {
+                let relative = path.strip_prefix(root).unwrap_or(&path);
+                let name = relative.to_str().ok_or_else(|| fail(format!("a layout file name that is not UTF-8: {}", path.display())))?;
+                let normalized = name.replace('\\', "/");
+                if !safe_path(&normalized) {
+                    return Err(fail(format!("an unsafe path in layouts folder: {normalized}")));
+                }
+                out.push(normalized);
+            } else {
+                return Err(fail(format!("a non-regular file in layouts folder: {}", path.display())));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out)?;
+    out.sort_by(|a, b| a.split('/').cmp(b.split('/')));
+    Ok(out)
+}
+
 /// A folder removed when dropped.
 struct Scratch(PathBuf);
 impl Scratch {
@@ -196,6 +236,7 @@ struct Spec {
     dependencies: Vec<Dependency>,
     plugins: Vec<(String, String)>, // <id>[@<version>], name
     builds: Vec<(String, PathBuf)>,
+    layouts: Option<PathBuf>,
     apps: Vec<(String, PathBuf)>, // platform, folder
     allow_outside: bool,
     asset_needs: Vec<AssetNeed>,
@@ -258,6 +299,7 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
                 let Some((platform, path)) = at(0).split_once('=').map(|(p, b)| (p.to_owned(), PathBuf::from(b))) else { return Ok(None) };
                 if flag == "--app" { &mut spec.apps } else { &mut spec.builds }.push((platform, path));
             }
+            "--layouts" => spec.layouts = Some(at(0).into()),
             "--allow-outside-libraries" => spec.allow_outside = true,
             "--asset-dependency" => spec.asset_needs.push(AssetNeed { id: at(0), version: at(1) }),
             "--estimate" => {
@@ -402,6 +444,10 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
             return Err(fail(format!("a claim for {id}, which the package does not hold")));
         }
     }
+    let layout_files = match &spec.layouts {
+        Some(dir) => Some((dir.as_path(), collect_layouts(dir)?)),
+        None => None,
+    };
     let mut outside = Vec::new();
     for (n, (platform, bundle)) in spec.builds.iter().enumerate() {
         if !known_platform(platform) {
@@ -447,6 +493,14 @@ fn pack(out: &Path, spec: Spec) -> Result<()> {
         let folder = scratch.0.join(format!("build-{n}"));
         fs::create_dir_all(&folder).map_err(|e| Error::io(e, &folder))?;
         copy(bundle, &folder.join(&leaf))?;
+        if let Some((layouts_root, files)) = &layout_files {
+            let dest = folder.join("Layouts");
+            for rel in files {
+                let target = dest.join(rel);
+                fs::create_dir_all(target.parent().unwrap_or(&dest)).map_err(|e| Error::io(e, &target))?;
+                fs::copy(layouts_root.join(rel), &target).map_err(|e| Error::io(e, &target))?;
+            }
+        }
         m.parts.push(part);
         folders.push(folder);
     }
@@ -628,7 +682,7 @@ fn repository_file(file: &Path) -> Result<Vec<u8>> {
 fn run(args: &[String]) -> Result<Option<()>> {
     let Some((command, args)) = args.split_first() else { return Ok(None) };
     let mut spec = Spec::default();
-    let claims = ["--estimate", "--opens-state-from", "--sound-changes", "--asset-dependency", "--allow-outside-libraries", "--plugin"];
+    let claims = ["--estimate", "--opens-state-from", "--sound-changes", "--asset-dependency", "--allow-outside-libraries", "--plugin", "--layouts"];
     match command.as_str() {
         "build" => {
             let [key, format, ids, version, platform, build] = args else { return Ok(None) };

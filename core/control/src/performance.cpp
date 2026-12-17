@@ -393,6 +393,10 @@ void storeBuild(const std::string& format,const std::string& id,const std::strin
     const auto partial=folder/("."+forPlatform+".partial");
     std::error_code e;fs::remove_all(partial,e);fs::create_directories(partial);
     if(move)moveInto(build,partial/build.filename());else fs::copy(build,partial/build.filename(),fs::copy_options::recursive);
+    const auto layouts=build.parent_path()/"Layouts";
+    if(fs::symlink_status(layouts,e).type()==fs::file_type::directory){
+        if(move)moveInto(layouts,partial/"Layouts");else fs::copy(layouts,partial/"Layouts",fs::copy_options::recursive);
+    }
     if(!signatures.empty())signing::writeSignatures(partial/(build.filename().string()+".sig"),signatures);
     if(cpu>0 || memory>0){char text[96];const int n=std::snprintf(text,sizeof(text),"{\"cpu\":%.6g,\"memory\":%llu}\n",cpu,static_cast<unsigned long long>(memory));state_files::write(partial/"estimate.json",text,size_t(n));}
     fs::remove_all(folder/forPlatform,e);fs::rename(partial,folder/forPlatform);
@@ -765,7 +769,8 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
         // Never an optional part, never a whole asset library: the asset files the items use go loose, as above.
         const auto parts=stagingFolder("export");
         struct Build { std::string format,id,version,name; std::vector<signing::Signature> signatures; };
-        std::map<std::pair<std::string,std::string>,std::pair<fs::path,std::vector<Build>>> builds; // by platform and digest: the bundle and the plugins it holds
+        struct StagedBuild { fs::path dir; std::string leaf; std::vector<Build> plugins; };
+        std::map<std::pair<std::string,std::string>,StagedBuild> builds; // by platform and digest: the bundle and the plugins it holds
         std::vector<std::tuple<std::string,std::string,std::string,std::string>> plugins; // format, id, version, name
         std::set<std::string> bundled,said;
         for(const auto& m:manifests){
@@ -793,8 +798,13 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
                     if(const auto same=std::find_if(builds.begin(),builds.end(),[&](const auto& b){return b.first.second==digest && b.first.first!=forPlatform;});same!=builds.end()){
                         notes.push_back(pluginName+" "+version+" ("+forPlatform+") was left out: it is the same as its "+same->first.first+" build, and a package holds one copy");continue;}
                     auto& b=builds[{forPlatform,digest}];
-                    if(b.first.empty()){b.first=parts/("build-"+std::to_string(builds.size()));fs::create_directories(b.first);fs::copy(from,b.first/from.filename(),fs::copy_options::recursive);}
-                    b.second.push_back({format,id,version,pluginName,buildSignatures(from,format,id,version,forPlatform,digest,&notes)});
+                    if(b.dir.empty()){
+                        b.dir=parts/("build-"+std::to_string(builds.size()));b.leaf=from.filename().string();
+                        fs::create_directories(b.dir);fs::copy(from,b.dir/b.leaf,fs::copy_options::recursive);
+                        const auto layouts=from.parent_path()/"Layouts";
+                        if(std::error_code le;fs::symlink_status(layouts,le).type()==fs::file_type::directory)fs::copy(layouts,b.dir/"Layouts",fs::copy_options::recursive);
+                    }
+                    b.plugins.push_back({format,id,version,pluginName,buildSignatures(from,format,id,version,forPlatform,digest,&notes)});
                 }
             }
         }
@@ -836,18 +846,18 @@ std::vector<std::string> Session::exportArchive(const std::string& file,const st
         for(const auto& [key2,b]:builds){
             // A build part's terms are its plugins' (their packages'): the licenses, and the sources they name. Copyleft needs its one source (their §6); a build under no copyleft, or with no license, exports without one.
             std::set<std::string> terms;std::set<std::pair<std::string,std::string>> sources;
-            for(const auto& x:b.second){const auto folder=storeFolder(x.format,x.id,x.version);const auto license=storedIdentity(folder).license;terms.insert(license.empty()?"NOASSERTION":license);if(const auto s=sourceOf(folder);!s.first.empty())sources.insert(s);
+            for(const auto& x:b.plugins){const auto folder=storeFolder(x.format,x.id,x.version);const auto license=storedIdentity(folder).license;terms.insert(license.empty()?"NOASSERTION":license);if(const auto s=sourceOf(folder);!s.first.empty())sources.insert(s);
                 // Its notices go with it (the licenses part, under its ID), as a copyleft build's must (their §6).
                 std::error_code ec;if(fs::is_directory(folder/"Licenses",ec)){fs::create_directories(parts/"licenses"/x.id);fs::copy(folder/"Licenses",parts/"licenses"/x.id,fs::copy_options::recursive|fs::copy_options::overwrite_existing);}}
             const auto license=andOf(terms);
             if(copyleft(license) && sources.size()!=1)
-                throw std::runtime_error(b.second.front().name+(sources.size()>1?" has builds from two sources in one part":" is under "+license+" and has no source")+"; an export carries each copyleft build with its source");
+                throw std::runtime_error(b.plugins.front().name+(sources.size()>1?" has builds from two sources in one part":" is under "+license+" and has no source")+"; an export carries each copyleft build with its source");
             const auto [url,revision]=sources.empty()?std::pair<std::string,std::string>{}:*sources.begin();
             std::string list;
-            for(const auto& x:b.second)list+=std::string(list.empty()?"":",")+"{\"format\":"+quote(x.format)+",\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"path\":"+quote(fs::directory_iterator(b.first)->path().filename().string())+
+            for(const auto& x:b.plugins)list+=std::string(list.empty()?"":",")+"{\"format\":"+quote(x.format)+",\"id\":"+quote(x.id)+",\"version\":"+quote(x.version)+",\"path\":"+quote(b.leaf)+
                                               ",\"sha256\":"+quote(key2.second)+",\"signatures\":"+signatures(x.signatures)+'}';
             partJson.push_back("{\"kind\":\"build\",\"role\":\"required\",\"platform\":"+quote(key2.first)+",\"license\":"+quote(license)+(url.empty()?std::string():",\"source\":{\"url\":"+quote(url)+",\"revision\":"+quote(revision)+"}")+","+placeholder()+",\"builds\":["+list+"]}");
-            folders.push_back(b.first);
+            folders.push_back(b.dir);
         }
         // The packages its plugins came from, recorded (dependencies.packages), with the required libraries they installed.
         std::string dependencies;std::set<std::string> sources,carried;

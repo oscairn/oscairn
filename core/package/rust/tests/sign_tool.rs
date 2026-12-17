@@ -68,3 +68,179 @@ fn key_makes_a_private_key_once_and_archive_signs_a_package_again() {
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(sign(&["archive", path(&key), path(&package)]).2.contains("can be read by others"));
 }
+
+#[test]
+fn package_and_plugin_package_carry_layouts_without_changing_bundle_digest() {
+    use oscairn_package::container::Container;
+    use oscairn_package::read::{read, PartState, Selection};
+    use oscairn_package::write::bundle_digest;
+    use std::os::unix::fs::symlink;
+
+    let dir = Scratch(std::env::temp_dir().join(format!("oscairn-sign-layouts-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+
+    let key = dir.0.join("author.key");
+    assert_eq!(sign(&["key", path(&key)]).0, 0);
+
+    // One single-file bundle (Linux) and one directory bundle (macOS).
+    let linux_build = dir.0.join("linux/fm.clap");
+    std::fs::create_dir_all(linux_build.parent().unwrap()).unwrap();
+    std::fs::write(&linux_build, b"linux-clap-binary").unwrap();
+    let macos_build = dir.0.join("macos/fm.clap");
+    std::fs::create_dir_all(macos_build.join("Contents/MacOS")).unwrap();
+    std::fs::write(macos_build.join("Contents/Info.plist"), b"plist").unwrap();
+    std::fs::write(macos_build.join("Contents/MacOS/fm"), b"macos-clap-binary").unwrap();
+
+    let linux_digest = bundle_digest(&linux_build).unwrap();
+    let macos_digest = bundle_digest(&macos_build).unwrap();
+
+    assert_eq!(sign(&["build", path(&key), "clap", "org.example.fm", "1.0.0", "linux-arm64", path(&linux_build)]).0, 0);
+    assert_eq!(sign(&["build", path(&key), "clap", "org.example.fm", "1.0.0", "macos-arm64", path(&macos_build)]).0, 0);
+
+    let layouts = dir.0.join("Layouts");
+    std::fs::create_dir_all(layouts.join("widgets")).unwrap();
+    std::fs::write(layouts.join("fm.json"), b"{\"format\":\"oscairn.layout\",\"version\":1}").unwrap();
+    std::fs::write(layouts.join("widgets/envelopes.slint"), b"export component Envelopes {}").unwrap();
+
+    // 1. `package` subcommand with `--layouts`.
+    let pkg = dir.0.join("fm-package.olib");
+    let (code, _, err) = sign(&[
+        "package",
+        "--key",
+        path(&key),
+        "--id",
+        "org.example.fm",
+        "--name",
+        "FM",
+        "--release",
+        "1.0.0",
+        "--license",
+        "MIT",
+        "--plugin",
+        "org.example.fm",
+        "FM",
+        "--build",
+        &format!("linux-arm64={}", linux_build.display()),
+        "--build",
+        &format!("macos-arm64={}", macos_build.display()),
+        "--layouts",
+        path(&layouts),
+        path(&pkg),
+    ]);
+    assert_eq!(code, 0, "package with --layouts failed: {err}");
+
+    let c = Container::open(&pkg).unwrap();
+    let extracted = dir.0.join("extracted");
+    let p = read(&c, &extracted, &Selection::default()).unwrap();
+    assert_eq!(p.manifest.parts.len(), 2);
+    for (part, state, expected_digest) in [
+        (&p.manifest.parts[0], &p.parts[0], &linux_digest),
+        (&p.manifest.parts[1], &p.parts[1], &macos_digest),
+    ] {
+        assert_eq!(part.builds[0].sha256, *expected_digest, "bundle_digest unchanged by Layouts/");
+        let PartState::Read { listing, root } = state else { panic!("expected Read part") };
+        assert!(listing.files.iter().any(|f| f.path == "Layouts/fm.json"), "listing includes Layouts/fm.json");
+        assert!(listing.files.iter().any(|f| f.path == "Layouts/widgets/envelopes.slint"), "listing includes nested widget");
+        assert_eq!(std::fs::read(root.join("Layouts/fm.json")).unwrap(), b"{\"format\":\"oscairn.layout\",\"version\":1}");
+        assert_eq!(std::fs::read(root.join("Layouts/widgets/envelopes.slint")).unwrap(), b"export component Envelopes {}");
+    }
+
+    // 2. `plugin-package` subcommand with `--layouts`.
+    let plugin_pkg = dir.0.join("fm-plugin-package.olib");
+    let (code, _, err) = sign(&[
+        "plugin-package",
+        "--key",
+        path(&key),
+        "--license",
+        "MIT",
+        "--layouts",
+        path(&layouts),
+        path(&plugin_pkg),
+        "clap",
+        "org.example.fm",
+        "1.0.0",
+        "FM",
+        &format!("linux-arm64={}", linux_build.display()),
+    ]);
+    assert_eq!(code, 0, "plugin-package with --layouts failed: {err}");
+    let c2 = Container::open(&plugin_pkg).unwrap();
+    let p2 = read(&c2, &dir.0.join("extracted2"), &Selection::default()).unwrap();
+    assert_eq!(p2.manifest.parts[0].builds[0].sha256, linux_digest);
+    let PartState::Read { listing, .. } = &p2.parts[0] else { panic!("expected Read part") };
+    assert!(listing.files.iter().any(|f| f.path == "Layouts/widgets/envelopes.slint"));
+
+    // 3. Invalid / missing / symlink `--layouts` fails cleanly.
+    let missing = dir.0.join("does-not-exist");
+    let out_bad = dir.0.join("bad.olib");
+    let (code, _, err) = sign(&[
+        "plugin-package",
+        "--license",
+        "MIT",
+        "--layouts",
+        path(&missing),
+        path(&out_bad),
+        "clap",
+        "org.example.fm",
+        "1.0.0",
+        "FM",
+        &format!("linux-arm64={}", linux_build.display()),
+    ]);
+    assert_eq!(code, 1, "missing --layouts must fail cleanly: {err}");
+    assert!(!out_bad.exists());
+
+    // File instead of directory.
+    let not_a_dir = dir.0.join("not-a-dir.json");
+    std::fs::write(&not_a_dir, b"{}").unwrap();
+    let (code, _, _) = sign(&[
+        "plugin-package",
+        "--license",
+        "MIT",
+        "--layouts",
+        path(&not_a_dir),
+        path(&out_bad),
+        "clap",
+        "org.example.fm",
+        "1.0.0",
+        "FM",
+        &format!("linux-arm64={}", linux_build.display()),
+    ]);
+    assert_eq!(code, 1, "file passed to --layouts must fail");
+
+    // Symlink as layouts directory.
+    let link_dir = dir.0.join("LayoutsLink");
+    symlink(&layouts, &link_dir).unwrap();
+    let (code, _, _) = sign(&[
+        "plugin-package",
+        "--license",
+        "MIT",
+        "--layouts",
+        path(&link_dir),
+        path(&out_bad),
+        "clap",
+        "org.example.fm",
+        "1.0.0",
+        "FM",
+        &format!("linux-arm64={}", linux_build.display()),
+    ]);
+    assert_eq!(code, 1, "symlinked --layouts dir must fail");
+
+    // Symlink inside layouts directory.
+    let bad_layouts = dir.0.join("BadLayouts");
+    std::fs::create_dir_all(&bad_layouts).unwrap();
+    symlink(layouts.join("fm.json"), bad_layouts.join("linked.json")).unwrap();
+    let (code, _, _) = sign(&[
+        "plugin-package",
+        "--license",
+        "MIT",
+        "--layouts",
+        path(&bad_layouts),
+        path(&out_bad),
+        "clap",
+        "org.example.fm",
+        "1.0.0",
+        "FM",
+        &format!("linux-arm64={}", linux_build.display()),
+    ]);
+    assert_eq!(code, 1, "symlink inside --layouts dir must fail");
+}

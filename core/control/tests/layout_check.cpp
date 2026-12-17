@@ -324,6 +324,14 @@ int main()
         if(!linkError) check(layoutFolder(build, "org.example.linked") == build / "Layouts", "a linked folder is not the id's");
         std::ofstream(root / "single.so").put('\0');
         check(layoutFolder(root / "single.so", "org.example.single") == root / "Layouts", "a build file: the folder beside it");
+        // Directory bundle (macOS .clap) falls back to parent/Layouts when build/Layouts does not exist, and prefers build/Layouts when both exist.
+        const fs::path macDir = root / "macos";
+        const fs::path macBundle = macDir / "fm.clap";
+        fs::create_directories(macBundle / "Contents" / "MacOS");
+        fs::create_directories(macDir / "Layouts");
+        check(layoutFolder(macBundle, "org.example.fm") == macDir / "Layouts", "a directory bundle without internal Layouts/ falls back to parent/Layouts");
+        fs::create_directories(macBundle / "Layouts");
+        check(layoutFolder(macBundle, "org.example.fm") == macBundle / "Layouts", "a directory bundle prefers its own Layouts/ over parent/Layouts");
         fs::remove_all(root);
         for(const std::string good : std::vector<std::string>{"org.oscairn.reverb", "a", "x-y_z.9", std::string(128, 'a')})
             check(layoutFolderName(good), "names a folder: " + good);

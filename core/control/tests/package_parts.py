@@ -79,6 +79,8 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
                 put(build, f'not really a plugin for {platform}')
             run(tool, 'build', temp / f'{key}.key', 'clap', plugin_id, plugin_version, platform, build)
         put(src / 'COPYING', 'GNU GENERAL PUBLIC LICENSE\n')
+        put(src / 'layouts' / 'organ.json', '{"format":"oscairn.layout","version":1}')
+        put(src / 'layouts' / 'widgets' / 'drawbars.slint', 'export component Drawbars {}')
         put(src / 'voicings' / 'Voicings' / 'b3.json', voicings)
         (init or (lambda f: item(f, 'sound', 'init', 'Init')))(src / 'init')
         item(src / 'examples', 'sound', 'demo-sound', 'Demo')
@@ -86,6 +88,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
         return run(tool, 'package', *(['--key', temp / f'{key}.key'] if sign else []), '--id', package_id, '--name', 'Example Organ', '--release', release,
                    '--license', 'GPL-3.0-or-later', '--license-file', src / 'COPYING', '--source', 'https://example.com/organ.git', 'v2.1.0',
                    '--plugin', f'{plugin_id}@{plugin_version}', 'Example Organ', *(['--allow-outside-libraries'] if real else []), '--build', f'{here}={src / here / "Organ.clap"}', '--build', f'{other}={src / other / "Organ.clap"}',
+                   '--layouts', src / 'layouts',
                    '--assets', assets_id, voicings_version, 'Organ voicings', src / 'voicings',
                    '--library', library_id or f'{package_id}.init', release, 'Init', src / 'init',
                    '--library', f'{package_id}.examples', release, 'Examples', src / 'examples', '--optional', out)
@@ -150,6 +153,9 @@ with tempfile.TemporaryDirectory(prefix='oscairn-parts-') as temporary:
               libraries() == ['com.example.organ.examples', 'com.example.organ.init'] and asset_libraries() == {'com.example.organ.voicings': '1.0.0'},
               'a package installs its required parts and, from a file, its optional ones: ' + json.dumps(result) + json.dumps(record))
         check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / other / 'Organ.clap').is_file(), 'from a file, every platform\'s build it holds goes into the store, as an archive\'s do')
+        check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / here / 'Layouts' / 'organ.json').read_text() == '{"format":"oscairn.layout","version":1}', 'its Layouts/ files are installed beside the build')
+        check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / here / 'Layouts' / 'widgets' / 'drawbars.slint').read_text() == 'export component Drawbars {}', 'its nested Layouts/widgets/ files are installed beside the build')
+        check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / other / 'Layouts' / 'organ.json').is_file(), 'other platform build carries its Layouts/ into the store too')
         check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / 'Licenses' / 'COPYING').is_file(), 'its licenses part is beside the build')
         check((home / 'Plugins' / 'clap' / 'com.example.organ@2.1.0' / 'assets.tsv').read_text() == 'com.example.organ.voicings\t1.0.0\n', 'the plugin\'s asset libraries are its assets.tsv')
         check(not [k for k in installed() if k != 'com.example.organ'], 'its parts are listed under the package, not as packages of their own: ' + json.dumps(list(installed())))

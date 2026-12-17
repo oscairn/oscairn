@@ -79,3 +79,25 @@ fn links_are_not_followed() {
     assert!(files(&linked, "org.example.b").is_empty(), "a linked Layouts/ is not read");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn directory_bundle_falls_back_to_parent_layouts_and_prefers_inside() {
+    let root = std::env::temp_dir().join(format!("oscairn-layout-macos-fallback-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let build = root.join("fm.clap");
+    fs::create_dir_all(build.join("Contents/MacOS")).unwrap();
+    fs::create_dir_all(root.join("Layouts")).unwrap();
+    fs::write(root.join("Layouts/fm.json"), "{}").unwrap();
+
+    // Directory bundle without internal Layouts/ falls back to parent/Layouts/.
+    assert_eq!(folder(&build, "org.example.fm"), root.join("Layouts"));
+    assert_eq!(files(&build, "org.example.fm"), [root.join("Layouts/fm.json")]);
+
+    // When both build/Layouts and parent/Layouts exist, build/Layouts wins.
+    fs::create_dir_all(build.join("Layouts")).unwrap();
+    fs::write(build.join("Layouts/inside.json"), "{}").unwrap();
+    assert_eq!(folder(&build, "org.example.fm"), build.join("Layouts"));
+    assert_eq!(files(&build, "org.example.fm"), [build.join("Layouts/inside.json")]);
+
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -619,7 +619,17 @@ namespace oscairn
     std::filesystem::path layoutFolder(const std::filesystem::path& build, const std::string& id)
     {
         std::error_code e;
-        const auto layouts = (std::filesystem::is_directory(build, e) ? build : build.parent_path()) / "Layouts";
+        std::filesystem::path layouts;
+        if(std::filesystem::is_directory(build, e))
+        {
+            const auto inside = build / "Layouts";
+            const auto beside = build.parent_path() / "Layouts";
+            std::error_code ie, be;
+            const bool hasInside = std::filesystem::exists(std::filesystem::symlink_status(inside, ie));
+            const bool hasBeside = !hasInside && !build.parent_path().empty() && std::filesystem::exists(std::filesystem::symlink_status(beside, be));
+            layouts = hasBeside ? beside : inside;
+        }
+        else layouts = build.parent_path() / "Layouts";
         if(!layoutFolderName(id)) return layouts;
         // By the name as listed, so a case-insensitive file system matches as a device's does, and never through a link.
         for(std::filesystem::directory_iterator it(layouts, e), end; !e && it != end; it.increment(e))

@@ -148,19 +148,28 @@ impl Listing {
     /// The digest of the bundle at `path` in this part, as bundleDigest computes it over the
     /// installed files: a file's SHA-256, or for a folder the SHA-256 of each file's path within it
     /// and SHA-256, one per line, in path order (component by component, as std::filesystem
-    /// orders paths). None when the listing holds anything else, or nothing at `path`.
+    /// orders paths). Layout files under `Layouts/` beside the bundle travel in the build part
+    /// without changing the bundle digest. None when the listing holds anything else, or nothing at `path`.
     pub fn bundle_digest(&self, path: &str) -> Option<String> {
-        if let [only] = self.files.as_slice() {
-            if only.path == path {
-                return Some(only.sha256.clone());
-            }
-        }
         let prefix = format!("{path}/");
+        let mut file_digest: Option<&str> = None;
         let mut inside: Vec<(&str, &str)> = Vec::new();
         for f in &self.files {
-            inside.push((f.path.strip_prefix(&prefix)?, &f.sha256));
+            if f.path == path {
+                file_digest = Some(&f.sha256);
+            } else if let Some(rel) = f.path.strip_prefix(&prefix) {
+                inside.push((rel, &f.sha256));
+            } else if f.path.starts_with("Layouts/") {
+                // Layout files beside the build (RFC 0048) travel in the build part, verified by the listing.
+            } else {
+                return None;
+            }
         }
-        Some(folder_digest(inside))
+        match (file_digest, inside.is_empty()) {
+            (Some(sha), true) => Some(sha.to_owned()),
+            (None, false) => Some(folder_digest(inside)),
+            _ => None,
+        }
     }
 
     /// The digest of the whole part as one folder (an app's), as bundle_digest computes a folder's.

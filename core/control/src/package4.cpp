@@ -430,6 +430,8 @@ namespace oscairn
                             for(const auto& [file, sha] : q.files) p.files["Plugins/" + b.format + "/" + pluginFolderName(b.id, b.version) + "/" + q.platform + "/" + file] = sha;
                             fs::create_directories((into / path).parent_path());
                             fs::copy(q.root / b.path, into / path, fs::copy_options::recursive); // a bundle holding several plugins is listed for each
+                            if(std::error_code le; fs::symlink_status(q.root / "Layouts", le).type() == fs::file_type::directory)
+                                fs::copy(q.root / "Layouts", (into / path).parent_path() / "Layouts", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
                         }
                     }
                 }

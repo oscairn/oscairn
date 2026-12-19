@@ -7,12 +7,11 @@
 //!
 //! The model holds parts (including their splits and sends), wires, scenes, the untouched list, controls, pads, the master,
 //! physical controls' assignments with the unlinked and momentary ones, poly aftertouch and `input.controls`, parameter
-//! mappings, node roles, the key, nodes, off plugins and off modes. Together (controls, Sounds) and markEdited (parts from
-//! Sounds) join it with their sections.
+//! mappings, node roles, the key, nodes, off plugins and off modes. Together (controls, Sounds) joins it with its section.
 
 use super::assignments::AssignmentOverride;
-use super::controls::{same_macros, Macro};
-use super::{MusicalKey, OffMode, PadMap, Part, Scene, Session, SplitKind, Wire, WireKind, WireOwner};
+use super::controls::{part_nodes, same_macros, Macro};
+use super::{ChangeKind, MusicalKey, OffMode, PadMap, Part, Scene, Session, SplitKind, Wire, WireKind, WireOwner};
 use oscairn_engine_core::graph::{Hosted, Mapping};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -166,6 +165,9 @@ impl Session {
         if self.quiet > 0 {
             return;
         }
+        if let Some(b) = self.baseline.clone() {
+            self.mark_edited(&b);
+        }
         let now = Arc::new(self.model());
         let Some(b) = self.baseline.replace(now.clone()) else { return };
         let same = b.parts == now.parts
@@ -189,6 +191,67 @@ impl Session {
             let mut step = Step::new(label, key);
             (step.before, step.after) = (Some(b), Some(now));
             self.push(step);
+        }
+    }
+
+    /// Session::markEdited (RFC 0021): a part loaded from a Sound shows when it has been edited since. A step that changes
+    /// its chain, splits, plugins, the wires and mappings inside it or its own controls marks it, within that step, so
+    /// undoing the edit unmarks it. Its seat (input, output, sends, fader) is not the Sound's.
+    // shortcut: no parts.loadSound here yet, so no part is loading (loading_); it comes with that RPC.
+    fn mark_edited(&mut self, b: &Model) {
+        let mut marked = Vec::new();
+        for p in &self.parts {
+            if p.from.sound.is_empty() || p.from.modified {
+                continue;
+            }
+            let Some(bp) = b.parts.iter().find(|x| x.id == p.id) else { continue };
+            if bp.from != p.from {
+                continue;
+            }
+            let nodes = part_nodes(p);
+            let mut changed = bp.chain != p.chain || bp.splits != p.splits || part_nodes(bp) != nodes;
+            for n in &nodes {
+                let now = self.graph.node(*n).map(|h| &h.host);
+                changed = changed || b.nodes.get(n).is_none_or(|was| now.is_none_or(|h| !Arc::ptr_eq(&was.1.host, h)));
+            }
+            let inside = |wires: &[Wire]| -> Vec<Wire> {
+                wires.iter().filter(|w| nodes.contains(&w.from) && nodes.contains(&w.to)).map(|w| Wire { id: 0, ..w.clone() }).collect()
+            };
+            let own = |macros: &[Macro]| -> Vec<Macro> { macros.iter().filter(|m| m.part == p.id).cloned().collect() };
+            let mapped = |all: &[Mapping]| -> Vec<(u32, u32, u32, u32)> {
+                all.iter().filter(|m| nodes.contains(&m.source)).map(|m| (m.source, m.lane, m.target, m.param)).collect()
+            };
+            changed = changed
+                || inside(&b.wires) != inside(&self.wires)
+                || !same_macros(&own(&b.macros), &own(&self.controls.list))
+                || mapped(&b.mappings) != mapped(&self.graph.mappings());
+            if changed {
+                marked.push(p.id);
+            }
+        }
+        for p in self.parts.iter_mut().filter(|p| marked.contains(&p.id)) {
+            p.from.modified = true;
+        }
+    }
+
+    /// Session::markEdited(node): a parameter of a part's plugin set marks the part; not a change of its own, so the
+    /// baseline takes it too and no extra step follows.
+    fn mark_edited_node(&mut self, node: u32) {
+        let ids: Vec<u32> =
+            self.parts.iter().filter(|p| !p.from.sound.is_empty() && !p.from.modified && part_nodes(p).contains(&node)).map(|p| p.id).collect();
+        for id in ids {
+            if let Some(p) = self.parts.iter_mut().find(|p| p.id == id) {
+                p.from.modified = true;
+            }
+            if let Some(b) = &self.baseline {
+                let mut b = (**b).clone();
+                for x in b.parts.iter_mut().filter(|x| x.id == id) {
+                    x.from.modified = true;
+                }
+                self.baseline = Some(Arc::new(b));
+            }
+            self.revision += 1;
+            self.publish(ChangeKind::Graph, 0, 0, 0.0, false); // clients see the part marked
         }
     }
 
@@ -294,7 +357,7 @@ impl Session {
                 (step.node, step.param, step.from, step.to) = (node, param, before, applied);
                 self.push(step);
             }
-            // shortcut: no parts from Sounds yet, so none to mark edited (markEdited(node)); it comes with the library.
+            self.mark_edited_node(node);
         }
         Ok(ok)
     }
@@ -457,6 +520,7 @@ impl Session {
                 field(&mut n.pan, &f.pan, &t.pan);
                 field(&mut n.mute, &f.mute, &t.mute);
                 field(&mut n.solo, &f.solo, &t.solo);
+                field(&mut n.from, &f.from, &t.from);
                 field(&mut n.key, &f.key, &t.key);
             },
         );

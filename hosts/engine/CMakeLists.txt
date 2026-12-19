@@ -81,6 +81,9 @@ if(Python3_Interpreter_FOUND)
         set_target_properties(oscairn-asset-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
         add_test(NAME engine-rust-assets COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_assets.py" $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:oscairn-asset-synth>)
         set_tests_properties(engine-rust-assets PROPERTIES TIMEOUT 120)
+        # A Performance shaped like a library's: a Sampler part from a Sound, its sample an asset, opened and heard.
+        add_test(NAME engine-rust-sounds COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_sounds.py" $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:oscairn-test-sampler>)
+        set_tests_properties(engine-rust-sounds PROPERTIES TIMEOUT 120)
     endif()
 endif()
 

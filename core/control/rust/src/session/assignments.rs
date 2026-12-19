@@ -986,6 +986,7 @@ mod tests {
             mute: false,
             solo: false,
             sends: Vec::new(),
+            from: Default::default(),
             key: None,
         };
         let source = |roles: bool| AssignmentSource {

@@ -894,6 +894,28 @@ unsafe fn report(message: *mut c_char, capacity: u32, text: &str) -> bool {
     }
     false
 }
+/// assets::Store::resolve for the host's own callers (a Performance's assets checked before it loads): the file's path, or
+/// why it does not resolve. A reference too long for the plugin interface's fields does not resolve.
+pub fn resolve_store_asset(assets: &crate::bindings::oscairn_clap_assets, library: &str, path: &str, sha256: &str) -> Result<String, String> {
+    // SAFETY: plain C chars; all zero is every field empty.
+    let mut r: oscairn_asset_ref_t = unsafe { std::mem::zeroed() };
+    let fill = |to: &mut [c_char], from: &str| {
+        (from.len() < to.len()).then(|| to.iter_mut().zip(from.bytes()).for_each(|(t, b)| *t = b as c_char)).is_some()
+    };
+    if !fill(&mut r.library, library) || !fill(&mut r.path, path) || !fill(&mut r.sha256, sha256) {
+        return Err(format!("{path}: asset reference too long"));
+    }
+    let Some(resolve) = assets.resolve else { return Err("this host has no sound asset store".into()) };
+    let (mut out, mut message) = (vec![0 as c_char; 4096], vec![0 as c_char; 1024]);
+    // SAFETY: the store's table (clap_host.h) with buffers of the sizes given.
+    let ok = unsafe { resolve(assets.context, &mut r, out.as_mut_ptr(), out.len() as u32, message.as_mut_ptr(), message.len() as u32) };
+    let text = |b: &[c_char]| {
+        // SAFETY: NUL-terminated by the store, or still all zero.
+        unsafe { std::ffi::CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
+    };
+    if ok { Ok(text(&out)) } else { Err(text(&message)) }
+}
+
 // oscairn.assets: the thread and the plugin's arguments checked here, the rest the resolver's (clap_host.h's table).
 unsafe extern "C" fn resolve_asset(
     h: *const clap_host,

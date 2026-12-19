@@ -263,7 +263,7 @@ fn plain_library_id(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && !id.contains('/') && !id.contains('\\') && plain_asset(id)
 }
 
-fn check_relative_asset_path(path: &str) -> Result<(), String> {
+pub(super) fn check_relative_asset_path(path: &str) -> Result<(), String> {
     if path.is_empty() || path.len() > 1024 || !plain_asset(path) || path.starts_with('/') || path.contains('\\') {
         return Err(format!("invalid asset path: {path}"));
     }

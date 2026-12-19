@@ -10,13 +10,14 @@
 //! silent (RFC 0006, #331). Read too, as performance.cpp's read reads them: the key, the master, node roles, a part's
 //! key, the parameter mappings, scenes and the parameters they leave alone, the scene selected, controls, assignments,
 //! unlinked and momentary controls, and the input settings. A document using what the Rust Session cannot hold yet
-//! (shared engines, sound assets, splits, buses, sends, a part's MIDI out or Sound, plugins or wires off, in the document
-//! or in a scene) is refused, never opened with it lost. Each comes with its section.
+//! (shared engines, a part's MIDI out) is refused, never opened with it lost. Each comes with its section. Sound assets
+//! are checked before any plugin loads (a required one missing refuses the open, an optional one is a notice), and a
+//! part keeps the Sound it came from.
 
 use super::super::assignments::{press_control, valid_physical_control};
 use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
 use super::super::{
-    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, Curve, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartState, Scene,
+    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, Curve, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
     SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
 };
 use super::super::parts::{bus_ways, split_paths, BUS_VISITS, SPLIT_VISITS};
@@ -814,6 +815,10 @@ impl Session {
         self.performance.fresh = fresh;
         let result = self.open_performance(directory);
         self.performance.fresh = false;
+        if let Err(e) = &result {
+            self.performance.refused_loads += 1;
+            self.performance.refusal = e.clone();
+        }
         result
     }
 
@@ -1086,9 +1091,49 @@ impl Session {
         // shortcut: the default audio layout only, whose outputs have no flags (as the save writes them).
         let outputs: Vec<(u32, u32, u32)> = self.graph.output_ports().iter().map(|p| (p.id, p.channels, 0)).collect();
         check_ports(field(d, "audioOutputs")?, &outputs)?;
-        if let Some(l) = d.member("libraries") {
-            for l in array(l, 4096)? {
-                fields(l, &["id", "name", "fingerprint"])?;
+        // Every required sound asset must resolve before any plugin loads; report all that do not. An optional one missing
+        // is a notice: the plugin loads, its resolve failing.
+        let mut notices = Vec::new();
+        {
+            let mut library_names: BTreeMap<String, String> = BTreeMap::new();
+            if let Some(l) = d.member("libraries") {
+                for l in array(l, 4096)? {
+                    fields(l, &["id", "name", "fingerprint"])?;
+                    library_names.insert(text(Some(field(l, "id")?))?.to_owned(), text(Some(field(l, "name")?))?.to_owned());
+                }
+            }
+            let mut missing = Vec::new();
+            for node in array(field(d, "nodes")?, 256)? {
+                let Some(list) = node.member("assets") else { continue };
+                let mut unavailable: BTreeMap<String, (usize, String)> = BTreeMap::new();
+                let mut total = 0usize;
+                for a in array(list, 65536)? {
+                    fields(a, &["library", "path", "sha256", "optional"])?;
+                    total += 1;
+                    let (library, path, sha256) = (text(Some(field(a, "library")?))?, text(Some(field(a, "path")?))?, text(Some(field(a, "sha256")?))?);
+                    let optional = a.member("optional").is_some() && boolean(field(a, "optional")?)?;
+                    if let Err(e) = self.resolve_asset(library, path, sha256) {
+                        if optional {
+                            notices.push(format!("{}: optional {path} unavailable, so it plays without it: {e}", text(Some(field(node, "name")?))?));
+                            continue;
+                        }
+                        let u = unavailable.entry(library.to_owned()).or_default();
+                        if u.0 == 0 {
+                            u.1 = e;
+                        }
+                        u.0 += 1;
+                    }
+                }
+                for (library, (count, e)) in &unavailable {
+                    missing.push(format!(
+                        "{}: {count} of {total} files from library '{}' unavailable, e.g. {e}",
+                        text(Some(field(node, "name")?))?,
+                        library_names.get(library).unwrap_or(library)
+                    ));
+                }
+            }
+            if !missing.is_empty() {
+                return Err(bad(format!("missing sound assets: {}", missing.join("; "))));
             }
         }
         let fresh = self.performance.fresh;
@@ -1114,9 +1159,6 @@ impl Session {
             }
             if text(node.member("engine"))? != key || !matches!(field(node, "sound")?, Value::Null) {
                 return Err(unheld("a shared engine"));
-            }
-            if !empty(node.member("assets")) {
-                return Err(unheld("sound assets"));
             }
         }
         let refs = parameter_refs(d)?;
@@ -1382,11 +1424,20 @@ impl Session {
             if id == u32::MAX {
                 return Err(bad("an ID with no ID after it"));
             }
+            let from = match field(p, "from")? {
+                Value::Null => PartSource::default(),
+                f => {
+                    fields(f, &["sound", "revision", "name", "modified"])?;
+                    let (sound, revision, name) = (text(Some(field(f, "sound")?))?, text(Some(field(f, "revision")?))?, text(Some(field(f, "name")?))?);
+                    let from = PartSource { sound: sound.to_owned(), revision: revision.to_owned(), name: name.to_owned(), modified: boolean(field(f, "modified")?)? };
+                    if from.sound.is_empty() {
+                        return Err(bad("a part's source names no Sound"));
+                    }
+                    from
+                }
+            };
             if id == 0 || !part_ids.insert(id) {
                 return Err(bad("invalid or duplicate part"));
-            }
-            if !empty(p.member("from")) {
-                return Err(unheld("a part's Sound"));
             }
             if json::parse(br#"{"devices":[],"channel":0}"#).as_ref() != p.member("midiOut") {
                 return Err(unheld("a part's MIDI out"));
@@ -1491,6 +1542,7 @@ impl Session {
                 mute,
                 solo,
                 sends,
+                from,
                 key,
             });
             next_part = next_part.max(id + 1);
@@ -1660,7 +1712,7 @@ impl Session {
             master,
             roles,
             sections,
-            notices: Vec::new(),
+            notices,
         })
     }
 
@@ -2366,7 +2418,7 @@ impl Session {
         self.note_bases();
         let arriving = self.controls.list.clone();
         self.settle_lanes(&arriving);
-        self.performance.notices.append(&mut p.notices);
+        self.performance.notices = std::mem::take(&mut p.notices); // this Performance's notices in place of the last one's
         // engine.timing: the change's first blocks count as startup, the callback's and each worker's.
         self.warm_up_timing();
         Ok(())

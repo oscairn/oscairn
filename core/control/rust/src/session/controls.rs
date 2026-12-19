@@ -8,7 +8,7 @@
 //!
 //! noteBases and settleLanes come with the Performance section that loads controls.
 
-use super::{Session, SPLIT_MARK};
+use super::{Part, Session, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
 use oscairn_engine_core::graph::{ControlCurve, ControlTarget, ControlTargets, Graph, Host, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
@@ -509,24 +509,7 @@ impl Session {
     }
     /// Session::nodesOf: a part's chains' and lanes' boxes, and its splits' Split and Join nodes.
     pub(super) fn nodes_of(&self, part: u32) -> Result<BTreeSet<u32>, String> {
-        let part = self.find_part(part)?;
-        let mut out = BTreeSet::new();
-        let mut add = |chain: &[u32]| {
-            for &node in chain {
-                if node & SPLIT_MARK == 0 {
-                    out.insert(node);
-                }
-            }
-        };
-        add(&part.chain);
-        for split in &part.splits {
-            add(&[split.splitter, split.joiner]);
-            for lane in &split.lanes {
-                add(&lane.chain);
-            }
-        }
-        out.remove(&0);
-        Ok(out)
+        Ok(part_nodes(self.find_part(part)?))
     }
 
     /// Session::currentFraction: a target's present value as a fraction of its range.
@@ -1056,6 +1039,27 @@ pub(super) fn same_macro(a: &Macro, b: &Macro) -> bool {
 }
 pub(super) fn same_macros(a: &[Macro], b: &[Macro]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_macro(x, y))
+}
+
+/// Session::nodesOf: a part's chains' and lanes' boxes, and its splits' Split and Join nodes.
+pub(super) fn part_nodes(part: &Part) -> BTreeSet<u32> {
+    let mut out = BTreeSet::new();
+    let mut add = |chain: &[u32]| {
+        for &node in chain {
+            if node & SPLIT_MARK == 0 {
+                out.insert(node);
+            }
+        }
+    };
+    add(&part.chain);
+    for split in &part.splits {
+        add(&[split.splitter, split.joiner]);
+        for lane in &split.lanes {
+            add(&lane.chain);
+        }
+    }
+    out.remove(&0);
+    out
 }
 
 #[cfg(test)]

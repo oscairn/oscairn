@@ -1632,7 +1632,7 @@ fn part_json(p: &Part) -> String {
     let i = &p.input;
     let sends = join(&p.sends.iter().map(|s| format!(r#"{{"bus":{},"level":{}}}"#, s.bus, encode(s.level))).collect::<Vec<_>>());
     format!(
-        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":[],"channel":0}},"key":{},"from":null}}"#,
+        r#"{{"id":{},"name":{},"input":{{"kind":"{kind}","port":{},"zones":{},"devices":{},"maxNotes":{},"reserve":{},"priority":{},"receive":{}}},"chain":{},"splits":{},"output":{},"level":{},"pan":{},"mute":{},"solo":{},"bus":{},"sends":{},"midiOut":{{"devices":[],"channel":0}},"key":{},"from":{}}}"#,
         p.id,
         json::quote(&p.name),
         i.port,
@@ -1651,8 +1651,16 @@ fn part_json(p: &Part) -> String {
         p.solo,
         p.bus,
         sends,
-        p.key.map_or_else(|| "null".to_owned(), |k| key_json(&k))
+        p.key.map_or_else(|| "null".to_owned(), |k| key_json(&k)),
+        from_json(&p.from)
     )
+}
+/// A part's source: the Sound it came from, or null.
+fn from_json(f: &crate::session::PartSource) -> String {
+    if f.sound.is_empty() {
+        return "null".to_owned();
+    }
+    format!(r#"{{"sound":{},"revision":{},"name":{},"modified":{}}}"#, json::quote(&f.sound), json::quote(&f.revision), json::quote(&f.name), f.modified)
 }
 /// placeFrom: the split a chain edit applies in (0: the part's own chain).
 fn place(p: &Value) -> Result<crate::session::ChainPlace> {

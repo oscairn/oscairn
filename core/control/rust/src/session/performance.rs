@@ -115,6 +115,9 @@ pub(super) struct State {
     digests: BTreeMap<String, Digest>,
     /// Keep the tempo playing when switching Performances (keepTempo_, issue #471).
     pub(in crate::session) keep_tempo: bool,
+    /// engine.timing's open: the last Performance opened (lastOpen_), and the one being read (read's stats).
+    pub(in crate::session) last_open: super::workers::OpenTiming,
+    pub(in crate::session) reading: super::workers::OpenTiming,
 }
 
 /// The keep-tempo setting the last engine saved (issue #471), beside the other persistent settings: an integer read as

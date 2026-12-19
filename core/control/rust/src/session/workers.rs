@@ -109,8 +109,27 @@ pub struct InstanceTiming {
     pub parts: Vec<String>,
     pub worker: String,
 }
+/// engine.timing's open (Control::Timing::Open): the last Performance opened, its instances taken over (reused), kept as
+/// they were (kept) and loaded, and milliseconds: the whole open, its read, and within the read the plugin loads, state
+/// loads, resets, state saves and sounds prepared beside, then the publish.
+// shortcut: no callbackMax (the audio callback's longest block in each phase): the Rust Session has no open phases for
+// the audio thread to read yet.
+#[derive(Clone, Debug, Default)]
+pub struct OpenTiming {
+    pub name: String,
+    pub reused: u64,
+    pub loaded: u64,
+    pub kept: u64,
+    pub total: f64,
+    pub read: f64,
+    pub load: f64,
+    pub restore: f64,
+    pub reset: f64,
+    pub save: f64,
+    pub beside: f64,
+    pub publish: f64,
+}
 /// engine.timing (Control::Timing).
-// shortcut: no last open's timings (no open records its phases yet); they come with the open's clocks.
 #[derive(Clone, Debug, Default)]
 pub struct EngineTiming {
     pub callback: Snapshot,
@@ -118,6 +137,7 @@ pub struct EngineTiming {
     pub workers: Vec<WorkerTimingReport>,
     pub instances: Vec<InstanceTiming>,
     pub cores: String,
+    pub open: OpenTiming,
 }
 
 /// An instance's identity: the plugin in a worker it is, else the host itself.
@@ -341,13 +361,14 @@ impl Session {
             }
         }
         t.cores = std::env::var("OSCAIRN_AUDIO_THREAD_CORES").unwrap_or_default();
+        t.open.clone_from(&self.performance.last_open);
         t
     }
 }
 
 impl SessionAudio {
     /// Session::blockTimes: the device callback's start and end and its period, steady nanoseconds. Audio thread.
-    // shortcut: no open phases (engine.timing's open callbackMax): no open records its phases yet.
+    // shortcut: no open phases (engine.timing's open callbackMax) recorded here yet.
     pub fn block_times(&mut self, start: i64, end: i64, period: i64) {
         let t = &self.shared.timing;
         t.callback.record(end - start, start, 0);

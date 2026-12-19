@@ -47,7 +47,7 @@ mod trust;
 mod undo;
 mod versions;
 mod workers;
-pub use workers::{EngineTiming, InstanceTiming, WorkerFailure, WorkerStatus, WorkerTimingReport};
+pub use workers::{EngineTiming, InstanceTiming, OpenTiming, WorkerFailure, WorkerStatus, WorkerTimingReport};
 pub use assets::{AssetCollection, AssetFolder, AssetLibrary, ImportedAsset};
 
 /// Native effect-context resource counters (oscairn_effect_resources_t).

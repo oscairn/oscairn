@@ -116,8 +116,16 @@ pub(super) struct Hosts {
 }
 
 
+#[cfg(test)]
+thread_local! {
+    /// The bundled folders read on this thread, for the tests that a read reads them only when it must.
+    pub(in crate::session) static BUNDLED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Finds a bundled plugin binary matching `format` and `id` under `roots` (`bundledPlugin` in `performance.cpp`).
 pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    BUNDLED_READS.with(|n| n.set(n.get() + 1));
     if roots.is_empty() || format != "clap" || id.is_empty() {
         return None;
     }

@@ -160,6 +160,7 @@ pub(super) fn call(session: &mut Session, client: &mut JsonRpc, relay: Option<&m
 fn timing_json(t: &crate::session::EngineTiming) -> String {
     use oscairn_engine_core::timing::{Histogram, Snapshot, BUCKETS, WARMUP_BLOCKS};
     let encode = super::encode;
+    let o = &t.open;
     let histogram = |h: &Histogram| {
         let b: Vec<String> = h.counts.iter().map(u64::to_string).collect();
         format!(
@@ -233,12 +234,24 @@ fn timing_json(t: &crate::session::EngineTiming) -> String {
         })
         .collect();
     format!(
-        r#"{{"warmupBlocks":{WARMUP_BLOCKS},"bucketBounds":[{}],"callback":{},"lateness":{},"workers":[{}],"instances":[{}],"cores":{},"open":{{"name":"","reused":0,"loaded":0,"kept":0,"total":0,"read":0,"load":0,"restore":0,"reset":0,"save":0,"beside":0,"publish":0,"callbackMax":{{"read":0,"publish":0,"after":0}}}}}}"#,
+        r#"{{"warmupBlocks":{WARMUP_BLOCKS},"bucketBounds":[{}],"callback":{},"lateness":{},"workers":[{}],"instances":[{}],"cores":{},"open":{{"name":{},"reused":{},"loaded":{},"kept":{},"total":{},"read":{},"load":{},"restore":{},"reset":{},"save":{},"beside":{},"publish":{},"callbackMax":{{"read":0,"publish":0,"after":0}}}}}}"#,
         bounds.join(","),
         snapshot(&t.callback),
         snapshot(&t.lateness),
         workers.join(","),
         instances.join(","),
-        quote(&t.cores)
+        quote(&t.cores),
+        quote(&o.name),
+        o.reused,
+        o.loaded,
+        o.kept,
+        encode(o.total),
+        encode(o.read),
+        encode(o.load),
+        encode(o.restore),
+        encode(o.reset),
+        encode(o.save),
+        encode(o.beside),
+        encode(o.publish)
     )
 }

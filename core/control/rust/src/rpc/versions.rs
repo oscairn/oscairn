@@ -38,6 +38,43 @@ fn opt_f64(v: Option<f64>) -> String {
 
 pub(super) fn dispatch(session: &mut Session, method: &str, p: &Value) -> Result<String> {
     match method {
+        "parts.useVersion" => {
+            fields(p, &["plugin", "to", "nodes", "withoutClaim"])?;
+            let plugin = p.member("plugin").ok_or_else(|| invalid("Expected named parameters"))?;
+            fields(plugin, &["format", "id", "version"])?;
+            let from = PluginVersion {
+                format: string(plugin.member("format"))?.to_owned(),
+                id: string(plugin.member("id"))?.to_owned(),
+                version: string(plugin.member("version"))?.to_owned(),
+            };
+            let to = string(p.member("to"))?.to_owned();
+            let mut nodes = Vec::new();
+            if let Some(list) = p.member("nodes") {
+                for value in array(Some(list), 256, 0)? {
+                    nodes.push(super::node(session, Some(value))?);
+                }
+            }
+            let without_claim = p.member("withoutClaim").is_some() && boolean(p.member("withoutClaim"))?;
+            let used = session.use_version(from, to, nodes, without_claim).map_err(|e| match e {
+                VersionError::Invalid(m) => Failure::new(-32602, m),
+                VersionError::Busy(m) | VersionError::Failed(m) => Failure::new(-32005, m),
+            })?;
+            let changes: Vec<String> = used
+                .changes
+                .iter()
+                .map(|x| {
+                    format!(
+                        r#"{{"node":{},"param":{},"name":{},"before":{},"after":{}}}"#,
+                        quote(&x.node),
+                        x.param,
+                        quote(&x.name),
+                        opt_f64(x.before),
+                        opt_f64(x.after)
+                    )
+                })
+                .collect();
+            Ok(format!(r#"{{"revision":{},"changes":[{}]}}"#, used.revision, changes.join(",")))
+        }
         "versions.plan" | "versions.move" => {
             let is_move = method == "versions.move";
             if is_move {

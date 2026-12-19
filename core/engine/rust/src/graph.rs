@@ -147,6 +147,8 @@ pub struct Hosted {
     retiring: bool,
     pub audio_inputs: u32,
     pub audio_outputs: u32,
+    // Node::effectGroup: its address the plan's group, a native effect context's its source's.
+    group: Arc<u8>,
 }
 
 
@@ -189,6 +191,8 @@ struct Plan {
     held: *mut Hold,
     replacement: u64, // Graph::Plan::replacementSerial: a plan from publish_replacement differs from the one before
     ramp_gains: bool, // a played change: the gains of routes in both plans, and those ending, ramp over 5 ms
+    // See Graph::grouped.
+    grouped: Vec<u32>,
 }
 /// Plan::Step::Fused: a route from a step whose worker renders this one's block in its round trip.
 struct Fuse {
@@ -306,6 +310,8 @@ pub struct Graph {
     param_targets: BTreeMap<(u32, u32), (u32, u32)>, // (source, lane) -> (target, param)
     control_targets: ControlTargets,
     planned: BTreeMap<u32, *const Host>, // the nodes at the last commit, by their plugin (Graph::planned_)
+    // Control thread: see grouped().
+    grouped: Vec<u32>,
     settle_at: u64,                          // the frame a played change's ramp is over by, or 0 (settled)
     assets: Option<oscairn_clap_assets>,     // where its plugins resolve sound assets (Graph::assets_): the Session's store
 }
@@ -470,6 +476,7 @@ impl Graph {
             param_targets: BTreeMap::new(),
             control_targets: BTreeMap::new(),
             planned: BTreeMap::new(),
+            grouped: Vec::new(),
             settle_at: 0,
             assets: None,
         };
@@ -580,8 +587,15 @@ impl Graph {
         let (audio_inputs, audio_outputs) = (count_channels(&host, true).map_err(|r| r.0)?, count_channels(&host, false).map_err(|r| r.0)?);
         let id = self.next_id;
         self.next_id += 1;
-        let hosted =
-            Hosted { host: Arc::new(host), activity: Arc::default(), peaks: Arc::new(Default::default()), retiring: false, audio_inputs, audio_outputs };
+        let hosted = Hosted {
+            host: Arc::new(host),
+            activity: Arc::default(),
+            peaks: Arc::new(Default::default()),
+            retiring: false,
+            audio_inputs,
+            audio_outputs,
+            group: Arc::default(),
+        };
         self.hosts.insert(id, hosted);
         Ok(id)
     }
@@ -592,20 +606,25 @@ impl Graph {
             return Err("Graph node IDs exhausted".into());
         }
         let parent = self.hosts.get(&source).ok_or_else(|| "no such graph node".to_string())?;
+        let group = parent.group.clone();
         let instance = parent.host.effect_context().map_err(|f| f.message)?;
-        self.add_host(Arc::new(Host::direct(instance)))
+        self.add_hosted(Arc::new(Host::direct(instance)), group)
     }
 
     /// Graph::add(host): a plugin already loaded (taken over from another graph, or kept warm) as a node of its own,
     /// counted afresh.
     pub fn add_host(&mut self, host: Arc<Host>) -> Result<u32, String> {
+        self.add_hosted(host, Arc::default())
+    }
+    fn add_hosted(&mut self, host: Arc<Host>, group: Arc<u8>) -> Result<u32, String> {
         if self.next_id >= GRAPH_INPUT {
             return Err("Graph node IDs exhausted".into());
         }
         let (audio_inputs, audio_outputs) = (count_channels(&host, true).map_err(|r| r.0)?, count_channels(&host, false).map_err(|r| r.0)?);
         let id = self.next_id;
         self.next_id += 1;
-        self.hosts.insert(id, Hosted { host, activity: Arc::default(), peaks: Arc::new(Default::default()), retiring: false, audio_inputs, audio_outputs });
+        self.hosts
+            .insert(id, Hosted { host, activity: Arc::default(), peaks: Arc::new(Default::default()), retiring: false, audio_inputs, audio_outputs, group });
         Ok(id)
     }
 
@@ -896,6 +915,7 @@ impl Graph {
         ramp = ramp || ending;
         self.settle_at = if ramp { until } else { 0 };
         plan.ramp_gains = ramp;
+        self.grouped.clone_from(&plan.grouped);
         self.collect();
         self.planned = self.hosts.iter().map(|(&id, n)| (id, Arc::as_ptr(&n.host))).collect();
         let old = self.exchange.pending.swap(Box::into_raw(plan), AcqRel);
@@ -913,6 +933,11 @@ impl Graph {
     /// Graph::rampFrames: a played change's ramp, 5 ms.
     fn ramp_frames(&self) -> u32 {
         ((self.rate * 0.005) as u32).max(1)
+    }
+
+    /// Graph::grouped: whether the plan last committed renders `node` in its sources' round trip (RFC 0045's plugin groups).
+    pub fn grouped(&self, node: u32) -> bool {
+        self.grouped.contains(&node)
     }
 
     /// Graph::planned: whether the plan last committed has this node's plugin (anything else waits for its commit).
@@ -1134,6 +1159,7 @@ impl Graph {
         }
         next.replacement = self.replacement + 1;
         let plan = next.compile()?;
+        self.grouped.clone_from(&plan.grouped);
         let staying: Vec<*const Host> = next.hosts.values().map(|n| Arc::as_ptr(&n.host)).collect();
         on_publish();
         let gone = self.hosts.values().filter(|n| !staying.contains(&Arc::as_ptr(&n.host))).map(|n| n.host.clone());
@@ -1203,8 +1229,9 @@ impl Graph {
             layout_outputs: self.outputs.iter().map(|p| plan::Port { id: p.id, channels: p.channels }).collect(),
             ..Default::default()
         };
-        // Hosts and note routes numbered by first appearance; every node here is its own group (none). Lanes: the worker
-        // audio threads the nodes render on, 0 the engine's own.
+        // Hosts, effect groups and note routes numbered by first appearance; each node its own group, a native effect
+        // context its source's (Graph::compile's groupIds: one group renders in waves apart). Lanes: the worker audio
+        // threads the nodes render on, 0 the engine's own.
         let mut host_ids: Vec<*const Host> = Vec::new();
         let mut lane_ids: Vec<*const c_void> = vec![std::ptr::null()];
         let number = |ids: &mut Vec<*const Host>, p: *const Host| match ids.iter().position(|&q| q == p) {
@@ -1244,7 +1271,11 @@ impl Graph {
         for (&id, node) in &self.hosts {
             let context = node.host.context();
             let engine = context.as_ref().map(|c| number(&mut host_ids, Arc::as_ptr(&c.engine.host))).unwrap_or(0);
-            let group = context.as_ref().map(|c| number_group(&mut group_ids, Arc::as_ptr(&c.engine.group))).unwrap_or(0);
+            let group = if let Some(c) = context.as_ref() {
+                number_group(&mut group_ids, Arc::as_ptr(&c.engine.group))
+            } else {
+                number_group(&mut group_ids, Arc::as_ptr(&node.group) as *const ())
+            };
             let (engine_inputs, engine_outputs, engine_buses) = if let Some(c) = context.as_ref() {
                 (
                     count_channels(&c.engine.host, true)?,
@@ -1348,8 +1379,16 @@ impl Graph {
         // The ledgers first, so the plan frees them after what names them.
         // SAFETY: this graph's table.
         let held = unsafe { edit_notes::hold(self.notes) };
-        let mut plan =
-            Box::new(Plan { run: null_mut(), audio: null_mut(), notes: null_mut(), steps: Vec::new(), held, replacement: self.replacement, ramp_gains: false });
+        let mut plan = Box::new(Plan {
+            run: null_mut(),
+            audio: null_mut(),
+            notes: null_mut(),
+            steps: Vec::new(),
+            held,
+            replacement: self.replacement,
+            ramp_gains: false,
+            grouped: out.grouped.clone(),
+        });
         #[allow(clippy::type_complexity)]
         let mut audio_steps: Vec<(
             *const c_void,

@@ -42,6 +42,9 @@ fn kept_instance_and_ring_out() -> Result<(), String> {
     session.note(true, 60, 0.8, 0)?;
     render(&mut session, 4);
     session.load_performance(&saved, false)?;
+    let open = session.engine_timing(false).open;
+    assert_eq!(open.kept, 1, "the same-state instance is counted as kept");
+    assert_eq!(open.loaded, 0, "the same-state instance is not loaded again");
     assert_eq!(contexts(&session)?, before, "the instance holding the file's state is kept as it is");
     assert_eq!(session.leaving().len(), 1, "the graph.add node rings out beside it");
     render(&mut session, 8);
@@ -53,6 +56,10 @@ fn kept_instance_and_ring_out() -> Result<(), String> {
     assert!(session.leaving().is_empty(), "rung out");
     let kept = *session.graph().nodes().map(|(id, _)| id).collect::<Vec<_>>().first().ok_or("no node")?;
     assert!(session.graph().silent(kept, 48000 * 3), "the kept instance's held note was released through its node here");
+    session.load_performance(&saved, false)?;
+    let open = session.engine_timing(false).open;
+    assert_eq!(open.kept, 1, "the warm same-state instance is counted as kept: {open:?}");
+    assert_eq!(open.loaded, 0, "the warm same-state instance is not loaded again: {open:?}");
     let _ = std::fs::remove_dir_all(&folder);
     Ok(())
 }

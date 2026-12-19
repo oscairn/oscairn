@@ -46,6 +46,14 @@ pub struct PerformanceInfo {
     pub unsaved: bool,
 }
 
+/// The result of `parts.saveSound` (`Control::SoundSaved`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SoundSaved {
+    pub id: String,
+    pub revision: String,
+    pub left: Vec<String>,
+}
+
 /// One plugin build a Performance uses, by its digest, per platform (RFC 0006; Session::LockEntry).
 #[derive(Clone, PartialEq, Debug)]
 pub struct LockEntry {
@@ -68,6 +76,7 @@ mod import;
 mod load;
 mod pool;
 mod prepare;
+mod sounds;
 
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
 
@@ -294,7 +303,7 @@ fn content_hash(document: &str, nodes: &Path) -> Result<String, String> {
 }
 
 /// performance.cpp's validateTree: at most 65,536 files and 16 GiB, no links, nothing but files and folders.
-fn validate_tree(root: &Path) -> Result<(), String> {
+pub(super) fn validate_tree(root: &Path) -> Result<(), String> {
     let (mut files, mut bytes) = (0usize, 0u64);
     walk(root, &mut |path, kind| {
         files += 1;
@@ -603,7 +612,13 @@ impl Session {
 
     /// Session::writeDocument for a Performance: performance.json and its plugins' saved state, in a new folder
     /// published whole; the info it was saved with, and the sound assets it names.
-    pub(in crate::session) fn write_document(&mut self, directory: &str, mut info: PerformanceInfo) -> Result<(PerformanceInfo, Vec<AssetRef>), String> {
+    pub(in crate::session) fn write_document(&mut self, directory: &str, info: PerformanceInfo) -> Result<(PerformanceInfo, Vec<AssetRef>), String> {
+        let (info, assets, _) = self.write_document_inner(directory, info, None)?;
+        Ok((info, assets))
+    }
+
+    fn write_document_inner(&mut self, directory: &str, mut info: PerformanceInfo, sound: Option<&Part>) -> Result<(PerformanceInfo, Vec<AssetRef>, Vec<String>), String> {
+        let mut left = Vec::new();
         if self.staged {
             return Err(bad("commit staged graph edits before saving"));
         }
@@ -623,7 +638,8 @@ impl Session {
         std::fs::create_dir(&nodes_folder).map_err(|e| fs_error("create_directory", &e, &[&nodes_folder]).message)?;
         let mut keys: BTreeMap<u32, String> = BTreeMap::from([(GRAPH_INPUT, "input".to_owned()), (GRAPH_OUTPUT, "output".to_owned())]);
         let leaving = &self.performance.leaving; // ringing out of the last Performance: not this one's
-        let ids: Vec<u32> = self.graph.nodes().map(|(id, _)| id).filter(|id| !leaving.contains(id)).collect();
+        let inside = sound.map(super::controls::part_nodes).unwrap_or_default();
+        let ids: Vec<u32> = self.graph.nodes().map(|(id, _)| id).filter(|id| !leaving.contains(id) && sound.is_none_or(|_| inside.contains(id))).collect();
         for (i, &id) in ids.iter().enumerate() {
             keys.insert(id, format!("node-{}", i + 1));
         }
@@ -685,14 +701,50 @@ impl Session {
         }
         let mut wires = Vec::new();
         for w in &self.wires {
+            if sound.is_some() {
+                let from = inside.contains(&w.from);
+                let to = inside.contains(&w.to);
+                if !from && !to {
+                    continue;
+                }
+                if from != to {
+                    if w.owner == WireOwner::User {
+                        let from_name = |node: u32, inside: bool| {
+                            if inside {
+                                self.nodes.get(&node).cloned().unwrap_or_default()
+                            } else if node == GRAPH_INPUT {
+                                "the input".to_owned()
+                            } else {
+                                "the output".to_owned()
+                            }
+                        };
+                        let to_name = |node: u32, inside: bool| {
+                            if inside {
+                                self.nodes.get(&node).cloned().unwrap_or_default()
+                            } else if node == GRAPH_OUTPUT {
+                                "the output".to_owned()
+                            } else {
+                                self.nodes.get(&node).cloned().unwrap_or_else(|| "elsewhere".to_owned())
+                            }
+                        };
+                        left.push(format!("{} to {}", from_name(w.from, from), to_name(w.to, to)));
+                    }
+                    continue;
+                }
+            }
             wires.push(wire_text(w, &keys)?);
         }
         let mut parts = Vec::new();
-        for p in &self.parts {
-            parts.push(part_text(p, &keys)?);
+        if sound.is_none() {
+            for p in &self.parts {
+                parts.push(part_text(p, &keys)?);
+            }
         }
         let mut mappings = Vec::new();
         for m in &mapped {
+            if sound.is_some() && (!inside.contains(&m.source) || !inside.contains(&m.target)) {
+                continue;
+            }
             mappings.push(format!(
                 r#"{{"from":{},"lane":{},"to":{},"param":{}}}"#,
                 quote(&key(&keys, m.source)?)?,
@@ -704,12 +756,18 @@ impl Session {
         // The control tree: each control's value and targets, parameters by node key.
         let mut controls = Vec::new();
         for m in self.macros() {
+            if sound.is_some_and(|part| m.part != part.id) {
+                continue;
+            }
             let mut targets = Vec::new();
             for t in &m.targets {
                 if t.kind == TargetKind::Parameter && !keys.contains_key(&t.node) {
                     continue; // a plugin moved out of the part since
                 }
-                targets.push(target_text(t, &keys)?);
+                if sound.is_some() && t.kind == TargetKind::SendLevel {
+                    continue; // a Sound has no sends
+                }
+                targets.push(target_text(t, &keys, sound.is_none())?);
             }
             let source = match keys.get(&m.source_node) {
                 Some(k) if m.source_node != 0 => format!(r#","source":{{"node":{},"lane":{}}}"#, quote(k)?, m.source_lane), // a plugin's lane drives it
@@ -783,6 +841,31 @@ impl Session {
         let mut assigned = Vec::new();
         for o in self.assignments() {
             let t = &o.target;
+            if let Some(sound) = sound {
+                if o.part != sound.id {
+                    continue;
+                }
+                let passes = if o.passes { r#","passes":true"# } else { "" };
+                if t.kind == AssignmentKind::Parameter {
+                    if let Some(k) = keys.get(&t.node) {
+                        assigned.push(format!(
+                            r#"{{"control":{},"kind":"parameter","node":{},"param":{}{passes}}}"#,
+                            quote(&o.control)?,
+                            quote(k)?,
+                            t.param
+                        ));
+                    }
+                } else if t.kind == AssignmentKind::Control
+                    && self.macros().iter().any(|m| m.id == t.id && m.part == sound.id)
+                {
+                    assigned.push(format!(
+                        r#"{{"control":{},"kind":"control","id":{}{passes}}}"#,
+                        quote(&o.control)?,
+                        t.id
+                    ));
+                }
+                continue;
+            }
             if o.part != 0 && !self.parts.iter().any(|p| p.id == o.part) {
                 continue;
             }
@@ -828,29 +911,48 @@ impl Session {
         }
         let input = if input.is_empty() { String::new() } else { format!(r#","input":{{{}}}"#, input.join(",")) };
         let (master_level, master_pan) = self.master();
-        let head = r#"{"format":"oscairn.performance","version":13,"info":"#;
-        // shortcut: the sections the Rust Session does not save yet, as the C++ writes them empty or at their defaults.
-        let tail = format!(
-            r#","libraries":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":[],"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input},"lock":{{"plugins":{}}}}}"#,
-            join(&named),
-            numeric(self.shared.tempo.load(std::sync::atomic::Ordering::SeqCst))?,
-            json::quote(source),
-            join(&outputs),
-            join(&nodes),
-            join(&wires),
-            join(&parts),
-            join(&mappings),
-            pads.bank,
-            join(&banks),
-            musical_key_text(&self.key()),
-            master_text(master_level, master_pan)?,
-            join(&scenes),
-            join(&untouched),
-            self.selected_scene(),
-            join(&controls),
-            join(&assigned),
-            join(&locked)
-        ) + "\n";
+        let (head, tail) = if let Some(sound) = sound {
+            let (chain, splits) = chain_splits_text(sound, &keys)?;
+            let head = r#"{"format":"oscairn.sound","version":8,"info":"#;
+            let tail = format!(
+                r#","libraries":{},"nodes":{},"wires":{},"part":{{"chain":{},"splits":{}}},"mappings":{},"controls":{},"assignments":{},"lock":{{"plugins":{}}}}}"#,
+                join(&named),
+                join(&nodes),
+                join(&wires),
+                chain,
+                splits,
+                join(&mappings),
+                join(&controls),
+                join(&assigned),
+                join(&locked)
+            ) + "\n";
+            (head, tail)
+        } else {
+            let head = r#"{"format":"oscairn.performance","version":13,"info":"#;
+            // shortcut: the sections the Rust Session does not save yet, as the C++ writes them empty or at their defaults.
+            let tail = format!(
+                r#","libraries":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":[],"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input},"lock":{{"plugins":{}}}}}"#,
+                join(&named),
+                numeric(self.shared.tempo.load(std::sync::atomic::Ordering::SeqCst))?,
+                json::quote(source),
+                join(&outputs),
+                join(&nodes),
+                join(&wires),
+                join(&parts),
+                join(&mappings),
+                pads.bank,
+                join(&banks),
+                musical_key_text(&self.key()),
+                master_text(master_level, master_pan)?,
+                join(&scenes),
+                join(&untouched),
+                self.selected_scene(),
+                join(&controls),
+                join(&assigned),
+                join(&locked)
+            ) + "\n";
+            (head, tail)
+        };
         info.hash = content_hash(&format!("{head}{tail}"), &nodes_folder)?;
         let out = format!("{head}{}{tail}", info_json(&info));
         if out.len() > MAX_DOCUMENT {
@@ -859,10 +961,11 @@ impl Session {
         if let Some(error) = json::preflight(out.as_bytes(), 32) {
             return Err(bad(error));
         }
-        oscairn_clap_host::state::write(&bundle.temporary.join("performance.json"), out.as_bytes()).map_err(|f| f.message)?;
+        let document = if sound.is_some() { "sound.json" } else { "performance.json" };
+        oscairn_clap_host::state::write(&bundle.temporary.join(document), out.as_bytes()).map_err(|f| f.message)?;
         validate_tree(&bundle.temporary)?;
         bundle.publish().map_err(|f| f.message)?;
-        Ok((info, assets))
+        Ok((info, assets, left))
     }
 }
 
@@ -922,7 +1025,7 @@ fn key_text(keys: &BTreeMap<u32, String>, n: u32) -> Result<String, String> {
 }
 
 /// A control target's entry (writeDocument's), its curve as detail::curveJson writes it with numeric.
-fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>) -> Result<String, String> {
+fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>, include_off_in: bool) -> Result<String, String> {
     let kind = match t.kind {
         TargetKind::Parameter => "parameter",
         TargetKind::PartLevel => "partLevel",
@@ -950,7 +1053,7 @@ fn target_text(t: &MacroTarget, keys: &BTreeMap<u32, String>) -> Result<String, 
         TargetKind::SendLevel => format!(r#","part":{},"bus":{}"#, t.part, t.bus),
         TargetKind::PartLevel | TargetKind::PartMute => format!(r#","part":{}"#, t.part),
     };
-    let off_in: Vec<String> = t.off_in.iter().map(u32::to_string).collect();
+    let off_in: Vec<String> = if include_off_in { t.off_in.iter().map(u32::to_string).collect() } else { Vec::new() };
     Ok(format!(
         r#"{{"kind":"{kind}"{at},"start":{},"end":{},"curve":{curve},"relative":{},"base":{},"offIn":{}}}"#,
         numeric(t.start)?,
@@ -1094,8 +1197,7 @@ fn asset_libraries() -> Result<BTreeMap<String, (String, String)>, String> {
     Ok(out)
 }
 
-/// A part's entry (writeDocument's), its chain by node key.
-fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
+fn chain_splits_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<(String, String), String> {
     let chain_text = |entries: &[u32]| -> Result<String, String> {
         let mut chain = Vec::new();
         for &n in entries {
@@ -1138,6 +1240,12 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
             join(&lanes)
         ));
     }
+    Ok((chain_text(&p.chain)?, join(&splits)))
+}
+
+/// A part's entry (writeDocument's), its chain by node key.
+fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
+    let (chain_text, splits_text) = chain_splits_text(p, keys)?;
     let mut sends = Vec::new();
     for s in &p.sends {
         sends.push(format!(r#"{{"bus":{},"level":{}}}"#, s.bus, numeric(s.level)?));
@@ -1193,8 +1301,8 @@ fn part_text(p: &Part, keys: &BTreeMap<u32, String>) -> Result<String, String> {
         i.reserve,
         i.priority,
         super::pedals_json(i.pedals, i.functions),
-        chain_text(&p.chain)?,
-        join(&splits),
+        chain_text,
+        splits_text,
         p.output,
         numeric(p.level)?,
         numeric(p.pan)?,

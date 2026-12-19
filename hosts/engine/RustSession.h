@@ -5,8 +5,8 @@
 // step 4). Threads as Session's: process, midiOutput, panicInput and blockTimes the audio thread's; controllerMidi any
 // thread's but that; controllerControl a panel thread's (queued here for the control thread, which the Rust Session's
 // controller input is); the rest the control thread's.
-// shortcut: no profile session setup (budget, memory classes, repositories, capture policy), no preinstalled packages
-// and no Mackie surfaces; each comes with its slice.
+// shortcut: no profile memory classes, repositories or capture policy, no preinstalled packages
+// and no Mackie surfaces; the profile's CPU budget comes with its slice.
 #include "oscairn/control_rust.h"
 #include "oscairn/realtime.h"
 #include "oscairn/session.h"
@@ -147,6 +147,12 @@ namespace oscairn::host
         {
             ports_ = std::move( host );
             oscairn_session_set_controller_host( session_, ports_.list ? &RustSession::ports : nullptr, this );
+        }
+        void setCpuBudget( double cpu )
+        {
+            const auto request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"budget.set\",\"params\":{\"cpu\":" + number( cpu ) + "}}";
+            char reply[256] = "";
+            if( !oscairn_session_request( session_, request.c_str(), reply, sizeof reply ) ) throw std::runtime_error( std::string( "budget.set: " ) + reply );
         }
         void recordRetro( double seconds )
         {

@@ -5,9 +5,8 @@
 //! before it (holding `Arc<Host>` instances), so stopping restores the exact same instances
 //! with their state rather than reloading copies.
 //!
-//! shortcut: `parts.loadSound` (`loadSoundInto`) and `parts.useVersion` are not yet ported to
-//! the Rust `Session`, so auditioning a `sound` or starting an audition with non-empty
-//! `versions` performs validation and budget checks and then returns a clear runtime error.
+//! Sound audition loads through `load_sound_into`; version comparison moves nodes through
+//! `use_version`, with the C++'s validation, budget checks, and rollback on failure.
 
 use super::{undo, ChangeKind, PerformanceInfo, Session};
 use crate::transport::ClockSource;
@@ -127,14 +126,6 @@ impl Session {
                 return Err(AuditionError::Failed(format!("comparing {} with {pair} needs both loaded at once, {detail}", found.name)));
             }
         }
-        // shortcut: loadSoundInto (parts.loadSound) and parts.useVersion are not in the Rust control layer yet; refused
-        // here, before anything is recorded or loaded.
-        if found.kind == "sound" {
-            return Err(AuditionError::Failed("auditioning a Sound is not yet supported in the Rust control layer".to_owned()));
-        }
-        if !versions.is_empty() {
-            return Err(AuditionError::Failed("comparing plugin versions is not yet supported in the Rust control layer".to_owned()));
-        }
         self.record();
         let snapshot = Auditioning {
             what: Audition { id: found.id.clone(), kind: found.kind.clone(), part: if found.kind == "sound" { part } else { 0 } },
@@ -151,21 +142,77 @@ impl Session {
             scene: self.scenes.selected,
             mapping_scene: self.scenes.mapping,
         };
-        if self.budget().cpu > 0.0 {
-            let e = self.estimate(&found.path).map_err(AuditionError::Failed)?;
-            if e.fits && !e.seamless {
-                return Err(AuditionError::Failed(format!(
-                    "auditioning {} needs room for it and the open Performance together, more than this device allows",
-                    found.name
-                )));
+        if found.kind == "sound" {
+            self.load_sound_into(part, Path::new(&found.path)).map_err(AuditionError::Failed)?;
+        } else {
+            if self.budget().cpu > 0.0 {
+                let e = self.estimate(&found.path).map_err(AuditionError::Failed)?;
+                if e.fits && !e.seamless {
+                    return Err(AuditionError::Failed(format!(
+                        "auditioning {} needs room for it and the open Performance together, more than this device allows",
+                        found.name
+                    )));
+                }
             }
+            self.performance.keep_instances = true;
+            let loaded = self.load_performance(&found.path, false);
+            self.performance.keep_instances = false;
+            loaded.map_err(AuditionError::Failed)?;
         }
-        self.performance.keep_instances = true;
-        let loaded = self.load_performance(&found.path, false);
-        self.performance.keep_instances = false;
-        loaded.map_err(AuditionError::Failed)?;
         self.audition = Some(snapshot);
-        Ok(())
+        if versions.is_empty() {
+            return Ok(());
+        }
+        let result = (|| -> Result<(), AuditionError> {
+            let before_nodes: BTreeSet<u32> = self.audition.as_ref().map(|a| a.before.nodes.keys().copied().collect()).unwrap_or_default();
+            let tried: Vec<u32> = self.nodes.keys().copied().filter(|node| !before_nodes.contains(node)).collect();
+            let mark = self.undo.len();
+            for version in versions {
+                let mut nodes = Vec::new();
+                for &node in &tried {
+                    let matches = self.graph.node(node).is_some_and(|hosted| {
+                        hosted.host.descriptor(|d| d.id.to_string_lossy() == version.id && d.version.to_string_lossy() == version.from)
+                    });
+                    if matches {
+                        nodes.push(node);
+                    }
+                }
+                if nodes.is_empty() {
+                    return Err(AuditionError::Invalid(format!("{} does not play {} {}", found.name, version.id, version.from)));
+                }
+                let plugin = crate::files::versions::PluginVersion {
+                    format: version.format.clone(),
+                    id: version.id.clone(),
+                    version: version.from.clone(),
+                };
+                self.use_version(plugin, version.to.clone(), nodes, false).map_err(|e| match e {
+                    crate::session::VersionError::Invalid(m) => AuditionError::Invalid(m),
+                    crate::session::VersionError::Busy(m) | crate::session::VersionError::Failed(m) => AuditionError::Failed(m),
+                })?;
+            }
+            if self.undo.len() > mark {
+                if let Some(last) = self.undo.pop() {
+                    self.undo.truncate(mark);
+                    if mark > 0 {
+                        if let Some(previous) = self.undo.last_mut() {
+                            previous.after = last.after.clone();
+                            previous.serial = last.serial;
+                        }
+                    } else {
+                        self.floor = last.serial;
+                    }
+                }
+            }
+            if let Some(audition) = self.audition.as_mut() {
+                audition.other = Some(audition.before.clone());
+                audition.side = Some('b');
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.audition_stop(false);
+        }
+        result
     }
 
     /// `Session::auditionSwitch`: swaps between side `a` (set aside) and side `b` (tried) during a version comparison.

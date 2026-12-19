@@ -166,9 +166,9 @@ fn audition_lifecycle_and_errors() -> Result<(), String> {
     let last = fs::read_to_string(home.path.join("library").join("last.json")).map_err(|e| e.to_string())?;
     assert!(last.contains(&id_b), "last.json should record kept audition ID: {last}");
 
-    // Version comparison is not yet wired: returns -32005 and rolls back cleanly.
+    // Version comparison is wired: a plugin the Performance does not play is refused and rolls back cleanly.
     let cmp_params = format!(r#"{{"id":{},"versions":[{{"format":"clap","id":"x","from":"1.0","to":"2.0"}}]}}"#, quote(&_id_a));
-    assert_eq!(error_code(&call(&mut rpc, &mut session, "audition.start", &cmp_params)?)?, -32005);
+    assert_eq!(error_code(&call(&mut rpc, &mut session, "audition.start", &cmp_params)?)?, -32602);
     assert_eq!(as_str(result_of(&call(&mut rpc, &mut session, "audition.get", "{}")?)?.member("id"))?, "");
     Ok(())
 }

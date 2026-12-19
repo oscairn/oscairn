@@ -217,6 +217,7 @@ impl Engine {
     }
 }
 /// strnlen's string: up to its NUL, at most `most` bytes.
+#[allow(clippy::unnecessary_cast)]
 fn text_of(p: *const c_char, most: usize) -> Vec<u8> {
     let mut out = Vec::new();
     while !p.is_null() && out.len() < most {

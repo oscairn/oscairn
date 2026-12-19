@@ -3,11 +3,9 @@
 //! `core/control/src/versions.cpp`: planning, background move jobs, atomic journaled folder swaps,
 //! crash recovery, listing kept moves, undoing, and forgetting.
 //!
-//! shortcut: the Rust `Session` does not wire `worker_host` (`loadPluginInWorker`) yet, so opening
-//! a node's plugin build in an isolated offline worker returns the exact worker-unavailable error
-//! rather than loading an untrusted plugin in-process. All validation, claims, lock/document
-//! rewriting for non-engine shared nodes, staging, journaling, atomic swaps, recovery, listing,
-//! undo, and forget match the C++ bit-for-bit.
+//! `useVersion` wires `worker_host` (`load_in_worker`) for isolated offline plugin builds. All
+//! validation, claims, lock/document rewriting for non-engine shared nodes, staging, journaling,
+//! atomic swaps, recovery, listing, undo, and forget match the C++ bit-for-bit.
 
 use super::Session;
 use crate::files::info::{content_hash_file, read_info, read_info_file, write_info};
@@ -57,6 +55,13 @@ pub struct VersionChange {
     pub param: u32,
     pub before: Option<f64>,
     pub after: Option<f64>,
+}
+
+/// The result of `parts.useVersion` (`Control::VersionUsed`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VersionUsed {
+    pub revision: u64,
+    pub changes: Vec<VersionChange>,
 }
 
 /// One item in a version plan or move job (`Control::VersionItem`).
@@ -122,6 +127,20 @@ struct Target {
     worker: String,
     types: Vec<ItemType>,
     home: PathBuf,
+}
+
+struct VersionTemp(PathBuf);
+impl VersionTemp {
+    fn new() -> Result<Self, VersionError> {
+        let path = std::env::temp_dir().join(format!("oscairn-use-version-{}", random_id()));
+        std::fs::create_dir(&path).map_err(|e| VersionError::Failed(e.to_string()))?;
+        Ok(VersionTemp(path))
+    }
+}
+impl Drop for VersionTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 struct Checked {
@@ -455,6 +474,178 @@ fn find_item_mut<'a>(items: &'a mut [VersionItem], id: &str) -> Option<&'a mut V
 }
 
 impl Session {
+    /// `Session::useVersion`: move the open Performance's nodes to a newer installed plugin version.
+    pub fn use_version(
+        &mut self,
+        plugin: PluginVersion,
+        to: String,
+        asked: Vec<u32>,
+        without_claim: bool,
+    ) -> Result<VersionUsed, VersionError> {
+        if self.staged {
+            return Err(VersionError::Invalid("Finish pending graph edits before moving plugins to another version".into()));
+        }
+        if !older(&plugin.version, &to) {
+            return Err(VersionError::Invalid(format!(
+                "only a newer version than {} can be used; going back is undoing the edit",
+                plugin.version
+            )));
+        }
+        let builds = stored_builds(&plugin.format, &plugin.id, &to).map_err(VersionError::Failed)?;
+        let build = builds.get(&platform()).cloned().ok_or_else(|| {
+            VersionError::Invalid(format!("{} {to} is not installed here", plugin.id))
+        })?;
+        if !without_claim {
+            let trusted_list = self.trusted_keys().map_err(|e| match e {
+                super::TrustError::Invalid(m) | super::TrustError::Failed(m) => VersionError::Failed(m),
+            })?;
+            let mut trusted = BTreeSet::new();
+            for key in trusted_list {
+                if !key.revoked && key.scope.iter().any(|scope| scope == "plugins") {
+                    trusted.insert(key.key);
+                }
+            }
+            if claim_for(&plugin, &to, &trusted).map_err(VersionError::Failed)?.is_none() {
+                return Err(VersionError::Invalid(format!(
+                    "{} {to} does not say it opens sounds saved with {}: use it without the claim",
+                    plugin.id, plugin.version
+                )));
+            }
+        }
+        let playing = |node: u32| {
+            let Some(hosted) = self.graph.node(node) else { return false };
+            let (format, id, version) = hosted.host.descriptor(|d| {
+                let path = d.path.to_string_lossy().into_owned();
+                let format = if Path::new(&path).extension().is_some_and(|e| e == "lv2") { "lv2" } else { "clap" }.to_owned();
+                (format, d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned())
+            });
+            format == plugin.format && id == plugin.id && version == plugin.version && hosted.host.failure().is_empty()
+        };
+        let mut nodes = Vec::new();
+        for &node in &asked {
+            if !self.nodes.contains_key(&node) {
+                return Err(VersionError::Invalid("Unknown node".into()));
+            }
+            if !playing(node) {
+                let name = self.nodes.get(&node).cloned().unwrap_or_default();
+                return Err(VersionError::Invalid(format!("{name} does not play {} {}", plugin.id, plugin.version)));
+            }
+            nodes.push(node);
+        }
+        if asked.is_empty() {
+            nodes.extend(self.nodes.keys().copied().filter(|&node| playing(node)));
+        }
+        if nodes.is_empty() {
+            return Err(VersionError::Invalid(format!("the open Performance does not play {} {}", plugin.id, plugin.version)));
+        }
+        let worker = isolated_worker(&self.versions.worker);
+        if worker.is_empty() {
+            return Err(VersionError::Failed("no plugin worker program was found to open plugins in, apart from the engine".into()));
+        }
+        let mut policy = self.placement_policy();
+        policy.worker = worker;
+        let (rate, frames, plugin_id) = (self.rate, self.frames, plugin.id.clone());
+        let assets = self.graph.assets();
+        let open = |path: &str| -> Result<oscairn_engine_core::graph::Host, VersionError> {
+            let worker = oscairn_engine_core::load_in_worker(&policy, path, &plugin_id, rate, frames, true, 0)
+                .map_err(|f| VersionError::Failed(f.message))?;
+            let host = oscairn_engine_core::graph::Host::wrap(
+                oscairn_engine_core::plugin::Plugin::Worker(Box::new(worker)),
+                rate,
+                frames,
+            );
+            host.set_assets(assets);
+            Ok(host)
+        };
+        let values = |host: &oscairn_engine_core::graph::Host| {
+            host.parameters(|parameters| {
+                parameters
+                    .iter()
+                    .map(|p| (p.id, (p.name.to_string_lossy().into_owned(), host.parameter_value(p.id))))
+                    .collect::<BTreeMap<_, _>>()
+            })
+        };
+        let temp = VersionTemp::new()?;
+        let mut changes = Vec::new();
+        for &node in &nodes {
+            let hosted = self.graph.node(node).ok_or_else(|| VersionError::Invalid("Unknown node".into()))?;
+            let host = hosted.host.clone();
+            let name = self.nodes.get(&node).cloned().unwrap_or_default();
+            let directory = temp.0.join(node.to_string());
+            host.save_snapshot(&directory.to_string_lossy()).map_err(|f| VersionError::Failed(f.message))?;
+            let fresh = open(&build.to_string_lossy())?;
+            let old_inputs = host.ports(true, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
+            let old_outputs = host.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
+            let new_inputs = fresh.ports(true, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
+            let new_outputs = fresh.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
+            if old_inputs != new_inputs
+                || old_outputs != new_outputs
+                || host.note_input_ports() != fresh.note_input_ports()
+                || host.note_output_ports() != fresh.note_output_ports()
+            {
+                return Err(VersionError::Failed(format!("{name}: its audio or note ports are not the same in {to}")));
+            }
+            fresh.load_snapshot(&directory.to_string_lossy()).map_err(|f| {
+                VersionError::Failed(format!("{name}: its state does not open in {to} ({})", f.message))
+            })?;
+            let old_path = host.descriptor(|d| d.path.to_string_lossy().into_owned());
+            let now = open(&old_path)?;
+            now.load_snapshot(&directory.to_string_lossy()).map_err(|f| VersionError::Failed(f.message))?;
+            let before = values(&now);
+            let after = values(&fresh);
+            for (id, (parameter, before_value)) in &before {
+                match after.get(id) {
+                    None => changes.push(VersionChange {
+                        node: name.clone(),
+                        name: parameter.clone(),
+                        param: *id,
+                        before: Some(*before_value),
+                        after: None,
+                    }),
+                    Some((_, after_value)) if (after_value - before_value).abs() > 1e-9 => changes.push(VersionChange {
+                        node: name.clone(),
+                        name: parameter.clone(),
+                        param: *id,
+                        before: Some(*before_value),
+                        after: Some(*after_value),
+                    }),
+                    _ => {}
+                }
+            }
+            for (id, (parameter, after_value)) in &after {
+                if !before.contains_key(id) {
+                    changes.push(VersionChange {
+                        node: name.clone(),
+                        name: parameter.clone(),
+                        param: *id,
+                        before: None,
+                        after: Some(*after_value),
+                    });
+                }
+            }
+        }
+        self.record();
+        let before_model = Arc::new(self.model());
+        let replaced = (|| -> Result<(), VersionError> {
+            for &node in &nodes {
+                self.replace(node, &build.to_string_lossy(), &plugin.id, "").map_err(|e| match e {
+                    super::ReplaceError::Invalid(m) => VersionError::Invalid(m),
+                    super::ReplaceError::Failed(m) => VersionError::Failed(m),
+                })?;
+                let host = self.graph.node(node).ok_or_else(|| VersionError::Failed("Unknown node".into()))?.host.clone();
+                host.load_snapshot(&temp.0.join(node.to_string()).to_string_lossy())
+                    .map_err(|f| VersionError::Failed(f.message))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = replaced {
+            let now = self.model();
+            let _ = self.apply(&now, before_model.as_ref());
+            return Err(error);
+        }
+        self.record();
+        Ok(VersionUsed { revision: self.revision, changes })
+    }
     /// Set the plugin worker program path used by `versions.plan` / `versions.move` (mirrors `placementPolicy().worker`).
     pub fn set_version_worker(&mut self, worker: impl Into<String>) {
         self.versions.worker = worker.into();
@@ -941,34 +1132,24 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Mutex, MutexGuard};
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     struct TempHome {
-        _guard: MutexGuard<'static, ()>,
         path: PathBuf,
-        prev: Option<std::ffi::OsString>,
     }
 
     impl TempHome {
         fn new() -> Result<Self, String> {
-            let guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let path = std::env::temp_dir().join(format!("oscairn-version-guard-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-            let prev = std::env::var_os("OSCAIRN_DATA_HOME");
-            std::env::set_var("OSCAIRN_DATA_HOME", &path);
-            Ok(Self { _guard: guard, path, prev })
+            crate::files::TEST_DATA_HOME.set(Some(path.clone()));
+            Ok(Self { path })
         }
     }
 
     impl Drop for TempHome {
         fn drop(&mut self) {
-            match &self.prev {
-                Some(v) => std::env::set_var("OSCAIRN_DATA_HOME", v),
-                None => std::env::remove_var("OSCAIRN_DATA_HOME"),
-            }
+            crate::files::TEST_DATA_HOME.set(None);
             let _ = std::fs::remove_dir_all(&self.path);
         }
     }

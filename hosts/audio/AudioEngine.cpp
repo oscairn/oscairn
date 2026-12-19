@@ -170,7 +170,10 @@ namespace oscairn::host
             // sends only its own memory (memory.shell).
             try
             {
-#ifndef OSCAIRN_CONTROL_RUST // shortcut: the Rust Session's setup from a profile (RustSession.h)
+#ifdef OSCAIRN_CONTROL_RUST
+                // The profile's reliability is the C++ SessionSetup's cpuBudget(), applied before recordRetro there too.
+                session_->setCpuBudget( profile.cpuBudget() );
+#else
                 standalone::setUpSession( *session_, profile );
 #endif
                 session_->recordRetro( standalone::readCaptureSeconds( standalone::configurationFolder(), profile ) );

@@ -2587,18 +2587,14 @@ mod tests {
     #[test]
     fn apps_lifecycle_rpc() {
         let folder = Folder::new();
-        let prev = std::env::var_os("OSCAIRN_DATA_HOME");
-        std::env::set_var("OSCAIRN_DATA_HOME", &folder.0);
-        struct Restore(Option<std::ffi::OsString>);
+        crate::files::TEST_DATA_HOME.set(Some(folder.0.clone()));
+        struct Restore;
         impl Drop for Restore {
             fn drop(&mut self) {
-                match &self.0 {
-                    Some(v) => std::env::set_var("OSCAIRN_DATA_HOME", v),
-                    None => std::env::remove_var("OSCAIRN_DATA_HOME"),
-                }
+                crate::files::TEST_DATA_HOME.set(None);
             }
         }
-        let _restore = Restore(prev);
+        let _restore = Restore;
 
         let apps_dir = folder.0.join("Apps");
         let app_data = folder.0.join("AppData").join("com.example.demo");

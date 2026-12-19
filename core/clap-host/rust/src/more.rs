@@ -224,7 +224,7 @@ pub fn asset_dependencies(s: &Host, mut each: impl FnMut(&CStr, &CStr, &CStr, bo
     Ok(())
 }
 fn field_c(p: &[c_char]) -> CString {
-    CString::new(p.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect::<Vec<u8>>()).unwrap_or_default()
+    CString::new(p.iter().take_while(|&&c| c != 0).map(|&c| char_byte(c)).collect::<Vec<u8>>()).unwrap_or_default()
 }
 
 /// Host::loadPreset.
@@ -287,7 +287,7 @@ fn admit_sounds(s: &Host, count: u64) -> Result<(), Failure> {
     Ok(())
 }
 fn message_text(m: &[c_char; 512]) -> String {
-    CStr::from_bytes_until_nul(&m.map(|c| c as u8)).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default()
+    CStr::from_bytes_until_nul(&m.map(char_byte)).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default()
 }
 /// Host::prepareSound with parameters and a patch.
 pub fn prepare_sound(s: &Host, name: &str, parameters: &[oscairn_sound_parameter_t], patch: &str, library: &str, directory: &str) -> Result<u32, Failure> {

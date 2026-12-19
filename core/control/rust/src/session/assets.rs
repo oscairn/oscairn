@@ -219,6 +219,56 @@ fn hash_of(root: &Path, id: &str, base: &Path, relative: &str) -> Result<String,
     Ok(sha)
 }
 
+/// assets::Store::resolve (assets.cpp): a library's file by its path, or with a known hash identical bytes in any library.
+/// Content references resolve through the installed sample packs and waveforms (assets.cpp:593-609).
+fn resolve_here(library: &str, path: &str, sha256: &str) -> Result<String, String> {
+    let root = assets_root()?;
+    resolve_here_at(&root, library, path, sha256)
+}
+
+pub(super) fn resolve_here_at(root: &Path, library: &str, path: &str, sha256: &str) -> Result<String, String> {
+    if let Some((handler, id)) = path.split_once(':').filter(|(h, id)| matches!(*h, "sample" | "waveform") && id.len() == 64 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))) {
+        if !sha256.is_empty() && sha256 != id {
+            return Err(format!("{path}: its digest is not its id"));
+        }
+        return super::samples::resolve(root, handler, id);
+    }
+    super::export::check_relative_asset_path(path)?;
+    let libraries = load_libraries(root);
+    let found = libraries.get(library);
+    if let Some(l) = found {
+        let base = weakly_canonical(Path::new(&l.path)); // compared with a canonical file
+        if let Some((base, file)) = base.and_then(|b| std::fs::canonicalize(b.join(path)).ok().map(|f| (b, f))) {
+            if !file.starts_with(&base) {
+                return Err(format!("{path} is outside library {}", l.name));
+            }
+            if !file.is_file() {
+                return Err(format!("{path} is not a file"));
+            }
+            let hash = hash_of(root, library, &base, path)?;
+            if sha256.is_empty() || sha256 == hash {
+                return Ok(file.to_string_lossy().into_owned());
+            }
+        }
+    }
+    // Identical bytes anywhere satisfy a reference with a known hash (RFC 0009 decisions).
+    if !sha256.is_empty() {
+        for (id, l) in &libraries {
+            for (relative, e) in load_index(root, id) {
+                let file = Path::new(&l.path).join(&relative);
+                if e.sha256 == sha256 && file.is_file() && hash_of(root, id, Path::new(&l.path), &relative).is_ok_and(|h| h == sha256) {
+                    return Ok(file.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let Some(l) = found else { return Err(format!("{path} not found: library {library} is not registered")) };
+    if Path::new(&l.path).join(path).exists() {
+        return Err(format!("{path} changed since it was saved (library {})", l.name));
+    }
+    Err(format!("{path} not found in library {} ({})", l.name, l.path))
+}
+
 fn ensure_user_library(root: &Path) -> Result<StoredLibrary, String> {
     let _lock = registry_lock(root)?;
     let mut libraries = load_libraries(root);
@@ -743,6 +793,14 @@ impl Session {
     /// host's store, a C++ assets::Store while sample packs have no Rust reader; it outlives the Session); none: they cannot.
     pub fn set_assets(&mut self, assets: Option<oscairn_clap_host::oscairn_clap_assets>) {
         self.graph.set_assets(assets);
+    }
+    /// assets_.resolve: where a sound asset of a document is, or why it is not there; through the store the host lent
+    /// (set_assets), or with none (a Rust-only process, as the replay) the data folder's store read here.
+    pub(super) fn resolve_asset(&self, library: &str, path: &str, sha256: &str) -> Result<String, String> {
+        match self.graph.assets() {
+            Some(assets) => oscairn_clap_host::resolve_store_asset(&assets, library, path, sha256),
+            None => resolve_here(library, path, sha256),
+        }
     }
     fn asset_library_users(&self, data: &Path, root: &Path, id: &str, lib: &mut Library) -> Vec<String> {
         let hashes: HashSet<String> = load_index(root, id).into_values().map(|e| e.sha256).collect();

@@ -23,6 +23,9 @@ a request may hold any byte but LF (the transports' framing).
   ! env NAME VALUE      an environment variable the control layer reads, set (! unenv NAME: removed)
   ! replace FILE FROM TO  every FROM in FILE written TO (neither has a space; FROM must be there): a
                         saved file damaged, a plugin made one that is not here (! remove FILE: gone)
+  ! sound-id FILE ID   a saved Sound's deterministic info.id, with its content hash recomputed
+  ! plugin-store FORMAT ID VERSION FIXTURE  copy a fixture build into the version store
+  ! claim FORMAT ID FROM TO  sign both builds and trust a deterministic test claim key
   ! input SOURCE NAME   a MIDI input the host has, numbered SOURCE (1 to 63), named to the end of the line
   ! midi SOURCE HEX     a MIDI message (1 to 3 bytes, lowercase hex) from input SOURCE to the controller input
   ! output NUMBER NAME  a MIDI output the host has, numbered NUMBER (1 to 63), named to the end of the line
@@ -81,10 +84,12 @@ MASKED = set()
 RENAMED = {'parameterRevision'}
 # Fields of a render or files answer that depend on the machine (its samples, its builds' bytes and platform).
 MACHINE = {'hash', 'sha256', 'platform'}
-# Fields holding an ID made at random (a Performance's or a revision's, 16 hex digits): renamed as RENAMED's are.
-FRESH = {'id', 'revision', 'parent'}
+# Fields holding an ID made at random (a Performance's, revision's, or Sound's, 16 hex digits): renamed as RENAMED's are.
+FRESH = {'id', 'revision', 'parent', 'sound'}
 # The longest message the control layer takes (JsonRpc::maxMessageBytes); a socket closes on a longer line.
 MESSAGE_BYTES = 65536
+# core/package/rust/src/rules.rs PLATFORMS: installed-plugin path components that vary by host.
+PLATFORMS = ('linux-arm64', 'linux-x86_64', 'macos-arm64', 'macos-x86_64', 'windows-x86_64')
 
 
 def fixtures_of(lines):
@@ -119,6 +124,10 @@ def normalize(lines):
             continue
         for raw, key in forms:
             line = line.replace(raw, b'<' + key + b'>')
+        for platform in PLATFORMS:
+            for separator in (bytes([92, 92]), bytes([92]), b'/'):
+                line = line.replace(separator + platform.encode() + separator,
+                                    separator + b'<platform>' + separator)
         out.append(line)
     return out
 

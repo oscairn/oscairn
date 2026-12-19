@@ -32,6 +32,77 @@ fn generic(path: &Path) -> String {
     }
 }
 
+fn sound_id(file: &Path, id: &str) -> Result<(), String> {
+    let types = oscairn_control::files::item_types::built_in();
+    let mut info = oscairn_control::files::info::read_info_file(file, "oscairn.sound", &types)?;
+    info.id = id.to_owned();
+    oscairn_control::files::info::write_info(file, &info)?;
+    info.hash = oscairn_control::files::info::content_hash_file(file)?;
+    oscairn_control::files::info::write_info(file, &info)
+}
+
+fn build_at(data: &Path, format: &str, id: &str, version: &str) -> Result<PathBuf, String> {
+    let folder = data
+        .join("Plugins")
+        .join(format)
+        .join(oscairn_package::rules::plugin_folder_name(id, version))
+        .join(oscairn_package::rules::platform());
+    for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "clap") {
+            return Ok(path);
+        }
+    }
+    Err("no plugin build in the version store".into())
+}
+
+fn claim(session: &mut Session, data: &Path, format: &str, id: &str, from: &str, to: &str) -> Result<(), String> {
+    let key_file = data.join("Keys/replay.key");
+    if !key_file.exists() {
+        if let Some(folder) = key_file.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        }
+        let contents = b"oscairn-key-1\n4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb\n"; // files_vectors.cpp's test seed
+        if oscairn_control::files::signing::write_private_file(&key_file, contents).is_none() {
+            return Err("cannot make the replay key".into());
+        }
+    }
+    let key = oscairn_control::files::signing::load_key(&key_file)?;
+    for version in [from, to] {
+        let build = build_at(data, format, id, version)?;
+        let message = oscairn_package::signing::build_message(
+            format,
+            id,
+            version,
+            &oscairn_package::rules::platform(),
+            &oscairn_package::write::bundle_digest(&build).map_err(|e| e.to_string())?,
+        );
+        let signature = key.sign(&message);
+        let signature_file = PathBuf::from(format!("{}.sig", build.to_string_lossy()));
+        oscairn_control::files::signing::write_signatures(&signature_file, &[signature])?;
+    }
+    let manifest = data
+        .join("Plugins")
+        .join(format)
+        .join(oscairn_package::rules::plugin_folder_name(id, to))
+        .join("plugin.json");
+    let text = format!(
+        "{{\"format\":\"{format}\",\"id\":\"{id}\",\"version\":\"{to}\",\"name\":\"Replay\",\"opensStateFrom\":\"{from}\",\"claimKey\":\"{}\"}}\n",
+        key.public_key()
+    );
+    std::fs::write(manifest, text).map_err(|e| e.to_string())?;
+    session
+        .set_trusted_key(oscairn_control::session::TrustedKey {
+            id: String::new(),
+            key: key.public_key(),
+            name: "Replay".into(),
+            scope: vec!["plugins".into()],
+            revoked: false,
+        })
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
 /// A client in --socket mode: its connection (none once the server closed it), or an app's, restricted, in process.
 enum Connection {
     Socket(Option<Stream>),
@@ -432,6 +503,47 @@ impl Replay {
                 let reply = format!(r#"{{"played":{played}}}"#);
                 mark(format!("< {reply}").as_bytes());
                 self.answer(&reply);
+            }
+            "sound-id" => {
+                let line = String::from_utf8_lossy(&self.expand(text.get(2..).unwrap_or_default(), false)).into_owned();
+                let words: Vec<&str> = line.split_ascii_whitespace().collect();
+                if let ["sound-id", file, id] = words[..] {
+                    sound_id(Path::new(file), id)?;
+                } else {
+                    return Err("sound-id FILE ID".into());
+                }
+                mark(format!("! {line}").as_bytes());
+            }
+            "plugin-store" => {
+                let line = String::from_utf8_lossy(text.get(2..).unwrap_or_default()).into_owned();
+                let words: Vec<&str> = line.split_ascii_whitespace().collect();
+                if let ["plugin-store", format, id, version, key] = words[..] {
+                    let source = self.fixtures.get(key).ok_or_else(|| format!("no --fixture {key}=PATH given"))?;
+                    let data = self.fixtures.get("data").ok_or("no data folder")?;
+                    let folder = Path::new(data)
+                        .join("Plugins")
+                        .join(format)
+                        .join(oscairn_package::rules::plugin_folder_name(id, version))
+                        .join(oscairn_package::rules::platform());
+                    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+                    let filename = Path::new(source).file_name().ok_or("plugin-store source has no filename")?;
+                    std::fs::copy(source, folder.join(filename)).map_err(|e| e.to_string())?;
+                } else {
+                    return Err("plugin-store FORMAT ID VERSION FIXTURE".into());
+                }
+                mark(format!("! {line}").as_bytes());
+            }
+            "claim" => {
+                let line = String::from_utf8_lossy(text.get(2..).unwrap_or_default()).into_owned();
+                let words: Vec<&str> = line.split_ascii_whitespace().collect();
+                if let ["claim", format, id, from, to] = words[..] {
+                    let data = self.fixtures.get("data").ok_or("no data folder")?;
+                    let session = self.session.as_mut().ok_or("no '! session' line before this one")?;
+                    claim(session, Path::new(data), format, id, from, to)?;
+                } else {
+                    return Err("claim FORMAT ID FROM TO".into());
+                }
+                mark(format!("! {line}").as_bytes());
             }
             "pressure" => {
                 let session = self.session.as_mut().ok_or("no '! session' line before this one")?;

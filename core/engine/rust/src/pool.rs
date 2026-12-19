@@ -1096,6 +1096,10 @@ impl PreparedInstrument {
     }
 
     fn check_layout(base: &Plugin, h: &Plugin) -> Result<(), Failure> {
+        // A reused slot is the same host: comparing it with itself would lock a worker's parameter mutex twice.
+        if std::ptr::eq(base, h) {
+            return Ok(());
+        }
         let same_ports = |input: bool| {
             base.ports(input, |a| {
                 h.ports(input, |b| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.id == y.id && x.channels == y.channels && x.flags == y.flags))

@@ -27,6 +27,16 @@ if(OSCAIRN_CONTROL STREQUAL "rust")
     target_compile_definitions(oscairn_engine_host PRIVATE OSCAIRN_CONTROL_RUST OSCAIRN_AUDIO_BUFFER_FRAMES=${OSCAIRN_AUDIO_BUFFER_FRAMES}
         OSCAIRN_AUDIO_DEVICE_LIB_PATH="${OSCAIRN_AUDIO_DEVICE_LIBRARY}")
     target_link_libraries(oscairn_engine_host PRIVATE oscairn_control_rust_lib)
+
+    # The C++ engine beside it, so the profile budget test starts the same profile on both control layers.
+    add_executable(oscairn_engine_cpp_host main.cpp)
+    set_target_properties(oscairn_engine_cpp_host PROPERTIES OUTPUT_NAME "oscairn-engine-cpp")
+    target_compile_definitions(oscairn_engine_cpp_host PRIVATE
+        OSCAIRN_PLUGIN_DIR="$<TARGET_FILE_DIR:oscairn_step_sequencer>"
+        OSCAIRN_PLUGIN_WORKER_PATH="$<TARGET_FILE:oscairn-plugin-worker>"
+        OSCAIRN_PLUGIN_SCAN_PATH="${engine_scan}")
+    target_link_libraries(oscairn_engine_cpp_host PRIVATE oscairn_audio_host oscairn_host_process)
+    add_dependencies(oscairn_engine_cpp_host oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 endif()
 if(WIN32)
     # The lease (hosts/process) is flock's; the stop event and the socket pair are the transport's and the system's.
@@ -75,12 +85,19 @@ if(Python3_Interpreter_FOUND)
         # The engine on the Rust Session: a Performance saved, loaded and played over its socket, the note heard in a take.
         add_test(NAME engine-rust-session COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_session.py" $<TARGET_FILE:oscairn_engine_host>)
         set_tests_properties(engine-rust-session PROPERTIES TIMEOUT 120)
+        # The same real profile started on both engines must report the same CPU budget.
+        add_test(NAME engine-rust-profile-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_budget.py"
+            $<TARGET_FILE:oscairn_engine_cpp_host> $<TARGET_FILE:oscairn_engine_host> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+        set_tests_properties(engine-rust-profile-budget PROPERTIES TIMEOUT 120)
         # Its plugins' sound assets resolved, in a worker and in the engine: a plugin heard only once its asset resolved.
         add_library(oscairn-asset-synth MODULE tests/asset_synth.cpp)
         target_link_libraries(oscairn-asset-synth PRIVATE oscairn_clap_headers)
         set_target_properties(oscairn-asset-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
         add_test(NAME engine-rust-assets COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_assets.py" $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:oscairn-asset-synth>)
         set_tests_properties(engine-rust-assets PROPERTIES TIMEOUT 120)
+        # A Performance shaped like a library's: a Sampler part from a Sound, its sample an asset, opened and heard.
+        add_test(NAME engine-rust-sounds COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_sounds.py" $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:oscairn-test-sampler>)
+        set_tests_properties(engine-rust-sounds PROPERTIES TIMEOUT 120)
     endif()
 endif()
 

@@ -16,6 +16,9 @@
 #include "oscairn/json_rpc.h"
 #include "oscairn/local_socket.h"
 #include "oscairn/session.h"
+#include "oscairn/library.h"
+#include "oscairn/package.h"
+#include "oscairn/signing.h"
 #include "AllocationGuard.h"
 #include "local_transport.h"
 
@@ -47,6 +50,15 @@ namespace
         std::string out;
         for( const char c : s ) { if( c == '"' || c == '\\' ) out += '\\'; out += c; }
         return out;
+    }
+
+    void soundId( const fs::path& file, const std::string& id )
+    {
+        auto info = oscairn::readInfo(file,"oscairn.sound");
+        info.id = id;
+        oscairn::writeInfo(file,info);
+        info.hash = oscairn::contentHash(file);
+        oscairn::writeInfo(file,info);
     }
 
     struct Replay
@@ -384,6 +396,63 @@ namespace
                 const std::string reply = std::string("{\"played\":") + ( played ? "true" : "false" ) + '}';
                 mark("< " + reply);
                 answer(reply);
+            }
+            else if( word == "sound-id" ) // give a saved Sound a deterministic ID and a matching content hash
+            {
+                const auto line = expand(rest,false);
+                std::istringstream parts(line);
+                std::string verb, file, id, more;
+                parts >> verb >> file >> id;
+                if( file.empty() || id.empty() || ( parts >> more ) ) throw std::runtime_error("sound-id FILE ID");
+                soundId(file,id);
+                mark("! " + line);
+            }
+            else if( word == "plugin-store" ) // install a fixture build into the version store used by parts.useVersion
+            {
+                std::string format, id, version, key, more;
+                words >> format >> id >> version >> key;
+                if( format.empty() || id.empty() || version.empty() || key.empty() || ( words >> more ) || !fixtures.contains(key) )
+                    throw std::runtime_error("plugin-store FORMAT ID VERSION FIXTURE");
+                const auto source = fixtures.at(key);
+                const auto folder = fs::path(fixtures.at("data")) / "Plugins" / format / oscairn::pluginFolderName(id,version) / oscairn::platform();
+                fs::create_directories(folder);
+                fs::copy_file(source,folder / fs::path(source).filename(),fs::copy_options::overwrite_existing);
+                mark(text);
+            }
+            else if( word == "claim" ) // sign both builds of a version claim and trust its fixed test key
+            {
+                std::string format, id, from, to, more;
+                words >> format >> id >> from >> to;
+                if( format.empty() || id.empty() || from.empty() || to.empty() || ( words >> more ) )
+                    throw std::runtime_error("claim FORMAT ID FROM TO");
+                const auto root = fs::path(fixtures.at("data"));
+                const auto keyFile = root / "Keys/replay.key";
+                if( !fs::exists(keyFile) )
+                {
+                    fs::create_directories(keyFile.parent_path());
+                    std::ofstream out(keyFile,std::ios::binary);
+                    out << "oscairn-key-1\n4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb\n"; // files_vectors.cpp's test seed
+                    out.close();
+                    fs::permissions(keyFile,fs::perms::owner_read | fs::perms::owner_write);
+                }
+                const auto key = oscairn::signing::loadKey(keyFile);
+                auto buildAt = [&](const std::string& version) {
+                    const auto folder = root / "Plugins" / format / oscairn::pluginFolderName(id,version) / oscairn::platform();
+                    for( const auto& entry : fs::directory_iterator(folder) )
+                        if( entry.is_regular_file() && entry.path().extension() == ".clap" ) return entry.path();
+                    throw std::runtime_error("no build in " + folder.string());
+                };
+                for( const auto* version : {&from,&to} )
+                {
+                    const auto build = buildAt(*version);
+                    const auto message = oscairn::signing::buildMessage(format,id,*version,oscairn::platform(),oscairn::bundleDigest(build));
+                    oscairn::signing::writeSignatures(build.string() + ".sig",{{key.publicKey,oscairn::signing::sign(key,message)}});
+                }
+                std::ofstream manifest(root / "Plugins" / format / oscairn::pluginFolderName(id,to) / "plugin.json",std::ios::binary);
+                manifest << "{\"format\":\"" << format << "\",\"id\":\"" << id << "\",\"version\":\"" << to
+                         << "\",\"name\":\"Replay\",\"opensStateFrom\":\"" << from << "\",\"claimKey\":\"" << key.publicKey << "\"}\n";
+                control().setTrustedKey({"",key.publicKey,"Replay",{"plugins"}});
+                mark(text);
             }
             else if( word == "pressure" ) // one Session::memoryPressure report, for a deterministic pressure transcript
             {

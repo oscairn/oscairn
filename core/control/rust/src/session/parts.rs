@@ -933,7 +933,7 @@ impl Session {
             solo: false,
             bus: 0,
             sends: Vec::new(),
-            from: Default::default(),
+            from: PartSource::default(),
             midi_out: PartMidiOut::default(),
             key: None,
         };

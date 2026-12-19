@@ -16,6 +16,15 @@ use std::ffi::CString;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
 
+// plugin_host.cpp:606-611: a cumulative count of loadPlugin calls, before any refusal.
+static INSTANCES_LOADED: AtomicU64 = AtomicU64::new(0);
+pub fn plugin_instances_loaded() -> u64 {
+    INSTANCES_LOADED.load(Relaxed)
+}
+pub fn note_plugin_load() {
+    INSTANCES_LOADED.fetch_add(1, Relaxed);
+}
+
 /// One plugin instance and its host, freed when dropped (rust_clap_free); or a stand-in for one that is not here.
 pub struct Instance(H, Option<Box<StandIn>>);
 
@@ -129,6 +138,7 @@ impl StandIn {
 impl Instance {
     /// oscairn::loadPlugin for a CLAP plugin in this process (rust_clap_new).
     pub fn load(path: &str, id: &str, rate: f64, frames: u32, offline: bool, memory_room: u64) -> Result<Instance, Failure> {
+        note_plugin_load();
         if path.contains('\0') || id.contains('\0') {
             return Err(Failure::invalid("Plugin path and ID must not contain NUL bytes"));
         }

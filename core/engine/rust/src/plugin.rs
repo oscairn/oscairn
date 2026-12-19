@@ -38,6 +38,7 @@ impl Plugin {
     /// else in this process; an LV2 bundle always here.
     pub fn load(path: &str, id: &str, rate: f64, frames: u32, offline: bool, memory_room: u64) -> Result<Plugin, Failure> {
         if path.contains('\0') || id.contains('\0') {
+            oscairn_clap_host::note_plugin_load();
             return Err(Failure::invalid("Plugin path and ID must not contain NUL bytes"));
         }
         let mut source = std::path::Path::new(path).components().collect::<std::path::PathBuf>();
@@ -49,6 +50,7 @@ impl Plugin {
         }
         let policy = placement_policy();
         if !policy.worker.is_empty() && policy.placement(id) == PlacementMode::Worker {
+            oscairn_clap_host::note_plugin_load();
             return load_in_worker(&policy, path, id, rate, frames, offline, memory_room).map(|w| Plugin::Worker(Box::new(w)));
         }
         Instance::load(path, id, rate, frames, offline, memory_room).map(Plugin::Clap)

@@ -861,6 +861,33 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             session.load_performance(directory, fresh).map_err(|e| Failure::new(-32005, e))?;
             Ok(r#"{"loaded":true}"#.to_owned())
         }
+        "parts.saveSound" => {
+            fields(p, &["part", "name", "new"])?;
+            let part = integer(p.member("part"), u32::MAX)?;
+            let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
+            let as_new = p.member("new").is_some() && boolean(p.member("new"))?;
+            let saved = session.save_part_as_sound(part, name, as_new).map_err(|e| Failure::new(-32005, e))?;
+            let left = saved.left.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(",");
+            Ok(format!(
+                r#"{{"id":{},"revision":{},"left":[{left}]}}"#,
+                json::quote(&saved.id),
+                json::quote(&saved.revision)
+            ))
+        }
+        "parts.loadSound" => {
+            fields(p, &["part", "id"])?;
+            let part = integer(p.member("part"), u32::MAX)?;
+            let id = string(p.member("id"))?;
+            let flagged = session.load_sound(part, id).map_err(|e| Failure::new(-32005, e))?;
+            let flagged = flagged.iter().map(|f| json::quote(f)).collect::<Vec<_>>().join(",");
+            Ok(format!(r#"{{"accepted":true,"flagged":[{flagged}]}}"#))
+        }
+        "parts.fromSound" => {
+            fields(p, &["id"])?;
+            let id = string(p.member("id"))?;
+            let part = session.part_from_sound(id).map_err(|e| Failure::new(-32005, e))?;
+            Ok(format!(r#"{{"part":{part}}}"#))
+        }
         "performance.reload" => {
             fields(p, &[])?;
             session.reload_performance().map_err(|e| Failure::new(-32005, e))?;
@@ -1081,7 +1108,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "setlists.save" => trust::setlists_save(session, p),
         "library.types" | "library.libraries" | "library.folders" | "library.addFolder" | "library.removeFolder" | "library.rescan" | "library.query"
         | "library.favorite" | "library.tag" | "library.edit" | "library.copy" | "library.delete" => library::handle(session, method, p),
-        "versions.plan" | "versions.move" | "versions.job" | "versions.moves" | "versions.undo" | "versions.forget" => {
+        "versions.plan" | "versions.move" | "versions.job" | "versions.moves" | "versions.undo" | "versions.forget" | "parts.useVersion" => {
             versions::dispatch(session, method, p)
         }
         "assets.register" | "assets.import" | "assets.libraries" | "assets.uninstall" | "assets.collect" => assets::dispatch(session, method, p),
@@ -1938,7 +1965,7 @@ fn remove(path: &std::path::Path) -> std::result::Result<(), String> {
 }
 
 /// pads.get: the pad map.
-fn pads_json(map: &PadMap) -> String {
+pub(crate) fn pads_json(map: &PadMap) -> String {
     let banks: Vec<String> = map
         .banks
         .iter()

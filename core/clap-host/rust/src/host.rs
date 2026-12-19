@@ -580,9 +580,14 @@ fn f64_load(a: &AtomicU64) -> f64 {
 fn f64_store(a: &AtomicU64, v: f64) {
     a.store(v.to_bits(), Relaxed)
 }
+#[allow(clippy::unnecessary_cast)]
+pub(crate) fn char_byte(c: c_char) -> u8 {
+    c as u8 // c_char is i8 on macOS and u8 on Linux; preserve its byte in both.
+}
+
 /// A fixed-size C string field up to its first NUL, as std::string(p, strnlen(p, n)) takes it.
 fn field(p: &[c_char]) -> CString {
-    let bytes: Vec<u8> = p.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    let bytes: Vec<u8> = p.iter().take_while(|&&c| c != 0).map(|&c| char_byte(c)).collect();
     CString::new(bytes).unwrap_or_default()
 }
 fn text(p: *const c_char) -> CString {
@@ -895,6 +900,37 @@ unsafe fn report(message: *mut c_char, capacity: u32, text: &str) -> bool {
     }
     false
 }
+/// assets::Store::resolve for the host's own callers (a Performance's assets checked before it loads): the file's path, or
+/// why it does not resolve. A reference too long for the plugin interface's fields does not resolve.
+pub fn resolve_store_asset(assets: &crate::bindings::oscairn_clap_assets, library: &str, path: &str, sha256: &str) -> Result<String, String> {
+    // SAFETY: plain C chars; all zero is every field empty.
+    let mut r: oscairn_asset_ref_t = unsafe { std::mem::zeroed() };
+    let fill = |to: &mut [c_char], from: &str| {
+        if from.as_bytes().contains(&0) {
+            return false;
+        }
+        (from.len() < to.len()).then(|| to.iter_mut().zip(from.bytes()).for_each(|(t, b)| *t = b as c_char)).is_some()
+    };
+    if !fill(&mut r.library, library) || !fill(&mut r.path, path) || !fill(&mut r.sha256, sha256) {
+        if path.as_bytes().contains(&0) {
+            return Err(format!("invalid asset path: {path}"));
+        }
+        if library.as_bytes().contains(&0) || sha256.as_bytes().contains(&0) {
+            return Err("invalid asset reference".into());
+        }
+        return Err(format!("{path}: asset reference too long"));
+    }
+    let Some(resolve) = assets.resolve else { return Err("this host has no sound asset store".into()) };
+    let (mut out, mut message) = (vec![0 as c_char; 4096], vec![0 as c_char; 1024]);
+    // SAFETY: the store's table (clap_host.h) with buffers of the sizes given.
+    let ok = unsafe { resolve(assets.context, &mut r, out.as_mut_ptr(), out.len() as u32, message.as_mut_ptr(), message.len() as u32) };
+    let text = |b: &[c_char]| {
+        // SAFETY: NUL-terminated by the store, or still all zero.
+        unsafe { std::ffi::CStr::from_ptr(b.as_ptr()) }.to_string_lossy().into_owned()
+    };
+    if ok { Ok(text(&out)) } else { Err(text(&message)) }
+}
+
 // oscairn.assets: the thread and the plugin's arguments checked here, the rest the resolver's (clap_host.h's table).
 unsafe extern "C" fn resolve_asset(
     h: *const clap_host,
@@ -1845,7 +1881,7 @@ fn read_seconds(s: H, q: &mut Parameter, values: i64) {
 }
 /// strtod, then " ms", " s" or " sec" (spaces skipped), as readSeconds reads a value text; -1 where it cannot.
 fn parse_seconds(text: &[c_char]) -> f64 {
-    let bytes: Vec<u8> = text.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    let bytes: Vec<u8> = text.iter().take_while(|&&c| c != 0).map(|&c| char_byte(c)).collect();
     let mut end = 0;
     let (mut best, mut value) = (0, 0.0);
     // The longest prefix strtod takes (after leading spaces), as C reads a number.
@@ -2449,7 +2485,7 @@ pub fn parameter_text(s: &Host, id: clap_id, value: f64) -> Vec<u8> {
     if let Some(f) = s.params.get().and_then(|p| p.value_to_text) {
         let mut text = [0 as c_char; 256];
         if s.live().call(f, (id, value, text.as_mut_ptr(), 256)) {
-            return text.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+            return text.iter().take_while(|&&c| c != 0).map(|&c| char_byte(c)).collect();
         }
     }
     cpp_to_string(value).into_bytes()
@@ -3133,4 +3169,37 @@ pub fn initialize_context(s: H, rate: f64, frames: u32) -> R<()> {
 }
 pub fn refusal(s: &Host, bytes: u64) -> String {
     refuse(s, bytes)
+}
+
+#[cfg(test)]
+mod asset_reference_tests {
+    use super::*;
+    use crate::bindings::oscairn_clap_assets;
+
+    unsafe extern "C" fn resolve(
+        _context: *mut c_void,
+        _ref: *mut oscairn_asset_ref_t,
+        _path: *mut c_char,
+        _path_capacity: u32,
+        _message: *mut c_char,
+        _message_capacity: u32,
+    ) -> bool {
+        true
+    }
+
+    #[test]
+    fn nul_asset_reference_is_refused_before_store() {
+        let assets = oscairn_clap_assets {
+            context: null_mut(),
+            resolve: Some(resolve),
+            library_root: None,
+            create: None,
+            resolve_sample: None,
+        };
+        for (library, path, sha256) in [("a\0b", "ok", ""), ("", "a\0../x", ""), ("", "ok", "a\0b")] {
+            let result = resolve_store_asset(&assets, library, path, sha256);
+            assert!(result.is_err(), "NUL reached the store: {result:?}");
+        }
+        assert!(resolve_store_asset(&assets, "", "ok/path", "").is_ok());
+    }
 }

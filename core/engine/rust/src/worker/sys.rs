@@ -80,7 +80,7 @@ const EAGAIN: i32 = 35;
 #[cfg(target_os = "linux")]
 const CLOCKS: (c_int, c_int) = (1, 3); // libstdc++'s steady_clock: CLOCK_MONOTONIC; CLOCK_THREAD_CPUTIME_ID
 #[cfg(target_os = "macos")]
-const CLOCKS: (c_int, c_int) = (8, 16); // libc++'s steady_clock: CLOCK_UPTIME_RAW; CLOCK_THREAD_CPUTIME_ID
+const CLOCKS: (c_int, c_int) = (4, 16); // libc++'s steady_clock: CLOCK_MONOTONIC_RAW; CLOCK_THREAD_CPUTIME_ID
 const CLOCK_STEADY: c_int = CLOCKS.0;
 const CLOCK_THREAD_CPUTIME_ID: c_int = CLOCKS.1;
 pub const SIGABRT: c_int = 6;
@@ -428,8 +428,9 @@ pub fn wake(word: &AtomicU32, _: Event) {
 }
 #[cfg(target_os = "macos")]
 extern "C" {
-    fn os_sync_wait_on_address_with_timeout(address: *mut c_void, value: u64, size: usize, flags: u32, clock: u32, timeout: u64) -> c_int;
+    fn os_sync_wait_on_address_with_deadline(address: *mut c_void, value: u64, size: usize, flags: u32, clock: u32, deadline: u64) -> c_int;
     fn os_sync_wake_by_address_all(address: *mut c_void, size: usize, flags: u32) -> c_int;
+    fn mach_absolute_time() -> u64;
     fn mach_timebase_info(info: *mut [u32; 2]) -> c_int;
     fn mach_thread_self() -> u32;
     fn thread_policy_set(thread: u32, flavor: u32, policy: *const u32, count: u32) -> c_int;
@@ -444,8 +445,12 @@ pub fn timebase() -> (u64, u64) {
 #[cfg(target_os = "macos")]
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     let (numer, denom) = timebase();
+    // mach_timebase_info's ticks are ns * denom / numer; with_deadline takes that absolute Mach deadline.
+    let ticks = (u128::from(ns) * u128::from(denom) / u128::from(numer).max(1)).min(u64::MAX as u128) as u64;
+    // SAFETY: no arguments.
+    let deadline = unsafe { mach_absolute_time() }.saturating_add(ticks).max(1);
     // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
-    unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), 4, 1, 32, (ns * denom / numer).max(1)) };
+    unsafe { os_sync_wait_on_address_with_deadline(word.as_ptr().cast(), u64::from(value), 4, 1, 32, deadline) };
 }
 #[cfg(target_os = "macos")]
 pub fn wake(word: &AtomicU32, _: Event) {

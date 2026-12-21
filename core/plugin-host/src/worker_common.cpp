@@ -46,7 +46,10 @@ namespace oscairn::worker
             WaitOnAddress(&word, &value, sizeof(uint32_t), DWORD(std::min<uint64_t>((ns + 999'999) / 1'000'000, INFINITE - 1)));
 #elif defined(__APPLE__)
             mach_timebase_info_data_t base; mach_timebase_info(&base);
-            os_sync_wait_on_address_with_timeout(&word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, ns * base.denom / base.numer);
+            const auto ticks = base.numer ? __uint128_t(ns) * base.denom / base.numer : UINT64_MAX;
+            const auto now = mach_absolute_time();
+            const auto deadline = std::max<uint64_t>(ticks > UINT64_MAX - now ? UINT64_MAX : now + uint64_t(ticks), 1);
+            os_sync_wait_on_address_with_deadline(&word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, deadline);
 #else
             timespec t{time_t(ns / 1000000000u), long(ns % 1000000000u)};
             syscall(SYS_futex, reinterpret_cast<uint32_t*>(&word), FUTEX_WAIT, value, &t, nullptr, 0);

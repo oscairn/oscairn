@@ -1104,7 +1104,7 @@ impl Node {
         let mut w = self.header(wire::SET_ITEM);
         w.str(picker).str(type_).u8(u8::from(item.is_some()));
         if let Some(it) = item {
-            let field = |s: &[std::ffi::c_char]| -> Vec<u8> { s.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect() };
+            let field = |s: &[std::ffi::c_char]| -> Vec<u8> { s.iter().take_while(|&&c| c != 0).map(|&c| c.to_ne_bytes()[0]).collect() };
             for f in [&it.type_[..], &it.id[..], &it.name[..], &it.sha256[..], &it.library[..], &it.path[..]] {
                 w.str(&field(f));
             }

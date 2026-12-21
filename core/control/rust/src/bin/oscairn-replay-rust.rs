@@ -800,8 +800,7 @@ impl Replay {
 
 impl Replay {
     fn app(&mut self, host: u32, client: u32) -> Result<(), String> {
-        self.ensure_socket()?;
-        let sockets = self.sockets.as_mut().ok_or("! app needs a session")?;
+        let sockets = self.sockets.as_mut().ok_or("! app needs --socket")?;
         if host == client || sockets.clients.contains_key(&client) {
             return Err("app client already exists".into());
         }
@@ -966,10 +965,8 @@ impl Replay {
         let done = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let poll_generation = Arc::new(AtomicU64::new(0));
-        let sent_generation = Arc::new(AtomicU64::new(0));
         let (client_state, client_ready) = (state.clone(), ready.clone());
         let (client_sent, client_done) = (sent.clone(), done.clone());
-        let (client_poll, client_sent_generation) = (poll_generation.clone(), sent_generation.clone());
         let client_thread = std::thread::spawn(move || {
             let result = (|| -> Result<(), String> {
                 let pending = {
@@ -992,7 +989,6 @@ impl Replay {
                         stream.flush().map_err(|e| e.to_string())?;
                     }
                 }
-                client_sent_generation.store(client_poll.load(Ordering::Acquire), Ordering::Release);
                 client_sent.store(true, Ordering::Release);
                 let mut responses = 0;
                 while responses < count && !client_done.load(Ordering::Acquire) {

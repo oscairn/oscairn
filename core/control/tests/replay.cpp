@@ -73,7 +73,7 @@ namespace
         size_t count = 0;
         std::unique_ptr<oscairn::local::Stream> stream;
         std::atomic<bool> sent{false}, done{false}, stop{false};
-        std::atomic<uint64_t> pollGeneration{0}, sentGeneration{0};
+        std::atomic<uint64_t> pollGeneration{0};
         std::exception_ptr error;
     };
     struct AsyncRun
@@ -88,7 +88,7 @@ namespace
 
     struct Replay
     {
-        std::map<std::string,std::string> fixtures; // KEY: its path, written <KEY> in the transcript
+        std::map<std::string,std::string> fixtures; // KEY: its path, written "<KEY>" in the transcript
         std::unique_ptr<oscairn::Session> session;
         std::map<uint32_t,std::unique_ptr<oscairn::JsonRpc>> clients;
         uint32_t frames = 0;
@@ -128,7 +128,6 @@ namespace
                     }
                     for( const auto& line : pending ) state->stream->queue(line);
                     while( !state->stream->output.empty() ) state->stream->flush();
-                    state->sentGeneration.store(state->pollGeneration.load(),std::memory_order_release);
                     state->sent.store(true,std::memory_order_release);
                     while( responses<state->count && !state->done.load() )
                     {
@@ -336,7 +335,7 @@ namespace
         }
         void app( uint32_t host, uint32_t client )
         {
-            ensureSocket();
+            if( !server ) throw std::runtime_error("! app needs --socket");
             auto& from=streams.at(host);
             if( from->received.empty() ) throw std::runtime_error("apps.connect did not hand over a descriptor");
             if( streams.contains(client) ) throw std::runtime_error("app client already exists");

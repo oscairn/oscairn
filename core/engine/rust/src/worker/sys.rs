@@ -449,7 +449,7 @@ pub fn timebase() -> (u64, u64) {
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     if ns >= 2_000_000 {
         // Apple's timeout is nanoseconds. End a millisecond early and spin the rest,
-        // as sys_windows.rs:253-258 does, so a late kernel wake cannot extend a deadline.
+        // as sys_windows.rs:253-258 does, so the deadline is checked in user space.
         // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
         unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), std::mem::size_of::<u32>(), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, ns - 1_000_000) };
     } else {

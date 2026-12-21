@@ -1,0 +1,42 @@
+# A taken-over instance restores outside a LoadWindow, so even safe requests get -32009
+# (local_socket.cpp:1298-1300,1375; performance.cpp:2060-2078,2437).
+# mask ms
+! fixture synth_v1 <synth_v1>
+! session 48000 64
+> {"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"memory","path":"<synth_v1>","pluginId":"org.kick.test.memory"}}
+< {"jsonrpc":"2.0","id":1,"result":{"node":1}}
+> {"jsonrpc":"2.0","id":2,"method":"controls.add","params":{"name":"m"}}
+< {"jsonrpc":"2.0","id":2,"result":{"control":1}}
+> {"jsonrpc":"2.0","id":3,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":3,"result":{"revision":1}}
+> {"jsonrpc":"2.0","id":4,"method":"performance.save","params":{"directory":"<data>/saved"}}
+< {"jsonrpc":"2.0","id":4,"result":{"saved":true}}
+> {"jsonrpc":"2.0","id":5,"method":"performance.load","params":{"directory":"<data>/saved"}}
+< {"jsonrpc":"2.0","id":5,"result":{"loaded":true}}
+! remove-tree <data>/saved
+> {"jsonrpc":"2.0","id":6,"method":"performance.save","params":{"directory":"<data>/saved"}}
+< {"jsonrpc":"2.0","id":6,"result":{"saved":true}}
+! render 4000 64
+< {"silent":true,"hash":"166426349c540383"}
+! touch <data>/slow-once
+! env KICK_FIXTURE_SLOW_LOAD_ONCE <data>/slow-once
+! manual
+1! socket
+2! socket
+1! async 1
+> {"jsonrpc":"2.0","id":7,"method":"performance.load","params":{"directory":"<data>/saved"}}
+2> {"jsonrpc":"2.0","id":8,"method":"session.status","params":{}}
+2< {"jsonrpc":"2.0","id":8,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":55}}}
+2> {"jsonrpc":"2.0","id":9,"method":"parts.meters","params":{}}
+2< {"jsonrpc":"2.0","id":9,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":58}}}
+2> {"jsonrpc":"2.0","id":10,"method":"notes.send","params":{"on":false,"key":60}}
+2< {"jsonrpc":"2.0","id":10,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":60}}}
+2> {"jsonrpc":"2.0","id":11,"method":"performance.prepare","params":{"directory":"<data>/saved"}}
+2< {"jsonrpc":"2.0","id":11,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":61}}}
+2> {"jsonrpc":"2.0","id":12,"method":"transport.set","params":{"tempo":90}}
+2< {"jsonrpc":"2.0","id":12,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":62}}}
+2> {"jsonrpc":"2.0","id":13,"method":"controls.set","params":{"control":1,"value":0.5}}
+2< {"jsonrpc":"2.0","id":13,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":64}}}
+1! wait
+< {"jsonrpc":"2.0","id":7,"result":{"loaded":true}}
+! unenv KICK_FIXTURE_SLOW_LOAD_ONCE

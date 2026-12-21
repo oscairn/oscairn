@@ -2788,12 +2788,23 @@ namespace oscairn
         t.write({},line);
     }
 
+    void transcript::record_manual( uint32_t client, char tag, std::string_view text )
+    {
+        auto& t = recorder();
+        if( !t.file ) return;
+        std::lock_guard hold(t.lock);
+        std::string prefix = client > 1 ? std::to_string(client) : std::string();
+        prefix += tag;
+        if( !text.empty() ) prefix += ' ';
+        t.write(prefix,text);
+    }
+
     // A line of this client's: "N> request", "N< response" ("N<" for none), "N! poll NOW" and so on;
-    // the first client's number is left out.
+    // the first client's number is left out. Concurrent replay records these itself instead.
     void JsonRpc::record( char tag, std::string_view text )
     {
         auto& t = recorder();
-        if( !t.file ) return; // not recording (the transports call this unguarded)
+        if( !t.file || std::getenv("OSCAIRN_REPLAY_MANUAL") ) return; // not recording, or the replay driver records it
         std::lock_guard hold(t.lock);
         if( !client_ ) client_ = ++t.clients;
         t.write((client_ > 1 ? std::to_string(client_) : std::string()) + tag + (text.empty() ? "" : " "),text);

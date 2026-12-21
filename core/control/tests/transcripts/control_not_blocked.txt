@@ -1,0 +1,35 @@
+# A fresh Performance load keeps safe JSON-RPC requests answering and refuses a second load/edit/control
+# while the fixture's state load is in its LoadWindow (local_socket.cpp:1293-1297; Fixture.cpp:641-642).
+# mask ms
+! fixture synth_v1 <synth_v1>
+! session 48000 64
+> {"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"memory","path":"<synth_v1>","pluginId":"org.kick.test.memory"}}
+< {"jsonrpc":"2.0","id":1,"result":{"node":1}}
+> {"jsonrpc":"2.0","id":2,"method":"controls.add","params":{"name":"m"}}
+< {"jsonrpc":"2.0","id":2,"result":{"control":1}}
+> {"jsonrpc":"2.0","id":3,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":3,"result":{"revision":1}}
+> {"jsonrpc":"2.0","id":4,"method":"performance.save","params":{"directory":"<data>/saved"}}
+< {"jsonrpc":"2.0","id":4,"result":{"saved":true}}
+! touch <data>/slow-once
+! env KICK_FIXTURE_SLOW_LOAD_ONCE <data>/slow-once
+! manual
+1! socket
+2! socket
+1! async 1
+> {"jsonrpc":"2.0","id":5,"method":"performance.load","params":{"directory":"<data>/saved"}}
+2> {"jsonrpc":"2.0","id":6,"method":"session.status","params":{}}
+2< {"jsonrpc":"2.0","id":6,"result":{"audioReady":true,"audioInputs":[],"audioOutputs":[],"audioDevice":"","midiInputs":[],"midiOutputs":[],"sampleRate":48000,"bufferSize":64,"cpuLoad":0,"deadlineMisses":0,"lateBlocks":0,"silentBlocks":0,"badOutputBlocks":0,"audioUnderruns":0,"audioDeviceList":0,"midiPortList":0,"refusedLoads":0,"refusal":"","mixedVersions":[],"ringOut":{"cut":0,"faded":0,"chokedOlder":0,"partial":0,"panicEnded":0,"limitEnded":0,"fadeEnded":0,"kept":0,"releasedSilent":0,"releasedFaded":0},"graphEventDrops":0,"midiEventDrops":0,"failures":[],"notices":[],"workers":[],"heldNotes":[]}}
+2> {"jsonrpc":"2.0","id":7,"method":"parts.meters","params":{}}
+2< {"jsonrpc":"2.0","id":7,"result":{"meters":[]}}
+2> {"jsonrpc":"2.0","id":8,"method":"notes.send","params":{"on":false,"key":60}}
+2< {"jsonrpc":"2.0","id":8,"result":{"accepted":true}}
+2> {"jsonrpc":"2.0","id":9,"method":"performance.prepare","params":{"directory":"<data>/saved"}}
+2< {"jsonrpc":"2.0","id":9,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":55}}}
+2> {"jsonrpc":"2.0","id":10,"method":"transport.set","params":{"tempo":90}}
+2< {"jsonrpc":"2.0","id":10,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":56}}}
+2> {"jsonrpc":"2.0","id":11,"method":"controls.set","params":{"control":1,"value":0.5}}
+2< {"jsonrpc":"2.0","id":11,"error":{"code":-32009,"message":"The engine is busy (performance.load); this did not run. Ask again when it is done.","data":{"busy":"performance.load","ms":57}}}
+1! wait
+< {"jsonrpc":"2.0","id":5,"result":{"loaded":true}}
+! unenv KICK_FIXTURE_SLOW_LOAD_ONCE

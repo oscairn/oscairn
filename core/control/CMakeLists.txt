@@ -232,6 +232,13 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/item-picker.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_kept.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/import_parts.txt")
+    list(APPEND control_rust_transcripts
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_taken.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_failing.txt")
+    if(NOT WIN32)
+        list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
+    endif()
 endif()
 # tests/transcripts/posix: transcripts with fixtures built only with OSCAIRN_POSIX_HOST (the sample and follower fixtures, core/CMakeLists.txt).
 set(control_posix_transcripts "")
@@ -296,6 +303,10 @@ if(OSCAIRN_POSIX_HOST)
     endif()
 else()
     list(REMOVE_ITEM control_replay_transcripts ${control_slice9_transcripts})
+endif()
+list(REMOVE_ITEM control_replay_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
+if(NOT WIN32)
+    list(APPEND control_replay_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
 endif()
 # Package format 4 (RFC 0050): the Rust oscairn-sign (core/package/rust), beside the C++ one until the cutover
 # (#541), built by cargo as the package tests are (core/CMakeLists.txt); the tests that make packages use it.
@@ -408,6 +419,11 @@ if(Python3_Interpreter_FOUND)
         # which cannot be replayed over a single socket without renumbering subsequent client lines.
         set(control_rust_socket_transcripts ${control_rust_transcripts})
         list(REMOVE_ITEM control_rust_socket_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/json_protocol.txt")
+        list(REMOVE_ITEM control_rust_socket_transcripts
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_taken.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_failing.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/control_not_blocked_app.txt")
         if(NOT WIN32) # apps.connect hands its connection over with SCM_RIGHTS, which both layers have only on POSIX so far
             list(APPEND control_rust_socket_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_engine_socket.txt" "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_kept_socket.txt")
         endif()

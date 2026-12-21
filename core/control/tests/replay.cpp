@@ -23,6 +23,10 @@
 #include "local_transport.h"
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -61,13 +65,207 @@ namespace
         oscairn::writeInfo(file,info);
     }
 
+    struct AsyncState
+    {
+        std::mutex lock;
+        std::condition_variable ready;
+        std::vector<std::string> pending, replies;
+        size_t count = 0;
+        std::unique_ptr<oscairn::local::Stream> stream;
+        std::atomic<bool> sent{false}, done{false}, stop{false};
+        std::atomic<uint64_t> pollGeneration{0}, sentGeneration{0};
+        std::exception_ptr error;
+    };
+    struct AsyncRun
+    {
+        uint32_t client = 0;
+        std::shared_ptr<AsyncState> state;
+        std::thread clientThread;
+        bool grace = false;
+    };
+
+    static bool responseLine( const std::string& line ) { return line.starts_with("{\"jsonrpc\":\"2.0\",\"id\":"); }
+
     struct Replay
     {
-        std::map<std::string,std::string> fixtures; // KEY: its path, written "<KEY>" in the transcript
+        std::map<std::string,std::string> fixtures; // KEY: its path, written <KEY> in the transcript
         std::unique_ptr<oscairn::Session> session;
         std::map<uint32_t,std::unique_ptr<oscairn::JsonRpc>> clients;
         uint32_t frames = 0;
         bool live = false;
+        bool manual = false; // the concurrent transcript records client lines itself
+        void record( uint32_t n, char tag, std::string_view text )
+        {
+            if( manual ) oscairn::transcript::record_manual(n,tag,text);
+        }
+        std::unique_ptr<AsyncRun> async;
+        void startAsync( uint32_t n, size_t count )
+        {
+            ensureSocket();
+            if( async || !server || !session || !count ) throw std::runtime_error("async needs one socket session and a positive response count");
+            auto state = std::make_shared<AsyncState>();
+            state->count = count;
+            if( streams.contains(n) )
+            {
+                state->stream = std::move(streams[n]);
+                streams.erase(n);
+            }
+            else state->stream = std::make_unique<oscairn::local::Stream>(oscairn::local::connect(endpoint,1000),true);
+            if( !state->stream ) throw std::runtime_error("cannot connect the asynchronous client");
+            async = std::make_unique<AsyncRun>();
+            async->client = n;
+            async->state = state;
+            async->clientThread = std::thread([state] {
+                size_t responses = 0;
+                try
+                {
+                    std::vector<std::string> pending;
+                    {
+                        std::unique_lock lock(state->lock);
+                        state->ready.wait(lock,[&]{return state->pending.size()>=state->count || state->done.load();});
+                        if( state->done.load() ) return;
+                        pending = state->pending;
+                    }
+                    for( const auto& line : pending ) state->stream->queue(line);
+                    while( !state->stream->output.empty() ) state->stream->flush();
+                    state->sentGeneration.store(state->pollGeneration.load(),std::memory_order_release);
+                    state->sent.store(true,std::memory_order_release);
+                    while( responses<state->count && !state->done.load() )
+                    {
+                        bool got = false;
+                        for( std::string line; state->stream->line(line); )
+                        {
+                            if( responseLine(line) ) ++responses;
+                            state->replies.push_back(line);
+                            got = true;
+                        }
+                        if( !got )
+                        {
+                            if( state->stream->read(64 * oscairn::JsonRpc::maxMessageBytes) ) got = true;
+                            else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        }
+                    }
+                    std::lock_guard lock(state->lock);
+                    if( responses<state->count && !state->error )
+                        state->error = std::make_exception_ptr(std::runtime_error("asynchronous client ended before all replies"));
+                }
+                catch( ... )
+                {
+                    std::lock_guard lock(state->lock);
+                    if( !state->error ) state->error = std::current_exception();
+                }
+                state->done.store(true,std::memory_order_release);
+                state->ready.notify_all();
+            });
+        }
+        void queueAsync( uint32_t n, const std::string& message )
+        {
+            if( !async || n!=async->client ) throw std::runtime_error("request is not for the asynchronous client");
+            record(n,'>',message);
+            size_t ready = 0;
+            {
+                std::lock_guard lock(async->state->lock);
+                if( async->state->pending.size()>=async->state->count ) throw std::runtime_error("too many asynchronous requests");
+                async->state->pending.push_back(message);
+                ready = async->state->pending.size();
+                if( ready==async->state->count ) async->state->ready.notify_one();
+            }
+        }
+        void prepareAsyncSend( uint32_t n )
+        {
+            if( !async || n==async->client ) return;
+            {
+                std::lock_guard lock(async->state->lock);
+                if( async->state->pending.size()<async->state->count ) throw std::runtime_error("queue every asynchronous request before another client");
+            }
+            if( async->state->done.load() && !async->state->sent.load() ) throw std::runtime_error("asynchronous client failed before sending");
+            while( !async->state->pollGeneration.load() ) std::this_thread::yield();
+            if( !async->grace )
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50)); // rust/tests/slow_load.rs starts watchers past TAKEOVER
+                async->grace = true;
+            }
+        }
+        void finishAsync( uint32_t n )
+        {
+            if( !async || n!=async->client ) throw std::runtime_error("wait is not for the asynchronous client");
+            auto state = async->state;
+            {
+                std::lock_guard lock(state->lock);
+                if( state->pending.size()<state->count ) throw std::runtime_error("wait before every asynchronous request was queued");
+            }
+            state->stop.store(true,std::memory_order_release);
+            if( async->clientThread.joinable() ) async->clientThread.join();
+            if( state->stream )
+            {
+                while( state->stream->read(64 * oscairn::JsonRpc::maxMessageBytes) ) {}
+                for( std::string line; state->stream->line(line); ) state->replies.push_back(line);
+            }
+            for( const auto& reply : state->replies ) record(n,'<',reply);
+            streams[n] = std::move(state->stream);
+            const auto error = state->error;
+            async.reset();
+            if( error ) std::rethrow_exception(error);
+        }
+        void cancelAsync()
+        {
+            if( !async ) return;
+            auto state = async->state;
+            state->stop.store(true,std::memory_order_release);
+            state->done.store(true,std::memory_order_release);
+            state->ready.notify_all();
+            if( async->clientThread.joinable() ) async->clientThread.join();
+            async.reset();
+        }
+        // The control thread stays here: only the transcript's socket clients move to driverThread.
+        void runAsyncBlock( const std::vector<std::string>& block )
+        {
+            if( !async ) throw std::runtime_error("async block without async");
+            auto state = async->state;
+            auto* controlSession = session.get();
+            auto* controlServer = server.get();
+            auto driver = std::make_unique<Replay>(std::move(*this));
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            std::exception_ptr driverFailure, controlFailure;
+            std::thread driverThread([&] {
+                struct Done
+                {
+                    std::shared_ptr<std::atomic<bool>> done;
+                    ~Done() { done->store(true,std::memory_order_release); }
+                } guard{done};
+                try
+                {
+                    for( const auto& line : block ) driver->line(line);
+                }
+                catch( ... ) { driverFailure = std::current_exception(); }
+                try { driver->cancelAsync(); }
+                catch( ... ) { if( !driverFailure ) driverFailure = std::current_exception(); }
+            });
+            while( !done->load(std::memory_order_acquire) )
+            {
+                state->pollGeneration.fetch_add(1,std::memory_order_acq_rel);
+                if( !controlFailure )
+                {
+                    try
+                    {
+                        controlServer->poll(0);
+                        controlSession->service();
+                    }
+                    catch( ... )
+                    {
+                        controlFailure = std::current_exception();
+                        state->stop.store(true,std::memory_order_release);
+                        state->done.store(true,std::memory_order_release);
+                        state->ready.notify_all();
+                    }
+                }
+                if( !done->load(std::memory_order_acquire) ) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            driverThread.join();
+            *this = std::move(*driver);
+            if( driverFailure ) std::rethrow_exception(driverFailure);
+            if( controlFailure ) std::rethrow_exception(controlFailure);
+        }
         std::string endpoint; // --socket's
         std::unique_ptr<oscairn::LocalServer> server;
         std::map<uint32_t,std::unique_ptr<oscairn::local::Stream>> streams; // null once the server closed it
@@ -88,37 +286,57 @@ namespace
         }
 
         bool overSocket( uint32_t n ) const { return server && !clients.contains(n); }
+        void ensureSocket()
+        {
+            if( server ) return;
+            if( !session ) throw std::runtime_error("socket needs a session");
+            const auto folder = fs::path(fixtures.at("data"))/"socket";
+            oscairn::local::makePrivateDirectory(folder.string());
+            endpoint = (folder/"c.sock").string();
+            server = std::make_unique<oscairn::LocalServer>(*session);
+            server->listen(endpoint);
+        }
         // A message to client n over its connection, made at its first line; what the server answered.
         std::vector<std::string> send( uint32_t n, const std::string& message )
         {
+            if( async && n==async->client ) throw std::runtime_error("asynchronous request must use its queued line");
+            prepareAsyncSend(n);
+            record(n,'>',message);
             if( !streams.contains(n) ) streams[n] = std::make_unique<oscairn::local::Stream>(oscairn::local::connect(endpoint,1000),true);
             auto& stream = streams[n];
             if( !stream ) throw std::runtime_error("client " + std::to_string(n) + "'s connection was closed by the server");
             stream->queue(message);
+            const bool wantsReply = async && message.find("\"id\"")!=std::string::npos;
+            const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(30); // local_socket.cpp's load-call bound
             std::vector<std::string> replies;
-            for( int idle = 0; idle < 3 && !stream->eof; )
+            for( int idle = 0; ( wantsReply ? std::chrono::steady_clock::now()<deadline : idle<3 ) && !stream->eof; )
             {
                 bool got = false;
                 try
                 {
                     stream->flush();
-                    server->poll(0);
+                    if( !async ) server->poll(0);
                     while( stream->read(64 * oscairn::JsonRpc::maxMessageBytes) ) got = true;
                 }
                 catch( const std::exception& ) { stream->eof = true; } // the server closed it under the line
                 for( std::string line; stream->line(line); ) replies.push_back(line);
+                if( wantsReply && std::any_of(replies.begin(),replies.end(),[]( const auto& line ) { return responseLine(line) || line.starts_with('['); }) ) break;
                 idle = got || !stream->output.empty() ? 0 : idle + 1;
+                if( async ) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
+            if( wantsReply && replies.empty() && !stream->eof && std::chrono::steady_clock::now()>=deadline )
+                throw std::runtime_error("timed out waiting for the asynchronous server's reply");
             const bool closed = stream->eof, over = message.size() > oscairn::JsonRpc::maxMessageBytes;
             if( closed ) stream.reset();
             if( over && !closed ) throw std::runtime_error("the server took a line of " + std::to_string(message.size()) + " bytes, past its limit");
             if( !over && closed ) throw std::runtime_error("the server closed client " + std::to_string(n) + "'s connection");
             if( replies.empty() ) replies.emplace_back();
+            for( const auto& reply : replies ) record(n,'<',reply);
             return replies;
         }
         void app( uint32_t host, uint32_t client )
         {
-            if( !server ) throw std::runtime_error("! app needs --socket");
+            ensureSocket();
             auto& from=streams.at(host);
             if( from->received.empty() ) throw std::runtime_error("apps.connect did not hand over a descriptor");
             if( streams.contains(client) ) throw std::runtime_error("app client already exists");
@@ -226,8 +444,17 @@ namespace
             const char tag = text[at];
             const std::string rest = text.size() > at + 2 ? text.substr(at + 2) : "";
             if( tag == '<' ) return; // what was answered then; replay.py compares
+            if( tag == '>' && async && n==async->client ) { queueAsync(n,expand(rest,true)); return; }
             if( tag == '>' && overSocket(n) ) { for( const auto& reply : send(n,expand(rest,true)) ) answer(reply); return; }
-            if( tag == '>' ) { answer(client(n).dispatch(expand(rest,true)).value_or("")); return; }
+            if( tag == '>' )
+            {
+                const auto message = expand(rest,true);
+                record(n,'>',message);
+                const auto reply = client(n).dispatch(message);
+                record(n,'<',reply.value_or(""));
+                answer(reply.value_or(""));
+                return;
+            }
             if( tag != '!' ) throw std::runtime_error("unknown tag");
             std::istringstream words(rest);
             std::string word;
@@ -241,12 +468,39 @@ namespace
                 for( const auto& event : client(n).notifications(now) ) list += ( list.size() > 1 ? "," : "" ) + event;
                 answer(list + ']');
             }
+            else if( word == "manual" )
+            {
+                if( manual ) throw std::runtime_error("manual recording already enabled");
+                manual = true;
+                ::setenv("OSCAIRN_REPLAY_MANUAL","1",1);
+                mark(text);
+            }
+            else if( word == "async" )
+            {
+                size_t count = 0;
+                words >> count;
+                if( !count ) throw std::runtime_error("async COUNT, COUNT at least 1");
+                mark(text);
+                startAsync(n,count);
+            }
+            else if( word == "wait" )
+            {
+                mark(text);
+                finishAsync(n);
+            }
+            else if( word == "socket" )
+            {
+                ensureSocket();
+                clients.erase(n);
+                mark(text);
+            }
             else if( word == "restrict" )
             {
                 if( streams.contains(n) ) {
                     if(!app_clients.contains(n)) throw std::runtime_error("over a socket, restrict is a client's first line");
                 } else {
                     uint32_t bits = 0; words >> bits; client(n).restrict(bits);
+                    record(n,'!',"restrict " + std::to_string(bits));
                 }
             }
             else if( word == "app" )
@@ -531,6 +785,27 @@ namespace
                 else ::unsetenv(name.c_str());
                 mark("! " + line);
             }
+            else if( word == "touch" )
+            {
+                std::istringstream parts(rest);
+                std::string verb, file, more;
+                parts >> verb >> file;
+                if( verb!="touch" || file.empty() || ( parts >> more ) ) throw std::runtime_error("touch FILE");
+                file = expand(file,false);
+                std::ofstream out(file,std::ios::binary | std::ios::trunc);
+                if( !out ) throw std::runtime_error("cannot create " + file);
+                mark("! touch " + file);
+            }
+            else if( word == "remove-tree" )
+            {
+                std::istringstream parts(rest);
+                std::string verb, file, more;
+                parts >> verb >> file;
+                if( verb!="remove-tree" || file.empty() || ( parts >> more ) ) throw std::runtime_error("remove-tree FOLDER");
+                file = expand(file,false);
+                fs::remove_all(file);
+                mark("! remove-tree " + file);
+            }
             else if( word == "replace" || word == "remove" ) // a saved file damaged, or gone
             {
                 const auto line = expand(rest,false);
@@ -620,14 +895,57 @@ int main( int argc, char** argv )
     if( !r.live ) file.open(from,std::ios::binary);
     std::istream& in = r.live ? std::cin : file;
     if( !in ) { std::cerr << "cannot read " << from << '\n'; return 2; }
+    auto directive = []( const std::string& text, uint32_t& client, std::string& word ) {
+        size_t at = 0;
+        while( at<text.size() && std::isdigit(static_cast<unsigned char>(text[at])) ) ++at;
+        if( at==text.size() || text[at]!='!' ) return false;
+        client = at ? static_cast<uint32_t>(std::stoul(text.substr(0,at))) : 1;
+        std::istringstream words(text.substr(at+2));
+        words >> word;
+        return !word.empty();
+    };
     int status = 0, number = 0;
     for( std::string text; std::getline(in,text); )
     {
         ++number;
-        try { r.line(text); }
+        try
+        {
+            uint32_t asyncClient = 0;
+            std::string word;
+            if( directive(text,asyncClient,word) && word=="async" )
+            {
+                r.line(text);
+                std::vector<std::string> block;
+                bool waited = false;
+                for( std::string line; std::getline(in,line); )
+                {
+                    ++number;
+                    uint32_t client = 0;
+                    std::string nested;
+                    const bool directive_line = directive(line,client,nested);
+                    if( directive_line && nested=="wait" && client==asyncClient )
+                    {
+                        block.push_back(line);
+                        waited = true;
+                        break;
+                    }
+                    size_t request_at = 0;
+                    while( request_at<line.size() && std::isdigit(static_cast<unsigned char>(line[request_at])) ) ++request_at;
+                    const bool request = request_at<line.size() && (line[request_at]=='>' || line[request_at]=='<');
+                    const bool comment = line.empty() || line[0]=='#';
+                    if( !request && !comment ) throw std::runtime_error("async block allows only client lines and wait");
+                    block.push_back(line);
+                }
+                if( !waited ) throw std::runtime_error("async without wait");
+                r.runAsyncBlock(block);
+                continue;
+            }
+            r.line(text);
+        }
         catch( const std::exception& e ) { std::cerr << from << ':' << number << ": " << e.what() << '\n'; status = 1; break; }
     }
     if( r.repeat && !status ) { std::cerr << from << ": ! repeat without ! end\n"; status = 1; }
+    r.cancelAsync();
     r.streams.clear();
     r.server.reset();
     r.clients.clear();

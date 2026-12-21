@@ -1426,7 +1426,7 @@ impl Session {
                                     let restoring = |s: &mut Session, next: &mut Graph, n| {
                                         s.restore_taken(next, n, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, &stats)
                                     };
-                                    if self.restore_or_stand_in(&mut next, &mut runtime, node, root, refs_of(&key), false, restoring, &stats)? {
+                                    if self.restore_or_stand_in(&mut next, &mut runtime, node, root, refs_of(&key), false, false, restoring, &stats)? {
                                         origins.remove(&runtime);
                                     }
                                 }
@@ -1468,7 +1468,7 @@ impl Session {
                                     origins.insert(n, Loaded { build, source: source(&key) });
                                     let mut n = n;
                                     if self
-                                        .restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), false, |s, next, n| s.restore(next, n, node, root, &stats), &stats)?
+                                        .restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), false, true, |s, next, n| s.restore(next, n, node, root, &stats), &stats)?
                                     {
                                         origins.remove(&n);
                                     }
@@ -1482,7 +1482,7 @@ impl Session {
                     }
                     // Not here: it stands in its place (RFC 0006), silent, its saved state kept.
                     let mut n = next.add_host(Arc::new(stand_in(node, &snapshot, refs_of(&key), &reason, false)?))?;
-                    self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), false, |s, next, n| s.restore(next, n, node, root, &stats), &stats)?;
+                    self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), false, true, |s, next, n| s.restore(next, n, node, root, &stats), &stats)?;
                     Ok(n)
                 })();
                 // Its stored mode when off (issue 477), read as part of the node.
@@ -1784,7 +1784,7 @@ impl Session {
                 let restoring =
                     |s: &mut Session, next: &mut Graph, n| s.restore_taken(next, n, node, root, free, f, &from, &mut origins, &mut taken, &mut saved, &stats);
                 let mut n = runtime;
-                let stood = self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), true, restoring, &stats).map_err(|e| {
+                let stood = self.restore_or_stand_in(&mut next, &mut n, node, root, refs_of(&key), true, false, restoring, &stats).map_err(|e| {
                     bad(format!("cannot restore {} ({}): {e}", text(node.member("name")).unwrap_or_default(), text(plugin.member("id")).unwrap_or_default()))
                 })?;
                 if stood {
@@ -2230,11 +2230,24 @@ impl Session {
 
     /// read's restore: a node's saved state into its instance, its ports then as saved.
     fn restore(&mut self, next: &mut Graph, runtime: u32, node: &Value, root: &Path, stats: &ReadStats) -> Result<(), String> {
+        self.restore_impl(next, runtime, node, root, stats, true)
+    }
+
+    /// A taken-over instance is restored without opening a LoadWindow (performance.cpp:2060-2078,2437).
+    fn restore_without_window(&mut self, next: &mut Graph, runtime: u32, node: &Value, root: &Path, stats: &ReadStats) -> Result<(), String> {
+        self.restore_impl(next, runtime, node, root, stats, false)
+    }
+
+    fn restore_impl(&mut self, next: &mut Graph, runtime: u32, node: &Value, root: &Path, stats: &ReadStats, window: bool) -> Result<(), String> {
         let h = next.node(runtime).map(|x| x.host.clone()).ok_or("map::at:  key not found")?;
         let key = text(node.member("key"))?;
         let snapshot = root.join("nodes").join(key).to_string_lossy().into_owned();
         let began = Instant::now();
-        let loaded = crate::local_socket::load_window(self, || super::pool::load(&h, &snapshot));
+        let loaded = if window {
+            crate::local_socket::load_window(self, || super::pool::load(&h, &snapshot))
+        } else {
+            super::pool::load(&h, &snapshot)
+        };
         ReadStats::time(&stats.restore, began); // performance.cpp:1785, 1878, 1893, 1912
         loaded.map_err(|f| f.message)?;
         check_host_ports(node, &h)?;
@@ -2259,6 +2272,7 @@ impl Session {
         root: &Path,
         refs: &BTreeSet<u32>,
         inplace: bool,
+        window: bool,
         restoring: impl FnOnce(&mut Session, &mut Graph, u32) -> Result<(), String>,
         stats: &ReadStats,
     ) -> Result<bool, String> {
@@ -2275,7 +2289,11 @@ impl Session {
             next.remove(*runtime);
             *runtime = next.add_host(host)?;
         }
-        self.restore(next, *runtime, node, root, stats)?;
+        if window {
+            self.restore(next, *runtime, node, root, stats)?;
+        } else {
+            self.restore_without_window(next, *runtime, node, root, stats)?;
+        }
         Ok(true)
     }
 
@@ -2338,7 +2356,7 @@ impl Session {
             let began = Instant::now();
             let _ = h.reset();
             ReadStats::time(&stats.reset, began);
-            if self.restore(next, runtime, node, root, stats).is_ok() {
+            if self.restore_without_window(next, runtime, node, root, stats).is_ok() {
                 return Ok(());
             }
         }
@@ -2353,7 +2371,7 @@ impl Session {
         if entry.node != 0 {
             taken.retain(|&n| n != entry.node);
         }
-        self.restore(next, runtime, node, root, stats)
+        self.restore_without_window(next, runtime, node, root, stats)
     }
 
     /// Session::open: a read Performance published in place of the open one, seamless (RFC 0021).

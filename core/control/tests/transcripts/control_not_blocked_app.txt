@@ -1,0 +1,33 @@
+# An app's reload and queued save run while a trusted client is refused; the save completes after reload
+# (local_socket.cpp:636-695).
+# mask ms
+# ignore engine.busy
+# ignore apps.ping
+# ignore apps.status
+! fixture synth_v1 <synth_v1>
+! session 48000 64
+> {"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"memory","path":"<synth_v1>","pluginId":"org.kick.test.memory"}}
+< {"jsonrpc":"2.0","id":1,"result":{"node":1}}
+> {"jsonrpc":"2.0","id":2,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":2,"result":{"revision":1}}
+> {"jsonrpc":"2.0","id":3,"method":"performance.save","params":{"directory":"<data>/saved"}}
+< {"jsonrpc":"2.0","id":3,"result":{"saved":true}}
+! touch <data>/slow-once
+! env KICK_FIXTURE_SLOW_LOAD_ONCE <data>/slow-once
+! manual
+1! socket
+2! socket
+> {"jsonrpc":"2.0","id":4,"method":"apps.connect","params":{"app":"com.example.yield","permissions":["library"]}}
+< {"jsonrpc":"2.0","id":4,"result":{"app":"com.example.yield","connection":2}}
+! app 1 3
+3! async 2
+3> {"jsonrpc":"2.0","id":5,"method":"performance.reload"}
+3> {"jsonrpc":"2.0","id":6,"method":"library.save","params":{"name":"yield","new":true}}
+2> {"jsonrpc":"2.0","id":7,"method":"transport.set","params":{"tempo":90}}
+2< {"jsonrpc":"2.0","id":7,"error":{"code":-32009,"message":"The engine is busy (performance.reload); this did not run. Ask again when it is done.","data":{"busy":"performance.reload","ms":55}}}
+3! wait
+3< {"jsonrpc":"2.0","id":5,"result":{"reloaded":true}}
+3< {"jsonrpc":"2.0","id":6,"result":{"id":"b90938bbf5f4ec90"}}
+! unenv KICK_FIXTURE_SLOW_LOAD_ONCE
+2> {"jsonrpc":"2.0","id":8,"method":"session.status","params":{}}
+2< {"jsonrpc":"2.0","id":8,"result":{"audioReady":true,"audioInputs":[],"audioOutputs":[],"audioDevice":"","midiInputs":[],"midiOutputs":[],"sampleRate":48000,"bufferSize":64,"cpuLoad":0,"deadlineMisses":0,"lateBlocks":0,"silentBlocks":0,"badOutputBlocks":0,"audioUnderruns":0,"audioDeviceList":0,"midiPortList":0,"refusedLoads":0,"refusal":"","mixedVersions":[],"ringOut":{"cut":0,"faded":0,"chokedOlder":0,"partial":0,"panicEnded":0,"limitEnded":0,"fadeEnded":0,"kept":0,"releasedSilent":0,"releasedFaded":0},"graphEventDrops":0,"midiEventDrops":0,"failures":[],"notices":[],"workers":[],"heldNotes":[]}}

@@ -9,6 +9,11 @@ a request may hold any byte but LF (the transports' framing).
   N< RESPONSE           what it answered; "N<" alone for nothing (a notification)
   N! poll NOW           client N's notifications at NOW nanoseconds; the next "N<" line lists them
   N! restrict BITS      client N is an app's connection with those permissions
+  N! socket             make client N a socket connection, creating the server if needed
+  N! async COUNT        queue COUNT requests on client N, then answer other clients concurrently
+                        an async block holds only client lines and its matching wait; the control thread keeps polling
+  N! wait               wait for those replies and record them at this point
+  ! manual              record client lines in driver order for the concurrent directives
   ! fixture KEY PATH    a file or folder used, written <KEY> in every other line (<data>: the data folder)
   ! session RATE BLOCK [INPUTS]  the control layer, empty, at that sample rate and largest block; INPUTS (1 to
                         8): an audio input port of that many channels, which the graph input sends
@@ -24,6 +29,8 @@ a request may hold any byte but LF (the transports' framing).
   ! measurements JSON   write JSON to <data>/measurements.json before the session (the admission fixture)
   ! replace FILE FROM TO  every FROM in FILE written TO (neither has a space; FROM must be there): a
                         saved file damaged, a plugin made one that is not here (! remove FILE: gone)
+  ! remove-tree FOLDER  remove a saved folder recursively (the take-over setup)
+  ! touch FILE          create or truncate a marker file (the slow-load fixture)
   ! sound-id FILE ID   a saved Sound's deterministic info.id, with its content hash recomputed
   ! plugin-store FORMAT ID VERSION FIXTURE  copy a fixture build into the version store
   ! claim FORMAT ID FROM TO  sign both builds and trust a deterministic test claim key
@@ -45,6 +52,8 @@ a request may hold any byte but LF (the transports' framing).
                         answers must be the same each time (a recording has them written out)
   # TEXT                a comment
   # within SECONDS      (a comment the replay reads) each driver's run of the transcript must end within SECONDS
+  # mask FIELD   ignore that JSON field only in this transcript (for example, a wall-clock `ms`)
+  # ignore METHOD  ignore notifications with this method only in this transcript
 
 The C++ JsonRpc writes the client lines when OSCAIRN_TRANSCRIPT names a file; the host lines come from
 the host (oscairn-replay). Two transcripts are equal when they have the same lines in the same order:
@@ -198,8 +207,10 @@ def fresh(key, value):
     return key in FRESH and isinstance(value, str) and len(value) == 16 and all(c in '0123456789abcdef' for c in value)
 
 
-def canonical(value, audio, names, render=False, messages=False):
+def canonical(value, audio, names, render=False, messages=False, masked=None):
     """A value equal for equal JSON: objects as sorted pairs (duplicates kept), types tagged."""
+    if masked is None:
+        masked = MASKED
     if isinstance(value, Pairs):
         members = [(k, v) for k, v in value]
         keys = [k for k, _ in members]
@@ -208,17 +219,17 @@ def canonical(value, audio, names, render=False, messages=False):
                        for k, v in members]
         out = []
         for k, v in members:
-            if k in MASKED or (k == 'platform' and not audio) or (render and k in MACHINE and not audio):
+            if k in masked or (k == 'platform' and not audio) or (render and k in MACHINE and not audio):
                 out.append((k, ('masked',)))
             elif k in RENAMED and not isinstance(v, (Pairs, list)):
                 out.append((k, ('renamed', names.setdefault((k, v), len(names)))))
             elif fresh(k, v):  # by value alone: a revision's parent is the revision before
                 out.append((k, ('renamed', names.setdefault(('fresh', v), len(names)))))
             else:
-                out.append((k, canonical(v, audio, names, render, messages)))
+                out.append((k, canonical(v, audio, names, render, messages, masked)))
         return ('object', tuple(sorted(out, key=lambda kv: kv[0])))
     if isinstance(value, list):
-        return ('array', tuple(canonical(v, audio, names, render, messages) for v in value))
+        return ('array', tuple(canonical(v, audio, names, render, messages, masked) for v in value))
     if isinstance(value, bool):
         return ('bool', value)
     if value is None:
@@ -230,12 +241,12 @@ def canonical(value, audio, names, render=False, messages=False):
     return ('string', value)
 
 
-def parse(payload, audio, names, render, messages=False):
+def parse(payload, audio, names, render, messages=False, masked=None):
     try:
         value = json.loads(payload.decode('utf-8'), object_pairs_hook=Pairs, parse_float=Decimal, parse_int=Decimal)
     except (ValueError, UnicodeDecodeError):
         return ('raw', payload)
-    return canonical(value, audio, names, render, messages)
+    return canonical(value, audio, names, render, messages, masked)
 
 
 def over_socket(events):
@@ -250,11 +261,23 @@ def over_socket(events):
 def compare(expected, got, audio=False, limit=5, socket=False, messages=False):
     """The differences between two transcripts' lines, as text; empty when equal."""
     lines, numbers = unroll(expected)
+    ignored = {line.split()[2].decode() for line in lines if line.startswith(b'# ignore ') and len(line.split()) == 3}
     a, b = events(normalize(lines), numbers), events(normalize(got))
     if socket:
         a, b = over_socket(a), over_socket(b)
+    def ignored_event(event):
+        if event[2] != b'<' or not ignored:
+            return False
+        try:
+            method = json.loads(event[3]).get('method')
+        except (ValueError, AttributeError):
+            return False
+        return method in ignored
+    a = [event for event in a if not ignored_event(event)]
+    b = [event for event in b if not ignored_event(event)]
     out = []
     names = ({}, {})
+    masked = {line.split()[2].decode() for line in lines if line.startswith(b'# mask ') and len(line.split()) == 3}
     for i in range(max(len(a), len(b))):
         if i >= len(a) or i >= len(b):
             extra = (b if i >= len(a) else a)[i]
@@ -266,7 +289,8 @@ def compare(expected, got, audio=False, limit=5, socket=False, messages=False):
             break  # the two have gone different ways: what follows is not comparable
         if x[2] == b'<':
             render = x[4].startswith(b'render ') or x[4].startswith(b'files ')  # hashes of audio or of files: only between runs
-            u, v = parse(x[3], audio, names[0], render, messages), parse(y[3], audio, names[1], render, messages)
+            u = parse(x[3], audio, names[0], render, messages, masked)
+            v = parse(y[3], audio, names[1], render, messages, masked)
             if u != v:
                 out.append(f'line {x[0]}: answered differently at {where(u, v)}\n   expected {show(x)}\n        got {show(y)}')
                 if len(out) >= limit:
@@ -380,6 +404,16 @@ def fill(transcript, got):
     """The transcript with the answers the driver gave (got) in place of its own."""
     lines, numbers = unroll(transcript)
     out = [line for line in normalize(got) if not ignored(line)]
+    ignored_methods = {line.split()[2].decode() for line in lines if line.startswith(b'# ignore ') and len(line.split()) == 3}
+    def ignored_output(line):
+        if tag(line) != b'<':
+            return False
+        try:
+            method = json.loads(line[line.find(b'<') + 2:]).get('method')
+        except (ValueError, AttributeError):
+            return False
+        return method in ignored_methods
+    out = [line for line in out if not ignored_output(line)]
     answers, j = {}, 0
     for line, number in zip(normalize(lines), numbers):
         if ignored(line) or tag(line) == b'<':
@@ -387,25 +421,42 @@ def fill(transcript, got):
         if j >= len(out) or out[j] != line:
             raise ValueError(f'line {number}: the driver went another way: {out[j][:200] if j < len(out) else b"(nothing)"}')
         j += 1
-        if j < len(out) and tag(out[j]) == b'<':
-            answers.setdefault(number, []).append(out[j])
+        replies = []
+        while j < len(out) and tag(out[j]) == b'<':
+            replies.append(out[j])
             j += 1
+        answers.setdefault(number, []).append(replies)
     if j < len(out):
         raise ValueError(f'the driver wrote more than the transcript asks: {out[j][:200]}')
+    masked = {line.split()[2].decode() for line in transcript if line.startswith(b'# mask ') and len(line.split()) == 3}
     def same(x, y, audio):
-        return parse(x[x.find(b'<') + 2:], audio, {}, True) == parse(y[y.find(b'<') + 2:], audio, {}, True)
+        return parse(x[x.find(b'<') + 2:], audio, {}, True, masked=masked) == parse(y[y.find(b'<') + 2:], audio, {}, True, masked=masked)
+    old_answers = {}
+    previous = None
+    for number, line in enumerate(transcript, 1):
+        if ignored(line):
+            continue
+        if tag(line) == b'<':
+            if previous is not None:
+                old_answers.setdefault(previous, []).append(line)
+        else:
+            previous = number
     result = []
     for number, line in enumerate(transcript, 1):
         if not ignored(line) and tag(line) == b'<':
             continue
         result.append(line)
-        if number in answers:
-            first = answers[number][0]
-            for other in answers[number][1:]:
-                if not same(first, other, False):
-                    raise ValueError(f'line {number}: answered differently within its repeat: {first[:200]} then {other[:200]}')
-            old = transcript[number] if number < len(transcript) and tag(transcript[number]) == b'<' else None
-            result.append(old if old is not None and same(old, first, True) else first)  # an answer equal but for a clock's value stays as it was
+        if number not in answers:
+            continue
+        sequences = answers[number]
+        first = sequences[0]
+        for other in sequences[1:]:
+            if len(first) != len(other) or any(not same(x, y, False) for x, y in zip(first, other)):
+                raise ValueError(f'line {number}: answered differently within its repeat')
+        old = old_answers.get(number, [])
+        for i, reply in enumerate(first):
+            previous = old[i] if i < len(old) else None
+            result.append(previous if previous is not None and same(previous, reply, True) else reply)
     return result
 
 
@@ -483,6 +534,16 @@ def self_test():
     for name, lines in differ.items():
         if not compare(base, lines):
             failures.append(f'{name}: should differ, compared equal')
+    timed = [b'# mask ms', b'> {}', b'< {"ms":1}']
+    if compare(timed, [timed[0], timed[1], b'< {"ms":2}']):
+        failures.append('a transcript-local ms mask: should compare equal')
+    if not compare(timed[1:], [timed[1], b'< {"ms":2}']):
+        failures.append('ms without its mask: should differ, compared equal')
+    ping = [b'< {"jsonrpc":"2.0","method":"apps.ping","params":{"ping":1}}', b'< {"jsonrpc":"2.0","method":"apps.ping","params":{"ping":2}}']
+    if compare([b'# ignore apps.ping', ping[0]], [b'# ignore apps.ping', ping[1]]):
+        failures.append('an ignored app heartbeat: should compare equal')
+    if not compare([ping[0]], [ping[1]]):
+        failures.append('an app heartbeat without its ignore: should differ, compared equal')
     unix = [b'! fixture synth /build/a.clap', b'> {}', b'< {"path":"/build/a.clap"}']
     windows = [b'! fixture synth D:/a/b.clap', b'> {}', b'< {"path":"\\\\?\\D:\\a\\b.clap"}']
     if d := compare(unix, windows):
@@ -538,9 +599,22 @@ def self_test():
         failures.append('bless: a repeat answered differently was taken')
     except ValueError:
         pass
+    try:
+        multi = [b'> {}', b'< {"id":1}', b'< {"id":2}']
+        if fill(multi, multi) != multi:
+            failures.append('bless: multiple replies to one request were not kept')
+    except ValueError as e:
+        failures.append(f'bless multiple replies: {e}')
+    try:
+        ignored = [b'# ignore apps.ping', b'> {}', b'< {"id":1}']
+        got = [b'> {}', b'< {"jsonrpc":"2.0","method":"apps.ping","params":{"ping":1}}', b'< {"id":1}']
+        if fill(ignored, got) != ignored:
+            failures.append('bless: an ignored notification displaced an answer')
+    except ValueError as e:
+        failures.append(f'bless ignored notification: {e}')
     for f in failures:
         print('FAIL: ' + f)
-    print(f'{len(same) + len(differ) + 13 - len(failures)} of {len(same) + len(differ) + 13} comparison checks pass')
+    print(f'{len(same) + len(differ) + 19 - len(failures)} of {len(same) + len(differ) + 19} comparison checks pass')
     return 1 if failures else 0
 
 

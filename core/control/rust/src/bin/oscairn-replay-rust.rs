@@ -14,6 +14,10 @@ use oscairn_control::session::{ControlGroup, ControlInput, ControlInputKind, End
 use oscairn_engine_core::Event;
 use oscairn_control::{transcript::mark, JsonRpc, LocalServer, Session};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -103,6 +107,36 @@ fn claim(session: &mut Session, data: &Path, format: &str, id: &str, from: &str,
     Ok(())
 }
 
+struct AsyncState {
+    pending: Vec<Vec<u8>>,
+    replies: Vec<String>,
+    count: usize,
+    stream: Option<Stream>,
+    error: Option<String>,
+}
+
+struct AsyncRun {
+    client: u32,
+    state: Arc<Mutex<AsyncState>>,
+    ready: Arc<Condvar>,
+    sent: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    poll_generation: Arc<AtomicU64>,
+    session: Arc<Mutex<Session>>,
+    server: Arc<Mutex<LocalServer>>,
+    client_thread: Option<JoinHandle<()>>,
+    grace: bool,
+}
+
+fn async_lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn response_line(line: &str) -> bool {
+    line.starts_with("{\"jsonrpc\":\"2.0\",\"id\":")
+}
+
 /// A client in --socket mode: its connection (none once the server closed it), or an app's, restricted, in process.
 enum Connection {
     Socket(Option<Stream>),
@@ -152,6 +186,8 @@ struct Replay {
     clients: BTreeMap<u32, JsonRpc>,
     sockets: Option<Sockets>,
     live: bool,
+    manual: bool, // concurrent replay records client lines itself
+    async_run: Option<AsyncRun>,
     repeat: Option<(u32, Vec<Vec<u8>>)>, // "! repeat N" until "! end"
     app_clients: std::collections::BTreeSet<u32>,
     inputs: Vec<MidiEndpoint>, // the host's MIDI inputs, as "! input" lines gave them
@@ -169,6 +205,11 @@ fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
 }
 
 impl Replay {
+    fn record(&self, client: u32, tag: u8, text: &[u8]) {
+        if self.manual {
+            oscairn_control::transcript::record_manual(client, tag, text);
+        }
+    }
     fn answer(&self, line: &str) {
         if self.live {
             let mut out = std::io::stdout().lock();
@@ -274,6 +315,11 @@ impl Replay {
         let rest = text.get(at + 2..).unwrap_or_default();
         match tag {
             b'<' => return Ok(()), // what was answered then; replay.py compares
+            b'>' if self.async_run.as_ref().is_some_and(|run| run.client == n) => {
+                let message = self.expand(rest, true);
+                self.queue_async(n, &message)?;
+                return Ok(());
+            }
             b'>' if self.sockets.is_some() => {
                 let message = self.expand(rest, true);
                 for reply in self.over_socket(n, &message)? {
@@ -283,9 +329,11 @@ impl Replay {
             }
             b'>' => {
                 let message = self.expand(rest, true);
+                self.record(n, b'>', &message);
                 let (session, client) = self.client(n)?;
-                let reply = client.dispatch(session, &message).unwrap_or_default();
-                self.answer(&reply);
+                let reply = client.dispatch(session, &message);
+                self.record(n, b'<', reply.as_deref().unwrap_or_default().as_bytes());
+                self.answer(reply.as_deref().unwrap_or_default());
                 return Ok(());
             }
             b'!' => {}
@@ -294,7 +342,35 @@ impl Replay {
         let rest = String::from_utf8_lossy(rest).into_owned();
         let mut words = rest.split_whitespace();
         match words.next().unwrap_or_default() {
+            "manual" => {
+                if self.manual {
+                    return Err("manual recording already enabled".into());
+                }
+                self.manual = true;
+                std::env::set_var("OSCAIRN_REPLAY_MANUAL", "1");
+                mark(text);
+            }
             "poll" if self.socket_client(n) => {} // the server polls each connection at its own ticks; replay.py leaves these out
+            "async" => {
+                let count = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
+                if count == 0 {
+                    return Err("async COUNT, COUNT at least 1".into());
+                }
+                mark(text);
+                self.start_async(n, count)?;
+            }
+            "wait" => {
+                mark(text);
+                self.finish_async(n)?;
+            }
+            "socket" => {
+                self.ensure_socket()?;
+                self.clients.remove(&n);
+                if let Some(sockets) = self.sockets.as_mut() {
+                    sockets.clients.remove(&n);
+                }
+                mark(text);
+            }
             "restrict" if self.sockets.is_some() => {
                 let bits = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
                 let app_client = self.app_clients.contains(&n);
@@ -615,6 +691,33 @@ impl Replay {
                 }
                 mark(format!("! {line}").as_bytes());
             }
+            "touch" => {
+                let raw = String::from_utf8_lossy(text.get(2..).unwrap_or_default()).into_owned();
+                let fields: Vec<&str> = raw.split_ascii_whitespace().collect();
+                let [verb, file] = fields.as_slice() else { return Err("touch FILE".into()) };
+                if *verb != "touch" {
+                    return Err("touch FILE".into());
+                }
+                let line = String::from_utf8_lossy(&self.expand(file.as_bytes(), false)).into_owned();
+                std::fs::write(&line, b"").map_err(|e| format!("cannot create {line}: {e}"))?;
+                mark(format!("! touch {line}").as_bytes());
+            }
+            "remove-tree" => {
+                let raw = String::from_utf8_lossy(text.get(2..).unwrap_or_default()).into_owned();
+                let fields: Vec<&str> = raw.split_ascii_whitespace().collect();
+                let [verb, file] = fields.as_slice() else { return Err("remove-tree FOLDER".into()) };
+                if *verb != "remove-tree" {
+                    return Err("remove-tree FOLDER".into());
+                }
+                let line = String::from_utf8_lossy(&self.expand(file.as_bytes(), false)).into_owned();
+                let path = Path::new(&line);
+                if path.is_dir() {
+                    std::fs::remove_dir_all(path).map_err(|e| format!("cannot remove {line}: {e}"))?;
+                } else {
+                    std::fs::remove_file(path).map_err(|e| format!("cannot remove {line}: {e}"))?;
+                }
+                mark(format!("! remove-tree {line}").as_bytes());
+            }
             "replace" | "remove" => {
                 // A saved file damaged, or gone (replay.cpp's replace and remove).
                 let line = String::from_utf8_lossy(&self.expand(text.get(2..).unwrap_or_default(), false)).into_owned();
@@ -697,7 +800,8 @@ impl Replay {
 
 impl Replay {
     fn app(&mut self, host: u32, client: u32) -> Result<(), String> {
-        let sockets = self.sockets.as_mut().ok_or("! app needs --socket")?;
+        self.ensure_socket()?;
+        let sockets = self.sockets.as_mut().ok_or("! app needs a session")?;
         if host == client || sockets.clients.contains_key(&client) {
             return Err("app client already exists".into());
         }
@@ -720,32 +824,437 @@ impl Replay {
     /// A message to client `n` over its connection, made at its first line; what the server answered. A message past
     /// the transport's line limit closes the connection unanswered, as the transport does with any such line.
     fn over_socket(&mut self, n: u32, message: &[u8]) -> Result<Vec<String>, String> {
-        let session = self.session.as_mut().ok_or("no '! session' line before this one")?;
-        let sockets = self.sockets.as_mut().ok_or("no sockets")?;
-        let path = sockets.path.clone();
-        let connection = match sockets.clients.entry(n) {
-            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(e) => {
-                let socket = local_transport::connect(&path).map_err(|e| format!("connect: {e}"))?;
-                e.insert(Connection::Socket(Some(Stream::with_descriptors(socket, true).map_err(|e| e.to_string())?)))
+        self.prepare_async_send(n)?;
+        self.record(n, b'>', message);
+        if self.async_run.is_some() {
+            return self.over_socket_async(n, message);
+        }
+        let mut empty = false;
+        let replies = {
+            let session = self.session.as_mut().ok_or("no '! session' line before this one")?;
+            let sockets = self.sockets.as_mut().ok_or("no sockets")?;
+            let path = sockets.path.clone();
+            let connection = match sockets.clients.entry(n) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let socket = local_transport::connect(&path).map_err(|e| format!("connect: {e}"))?;
+                    e.insert(Connection::Socket(Some(Stream::with_descriptors(socket, true).map_err(|e| e.to_string())?)))
+                }
+            };
+            match connection {
+                Connection::Local(rpc) => {
+                    let replies: Vec<String> = rpc.dispatch(session, message).into_iter().collect();
+                    empty = replies.is_empty();
+                    Ok(replies)
+                }
+                Connection::Socket(None) => Err(format!("client {n}'s connection was closed by the server")),
+                Connection::Socket(Some(stream)) => {
+                    let replies = Sockets::exchange(&mut sockets.server, session, stream, message)?;
+                    let closed = stream.eof;
+                    if closed {
+                        *connection = Connection::Socket(None);
+                    }
+                    match (message.len() > MAX_MESSAGE_BYTES, closed) {
+                        (true, false) => Err(format!("the server took a line of {} bytes, past its limit", message.len())),
+                        (false, true) => Err(format!("the server closed client {n}'s connection")),
+                        _ => Ok(if replies.is_empty() { vec![String::new()] } else { replies }),
+                    }
+                }
             }
+        }?;
+        for reply in &replies {
+            self.record(n, b'<', reply.as_bytes());
+        }
+        if empty {
+            self.record(n, b'<', b"");
+        }
+        Ok(replies)
+    }
+}
+
+fn exchange_async(stream: &mut Stream, line: &[u8]) -> Result<Vec<String>, String> {
+    stream.queue(line).map_err(|e| e.to_string())?;
+    let wants_reply = String::from_utf8_lossy(line).contains("\"id\"");
+    let deadline = Instant::now() + Duration::from_secs(30); // local_socket.cpp's load-call bound
+    let (mut replies, mut idle) = (Vec::new(), 0);
+    while (if wants_reply { Instant::now() < deadline } else { idle < 3 }) && !stream.eof {
+        let mut got = false;
+        let step = (|| -> std::io::Result<()> {
+            stream.flush()?;
+            while stream.read(MAX_MESSAGE_BYTES * 64)? {
+                got = true;
+            }
+            Ok(())
+        })();
+        if step.is_err() {
+            stream.eof = true;
+        }
+        while let Some(reply) = stream.line() {
+            replies.push(String::from_utf8_lossy(&reply).into_owned());
+        }
+        if wants_reply && replies.iter().any(|line| response_line(line) || line.starts_with('[')) {
+            break;
+        }
+        idle = if got || !stream.output.is_empty() { 0 } else { idle + 1 };
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if wants_reply && replies.is_empty() && !stream.eof && Instant::now() >= deadline {
+        return Err("timed out waiting for the asynchronous server's reply".into());
+    }
+    if replies.is_empty() {
+        replies.push(String::new());
+    }
+    Ok(replies)
+}
+
+impl Replay {
+    fn ensure_socket(&mut self) -> Result<(), String> {
+        if self.sockets.is_some() {
+            return Ok(());
+        }
+        if self.async_run.is_some() {
+            return Err("cannot change the socket during asynchronous replay".into());
+        }
+        if self.session.is_none() {
+            return Err("socket needs a session".into());
+        }
+        let data = self.fixtures.get("data").ok_or("no data folder")?.clone();
+        let folder = Path::new(&data).join("socket");
+        local_transport::make_private_directory(&folder).map_err(|e| e.to_string())?;
+        let path = folder.join("c.sock");
+        let mut server = LocalServer::new();
+        server.listen(&path).map_err(|e| e.to_string())?;
+        self.sockets = Some(Sockets { server, path, clients: BTreeMap::new() });
+        Ok(())
+    }
+
+    fn start_async(&mut self, n: u32, count: usize) -> Result<(), String> {
+        self.ensure_socket()?;
+        if self.async_run.is_some() || count == 0 {
+            return Err("async needs one socket session and a positive response count".into());
+        }
+        let session = self.session.take().ok_or("async needs a session")?;
+        let sockets = self.sockets.as_mut().ok_or("async needs --socket")?;
+        let path = sockets.path.clone();
+        let existing = sockets.clients.contains_key(&n);
+        let stream = if existing {
+            match sockets.clients.get_mut(&n) {
+                Some(Connection::Socket(slot)) => slot.take(),
+                _ => None,
+            }
+        } else {
+            None
         };
-        match connection {
-            Connection::Local(rpc) => Ok(rpc.dispatch(session, message).into_iter().collect()),
-            Connection::Socket(None) => Err(format!("client {n}'s connection was closed by the server")),
-            Connection::Socket(Some(stream)) => {
-                let replies = Sockets::exchange(&mut sockets.server, session, stream, message)?;
-                let closed = stream.eof;
-                if closed {
-                    *connection = Connection::Socket(None);
+        let stream = match stream {
+            Some(stream) => stream,
+            None if !existing => {
+                let socket = local_transport::connect(&path).map_err(|e| format!("connect: {e}"))?;
+                Stream::with_descriptors(socket, true).map_err(|e| e.to_string())?
+            }
+            None => return Err("asynchronous client is closed".into()),
+        };
+        let server = std::mem::replace(&mut sockets.server, LocalServer::new());
+        let state = Arc::new(Mutex::new(AsyncState {
+            pending: Vec::new(),
+            replies: Vec::new(),
+            count,
+            stream: Some(stream),
+            error: None,
+        }));
+        let ready = Arc::new(Condvar::new());
+        let sent = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let poll_generation = Arc::new(AtomicU64::new(0));
+        let sent_generation = Arc::new(AtomicU64::new(0));
+        let (client_state, client_ready) = (state.clone(), ready.clone());
+        let (client_sent, client_done) = (sent.clone(), done.clone());
+        let (client_poll, client_sent_generation) = (poll_generation.clone(), sent_generation.clone());
+        let client_thread = std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let pending = {
+                    let mut state = async_lock(&client_state);
+                    while state.pending.len() < count && !client_done.load(Ordering::Acquire) {
+                        state = client_ready.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
+                    if client_done.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    state.pending.clone()
+                };
+                {
+                    let mut state = async_lock(&client_state);
+                    let stream = state.stream.as_mut().ok_or("asynchronous client is closed")?;
+                    for line in &pending {
+                        stream.queue(line).map_err(|e| e.to_string())?;
+                    }
+                    while !stream.output.is_empty() {
+                        stream.flush().map_err(|e| e.to_string())?;
+                    }
                 }
-                match (message.len() > MAX_MESSAGE_BYTES, closed) {
-                    (true, false) => Err(format!("the server took a line of {} bytes, past its limit", message.len())),
-                    (false, true) => Err(format!("the server closed client {n}'s connection")),
-                    _ => Ok(if replies.is_empty() { vec![String::new()] } else { replies }),
+                client_sent_generation.store(client_poll.load(Ordering::Acquire), Ordering::Release);
+                client_sent.store(true, Ordering::Release);
+                let mut responses = 0;
+                while responses < count && !client_done.load(Ordering::Acquire) {
+                    let got = {
+                        let mut got = false;
+                        let mut lines = Vec::new();
+                        let mut state = async_lock(&client_state);
+                        {
+                            let stream = state.stream.as_mut().ok_or("asynchronous client is closed")?;
+                            while let Some(line) = stream.line() {
+                                let line = String::from_utf8_lossy(&line).into_owned();
+                                if response_line(&line) {
+                                    responses += 1;
+                                }
+                                lines.push(line);
+                                got = true;
+                            }
+                            if !got && stream.read(MAX_MESSAGE_BYTES * 64).map_err(|e| e.to_string())? {
+                                got = true;
+                            }
+                        }
+                        state.replies.extend(lines);
+                        got
+                    };
+                    if !got {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 }
+                let mut state = async_lock(&client_state);
+                if responses < count && state.error.is_none() {
+                    state.error = Some("asynchronous client ended before all replies".into());
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                async_lock(&client_state).error = Some(error);
+            }
+            client_done.store(true, Ordering::Release);
+            client_ready.notify_all();
+        });
+        self.async_run = Some(AsyncRun {
+            client: n,
+            state,
+            ready,
+            sent,
+            done,
+            stop,
+            poll_generation,
+            session: Arc::new(Mutex::new(session)),
+            server: Arc::new(Mutex::new(server)),
+            client_thread: Some(client_thread),
+            grace: false,
+        });
+        Ok(())
+    }
+
+    fn run_async_block(&mut self, block: Vec<Vec<u8>>) -> Result<(), String> {
+        let (session, server, poll_generation, stop, done) = {
+            let run = self.async_run.as_ref().ok_or("async block without async")?;
+            (run.session.clone(), run.server.clone(), run.poll_generation.clone(), run.stop.clone(), run.done.clone())
+        };
+        let driver_done = Arc::new(AtomicBool::new(false));
+        let driver_error = Arc::new(Mutex::new(None::<String>));
+        let mut driver = std::mem::take(self);
+        let done_for_driver = driver_done.clone();
+        let error_for_driver = driver_error.clone();
+        struct DoneGuard(Arc<AtomicBool>);
+        impl Drop for DoneGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
             }
         }
+        let handle = std::thread::spawn(move || {
+            let _guard = DoneGuard(done_for_driver);
+            let mut result = Ok(());
+            for line in block {
+                if let Err(error) = driver.line(&line) {
+                    result = Err(error);
+                    break;
+                }
+            }
+            driver.cancel_async();
+            if let Err(error) = result {
+                *async_lock(&error_for_driver) = Some(error);
+            }
+            driver
+        });
+        let mut control_error = None;
+        while !driver_done.load(Ordering::Acquire) {
+            poll_generation.fetch_add(1, Ordering::AcqRel);
+            if control_error.is_none() {
+                let result = {
+                    let mut session = async_lock(&session);
+                    let mut server = async_lock(&server);
+                    server.poll(&mut session, 0);
+                    session.service().map_err(|e| e.to_string())
+                };
+                if let Err(error) = result {
+                    control_error = Some(error);
+                    stop.store(true, Ordering::Release);
+                    done.store(true, Ordering::Release);
+                }
+            }
+            if !driver_done.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let mut driver = handle.join().map_err(|_| "asynchronous driver thread panicked".to_owned())?;
+        let driver_error = async_lock(&driver_error).take();
+        if let Some(error) = driver_error {
+            control_error.get_or_insert(error);
+        }
+        let session = Arc::try_unwrap(session)
+            .map_err(|_| "asynchronous session is still shared".to_owned())?
+            .into_inner()
+            .map_err(|_| "session lock poisoned".to_owned())?;
+        let server = Arc::try_unwrap(server)
+            .map_err(|_| "asynchronous server is still shared".to_owned())?
+            .into_inner()
+            .map_err(|_| "server lock poisoned".to_owned())?;
+        driver.session = Some(session);
+        if let Some(sockets) = driver.sockets.as_mut() {
+            sockets.server = server;
+        }
+        *self = driver;
+        if let Some(error) = control_error {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn queue_async(&mut self, n: u32, message: &[u8]) -> Result<(), String> {
+        if self.async_run.as_ref().is_none_or(|run| run.client != n) {
+            return Err("request is not for the asynchronous client".into());
+        }
+        self.record(n, b'>', message);
+        let run = self.async_run.as_ref().ok_or("no asynchronous client")?;
+        let mut state = async_lock(&run.state);
+        if state.pending.len() >= state.count {
+            return Err("too many asynchronous requests".into());
+        }
+        state.pending.push(message.to_vec());
+        if state.pending.len() == state.count {
+            run.ready.notify_one();
+        }
+        Ok(())
+    }
+
+    fn prepare_async_send(&mut self, n: u32) -> Result<(), String> {
+        if self.async_run.as_ref().is_none_or(|run| run.client == n) {
+            return Ok(());
+        }
+        {
+            let run = self.async_run.as_ref().ok_or("no asynchronous client")?;
+            let state = async_lock(&run.state);
+            if state.pending.len() < state.count {
+                return Err("queue every asynchronous request before another client".into());
+            }
+        }
+        let run = self.async_run.as_mut().ok_or("no asynchronous client")?;
+        if run.done.load(Ordering::Acquire) && !run.sent.load(Ordering::Acquire) {
+            return Err("asynchronous client failed before sending".into());
+        }
+        while run.poll_generation.load(Ordering::Acquire) == 0 {
+            std::thread::yield_now();
+        }
+        if !run.grace {
+            std::thread::sleep(Duration::from_millis(50)); // rust/tests/slow_load.rs starts watchers past TAKEOVER
+            run.grace = true;
+        }
+        Ok(())
+    }
+}
+
+impl Replay {
+
+    fn finish_async(&mut self, n: u32) -> Result<(), String> {
+        if self.async_run.as_ref().is_none_or(|run| run.client != n) {
+            return Err("wait is not for the asynchronous client".into());
+        }
+        {
+            let run = self.async_run.as_ref().ok_or("no asynchronous client")?;
+            let state = async_lock(&run.state);
+            if state.pending.len() < state.count {
+                return Err("wait before every asynchronous request was queued".into());
+            }
+        }
+        let mut run = self.async_run.take().ok_or("no asynchronous client")?;
+        run.stop.store(true, Ordering::Release);
+        if let Some(handle) = run.client_thread.take() {
+            handle.join().map_err(|_| "asynchronous client thread panicked".to_owned())?;
+        }
+        let (stream, error, replies) = {
+            let mut state = async_lock(&run.state);
+            let mut lines = Vec::new();
+            if let Some(stream) = state.stream.as_mut() {
+                while stream.read(MAX_MESSAGE_BYTES * 64).map_err(|e| e.to_string())? {}
+                while let Some(line) = stream.line() {
+                    lines.push(String::from_utf8_lossy(&line).into_owned());
+                }
+            }
+            state.replies.extend(lines);
+            (state.stream.take(), state.error.clone(), std::mem::take(&mut state.replies))
+        };
+        if let Some(sockets) = self.sockets.as_mut() {
+            sockets.clients.insert(n, Connection::Socket(stream));
+        }
+        for reply in &replies {
+            self.record(n, b'<', reply.as_bytes());
+        }
+        if let Some(error) = error {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn cancel_async(&mut self) {
+        if let Some(run) = self.async_run.as_mut() {
+            run.stop.store(true, Ordering::Release);
+            run.done.store(true, Ordering::Release);
+            run.ready.notify_all();
+            if let Some(handle) = run.client_thread.take() {
+                let _ = handle.join();
+            }
+        }
+        self.async_run = None;
+    }
+
+    fn over_socket_async(&mut self, n: u32, message: &[u8]) -> Result<Vec<String>, String> {
+        let replies = {
+            let sockets = self.sockets.as_mut().ok_or("no sockets")?;
+            let path = sockets.path.clone();
+            let connection = match sockets.clients.entry(n) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let socket = local_transport::connect(&path).map_err(|e| format!("connect: {e}"))?;
+                    e.insert(Connection::Socket(Some(Stream::with_descriptors(socket, true).map_err(|e| e.to_string())?)))
+                }
+            };
+            match connection {
+                Connection::Socket(Some(stream)) => {
+                    let replies = exchange_async(stream, message)?;
+                    let closed = stream.eof;
+                    if closed {
+                        *connection = Connection::Socket(None);
+                    }
+                    match (message.len() > MAX_MESSAGE_BYTES, closed) {
+                        (true, false) => Err(format!("the server took a line of {} bytes, past its limit", message.len())),
+                        (false, true) => Err(format!("the server closed client {n}'s connection")),
+                        _ => Ok(replies),
+                    }
+                }
+                Connection::Socket(None) => Err(format!("client {n}'s connection was closed by the server")),
+                Connection::Local(_) => Err("a direct client cannot run during asynchronous replay".into()),
+            }
+        }?;
+        for reply in &replies {
+            self.record(n, b'<', reply.as_bytes());
+        }
+        Ok(replies)
     }
 }
 
@@ -811,11 +1320,58 @@ fn run() -> i32 {
             }
         }
     };
+    let directive = |text: &[u8]| -> Option<(u32, String)> {
+        let at = text.iter().take_while(|c| c.is_ascii_digit()).count();
+        if text.get(at) != Some(&b'!') {
+            return None;
+        }
+        let client = if at == 0 {
+            1
+        } else {
+            std::str::from_utf8(text.get(..at)?).ok()?.parse().ok()?
+        };
+        let rest = String::from_utf8_lossy(text.get(at + 2..).unwrap_or_default());
+        Some((client, rest.split_whitespace().next()?.to_owned()))
+    };
+    let mut lines = input.split(b'\n').enumerate();
     let mut status = 0;
-    for (number, text) in input.split(b'\n').enumerate() {
+    while let Some((number, text)) = lines.next() {
         let Ok(text) = text else { break };
-        if let Err(e) = r.line(&text) {
-            eprintln!("{from}:{}: {e}", number + 1);
+        let mut line_number = number + 1;
+        let result = (|| -> Result<(), String> {
+            let async_client = directive(&text).and_then(|(client, word)| (word == "async").then_some(client));
+            if let Some(client) = async_client {
+                r.line(&text)?;
+                let mut block = Vec::new();
+                let mut waited = false;
+                for (next_number, next_text) in lines.by_ref() {
+                    line_number = next_number + 1;
+                    let next_text = next_text.map_err(|_| "input read failed".to_owned())?;
+                    let is_wait = directive(&next_text).is_some_and(|(other, word)| word == "wait" && other == client);
+                    if is_wait {
+                        block.push(next_text);
+                        waited = true;
+                        break;
+                    }
+                    let request_at = next_text.iter().take_while(|c| c.is_ascii_digit()).count();
+                    let is_request = next_text.get(request_at).is_some_and(|c| *c == b'>' || *c == b'<');
+                    let is_comment = next_text.is_empty() || next_text.first() == Some(&b'#');
+                    if !is_request && !is_comment {
+                        return Err("async block allows only client lines and wait".into());
+                    }
+                    block.push(next_text);
+                }
+                if !waited {
+                    return Err("async without wait".into());
+                }
+                r.run_async_block(block)?;
+            } else {
+                r.line(&text)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            eprintln!("{from}:{line_number}: {e}");
             status = 1;
             break;
         }
@@ -824,6 +1380,7 @@ fn run() -> i32 {
         eprintln!("{from}: ! repeat without ! end");
         status = 1;
     }
+    r.cancel_async();
     r.clients.clear();
     r.sockets = None;
     r.audio = None;

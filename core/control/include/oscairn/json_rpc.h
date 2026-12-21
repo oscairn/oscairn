@@ -28,7 +28,12 @@ namespace oscairn
     /// in the process writes its requests, responses, notifications and restrictions there in order,
     /// and the host adds with mark() what it did between them (a render, its fixtures). The format
     /// and the replay that compares two transcripts: core/control/tests/replay.py.
-    namespace transcript { void mark( std::string_view line ); }
+    namespace transcript
+    {
+        void mark( std::string_view line );
+        // Replay's concurrent mode records client lines itself, in transcript order.
+        void record_manual( uint32_t client, char tag, std::string_view text );
+    }
 
     /// Transport-independent JSON-RPC adapter. Call only on Control's thread, never
     /// from audio. No I/O (but the transcript, when on) or threads; one complete JSON document per dispatch call.

@@ -36,6 +36,9 @@ fn lock() -> std::sync::MutexGuard<'static, Recorder> {
 
 /// Whether a transcript is being written.
 pub fn recording() -> bool {
+    if std::env::var_os("OSCAIRN_REPLAY_MANUAL").is_some() {
+        return false; // the replay driver records client lines itself
+    }
     lock().file.is_some()
 }
 
@@ -46,12 +49,26 @@ pub fn mark(line: &[u8]) {
 
 /// A client's line: its number (from its first line, left out for the first), the tag, a space and the text.
 pub fn record(client: &mut u32, tag: u8, text: &[u8]) {
+    if std::env::var_os("OSCAIRN_REPLAY_MANUAL").is_some() {
+        return; // concurrent replay records these itself, in transcript order
+    }
     let mut r = lock();
     if *client == 0 {
         r.clients += 1;
         *client = r.clients;
     }
     let mut prefix = if *client > 1 { client.to_string().into_bytes() } else { Vec::new() };
+    prefix.push(tag);
+    if !text.is_empty() {
+        prefix.push(b' ');
+    }
+    write(&mut r, &prefix, text);
+}
+
+/// A client's line with an explicit number, for the replay driver's concurrent mode.
+pub fn record_manual(client: u32, tag: u8, text: &[u8]) {
+    let mut r = lock();
+    let mut prefix = if client > 1 { client.to_string().into_bytes() } else { Vec::new() };
     prefix.push(tag);
     if !text.is_empty() {
         prefix.push(b' ');

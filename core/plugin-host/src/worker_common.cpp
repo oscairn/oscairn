@@ -48,7 +48,7 @@ namespace oscairn::worker
             if(ns >= 2'000'000)
                 os_sync_wait_on_address_with_timeout(&word, value, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, ns - 1'000'000);
             else
-                relax(); // the outer loop spins the final millisecond, as sys_windows.rs does
+                relax(); // short waits spin in the outer loop, as sys_windows.rs does
 #else
             timespec t{time_t(ns / 1000000000u), long(ns % 1000000000u)};
             syscall(SYS_futex, reinterpret_cast<uint32_t*>(&word), FUTEX_WAIT, value, &t, nullptr, 0);

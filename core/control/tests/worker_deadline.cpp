@@ -11,8 +11,8 @@
 // of a 2.667 ms period misses none; one taking 5.5 ms misses every block, the callback never
 // running past its deadline; among 1 ms blocks one of 4 ms costs none, one of 5 ms at most one, one of
 // 5.5 ms (past two periods, its worker busy through the next hand-over) at most two.
-// --no-timing (sanitizers, CI's virtual machines) runs the real-time part but checks only that 5.5 ms
-// blocks are lost, which a slow machine cannot hide.
+// --no-timing (sanitizers, CI's virtual machines) runs the real-time part but checks containment; the slow case's
+// upper bounds are checked only when the near case is quiet, as a measured premise.
 //   oscairn-worker-deadline-test WORKER FIXTURE.clap [--no-timing]
 #include <oscairn/session.h>
 #include <oscairn/realtime.h>
@@ -163,20 +163,44 @@ int main(int argc, char** argv)
 
     // The extra block in real time, on the audio thread's priority.
     oscairn::worker::makeRealtime(1e6 * frames / rate, oscairn::worker::priority::engineAudio);
+    // Prefer a run that meets the case's loss premise, then fewer late callbacks, panics and busy blocks, then the
+    // shortest callback. Selecting only by longest can choose a run with more losses and late callbacks.
     const auto fewer = [](const Paced& a, const Paced& b) { return a.silent + uint64_t(a.over) < b.silent + uint64_t(b.over); };
+    const auto near_better = [](const Paced& a, const Paced& b) {
+        if((a.silent == 0) != (b.silent == 0)) return a.silent == 0;
+        if(a.over != b.over) return a.over < b.over;
+        if(a.panics != b.panics) return a.panics < b.panics;
+        if(a.busy != b.busy) return a.busy < b.busy;
+        if(a.silent != b.silent) return a.silent < b.silent;
+        return a.longest < b.longest;
+    };
     setenv("KICK_FIXTURE_WORK_US", "2400", 1);
-    const auto near = bestOf(argv[2], 2000, fewer);
+    const auto near = bestOf(argv[2], 2000, near_better);
     std::printf("extra block, 2.4 ms blocks: silent %llu (busy %llu), callbacks past the period %d, longest %.2f ms, panics %llu\n", (unsigned long long)near.silent,
                 (unsigned long long)near.busy, near.over, near.longest, (unsigned long long)near.panics);
     if(timing) check(near.silent == 0, "the extra block: a 2.4 ms block every 2.667 ms period is never lost: " + std::to_string(near.silent));
     if(timing) check(near.over == 0, "and no callback runs past the period: " + std::to_string(near.over));
     setenv("KICK_FIXTURE_WORK_US", "5500", 1);
-    const auto shorter = [](const Paced& a, const Paced& b) { return a.longest < b.longest; };
-    const auto slow = bestOf(argv[2], 400, shorter);
+    const auto slow_better = [](const Paced& a, const Paced& b) {
+        if((a.silent >= 360) != (b.silent >= 360)) return a.silent >= 360;
+        if(a.over != b.over) return a.over < b.over;
+        if(a.panics != b.panics) return a.panics < b.panics;
+        if(a.busy != b.busy) return a.busy < b.busy;
+        if(a.silent != b.silent) return a.silent > b.silent;
+        return a.longest < b.longest;
+    };
+    const auto slow = bestOf(argv[2], 400, slow_better);
     std::printf("extra block, 5.5 ms blocks: silent %llu of 400, callbacks past the period %d, longest %.2f ms\n", (unsigned long long)slow.silent, slow.over, slow.longest);
     check(slow.silent >= 360, "5.5 ms blocks are lost, nearly every one (the first blocks after a too-slow restart are silent uncounted): " + std::to_string(slow.silent));
-    // Waiting the block out would take 5.5 ms; the slack is for a virtual machine's late timers (a container's ran 1.3 ms past).
-    if(timing) check(slow.longest < 2.667 * (1 - oscairn::worker::mixingReserve) + 2.5, "and no callback waits past its deadline: " + std::to_string(slow.longest) + " ms");
+    check(slow.panics == 0, "no block not rendered is followed by a panic: " + std::to_string(slow.panics));
+    // A quiet near run is the measured premise for these upper bounds, including on CI. The one/two late callbacks
+    // and 1.3 ms are the VM late-timer allowances already recorded for this test; a loaded run without the premise
+    // does not get to pass or fail a timing claim it cannot measure.
+    if(near.silent == 0 && near.over == 0 && near.panics == 0)
+    {
+        check(slow.over <= 2, "a quiet near run bounds the slow case's late callbacks: " + std::to_string(slow.over));
+        check(slow.longest < 2.667 * (1 - oscairn::worker::mixingReserve) + 1.3, "no callback waits beyond the deadline and the VM late-timer allowance: " + std::to_string(slow.longest) + " ms");
+    }
     setenv("KICK_FIXTURE_WORK_US", "1000", 1);
     setenv("KICK_FIXTURE_STALL", "300:3000:0:1", 1); // the 300th block computes 3 ms more: 4 ms
     const auto four = bestOf(argv[2], 600, fewer);

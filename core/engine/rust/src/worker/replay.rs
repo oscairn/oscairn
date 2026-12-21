@@ -513,10 +513,10 @@ impl Replay<'_> {
             }
             // SAFETY: our block.
             let sh = unsafe { &*m.memory.cast::<Shared>() };
-            let until = std::time::Instant::now() + Duration::from_secs(20);
+            let until = sys::steady_ns().saturating_add(Duration::from_secs(20).as_nanos() as i64);
             loop {
                 let done = sh.done.load(Acquire);
-                if done == sequence || c.dead || std::time::Instant::now() > until {
+                if done == sequence || c.dead || sys::steady_ns() > until {
                     break;
                 }
                 sys::wait_shared(&sh.done, done, Duration::from_millis(50), m.event);

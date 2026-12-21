@@ -389,17 +389,27 @@ pub fn page_size() -> usize {
 }
 
 /// Waits while word holds value, up to timeout, for another process's wake (the futex, or the address wait); false when
-/// the time ran out.
-pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration, _: Event) -> bool {
-    let until = steady_ns().saturating_add(timeout.as_nanos().min(i64::MAX as u128) as i64);
+/// the time ran out. The clock and wait are separate arguments so the deadline loop can be tested with a delayed wake.
+fn wait_shared_with(
+    word: &AtomicU32,
+    value: u32,
+    timeout: Duration,
+    mut now: impl FnMut() -> i64,
+    mut wait: impl FnMut(&AtomicU32, u32, u64),
+) -> bool {
+    let until = now().saturating_add(timeout.as_nanos().min(i64::MAX as u128) as i64);
     while word.load(Acquire) == value {
-        let left = until - steady_ns();
+        let left = until - now();
         if left <= 0 {
             return false;
         }
-        wait_on(word, value, left as u64);
+        wait(word, value, left as u64);
     }
     true
+}
+
+pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration, _: Event) -> bool {
+    wait_shared_with(word, value, timeout, steady_ns, wait_on)
 }
 #[cfg(target_os = "linux")]
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
@@ -446,15 +456,19 @@ pub fn timebase() -> (u64, u64) {
     (u64::from(base[0]), u64::from(base[1].max(1)))
 }
 #[cfg(target_os = "macos")]
+const MACOS_WAIT_SLICE_NS: u64 = 200_000; // RFC 0045's default 200 us spin quantum
+#[cfg(target_os = "macos")]
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
-    if ns >= 2_000_000 {
-        // Apple's timeout is nanoseconds. End a millisecond early and spin the rest,
-        // as sys_windows.rs:253-258 does, so the deadline is checked in user space.
+    wait_on_with(ns, |timeout| {
         // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
-        unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), std::mem::size_of::<u32>(), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, ns - 1_000_000) };
-    } else {
-        relax();
-    }
+        unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), std::mem::size_of::<u32>(), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, timeout) };
+    });
+}
+#[cfg(target_os = "macos")]
+fn wait_on_with(ns: u64, wait: impl FnOnce(u64)) {
+    // The continuous user clock advances during sleep while the Mach-absolute kernel timeout does not. Bound every
+    // kernel wait so its wake returns to the user-space deadline check instead of sleeping for the whole remaining time.
+    wait(ns.min(MACOS_WAIT_SLICE_NS).max(1));
 }
 #[cfg(target_os = "macos")]
 pub fn wake(word: &AtomicU32, _: Event) {
@@ -747,5 +761,34 @@ mod tests {
         let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path).unwrap();
         f.set_len(bytes).unwrap();
         f
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sleep_and_a_delayed_wake_do_not_extend_the_deadline() {
+        use std::cell::Cell;
+        let word = std::sync::atomic::AtomicU32::new(1);
+        let continuous = Cell::new(0i64);
+        let calls = Cell::new(0);
+        let slept = Cell::new(false);
+        let result = super::wait_shared_with(
+            &word,
+            1,
+            std::time::Duration::from_millis(20),
+            || continuous.get(),
+            |_, _, ns| {
+                super::wait_on_with(ns, |timeout| {
+                    calls.set(calls.get() + 1);
+                    if !slept.replace(true) {
+                        // CLOCK_MONOTONIC_RAW advances during sleep; the Mach-absolute timeout does not.
+                        continuous.set(continuous.get() + 10_000_000_000);
+                    }
+                    // The kernel wake is one millisecond late after its bounded timeout.
+                    continuous.set(continuous.get() + timeout as i64 + 1_000_000);
+                });
+            },
+        );
+        assert!(!result);
+        assert_eq!(calls.get(), 1);
+        assert!(continuous.get() <= 10_000_000_000 + super::MACOS_WAIT_SLICE_NS as i64 + 1_000_000);
     }
 }

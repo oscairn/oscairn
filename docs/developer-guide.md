@@ -136,10 +136,10 @@ CI: what a slow machine cannot fake, the direction that shows the fault.
 | `control-performance-switch-steps` (`-workers`, `-hosts`) | each claim about the samples the audio thread rendered (a held note's level, a fade's width and largest step): no block in the stretch it reads was lost (`process()` false: a worker kept past its allowance), and every block is rendered, as `render` says, unless the session counted a missed deadline | the fade is never a cut of the audio that was rendered: the engine waits for two rendered blocks after the fade's gain reaches 0 before it takes the instances over; the notices, counts and what stays loaded |
 | `worker-service` | services shown at the interval at first and after a parameter is set, and ticks past it held back once quiet: the ticks came in time to show them | each tick serviced the worker only once due, and always once due, by the clock it ran at (the last service's tick bounds its ask) |
 
-Other tests with a `timing` flag (`guard-*` apart from `deadline`, `worker-timing`, `control-worker-deadline`,
-`worker-extra-block`, `plugin-hosts`, `engine-pump`) still skip their `timing` assertions whole when relaxed, and
-have not yet been given a premise of their own; `worker-wake`, `control-performance-switch` and the local-socket test
-use `relaxed()` to repeat a timed scenario.
+Other tests with a `timing` flag (`guard-*` apart from `deadline`, `worker-timing`, `worker-extra-block`, `plugin-hosts`,
+`engine-pump`) still skip their `timing` assertions whole when relaxed, and have not yet been given a premise of their own;
+`control-worker-deadline` checks the slow case's upper bounds only when its near case is quiet, a measured premise.
+`worker-wake`, `control-performance-switch` and the local-socket test use `relaxed()` to repeat a timed scenario.
 
 #### The engine core's vectors
 

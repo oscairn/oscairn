@@ -8,7 +8,7 @@ sample content is incorporated into Oscairn.
 
 | | Status |
 | --- | --- |
-| **Tier** | Research & Conversion Source (not a host runtime target) |
+| **Tier** | Conversion (a source of sounds; not a host target) |
 | **Audio** | N/A |
 | **MIDI** | N/A on the instrument. A MODX M can control Oscairn over USB, with an estimated [controller profile](../../hosts/common/profiles/modx-m-usb.json) |
 | **Display / UI** | N/A on the instrument. A MODX M panel layout can be shown on a computer |
@@ -17,6 +17,26 @@ sample content is incorporated into Oscairn.
 | **Persistent install** | N/A |
 | **Physically tested** | N/A: not a host target |
 | **Sound / Performance conversion** | 83.5% of active stock synth and drum parts ([by engine](#conversion-by-engine)) |
+
+## Hardware
+
+From Yamaha's specifications for the
+[MONTAGE M](https://europe.yamaha.com/en/musical-instruments/keyboards/products/synthesizers/montagem/specs.html) and
+[MODX M](https://usa.yamaha.com/products/music_production/synthesizers/modxm/specs.html), as of OS v3.0.
+
+| | MONTAGE M | MODX M |
+| --- | --- | --- |
+| **SoC / CPU** | Not published | Not published |
+| **RAM** | Not published | Not published |
+| **Wave memory** | 11.29 GB preset (as 16-bit linear), 3.7 GB user | 11.29 GB preset (as 16-bit linear), 1.9 GB user |
+| **DSP / tone generators** | AWM2, FM-X and AN-X; the chips are not published. Polyphony: 256, 128 and 16 | AWM2, FM-X and AN-X; the chips are not published. Polyphony: 128, 128 and 12 |
+| **Audio I/O** | Main and assignable stereo outputs (balanced), PHONES, A/D INPUT (L/MONO, R) | Main stereo output, PHONES, A/D INPUT (L/MONO, R) |
+| **USB audio** at 44.1 kHz | 6 in, 32 out | 4 in, 10 out |
+| **MIDI / USB** | MIDI IN, OUT and THRU; USB TO HOST, 2 × USB TO DEVICE | MIDI IN and OUT; USB TO HOST, USB TO DEVICE |
+| **Pedals** | 2 foot controllers, 2 foot switches | 2 foot controllers, 2 foot switches |
+| **Display** | 7" color touchscreen (wide VGA) and a 512 × 64 LCD | 7" color touchscreen (wide VGA) |
+| **Keyboard** | 61, 76 or 88 keys; channel aftertouch, polyphonic on the 88 | 61, 76 or 88 keys; no aftertouch |
+| **Controls** | 8 knobs, 8 sliders, 6 display knobs, Super Knob, data dial, 2 wheels, ribbon, 2 assignable switches | 4 knobs, 8 sliders, 6 display knobs, Super Knob, data dial, 2 wheels, 2 assignable switches |
 
 ## Conversion by engine
 

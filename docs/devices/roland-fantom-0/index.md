@@ -18,6 +18,26 @@ the instrument can still start Roland's app.
 | **Physically tested** | Yes: FANTOM-07, System Program Ver. 1.08. Ver. 1.50 has not been run with Oscairn yet; the -06 and -08 have no profile and are untested |
 | **Sound / Performance conversion** | 0%: planned, waiting on the Roland synth plugins and a converter |
 
+## Hardware
+
+Seen on a FANTOM-07, or from [Roland's specifications](https://www.roland.com/global/products/fantom-07/specifications/).
+The three models have the same panel and connectors and differ in their keyboard.
+
+| | FANTOM-0 |
+| --- | --- |
+| **SoC / CPU** | NXP i.MX8M Mini, four Cortex-A53 cores at 1.2 to 1.8 GHz |
+| **RAM** | 992 MiB seen by the kernel, 320 MiB of it a pool the GPU and display draw from |
+| **Storage** | Internal eMMC; about 25 GB was free on the unit surveyed |
+| **DSP** | Roland's own BMC chips make the stock synth voices and the main mix. Oscairn's plugins run on the CPU and send their audio to these chips |
+| **Audio I/O** | MAIN OUT (L/MONO, R), SUB OUT (L/MONO, R, and stereo mini), PHONES; mic input and line inputs (L/MONO, R) |
+| **MIDI / USB** | MIDI IN and OUT, USB COMPUTER (audio and MIDI), USB MEMORY, External Device port |
+| **Pedals** | HOLD, CTRL1, CTRL2 |
+| **Display** | 5.5" color touchscreen, 1280 × 720 |
+| **Keyboard** | 61 (-06), 76 (-07) or 88 keys (-08); velocity, no aftertouch on the -07 |
+| **Controls** | 8 knobs, 8 sliders, 6 function knobs, CUTOFF and RESONANCE, VALUE dial, 16 pads, pitch/mod lever, 2 wheels, S1 and S2, buttons |
+
+What of this Oscairn uses today is in the matrix above.
+
 ## Guide
 
 [Running Oscairn on a Roland FANTOM-0](../../fantom-0.md) has the details: the hardware, building

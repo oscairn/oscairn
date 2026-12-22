@@ -638,7 +638,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   and offline rendering supported.
 - [ ] The KICK (i.MX8M Mini), once beta units exist: an image for its board, built for its
   Cortex-A53, and a hardware-services adapter for its panel, screen and audio. What exists
-  for it today, and how to try it on an emulator: [running on a KICK](../devices/kick.md). A first step
+  for it today, and how to try it on an emulator: [running on a KICK](../devices/behringer-kick-ignite.md). A first step
   builds: `oscairn_imx8mm_evk_defconfig`, for NXP's i.MX8M Mini EVK (the same SoC, mainline
   boot chain and kernel, its codec and HDMI drivers, built for the Cortex-A53); it has not been
   booted on a board ([os/](../../os/README.md#imx8m-mini-evk)).
@@ -671,7 +671,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   (`BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL`, [RFC 0035](../rfcs/0035-system-base.md#progress)), built
   and booted in QEMU with `cyclictest` in a test variant; the audio cores (an isolated cpuset
   partition with the engine and its workers, `nohz_full=`, interrupts kept off) are built and
-  checked in QEMU; the hardware measurement is [written down](../devices/kick.md#measuring-latency), not run.
+  checked in QEMU; the hardware measurement is [written down](../devices/behringer-kick-ignite.md#measuring-latency), not run.
 
 ## Phase 5: the rest of the architecture
 

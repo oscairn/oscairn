@@ -1,20 +1,45 @@
-# Running Oscairn on a KICK or a KICK emulator
+# Behringer KICK/IGNITE
+
+The KICK (BE 0700-AAM) is a standalone music production center; the IGNITE (BE 0716-AAF) is a 64-track sequencer.
+Music Tribe publishes the source code of both, and they use the same family of processor board.
+Oscairn has not run on either. Except where the IGNITE is named, this page is about the KICK.
 
 ## Status & Support Matrix
 
 | | Status |
 | --- | --- |
-| **Tier** | Experimental / Emulator |
+| **Tier** | Experimental (a computer or an emulator only) |
 | **Audio** | Untested on the instrument; no driver for its codec |
 | **MIDI** | Untested on the instrument; whatever inputs Linux's ALSA lists are played |
-| **Display / UI** | The `kick` and `kick-screen` layouts show on a computer; no driver for the instrument's display |
+| **Display / UI** | The `kick` and `kick-screen` layouts show on a computer (the IGNITE's profile uses `kick-screen`); no driver for the instruments' displays |
 | **Panel controls** | Not read: its panel protocol is not implemented. The drawn panel works with a mouse on a computer |
 | **Storage** | Untested |
-| **Persistent install** | None: there is no image for its board |
-| **Physically tested** | No: no unit tried, so no firmware version |
+| **Persistent install** | None: there is no image for either board |
+| **Physically tested** | No: no unit of either tried, so no firmware version |
 | **Sound / Performance conversion** | N/A |
 
-Oscairn has not yet run on a KICK or on any i.MX8M Mini board. An image for NXP's i.MX8M Mini
+## Hardware
+
+From Music Tribe's repositories for the [KICK](https://github.com/MusicTribeOpenSource/0700-AAM) and the
+[IGNITE](https://github.com/MusicTribeOpenSource/0716-AAF). **(est.)** marks an estimate from Oscairn's
+own profiles, [`kick`](../../hosts/common/profiles/kick.json) and
+[`ignite`](../../hosts/common/profiles/ignite.json); nothing here was measured on a unit.
+
+| | KICK | IGNITE |
+| --- | --- | --- |
+| **SoC / CPU** | NXP i.MX8M Mini, four Cortex-A53 cores | NXP i.MX8M Mini, four Cortex-A53 cores |
+| **RAM** | 2 GB (est.) | 2 GB (est.) |
+| **Storage** | 16 GB (est.), SD card slot | 16 GB (est.) |
+| **DSP** | None listed; the firmware's audio engine is a software library | None listed; the firmware's audio engine is a software library |
+| **Audio I/O** | Stereo input, stereo output, headphones | Line / headphone output |
+| **MIDI I/O** | DIN in and out, USB-C, USB-A | 5 DIN in/out pairs, USB MIDI, USB host for up to 5 devices |
+| **CV / sync** | 4 CV / Gate jacks, LINK (RJ45) | 8 CV, 8 Gate, sync in and out |
+| **Display** | 7" touchscreen, 1024 × 600 (est.) | Touchscreen, 1024 × 600 (est.) |
+| **Controls** | 16 RGB pads, 4 assignable knobs, jog wheel, touch strip, buttons, camera for gestures | 16 RGB step pads, each with an encoder; 8 assignable knobs, ROW and BAR encoders, jog wheel, buttons |
+
+## Status in detail
+
+Oscairn has not yet run on a KICK or an IGNITE. An image for NXP's i.MX8M Mini
 EVK builds, but has never been booted. This page says what exists for the KICK today, how to try
 it on an emulator or an EVK, and what to expect, as of November 8, 2026.
 

@@ -42,9 +42,9 @@ none of it settles is in
   the first byte**. Roland's test tool names four kinds: `PMDWEncoder`, `PMDWADChange`,
   `PMDWSwitchOn` and `PMDWSwitchOff` (encoders, analog controls, switches pressed and released),
   and analog sources `HOLD`, `WHEEL1`, `WHEEL2`, `BENDER` and `SLIDER1` to `SLIDER8`. Where the
-  kind, the ID, the value and the step sit in the bytes, and each control's ID, are now read
-  from Roland's test tool and app ([The map](#the-map)); every control the owner touched on the
-  unit decoded to the map's names. The panel reports only while a program holds the device
+  kind, the ID, the value and the step sit in the bytes, and each control's ID, are in
+  [the map](#the-map); every control the owner touched on the unit decoded to the map's
+  names. The panel reports only while a program holds the device
   ([With Roland's app stopped](#with-rolands-app-stopped)). Three buttons are not on the panel bus at all: WRITE, MENU and TEMPO are GPIO keys
   (below).
 - **Keys:** a separate keyboard CPU scans them. Seen on the unit with Roland's app stopped and
@@ -1125,7 +1125,7 @@ boot once lost the last lines of `boot.log` and every bundle log. `oscairn-fanto
 
 Roland's app does three things at its start without which a cold start's panel stays dead or
 its outputs silent; a cold start does them itself (found November 25, the owner at the
-instrument; notes/w27/unit-changes.md):
+instrument):
 
 1. **The panel's start word**, Roland's app's first write at its start: `0c 00 75 00 80 30 00
    00 01 00 00 04` (kind 6 to the panel, 0x75), one 12-byte write, sent by the engine first as
@@ -1148,11 +1148,9 @@ instrument; notes/w27/unit-changes.md):
    to the engine as `OSCAIRN_BMC_COLD`. Bytes past each frame's count (byte 11) are stale bytes of
    Roland's app's memory, kept as traced.
 
-Not known: which of the two does what for the audio (the BMC's selector-2 handler, read
-statically, sets the status gate and reads no payload; no handler for selector 3 was found),
-whether the value matters, whether selector 2 alone would do, and what resending them after
-Roland's app has run would do: a warm start (after Roland's app) sends none of the three
-frames.
+Not known: which of the two does what for the audio, whether the value matters, whether
+selector 2 alone would do, and what resending them after Roland's app has run would do:
+a warm start (after Roland's app) sends none of the three frames.
 
 The units' settings, read on November 23 and 24: `weston-term.service` has `User=root`,
 `Type=simple`, `KillMode=control-group`, `RemainAfterExit=no` and `Restart=no`: `go.sh` runs

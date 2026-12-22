@@ -152,7 +152,7 @@ that cannot be listed, holds a link, or is past the size limits.
 A converted MODX controller box (a source such as the mod wheel, a curve, a ratio and a polarity,
 on a destination such as an insertion effect's parameter or a send) is a part's control, assigned
 to the source by the part's own assignment, with one target per box. The box law
-(`notes/box-law-for-host.md`) maps onto the target's fields, with no field of its own:
+maps onto the target's fields, with no field of its own:
 
 - **Curve**: `{"kind":"table","points":[...]}`, the measured curve's 128 values (0..1024, or
   −1024..0 for a falling family) divided by 1024. The points spread evenly over the control's

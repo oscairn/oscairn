@@ -60,7 +60,7 @@ pub struct Param {
     pub declared_tab: Option<u32>,
     /// `params.list` `valueIcons` (draft 6's `value_icon`): the `enum oscairn_icon` of each value from the minimum, 0 none.
     pub icons: Vec<u32>,
-    /// PROVISIONAL (draft 7, notes/ui-fm-fields-proposal.md): a mute that is not the player's edit, not saved with the
+    /// PROVISIONAL (draft 7): a mute that is not the player's edit, not saved with the
     /// sound and not an undo step (`transient` in `params.list`); the host may then derive a solo from it.
     pub transient: bool,
 }

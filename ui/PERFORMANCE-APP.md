@@ -276,8 +276,8 @@ the mixer strips' faders as the grid's upright slider (H), the other views.
 - The grid of tiles with real controls (knobs, sliders, drawbars, dropdowns, split buttons, graphs)
   is the design; the plugin controls its layout through data (`params.list`'s hints).
 - One universal UI: the keyboard's shell, a desktop app with resizable, responsive windows (OS
-  scaling 1x, 2x, fractional; separate windows where the JUCE app opens them; plan in
-  agent-notes/desktop-ui.md, `surface.rs` not built), later a DAW plugin's window: screens assume
+  scaling 1x, 2x, fractional; separate windows where the JUCE app opens them; `surface.rs` not
+  built), later a DAW plugin's window: screens assume
   no window size, scale factor or process-wide globals (the debts are listed in ui/GRID.md).
 - Smaller and larger device screens (800x480 at 1, 1920x1080 at 2): screens reflow, touch sizes kept.
 - The text keyboard on a hardware device overlays about the lower half of the screen as

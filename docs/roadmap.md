@@ -654,7 +654,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   interface over a TDM link, a panel on I2C): an image for its board, audio through `hw:1,0`,
   its keys, and its panel mapped from captures. What exists: a profile (`--profile fantom-07`,
   estimates) and a panel reader built with `OSCAIRN_ROLAND_FANTOM0`, whose map has the layout and
-  control IDs read from Roland's own programs, to confirm on the unit with `oscairn-panel-dump`;
+  control IDs, to confirm on the unit with `oscairn-panel-dump`;
   a key reader that plays its keys, which arrive on `/dev/ttyGS0`, as a MIDI input; and a bundle to
   run Oscairn in a chroot on the unit's stock Linux (`os/fantom-bundle.sh`). On November 12 and 13,
   2026 the bundle ran on a FANTOM-07: the engine played through `hw:1,0`, the keys and panel were

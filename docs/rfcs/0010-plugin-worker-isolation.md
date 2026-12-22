@@ -2,8 +2,8 @@
 
 Status: in progress, 2026-11-01. Steps 1–5 implemented, measured and tested on macOS; step 6's
 limits built, its sandboxing and step 7 not started (see [Progress](#progress)). Moved ahead of Phase 4 hardware work and further
-third-party plugin features ([roadmap](../roadmap.md#next-build-and-test-order)); it makes
-concrete the [engine recovery](../architecture.md#engine-recovery) and sandboxed-worker
+third-party plugin features ([roadmap](../developing/roadmap.md#next-build-and-test-order)); it makes
+concrete the [engine recovery](../developing/architecture.md#engine-recovery) and sandboxed-worker
 isolation the architecture already describes.
 
 ## Progress

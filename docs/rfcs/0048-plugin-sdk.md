@@ -46,7 +46,7 @@ on smaller devices later.
 What exists:
 
 - **Desktop:** a plugin with CLAP GUI gets a window from its worker ([plugin
-  windows](../plugin-porting.md#the-plugins-window)). It works, and it is the only place a
+  windows](../developing/plugins/plugin-porting.md#the-plugins-window)). It works, and it is the only place a
   custom UI shows. The Rust UI has no **Open plugin window** button yet.
 - **Devices never show plugin windows.** They draw editors from parameters and `oscairn.ui`
   hints and views ([`ui.h`](../../core/clap-ext/include/oscairn-clap/ui.h)). That is right for
@@ -91,7 +91,7 @@ Cheapest in memory and latency, and themes for free. But it is third-party code 
 that owns the display and the top bar: a crash or a stall freezes the whole shell, which is the
 one process the player must never lose on stage. Sandboxing code inside a process is weak, and
 the Rust UI's [one-process, one-thread Slint
-model](../rust-ui.md) cannot be made to survive a panic in plugin code. Ruled out for code.
+model](../developing/host/rust-ui.md) cannot be made to survive a panic in plugin code. Ruled out for code.
 Kept for **data**: a UI described only by markup with bindings to parameters (no logic, no
 native calls) is an extension of the generated editors ([RFC 0011's plugin
 editors](0011-performance-ui-and-editors.md#plugin-editors)) and needs no sandbox. Layouts
@@ -102,7 +102,7 @@ and fully custom drawing go through the custom UI process below.
 **(b) A UI process rendering into a surface the shell composites.**
 Costs one process per open plugin UI and a copy of pixels into the shell. Gets crash isolation
 (the shell shows "this screen stopped", switches to the generated editor, restarts the UI),
-the same sandbox as apps ([RFC 0022](0022-apps-and-requests.md#sandboxing)), the same
+the same sandbox as apps ([RFC 0022](0022-apps-and-requests.md#containment)), the same
 supervision, and the same memory accounting ([RFC 0025](0025-resource-budgets.md)). It is
 exactly how RFC 0022 already treats third-party code that draws, and it matches how
 [workers](0010-plugin-worker-isolation.md) treat third-party code that makes sound.
@@ -235,7 +235,7 @@ its package say the same):
 - **Not supported on small screens, said plainly.** Decision: the device does not try a scaled
   down or cropped version; it opens the generated editor so the sound is playable and shows
   one calm line in the editor's header ("This plugin's own screen needs a larger display."),
-  not a warning banner ([loading, not alarm](../design-language.md)). We choose this over
+  not a warning banner ([loading, not alarm](../developing/host/design-language.md)). We choose this over
   hiding the plugin (the sound stays usable) and over scaling (an unreadable UI is worse than a
   plain one). Where a plugin offers no generated parameters worth showing (almost none), the
   plugin check warns the author at packaging time.
@@ -277,7 +277,7 @@ modes, parameter roles for the physical knobs, the rich views and the theme.
 
 **Decided: three first-class ways.** A plugin UI may use **Oscairn's elements**, **mix** custom
 elements with Oscairn's, or be **completely custom**. The shell sends the theme as a file of the
-tokens the Rust UI already has ([design language](../design-language.md): colors, button styles,
+tokens the Rust UI already has ([design language](../developing/host/design-language.md): colors, button styles,
 rounding, spacing, type sizes), on launch and on change. Oscairn elements consume them, so a
 UI built from them looks native and follows the person's theme and a device's density without
 work; custom elements get the tokens to use or ignore. A manifest field (`"elements":
@@ -339,13 +339,13 @@ Layers, each usable alone:
    - **Day one, no change:** a JUCE plugin is a CLAP (through JUCE's CLAP support or
      clap-juce-extensions); it keeps its own window on desktop and gets a generated editor
      on devices, richer if it declares module paths and hints
-     ([editing without the plugin's window](../plugin-porting.md#editing-without-the-plugins-window)).
+     ([editing without the plugin's window](../developing/plugins/plugin-porting.md#editing-without-the-plugins-window)).
    - **The adapter, `oscairn-juce`:** a small module that reads a JUCE `AudioProcessor`'s
      `AudioProcessorParameter` attributes and groups into module paths, steps and value
      texts, and fills `oscairn.ui` hints (an envelope's parameters by name, as the generated
      editors already recognize), so the generated editor is good without edits. It does not
      turn a JUCE editor into a device UI.
-6. **Docs and examples:** new chapters of [the porting guide](../plugin-porting.md) (a plugin
+6. **Docs and examples:** new chapters of [the porting guide](../developing/plugins/plugin-porting.md) (a plugin
    UI, the channel, modes, input, export), one example per layer, and the reference plugin of
    step 14, a fully custom UI. The existing porting guide is kept current with every step, as
    with every host feature.
@@ -375,7 +375,7 @@ What that means for a plugin author:
 
 So a closed-source plugin whose UI module uses Slint and runs on a keyboard needs a commercial
 Slint license or another toolkit; on desktop alone it may use Slint under the free license.
-Oscairn's own Slint use is covered by its open, noncommercial status ([rust-ui](../rust-ui.md));
+Oscairn's own Slint use is covered by its open, noncommercial status ([rust-ui](../developing/host/rust-ui.md));
 that does not relicense a third-party module's own Slint use.
 
 **What it means for the elements (decided 2026-11-29):** the Slint implementation of the
@@ -436,12 +436,12 @@ implementation of the spec is a possible later step, not planned here.
 
 ### 6. Packaging, signing and versions
 
-- **In the package:** the existing [plugin package](../library-archive.md#plugin-packages)
+- **In the package:** the existing [plugin package](../developing/formats/library-archive.md#plugin-packages)
   gains `ui/<platform>/` beside `<platform>/` and the `ui` manifest block above.
   `oscairn-sign build` signs the UI executable with the plugin's key, over the same ID, version
   and platform, and `oscairn-sign plugin-package` packs it. `oscairn-plugin-check` verifies:
   every listed platform has a module, the module links only the system and bundled libraries
-  ([the same rules as plugins](../plugin-porting.md#packages-and-signing)), starts, reports
+  ([the same rules as plugins](../developing/plugins/plugin-porting.md#packages-and-signing)), starts, reports
   its modes, draws a first frame at each mode's `min`, answers `focus` and `adjust` and
   exits on request.
 - **Versioning with RFC 0043 (decided):** the UI holds no saved state, so a UI change never
@@ -469,7 +469,7 @@ Oscairn-shell standalone, and a DAW. A sound made in one should open in the othe
 
 - **The unit that travels is a plain Sound:** one plugin's state, its version, the assets it
   needs, a name and tags, the existing `oscairn.sound` item. A single exported Sound is an
-  `.olib` ([archive format](../library-archive.md)) of `kind` `sound` holding one Sound item,
+  `.olib` ([archive format](../developing/formats/library-archive.md)) of `kind` `sound` holding one Sound item,
   imported through the one shared import flow (#55). There are no "part presets" (an
   instrument plus its chain) for now.
 - **Standalone plugins are needed and live outside Performances.** Their presets are Sounds:
@@ -505,7 +505,7 @@ Sound that fails to open for want of a download defeats the point of a file you 
 anyone. Content hashes make duplicates free on import; the size cost is the person's to see
 before exporting (the export dialog shows the Sound's size).
 Override, a size choice only: **Export without samples** writes the manifest's `dependencies` ([package
-dependencies](../library-archive.md#package-dependencies), which no reader takes yet) and
+dependencies](../developing/formats/library-archive.md#package-dependencies), which no reader takes yet) and
 asks for the packages by id on import; an import that finds a sample missing says which
 package to install, and the Sound stays unloaded until then, never silent.
 

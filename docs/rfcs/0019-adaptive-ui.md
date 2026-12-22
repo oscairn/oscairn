@@ -3,7 +3,7 @@
 Status: in progress, 2026-11-09. Step 1 done; steps 2, 3, 4 and 5 started (see [Progress](#progress)); Panel screens of any size and density built ([Screens of any size](#screens-of-any-size)). Builds on the views and plugin editors of
 [RFC 0011](0011-performance-ui-and-editors.md), the control API
 ([RFC 0003](0003-control-api.md)) and the layouts and themes of the
-[design language](../design-language.md).
+[design language](../developing/host/design-language.md).
 
 ## Progress
 
@@ -322,7 +322,7 @@ generates one.
   - a keyboard and velocity map (sample zones, splits, key level scaling);
   - an FM operator view (the algorithm's routing, each operator's level, ratio and envelope);
   - a step lane;
-  - a module grid ([chillbeast's Modular](../modular-engine-evaluation.md));
+  - a module grid ([chillbeast's Modular](../developing/plugins/modular-engine-evaluation.md));
   - a waveform with markers (sample start, loop).
 - **Operations** for edits that aren't parameter changes, such as loading a sample into a
   zone or moving a module: named actions with arguments, sent through the control API
@@ -380,7 +380,7 @@ third-party GUI), in a process that runs headless. So:
 
 **Desktop and Panel stay on JUCE.** The app is already JUCE, the device image already boots
 into it on X11 (`os/buildroot/board/common/session-juce-x11`, so far in QEMU only), and JUCE 9
-has multi-touch on Linux through XInput2 ([architecture](../architecture.md#touch)). One
+has multi-touch on Linux through XInput2 ([architecture](../developing/architecture.md#touch)). One
 codebase draws both, from the same view models and theme.
 
 **Compact's renderer is chosen when a device needs it.** A small screen on a weaker processor
@@ -420,7 +420,7 @@ of its own, with its Play and Stop, which start the sequencer, not the window. A
 meters have one bar per channel of its sound, its last plugin's main audio output as wired to
 where it plays (`parts.meters`' `channels`), after its fader and pan. On the desktop, text
 follows a type scale by role and every control shares the theme's corners
-([design language](../design-language.md)); the parts views take tighter rows with a mouse.
+([design language](../developing/host/design-language.md)); the parts views take tighter rows with a mouse.
 The input mode (View > Input: Automatic, Keyboard and mouse, Touch) is saved beside the
 theme selection; Automatic means keyboard and mouse for now. `desktop-shell` builds a small
 Performance, plays a chord, checks the meters move and renders every tab in both input modes
@@ -613,7 +613,7 @@ falls, Decay stays), and undoes that; `control-json-protocol` checks the view in
 four parameters loads with the envelope it had.
 
 Not yet: the real engines' declarations (their forks declare draft 3 roles; what each should
-declare is in the [porting guide](../plugin-porting.md#rich-views-for-oscairns-engines));
+declare is in the [porting guide](../developing/plugins/plugin-porting.md#rich-views-for-oscairns-engines));
 a pitch envelope's levels around a center; Compact draws no views (it lists their parameters).
 
 ## Step 4 status
@@ -630,7 +630,7 @@ Started 2026-11-01, as decided in [Plugin windows](#plugin-windows):
   worker runs Cocoa's events between the engine's requests, woken by the engine's socket; a
   restarted worker opens the window again with the same title.
 - **The control API** has `window.info` and `window.show`
-  ([control protocol](../control-protocol.md)); the desktop offers **Open plugin window** on a
+  ([control protocol](../developing/host/control-protocol.md)); the desktop offers **Open plugin window** on a
   selected plugin in the Part page and in Routing, titled with the plugin and its part, only
   when the plugin has a window.
 

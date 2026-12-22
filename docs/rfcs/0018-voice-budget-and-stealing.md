@@ -308,7 +308,7 @@ splitting a note's cost by key or velocity, and effects' tails giving way.
 `oscairn.voice-budget/draft-1`, 2026-11-06: the header `voice-budget.h` (MIT, in
 `core/clap-ext/include/oscairn-clap/`), the SDK's `voice-budget-plugin.hpp` (the order and the
 report, for any engine) and its use in `sound-contexts-plugin.hpp`'s Engine, host support, and
-the Basic Synth. The porting guide's [Voice budget](../plugin-porting.md#voice-budget) says what a
+the Basic Synth. The porting guide's [Voice budget](../developing/plugins/plugin-porting.md#voice-budget) says what a
 plugin implements.
 
 - **The API:** `honors_volume` (main thread); `set_limits(limit, contexts, count)` (audio

@@ -3,7 +3,7 @@
 Status: accepted by the owner on 2026-12-06, from the design he approved that day; built as RFC 0049's step 2. The owner answered its
 questions and added part roles the same day ([decided](#decided-by-the-owner-2026-12-06)); not built.
 Tracker: #541.
-Builds on the library archive ([format](../library-archive.md)), packages and signatures
+Builds on the library archive ([format](../developing/formats/library-archive.md)), packages and signatures
 ([RFC 0006](0006-packages-and-portability.md)), sound assets
 ([RFC 0009](0009-sound-assets-and-dependencies.md)), item types
 ([RFC 0023](0023-item-types.md)), the package repository and its pieces
@@ -17,7 +17,7 @@ archives, which this RFC changes only as said here.
 
 Checked when built and tested; the sections below say how.
 
-- [ ] 1. The format: `docs/library-archive.md` rewritten as version 4 (manifest, part listings,
+- [ ] 1. The format: `docs/developing/formats/library-archive.md` rewritten as version 4 (manifest, part listings,
       packs, chunks, the container), and a shared corpus of test packages with expected verdicts (#541)
 - [ ] 2. The host reader: `readPackage` reads version 4 from an archive, a folder or a repository;
       the version 3 reader removed (#541)
@@ -144,7 +144,7 @@ install rule:
 | `assets` | One asset library ([RFC 0009](0009-sound-assets-and-dependencies.md)): files plugins read, such as voicings, wavetables and factory patches | none | yes | One version at a time, shared, into the asset store |
 | `library` | Items of any known [type](0023-item-types.md) (Sounds, Performances, setlists), the item types the package declares (`Types/`), and files of handler-kept types (`Samples/<id>.osp`, `Waveforms/<id>.owf`): today's library archive tree, without `Plugins/` | none | yes | One version at a time, as a locked library, or copied into the user's storage |
 | `licenses` | The package's license texts and notices | none | none | Beside each part it covers |
-| `app` | One platform's build of one of [RFC 0022](0022-apps-and-requests.md)'s apps: the folder its `app.json` is in, signed over its ID, version and digest ([library-archive.md](../library-archive.md#version-4)) | one | yes | Into `Apps/<id>@<version>/<platform>/` ([RFC 0022](0022-apps-and-requests.md#packaging)); not installed yet (#156) |
+| `app` | One platform's build of one of [RFC 0022](0022-apps-and-requests.md)'s apps: the folder its `app.json` is in, signed over its ID, version and digest ([library-archive.md](../developing/formats/library-archive.md#version-4)) | one | yes | Into `Apps/<id>@<version>/<platform>/` ([RFC 0022](0022-apps-and-requests.md#packaging)); not installed yet (#156) |
 
 A device that meets a kind it does not know refuses the whole package. It names the kind and says a
 system update may read it ([decision 6](#decided-by-the-owner-2026-12-06)). Skipping the part
@@ -229,7 +229,7 @@ Added by the owner, 2026-12-06. Every part has a **role**:
 | `name` | Its name, at most 128 characters |
 | `release` | **New:** the package's own version. It is `plainId`, and in a repository the record's `release` must equal it. Until now a plugin package's version was its first plugin's |
 | `license`, `source` | As in version 3. A part under the GPL, LGPL or AGPL needs `source` and a `licenses` part (the copyleft rule moves from the package to each part) |
-| `dependencies.packages` | The packages this one needs, each `{id, version, repository?}`, as in version 3 ([package dependencies](../library-archive.md#package-dependencies)). `dependencies.assets` is gone: a plugin names its asset libraries itself (`plugins[].assets`) |
+| `dependencies.packages` | The packages this one needs, each `{id, version, repository?}`, as in version 3 ([package dependencies](../developing/formats/library-archive.md#package-dependencies)). `dependencies.assets` is gone: a plugin names its asset libraries itself (`plugins[].assets`) |
 | `plugins` | One entry per plugin, as today minus `builds`: `format`, `id`, `version`, `name`, the RFC 0043 claim (`opensStateFrom`, `soundChanges`) under today's rules, and `assets`, the asset libraries it needs, each `{id, version}` (the least version). The `assets` field replaces the package-wide `dependencies.assets` and becomes the store's `assets.tsv` |
 | `parts` | Each part, in install order within its kind. Every part has `kind`, `role` (`required` or `optional`, [part roles](#part-roles)), `listing` (`{sha256, size}` of its [listing](#part-listings)) and `installed` (the bytes its files take). A `build` part has `platform` and `builds`, one entry per plugin the bundle holds: `format`, `id`, `version` (a plugin in `plugins`), `path` (the bundle within the part), `sha256` (the build's digest, `bundleDigest`, exactly as a Performance's lock records it), `signatures` and the optional `estimate` (both as in version 3). An `assets` or `library` part has `id`, `version` and `name`. An `assets` part also has `license`. A `library` part also has `items`, each as in version 3 |
 
@@ -376,7 +376,7 @@ and the publisher's key never leaves the publisher's machine
 installed (`acceptUnsignedCode`). A plugin version already in the store stays its signers': a build
 signed by another key is not installed beside it. The **RFC 0043 claim** is kept only when
 `library.sig`'s key also signed that plugin's builds in this manifest and a build of it is in the
-store after the install, as the [archive format](../library-archive.md) says for `plugins`
+store after the install, as the [archive format](../developing/formats/library-archive.md) says for `plugins`
 today. Build signatures are in the manifest, so this is checked for every platform without
 fetching other platforms' parts. Revocation lists apply by build digest, publisher key and version,
 from a repository or a file, as today.
@@ -623,7 +623,7 @@ package (below).
 **The export records its source packages.** `dependencies.packages` names each package whose parts
 it carries or whose plugins its items use, at the release installed here, with the repository it
 came from when that is an `https://` address (the entry RFC 0031's
-[package dependencies](../library-archive.md#package-dependencies) specified and left unbuilt). The
+[package dependencies](../developing/formats/library-archive.md#package-dependencies) specified and left unbuilt). The
 recipient can then install that package from the repository later, which brings its full asset
 libraries, and add its examples: its page in the Catalog lists the optional parts, whether or not
 the package came from the repository.
@@ -637,7 +637,7 @@ export's ID and release are its item's or library's, with a release made from th
 ### Migration
 
 Formats break freely before the first public release
-([policy](../developer-guide.md#initial-development-compatibility-policy)), so there is no
+([policy](../developing/developer-guide.md#initial-development-compatibility-policy)), so there is no
 dual reader. What happens to what exists:
 
 - **Installed content on devices stays and keeps working.** The plugin store, the asset store,
@@ -768,9 +768,9 @@ Each step is one reviewable pull request with its tests, and steps 2 to 5 land t
 behind no flag (one correct behavior). Device-affecting steps need the Buildroot build before
 merge.
 
-1. **The format.** `docs/library-archive.md` rewritten as version 4: the manifest, listings, packs,
+1. **The format.** `docs/developing/formats/library-archive.md` rewritten as version 4: the manifest, listings, packs,
    chunks, the container and the limits. A corpus directory of small packages (valid ones and each
-   refusal), with expected verdicts, used by every implementation's tests. `docs/plugin-porting.md`
+   refusal), with expected verdicts, used by every implementation's tests. `docs/developing/plugins/plugin-porting.md`
    updated where it shows packaging.
 2. **The host reader** (`core/control/src/package.cpp`, `package.h`): `readPackage` reads a version 4
    container from a zip, a folder or a `repository::Source`. It checks the manifest, listings and
@@ -782,7 +782,7 @@ merge.
    parts chosen, remembered, added and removed (`packages.install`'s `optional`, `packages.addPart`,
    `packages.removePart`), `recordPackage` and `packages.json` version 2 with its migration,
    `packageRemoval`. `library.contents` and `packages.installed` gain `parts` with their roles, and
-   `packages.job` reports bytes done and total. `docs/control-protocol.md` updated. Tests: `control-archives`, `control-package`,
+   `packages.job` reports bytes done and total. `docs/developing/host/control-protocol.md` updated. Tests: `control-archives`, `control-package`,
    `control-repository`.
 4. **Downloads** (`packages.cpp`, `repository.cpp`): `restore` replaced by the parallel fetcher with
    the download cache, resume, chunk assembly, reuse from the asset store and kept listings, and the

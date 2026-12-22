@@ -2,7 +2,8 @@
 
 Status: proposed, 2026-12-19, from the owner's decisions of that day on #775 ([below](#decided-by-the-owner-2026-12-19));
 amended the same day for [the host's model picker](#the-hosts-model-picker), and again so the picker opens to
-any item type the plugin's package depends on ([decision 6](#decided-by-the-owner-2026-12-19)); not built. Tracker: #775.
+any item type the plugin's package depends on ([decision 6](#decided-by-the-owner-2026-12-19)); in progress
+([slices](#progress) 1 to 3, 5, 6 and 8 to 10 built). Tracker: #775.
 Builds on item types ([RFC 0023](0023-item-types.md)), sound assets and the `oscairn.assets` extension
 ([RFC 0009](0009-sound-assets-and-dependencies.md)), the library and its files
 ([RFC 0021](0021-sounds-performances-and-library.md)), moving sounds to newer plugin versions
@@ -29,7 +30,7 @@ a local model can take with this text as its brief; **judgment** marks one that 
       and other hashes, a version above `maxVersion`, more than the cap, a type not known. A package
       whose required `library` part holds only `Types/` installs and its type is known (a corpus case;
       whether today's readers accept such a part is not checked, and they change if they refuse it). Docs:
-      `docs/control-protocol.md`.
+      `docs/developing/host/control-protocol.md`.
 - [x] 2. **`oscairn.assets/draft-5`** (judgment: ABI and threads). The header's struct and two members
       ([below](#the-list-call-in-oscairnassets)), `tools/check-clap-ext.py`, the vendored
       `oscairn-clap-sys` bindings and `core/clap-host/rust/src/bindings.rs` regenerated, the
@@ -38,11 +39,11 @@ a local model can take with this text as its brief; **judgment** marks one that 
       embedder tables of both layers answering from slice 1's code. `core/clap-host/tests/Fixture.cpp`
       gains a call from the main thread and one from `process()`, and a test compares every field the
       fixture reads with `assets.items`, in process and in a worker; the call from `process()` returns
-      0. Docs: `docs/plugin-porting.md`.
+      0. Docs: `docs/developing/plugins/plugin-porting.md`.
 - [x] 3. **`dependencies.items`** (bounded). Performance version 14 and Sound version 9
       ([below](#dependenciesitems-in-performance-and-sound-files)): written at every save from the
       nodes' item references, refused when it differs from them on read, in both layers' readers and
-      writers, `docs/performance.schema.json`, `docs/performance-format.md`, recorded vectors made again.
+      writers, `docs/developing/formats/performance.schema.json`, `docs/developing/formats/performance-format.md`, recorded vectors made again.
 - [ ] 4. **The load rule and its report** (bounded). The four steps of
       [hash mismatch](#which-item-a-state-gets) run at a Performance load, a Sound load and an import, in
       both layers, each `changed` or `missing` result a `session.status` notice in the words given.
@@ -53,7 +54,7 @@ a local model can take with this text as its brief; **judgment** marks one that 
       ([below](#exports-and-imports)); an install of such an archive lists what it lacks as
       `missingItems`. C++ `core/control/src/performance.cpp` and `library.cpp`, Rust
       `core/control/rust/src/session/export.rs` and `assets.rs`. Tests: `control-archives` (export, then
-      install on a second home with and without the model), `docs/library-archive.md`.
+      install on a second home with and without the model), `docs/developing/formats/library-archive.md`.
 - [x] 6. **Catalog lookup by hash** (judgment for the index; the request is bounded). The index's
       library parts gain `typed` ([below](#the-catalog-lookup-by-hash)), written and checked by
       the template's `build-index.py` (`tools/package-repository/test_build_index_v4.py`); `packages.findItem` in both
@@ -73,7 +74,7 @@ a local model can take with this text as its brief; **judgment** marks one that 
       block plays the new model, the fixture plays its built-in in a mode its item does not fit from that
       block on, nothing is allocated in `process()`
       (`core/clap-host/tests/AllocationGuard.h`), a refusal changes nothing and returns its message, and NULL gives the
-      built-in. Docs: `docs/plugin-porting.md`.
+      built-in. Docs: `docs/developing/plugins/plugin-porting.md`.
 - [x] 10. **`assets.chosen`, `assets.choose`, `itemChoices` and `library.query`'s `maxVersion` and
       `fits`** (judgment: the mode rule's threads and the file format). Both layers, the choice an edit with
       its undo and redo ([below](#both-control-layers)), `itemChoices` in Performance version 14 and Sound
@@ -82,9 +83,9 @@ a local model can take with this text as its brief; **judgment** marks one that 
       was removed, a picker not in the layout, an item above `maxVersion`, a mode change that does not fit
       (the built-in), a change back (the mode's model restored), a mode change from a scene, and a save,
       export and reload that keeps the map. `versions.move` of a fixture version that drops a picker. Docs:
-      `docs/control-protocol.md`. Needs slices 1 and 9.
-- [ ] 11. **The `item-picker` element and its check** (bounded). `docs/layout-file.schema.json`,
-      `layout.cpp`, `oscairn_layout`, `docs/layout-file.md`, the shared cases in `files.txt` and
+      `docs/developing/host/control-protocol.md`. Needs slices 1 and 9.
+- [ ] 11. **The `item-picker` element and its check** (bounded). `docs/developing/plugins/layout-file.schema.json`,
+      `layout.cpp`, `oscairn_layout`, `docs/developing/plugins/layout-file.md`, the shared cases in `files.txt` and
       `layout_docs.py`; `oscairn-plugin-check`'s package type rule, its extension check and its `set_item`
       call ([below](#what-the-layout-check-refuses)), with a refused-package case for each.
 - [ ] 12. **The device's picker** (judgment: UI and the frame budget). The element and the Library's pick
@@ -144,7 +145,8 @@ packages still declare none; models never ship in `assets` parts.
 (`org.oscairn.sample-types.sample`, `.waveform`). For a version 4 package that is the package's `id`.
 A model type's ID is `<package ID>.<kind>`, where `<kind>` is one lowercase word (letters, digits and
 `-`) naming one model in the singular; for an effect's models it is `<effect>-model`. Its document
-`format` is the type ID, its folder suffix `.o` plus the kind, its folder the plural in capitals.
+`format` is the type ID, its folder suffix `.o` plus the kind, its folder `Items/<type ID>` exactly:
+both readers refuse any other folder for a type that is not Oscairn's own (#775).
 The suffix is a dot and a lowercase word of at most 16 characters, dot included: both readers refuse
 any other (`t.suffix.len() < 2 || t.suffix.len() > 16` in `core/control/rust/src/files/item_types.rs`,
 `t.suffix.size() < 2 || t.suffix.size() > 16` in `core/control/src/item_types.cpp`), so a kind is at
@@ -152,8 +154,8 @@ most 14 characters. The first two:
 
 | Type ID | Declared by | `recognize` | `folder` |
 | --- | --- | --- | --- |
-| `org.oscairn.organ.voicing` | `org.oscairn.organ` | folder `.ovoicing`, document `voicing.json`, format `org.oscairn.organ.voicing` | `Voicings` |
-| `org.oscairn.effects.rotary-model` | `org.oscairn.effects` | folder `.orotary-model`, document `model.json`, format `org.oscairn.effects.rotary-model` | `RotaryModels` |
+| `org.oscairn.organ.voicing` | `org.oscairn.organ` | folder `.ovoicing`, document `voicing.json`, format `org.oscairn.organ.voicing` | `Items/org.oscairn.organ.voicing` |
+| `org.oscairn.effects.rotary-model` | `org.oscairn.effects` | folder `.orotary-model`, document `model.json`, format `org.oscairn.effects.rotary-model` | `Items/org.oscairn.effects.rotary-model` |
 
 The rotary ships in `org.oscairn.effects`. The effects' other kinds, with their suffixes and lengths:
 `reverb-model` (`.oreverb-model`, 14), `delay-model` (`.odelay-model`, 13), `eq-model` (`.oeq-model`,
@@ -162,9 +164,9 @@ The rotary ships in `org.oscairn.effects`. The effects' other kinds, with their 
 each type `org.oscairn.effects.<kind>`.
 
 **Items are folders.** A model is a managed item: a folder holding its document with an info block,
-`Voicings/<name>.ovoicing/voicing.json`, never a flat `.json` file. The plugin's own models folder beside
+`Items/org.oscairn.organ.voicing/<name>.ovoicing/voicing.json`, never a flat `.json` file. The plugin's own models folder beside
 the plugin file, which it reads on a host without draft 5, holds items in the same layout. There is no
-reading of flat files: formats break freely before the first public release, and today's `Voicings/*.json`
+reading of flat files: formats break freely before the first public release, and the earlier flat `Voicings/*.json`
 move into folders with this change.
 A model type never uses the `oscairn.` prefix, so its kind is its whole ID and never one of Oscairn's.
 
@@ -324,7 +326,7 @@ other `assets.*` requests.
 ```json
 {"jsonrpc":"2.0","id":7,"method":"assets.items","params":{"type":"org.oscairn.organ.voicing","maxVersion":1}}
 {"jsonrpc":"2.0","id":7,"result":{"items":[{"type":"org.oscairn.organ.voicing","id":"6f1c…","name":"Hammond B3",
- "sha256":"9a0e…","library":"org.oscairn.organ.voicings-hammond","path":"/…/Voicings/Hammond B3.ovoicing/voicing.json",
+ "sha256":"9a0e…","library":"org.oscairn.organ.voicings-hammond","path":"/…/Items/org.oscairn.organ.voicing/Hammond B3.ovoicing/voicing.json",
  "version":1}],"truncated":false}}
 ```
 
@@ -501,7 +503,7 @@ changes already select Sounds. Not an owner decision: nothing a player has today
 
 ### What the layout check refuses
 
-`oscairn::layoutError` (C++), `oscairn_layout` (Rust) and `docs/layout-file.schema.json` take the element,
+`oscairn::layoutError` (C++), `oscairn_layout` (Rust) and `docs/developing/plugins/layout-file.schema.json` take the element,
 with one set of cases all three answer alike. They refuse an `item-picker` whose `type` is not an item
 type's ID, a `none` that is not a string of 1 to 32 bytes, an `oscairn.` type, an `id` missing, malformed or used by another `item-picker` of the plugin,
 a `maxVersion` that is not a whole number from 0, and a `filter` whose `field` is malformed or whose `param`

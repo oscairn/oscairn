@@ -115,8 +115,7 @@ behavior. None of the syntax is defined in this RFC.
 3. **Per-feature tolerances.** Each row gets a measurable acceptance target, for example
    EG segment time within 2%, filter response within 1 dB up to the cutoff, pitch within
    1 cent. A feature is "done" when its tests pass, not when it parses.
-4. **Listening acceptance** stays with Jacob, as for every sound feature
-   ([listening tests](../listening-tests.md)).
+4. **Listening acceptance** stays with Jacob, as for every sound feature.
 
 ## Yamaha content: import, not inclusion
 
@@ -132,7 +131,7 @@ code**. A user who owns the ESP plugin or a MONTAGE M / MODX M brings their own 
   unavailable unless audio is supplied by the user" row: the user supplies it through this
   import.
 - **User waveforms.** These come from `.Y2U` / `.Y2L` exports (plain PCM, per the
-  [ESP research](../yamaha-esp-samples-research.md)) or from the same tool.
+  [ESP research](../devices/yamaha-montage-modx-m.md)) or from the same tool.
 - **Performances.** RFC 0008's converter maps Parts, elements and drum keys onto this
   engine. The conversion report lists anything the engine can't yet represent, against this
   RFC's table.

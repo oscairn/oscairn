@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The layout format's docs and schema agree (docs/layout-file.md, docs/layout-file.schema.json).
+"""The layout format's docs and schema agree (docs/developing/plugins/layout-file.md, docs/developing/plugins/layout-file.schema.json).
 
 The elements table in the document names every element the schema's enum has, so an element added to
 one and not the other fails here. A layout using a stepper and a range validates; a stepper without a
@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
-doc = (root / 'docs/layout-file.md').read_text()
-schema = json.loads((root / 'docs/layout-file.schema.json').read_text())
+doc = (root / 'docs/developing/plugins/layout-file.md').read_text()
+schema = json.loads((root / 'docs/developing/plugins/layout-file.schema.json').read_text())
 
 # The Elements table: its first column names the elements, a cell holding one or more of them.
 table = doc.split('### Elements', 1)[1].split('###', 1)[0]

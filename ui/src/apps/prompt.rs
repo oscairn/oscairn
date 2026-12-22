@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn the_words_match_the_docs_and_the_engines_permission_lists() {
         let read = |path: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)).unwrap();
-        let docs = read("docs/control-protocol.md");
+        let docs = read("docs/developing/host/control-protocol.md");
         let (_, section) = docs.split_once("| Permission | Heading | In the install prompt, it may |").expect("the docs list the prompt's words");
         let rows: Vec<&str> = section.lines().skip(2).map(str::trim).take_while(|l| l.starts_with('|')).collect();
         let ours: Vec<String> = PERMISSIONS.iter().map(|(n, h, w)| format!("| `{n}` | {h} | {w} |")).collect();

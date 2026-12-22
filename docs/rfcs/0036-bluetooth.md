@@ -68,10 +68,10 @@ Read in the code on 2026-11-07:
 - **On Linux** JUCE's MIDI is the ALSA sequencer (`juce_Midi_linux.cpp`), so a port BlueZ creates
   there (below) would be listed the same way. The image has no BlueZ: it builds ALSA, X11 and
   Oscairn only (`oscairn_qemu_aarch64_defconfig`).
-- **Profiles** (`docs/profile.schema.json`) have `network: { ethernet, wifi }` and nothing for
+- **Profiles** (`docs/developing/formats/profile.schema.json`) have `network: { ethernet, wifi }` and nothing for
   Bluetooth. The KICK and Ignite profiles say `wifi: true`, marked estimated.
 - **The control API** (`session.hello`) already returns a list of capabilities clients must check
-  before using optional features ([control protocol](../control-protocol.md)).
+  before using optional features ([control protocol](../developing/host/control-protocol.md)).
 
 ## Outcome
 
@@ -207,7 +207,7 @@ built-in speaker (one tester, one method). No figure for A2DP on Linux with Blue
 PipeWire was found that could be checked; it is expected to be no better, and is **unverified**
 until step 4 measures it. An LE Audio figure is not given for the same reason.
 
-That is far over the live-playing budget (the [architecture](../architecture.md#latency) measures
+That is far over the live-playing budget (the [architecture](../developing/architecture.md#latency) measures
 key to analog output in milliseconds), and the UX says so rather than hiding it:
 
 - Choosing a Bluetooth output shows, once and then in its details: "Bluetooth adds about *N* ms.
@@ -251,7 +251,7 @@ The main interface's clock, the Bluetooth sink's pacing (the host's clock throug
 the headphones' own clock behind it) and a phone's clock are independent: RFC 0004 says not to
 assume two nominal rates stay aligned. The bridge runs an **adaptive resampler** steered by the
 ring's fill level, as the architecture already asks of USB audio
-([USB audio, both ways](../architecture.md#usb-audio-and-midi-both-ways)): one design for USB
+([USB audio, both ways](../developing/architecture.md#usb-audio-and-midi-both-ways)): one design for USB
 audio, Bluetooth out and Bluetooth in.
 
 - The resampler is band-limited and its ratio moves slowly (a control loop on the ring's fill,
@@ -382,7 +382,7 @@ Linux build. That test is not part of the image.
   record it as it arrived and say so.
 - With no phone connected the port gives silence and its part is badged "No device"; a
   Performance naming it on a device without Bluetooth opens with the port shown unavailable, as
-  the architecture says of [missing endpoints](../architecture.md#audio-ports-and-hardware-routing),
+  the architecture says of [missing endpoints](../developing/architecture.md#audio-ports-and-hardware-routing),
   and plays everything else.
 - Play and pause from the device (AVRCP) and the song's name are out of scope here.
 
@@ -515,7 +515,7 @@ Bluetooth is never part of the guaranteed path (RFC 0027):
 | **Ignite** (i.MX8M Mini on a Variscite VAR-SOM) | **Likely present:** its Linux release names the NXP SD8987 Wi-Fi firmware (`sd8987_uapsta.bin`), and NXP's 88W8987 is a Wi-Fi 5 and Bluetooth 5.2 combo chip. Whether the Bluetooth half is wired and enabled on the Ignite is unverified | [Ignite Linux README](https://github.com/MusicTribeOpenSource/0716-AAF/blob/main/Linux/README.md), [NXP 88W8987](https://www.nxp.com/products/wireless/wi-fi-plus-bluetooth/88w8987-wi-fi-bluetooth-5-combo-solutions-for-wireless:88W8987) |
 | **KICK** (i.MX8M Mini) | Unknown; even its Wi-Fi is an estimate in its profile | `kick.json` |
 | **VAR-SOM-MX8M-MINI** in general | Offered with a built-in Wi-Fi and Bluetooth/BLE module; Variscite's pages disagree on the Bluetooth version, and a recent kernel patch describes an NXP IW61x module on newer boards | [Variscite](https://www.variscite.com/product/system-on-module-som/cortex-a72/var-som-mx8m-mini-nxp-i-mx8m-mini/), [kernel patch](https://lkml.iu.edu/2602.2/02193.html) |
-| **RK3588 board** | Not chosen yet ([roadmap](../roadmap.md)) | |
+| **RK3588 board** | Not chosen yet ([roadmap](../developing/roadmap.md)) | |
 | **QEMU image** | None; a USB dongle passed through to QEMU is untried | |
 | **The desktop** | The computer's; macOS owns it | |
 

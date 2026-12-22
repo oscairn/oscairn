@@ -1349,7 +1349,7 @@ from 300 to 172 MB over a session. What was built:
   (a free instance must match plugin, version, path and digest), so it is let go at the next
   once-a-second check.
 - **`memory.release`** lets go of every instance kept warm now, each worker ending on a thread of
-  its own, and says how many and their memory ([control protocol](../control-protocol.md)).
+  its own, and says how many and their memory ([control protocol](../developing/host/control-protocol.md)).
 - `memory.state` gives the floor (`available`) and what the system has available (`systemAvailable`).
 
 The engine at rest, outside its audio thread (2026-11-14; the Linux container, one Performance in

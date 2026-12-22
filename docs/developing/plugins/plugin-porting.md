@@ -6,7 +6,7 @@ the rest is what the host does, topic by topic. A plugin that already follows
 the CLAP specification usually needs **no changes** to load and play. This page lists what
 the host requires, what it does not support yet, and the optional Oscairn extensions that
 make a plugin fit the instrument better. LV2 plugins load too when Oscairn is built with
-LV2 (see the [developer guide](developer-guide.md)); this page is about CLAP.
+LV2 (see the [developer guide](../developer-guide.md)); this page is about CLAP.
 
 This page describes the current host and is updated as features land. Each fact below was
 checked against the CLAP host (`core/clap-host/rust`, Rust; the C++ host it replaced is deleted,
@@ -14,7 +14,7 @@ with the same behavior), `core/plugin-host/` and `core/control/` unless it says 
 
 ## Start here
 
-Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](rfcs/0048-plugin-sdk.md). Its Rust crate's first slice exists: [The Rust SDK](#the-rust-sdk).
+Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and standalone are proposed in [RFC 0048](../../rfcs/0048-plugin-sdk.md). Its Rust crate's first slice exists: [The Rust SDK](#the-rust-sdk).
 
 1. **Build for each platform you support:** `macos-arm64` for the desktop app on a current
    Mac, `linux-arm64` for the device. Keep the plugin ID and version the same on every
@@ -58,12 +58,12 @@ older RFC's text differs (RFC 0052's table of type folders predates `Items/`), t
 
 ### Code and ABI
 
-- **CLAP, in Rust.** New plugins and ports are Rust ([RFC 0048](rfcs/0048-plugin-sdk.md#4-the-sdk)). Three crates
+- **CLAP, in Rust.** New plugins and ports are Rust ([RFC 0048](../../rfcs/0048-plugin-sdk.md#4-the-sdk)). Three crates
   serve them, and their names are easy to confuse:
 
   | Crate | Where | What it is |
   | --- | --- | --- |
-  | `oscairn-plugin` | [`sdk/rust`](../sdk/rust/README.md) in this repository | The SDK: a `Plugin` trait, parameters, state, events and most of the CLAP side ([The Rust SDK](#the-rust-sdk)). Start here |
+  | `oscairn-plugin` | [`sdk/rust`](../../../sdk/rust/README.md) in this repository | The SDK: a `Plugin` trait, parameters, state, events and most of the CLAP side ([The Rust SDK](#the-rust-sdk)). Start here |
   | `oscairn-clap` | [oscairn-clap](https://github.com/oscairn/oscairn-clap/tree/main/rust) | Thin safe wrappers for `oscairn.ui` and `oscairn.voice-budget`, and the extension IDs |
   | `oscairn-clap-sys` | the same | Raw bindings of every Oscairn extension header, over `clap-sys` 0.5.0's types |
 
@@ -99,7 +99,7 @@ older RFC's text differs (RFC 0052's table of type folders predates `Items/`), t
 ### The package
 
 A plugin ships as one version 4 package, a `.olib` of **parts** signed once
-([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md), [the format](library-archive.md#version-4)). The part kinds
+([RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md), [the format](../formats/library-archive.md#version-4)). The part kinds
 are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses the first four:
 
 | What | Part | `oscairn-sign package` | Release manifest |
@@ -125,7 +125,7 @@ any other an optional one.
 
 ### Item types and folders
 
-An item type ([RFC 0023](rfcs/0023-item-types.md)) says how a kind of library item is recognized and where it is kept.
+An item type ([RFC 0023](../../rfcs/0023-item-types.md)) says how a kind of library item is recognized and where it is kept.
 
 - **Oscairn's own types** keep their top-level folders: `Performances/`, `Sounds/`, `Setlists/` and `Assets/`.
 - **Every other type's folder is `Items/<type-id>`,** the type's `id` exactly (**checked**: any other folder is refused).
@@ -157,7 +157,7 @@ document with `format`, `info.id` and `info.name`, or packing fails (**checked**
 
 A **model** is what makes a plugin sound like one particular instrument or unit: its curves, constants and voicing, and
 sometimes its wiring. Models are library items of a type the plugin's package declares
-([RFC 0052](rfcs/0052-models-as-library-items.md)), chosen in the host's picker, never a CLAP parameter: a parameter's
+([RFC 0052](../../rfcs/0052-models-as-library-items.md)), chosen in the host's picker, never a CLAP parameter: a parameter's
 list of values is fixed, and the installed models are not.
 
 **Every plugin has a built-in neutral model named `Oscairn`.**
@@ -247,7 +247,7 @@ structure, not for a maker.
 
 ### Versions and saved sounds
 
-[RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md) has the rules for moving a saved sound to a newer
+[RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md) has the rules for moving a saved sound to a newer
 version; [Packages and signing](#packages-and-signing) has the promise word by word.
 
 - **Never remove a parameter ID, and never give one a new meaning.** Keep a retired selector as
@@ -301,7 +301,7 @@ version; [Packages and signing](#packages-and-signing) has the promise word by w
   A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element.
   - **Under 33 ms a frame** (**checked**), on the FANTOM-0 too. That device draws in software, so the cost is mostly the
     area repainted: a `Path` spanning the widget repaints all of it at every change
-    ([measured](rfcs/0051-layout-widgets-and-tabs.md#device-cost)). Prefer rectangles, and keep any `Path` small,
+    ([measured](../../rfcs/0051-layout-widgets-and-tabs.md#device-cost)). Prefer rectangles, and keep any `Path` small,
     with tight bounds. Effects' EQ curve is 24 rectangles and no `Path`.
   - **Nothing at rest:** redraw only when a value changes. Timers and endless animations are refused (**checked**).
   - **Check it** with `oscairn-ui --check-widgets <layout file>`, which `oscairn-plugin-check` also runs.
@@ -385,19 +385,19 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   key or channel −1 and `reset()` (the player's Panic) are the cuts. The host's other policy
   (`Session::StopNoteEffects::Cut`) sends that all-notes choke at a stop instead. A note effect
   also sees the transport's playing flag fall when it was playing; treat both the same.
-- **Hardware MIDI output:** a part can send its MIDI to hardware outputs too ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)).
+- **Hardware MIDI output:** a part can send its MIDI to hardware outputs too ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)).
   A sequencer's or MIDI effect's note output reaches them as MIDI: notes, pressure (as
   aftertouch) and its MIDI events' channel messages; parameter events and other CLAP events
   stay inside. MIDI clock out follows the transport; a plugin does nothing for it.
 - **SysEx between plugins:** a plugin may send `CLAP_EVENT_MIDI_SYSEX` on a note output, and
   receives it on a note input whose dialects include MIDI, at its sample and in order with the
-  block's other events ([RFC 0032](rfcs/0032-arpeggiator.md#step-1-status)). A message must
+  block's other events ([RFC 0032](../../rfcs/0032-arpeggiator.md#step-1-status)). A message must
   be whole (`F0` to `F7`, 7-bit data), at most 64 KiB, and a block carries at most 256 KiB:
   past either, `try_push` returns false and the message is dropped, never truncated. The host
   copies the bytes during `try_push`, so the plugin's buffer may be reused at once. SysEx does
   not reach hardware MIDI outputs or LV2 plugins.
 - **Recording:** the engine records a plugin's output buffers and note events from outside
-  the plugin ([RFC 0020](rfcs/0020-recording.md)), in a take or in the retroactive buffer that is
+  the plugin ([RFC 0020](../../rfcs/0020-recording.md)), in a take or in the retroactive buffer that is
   always kept for Capture. The plugin is not told and needs nothing.
 - **Audio:** 32-bit float buffers. CLAP requires every plugin and host to support 32-bit
   audio; 64-bit is optional (`CLAP_AUDIO_PORT_SUPPORTS_64BITS`) and Oscairn does not offer
@@ -429,7 +429,7 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   `has_hard_realtime_requirement` returns true is told `CLAP_RENDER_REALTIME` in offline renders
   too, and still renders faster than real time. The mode does not change while a plugin is loaded.
 - **Audio threads:** plugins that do not feed each other render at the same time
-  ([RFC 0034](rfcs/0034-parallel-graph-rendering.md)): in the engine's process, `process` may
+  ([RFC 0034](../../rfcs/0034-parallel-graph-rendering.md)): in the engine's process, `process` may
   run on the audio device's thread or on one of the engine's real-time helper threads, block to
   block, while other plugins render on the others; thread-check's `is_audio_thread` is true on
   each. One instance is never processed on two threads at once, and neither are effect contexts
@@ -466,7 +466,7 @@ Their headers and SDK helpers are MIT, so plugins of any license can include the
 [oscairn-clap](https://github.com/oscairn/oscairn-clap), with a reference page for each: its ID and
 draft, which side implements what, every function's thread and call order, what the host does
 without it, an example, and how to test it. Oscairn keeps a copy at `core/clap-ext` (see the
-[developer guide](developer-guide.md#the-clap-extension-headers)). A plugin in its own repository
+[developer guide](../developer-guide.md#the-clap-extension-headers)). A plugin in its own repository
 vendors oscairn-clap at a pinned commit. The drafts change without notice during initial
 development; rebuild against the current headers.
 
@@ -481,7 +481,7 @@ development; rebuild against the current headers.
 | Parameter-target lanes (`oscairn.param-target`, `oscairn.param-target-lanes/draft`) | For sequencers and modulators: change other plugins' parameters at an exact sample in the same block, directly or through a control | [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) | Step Sequencer, LFO |
 | Free-running beat (`oscairn.beat`) | For arpeggiators and clocks: a beat position shared by every plugin that runs while the transport is stopped | [beat](https://github.com/oscairn/oscairn-clap/blob/main/docs/beat.md) | Test fixture (`follower_fixture.cpp`) |
 | Harmony (`oscairn.harmony`, `oscairn.harmony/draft`) | For harmonizers, chord memories and scripts: the part's key, scale and held chord | [harmony](https://github.com/oscairn/oscairn-clap/blob/main/docs/harmony.md) | Test fixture (`follower_fixture.cpp`) |
-| Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
+| Sound assets (`oscairn.assets/draft-5`, `oscairn.asset-dependencies/draft-2`, `oscairn.item-choice/draft-1`) | For samplers and model plugins: the host resolves sample files, and Performances list their samples so they can be checked and moved between machines; draft 4 adds samples in Oscairn Sample Packs and waveforms by id (`sample:<id>`, `waveform:<id>`), a sample resolved to its pack and record offset by `resolve_sample` ([library archive](../formats/library-archive.md#samples-and-waveforms)); draft 5 lists the installed library items of a type (`item_count`, `item_get`: [models as library items](#models-as-library-items)); `oscairn.item-choice/draft-1` lets the host's picker hand a chosen item (or NULL for the built-in choice) to the plugin per picker on the main thread while audio runs (`set_item`, `get_item`) | [assets](https://github.com/oscairn/oscairn-clap/blob/main/docs/assets.md) | Legacy Sampler; asset libraries' preset providers (Oscairn Analog's factory patches); the sample fixture (`core/engine/tests/sample_fixture.cpp`) for draft 4; the stepped fixture (`core/clap-host/tests/Fixture.cpp`) for `item-choice` |
 | Hardware backends (`oscairn.hardware/draft`) | A backend of your own for a device's DSP, FPGA region or sound chip, with your CPU path for every other device, offline rendering and failures. Draft | The header, `core/clap-ext/include/oscairn-clap/hardware.h`; [below](#hardware-backends-draft) | Test fixture (`core/hardware/tests/hardware_fixture.cpp`) |
 | CLAP preset discovery | Presets listed in Oscairn's sound lists and prepared as instant-switch sounds | SDK [preset-discovery-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/preset-discovery-plugin.md) | Basic Synth |
 
@@ -490,7 +490,7 @@ The sections below are what the host does around them, which no single extension
 ### Models as library items
 
 A plugin whose models (an organ's voicings, a rotary's models) are library items of a type its package
-declares lists them with `oscairn.assets/draft-5` ([RFC 0052](rfcs/0052-models-as-library-items.md)):
+declares lists them with `oscairn.assets/draft-5` ([RFC 0052](../../rfcs/0052-models-as-library-items.md)):
 `item_count(host, type, max_version)` takes a snapshot of that type's installed items at most `max_version`
 (0: any), ordered by name, then id, then sha256, then library, at most `OSCAIRN_ITEMS_MAX` (1024), and
 `item_get(host, index, &item)` copies one `oscairn_item_t` (`type`, `id`, `name`, `sha256`, `library`,
@@ -509,7 +509,7 @@ the item's contents; `path` is the item's document, read-only, and stays valid w
   rest), read your models from your own folder beside the plugin file, in the same item layout. From a
   preset indexer the two members are null.
 
-The `assets.items` request ([control protocol](control-protocol.md)) answers from the same code, so a
+The `assets.items` request ([control protocol](../host/control-protocol.md)) answers from the same code, so a
 test can compare what your plugin read with it field by field (`control-asset-items-plugin` does so for
 the fixture, in the engine and in a worker).
 
@@ -546,7 +546,7 @@ processing (the host neither deactivates nor stops it):
 A plugin that sends on parameter-target lanes can drive anything a knob can: the user maps a
 lane straight to one parameter, or makes it a control's source, and the control then moves
 every target it has, each with its own range and curve, absolute or relative, summing with the
-other controls on the same parameter ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
+other controls on the same parameter ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 The plugin never knows which. Routing's **Connect lane to...** lists the lanes and draws each
 connection as a control line. A plugin whose only outputs are its lanes, with no audio or note
 port, loads and runs as any node; the Oscairn LFO is one. What the plugin sends, the modes, the
@@ -704,7 +704,7 @@ backstop once it stays over its limit.
 
 An instrument with native sound contexts and `oscairn.sound-snapshots` switches Performances
 without a new instance or a state load: the next Performance's sounds are prepared beside the
-playing ones and selected at the cue ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#native-sound-contexts-across-a-change)).
+playing ones and selected at the cue ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#native-sound-contexts-across-a-change)).
 With too few free contexts the change falls back to loading the snapshot into an instance. With
 `ring_out`, the outgoing sounds ring out through the outgoing Performance's effects, within three
 limits its users hear: one tail carries over (a second change cuts the first change's tail with a
@@ -715,23 +715,23 @@ note through it. What the plugin must do:
 Any other plugin is usually reused across a change rather than loaded again: an instance of the
 outgoing Performance, or one kept loaded since an earlier one, is reset (CLAP `reset`) and given
 the incoming node's state, before Oscairn would start a new instance
-([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
+([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
 After that reset and state load it must sound exactly as a fresh instance given the same state:
 nothing of what it played or held before may carry over.
 
 A plugin carried over whole into a Performance change (one the next Performance does not take
 over) rings out until it is idle, but no longer than 30 seconds after the change with no note
 held through it, or 2 minutes with one held; a panic ends it at once
-([RFC 0021](rfcs/0021-sounds-performances-and-library.md)). A voice it never ends is cut there,
+([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md)). A voice it never ends is cut there,
 with the instance.
 
 ### Parts sharing one instance
 
 Parts whose instruments are the same plugin share one instance, on their own, each with its own
-sound, MIDI channel and output bus ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#parts-sharing-one-engine)):
+sound, MIDI channel and output bus ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#parts-sharing-one-engine)):
 adding the plugin where an instance of it has room puts the part's sound there; opening a
 Performance fills instances with its parts of the plugin in order, each instance as many as it has
-room for, the same way on every load whatever played before ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#the-same-layout-on-every-load-2026-11-13));
+room for, the same way on every load whatever played before ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#the-same-layout-on-every-load-2026-11-13));
 changing to one prepares its sounds beside a playing instance's, as above, selected at the cue on
 channels of their own, only where all its parts of the plugin fit there. A part alone keeps an
 instance of its own. An instance several parts share is measured once and its cost recorded per
@@ -766,7 +766,7 @@ a pool sized for several parts.
 
 A part can take each of a plugin's audio output ports into a lane of its own, each with its own
 chain of effects, joined again before the part's fader: a **ports split**
-([RFC 0011](rfcs/0011-performance-ui-and-editors.md#split-and-join)). That is how a sampler sends
+([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#split-and-join)). That is how a sampler sends
 some elements through insertion A, others through insertion B and the rest past both: three
 stereo outputs, main, "to insert A" and "to insert B", and a lane on each. The ports are found by
 their stable IDs, so keep them, as CLAP requires.
@@ -798,7 +798,7 @@ does it for its sound buses, and `control-shared-parts` checks each sharing part
 ### Presets
 
 Publish presets through CLAP preset discovery, and Oscairn lists them where sounds are picked and
-prepares any of them as an instant-switch sound ([RFC 0005](rfcs/0005-sound-contexts.md#presets)):
+prepares any of them as an instant-switch sound ([RFC 0005](../../rfcs/0005-sound-contexts.md#presets)):
 a native instrument's through `prepare_preset`, any other plugin's with CLAP `preset-load` on a
 spare instance. The protocol, the SDK helper, how the scan helper lists presets and its limits are
 on the [preset-discovery-plugin](https://github.com/oscairn/oscairn-clap/blob/main/docs/preset-discovery-plugin.md)
@@ -857,7 +857,7 @@ The fields and rules in full:
 
 By default, where the pages and tabs go is the host's: along the bottom in Part Edit's pane, strips or rails
 elsewhere by the room there is, with the person's Tab placement setting considered
-([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#the-hosts-placement-step-2)). A version 2 layout can instead declare each level's placement with `tabs.levels`
+([RFC 0051](../../rfcs/0051-layout-widgets-and-tabs.md#the-hosts-placement-step-2)). A version 2 layout can instead declare each level's placement with `tabs.levels`
 ([Tabs](#tabs)); the plugin still says which pages and tabs it has.
 
 ### The generated editor
@@ -923,7 +923,7 @@ allow list and limits, testing, checklist, example and upstreaming: [Writing a w
 ### Rich views for Oscairn's engines
 
 What the forks should declare, as worked examples of the views
-([RFC 0019](rfcs/0019-adaptive-ui.md#step-5-status); the fields and rules are on the
+([RFC 0019](../../rfcs/0019-adaptive-ui.md#step-5-status); the fields and rules are on the
 [ui](https://github.com/oscairn/oscairn-clap/blob/main/docs/ui.md#rich-views) page). `param_hint`
 must return true for **every** parameter in a view, also those with no role or widget: a plugin
 that returns false for parameters without a role, as the forks do today, must change that.
@@ -1135,7 +1135,7 @@ and effect contexts are counted:
 
 ### Hardware backends (draft)
 
-`oscairn.hardware/draft` ([RFC 0004](rfcs/0004-hardware-services.md#step-1-status)) is for a
+`oscairn.hardware/draft` ([RFC 0004](../../rfcs/0004-hardware-services.md#step-1-status)) is for a
 plugin that has, beside its CPU path, a backend for an accelerator a device offers. The host lists
 the accelerators as the device's profile records them: the service ABI each speaks, its operations,
 firmware, banks and capacity. In `activate`, pick one whose `abi` you have a backend for and
@@ -1155,7 +1155,7 @@ and changes without notice.
 
 On the desktop, a plugin with CLAP's GUI extension gets **Open plugin window** on its
 selected box in the Part page and in Routing. The window is shown by the process hosting the
-plugin, its worker, not by the app ([RFC 0019](rfcs/0019-adaptive-ui.md#plugin-windows)), so:
+plugin, its worker, not by the app ([RFC 0019](../../rfcs/0019-adaptive-ui.md#plugin-windows)), so:
 
 - **Embedded is what the host asks for first** (`is_api_supported("cocoa", false)` on macOS).
   The host makes a plain window titled with the node and its part ("Odin2 · Lead"), sized from
@@ -1183,7 +1183,7 @@ be a parameter (or a structured editor, below) to be editable on a device. On th
 editor is pages of tiles: a page per top-level CLAP module path, a heading per module below
 that, and a tile per parameter. Every parameter that is not hidden is reachable there. On the
 device, editors are always Oscairn's, from the parameters or from a description the plugin
-gives ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#plugin-editors)).
+gives ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#plugin-editors)).
 
 Parameter metadata to give: clear names, CLAP module paths for grouping, value text, and the
 stepped, hidden and read-only flags. How the editors use them:
@@ -1269,7 +1269,7 @@ stepped, hidden and read-only flags. How the editors use them:
 - **Chokes and per-note volume:** treat a host `NOTE_CHOKE` as a fast fade of 2–5 ms, not a
   cut, and honor `CLAP_NOTE_EXPRESSION_VOLUME`. When a part's note limit, or the shared
   budget across parts, steals a note, the host lowers its volume expression to silence over
-  5 ms in eight steps, then chokes it ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md)); a
+  5 ms in eight steps, then chokes it ([RFC 0018](../../rfcs/0018-voice-budget-and-stealing.md)); a
   plugin that does neither clicks. The shared budget costs each note by the plugin's measured
   time per block (`process`'s wall time above its time at rest, shared among the notes it holds
   until their `NOTE_END`), so a plugin that sends `NOTE_END` late, or never, is charged for
@@ -1286,7 +1286,7 @@ stepped, hidden and read-only flags. How the editors use them:
 - **Say when you are silent:** return `CLAP_PROCESS_SLEEP` from `process` when the plugin will
   make no sound until it gets input or events (an instrument with no voice playing, an effect
   whose tail has ended). A plugin switched off by a scene, or left behind by a Performance
-  change ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
+  change ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#seamless-switching)), plays
   out its held notes and tail and stops once it is idle: one that sleeps stops as soon as it
   is done; one that never does waits for three seconds of silence. Until then it runs beside
   the new Performance, so memory and CPU for both are needed for a moment; when both would not
@@ -1311,7 +1311,7 @@ stepped, hidden and read-only flags. How the editors use them:
   them in.
 - **Loading while others play:** while a Performance loads, the player's notes keep reaching
   the Performance playing, and its meters are read
-  ([Long requests](control-protocol.md#long-requests)), as the host creates the new instances
+  ([Long requests](../host/control-protocol.md#long-requests)), as the host creates the new instances
   and gives them their state. Every call to a plugin still comes on its main thread (the
   engine's control thread, or the worker's): the host never creates or restores an instance on
   another thread. A plugin playing may so get notes on the audio thread while another
@@ -1319,7 +1319,7 @@ stepped, hidden and read-only flags. How the editors use them:
   nothing shared between instances that a load changes without a lock of the plugin's own.
 - **Expect a second life:** an instance that has played may be given another Performance's
   state instead of the host loading a new instance
-  ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)):
+  ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)):
   once it is silent, the host resets it (`reset`), deactivates it, loads the state and activates
   it, under a new node. More often it is kept loaded, out of the graph, and later reset and played again with
   its own state; it is given another's at a cut, or when keeping it would not fit. It must then sound exactly as a fresh instance given that state, sample for sample (the
@@ -1339,7 +1339,7 @@ stepped, hidden and read-only flags. How the editors use them:
 - **Keep your cost steady:** the host measures each plugin's CPU per block and its memory on
   the device, by plugin ID, version and build, and refuses a Performance, or
   an added plugin, that would go over the device's budget, saying why
-  ([RFC 0025](rfcs/0025-resource-budgets.md)). CPU is a running mean of its own CPU time per block
+  ([RFC 0025](../../rfcs/0025-resource-budgets.md)). CPU is a running mean of its own CPU time per block
   (its worker's audio thread's; in the engine's process the time of its `process` call), as a share
   of the block period, so a stall of the thread is not counted against it, split into a
   cost at rest (no key held and its output silent for half a second: a release tail is not rest) and a cost per sounding note, with the busiest
@@ -1359,7 +1359,7 @@ stepped, hidden and read-only flags. How the editors use them:
 ## In a worker process
 
 The desktop app runs each CLAP plugin instance in a worker process of its own
-([RFC 0010](rfcs/0010-plugin-worker-isolation.md)), so a crash, hang or overrun silences only
+([RFC 0010](../../rfcs/0010-plugin-worker-isolation.md)), so a crash, hang or overrun silences only
 that plugin. Effect contexts made from an instance share its worker. LV2 plugins stay in the
 engine. The worker is chosen by the app's engine helper (`oscairn-engine`);
 `OSCAIRN_PLUGIN_WORKER` names another worker program, and set but empty runs plugins in the
@@ -1380,12 +1380,12 @@ What changes for the plugin:
   the plugin is still busy with a late block, the engine hands it no new one and keeps those
   blocks' events (at most one block's, releases kept first) for the next block it hands over,
   each at time 0: after a stall, notes and note offs may arrive one or more blocks late, dropped
-  only past that bound, where a release that does not fit resets the plugin ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#the-miss-policy)). A plugin listed in the experimental
+  only past that bound, where a release that does not fit resets the plugin ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#the-miss-policy)). A plugin listed in the experimental
   `OSCAIRN_WORKER_EXTRA_BLOCK` gets a period more for each block and is heard one block late:
   it sees the same blocks, events and transport, so a plugin that follows the transport (an
   arpeggiator, a sequencer) sounds a block behind the others
-  ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Plugins that do not feed each other render at
-  the same time, each in its worker ([RFC 0034](rfcs/0034-parallel-graph-rendering.md)); effect
+  ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Plugins that do not feed each other render at
+  the same time, each in its worker ([RFC 0034](../../rfcs/0034-parallel-graph-rendering.md)); effect
   contexts of one instance never do. Missing a quarter second of blocks in a row (at least 8), or leaving one
   unanswered for 250 ms, is a failure; late blocks in the first two seconds after a load, a Performance opened or
   the first restart within a minute are silenced but not counted (the start's own), and not
@@ -1428,7 +1428,7 @@ What changes for the plugin:
   restarts within a minute it stays silent.
 - **Sharing a process (plugin hosts):** with `OSCAIRN_PLUGIN_HOSTS` (a device profile's
   `compute.pluginHosts`; 3 on the FANTOM-07) several instances, of any plugins, share one worker
-  process, a plugin host ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#plugin-hosts-and-resident-instances)).
+  process, a plugin host ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#plugin-hosts-and-resident-instances)).
   Nothing new may be assumed: a plugin already had to keep nothing per process in globals
   shared between instances, and that now covers other plugins too (another plugin's libraries,
   allocator use and threads are in the same process). Every instance in a host is processed on
@@ -1456,7 +1456,7 @@ What changes for the plugin:
   for them: a block that does is late like any other.
 - **Locked memory and large files:** on a device (the instrument and pass-through levels, Linux)
   the worker locks its memory before it loads a plugin: `mlockall(MCL_CURRENT | MCL_FUTURE)`,
-  `MCL_FUTURE` where `RLIMIT_MEMLOCK` is unlimited, as on an Oscairn image ([RFC 0025](rfcs/0025-resource-budgets.md)).
+  `MCL_FUTURE` where `RLIMIT_MEMLOCK` is unlimited, as on an Oscairn image ([RFC 0025](../../rfcs/0025-resource-budgets.md)).
   So everything you allocate is resident and locked from the moment it is mapped, which is what
   the audio thread needs, and so is every file you `mmap` readable: the kernel reads the whole
   file in at the `mmap` call and keeps it locked, unevictable, counted in the worker's resident
@@ -1491,11 +1491,11 @@ What changes for the plugin:
 ## Packages and signing
 
 - **Moving to another device:** an exported Performance or Sound
-  ([archive](library-archive.md), format 4) carries every build of each CLAP plugin it uses
+  ([archive](../formats/library-archive.md), format 4) carries every build of each CLAP plugin it uses
   that the exporting machine has: its own, and other platforms' added to its plugin store.
   Installing it puts them in the store (`Plugins/clap/<id>@<version>/<platform>/` in the data
   folder). A Performance records each plugin build's digest in its `lock`
-  ([format](performance-format.md)). A Performance made on a Mac opens on Linux with a stand-in
+  ([format](../formats/performance-format.md)). A Performance made on a Mac opens on Linux with a stand-in
   unless a Linux build of the same version went with it or is installed. Keep the ID and
   version stable across platforms, and keep everything the plugin needs inside its bundle;
   files it installs elsewhere do not go with it. Libraries too: a build may load only the
@@ -1503,13 +1503,13 @@ What changes for the plugin:
   `@rpath` into the bundle; Linux: [the allowlist](#the-linux-allowlist) below), so link
   Homebrew's or `/usr/local`'s statically or bundle them.
   `oscairn-sign plugin-package` and `oscairn-plugin-check` check it
-  ([the rules](library-archive.md#plugin-packages)). When a device's store already has a different
+  ([the rules](../formats/library-archive.md#plugin-packages)). When a device's store already has a different
   build of the same version for a platform, it keeps that one and notes that the incoming build
   was not installed, so give a changed build a new version. The Catalog shows such a package as
   Installed (a different build), not as the repository's, and replaces it with the repository's
   build only when the user chooses to. LV2 plugins
   are not packaged; they must be installed on each device.
-- **Signing your builds** ([RFC 0006](rfcs/0006-packages-and-portability.md#signatures)):
+- **Signing your builds** ([RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)):
   `oscairn-sign key author.key` makes your key (keep it private; it is readable only by you),
   and `oscairn-sign build author.key clap <id> <version> <platform> MyPlugin.clap` writes
   `MyPlugin.clap.sig` beside the build, over its ID, version, platform and digest. Platforms
@@ -1520,16 +1520,16 @@ What changes for the plugin:
   To ship the plugin alone, `oscairn-sign plugin-package --key author.key --license <spdx>
   --license-file COPYING --source <url> <commit-or-tag> MyPlugin.olib clap <id> <version>
   <name> <platform>=MyPlugin.clap...` packs your signed builds into a
-  [plugin package](library-archive.md#plugin-packages), which installs them into the store,
+  [plugin package](../formats/library-archive.md#plugin-packages), which installs them into the store,
   with its license texts and notices and where its source is (the store records the license
   expression, which `plugins.list` gives as `license`); a GPL, LGPL or AGPL plugin
   package is refused without its source and a license text
-  ([license and source](library-archive.md#license-and-source)).
+  ([license and source](../formats/library-archive.md#license-and-source)).
   A bundle holding several plugins is signed for all of them at once (`oscairn-sign build`
   takes the IDs comma-separated) and packed once, each plugin named with `--plugin <id>
   <name>`; a plugin whose version is not the package's is `<id>@<version>` to both. A preset-discovery provider in it is not a plugin and is neither listed nor signed.
   `--estimate <platform> <cpu> <memory-bytes>` gives a build its resource estimate
-  ([RFC 0025](rfcs/0025-resource-budgets.md#status)), as `oscairn-plugin-check` prints it
+  ([RFC 0025](../../rfcs/0025-resource-budgets.md#status)), as `oscairn-plugin-check` prints it
   on that platform: a device that has not measured your plugin itself counts it at this,
   not at the default of 2% of the audio time and its memory guess, when it checks what fits. Installing
   a Performance or Sound that will not fit says so, and the library marks it.
@@ -1537,7 +1537,7 @@ What changes for the plugin:
   `--opens-state-from <id> <oldest-version>`, and what may sound different with
   `--sound-changes <id> "<text>"` (plain American English, at most 1,000 bytes, such as
   "Notes no longer stick when a chord is released during the glide."; leave it out when nothing
-  sounds different) ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)).
+  sounds different) ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)).
   This is a promise, for a state saved by any version from `<oldest-version>` up to this one:
   it loads, the audio and note ports are the same, every parameter keeps its ID, value and
   meaning, nothing the state holds is dropped, and it sounds the same except as
@@ -1575,7 +1575,7 @@ What changes for the plugin:
   named by your plugin package with `--asset-dependency <library-id> <least-version>`: the
   Catalog lists it under Content, and one installed only because your package needed it says
   Installed with your package's name.
-  Package format 4 ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)) puts all of this in one
+  Package format 4 ([RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md)) puts all of this in one
   package: the Rust `oscairn-sign package` (built as `package-cargo/release/oscairn-sign`) packs your
   builds, your asset libraries (`--assets`), your init library (`--library`) and example libraries
   (`--library ... --optional`) with one signature, and Oscairn installs it with `library.install` or
@@ -1583,10 +1583,10 @@ What changes for the plugin:
   library's ID is yours on a device: another publisher's package carrying the same ID is refused, and a
   version once published must keep its files (give changed voicings a new version).
   To publish to Oscairn's package repository, sign the archive too and follow
-  [Publishing a package](developer-guide.md#publishing-a-package). Submit one archive holding
+  [Publishing a package](../developer-guide.md#publishing-a-package). Submit one archive holding
   every platform's builds, signed once; the repository stores it in pieces, so a device
   downloads only what all platforms share and its own platform's builds
-  ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#pieces-the-format)), and makes a
+  ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#pieces-the-format)), and makes a
   **ready-made archive per platform** of each version from them, with your manifest and
   signature unchanged and the other platforms' builds left out. Link to those from your release
   notes, never to a file in the submissions repository:
@@ -1609,7 +1609,7 @@ What changes for the plugin:
   version of your package or revoke your key: that version, or everything your key signed, is
   then never offered or installed from it (from any repository when the official one revokes your
   key), and devices that have it installed keep it and tell their user who withdrew it and why
-  ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-revocation-list)). A revoked
+  ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#the-revocation-list)). A revoked
   build stops only its own platform: devices on it refuse it, and that platform's ready-made
   archive is no longer made; other platforms keep the version. An archive installed from a file
   is checked against the lists the device last read from the repositories it has on. To retire a
@@ -1660,8 +1660,8 @@ raise the versions with the image's Buildroot, never ahead of it.
 
 ## The Rust SDK
 
-New Oscairn plugins are written in Rust ([RFC 0048](rfcs/0048-plugin-sdk.md#4-the-sdk)) on the `oscairn-plugin`
-crate in `sdk/rust` (MIT; [its README](../sdk/rust/README.md) has the whole API). A plugin is a type implementing
+New Oscairn plugins are written in Rust ([RFC 0048](../../rfcs/0048-plugin-sdk.md#4-the-sdk)) on the `oscairn-plugin`
+crate in `sdk/rust` (MIT; [its README](../../../sdk/rust/README.md) has the whole API). A plugin is a type implementing
 `Plugin` and exported with `oscairn_plugin::entry!(MyPlugin)`; the crate does the CLAP side, and so most of this
 page:
 
@@ -1756,19 +1756,19 @@ writing tests:
 - `core/lv2-host/tests/production/run.py PROBE OUT --case NAME,PATH,ID,synth|effect,PARAM,VALUE`:
   renders at 44.1 and 48 kHz, 37- and 512-frame blocks, offline and realtime, a fresh-instance
   repeat and a parameter edit that must change the sound
-  ([how](../core/lv2-host/tests/production/README.md)). Its probe,
+  ([how](../../../core/lv2-host/tests/production/README.md)). Its probe,
   `oscairn-lv2-production-probe`, is built only with `-DOSCAIRN_LV2=ON`, even for CLAP plugins.
 
 Set `OSCAIRN_PLUGIN_WORKER=build/core/oscairn-plugin-worker` to run either check with the
 plugin in a worker. On a running engine, `oscairn-engine-timing` prints each plugin in a worker
 (an instrument with sound contexts once, with the parts it plays for), its block round trips as the engine sees them (p50 to the maximum), taken apart into the worker's
 wake-up and its run, the CPU time its audio thread used in it and its page faults, beside the audio callback's own
-([Tools](developer-guide.md#tools)). See
-[Test before publishing a plugin](developer-guide.md#test-before-publishing-a-plugin).
+([Tools](../developer-guide.md#tools)). See
+[Test before publishing a plugin](../developer-guide.md#test-before-publishing-a-plugin).
 
 ## Examples
 
-The bundled plugins are working references ([plugins](../plugins/README.md)):
+The bundled plugins are working references ([plugins](../../../plugins/README.md)):
 
 - **Basic Synth** (`plugins/basic-synth/basic_synth.cpp`): an instrument on the SDK's
   `sound-contexts-plugin.hpp`. Native sound contexts with their snapshot as its state, factory
@@ -1805,5 +1805,5 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 ## Licenses
 
 Keep a reused engine's license and notices with it and credit its authors in
-[CREDITS](../CREDITS.md). Chillbeast's Modular shows the pattern: imported unchanged with its
-history, wrapped as a CLAP plugin beside it ([plugins/modular](../plugins/modular/README.md)).
+[CREDITS](../../../CREDITS.md). Chillbeast's Modular shows the pattern: imported unchanged with its
+history, wrapped as a CLAP plugin beside it ([plugins/modular](../../../plugins/modular/README.md)).

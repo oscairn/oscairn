@@ -2,7 +2,7 @@
 
 This is where Oscairn is going: the design the code is built towards. Most of it is not
 built yet. The [roadmap](roadmap.md) says what exists and in what order the rest comes;
-design decisions are recorded as [RFCs](rfcs/README.md).
+design decisions are recorded as [RFCs](../rfcs/README.md).
 
 During initial development, earlier Oscairn builds are not compatibility targets. Follow
 [the development policy](developer-guide.md#initial-development-compatibility-policy);
@@ -18,14 +18,14 @@ Backward compatibility is required from the first public product release onward.
 | JUCE-free session and typed local/remote Control interface, including host/device status; undo (not yet for preset and state loads) | Gesture ownership |
 | JSON-RPC graph editing, parameter coalescing/gestures, notifications and bounded Unix sockets; default engine/UI separation with startup, reattachment and explicit recovery | UI engine shutdown and automatic session recovery |
 | Transport: internal tempo or external MIDI clock | Ableton Link, DAW and CV clock sync |
-| Parameter events between plugins (`oscairn.param-target`, [RFC 0002](rfcs/0002-param-target.md)); [versioned Performance save/reopen](performance-format.md), including prepared contexts/pools and collected state assets; Sounds, the library, [library archives](library-archive.md) and [setlists](setlist-format.md) ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)) | Dependency acquisition and automatic session recovery |
+| Parameter events between plugins (`oscairn.param-target`, [RFC 0002](../rfcs/0002-param-target.md)); [versioned Performance save/reopen](formats/performance-format.md), including prepared contexts/pools and collected state assets; Sounds, the library, [library archives](formats/library-archive.md) and [setlists](formats/setlist-format.md) ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md)) | Dependency acquisition and automatic session recovery |
 | Two-track A/B step sequencer, Basic Synth and Delay plugins | Swing, further tracks/lanes, scenes and crash recovery |
-| Basic Synth and one-region SFZ sampler prepared sound contexts, channel parts and held-note ownership; typed/JSON/remote controls ([RFC 0005](rfcs/0005-sound-contexts.md)); prepared-instance pools for ordinary CLAP/LV2 instruments; desktop picker; native Delay contexts and per-sound buses ([RFC 0007](rfcs/0007-effect-contexts.md)) | Automatic effect-chain transitions, multisample/streaming sampler patches and general graph-editing UI |
+| Basic Synth and one-region SFZ sampler prepared sound contexts, channel parts and held-note ownership; typed/JSON/remote controls ([RFC 0005](../rfcs/0005-sound-contexts.md)); prepared-instance pools for ordinary CLAP/LV2 instruments; desktop picker; native Delay contexts and per-sound buses ([RFC 0007](../rfcs/0007-effect-contexts.md)) | Automatic effect-chain transitions, multisample/streaming sampler patches and general graph-editing UI |
 | Isolated CLAP/LV2 browser, generic parameter/preset editor and atomic slot replacement; installable shared themes | Custom plugin pages, arbitrary graph editor and managed package installation |
-| Offline renderer; desktop app with live audio, MIDI input and panel layouts, starting at Home ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md)); device profiles and resource budgets, in part ([RFC 0024](rfcs/0024-device-profiles.md), [RFC 0025](rfcs/0025-resource-budgets.md)) | Hardware-services interface; the platform as a DAW plugin |
-| A Linux image (Buildroot) that boots into Oscairn, tested in QEMU; a bundle that runs it in a chroot on a FANTOM-07 ([running on a FANTOM-0](fantom-0.md)) | An image of Oscairn's own for real hardware |
-| Plugins in worker processes, the desktop app's default, with restarts and memory limits ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)); memory declared before activating (`oscairn.memory`, [RFC 0025](rfcs/0025-resource-budgets.md)) | LV2 in workers; sandboxing plugins |
-| Archives carrying every platform's CLAP builds into a plugin store, signatures and a trust store, stand-ins for missing plugins ([RFC 0006](rfcs/0006-packages-and-portability.md)); installing packages from signed repositories, with the official one live ([RFC 0031](rfcs/0031-package-repository-and-distribution.md)) | Project manifests and lockfiles, shared dependencies ([developer guide](developer-guide.md#planned)) |
+| Offline renderer; desktop app with live audio, MIDI input and panel layouts, starting at Home ([RFC 0030](../rfcs/0030-system-shell-launcher-and-navigation.md)); device profiles and resource budgets, in part ([RFC 0024](../rfcs/0024-device-profiles.md), [RFC 0025](../rfcs/0025-resource-budgets.md)) | Hardware-services interface; the platform as a DAW plugin |
+| A Linux image (Buildroot) that boots into Oscairn, tested in QEMU; a bundle that runs it in a chroot on a FANTOM-07 ([running on a FANTOM-0](../fantom-0.md)) | An image of Oscairn's own for real hardware |
+| Plugins in worker processes, the desktop app's default, with restarts and memory limits ([RFC 0010](../rfcs/0010-plugin-worker-isolation.md)); memory declared before activating (`oscairn.memory`, [RFC 0025](../rfcs/0025-resource-budgets.md)) | LV2 in workers; sandboxing plugins |
+| Archives carrying every platform's CLAP builds into a plugin store, signatures and a trust store, stand-ins for missing plugins ([RFC 0006](../rfcs/0006-packages-and-portability.md)); installing packages from signed repositories, with the official one live ([RFC 0031](../rfcs/0031-package-repository-and-distribution.md)) | Project manifests and lockfiles, shared dependencies ([developer guide](developer-guide.md#planned)) |
 
 ## Core idea
 
@@ -74,7 +74,7 @@ Code for one device family's own hardware (a panel or keys that do not speak MID
 `devices/`, one folder per family, and depends on the core and the host's interfaces, never the
 other way: the engine reaches it through `hosts/audio/DeviceReaders.h`, and an image whose profile
 has no such hardware builds none of it. `devices/roland-fantom0/` is the FANTOM-0's
-([running on a FANTOM-0](fantom-0.md)).
+([running on a FANTOM-0](../fantom-0.md)).
 
 ### Two kinds of thing: plugins and the UI
 
@@ -143,7 +143,7 @@ on its owned channels, which can cut other routes sharing those channels.
 Audio and note connections share one dependency order. A plugin may emit sound and MIDI
 at once; an audio analyzer can send generated notes to another instrument while forwarding
 its audio. Fan-out and merge work for both. Pure MIDI processors such as transpose and
-MIDI delay are ordinary graph nodes; the [reference implementations](../plugins/midi-effects/README.md)
+MIDI delay are ordinary graph nodes; the [reference implementations](../../plugins/midi-effects/README.md)
 exercise mapped note identities, expression, sustain and sample-timed releases. A regression
 fixture passes audio through, generates notes at threshold crossings and plays a downstream
 synth through transpose, checking both outputs against a directly scheduled reference.
@@ -194,31 +194,31 @@ numbered lanes without knowing what they control; the graph maps each (plugin, l
 (target plugin, parameter) and delivers standard CLAP parameter events to the target in the
 same block, at the exact sample. Global locks precede notes; explicit per-note locks
 follow same-sample notes after their destination IDs are assigned. See
-[RFC 0002](rfcs/0002-param-target.md). Built.
+[RFC 0002](../rfcs/0002-param-target.md). Built.
 
 ### CLAP extensions: ours, upstream and drafts
 
 Oscairn does not fork CLAP. The vendored headers
 (`core/clap-host/third_party/clap`, CLAP 1.2) are unmodified. Everything Oscairn adds is a
 vendor extension with its own ID, in the MIT headers under
-[`core/clap-ext`](../core/clap-ext/include/oscairn-clap). A host that doesn't know one
+[`core/clap-ext`](../../core/clap-ext/include/oscairn-clap). A host that doesn't know one
 ignores it, and plugins keep building against standard CLAP. A fork would split plugin
 authors from the standard and gain nothing.
 
 | Extension | What it does | Plan |
 | --- | --- | --- |
-| `oscairn.param-target` event space and `oscairn.param-target-lanes/draft` ([RFC 0002](rfcs/0002-param-target.md)) | A plugin sends parameter changes on numbered lanes; the host routes them to other plugins' parameters in the same block | **Propose upstream.** CLAP has no way for one plugin to change another's parameters |
-| `oscairn.voice-budget/draft-2` ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md)) | Plugins report their sounding voices and cost, take a voice limit and steal their own voices | **Propose upstream.** `clap.voice-info` gives capacity, not use |
-| `oscairn.ui/draft-6` ([RFC 0019](rfcs/0019-adaptive-ui.md)) | A hint per parameter: the control it wants (knob, slider, buttons, switch, list, range), a priority, a group drawn joined, a role (cutoff, attack, an effect's mix) for the role banks ([RFC 0011](rfcs/0011-performance-ui-and-editors.md)), and its place in a rich view (an envelope, a key or velocity map, an FM operator view with its algorithms' routings, an envelope stage's seconds); drafts 3 and 4 are still read, without views and without seconds | **Propose upstream** once it works on more than one surface; use `clap.remote-controls` where that is enough |
-| `oscairn.sound-contexts/draft-5` ([RFC 0005](rfcs/0005-sound-contexts.md)) | Several prepared patches inside one instance, switched under held notes | Keep. Specific to Oscairn's sound switching |
-| `oscairn.sound-snapshots/draft-4` ([RFC 0005](rfcs/0005-sound-contexts.md#preparing-a-snapshot-beside)) | A saved snapshot's sounds prepared beside the playing ones, so a Performance change reuses the playing instance; a hidden ring-out buffer for the outgoing sounds, routed through the outgoing chain; one sound saved on its own and a sound's values read, so parts share one instance on their own | Keep, with sound contexts |
-| `oscairn.effect-contexts/draft` ([RFC 0007](rfcs/0007-effect-contexts.md)) | Independent effect instances sharing one engine | Keep, for the same reason |
-| `oscairn.assets/draft-5` and `oscairn.asset-dependencies/draft-2` ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)) | Shared libraries of files referenced by hash; plugins declare the files a sound needs, and list the installed items of a type | Keep. CLAP's `resource-directory` draft is per instance and copies files, so it stays an adapter only |
-| `oscairn.item-choice/draft-1` ([RFC 0052](rfcs/0052-models-as-library-items.md)) | The host's item picker hands a chosen library item, such as a model, to the plugin while it plays | Keep, with assets |
+| `oscairn.param-target` event space and `oscairn.param-target-lanes/draft` ([RFC 0002](../rfcs/0002-param-target.md)) | A plugin sends parameter changes on numbered lanes; the host routes them to other plugins' parameters in the same block | **Propose upstream.** CLAP has no way for one plugin to change another's parameters |
+| `oscairn.voice-budget/draft-2` ([RFC 0018](../rfcs/0018-voice-budget-and-stealing.md)) | Plugins report their sounding voices and cost, take a voice limit and steal their own voices | **Propose upstream.** `clap.voice-info` gives capacity, not use |
+| `oscairn.ui/draft-6` ([RFC 0019](../rfcs/0019-adaptive-ui.md)) | A hint per parameter: the control it wants (knob, slider, buttons, switch, list, range), a priority, a group drawn joined, a role (cutoff, attack, an effect's mix) for the role banks ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md)), and its place in a rich view (an envelope, a key or velocity map, an FM operator view with its algorithms' routings, an envelope stage's seconds); drafts 3 and 4 are still read, without views and without seconds | **Propose upstream** once it works on more than one surface; use `clap.remote-controls` where that is enough |
+| `oscairn.sound-contexts/draft-5` ([RFC 0005](../rfcs/0005-sound-contexts.md)) | Several prepared patches inside one instance, switched under held notes | Keep. Specific to Oscairn's sound switching |
+| `oscairn.sound-snapshots/draft-4` ([RFC 0005](../rfcs/0005-sound-contexts.md#preparing-a-snapshot-beside)) | A saved snapshot's sounds prepared beside the playing ones, so a Performance change reuses the playing instance; a hidden ring-out buffer for the outgoing sounds, routed through the outgoing chain; one sound saved on its own and a sound's values read, so parts share one instance on their own | Keep, with sound contexts |
+| `oscairn.effect-contexts/draft` ([RFC 0007](../rfcs/0007-effect-contexts.md)) | Independent effect instances sharing one engine | Keep, for the same reason |
+| `oscairn.assets/draft-5` and `oscairn.asset-dependencies/draft-2` ([RFC 0009](../rfcs/0009-sound-assets-and-dependencies.md)) | Shared libraries of files referenced by hash; plugins declare the files a sound needs, and list the installed items of a type | Keep. CLAP's `resource-directory` draft is per instance and copies files, so it stays an adapter only |
+| `oscairn.item-choice/draft-1` ([RFC 0052](../rfcs/0052-models-as-library-items.md)) | The host's item picker hands a chosen library item, such as a model, to the plugin while it plays | Keep, with assets |
 
 CLAP drafts come before new extensions of our own:
 
-- `clap.tuning/2` for the Performance's tuning ([RFC 0017](rfcs/0017-host-tuning.md));
+- `clap.tuning/2` for the Performance's tuning ([RFC 0017](../rfcs/0017-host-tuning.md));
 - `clap.undo/4` (draft), to bring plugins' own edits into Oscairn's undo history;
 - `clap.mini-curve-display/3` (draft), for small envelope and filter curves in editors;
 - `clap.resource-directory/1` (draft), as RFC 0009's adapter.
@@ -279,7 +279,7 @@ voices. The host reports when a transition cannot be seamless.
 - **LV2** is first-class, for the large existing Linux ecosystem. The initial optional
   host supports audio/control ports, MIDI/time atom sequences and Worker scheduling
   (background work live, synchronous work when rendering offline);
-  [implementation scope](../core/lv2-host/README.md) lists the remaining extensions.
+  [implementation scope](../../core/lv2-host/README.md) lists the remaining extensions.
 - **VST3** hosting is planned for desktop and compatible Linux hardware builds.
 - **AU** hosting is planned for macOS; AUv2/AUv3 lifecycle and distribution requirements
   belong to that adapter, not to the portable package contract.
@@ -287,10 +287,10 @@ voices. The host reports when a transition cannot be seamless.
 The graph is format-neutral: a CLAP synth, an LV2 reverb and a VST3 effect are all just
 nodes. Format support does not mean binary compatibility: an ARM64 Linux instrument needs
 ARM64 Linux builds compatible with the device's runtime/ABI and host features. Package
-self-containment and cross-format state migration are defined in [RFC 0006](rfcs/0006-packages-and-portability.md).
+self-containment and cross-format state migration are defined in [RFC 0006](../rfcs/0006-packages-and-portability.md).
 
 Plugins loaded through a plugin API are separate works and may use any license
-([RFC 0001](rfcs/0001-license.md)).
+([RFC 0001](../rfcs/0001-license.md)).
 
 ## Live reliability
 
@@ -331,31 +331,31 @@ layers and transitions, not six independently initialized organs.
   from seamless sound switching. Prepare state on an unused context/instance first;
   only switch new-note routing when it is ready, and retire the outgoing context after
   its voices and tails finish. The Basic Synth now implements native prepared contexts,
-  channel selection and note ownership through the control API ([RFC 0005](rfcs/0005-sound-contexts.md)). Ordinary CLAP/LV2 instruments now use a bounded prepared-instance pool.
+  channel selection and note ownership through the control API ([RFC 0005](../rfcs/0005-sound-contexts.md)). Ordinary CLAP/LV2 instruments now use a bounded prepared-instance pool.
   It preserves note ownership, channel parts and state/preset preparation; processed instances
   keep rendering until explicit retirement because arbitrary plugin tail completion is unknown.
   Native Delay contexts and Basic Synth output buses now support independent chains with
-  held-note routing and outgoing tails through explicit graph edits ([RFC 0007](rfcs/0007-effect-contexts.md)).
-  [Performance save/reopen](performance-format.md) includes prepared native contexts and
+  held-note routing and outgoing tails through explicit graph edits ([RFC 0007](../rfcs/0007-effect-contexts.md)).
+  [Performance save/reopen](formats/performance-format.md) includes prepared native contexts and
   ordinary-plugin pools. Automatic chain preparation/retirement and asset-bearing native
-  patches remain to do; the [sample research and first implementation scope](sample-players-and-formats.md)
-  describe the next slice. Setlists and the library are saved ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)).
+  patches remain to do; the [sample research and first implementation scope](plugins/sample-players-and-formats.md)
+  describe the next slice. Setlists and the library are saved ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md)).
   A Performance change prepares the incoming sounds of an instrument already playing in its
   instance, beside the outgoing ones, which ring out there and are discarded once idle
-  (`oscairn.sound-snapshots`, [RFC 0021](rfcs/0021-sounds-performances-and-library.md#native-sound-contexts-across-a-change)).
+  (`oscairn.sound-snapshots`, [RFC 0021](../rfcs/0021-sounds-performances-and-library.md#native-sound-contexts-across-a-change)).
   A plugin with its ring-out buffer renders the outgoing sounds into it, and the graph routes that
   buffer, a hidden port no view shows, through the outgoing Performance's effects and level until
-  they are discarded ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#ringing-out-through-the-outgoing-chain)).
+  they are discarded ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#ringing-out-through-the-outgoing-chain)).
 - The planned native sampler uses an SFZ baseline with documented extensions for proven
   gaps; complete Performances keep their existing container and other engines retain
-  their state contracts. [RFC 0008](rfcs/0008-sfz-native-samples-and-conversion.md) defines
+  their state contracts. [RFC 0008](../rfcs/0008-sfz-native-samples-and-conversion.md) defines
   the profile/engine evaluation, capability checks and staged SFZ/Yamaha conversion work.
 - Changing setlists keeps resources common to both, prepares missing ones in the
   background and releases the rest when safe.
 - Changing Performances keeps the outgoing one's free instances (silent, no note held) warm
   and loads the new one's, and takes them over, loading the new state into them instead of
   loading new instances, only at a cut or where keeping them warm would not fit the memory
-  budget or the 32-instance bound; what still sounds rings out ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)).
+  budget or the 32-instance bound; what still sounds rings out ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)).
 
 ### Keeping plugins loaded
 
@@ -363,7 +363,7 @@ Plugins stay loaded once used, so going back to a sound is instant. When loading
 would go over the memory budget, the plugins used longest ago are unloaded first. Built so
 far: the outgoing Performance's instances, once rung out, are kept warm (at most 32, out of the
 graph, opportunistic memory) for a later change to take over, and one already holding the
-state a node needs is only reset ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)).
+state a node needs is only reset ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#free-instances-across-a-change-and-instances-kept-warm)).
 
 - **A budget, not swap.** The budget is the device's RAM minus a reserve for the system and
   the UI. Audio never depends on swap.
@@ -407,7 +407,7 @@ fade it in. The output core never waits for a failed worker; it mutes or bypasse
 affected node. Retries are bounded. Restarting may lose held voices and tails: the promise
 is that the sound comes back automatically, not that recovery is inaudible.
 
-Built for plugin workers ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)): a worker that
+Built for plugin workers ([RFC 0010](../rfcs/0010-plugin-worker-isolation.md)): a worker that
 crashes, hangs, keeps missing its deadline or goes over its memory limit is restarted, its
 plugins given back their last loaded state, prepared sounds and parameter values, and faded in;
 after three restarts within a minute it stays silent.
@@ -468,8 +468,8 @@ channel naming, clock alignment and physical I/O validation belong to Phase 4. T
 current host uses the plugin's active port configuration; alternate CLAP audio-port
 configurations, dynamic ports and automatic LV2 port-group interpretation remain future
 work. Structural CLAP port changes fail the instance until reloaded, preserving existing
-route identities. See [the control contract](control-protocol.md#audio-routing) and
-[device selection](../hosts/README.md#audio-device-channels).
+route identities. See [the control contract](host/control-protocol.md#audio-routing) and
+[device selection](../../hosts/README.md#audio-device-channels).
 
 ### Physical controls, takeover and direct position access (planned)
 
@@ -543,7 +543,7 @@ a physical control is still caught up after restarting.
 
 The control API configures mappings and exposes value/takeover status. Physical
 performance events retain timestamps through the bounded direct event path described
-in [RFC 0004](rfcs/0004-hardware-services.md); they need not round-trip through the
+in [RFC 0004](../rfcs/0004-hardware-services.md); they need not round-trip through the
 screen UI or JSON-RPC. Motorized-control feedback and touch sensing are separate
 capabilities and must not be mistaken for new player movement. Implementation tests
 must cover bank/scene changes, pickup crossings, sliders, encoders, direct/both-input
@@ -648,7 +648,7 @@ the live-playing budget are reported.
 Devices expose capabilities through hardware services: some have only an application CPU;
 others also have a real-time core, a panel MCU, dedicated DSPs or an FPGA. Engines adapt by
 selecting an explicitly supported implementation, while Sounds keep their musical state.
-The design is specified in [RFC 0004](rfcs/0004-hardware-services.md); it is not implemented yet.
+The design is specified in [RFC 0004](../rfcs/0004-hardware-services.md); it is not implemented yet.
 
 - **The application CPU runs the host.** Every official portable engine has a CPU
   implementation, usable on a CPU-only device, on the desktop and in a DAW. The device
@@ -686,8 +686,8 @@ Resolve by exact board/service/firmware capabilities and supported sound modes, 
 Linux/ARM64 or a chip name. The package manager selects files; the resource manager separately
 admits the whole performance and reserves parts/voices, memory, accelerator regions and CPU
 control/transfer budget. Defaults and offline exports use these richer destination profiles.
-See [backend packaging](rfcs/0006-packages-and-portability.md#backend-variants-and-device-specific-dependencies)
-and [hardware/sound semantics](rfcs/0004-hardware-services.md#backend-packages-and-sound-modes).
+See [backend packaging](../rfcs/0006-packages-and-portability.md#backend-variants-and-device-specific-dependencies)
+and [hardware/sound semantics](../rfcs/0004-hardware-services.md#backend-packages-and-sound-modes).
 
 Equivalent backends can be selected automatically within a saved sound/quality contract.
 If hardware changes the tone or offers an unmatched quality mode, save that mode explicitly;
@@ -729,7 +729,7 @@ Performance it cannot run, and says so before activating it.
 - Missing dependencies keep their saved state and routes; compatible installation can restore
   the Performance. A matching product name or successful plugin load does not prove compatibility.
 
-[RFC 0006](rfcs/0006-packages-and-portability.md) defines the proposed one-import transfer
+[RFC 0006](../rfcs/0006-packages-and-portability.md) defines the proposed one-import transfer
 workflow: collect the entire Performance/Setlist dependency closure, choose destination builds,
 reuse shared packages and preflight before activation. Same-format target builds are preferred.
 AU→VST3 or LV2→CLAP/VST3 changes require tested state, parameter and port mappings; otherwise
@@ -755,7 +755,7 @@ Use a Git-maintained public catalog of declarative instrument capability profile
 as versioned authenticated snapshots for offline clients. Separate model/firmware profiles
 from actual device inventory and private musician settings. Evidence and runtime checks,
 not the model name or catalog entry, establish support. See the complete
-[multi-device workflow](rfcs/0006-packages-and-portability.md#preparing-for-several-performance-devices).
+[multi-device workflow](../rfcs/0006-packages-and-portability.md#preparing-for-several-performance-devices).
 
 ### Controls
 
@@ -776,13 +776,13 @@ consistent; a plugin owns its page.
 System areas now use a shared semantic palette and look-and-feel. Users can install
 validated data-only themes and apply one appearance across layouts, plugin browsing and
 generated parameter editors; other UI processes share the selection. Layout files own
-geometry/bindings, not colors. See the implemented [design language and theme contract](design-language.md).
+geometry/bindings, not colors. See the implemented [design language and theme contract](host/design-language.md).
 The desktop browser scans CLAP/LV2 in isolated helper processes, replaces instrument/effect
 slots through validated `graph.replace`, and exposes generic parameters and advertised
 presets. Plugin identity is format plus stable ID; filesystem paths locate installations.
 
 The Rust UI works this way for the screen and controls: one engine behind any screen or
-device profile ([Rust UI](rust-ui.md)).
+device profile ([Rust UI](host/rust-ui.md)).
 
 ## User data
 
@@ -815,8 +815,8 @@ them, without fixed slots, and without DRM. Third-party plugins (engines, effect
 sequencers), layouts and themes install the same way.
 
 How a plugin and its models are packaged today is in the plugin guide's
-[Plugin architecture](plugin-porting.md#plugin-architecture). The rest of this section is planned behavior.
-[RFC 0006](rfcs/0006-packages-and-portability.md) specifies
+[Plugin architecture](plugins/plugin-porting.md#plugin-architecture). The rest of this section is planned behavior.
+[RFC 0006](../rfcs/0006-packages-and-portability.md) specifies
 managed packages, shared runtime dependencies, target selection, external vendor plugins
 and missing-plugin handling. A managed package is self-contained through its declared
 dependency closure and platform baseline; it need not duplicate every shared library.
@@ -843,7 +843,7 @@ local content, then downloads exact missing destination builds from configured s
 enabled, or reports what must be installed. A Linux-default package imported on a Mac/PC can
 therefore acquire desktop binaries without carrying them on every offline hardware device.
 The source archive is preserved; full-archive retention is an explicit backup choice. See
-[the target policy](rfcs/0006-packages-and-portability.md#default-export-targets-and-selective-installation).
+[the target policy](../rfcs/0006-packages-and-portability.md#default-export-targets-and-selective-installation).
 
 Planned **Settings > Installed content** manages plugins/apps/libraries per device, with
 versions, installation reasons, Used by paths, import/export, retention, reclaimable storage
@@ -852,7 +852,7 @@ musical documents does not implicitly uninstall their engines: default to a grou
 prompt, with a per-device Keep installed without asking option. Retained revisions and live
 resources protect dependencies; intentional removal of a used package warns about affected
 documents and preserves their state for reinstall. User recordings/presets survive uninstall.
-See [removal rules and package-manager prior art](rfcs/0006-packages-and-portability.md#installed-content-and-removal).
+See [removal rules and package-manager prior art](../rfcs/0006-packages-and-portability.md#installed-content-and-removal).
 
 Missing content can be restored from any compatible verified bundle without replacing saved
 musical edits. Offline instruments export a Missing content request; a computer collects the
@@ -860,7 +860,7 @@ exact target packages/assets from its store or configured sources and returns a 
 A supported USB companion connection automates the same exchange. Revalidate the current
 device and affected documents before marking them ready; never activate repairs mid-show.
 Offer backup before removal and distinguish backup availability from download availability.
-See [offline repair](rfcs/0006-packages-and-portability.md#repairing-missing-dependencies-on-offline-instruments).
+See [offline repair](../rfcs/0006-packages-and-portability.md#repairing-missing-dependencies-on-offline-instruments).
 
 **Oscairn-native** identifies a tested portability contract: declared dependencies, stable
 engine/state/assets, builds for advertised profiles and normal operation in other hosts.
@@ -966,7 +966,7 @@ defaults.
   license allows, they work the same way. The Sounds and Performances a device comes
   with are a library preloaded on it, locked like any imported library: they load and play,
   Save As makes the musician's own copy, and restoring them is reinstalling the library
-  ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#libraries)).
+  ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#libraries)).
 - **Packs resolve dependencies by target.** A manifest records IDs, compatible ranges and
   the required baseline; a lock pins concrete releases. An offline export includes missing
   permitted packages, including manufacturer extras when the destination lacks them. It
@@ -1038,7 +1038,7 @@ reusing the shared store where signing/filesystems permit. Ordinary DAWs do not 
 Oscairn package locks: wrappers must retain compatible state, version and asset resolution,
 and old sessions must not silently bind to the newest engine. The direct-plugin route does
 not make an entire third-party DAW project automatically portable. See
-[RFC 0006](rfcs/0006-packages-and-portability.md#native-plugins-in-daws-and-standalone-applications)
+[RFC 0006](../rfcs/0006-packages-and-portability.md#native-plugins-in-daws-and-standalone-applications)
 for offline dependencies, version pins, missing-plugin behavior and validation requirements.
 No VST3/AU export or Oscairn DAW container is implemented yet.
 
@@ -1103,6 +1103,6 @@ something.
 
 ## Performance persistence (implemented)
 
-Performance save/reopen uses the [versioned JSON folder format](performance-format.md), including
+Performance save/reopen uses the [versioned JSON folder format](formats/performance-format.md), including
 prepared sounds, shared effects, routing and plugin state. The desktop Performance menu
 exposes Save As and Open; validation precedes replacement of the playing graph.

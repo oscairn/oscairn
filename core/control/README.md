@@ -56,7 +56,7 @@ ThreadSanitizer job includes this test.
 
 `oscairn_control_json` adds `JsonRpc`, a transport-independent JSON-RPC adapter for the
 controls and graph edits, with batches, subscriptions and explicit backpressure errors. Its
-[wire contract and schema](../../docs/control-protocol.md) describe the implemented subset.
+[wire contract and schema](../../docs/developing/host/control-protocol.md) describe the implemented subset.
 `control-json-audio` checks JSON-driven audio against typed controls; the protocol's behavior is
 checked by the transcripts below. JSON is never parsed on the audio thread.
 
@@ -107,5 +107,5 @@ format adapters provide their own snapshot/Worker exclusion; this can briefly si
 LV2 instance. Use `prepareSound`/`selectSound` to load eligible instruments into spare contexts.
 `presets` enumerates LV2 bundle presets, while `properties`, `setProperty`, `requestProperty`
 and `propertyValue` expose typed patch data. Acceptance means queued; reads return only the
-last plugin-confirmed value. See the [wire contract](../../docs/control-protocol.md#state-export-presets-and-patch-properties)
+last plugin-confirmed value. See the [wire contract](../../docs/developing/host/control-protocol.md#state-export-presets-and-patch-properties)
 for type encoding, error codes, limits and timeout semantics. All belong on the control thread.

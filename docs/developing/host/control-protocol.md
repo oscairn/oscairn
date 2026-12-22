@@ -9,7 +9,7 @@ The adapter performs no I/O, creates no threads and never runs on the audio thre
 the same typed `Control` interface for a desktop connected to `oscairn-engine`.
 
 The [JSON Schema](control-protocol.schema.json) describes the implemented request and
-response shapes. [RFC 0003](rfcs/0003-control-api.md) describes the larger planned API.
+response shapes. [RFC 0003](../../rfcs/0003-control-api.md) describes the larger planned API.
 This subset is protocol version 1. Clients must check `session.hello` capabilities before
 using optional methods. Graph editing, parameter coalescing, gestures and subscriptions are
 implemented, as are host/device status and helper connections. The desktop now manages
@@ -106,16 +106,16 @@ request members.
 | --- | --- | --- |
 | `session.hello` | omitted or `{}` | `protocolVersion`, `server`, supported methods and optional features in `capabilities`, `limits` |
 | `engine.attach`, `engine.release` | `{}` | `{"accepted":true}`. A UI attaches when it connects to a managed engine and releases it when it quits normally; the managed engine stops once every attached client has released it. A client that disconnects while attached (a crash) keeps the engine running until a client attaches again, or the last attached client still connected releases it; clients that never attach (background jobs) do not count. Engines started without `--managed` ignore both |
-| `session.status` | omitted or `{}` | `audioDevice`, `midiInputs` (each `{"source","name","kind","port"}`, below), `midiOutputs` (the same shape; `source` is the output's own number, from 1), `sampleRate`, `bufferSize`, `cpuLoad`, `deadlineMisses`, `lateBlocks`, `silentBlocks`, `badOutputBlocks` (the plugins' blocks the engine did not let through, a sample not finite or past +120 dBFS, each faded out over 1 ms; a plugin doing so for a quarter second is also among `failures`), `audioUnderruns`, `audioDeviceList` (changes when audio devices come or go: `audio.devices` lists them again), `midiPortList` (changes when MIDI inputs come or go, or a port's controller profiles or ignoring change: `controllers.inputs` lists them again), `refusedLoads` (the Performance loads that failed since the engine started, whichever client or the engine itself asked, a reopen at the start too) and `refusal` (why the last did; an app shows it for a load it did not ask for), `mixedVersions` (each plugin the open Performance plays at two or more versions at once, `{format,id,versions}`, versions in order, stand-ins left out; [RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#mixed-versions-and-memory): offered to align with `parts.useVersion`, never aligned on its own), `graphEventDrops`, `midiEventDrops`, `audioReady`, mapped `audioInputs`/`audioOutputs`, `failures`: each plugin that has failed and is silent (`node`, `name`, `reason`), `notices`: what the last Performance load, Sound or import passed over without failing (an optional asset missing; a plugin that refused its saved state, which the Performance opened with as a failed, silent stand-in, its state kept as saved, the plugin named here and in `failures`: a Performance is refused only for what no part can do without), as text; at a Performance change also when the last Performance's notes could not ring out whole: "the last Performance's notes could not ring out: ... so they faded out in 150 ms" (the two together past the CPU budget, the tail faded), "... would not fit this device's memory, so they faded out in 150 ms and this one opened" (a cut, faded), "some of the last Performance's notes could not ring out: NAMES faded out in 150 ms, so that this one fits ... beside the rest, which rings on" (plugins of the last let go for it while they sounded, issue 330), each only when a note was held, pedaled or heard in the last tenth of a second, "the last Performance's notes ring out without part of their chain: ..." (a way out of the outgoing chain into a plugin the new one took over is left out), "the notes still ringing from two Performances ago faded out at this change: ..." (an instrument rings out one change's notes at a time: those an earlier change left ringing in it fade out in the plugin's choke time), and "the last Performance's sound still going at ring-out's limit was let go: ..." (30 seconds after the change with no note held, 2 minutes with one); a change never ends sounding notes without one of these (the ring-out rule is under `budget.estimate`), `ringOut`: since the engine started, how many times the last Performances' sound ended other than by ringing out, by way, so a run on a device names it: `cut` (opened at once for memory, a tail heard, faded out in 150 ms), `faded` (faded in 150 ms for CPU), `chokedOlder`, `partial`, `panicEnded` (a node still sounding ended by a panic, `notes.panic` or a panic button; no notice, the player asked), `limitEnded` (ring-out's limits), `fadeEnded` (nodes still sounding taken at a fade's end, the fade's notice given as it began), and by plugin, issue 330's steps: `kept` (sounding instances the next Performance kept as they were, their notes going on), `releasedSilent` (silent ones let go so that it fits) and `releasedFaded` (sounding ones faded out and let go for it, the rest ringing on), and `workers`: each plugin in its own worker process with the CPU time it has used in seconds, restarts included, its memory in bytes (its share of the worker's own memory: on Linux resident memory less the file pages the worker held at its start, its binary and libraries, which every worker shares and the budget counts once; on macOS the physical footprint), and the microseconds its last block took inside the worker and the most any block has since the worker last started, which nothing resets, its allowance per block in microseconds, and its blocks past the allowance since it was loaded, played late and silenced, as `lateBlocks` and `silentBlocks` below (`node`, `name`, `cpu`, `memory`, `block`, `blockMax`, `allowance`, `late`, `silent`; `engine.timing` has the distribution), and `heldNotes`: the keys held now on each source that has any (`source`, as in `midiInputs`, or 0 for the built-in keys, pads and `notes.send` without an input; `keys`, ascending), from the last rendered block, which an input's on-screen keyboard lights. The `status` topic pushes it at most four times a second, like the rest |
-| `engine.timing` | `{}` or `{"reset":true}` | The audio path's timing since the last reset, for finding where glitches come from. `warmupBlocks` (512), `bucketBounds` (the buckets' upper bounds in microseconds, 16 to 65536; one more bucket holds everything at or above the last), and three measurements, each `{seconds, steady, startup}`: `callback`, how long each audio device callback took, start to end (empty in a host without an audio device); `lateness`, how much later each callback started than the one before it plus one period (an early one counts as 0; the first after the device starts has none); and `workers`, each plugin in its own worker, once however many nodes render through it (`node`, `name`, `parts`, `roundTrip`, `allowance`, `late`, `silent`, `collect`, `wake`, `run`, `busy`, `missPanics`, `minorFaults`, `majorFaults`, `cpu`, `involuntarySwitches`, `guard`, `called`, `rested`, `events`, `mostEvents`, `asleep`, `controlSilences`): an instrument several parts share (sound contexts, RFC 0021) under the first of its nodes, and each of a node's prepared instances apart; `parts`, the names of the parts whose nodes it renders for; each block's round trip as the engine sees it, from handing the block to the worker until it found it done or gave up waiting; the worker's allowance per block in microseconds; and its blocks past the allowance since the last reset (counted from the reset call, not the next block), played late and silenced, as `session.status` defines them. The round trip taken apart (RFC 0045), each a measurement like it: `collect`, from the hand-over until the engine's thread came for the result (the rest of the round trip is its wait); `wake`, from the hand-over until the worker's audio thread ran; `run`, from then until the worker was done with the block (these two as the worker stamped them, recorded once the engine sees the block done, one it gave up on as the next block is handed over); `cpu`, the CPU time the worker's audio thread used in that run (`CLOCK_THREAD_CPUTIME_ID`, read where `run` starts and ends), which a run far above it was not computing for, the thread not scheduled or asleep. A block's run and its cpu go together as the pair that tells the two apart: a histogram's `maxCpu`, in microseconds like `max`, is the cpu of the block that took `max` (0 in every measurement but `run`). And counted since the last reset like `late` and `silent`: `busy`, the silent blocks never handed over because the worker was still busy with the last; `missPanics`, the panics sent to the plugin right after a block it did not render, each ending its notes (since RFC 0045's miss policy, none after a block late or not handed while the worker was busy, which loses no events; only after one whose events were lost, as a control silence in the worker or a carry that dropped a release); `minorFaults` and `majorFaults`, the page faults of the worker's audio thread, and `involuntarySwitches`, the times it was taken off a core (involuntary context switches) (Linux; 0 elsewhere); `called`, the blocks handed to the worker, and `rested`, those its plugin slept through without being called (asleep after its last block, nothing for it: [plugin porting](plugin-porting.md)); `events`, the input events (notes, parameters, beat and harmony changes, whatever the engine sent) handed to the worker in those blocks, replayed after a restart or carried from a block not handed included, and `mostEvents`, the most in one block (counted from the `reset` call like `called`); `asleep`, whether its plugin said in its last block that it is asleep (`CLAP_PROCESS_SLEEP`; also true for a worker down), not part of the window: a worker `asleep` yet called on most blocks is kept awake by the host, not by its plugin; `controlSilences`, counted since the last reset like `called`: the blocks the worker did not render because a control operation held its plugin (a whole-state save or load excludes rendering), each silent and followed by a reset of the plugin, which ends every note it holds (an instrument several parts share: all of theirs, a ringing Performance's included; the recovery record of sounds prepared beside a playing instance is therefore saved only once it sleeps). `guard`, the load guard on the worker's lane ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md)), not part of the window: `limit` and `took`, the lane's limit and what its plugins took in the last block, in microseconds (0 with no budget), and the notes the nodes it serves gave up since they loaded, by reason: `faded` for the lane's own limit, `fadedForTotal` for the lanes' total on the audio cores, or for a lane held off its core (the least important voices on any lane, [RFC 0046](rfcs/0046-voice-importance-across-parts.md)), `choked` without a fade because the lane's block was about to be missed, `fadedForLoss` because blocks on the lane or after it (an insert, a bus it sends to) were lost, `fadedForDeadline` because the audio callback reached its deadline, or came within the profile's `compute.deadlineSlack` of it (from any lane, quietest released first); and `lost`, the nodes' own blocks played late or silenced since they loaded, as the guard counted them; `importanceMismatch`, the times a plugin reporting its least important voices (`oscairn.voice-budget` draft 2) was found sounding more voices than the cap the guard gave its context, two reports on (it did not give up what it listed; expected 0); `heldOff`, the blocks the lane was over its time or lost a block only by waiting for a core (its thread's CPU time within the limit, or woken a quarter of its time late), which the guard answers from any lane rather than the lane's own voices. `seconds` is the time from the window's first block to its last. `startup` holds a measurement's first `warmupBlocks` blocks after the engine or its audio device starts, a Performance loads, or the worker starts or restarts, and `steady` the rest, so one-offs at a start stay out of the steady figures. Each histogram is `{count, max, maxAt, buckets}`: `max` in microseconds, `maxAt` in seconds from the window's first block, `buckets` the counts. `reset: true` returns the window and starts a new one with the next block, for every measurement; a read before that block is empty. Not part of the window, so `reset` leaves them: `instances`, each plugin instance loaded, once however many nodes play it ([RFC 0045's resident instances](rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)): `plugin` (its ID), `memory` (bytes, as `session.status`'s `workers` count it; 0 for a plugin in the engine's process), `inUse` (a Performance plays it, or it rings out), `idle` (seconds since it was kept warm, unused; 0 in use), and the layout ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#what-the-timing-tools-must-report)): `nodes` and `parts` (the names of the open Performance's nodes it plays and of their parts, in their order; empty for one ringing out or kept warm) and `worker` (`engine` for a plugin in the engine's process, else `w1`, `w2` and so on, numbered in the order they first appear here, the instances in one worker process alike); those in use come first, in the order of their first node, which a Performance keeps from one load to the next, so two reads can be compared; `cores`, the cores every audio thread keeps to (`OSCAIRN_AUDIO_THREAD_CORES`; empty: any, no worker having a core of its own); and `open`, the last Performance opened: `name`, `reused` (nodes opened in an instance already loaded: taken over, an effect context or a sound in a loaded instance), `loaded` (instances loaded, a process each for a plugin in its own worker), `kept` (of those reused, the ones holding the node's state already: reset, not given it), and milliseconds: `total` (from the call until it plays), `read` (reading it and loading every plugin and its state; done ahead for one prepared ahead), within the read `load` (each instance loaded: its process started, the plugin loaded and activated, which the engine cannot tell apart), `restore` (state loads into fresh and reused instances, as long as each call took: samples a plugin loads after it returns are not in it), `reset` and `save` (a reused instance cleared, and its own state saved first), `beside` (sounds prepared beside those of a playing instance, which the node then plays on), and `publish` (the change at the cue); and `callbackMax` (issue 340), the audio callback's longest block in microseconds in each phase of that load, as `callback` measures it: `read` (from the call to the cue, a fade before the read included), `publish` (the change at the cue) and `after` (the 512 blocks after it; still growing while those last), 0 for a phase in which no callback ran (and in a host without an audio device). Needs the `system` permission |
-| `audio.devices` | omitted or `{}` | The audio device, for Settings ([RFC 0024](rfcs/0024-device-profiles.md#audio-device-status)): `outputs`, each output device (`name`, the `sampleRates` and `bufferSizes` it offers), and `inputs`, each input device the same way when the engine opens inputs (else empty); the device open (`output`, `input`: empty without inputs), its `sampleRate` and `bufferSize`; `source`, where the device came from: `user` (a choice saved by `audio.set`), `profile` (the device profile's, or the engine's `--output-device`), `default`, or `null` (the engine's `--audio null`: the device, named `null`, writes nowhere at real-time pace; then `fixed`, and `audio.set` refuses another device and saves nothing); `fixed`: the profile's device with its channel map (or the null device), then the only device listed, and the profile's `rate` its only rate; `notice`: a device passed over and why (the device chosen missing at start, so the profile's or the default opened; the device open went away), or empty. A device not open is asked for its rates and sizes without being opened. `-32005` from an engine without an audio device |
+| `session.status` | omitted or `{}` | `audioDevice`, `midiInputs` (each `{"source","name","kind","port"}`, below), `midiOutputs` (the same shape; `source` is the output's own number, from 1), `sampleRate`, `bufferSize`, `cpuLoad`, `deadlineMisses`, `lateBlocks`, `silentBlocks`, `badOutputBlocks` (the plugins' blocks the engine did not let through, a sample not finite or past +120 dBFS, each faded out over 1 ms; a plugin doing so for a quarter second is also among `failures`), `audioUnderruns`, `audioDeviceList` (changes when audio devices come or go: `audio.devices` lists them again), `midiPortList` (changes when MIDI inputs come or go, or a port's controller profiles or ignoring change: `controllers.inputs` lists them again), `refusedLoads` (the Performance loads that failed since the engine started, whichever client or the engine itself asked, a reopen at the start too) and `refusal` (why the last did; an app shows it for a load it did not ask for), `mixedVersions` (each plugin the open Performance plays at two or more versions at once, `{format,id,versions}`, versions in order, stand-ins left out; [RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#mixed-versions-and-memory): offered to align with `parts.useVersion`, never aligned on its own), `graphEventDrops`, `midiEventDrops`, `audioReady`, mapped `audioInputs`/`audioOutputs`, `failures`: each plugin that has failed and is silent (`node`, `name`, `reason`), `notices`: what the last Performance load, Sound or import passed over without failing (an optional asset missing; a plugin that refused its saved state, which the Performance opened with as a failed, silent stand-in, its state kept as saved, the plugin named here and in `failures`: a Performance is refused only for what no part can do without), as text; at a Performance change also when the last Performance's notes could not ring out whole: "the last Performance's notes could not ring out: ... so they faded out in 150 ms" (the two together past the CPU budget, the tail faded), "... would not fit this device's memory, so they faded out in 150 ms and this one opened" (a cut, faded), "some of the last Performance's notes could not ring out: NAMES faded out in 150 ms, so that this one fits ... beside the rest, which rings on" (plugins of the last let go for it while they sounded, issue 330), each only when a note was held, pedaled or heard in the last tenth of a second, "the last Performance's notes ring out without part of their chain: ..." (a way out of the outgoing chain into a plugin the new one took over is left out), "the notes still ringing from two Performances ago faded out at this change: ..." (an instrument rings out one change's notes at a time: those an earlier change left ringing in it fade out in the plugin's choke time), and "the last Performance's sound still going at ring-out's limit was let go: ..." (30 seconds after the change with no note held, 2 minutes with one); a change never ends sounding notes without one of these (the ring-out rule is under `budget.estimate`), `ringOut`: since the engine started, how many times the last Performances' sound ended other than by ringing out, by way, so a run on a device names it: `cut` (opened at once for memory, a tail heard, faded out in 150 ms), `faded` (faded in 150 ms for CPU), `chokedOlder`, `partial`, `panicEnded` (a node still sounding ended by a panic, `notes.panic` or a panic button; no notice, the player asked), `limitEnded` (ring-out's limits), `fadeEnded` (nodes still sounding taken at a fade's end, the fade's notice given as it began), and by plugin, issue 330's steps: `kept` (sounding instances the next Performance kept as they were, their notes going on), `releasedSilent` (silent ones let go so that it fits) and `releasedFaded` (sounding ones faded out and let go for it, the rest ringing on), and `workers`: each plugin in its own worker process with the CPU time it has used in seconds, restarts included, its memory in bytes (its share of the worker's own memory: on Linux resident memory less the file pages the worker held at its start, its binary and libraries, which every worker shares and the budget counts once; on macOS the physical footprint), and the microseconds its last block took inside the worker and the most any block has since the worker last started, which nothing resets, its allowance per block in microseconds, and its blocks past the allowance since it was loaded, played late and silenced, as `lateBlocks` and `silentBlocks` below (`node`, `name`, `cpu`, `memory`, `block`, `blockMax`, `allowance`, `late`, `silent`; `engine.timing` has the distribution), and `heldNotes`: the keys held now on each source that has any (`source`, as in `midiInputs`, or 0 for the built-in keys, pads and `notes.send` without an input; `keys`, ascending), from the last rendered block, which an input's on-screen keyboard lights. The `status` topic pushes it at most four times a second, like the rest |
+| `engine.timing` | `{}` or `{"reset":true}` | The audio path's timing since the last reset, for finding where glitches come from. `warmupBlocks` (512), `bucketBounds` (the buckets' upper bounds in microseconds, 16 to 65536; one more bucket holds everything at or above the last), and three measurements, each `{seconds, steady, startup}`: `callback`, how long each audio device callback took, start to end (empty in a host without an audio device); `lateness`, how much later each callback started than the one before it plus one period (an early one counts as 0; the first after the device starts has none); and `workers`, each plugin in its own worker, once however many nodes render through it (`node`, `name`, `parts`, `roundTrip`, `allowance`, `late`, `silent`, `collect`, `wake`, `run`, `busy`, `missPanics`, `minorFaults`, `majorFaults`, `cpu`, `involuntarySwitches`, `guard`, `called`, `rested`, `events`, `mostEvents`, `asleep`, `controlSilences`): an instrument several parts share (sound contexts, RFC 0021) under the first of its nodes, and each of a node's prepared instances apart; `parts`, the names of the parts whose nodes it renders for; each block's round trip as the engine sees it, from handing the block to the worker until it found it done or gave up waiting; the worker's allowance per block in microseconds; and its blocks past the allowance since the last reset (counted from the reset call, not the next block), played late and silenced, as `session.status` defines them. The round trip taken apart (RFC 0045), each a measurement like it: `collect`, from the hand-over until the engine's thread came for the result (the rest of the round trip is its wait); `wake`, from the hand-over until the worker's audio thread ran; `run`, from then until the worker was done with the block (these two as the worker stamped them, recorded once the engine sees the block done, one it gave up on as the next block is handed over); `cpu`, the CPU time the worker's audio thread used in that run (`CLOCK_THREAD_CPUTIME_ID`, read where `run` starts and ends), which a run far above it was not computing for, the thread not scheduled or asleep. A block's run and its cpu go together as the pair that tells the two apart: a histogram's `maxCpu`, in microseconds like `max`, is the cpu of the block that took `max` (0 in every measurement but `run`). And counted since the last reset like `late` and `silent`: `busy`, the silent blocks never handed over because the worker was still busy with the last; `missPanics`, the panics sent to the plugin right after a block it did not render, each ending its notes (since RFC 0045's miss policy, none after a block late or not handed while the worker was busy, which loses no events; only after one whose events were lost, as a control silence in the worker or a carry that dropped a release); `minorFaults` and `majorFaults`, the page faults of the worker's audio thread, and `involuntarySwitches`, the times it was taken off a core (involuntary context switches) (Linux; 0 elsewhere); `called`, the blocks handed to the worker, and `rested`, those its plugin slept through without being called (asleep after its last block, nothing for it: [plugin porting](../plugins/plugin-porting.md)); `events`, the input events (notes, parameters, beat and harmony changes, whatever the engine sent) handed to the worker in those blocks, replayed after a restart or carried from a block not handed included, and `mostEvents`, the most in one block (counted from the `reset` call like `called`); `asleep`, whether its plugin said in its last block that it is asleep (`CLAP_PROCESS_SLEEP`; also true for a worker down), not part of the window: a worker `asleep` yet called on most blocks is kept awake by the host, not by its plugin; `controlSilences`, counted since the last reset like `called`: the blocks the worker did not render because a control operation held its plugin (a whole-state save or load excludes rendering), each silent and followed by a reset of the plugin, which ends every note it holds (an instrument several parts share: all of theirs, a ringing Performance's included; the recovery record of sounds prepared beside a playing instance is therefore saved only once it sleeps). `guard`, the load guard on the worker's lane ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md)), not part of the window: `limit` and `took`, the lane's limit and what its plugins took in the last block, in microseconds (0 with no budget), and the notes the nodes it serves gave up since they loaded, by reason: `faded` for the lane's own limit, `fadedForTotal` for the lanes' total on the audio cores, or for a lane held off its core (the least important voices on any lane, [RFC 0046](../../rfcs/0046-voice-importance-across-parts.md)), `choked` without a fade because the lane's block was about to be missed, `fadedForLoss` because blocks on the lane or after it (an insert, a bus it sends to) were lost, `fadedForDeadline` because the audio callback reached its deadline, or came within the profile's `compute.deadlineSlack` of it (from any lane, quietest released first); and `lost`, the nodes' own blocks played late or silenced since they loaded, as the guard counted them; `importanceMismatch`, the times a plugin reporting its least important voices (`oscairn.voice-budget` draft 2) was found sounding more voices than the cap the guard gave its context, two reports on (it did not give up what it listed; expected 0); `heldOff`, the blocks the lane was over its time or lost a block only by waiting for a core (its thread's CPU time within the limit, or woken a quarter of its time late), which the guard answers from any lane rather than the lane's own voices. `seconds` is the time from the window's first block to its last. `startup` holds a measurement's first `warmupBlocks` blocks after the engine or its audio device starts, a Performance loads, or the worker starts or restarts, and `steady` the rest, so one-offs at a start stay out of the steady figures. Each histogram is `{count, max, maxAt, buckets}`: `max` in microseconds, `maxAt` in seconds from the window's first block, `buckets` the counts. `reset: true` returns the window and starts a new one with the next block, for every measurement; a read before that block is empty. Not part of the window, so `reset` leaves them: `instances`, each plugin instance loaded, once however many nodes play it ([RFC 0045's resident instances](../../rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)): `plugin` (its ID), `memory` (bytes, as `session.status`'s `workers` count it; 0 for a plugin in the engine's process), `inUse` (a Performance plays it, or it rings out), `idle` (seconds since it was kept warm, unused; 0 in use), and the layout ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#what-the-timing-tools-must-report)): `nodes` and `parts` (the names of the open Performance's nodes it plays and of their parts, in their order; empty for one ringing out or kept warm) and `worker` (`engine` for a plugin in the engine's process, else `w1`, `w2` and so on, numbered in the order they first appear here, the instances in one worker process alike); those in use come first, in the order of their first node, which a Performance keeps from one load to the next, so two reads can be compared; `cores`, the cores every audio thread keeps to (`OSCAIRN_AUDIO_THREAD_CORES`; empty: any, no worker having a core of its own); and `open`, the last Performance opened: `name`, `reused` (nodes opened in an instance already loaded: taken over, an effect context or a sound in a loaded instance), `loaded` (instances loaded, a process each for a plugin in its own worker), `kept` (of those reused, the ones holding the node's state already: reset, not given it), and milliseconds: `total` (from the call until it plays), `read` (reading it and loading every plugin and its state; done ahead for one prepared ahead), within the read `load` (each instance loaded: its process started, the plugin loaded and activated, which the engine cannot tell apart), `restore` (state loads into fresh and reused instances, as long as each call took: samples a plugin loads after it returns are not in it), `reset` and `save` (a reused instance cleared, and its own state saved first), `beside` (sounds prepared beside those of a playing instance, which the node then plays on), and `publish` (the change at the cue); and `callbackMax` (issue 340), the audio callback's longest block in microseconds in each phase of that load, as `callback` measures it: `read` (from the call to the cue, a fade before the read included), `publish` (the change at the cue) and `after` (the 512 blocks after it; still growing while those last), 0 for a phase in which no callback ran (and in a host without an audio device). Needs the `system` permission |
+| `audio.devices` | omitted or `{}` | The audio device, for Settings ([RFC 0024](../../rfcs/0024-device-profiles.md#audio-device-status)): `outputs`, each output device (`name`, the `sampleRates` and `bufferSizes` it offers), and `inputs`, each input device the same way when the engine opens inputs (else empty); the device open (`output`, `input`: empty without inputs), its `sampleRate` and `bufferSize`; `source`, where the device came from: `user` (a choice saved by `audio.set`), `profile` (the device profile's, or the engine's `--output-device`), `default`, or `null` (the engine's `--audio null`: the device, named `null`, writes nowhere at real-time pace; then `fixed`, and `audio.set` refuses another device and saves nothing); `fixed`: the profile's device with its channel map (or the null device), then the only device listed, and the profile's `rate` its only rate; `notice`: a device passed over and why (the device chosen missing at start, so the profile's or the default opened; the device open went away), or empty. A device not open is asked for its rates and sizes without being opened. `-32005` from an engine without an audio device |
 | `audio.set` | any of `output`, `input`, `sampleRate`, `bufferSize` | As `audio.devices`, after applying it. Each must be one `audio.devices` offers for the output device chosen (or open), else `-32602` saying what is offered, for example `12345 Hz is not a sample rate Studio offers (44100, 48000, 96000)`; so is another device when `fixed`, or `input` from an engine that opens no inputs. The device restarts with it, silent for the moment between; a new rate activates every plugin again at it, in the engine and in workers, keeping its state, as when the device changes rate by itself. Notes held go on through a switch at the same rate (a plugin activated again at a new rate may end the notes it held); notes and releases that arrive during the switch are kept and play when the device starts again. A device that fails to open: the one before opens again as it was and `-32005` says why (`Broken did not open: ...; Headphones plays again, as it was`). Saved in the data folder (`audio.json`), over what was chosen before, and opened at the next start ahead of the profile's device; missing then, the profile's and then the default open, as `notice` says. A change reaches `status` subscribers as `audioDevice`, `sampleRate` and `bufferSize` |
-| `panel.lamps` | `set`: 1 to 1024 `{control, on}`, `{lamp, on}`, `{control, level}`, `{lamp, level}` or `{control, color}` | The device panel's button lamps: `control` names a switch by the device's [panel map](panel-map.schema.json), through its entry's `lamp`; `lamp` is the lamp's own number (0..1023, the device's; on the FANTOM-0 as [docs/fantom-0.md](fantom-0.md#lamps) lists them). One of three forms, exactly: `on` (a boolean) lights the lamp or turns it off (level 150 and 0, the app's); `level` (an integer 0..255) sets that lamp to a brightness instead; `color` (three integers 0..255, for a control with colored lamps — a pad's red, green and blue, its entry's `lamps`) sets each to its component, by `control` name only. Only a lamp whose state changes is sent, one message each, from the control thread; the engine remembers what it sent, so asking again for the same sends nothing. `{"supported":true,"sent":N,"unknown":[...]}`: `sent` lamps changed, `unknown` the names the map gives no lamp, left alone (a quiet answer: a screen may name a lamp the map does not know yet). `{"supported":false,"sent":0,"unknown":[]}` from an engine with no panel lamps (a desktop, a device without them): nothing done, no error. At most 200 changes a second, a burst as large: a request that would pass that is refused whole with `-32005` and nothing changes |
+| `panel.lamps` | `set`: 1 to 1024 `{control, on}`, `{lamp, on}`, `{control, level}`, `{lamp, level}` or `{control, color}` | The device panel's button lamps: `control` names a switch by the device's [panel map](../formats/panel-map.schema.json), through its entry's `lamp`; `lamp` is the lamp's own number (0..1023, the device's; on the FANTOM-0 as [docs/fantom-0.md](../../fantom-0.md) lists them). One of three forms, exactly: `on` (a boolean) lights the lamp or turns it off (level 150 and 0, the app's); `level` (an integer 0..255) sets that lamp to a brightness instead; `color` (three integers 0..255, for a control with colored lamps — a pad's red, green and blue, its entry's `lamps`) sets each to its component, by `control` name only. Only a lamp whose state changes is sent, one message each, from the control thread; the engine remembers what it sent, so asking again for the same sends nothing. `{"supported":true,"sent":N,"unknown":[...]}`: `sent` lamps changed, `unknown` the names the map gives no lamp, left alone (a quiet answer: a screen may name a lamp the map does not know yet). `{"supported":false,"sent":0,"unknown":[]}` from an engine with no panel lamps (a desktop, a device without them): nothing done, no error. At most 200 changes a second, a burst as large: a request that would pass that is refused whole with `-32005` and nothing changes |
 | `system.rolandNextBoot` | `set` (optional): `true` or `false` | Roland's own system at the device's next power-on, once, instead of Oscairn (docs/fantom-0.md, "Starting at power-on"): `set` true writes the file the device's boot script honors and removes, false removes it, absent only reads. The file is the one `OSCAIRN_ROLAND_NEXT_BOOT` names in the engine's environment (the FANTOM's start gives `/var/oscairn/stock-next-boot`, the bundle's `var/oscairn` as its chroot sees it). `{"supported":true,"set":B}`, `set` whether the file is there now; `{"supported":false,"set":false}` from an engine with none named (a desktop): nothing done, no error. A file that cannot be written or removed is `-32005` |
 | `state.info` | `{"node":"synth"}` | `{"supported":true}` when opaque state export is available |
 | `state.save` | `{"node":"synth","directory":"/path/to/new-state"}` | `{"saved":true}` after publishing a new state directory |
 | `window.info` | `{"node":"synth"}` | `{"available":true}` when the plugin has a window of its own (CLAP's GUI extension) that this engine can show |
-| `window.show` | `node`, `show`, optional `title`: opens the plugin's own window titled `title`, or titles and raises it if open; `show` false closes it. The process hosting the plugin shows it (its worker, as a window of its own); it closes when the node goes away ([RFC 0019](rfcs/0019-adaptive-ui.md#plugin-windows)). `-32005` when the plugin cannot open it | `{"shown":true}` or `{"shown":false}` |
+| `window.show` | `node`, `show`, optional `title`: opens the plugin's own window titled `title`, or titles and raises it if open; `show` false closes it. The process hosting the plugin shows it (its worker, as a window of its own); it closes when the node goes away ([RFC 0019](../../rfcs/0019-adaptive-ui.md#plugin-windows)). `-32005` when the plugin cannot open it | `{"shown":true}` or `{"shown":false}` |
 | `presets.list` | `{"node":"synth"}` | `{"presets":[{"uri":"urn:example:preset","name":"Warm"}]}` |
 | `properties.list` | `{"node":"sampler"}` | `properties` entries: `uri`, `name`, `type`, `readable`, `writable` |
 | `properties.get` | `{"node":"sampler","uri":"…"}` | `{"value":null}` or a typed plugin-confirmed value |
@@ -126,12 +126,12 @@ request members.
 | `params.set` | `{"values":[{"node":"synth","param":3,"value":0.7}]}` | same shape as `params.get`, with accepted plain values |
 | `params.text` | `{"node":"synth","param":3,"value":0.5}` | `{"text":"50%"}` |
 | `transport.get` | omitted or `{}` | `playing`, `tempo`, `beat`, `clockSource`, `clockOutputs` |
-| `hardware.capabilities` | omitted or `{}` | Read-only: the accelerators and device clocks this engine offers plugins through `oscairn.hardware`, as the device profile's `hardware` records them ([RFC 0004](rfcs/0004-hardware-services.md#step-1-status)). `accelerators`: each record (`id`, `kind`, `abi`, `device`, `firmware`, `operations`, `banks`, `regions`, `voices`, `parts`, `memory` in bytes, `clock`, `pipelineFrames`, `offline`, `evidence`; a capacity the record leaves out is null, unknown), `available` and the `reason` when not (no service for it in this build, its firmware missing, `failed`), and what is `reserved` (`voices`, `parts`, `memory`, `regions`); `clocks` (`id`, `rate`, `driftPpm`, `leadMicros`, `queue`, `cancel`, `evidence`); `cpuFallback`: the CPU time per block leases may reserve for their CPU fallbacks (`micros`) and what is (`reserved`); `failures`: each accelerator failure (`accelerator`, `time` on the plugin's timeline, `cpuFallback`: whether the plugin had a prepared CPU fallback, or was interrupted). An engine without accelerators, every one so far, answers `{"accelerators":[],"clocks":[],"cpuFallback":{"micros":0,"reserved":0},"failures":[]}` |
-| `transport.set` | one or more of `playing` (boolean; `false`, whether or not it was playing, also sends every note effect of the Performance, a plugin whose notes feed another such as an arpeggiator, MIDI CC 123 on each channel: it stops and lets its notes ring out, its settings kept; [plugin porting](plugin-porting.md)), `tempo` (1..1000), `clockSource` (`"internal"` or `"midi"`), `clockOutputs` (up to 16 device rules choosing MIDI outputs, as for a part's `devices`, replacing the last; empty, the default, sends no clock), `ramp` (a gradual tempo change, with `tempo`: `seconds` or `beats` (one of them, not both) and optional `curve` (`"linear"`, `"exponential"` or `"s-curve"`; default `"linear"`); the tempo glides sample by sample and plugins see it through the CLAP transport's `tempo_inc`, and it is off with `"midi"` as the clock source) | `{"accepted":true}` |
+| `hardware.capabilities` | omitted or `{}` | Read-only: the accelerators and device clocks this engine offers plugins through `oscairn.hardware`, as the device profile's `hardware` records them ([RFC 0004](../../rfcs/0004-hardware-services.md#step-1-status)). `accelerators`: each record (`id`, `kind`, `abi`, `device`, `firmware`, `operations`, `banks`, `regions`, `voices`, `parts`, `memory` in bytes, `clock`, `pipelineFrames`, `offline`, `evidence`; a capacity the record leaves out is null, unknown), `available` and the `reason` when not (no service for it in this build, its firmware missing, `failed`), and what is `reserved` (`voices`, `parts`, `memory`, `regions`); `clocks` (`id`, `rate`, `driftPpm`, `leadMicros`, `queue`, `cancel`, `evidence`); `cpuFallback`: the CPU time per block leases may reserve for their CPU fallbacks (`micros`) and what is (`reserved`); `failures`: each accelerator failure (`accelerator`, `time` on the plugin's timeline, `cpuFallback`: whether the plugin had a prepared CPU fallback, or was interrupted). An engine without accelerators, every one so far, answers `{"accelerators":[],"clocks":[],"cpuFallback":{"micros":0,"reserved":0},"failures":[]}` |
+| `transport.set` | one or more of `playing` (boolean; `false`, whether or not it was playing, also sends every note effect of the Performance, a plugin whose notes feed another such as an arpeggiator, MIDI CC 123 on each channel: it stops and lets its notes ring out, its settings kept; [plugin porting](../plugins/plugin-porting.md)), `tempo` (1..1000), `clockSource` (`"internal"` or `"midi"`), `clockOutputs` (up to 16 device rules choosing MIDI outputs, as for a part's `devices`, replacing the last; empty, the default, sends no clock), `ramp` (a gradual tempo change, with `tempo`: `seconds` or `beats` (one of them, not both) and optional `curve` (`"linear"`, `"exponential"` or `"s-curve"`; default `"linear"`); the tempo glides sample by sample and plugins see it through the CLAP transport's `tempo_inc`, and it is off with `"midi"` as the clock source) | `{"accepted":true}` |
 | `params.gesture` | `node`, `param`, `begin` (boolean) | `{"accepted":true}` |
 | `subscribe`, `unsubscribe` | `topics` (1..7 of `params.changed`, `transport`, `graph.changed`, `status`, `record`, `controllers`, `controls.changed`), optional `allChanges` boolean | `{"accepted":true}` |
-| `graph.get` | omitted or `{}` | staged topology, names/plugin metadata/ports (the plugin's `version`, its CLAP descriptor's, which widget verdicts are keyed by; its `lanes`: its param-target lanes, each `{lane, name}`, [RFC 0002](rfcs/0002-param-target.md)), each node's `enabled`, `offMode` (what it does when off: `bypassTrails`, `bypassNoTrails` or `silent`; `graph.offMode`), `ringing` (switched off and still sounding out), `shared` (a node playing one sound of an instance other nodes share: `{engine, channel, bus}`, [below](#parts-sharing-one-instance); `null` otherwise) and `parameterRevision` (another whenever its plugin or that plugin's `params.list` info changes; counted on past the last an earlier engine reserved in the data folder, or from the clock if that is later, so never one an earlier engine gave, even after the clock goes back), connections, mappings, parts, wires (each with `enabled`), `revision`, `staged`, numeric `input`/`output` endpoints |
-| `graph.role` | `node`, `role`: one of `insertion-a`, `insertion-b`, `part-eq`, `reverb`, `variation`, `master-effect`, `master-eq`, `arpeggiator` ([RFC 0016's node roles](rfcs/0016-effects-suite.md#where-the-effects-go)), or `null` for none; `graph.get` gives each node's `role` (or `null`). An edit, saved with the node | `{"accepted":true}`; an unknown role or node is refused |
+| `graph.get` | omitted or `{}` | staged topology, names/plugin metadata/ports (the plugin's `version`, its CLAP descriptor's, which widget verdicts are keyed by; its `lanes`: its param-target lanes, each `{lane, name}`, [RFC 0002](../../rfcs/0002-param-target.md)), each node's `enabled`, `offMode` (what it does when off: `bypassTrails`, `bypassNoTrails` or `silent`; `graph.offMode`), `ringing` (switched off and still sounding out), `shared` (a node playing one sound of an instance other nodes share: `{engine, channel, bus}`, [below](#parts-sharing-one-instance); `null` otherwise) and `parameterRevision` (another whenever its plugin or that plugin's `params.list` info changes; counted on past the last an earlier engine reserved in the data folder, or from the clock if that is later, so never one an earlier engine gave, even after the clock goes back), connections, mappings, parts, wires (each with `enabled`), `revision`, `staged`, numeric `input`/`output` endpoints |
+| `graph.role` | `node`, `role`: one of `insertion-a`, `insertion-b`, `part-eq`, `reverb`, `variation`, `master-effect`, `master-eq`, `arpeggiator` ([RFC 0016's node roles](../../rfcs/0016-effects-suite.md#where-the-effects-go)), or `null` for none; `graph.get` gives each node's `role` (or `null`). An edit, saved with the node | `{"accepted":true}`; an unknown role or node is refused |
 | `graph.enable` | `node`, `enabled`: switches a plugin off or on, as scenes do. Off, it takes no new notes and no sound: notes it holds play on until released, its sound rings out and then stops (`ringing` until then). What it does with what reached it is its `offMode` (`graph.offMode`): by default what reached it passes around it in a series chain, so an effect off is bypassed, and nothing passes in a split lane, on a bus or send, or on a user wire branch. An edit, staged until commit | `{"accepted":true}` |
 | `graph.offMode` | `node`, `mode`: what the plugin does when off (issue 477), one of `bypassTrails` (what reached it passes around it, it gets silence as its input, and its tail rings out on top), `bypassNoTrails` (what reached it passes around and its output is cut at once, over a 5 ms fade) or `silent` (nothing passes and its tail rings out); `graph.get` gives each node's effective `offMode`, its own or the default where it is placed (`bypassTrails` in a series chain, `silent` in a split lane, on a bus or send, and on a user wire branch). Scenes switch a plugin off and on and leave the mode alone. An edit, staged until commit | `{"accepted":true}`; an unknown mode or node is refused |
 | `graph.add` | `path`, optional `name` and `pluginId` | numeric `node` |
@@ -150,20 +150,20 @@ request members.
 | `parts.addLane` | `part`, `split`; a `ports` split's new lane takes the first output port without one | numeric `lane` |
 | `parts.removeLane` | `part`, `split`, `lane`: its nodes leave the part; the last lane removes the split | `{"accepted":true}` |
 | `parts.lane` | `part`, `split`, `lane`; any of `zones`, `level`, `pan`, `mute`, `solo` (others keep their values) | `{"accepted":true}` |
-| `parts.input` | `part`, `input` (as for `parts.add`, with optional `zones`, `devices`, `maxNotes`, notes at once from 0 (no limit) to 128, `reserve`, the notes the shared budget leaves the part (0 to 128, within `maxNotes`), and `priority`, 0 to 10, lower giving way first, and `receive`, whose pedals the part takes: an object naming `sustain`, `sostenuto` or `soft` with `"all"` (every device's, the default and a class left out), `"none"` or `"own"` (the devices it takes notes from), as in the [Performance](performance-format.md); `receive` also names `pitchBend`, `modulation`, `breath`, `foot`, `expression`, `portamento` and `aftertouch`, so a part can ignore the mod wheel or pitch bend whichever device sends it; `graph.get` gives it always, with the classes not at `"all"`. The engine core's note router delivers a part's pedals by it, before the part's first plugin: `NoteZones::takesPedal`, tested by `control-parts-pedals-*`) | `{"accepted":true}` |
-| `parts.midiOut` | `part`, `midiOut`: `devices` (rules choosing MIDI outputs, as for inputs; none, the default, sends nothing) and `channel` (1–16; 0, the default, keeps each message's own) | `{"accepted":true}`: the part's MIDI goes to those outputs as well ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)) |
-| `harmony.get` | omitted or `{}` | the Performance's `key`, each part's own (`parts`: `{"part","key"}`, `key` null when it follows the Performance's), and the named `scales`. A key is `root` (0 = C .. 11 = B), `scale` (its pitch classes in semitones above the root, from 0) and `name` (the scale's, when it is one of the pad editor's; else null) ([RFC 0033](rfcs/0033-script-block.md#the-parts-scale-and-chord)) |
+| `parts.input` | `part`, `input` (as for `parts.add`, with optional `zones`, `devices`, `maxNotes`, notes at once from 0 (no limit) to 128, `reserve`, the notes the shared budget leaves the part (0 to 128, within `maxNotes`), and `priority`, 0 to 10, lower giving way first, and `receive`, whose pedals the part takes: an object naming `sustain`, `sostenuto` or `soft` with `"all"` (every device's, the default and a class left out), `"none"` or `"own"` (the devices it takes notes from), as in the [Performance](../formats/performance-format.md); `receive` also names `pitchBend`, `modulation`, `breath`, `foot`, `expression`, `portamento` and `aftertouch`, so a part can ignore the mod wheel or pitch bend whichever device sends it; `graph.get` gives it always, with the classes not at `"all"`. The engine core's note router delivers a part's pedals by it, before the part's first plugin: `NoteZones::takesPedal`, tested by `control-parts-pedals-*`) | `{"accepted":true}` |
+| `parts.midiOut` | `part`, `midiOut`: `devices` (rules choosing MIDI outputs, as for inputs; none, the default, sends nothing) and `channel` (1–16; 0, the default, keeps each message's own) | `{"accepted":true}`: the part's MIDI goes to those outputs as well ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)) |
+| `harmony.get` | omitted or `{}` | the Performance's `key`, each part's own (`parts`: `{"part","key"}`, `key` null when it follows the Performance's), and the named `scales`. A key is `root` (0 = C .. 11 = B), `scale` (its pitch classes in semitones above the root, from 0) and `name` (the scale's, when it is one of the pad editor's; else null) ([RFC 0033](../../rfcs/0033-script-block.md#the-parts-scale-and-chord)) |
 | `harmony.set` | `key`: `root` and `scale`, a name from `scales` or pitch classes including 0; with `part`, that part's own key, or null to follow the Performance's again | `{"accepted":true}`; an edit, staged until commit and undone with `edit.undo` (the part's own key and the Performance's). Plugins in a part read its key and the chord held on it through `oscairn.harmony` |
 | `parts.output` | `part`, and `bus` (play through that bus) or optional `port` (a graph output) | `{"accepted":true}` |
 | `parts.send` | `part`, `bus`, optional `level` (without one, the send is removed) | `{"accepted":true}`: a new level for an existing send is a live gain like `parts.level`'s (followed by `graph.changed`, for the views' wires), unless its routes share another wire's into a bus with no box, or come from an empty bus's send; adding or removing a send is an edit to commit |
-| `parts.level` | `part`, `level`, `mute`: its fader; sends are post-fader | `{"accepted":true}`: a live gain ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#instant-controls)): heard from the next block, ramped across it, with no plan compiled (`graph.commit` after it compiles none unless other edits are staged), whatever the wiring: ways to one place through different live gains (the part's fader wire and its send to an empty bus that plays where it does, as the converter writes buses it did not build) are routes of their own, each live. Only a fader on a way with more than three faders on it (buses within buses), or on two ways an empty bus merges into one wire, stages an edit |
+| `parts.level` | `part`, `level`, `mute`: its fader; sends are post-fader | `{"accepted":true}`: a live gain ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#instant-controls)): heard from the next block, ramped across it, with no plan compiled (`graph.commit` after it compiles none unless other edits are staged), whatever the wiring: ways to one place through different live gains (the part's fader wire and its send to an empty bus that plays where it does, as the converter writes buses it did not build) are routes of their own, each live. Only a fader on a way with more than three faders on it (buses within buses), or on two ways an empty bus merges into one wire, stages an edit |
 | `parts.name` | `part`, `name` | `{"accepted":true}` |
 | `parts.pan` | `part`, `pan` (-1 left .. 1 right): where it plays; its sends keep their own | `{"accepted":true}`: a live gain like `parts.level`'s (each of the part's fader wires into a stereo input scaled by the part's left or right slot), unless a wire's pan also has a lane's or an empty bus's in it, or its wires cannot be live; then an edit to commit |
 | `master.set` | `level` (0..2, a gain) and `pan` (-1 left .. 1 right): the Performance's level and pan on its main output, after every part, bus and user wire playing there; `graph.get` gives them as `master`, and each scene its own | `{"accepted":true}`; a live gain like `parts.level`'s, always: every route into the main output carries the master's slot, whatever the wiring, so `graph.get`'s `staged` stays false (an engine before 2026-11-21 staged it where a part's send and fader shared a route, and an app committing after each move heard it only then); an edit, undone with `edit.undo`, stored by scenes with the mix |
 | `parts.solo` | `part`, `solo`: while any part is soloed, only soloed parts, the parts feeding them and the buses they feed are heard | `{"accepted":true}` |
 | `edit.undo`, `edit.redo` | omitted or `{}`: undoes the last edit, or redoes the last undone | `undo`, `redo`: what each would now do (empty: nothing) |
 | `edit.history` | omitted or `{}` | `undo`, `redo` labels, as above |
-| `parts.meters` | omitted or `{}` | `meters`: each part's and bus's recent peak after its fader and pan (linear), held and falling: `peak`, and `channels` with one value per channel of its sound (its last plugin's main audio output as wired to where it plays: one for mono, two for stereo, more for surround); and `stolen` and `hardChokes`, the notes its plugins gave up to the shared budget since they loaded, faded out and choked at once because a block was about to be missed ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md#step-3-status)) |
+| `parts.meters` | omitted or `{}` | `meters`: each part's and bus's recent peak after its fader and pan (linear), held and falling: `peak`, and `channels` with one value per channel of its sound (its last plugin's main audio output as wired to where it plays: one for mono, two for stereo, more for surround); and `stolen` and `hardChokes`, the notes its plugins gave up to the shared budget since they loaded, faded out and choked at once because a block was about to be missed ([RFC 0018](../../rfcs/0018-voice-budget-and-stealing.md#step-3-status)) |
 | `wires.meters` | omitted or `{}` | `meters`: each audio wire's recent peak after its level and pan (linear), held and falling: `wire`, `peak`, and `channels` with one value per channel its source's port sends. A muted wire shows 0 |
 | `wires.connect` | `kind`, `from`, `to`; for audio `fromPort`, `toPort`, optional `channels` pairs; optional `level`, `pan` | numeric `wire` |
 | `wires.disconnect` | `wire` | `{"accepted":true}` |
@@ -180,14 +180,14 @@ request members.
 | `scenes.untouched` | `parameters`: the `{node, param}` scenes never touch (they touch every other automatable, writable parameter); one taken back gets its current value in every scene | `{"accepted":true}` |
 | `controls.add` | optional `name` and `part`, the part that owns it (RFC 0021; 0 or absent: the Performance). A part's control targets only its part's plugins and its other controls, and goes with it into a Sound and when it is removed | numeric `control` |
 | `controls.remove`, `controls.name` | `control` (and `name`) | `{"accepted":true}` |
-| `controls.targets` | `control`, `targets`: each `kind` (`parameter` with `node`, `param`; `partLevel` or `partMute` with `part`; `sendLevel` with `part` and `bus`, one of the part's sends, a gain as a part level is (a part's own control may target only its own part's sends); `control` with `control`; `morph` with `from` and `to`, two scenes: the control moves between them, as below), optional `start`, `end` (fractions of the destination's range, each within −2..3 (a controller box's swing past its base); end below start reverses), `curve` (`linear`, `exponential`, `logarithmic`, `s-curve`, `{"kind":"db","min":M,"max":X}` with −144 ≤ M < X ≤ 0, `{"kind":"power","exponent":E}` with 0.1 ≤ E ≤ 10, or a measured `{"kind":"table","points":[...]}` with 2 to 128 points within −1..1 (refused under a control a plugin's lane drives), as [RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree) defines them; `graph.get` gives them the same way), `relative`, and `offIn` (the scenes it is off in) | `{"accepted":true}` |
+| `controls.targets` | `control`, `targets`: each `kind` (`parameter` with `node`, `param`; `partLevel` or `partMute` with `part`; `sendLevel` with `part` and `bus`, one of the part's sends, a gain as a part level is (a part's own control may target only its own part's sends); `control` with `control`; `morph` with `from` and `to`, two scenes: the control moves between them, as below), optional `start`, `end` (fractions of the destination's range, each within −2..3 (a controller box's swing past its base); end below start reverses), `curve` (`linear`, `exponential`, `logarithmic`, `s-curve`, `{"kind":"db","min":M,"max":X}` with −144 ≤ M < X ≤ 0, `{"kind":"power","exponent":E}` with 0.1 ≤ E ≤ 10, or a measured `{"kind":"table","points":[...]}` with 2 to 128 points within −1..1 (refused under a control a plugin's lane drives), as [RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#the-control-tree) defines them; `graph.get` gives them the same way), `relative`, and `offIn` (the scenes it is off in) | `{"accepted":true}` |
 | `controls.source` | `control`, optional `node` and `lane`: the plugin's param-target lane that drives the control (below); without `node`, nothing does. Refused for a node outside the control's part, or a lane that would reach its own plugin through the controls and the graph. Takes effect at `graph.commit`, saved and undone as any edit | `{"accepted":true}` |
 | `controls.set` | `control`, `value` (0..1): sets its targets, and theirs | `{"accepted":true}` |
 | `pads.get` | omitted or `{}` | the pad map: `bank` and eight `banks` of 16 pads, each `note`, `channel` (-1 follows the player), `velocity` (0 as played), `pressure` (`none`, `poly`, `channel`) |
 | `pads.set` | `map` (as `pads.get` returns it) | `{"accepted":true}` |
 | `pads.play` | `pad` (0..15, from the bottom-left), `on`, optional `velocity` and `channel` (the player's) | `{"accepted":true}` |
 | `pads.pressure` | `pad`, `pressure` (0..1) | `{"accepted":true}` |
-| `assignments.get` | omitted or `{}` | `{"assignments":[...],"unlinked":[...],"physicalControls":{...}}` (the extra inputs the Performance has unlinked, see `assignments.link`; the switches set not to latch, `{"button:1":{"latch":false}}`, see `assignments.latch`): the Performance's physical-control overrides ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#physical-controls)), each `control` (its logical identity: `knob:N`, `fader:N`, `button:N` (assignable switches `button:1` up, scene and mute buttons from `button:101`), `wheel:N`, `strip:N`, `jog:N`, `pedal:N`, `footswitch:N`, `aftertouch:N` or `breath:N`), `kind` (`parameter`, `control`, `partLevel`, `partMute`, `scene`, `panic`), `node` and `param` for a parameter, `id` (the control, part or scene; 0 for `panic`) otherwise, and `part` (0, or the part whose Sound's own assignment it is) |
+| `assignments.get` | omitted or `{}` | `{"assignments":[...],"unlinked":[...],"physicalControls":{...}}` (the extra inputs the Performance has unlinked, see `assignments.link`; the switches set not to latch, `{"button:1":{"latch":false}}`, see `assignments.latch`): the Performance's physical-control overrides ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#physical-controls)), each `control` (its logical identity: `knob:N`, `fader:N`, `button:N` (assignable switches `button:1` up, scene and mute buttons from `button:101`), `wheel:N`, `strip:N`, `jog:N`, `pedal:N`, `footswitch:N`, `aftertouch:N` or `breath:N`), `kind` (`parameter`, `control`, `partLevel`, `partMute`, `scene`, `panic`), `node` and `param` for a parameter, `id` (the control, part or scene; 0 for `panic`) otherwise, and `part` (0, or the part whose Sound's own assignment it is) |
 | `assignments.set` | `control`, `kind` (as above, or `none` to remove its override), `node` and `param`, or `id` (none for `panic`, which only a `button:N` or `footswitch:N` takes: all notes off, as `notes.panic`, on every press); optional `part`: that part's Sound's own assignment, to one of its plugins' parameters or its controls (the mod wheel's target); optional `passes`: the control's function (CC 1, pitch bend...) also reaches that part, or with `part` 0 every part, else the assignment replaces it for the part, or for every part (`assignments.get` reports it when true); optional `stack` (true, `part` 0 only): add to the control's Performance assignments instead of replacing them, so one control plays every target (a slider on the same drawbar of two organ instances), a target already there kept once; `kind` `scene` with `id` 0 is scene select by value: an absolute control (a fader, knob or strip) selects the scene at its position in the list of scenes, on each change of scene, and a switch or relative encoder plays nothing for it | `{"accepted":true}`; an unknown control or target, or a part's assignment to anything not its own, is refused (-32003). An edit: undone with `edit.undo`, saved with the Performance |
 | `assignments.link` | `control` (an extra input such as `lever:1`, `joystick:1`, `ribbon:1`, or any control), `linked` (false: it stops driving the logical control its device's profile links it to (`wheel:1`, `wheel:2`) and is a control of its own; true: linked again) | `{"accepted":true}`. An edit, undone with `edit.undo`, saved with the Performance (`unlinked`); a control the device does not have is kept and does nothing |
 | `assignments.latch` | `control` (`button:N` or `footswitch:N`), `latch` (true, the default: each press toggles what the switch plays; false: momentary, on only while held, whatever it is assigned to) | `{"accepted":true}`; another control is refused (`-32003`). An edit, undone with `edit.undo`, saved with the Performance (`physicalControls`) |
@@ -195,20 +195,20 @@ request members.
 | `assignments.controls` | optional `part` (the part the knobs follow; 0, the default, the Performance's controls) | `{"controls":[...]}`, every control of the device in the profile's order (groups at the page, row or mode `controllers.view` set), for a Controls screen: `control`, `function` (the standard controller it passes to every part, `modulation`...; empty: none), `follows`, `default` (`target` as for `assignments.get`, `label` and `layer` of what it plays with no Performance assignment: the built-in defaults and the Sounds' own mappings), `target`, `label`, `layer` (what it plays now), `status` (`default`: no Performance assignment; `custom`: one where the default plays nothing; `replaced`: one over what the default plays), `also` (stacked targets), `parts` (`{part, target}`: for a control with a function, each part's Sound's own assignment, the plugin's own panel mapping that applies in that part), `passes`, `unlinked` (an extra input the Performance unlinked), `momentary`. Layers: `override` (the Performance's), `sound`, `role` (a plugin's declared roles), `convention`, `effects`, `editor`; empty: nothing |
 | `assignments.takeUp` | `part` | `{"added":N}`: the panel mapping the controls have by default for that part's plugins' parameters (the plugin's roles and the Sound's own mapping, as `assignments.controls`' `default` shows for the part: from the groups' current pages, rows and modes) added as the Performance's assignments, stacked on what the controls already play, so they keep working with the editor closed and drive the matching parameters of several instances; screen knobs (never assigned) and controls with a function are left, and an assignment already there is not added again. An edit, undone with `edit.undo` |
 | `settings.keepTempo` | `{}` answers `{"keep":false}` (the default) or `{"keep":true}`; with `keep` (boolean) it saves the choice, and the answer repeats it | `{"keep":true}` or `{"accepted":true,"keep":true}` |
-| `input.get` | omitted or `{}` | `{"aftertouch":"poly"}` (the default) or `"channel"`, and `"controls"`: the Performance's `input` ([format](performance-format.md)); `controls` is `true` (the default) while assignable controls reach the parts, `false` when they are switched off |
+| `input.get` | omitted or `{}` | `{"aftertouch":"poly"}` (the default) or `"channel"`, and `"controls"`: the Performance's `input` ([format](../formats/performance-format.md)); `controls` is `true` (the default) while assignable controls reach the parts, `false` when they are switched off |
 | `input.set` | optional `aftertouch`: `"poly"` (the default: key pressure passed on per note) or `"channel"` (folded into channel pressure, the highest of the channel's keys'); optional `controls`: `true` (the default) or `false` | `{"accepted":true}`. An edit, undone with `edit.undo`, saved with the Performance. `controls` `false` switches every assignable control's input (the panel's knobs, faders, strips and buttons, and the external controllers mapped to them) off at once — an assigned knob or fader plays nothing — while notes, pedals and wheels still play |
 | `notes.send` | `on` (boolean), `key` (0..127), optional `velocity` (0..1), optional `channel` (0..15), optional `input` (a MIDI input's name in `session.status`'s `midiInputs`) | `{"accepted":true}`. With `input` the note enters as that input's, as if it sent it: parts' device selectors and zones apply as for its own notes (an on-screen keyboard playing as a device); without it, the built-in source's (`builtIn` in a part's devices). A note on naming an input not there is `-32602`; a note off for one, an input unplugged while the note was held, reaches every zone, so it is never lost |
 | `notes.controller` | `controller` (0..119), `value` (0..127), optional `channel` (0..15), optional `input` (as for `notes.send`) | `{"accepted":true}`: a MIDI control change into the playing Performance through `notes.send`'s queue and source, as the keys' or that input's own: a sustain pedal (64; 66 sostenuto, 67 soft, 1 modulation, 11 expression and so on), for tests and remote clients. Parts' zones, device selectors and ignored controllers apply as for a device's. Channel mode messages (120 to 127) are refused: `notes.panic` ends notes. A full queue answers `-32005`, as `notes.send` |
-| `notes.panic` | `{}` | `{"accepted":true}`: all notes off. Every note played from the keys, MIDI inputs and `notes.send` is released at the next block, every plugin that takes notes is reset (behind a note effect too, so a voice a plugin kept past its release ends), and a Performance still ringing out after a change ends at once ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)) |
+| `notes.panic` | `{}` | `{"accepted":true}`: all notes off. Every note played from the keys, MIDI inputs and `notes.send` is released at the next block, every plugin that takes notes is reset (behind a note effect too, so a voice a plugin kept past its release ends), and a Performance still ringing out after a change ends at once ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md)) |
 | `midi.ignore` | `inputs`: up to 64 MIDI input names, as `session.status` lists them (may be empty) | `{"accepted":true}`: the engine leaves out every message from those inputs, replacing the last list, until it exits; a name not connected now applies when it appears. Beside these, the engine leaves out the ports its controllers say to (`controllers.ignore`, a duplicate port, a Mackie Control port) |
-| `controllers.inputs` | omitted or `{}` | `inputs`: each MIDI input the engine has, for Settings ([RFC 0024](rfcs/0024-device-profiles.md#controllers)), by `name` as `session.status` lists it, with `profiles` (the controller profiles that fit it by name, each `{id, name}`, then any chosen for it that do not, as for a renamed port), `automatic` (no choice made: the first that fits plays it), `chosen` (the profiles' ids chosen; empty with `automatic`, or for none), `playing` (the profiles playing it now), `use` (what it is to them: `controls`, played by the engine; `mackie`, Mackie Control, read by the app; `duplicate`, a copy of another port, left out; or empty: none plays it) and `ignored` (`controllers.ignore`). The engine's controller profiles are the built-in ones and those given to it with `--controller FILE`. `-32005` from an engine without them |
+| `controllers.inputs` | omitted or `{}` | `inputs`: each MIDI input the engine has, for Settings ([RFC 0024](../../rfcs/0024-device-profiles.md#controllers)), by `name` as `session.status` lists it, with `profiles` (the controller profiles that fit it by name, each `{id, name}`, then any chosen for it that do not, as for a renamed port), `automatic` (no choice made: the first that fits plays it), `chosen` (the profiles' ids chosen; empty with `automatic`, or for none), `playing` (the profiles playing it now), `use` (what it is to them: `controls`, played by the engine; `mackie`, Mackie Control, read by the app; `duplicate`, a copy of another port, left out; or empty: none plays it) and `ignored` (`controllers.ignore`). The engine's controller profiles are the built-in ones and those given to it with `--controller FILE`. `-32005` from an engine without them |
 | `controllers.choose` | `input` (a MIDI input's name, connected or not), and `profiles` (up to 16 ids; empty for none; several for identical controllers told apart by MIDI channel) or `automatic: true` | As `controllers.inputs`, after it. Each id must be one of the engine's profiles, else `-32602`. Kept per port name in the data folder (`controllers.json`) and played at once: which input is which profile's port, and the joined profiles' groups after those `controllers.set` gives. A change reaches `status` subscribers as `midiPortList` |
 | `controllers.ignore` | `input` (a MIDI input's name, connected or not), `ignored` | As `controllers.inputs`, after it: every message from the input is left out, or no longer. Kept as `controllers.choose` is |
-| `controllers.set` | `groups`: up to 64 control groups (below), the device's; `ports`: up to 64 `{input, device, port}`, each MIDI input (by name, as `session.status` lists it) that is bound to a group of them (`device` its profile's id, `port` from 1) | `{"accepted":true}`: replaces the last set. The engine joins the connected controllers' groups after these itself (`controllers.choose`) and binds their ports beside these. It maps every message from a bound input through RFC 0011's [controller-mapping service](rfcs/0011-performance-ui-and-editors.md#instant-controls) on its MIDI input thread; a name not connected now applies when it appears. Not saved: the app sends it again when the engine restarts |
-| `controllers.view` | optional `part` (the part the knobs follow; 0 the Performance's controls), `lists` (true: the screen shows lists, so a control the device's [panel map](panel-map.schema.json) makes a list's navigation (`navigate`) navigates and plays nothing; false: it plays what it is assigned, and navigates only if that is nothing), `screen` (the editor page shown: `name` and `params`, assignment targets as `assignments.get` writes them, a range's low end carrying its high end's parameter id as `high`, so a screen knob on either end stops at the other (an id that is no parameter of the node, or the low end's own, makes no range); empty `params`: Play's knob row) and `positions` (up to 64 `{group, position}`: a group's page, row or mode, by its place in `groups`) | `{"accepted":true}`: what the screen shows, which the controls follow; groups not listed keep their positions |
+| `controllers.set` | `groups`: up to 64 control groups (below), the device's; `ports`: up to 64 `{input, device, port}`, each MIDI input (by name, as `session.status` lists it) that is bound to a group of them (`device` its profile's id, `port` from 1) | `{"accepted":true}`: replaces the last set. The engine joins the connected controllers' groups after these itself (`controllers.choose`) and binds their ports beside these. It maps every message from a bound input through RFC 0011's [controller-mapping service](../../rfcs/0011-performance-ui-and-editors.md#instant-controls) on its MIDI input thread; a name not connected now applies when it appears. Not saved: the app sends it again when the engine restarts |
+| `controllers.view` | optional `part` (the part the knobs follow; 0 the Performance's controls), `lists` (true: the screen shows lists, so a control the device's [panel map](../formats/panel-map.schema.json) makes a list's navigation (`navigate`) navigates and plays nothing; false: it plays what it is assigned, and navigates only if that is nothing), `screen` (the editor page shown: `name` and `params`, assignment targets as `assignments.get` writes them, a range's low end carrying its high end's parameter id as `high`, so a screen knob on either end stops at the other (an id that is no parameter of the node, or the low end's own, makes no range); empty `params`: Play's knob row) and `positions` (up to 64 `{group, position}`: a group's page, row or mode, by its place in `groups`) | `{"accepted":true}`: what the screen shows, which the controls follow; groups not listed keep their positions |
 | `controllers.get` | omitted or `{}` | `positions` (each group's page, row or mode, in `groups` order), `touched` (the control moved last, `knob:3`; empty: none yet) `touches` (how many moves so far, so each shows, for learn) and `navigation`: what the panel did to lists, whatever the device, as totals since the engine started by key (`move` and `move:N`: the steps summed, negative towards the start; `step` and `step:N` the same for a screen's own previous and next, the FANTOM's DEC and INC (the Setlist's banks; a client without its own takes them as `move`); `confirm`, `confirm:N`, `cancel` and `cancel:N`: presses; `N` is a list pane counted from the left, none: the pane last touched), so a client takes the difference from the last it read and misses nothing between reads; and `waiting` (#545): each target an absolute control (a slider, knob or wheel) plays now that the control has not picked up, `{control, kind, node, param, id, position}` (`kind`, `node`, `param` and `id` as `assignments.get` writes a target; `position` where the control was last put, 0 to 1 across the target's range), for a screen to show a hollow handle there beside the value until they meet. A control never moved since the engine started, one in a group that jumps, one that would catch at its next move (within 1/127 of the value) and one that caught the value nothing else has moved since are not listed; with `input.controls` off, nothing is |
 
-A control group in `controllers.set` (RFC 0024's [control groups](rfcs/0024-device-profiles.md#control-groups), as
+A control group in `controllers.set` (RFC 0024's [control groups](../../rfcs/0024-device-profiles.md#control-groups), as
 the app resolves them from profiles): `role` (`notes`, `screen`, `assign`, `fixed`), `kind`, `count`,
 optional `rows` (`{name, bank}`, bank one of `assign`, `filter`, `ampEG`, `eq`, `levels`, `effects`),
 `modes`, `functions`, `scenes`, `paged`, `switches`, `panic` (buttons playing Panic until something is assigned; a profile's `target: panic`), and `midi` for a controller's: `device` (its
@@ -221,7 +221,7 @@ profile's id), `port`, `channel`, `channels` (one per control), `message` (`cc`,
 For LV2, `pluginId` is the plugin URI and is required when the bundle has multiple plugins.
 Numeric LV2 parameter IDs are control-port indices.
 Unsupported required features/ports fail loading with a descriptive error. See
-[LV2 hosting](../core/lv2-host/README.md) for limits.
+[LV2 hosting](../../../core/lv2-host/README.md) for limits.
 
 Node addresses accept a name or an unsigned 32-bit numeric ID. Parameter IDs are unsigned
 32-bit numbers. All controls use finite double values. Note channel defaults to 0;
@@ -291,7 +291,7 @@ until the last audio plan using it retires. Parameter changes are independent of
 ## Parts and wires
 
 The graph's audio routes and note connections are compiled from wires
-([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-1-status)). `graph.get` lists them
+([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#step-1-status)). `graph.get` lists them
 under `wires`: each has an `id`, `kind`, `owner` (`part` with its `part` ID, or `user`), `from`
 and `to` node IDs, audio `fromPort`/`toPort`, explicit `channels` pairs or none, the source's
 Mix `level`, `pan`, `mute` and `solo`, and whether it is `connected`. A part's wire its
@@ -330,18 +330,18 @@ report the compiled per-channel routes.
   zone accepts it, and each accepting zone plays its own copy, so two zones layer. Up to
   eight per wire; a part's input `zones` apply to its wire into the first node. Held notes
   keep their releases when zones change.
-- **Splits** ([RFC 0011 step 3](rfcs/0011-performance-ui-and-editors.md#step-3-status))
+- **Splits** ([RFC 0011 step 3](../../rfcs/0011-performance-ui-and-editors.md#step-3-status))
   divide a part's notes and sound into lanes that join again. A part's `chain` lists node
   IDs and `{"split":id}` entries; its `splits` give each split's `id`, `kind`, `splitter`
   and `joiner` nodes (0 for none) and `lanes`, each with its own `chain`, `zones`, `level`,
   `pan`, `mute` and `solo`, and `port` (0 but for a `ports` split's lanes). Every lane gets the notes, through its zones (after the part's
-  own). A `ports` split ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#split-and-join)'s
+  own). A `ports` split ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#split-and-join)'s
   lane per output port) has as its `splitter` a plugin with several audio outputs, given in no
   part (an instrument whose elements go to insertion A, insertion B or past both): it takes the
   part's notes and sound as a box in the chain would, `parts.addSplit` gives it a lane for each
   output port, each lane starting at the port its `port` names (a port's stable ID), and the
   lanes sum into what follows; removing a lane leaves its port untaken (the plugin is told:
-  [plugin porting](plugin-porting.md#several-output-ports)), it keeps at least one lane, and
+  [plugin porting](../plugins/plugin-porting.md#several-output-ports)), it keeps at least one lane, and
   `parts.removeSplit` puts the plugin back in the chain. With `copy`, every lane gets a copy of the sound; the others divide it with an
   Oscairn Split node (`org.oscairn.split`, added first and given as `splitter`), lane k
   taking its output k: `leftRight` and `midSide` have two lanes, joined again by an Oscairn
@@ -367,7 +367,7 @@ report the compiled per-channel routes.
   plugins (each a worker process where plugins run in workers), the oldest steps going first. Playing is not an edit:
   notes, transport, `scenes.select`, `controls.set`, sound selection and preparation.
   Opening a Performance starts a new history.
-- **Devices** ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#choosing-devices-selectors))
+- **Devices** ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md#choosing-devices-selectors))
   choose which MIDI inputs play a part, whatever channel they send on. A part's input
   `devices` is a list of rules, `{"kind","port","pattern","match"}`; a note or message
   plays the part if any rule matches the input it came from, and an empty list (the
@@ -387,10 +387,10 @@ report the compiled per-channel routes.
   a name, and every choice kept by name, is the same either way. An input keeps its
   `source` while the engine runs, by the sequencer's `client-port` address or the raw
   device's `hw:CARD,DEVICE,SUBDEVICE`. A device profile's `keyboard` (the FANTOM-0's keys,
-  [RFC 0024](rfcs/0024-device-profiles.md#what-a-profile-holds)) adds inputs of its own after
+  [RFC 0024](../../rfcs/0024-device-profiles.md#what-a-profile-holds)) adds inputs of its own after
   the devices': `FANTOM keys`, and `FANTOM MIDI 0x81`, `0xA1`, `0xB2`, `0xC8` and `0xD8` for MIDI
   from the instrument's MIDI ports over the same link, listed whether or not anything arrives.
-- **MIDI out** ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)):
+- **MIDI out** ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md#step-1-status)):
   a part's `midiOut` sends its MIDI to hardware outputs as well as to its instruments. Its
   `devices` are rules as above, matched against `session.status`'s `midiOutputs` (numbered
   from 1, apart from the inputs) and resolved again whenever that list changes; an empty
@@ -401,7 +401,7 @@ report the compiled per-channel routes.
   chain (with an empty chain, its own input). Each message leaves at its sample, timed to
   sound with the audio it was rendered beside. Removing the output, or a plugin, sends
   note offs for the notes it held there. `graph.get` shows each part's `midiOut`.
-- **Key** ([RFC 0033](rfcs/0033-script-block.md#the-parts-scale-and-chord)): `graph.get`
+- **Key** ([RFC 0033](../../rfcs/0033-script-block.md#the-parts-scale-and-chord)): `graph.get`
   shows each part's own `key`, or null where it follows the Performance's (`harmony.get`).
 - A wire a plugin replacement could not map stays with `connected: false`; port 4294967294
   is a main port awaiting one, 4294967295 none.
@@ -410,7 +410,7 @@ All of these stage edits like the other graph methods; `graph.commit` publishes 
 
 **Controls** form RFC 0011's control tree: `graph.get` lists them (`controls`, each with
 its `value`, `targets` and `source`: `{node, lane}`, or `null`). Several controls on one parameter, part level, mute or send level add up
-([RFC 0011's summing rule](rfcs/0011-performance-ui-and-editors.md#the-control-tree)): each
+([RFC 0011's summing rule](../../rfcs/0011-performance-ui-and-editors.md#the-control-tree)): each
 target adds an offset to the destination's `base`, the same on all its targets (a relative
 target its point in its range less a half, an absolute one its point less the base), clamped
 to the range; `base` is the host's and is ignored in `controls.targets`. An editor sets either
@@ -419,7 +419,7 @@ and `params.get` it works out the point that gives that value with the other tar
 they are (RFC 0011's "either end to the present value"), and sends it in `controls.targets`, as
 the C++ `setRangeToPresent` does over any `Control`. Setting a control sets its
 targets as parameter events, part faders or send levels (a send's live gain, ramped as a fader's, where it has one); a control target is set in turn, the one moved last
-setting it. A control with a `source` is also driven by that plugin lane ([RFC 0002](rfcs/0002-param-target.md)),
+setting it. A control with a `source` is also driven by that plugin lane ([RFC 0002](../../rfcs/0002-param-target.md)),
 in the audio thread at the lane's samples: a SET event's value becomes the control's, a
 MODULATE event's amount is added to its value. Its absolute parameter targets are set; its
 relative ones get CLAP parameter modulation on top of the parameter's value, which stays as it
@@ -492,7 +492,7 @@ the first poll. Re-subscribing does not discard already unread changes.
   mute, pan}`) and, when it changed, `master` (`{level, pan}`); everything on the first after
   subscribing. At most 60 times per second, the interval counted from the last one sent, so
   a move after a pause goes out at the next poll. A part's level or pan or the master moved
-  live ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#instant-controls): `parts.level`,
+  live ([RFC 0011](../../rfcs/0011-performance-ui-and-editors.md#instant-controls): `parts.level`,
   `parts.pan`, `master.set`, a control, a controller or a scene's glide) reaches clients only
   this way: it is no
   `graph.changed`, so a client keeping values up to date needs this topic, and reads no graph
@@ -560,7 +560,7 @@ it saves the choice in the engine's config. With it on, switching Performances k
 current tempo instead of taking the incoming Performance's `transport.tempo`; a Performance's
 own tempo is the default when it is off.
 
-**Clock out** ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md#step-2-status)):
+**Clock out** ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md#step-2-status)):
 `clockOutputs` chooses MIDI outputs by device rules, matched against `session.status`'s
 `midiOutputs` and resolved again as outputs come and go. While the transport plays, they get
 MIDI clock, 24 a beat, each at its sample; Start when it starts from the top, else Song
@@ -608,7 +608,7 @@ accumulating a whole line.
 
 Parsing uses a vendored, unmodified [sheredom/json.h](https://github.com/sheredom/json.h)
 header under the Unlicense, with its source snapshot and SHA-256 recorded in
-[upstream.json](../core/control/third_party/sheredom/upstream.json). The adapter additionally
+[upstream.json](../../../core/control/third_party/sheredom/upstream.json). The adapter additionally
 checks input UTF-8, raw control characters and nesting depth. The build needs no JSON
 package or network download, and JSON types do not appear in the public `Control` API.
 
@@ -617,7 +617,7 @@ package or network download, and JSON types do not appear in the public `Control
 `control-json-audio` compares JSON-driven and typed-control audio sample for sample under
 uneven block sizes, parameter changes and note releases, with a render allocation guard.
 `control-replay` replays the transcripts in `core/control/tests/transcripts/`
-([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3) and compares the replies as parsed
+([RFC 0049](../../rfcs/0049-control-layer-in-rust.md) step 3) and compares the replies as parsed
 JSON, error codes but not messages: requests, replies, IDs, errors, notifications, batches,
 limits, queue refusal/recovery, app permissions, pads, assignments and budgets. Python is
 optional for the build; CI environments include it. `control-flow` additionally checks retained final
@@ -739,7 +739,7 @@ controls it.
 
 ### Apps
 
-Apps that run as processes ([RFC 0022](rfcs/0022-apps-and-requests.md) step 2) reach the
+Apps that run as processes ([RFC 0022](../../rfcs/0022-apps-and-requests.md) step 2) reach the
 engine on connections the local server makes for them, and ask each other for actions through
 it. The server relays; it never interprets an action. These methods exist only on the local
 transport (other transports answer "Method not found"), and are not in `session.hello`'s
@@ -782,8 +782,8 @@ Arguments and results are strings of at most 16 KiB. Notifications addressed to 
 #### Permissions
 
 An app's connection may call only what its permissions give
-([RFC 0022](rfcs/0022-apps-and-requests.md#permissions), by
-[RFC 0026](rfcs/0026-network-control-and-web-ui.md#permissions)'s namespaces); every other
+([RFC 0022](../../rfcs/0022-apps-and-requests.md#permissions), by
+[RFC 0026](../../rfcs/0026-network-control-and-web-ui.md#permissions)'s namespaces); every other
 connection, the shell's and the engine's own included, is trusted and unaffected. The table is
 `appGrants()` in `core/control/src/json_rpc.cpp`, checked before a method runs; a method not in
 it is refused to apps whatever they were granted.
@@ -894,7 +894,7 @@ without waiting and arrive at its timer; edits and other calls still run on the 
 and may pause the UI until their deadline if the engine is unresponsive. Its background refresh
 (the sound picker and editors, twice a second on a connection of its own) starts each adapter from
 the last one's parameter info, so it lists no plugin's parameters unless they changed. Audio and physical MIDI remain in
-the helper. See [host instructions](../hosts/README.md) for launching the two processes.
+the helper. See [host instructions](../../../hosts/README.md) for launching the two processes.
 The normal desktop launch now starts or reconnects to a managed helper. Closing the UI
 leaves the helper alive. A stopped managed helper enables a Restart engine button; this
 starts a fresh demo session, without restoring or replaying the old session. Process
@@ -918,7 +918,7 @@ a live-device listening test or a crash/reopen test of the actual desktop GUI.
 
 `sounds.get`, `sounds.prepare`, `sounds.select` and `sounds.discard` operate on the control
 thread, independently of staged graph edits. `sounds.get.mode` identifies the mechanism:
-`native` for a plugin implementing [RFC 0005](rfcs/0005-sound-contexts.md), `instances` for
+`native` for a plugin implementing [RFC 0005](../../rfcs/0005-sound-contexts.md), `instances` for
 an ordinary CLAP/LV2 instrument managed by the graph, or `unsupported` (capacity zero).
 These operations never restore state into the outgoing playing instance.
 
@@ -945,7 +945,7 @@ control thread; a rejected patch returns `-32005` with the plugin's diagnostic, 
 ### Sound assets
 
 Sound assets are files that sounds use without copying them into a Performance
-([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)). The engine's store lives in
+([RFC 0009](../../rfcs/0009-sound-assets-and-dependencies.md)). The engine's store lives in
 `OSCAIRN_DATA_HOME/assets`, else `~/Library/Application Support/Oscairn/assets` (macOS) or
 `$XDG_DATA_HOME/oscairn/assets`/`~/.local/share/oscairn/assets` (Linux).
 
@@ -954,13 +954,13 @@ Sound assets are files that sounds use without copying them into a Performance
 | `assets.register` | `folder`: absolute path on the engine's filesystem | `library`, `directory`: the library containing the folder (registering the folder as a new library when none does) and the folder's path in it |
 | `assets.import` | `file`: absolute path | `library` (`user`), `path`, `sha256`: a copy in the user library |
 | `assets.libraries` | none | `libraries: [{id, name, path, files}]` |
-| `assets.uninstall` | `library`: an asset library installed from an [asset package](library-archive.md#asset-packages) | `{"accepted":true}`; refused while anything uses it, naming what |
+| `assets.uninstall` | `library`: an asset library installed from an [asset package](../formats/library-archive.md#asset-packages) | `{"accepted":true}`; refused while anything uses it, naming what |
 | `assets.collect` | optional `remove` (default `false`: only say) | `libraries` (IDs), `files`, `bytes`: the asset libraries a plugin package brought that nothing uses now, and the stored files no library links, removed when `remove` |
 | `assets.items` | `type`: an item type's ID; optional `maxVersion` (`0` or absent: any) | `items: [{type, id, name, sha256, library, path, version}]`, and `truncated`: managed items of that type, ordered by name, id, sha256 and library bytewise, at most 1024; `truncated` says more matched. `path` is the item document's absolute path. An unknown or malformed type is `-32602` |
 
 `assets.items` uses the library index's computed content hash, not the document's claimed `info.hash`, and keeps its document `version`. Items with the same ID remain separate entries. The request needs the `library` permission, like the other `assets.*` requests.
 
-RFC 0052's host-drawn item pickers: a layout's `item-picker` elements ([layout files](layout-file.md#item-pickers)), read
+RFC 0052's host-drawn item pickers: a layout's `item-picker` elements ([layout files](../plugins/layout-file.md#item-pickers)), read
 from the node's plugin's layouts, by the picker's `id`.
 
 | Method | Parameters | Result |
@@ -969,7 +969,7 @@ from the node's plugin's layouts, by the picker's `id`.
 | `assets.choose` | `node`, `picker`, `id` and `sha256` (both empty: the built-in) | `{"accepted":true}` once the plugin's `set_item` took it. The item is found among the installed items of the picker's type up to its `maxVersion` by the load rule's steps 1 and 2 (same id and hash, else same hash); none is `-32602`, as is a picker the layout lacks or an `id` without a `sha256`. The plugin's refusal is `-32003` with its message, and nothing changes. An edit: one step, `<node>: <picker label> '<item name>'`, undone and redone with `edit.undo` and `edit.redo`. Permission `edit` |
 
 For a picker with a `filter`, a choice is kept for the filter parameter's value then (the node's `itemChoices`, saved
-with the Performance or Sound, [format](performance-format.md)). When that parameter moves (by `params.set`, a scene, a
+with the Performance or Sound, [format](../formats/performance-format.md)). When that parameter moves (by `params.set`, a scene, a
 control or the plugin itself) and a block has played the new value, the host hands the plugin the value's kept choice,
 found by steps 1 and 2 (none: the built-in, and `state` `missing` with a notice), or, with none kept, the built-in when
 the item playing does not fit the new value (its info block's `fits`). An undo hands back the item before by steps 1 to
@@ -978,7 +978,7 @@ the item playing does not fit the new value (its info block's `fits`). An undo h
 the history where it was, with a notice.
 
 What uses an asset library, for `assets.uninstall` and `assets.collect`, is reckoned from
-explicit roots ([removal](library-archive.md#asset-packages)): library items, the open
+explicit roots ([removal](../formats/library-archive.md#asset-packages)): library items, the open
 Performance, Performances saved by `performance.save` (each folder recorded as it is saved) and
 plugin packages in the store. A library installed by hand is never collected.
 
@@ -996,7 +996,7 @@ For `instances`, `state` is an existing state-bundle directory on the **engine's
 instance and applies numeric overrides afterward. It rejects changes to port layout,
 note dialects or parameter metadata. Failed preparation leaves existing sounds unchanged.
 Native contexts accept numeric, SFZ or preset patches, never state. A native instrument with
-[RFC 0005 draft 5](rfcs/0005-sound-contexts.md#presets)'s `prepare_preset` prepares a
+[RFC 0005 draft 5](../../rfcs/0005-sound-contexts.md#presets)'s `prepare_preset` prepares a
 `clap-preset:` URI from `presets.list` as the whole patch: `parameters`, `sfz` or `state` beside
 it are invalid (`-32602`), and so is a preset for a native instrument without it. A preset the
 plugin refuses returns `-32005` with its diagnostic, such as `Preset not prepared: no such
@@ -1056,7 +1056,7 @@ instruments. This is one plugin snapshot, not project/pool persistence. `state.i
 false even when native numeric sound contexts work (currently Basic Synth). Preset enumeration
 lists LV2 bundle presets and the presets a CLAP plugin publishes through preset discovery, as
 `clap-preset:KIND:LOCATION#LOAD_KEY` URIs (parts percent-encoded), within the limits in
-[RFC 0005](rfcs/0005-sound-contexts.md#presets) (at most 4096); each call reads the plugin's
+[RFC 0005](../../rfcs/0005-sound-contexts.md#presets) (at most 4096); each call reads the plugin's
 locations again. An empty list does not imply a plugin cannot load state.
 Use `sounds.prepare` with `state` or `preset`, then `sounds.select`, for eligible instruments.
 State export does not add an in-place restore command for effects.
@@ -1135,7 +1135,7 @@ intentionally combines them before the effects. Allocate different buses for dif
 ## Parts sharing one instance
 
 `instruments.share` accepts `source` (existing node name/ID) and optional unique `name`, and
-returns a new numeric `node` ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#parts-sharing-one-engine)):
+returns a new numeric `node` ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#parts-sharing-one-engine)):
 a part's instrument on the instance `source` plays, with a new sound of its own (the plugin's
 defaults) on its own MIDI channel and output bus. The node is staged like `graph.add`; put it in
 a part and commit as usual. Its one audio output is its bus, under the instance's main port's ID
@@ -1154,10 +1154,10 @@ draft 4 (one sound saved on its own, a sound's values) and a stepped parameter w
 `outputBus` role (the Basic Synth's Output bus; not a sampler with one output) can share;
 others return -32004. `graph.get` lists each such node's `shared`: `engine`, the engine's first
 node, and its `channel` and `bus`; a saved Performance keeps them
-([format](performance-format.md)). Undo takes a share back like any added node; one that made
+([format](../formats/performance-format.md)). Undo takes a share back like any added node; one that made
 `source` the first node puts back `source`'s own instance.
 
-By default ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#parts-apart-by-default-2026-11-17))
+By default ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#parts-apart-by-default-2026-11-17))
 sharing forms only on request: each part's instrument has an instance of its own, parts that sound
 together each on their own audio thread, and a Performance saved with parts sharing is split as it
 opens (each part an instance holding its own sound, as it played). A Performance that apart would
@@ -1183,7 +1183,7 @@ reused, every node loads anew from the saved files: no instance kept as it is, t
 its sounds beside another's or made a context of a playing engine, none kept warm reused, nothing
 prepared ahead published. It rebuilds a sound that went wrong in a way the engine cannot see; what
 sounds rings out beside it as at any change, and the memory rules hold as at any change.
-Files use the [Performance version 13 format/schema](performance-format.md). Saving refuses
+Files use the [Performance version 13 format/schema](../formats/performance-format.md). Saving refuses
 existing directories and staged graph edits. Loading validates a complete replacement;
 a load failure leaves the playing graph intact. Successful publication emits a graph resync (a
 `graph.changed` to its subscribers, a `session.resync` to the `params.changed` ones),
@@ -1253,11 +1253,11 @@ because a disconnected request is not cancellation. The app runs them on its con
 
 ## Recording
 
-[RFC 0020](rfcs/0020-recording.md) steps 1 to 3 and step 4's control API. The engine records taps into a take: one
+[RFC 0020](../../rfcs/0020-recording.md) steps 1 to 3 and step 4's control API. The engine records taps into a take: one
 file per tap, all starting and ending on the same sample, in a folder of its own under the
 data folder's `recordings/` (`OSCAIRN_DATA_HOME/recordings`, beside `assets`), named by its
 local start time and the Performance or the given name: `2026-11-01 21-04-17 Open Road/`. When
-the time is not known ([RFC 0035](rfcs/0035-system-base.md#time): `OSCAIRN_TIME=unknown`, or a
+the time is not known ([RFC 0035](../../rfcs/0035-system-base.md#time): `OSCAIRN_TIME=unknown`, or a
 clock reading before 2026-11-01), by a take number the device never gives twice instead:
 `Take 0142 Open Road/`. A rename keeps the time or the number first.
 
@@ -1348,7 +1348,7 @@ starts, with `state` `recording`, and again when it closes. The typed methods ar
 
 ## Library
 
-The library ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)) is the Performances
+The library ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md)) is the Performances
 and Sounds in the data folder's `Performances/` and `Sounds/` (`OSCAIRN_DATA_HOME`, else
 Application Support on macOS, else `XDG_DATA_HOME/oscairn` or `~/.local/share/oscairn`). Each
 file's `info` block is the truth; `library/index.sqlite` (SQLite) caches what was read, by each file's
@@ -1369,7 +1369,7 @@ is listed.
 - `library.query` takes optional `text` (case-insensitive, over name, description and tags),
   `tags` (all must match), `favorites`, `recent`, `kind` (one item type's kind, such as
   `performance` or `sound`; every type when absent), `type` (item types by ID,
-  [RFC 0023](rfcs/0023-item-types.md): one, such as `oscairn.performance`, or a list of up to 32,
+  [RFC 0023](../../rfcs/0023-item-types.md): one, such as `oscairn.performance`, or a list of up to 32,
   any of them; every type when absent; an ID the device does not know is invalid), `source`
   (`mine` for the user's own items, or an installed library's ID), `id` (that
   item only), `limit` (1–1000, default 200), and RFC 0052's `maxVersion` (items whose document version is above
@@ -1398,7 +1398,7 @@ is listed.
 
 ### Sounds
 
-A Sound is a part saved without its seat ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)):
+A Sound is a part saved without its seat ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md)):
 its chain, splits and lanes, its plugins with their state, the wires with both ends inside it,
 note-to-parameter mappings inside it, and the controls it owns. Not its input, output, sends,
 fader or name in the Performance, nor wires to or from the rest of the graph.
@@ -1418,7 +1418,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   to the Sound's control of the same name, else that target is removed. It returns
   `{"accepted":true,"flagged":[…]}`, describing each wire and control target removed. Notes
   playing in the part are cut: loading a Sound is editing (seamless changes are for scenes and
-  Performances, [RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
+  Performances, [RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
   It is one step to undo, and refused while graph edits are staged. Loading it again when the library has a newer revision is Update from library.
 - Each part in `graph.get` has `from`: `{sound,revision,name,modified}` or `null`.
   `modified` turns true when an undoable step changes the part's chain, splits, plugins, the
@@ -1433,14 +1433,14 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   and one scene when it has any) and returns `{parts,notes,missingItems}`: the new parts' IDs, each rename or remapped port,
   and as `library.install`'s, the model items that Performance's `dependencies.items` name that this device lacks. What comes,
   and how scenes and names are handled, is in
-  [RFC 0021](rfcs/0021-sounds-performances-and-library.md#importing-a-performance). One step
+  [RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#importing-a-performance). One step
   to undo; refused while graph edits are staged.
-- `budget.set` takes `{cpu}` and optional `memory`: the device's budget ([RFC 0025](rfcs/0025-resource-budgets.md)),
+- `budget.set` takes `{cpu}` and optional `memory`: the device's budget ([RFC 0025](../../rfcs/0025-resource-budgets.md)),
   `cpu` the share of the audio thread's time the plugins may take (0 checks nothing), `memory` in
   bytes (0 or absent: not checked). `budget.estimate` takes an optional `{directory}` (absent: the
   open Performance) and returns `{cpu,memory,fits,seamless,fades,budget,plugins,longest,cores,uncertain}`, each plugin with
   `name`, `plugin`, `cpu`, `memory`, `measured` and `earlier`. `earlier`: a plugin version with no record of its own is priced from the newest older version's records of the same plugin (merged as one version's are), its saved sounds' links to that version's figures followed too; such a plugin shows `earlier` true and `measured` false, until the new version plays and its own record replaces them (an older version never borrows from a newer one). CPU is checked per core (RFC 0025's
-  [model](rfcs/0025-resource-budgets.md#the-cpu-model-per-core)): `cpu`, the total, must fit the budget's share of each of `cores`
+  [model](../../rfcs/0025-resource-budgets.md#the-cpu-model-per-core)): `cpu`, the total, must fit the budget's share of each of `cores`
   audio cores, and `longest`, the costliest part's chain (its plugins one after another in a block), the budget's share of one block;
   `uncertain`: it would not fit, but only by figures from too few blocks, by plugins not yet measured, or by more than its plugins cost at rest (RFC 0025: CPU refuses only past the rest), so it counts as fitting and opening it adds a notice. For the open Performance, `fits` counts it
   alone and `seamless` adds the last Performance still ringing out. For another, `seamless`: it and the open one,
@@ -1466,13 +1466,13 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   known), and `measurements.json` is rewritten at once. A Performance not open counts each part at its
   own sound's figures where its saved state was measured here, else its plugin's CPU at the median of
   its sounds' figures (not their most), and a busiest figure unused for over a week wears off by half a
-  week ([RFC 0025](rfcs/0025-resource-budgets.md#one-sounds-extreme-figure-2026-11-17)), so one
+  week ([RFC 0025](../../rfcs/0025-resource-budgets.md#one-sounds-extreme-figure-2026-11-17)), so one
   sound measured stacked no longer prices every part of its plugin. For estimates a stall or a burst spoiled; an
   impossible figure in the file (a share above the audio time, negative) is dropped when it is read
   anyway, and a file written by an older estimator is discarded.
-  While playing, `cpu` is also the shared voice budget's hard limit ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md#step-3-status)):
+  While playing, `cpu` is also the shared voice budget's hard limit ([RFC 0018](../../rfcs/0018-voice-budget-and-stealing.md#step-3-status)):
   past 85% of it the least audible notes fade out to make room for new ones, and `parts.meters` counts them.
-  `budget.set` also takes optional memory classes in bytes ([RFC 0025](rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic)):
+  `budget.set` also takes optional memory classes in bytes ([RFC 0025](../../rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic)):
   `device`, `system` (the OS, the engine's base and the shell), `floor` (the Performances' floor),
   `margin` and `appCap` (the most apps' own reservations may hold in all); with `device` the memory ceiling is the committed share (device less `system`,
   the apps' reservations and the margin), and `budget.estimate`'s `budget.memory` reports it.
@@ -1488,7 +1488,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   go as if it had been sent; so has an app launched by a connection that closed without sending it
   (a shell killed with its Settings open), unless another open connection launched it too or it has
   a connection of its own.
-  **Apps kept in memory** ([RFC 0025](rfcs/0025-resource-budgets.md#apps-kept-in-memory-issue-360)):
+  **Apps kept in memory** ([RFC 0025](../../rfcs/0025-resource-budgets.md#apps-kept-in-memory-issue-360)):
   `memory.reserve {reason}` (an app's own connection, for itself; a shell names it with `app`; any
   app may call it, and one naming another app is refused, -32008) marks a running app reserved for
   `reason` (1 to 64 characters: `playing`, `recording`); `memory.unreserve {}` ends it, and it ends
@@ -1531,20 +1531,20 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   budget's floor for the system's available memory (`budget.set`'s optional `available`, in bytes;
   0 not watched) and `systemAvailable` what the system has available now (Linux's MemAvailable; 0
   where it is not known). Below the floor, plugin instances kept warm for the next change are let go,
-  oldest and largest first ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
+  oldest and largest first ([RFC 0045](../../rfcs/0045-audio-scheduling-on-small-devices.md#resident-instances-the-agreed-resident-engines)).
   `memory.release` (`{}`) lets go of every instance kept warm now and returns `{instances,bytes}`:
   how many and their resident memory as last read. Apps run in the desktop app today, so a
   reservation is counted, not enforced per app.
 - `performance.save` and `library.save` both keep each part's `from`.
 - `performance.export` takes `{file}` and optional `editedSounds`, and returns
-  `{"exported":true,"notes":[...]}`: one [archive](library-archive.md) holding the open
+  `{"exported":true,"notes":[...]}`: one [archive](../formats/library-archive.md) holding the open
   Performance, every sample its plugins use, every build there is of each CLAP plugin they use,
   and the library Sound of each part still that Sound (with `editedSounds`, also each edited
   part's). `notes` says what was left out: an LV2 plugin (installed on each device, never carried), or one not on this device. It refuses
   a file that exists. Each plugin build carries its publishers' signatures, from `<bundle>.sig`
   beside it or in the store (one that is not over that build is left out and noted). Optional
   `sign`, `{key,items,archive}`, signs with the signing key named (`keys.list`): each item
-  with `items`, the whole archive with `archive` ([signatures](library-archive.md#signatures)).
+  with `items`, the whole archive with `archive` ([signatures](../formats/library-archive.md#signatures)).
   Nothing is signed unless asked.
 - `audition.start` takes `{id}` and, for a Sound, the `part` to try it in; `audition.stop` takes
   an optional `keep`; both return `{"accepted":true}`. `audition.get` (`{}`) returns `{id,kind,part}`
@@ -1555,7 +1555,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   undo). Edits made meanwhile go with the tried item. Starting another stops the one before;
   opening a Performance keeps it. With a budget set, a Performance that would not fit beside the
   open one is refused.
-- Comparing versions ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#comparing-old-against-new)):
+- Comparing versions ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#comparing-old-against-new)):
   `audition.start` takes optional `versions`, each `{format,id,from,to}`. The tried item's nodes
   playing `id` at `from` then move to the installed newer `to` as `parts.useVersion` moves them
   (state, ports and the publisher's claim checked; there is no `withoutClaim` here), so side `b`,
@@ -1569,7 +1569,7 @@ fader or name in the Performance, nor wires to or from the rest of the graph.
   for an item that does not play `id` at `from`, a version not newer or not installed, or without
   the claim; `audition.switch` with no compare running. A refused compare leaves nothing
   auditioned. A compared Performance's info, tempo and scene are side `b`'s on both sides.
-- **Exports are packages with parts** ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md#exports)):
+- **Exports are packages with parts** ([RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md#exports)):
   `performance.export`, `library.export` and `library.exportLibrary` write format 4. The export's own
   library part holds its items, their types, handler-kept samples and waveforms and the loose asset
   files they use under `Assets/`. Each plugin they use goes as build parts, every platform's the store has
@@ -1596,12 +1596,12 @@ use.
   their slots name, wherever those are; with every Sound, sample and plugin they use, from any
   library, installed ones included, and only those. Its ID is
   `name` made plain (other characters `-`; `library` when nothing is left), so exporting it again
-  makes the next version of the same library ([format](library-archive.md#setlists)). An ID in
+  makes the next version of the same library ([format](../formats/library-archive.md#setlists)). An ID in
   `setlists` that is not a setlist's is refused.
 
 ### Setlists
 
-A setlist ([format](setlist-format.md)) is a library item of the type `oscairn.setlist`: listed by
+A setlist ([format](../formats/setlist-format.md)) is a library item of the type `oscairn.setlist`: listed by
 `library.query` (`type` `oscairn.setlist`), edited, copied, deleted, exported and installed as any
 other item. Its contents go through these methods, each the whole document:
 
@@ -1616,25 +1616,25 @@ The typed methods are `Control::setlist`, `saveSetlist` and `exportLibrary`.
 
 ### Libraries
 
-Libraries come as [archives](library-archive.md): a library, an exported Performance or Sound,
+Libraries come as [archives](../formats/library-archive.md): a library, an exported Performance or Sound,
 or a plugin package (`kind` `plugin`: plugin builds and no items).
 
 - `library.contents` takes `{file}` (an archive, or an unpacked package folder) and returns `{id,name,kind,items,code,signer,license,source}`, each item's `kind`,
   `id` and `name`. `code` is each plugin build it would add to the store (not one already
   there), and `signer` the whole archive's, each `{kind,name,version,platform,status,key,keyName,publicKey}`
-  ([RFC 0006](rfcs/0006-packages-and-portability.md#signatures)): `kind` `plugin`, `app` (this
+  ([RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)): `kind` `plugin`, `app` (this
   device's build of an app not installed at that version, below) or `archive`; `status` `trusted` (signed by a key the trust store trusts
   for it: `plugins`, `apps`, or `content` for the archive), `unknown` (signed by no such
   key), `unsigned` or `revoked`; `key` the deciding key's ID (empty when unsigned), `keyName`
   its trust store name and `publicKey` the key itself in hex, as `trust.set` takes it. An archive with a signature that does not verify is refused. `license`
   is its SPDX expression (empty when it names none) and `source` `{url,revision}`, where its
   source is and the exact commit or tag, or `null`
-  ([license and source](library-archive.md#license-and-source)).
+  ([license and source](../formats/library-archive.md#license-and-source)).
   A plugin's `id` or `version` that is empty or holds whitespace or a control character is refused
-  ([the index builder's rule](rfcs/0031-package-repository-and-distribution.md), #505).
+  ([the index builder's rule](../../rfcs/0031-package-repository-and-distribution.md), #505).
 - `library.install` takes `{file}` and optional `asLibrary`, `items` (IDs; absent or empty
   for all) and `acceptUnsignedCode`, and returns `{added,skipped,notes,code,missingItems}`.
-  `missingItems` ([RFC 0052](rfcs/0052-models-as-library-items.md#exports-and-imports)) is each
+  `missingItems` ([RFC 0052](../../rfcs/0052-models-as-library-items.md#exports-and-imports)) is each
   `{type,id,sha256}` the installed Performances' and Sounds' `dependencies.items` name that no item
   here has with that hash once the archive is in, sorted, each once, at most 4096. When a plugin
   build the items use, not already in the store, is unsigned or by an unknown key, the install is
@@ -1644,14 +1644,14 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   opens with a stand-in where it is not installed otherwise). Sounds, Performances and samples
   install whether signed or not. The archive is checked against the revocation list last kept
   from each repository that is on, with no network
-  ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-revocation-list)): a key that
+  ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#the-revocation-list)): a key that
   signed it or a build in it, its ID and version, or one of its builds for this platform listed
   there refuses it ("refused: <id> <version> was withdrawn by <repository>: <reason>"). An archive
   made for one device may leave out other platforms' builds, never this one's
-  ([reading one](library-archive.md#reading-one)). `code` is the signer of each build it judged. As a library its items are locked and keep
+  ([reading one](../formats/library-archive.md#reading-one)). `code` is the signer of each build it judged. As a library its items are locked and keep
   their IDs; installing again adds what is missing, replaces an item whose files differ from the
   archive's with the archive's revision (another version of the library,
-  [RFC 0031](rfcs/0031-package-repository-and-distribution.md#updates)), each built beside it and
+  [RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#updates)), each built beside it and
   swapped in whole, and removes the items the library's last install listed that the archive no
   longer has; the same archive again changes nothing. `added` counts the items put in place, new
   or replaced. The open Performance is not touched, and favorites and the user's copies stay; otherwise they are copied into the
@@ -1670,31 +1670,31 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   no `items` and adds none (`added` is 0), whatever `asLibrary` says.
 - `library.libraries` (`{}`) returns `{libraries}`, each `{id,name,items}`.
 - `library.types` (`{}`) returns `{types}`, each item type the device knows
-  ([RFC 0023](rfcs/0023-item-types.md)): `{id,kind,name,plural,storage,owner,readOnly}`, `owner`
+  ([RFC 0023](../../rfcs/0023-item-types.md)): `{id,kind,name,plural,storage,owner,readOnly}`, `owner`
   the package that declared it (empty for Oscairn's own) and `readOnly` true while that package is
   not installed here as a library. A library archive's `Types/` brings its types
-  ([format](library-archive.md)); `library.query` items of such a type carry `readOnly: true` then.
+  ([format](../formats/library-archive.md)); `library.query` items of such a type carry `readOnly: true` then.
 - `library.folders` (`{}`) returns `{folders}`: the folders indexed in place, the user's choice.
   `library.addFolder` and `library.removeFolder` take `{folder}` and return `{"accepted":true}`;
   adding one that is not a folder is invalid (`-32602`). Their files of the item types stored in
   place are listed by `library.query` with `inPlace` and `readOnly` true, and are never moved,
   removed or exported; an app may name only a folder inside the library. A file of a type with
-  an extractor ([RFC 0023 step 4](rfcs/0023-item-types.md#indexers-and-extractors)) is read out
+  an extractor ([RFC 0023 step 4](../../rfcs/0023-item-types.md#indexers-and-extractors)) is read out
   of process in the background and listed once its extractor has answered, its item's `fields`
   then an object of the type's fields it read, each a string (`{"artist":"...","bpm":"120"}`;
   absent when none); one whose extractor fails is listed without, by name and path.
-- `plugins.list` (`{}`) returns `{plugins}`: the plugin store ([RFC 0006](rfcs/0006-packages-and-portability.md)),
+- `plugins.list` (`{}`) returns `{plugins}`: the plugin store ([RFC 0006](../../rfcs/0006-packages-and-portability.md)),
   each `{format,id,version,name,platforms,bytes,usedBy,open,license,opensStateFrom,soundChanges,claimKey,kept,newest,keptBy}`: the platforms it has builds for,
   their size on disk, the names of the library items that use it, whether the open
   Performance plays this device's build from the store, and the SPDX license expression of the
   plugin package it was installed from (empty when unknown, as for a build installed before the
   store recorded it or one from a library archive). `opensStateFrom` and `soundChanges` are the
-  publisher's claim kept at install ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim):
+  publisher's claim kept at install ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim):
   the oldest version whose saved state this one opens, and what may sound different) and
   `claimKey` the public key that signed it; each null when none, and when `claimKey` signed none
   of the version's builds in the store. `kept`: marked with `plugins.keep`; `newest`: the newest
   version of that plugin installed, never offered for removal; `keptBy`: what keeps this version
-  installed ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#what-keeps-a-version)),
+  installed ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#what-keeps-a-version)),
   each `{kind,name}`: `item` (a library item using it, by name), `open` (the open Performance
   plays it), `undo` (a step of the open Performance's undo or redo history holds it, which `edit.undo`
   or `edit.redo` would put back), `audition` (the Performance or part set aside for an audition, or
@@ -1723,7 +1723,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   version when it loads it.
 - `versions.plan` takes `{plugin:{format,id,version},to,scope}` and returns `{job}`: what moving
   library items from that plugin version to the installed version `to` would do
-  ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md)), changing nothing. `scope` is
+  ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md)), changing nothing. `scope` is
   one or more of `items` (IDs), `library` (the user's items whose origin is that library, and that
   library's own), `setlist` (the Performances a Setlist names) and `all: true`. Only a version newer
   than `version` (`-32602` otherwise), installed with a build for this device. One version job at
@@ -1780,7 +1780,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   wrote and nothing saved since is put back exactly as it was (its folder, state included); one
   saved since is left and stays in the move. A move with nothing left goes.
 - `versions.forget` takes `{move}` and returns `{"accepted":true}`: the move's kept items go.
-- `trust.list` (`{}`) returns `{keys}`: the trust store ([RFC 0006](rfcs/0006-packages-and-portability.md#signatures)),
+- `trust.list` (`{}`) returns `{keys}`: the trust store ([RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)),
   `trust.json` in the data folder, each `{id,key,name,scope,revoked}`: the key's ID (the first
   16 hex digits of the SHA-256 of its 32 bytes, its fingerprint), its Ed25519 public key in hex,
   its name, what it is trusted for (any of `plugins`, `apps`, `content` and `repositories`, a
@@ -1807,16 +1807,16 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   index builder computes each library part's `typed` entries from the item documents and files.
 - `packages.list` takes `{source}` and `packages.install` takes `{source,id}` and optional
   `version`, `acceptUnsignedCode` and `replace`; each returns `{job}` at once and goes on in the engine,
-  off its control thread ([RFC 0031](rfcs/0031-package-repository-and-distribution.md)).
+  off its control thread ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md)).
   A plugin package that needs asset libraries brings, from the same repository, the newest
   stable version of each this device lacks (or has older than it needs), installed first; the
-  job fails when the repository has none ([asset packages](library-archive.md#asset-packages)).
+  job fails when the repository has none ([asset packages](../formats/library-archive.md#asset-packages)).
   The package's code is judged before any of them is installed, so a refused install adds none.
   `source` is a folder holding a package repository, or its `https://` (or `http://`) address:
   `repository.json`, `repository.sig`, `index/` and the package files (each release's pieces and
-  their list, [RFC 0031](rfcs/0031-package-repository-and-distribution.md#pieces-the-format)) under
+  their list, [RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#pieces-the-format)) under
   `blobs/<first two hex digits>/<sha256>`, as the
-  [index builder](../tools/package-repository/template/README.md) and a static host lay them
+  [index builder](../../../tools/package-repository/template/README.md) and a static host lay them
   out. From the web, the index this device read last from a repository is kept in the data
   folder's `Repositories/`, by the root's key and the repository ID it gives (so a root that
   claims another repository's ID keeps its own), and used again while the root's `serial` is unchanged, or brought up
@@ -1839,7 +1839,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `serial` than one this device has seen from that root key under that repository ID (kept in
   `repositories.json` in the data folder) is refused; another root key claiming the same ID has
   serials of its own and does not touch these. The revocation list the root names
-  ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-revocation-list)) is checked by
+  ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#the-revocation-list)) is checked by
   its SHA-256 and size and read with it; one missing or malformed fails the job for that repository,
   and one revoking the root's own root or index key refuses the root. It is kept beside the index
   once the serial is taken. An install takes `version`, or the newest `stable` version that is neither yanked nor withdrawn and
@@ -1882,7 +1882,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   items of each type (`oscairn.performance`, `oscairn.sound`, `oscairn.asset`) and plugins of each
   format (`clap`) it holds, and `dependencies` the packages it needs, each `{id,version}` (the
   least version), as the index's `requires.packages` names them. `exports` lists its
-  [ready-made archives](rfcs/0031-package-repository-and-distribution.md#ready-made-archives-per-platform),
+  [ready-made archives](../../rfcs/0031-package-repository-and-distribution.md#ready-made-archives-per-platform),
   each `{platform,address}`: one per platform with builds that has one (the index's `noExport`
   leaves out the rest), or one with an empty `platform` for a package with no builds, its
   `address` `<repository address>/exports/<id>/<version>/<file name>`, to open in a browser; empty
@@ -1896,7 +1896,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   in the package's signatures, which a listing does not fetch. An install unpacks off the
   control thread; asking about it once it has unpacked moves it into place.
 - `packages.installed` (`{}`) returns `{packages}`: the packages installed on this device
-  ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#several-repositories)), each
+  ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#several-repositories)), each
   `{id,version,kind,repository,sha256,signers,otherBuild,withdrawn,dependency,name}`: `name` is what to show (a
   library's name, a plugin package's product name; for a plugin package recorded before records carried names, its
   first plugin's), `kind` is `plugin`, `asset` or
@@ -1914,7 +1914,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   such a key: a client tells the user ("<name> <version> was withdrawn by <repository>: <reason>")
   and offers to remove or replace it. Nothing removes or disables it. `dependency` is true for an
   asset library installed only because a package needed it, not by hand ([RFC
-  0009](rfcs/0009-sound-assets-and-dependencies.md)). Each install records its package in `packages.json` in the data folder: from a
+  0009](../../rfcs/0009-sound-assets-and-dependencies.md)). Each install records its package in `packages.json` in the data folder: from a
   repository, or by `library.install` a plugin or asset package or one installed as a library (a
   copy into the user's own storage installs no package). Removing what it installed
   (`packages.uninstall`, `plugins.remove`, `assets.uninstall`, `assets.collect`, `library.uninstall`) removes the
@@ -1933,7 +1933,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   library is beside the engine's plugin package. (An archive copied into the user's own storage installs
   no package. The plugin builds a library archive carried go into the plugin store and stay there when
   the library is removed: `plugins.list`, `plugins.remove`.)
-- **Packages with parts** (package format 4, [RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)).
+- **Packages with parts** (package format 4, [RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md)).
   The Rust reader (`core/package/rust`) reads them; version 3 archives still install as above until the
   cutover (#541). `library.contents` of one returns `kind` `package`, `format` 4, `release` (the
   package's own version) and `parts`, each `{kind,role,id,version,name,platform,items,size,installed,here}`:
@@ -1983,7 +1983,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `dependencies.items` is satisfied at load-rule steps 1 or 2 by an item in the removed part, each
   `{kind,id,name}` with `kind` `performance` or `sound`. Nothing is refused; another remaining copy
   that is the load-rule pick suppresses the warning.
-- **Apps in packages** ([RFC 0022](rfcs/0022-apps-and-requests.md#packaging), #156). An `app` part
+- **Apps in packages** ([RFC 0022](../../rfcs/0022-apps-and-requests.md#packaging), #156). An `app` part
   installs this device's build only, after the libraries: into `Apps/<id>@<version>/<platform>/` in the
   data folder, the program its `app.json` names for this platform made runnable and nothing else (a
   package keeps no file modes), with `Apps/<id>@<version>/installed.json` written last (`{listing,name,
@@ -2092,9 +2092,9 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   an app that runs is left. `unused` is reckoned again at the removal, and one named in
   `withUnused` that something still uses is left and not in `removed`. A preinstalled package is removed
   like any other and does not come back at the next start or the next release, only after a reset that
-  clears the data folder ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
+  clears the data folder ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
 - `packages.preinstalled` (`{}`) returns `{state,release,error,job,packages}`: the packages that
-  come with this release ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
+  come with this release ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
   The app ships a repository snapshot (`Contents/Resources/Preinstalled` in the macOS app,
   `Preinstalled/` beside the programs elsewhere): a repository's signed root and index, as
   published, and the archives of the packages it preinstalls. At the engine's first start with a
@@ -2115,7 +2115,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   records each release that ran it and each package it installed or found installed. Asking moves
   it on, as the engine's service tick does.
 - `packages.repositories` (`{}`) returns `{repositories}`: the package repositories this device
-  knows ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#several-repositories)), each
+  knows ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#several-repositories)), each
   `{address,name,key,id,origin,enabled}`: its address (a folder's full path, or https://, kept
   without a `/` at the end), name, root key (hex) and that key's ID, where it comes from
   (`official`, `device` or `user`) and whether it is on. `name` is this device's name for it, the
@@ -2151,7 +2151,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `{accepted:true,warnings?}`, with the same saved-Performance/Sound warnings as `packages.removePart`.
 - `library.query` items carry `library`: the installed library holding them, locked, or empty
   for the user's own, and, with a budget set, `unfit` when it does not fit this device: why, from
-  its plugins' estimates ([RFC 0025](rfcs/0025-resource-budgets.md#status)); absent when it fits.
+  its plugins' estimates ([RFC 0025](../../rfcs/0025-resource-budgets.md#status)); absent when it fits.
   An item also carries `missing: true` when it names a plugin build (an exact version) that is not
   installed, so it would open with a stand-in; absent when every one is here.
   An install's `notes` say each item that does not fit. Saving over a locked item, a Performance by `library.save` or a part's
@@ -2159,7 +2159,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
 - `parts.useVersion` takes `{plugin:{format,id,version},to,nodes?,withoutClaim?}` and returns
   `{revision,changes}`: the open Performance's nodes playing that plugin at `version` (all of them,
   or those in `nodes`) move to the installed newer version `to`
-  ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md)). Each node's state, saved
+  ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md)). Each node's state, saved
   now, is first opened by `to`'s build apart from the graph (in a worker of its own, as a library
   move does, and compared with the playing build opened the same way), its audio and note ports compared and
   its parameters read; only when every node passes is each replaced by `to`'s build with that

@@ -1,10 +1,10 @@
 # Sample players, formats and the first native sample milestone
 
 Research and implementation plan, 2026-10-29. The first native slice below is implemented;
-see [RFC 0008 step 2 status](rfcs/0008-sfz-native-samples-and-conversion.md#step-2-status). This records the prior-art pass and a headless reuse experiment before changing
+see [RFC 0008 step 2 status](../../rfcs/0008-sfz-native-samples-and-conversion.md#step-2-status). This records the prior-art pass and a headless reuse experiment before changing
 Oscairn's plugin contract. It is not a claim of full format compatibility or a production
-engine selection. [RFC 0008](rfcs/0008-sfz-native-samples-and-conversion.md) owns the
-SFZ-based native format and conversion plan. [ESP notes](yamaha-esp-samples-research.md)
+engine selection. [RFC 0008](../../rfcs/0008-sfz-native-samples-and-conversion.md) owns the
+SFZ-based native format and conversion plan. [ESP notes](../../devices/yamaha-montage-modx-m.md)
 are separate.
 
 ## Players worth reusing or learning from
@@ -71,7 +71,7 @@ asset paths; rewriting a file in place must not silently reuse old decoded conte
 ### Integration gaps verified in source
 
 Checked at liquidsfz `4cc901d18b316cd377276f7eb6b8c325329b9860` for the
-[RFC 0008 engine decision](rfcs/0008-sfz-native-samples-and-conversion.md#engine-decision-native-voice-engine-reused-sfz-parts):
+[RFC 0008 engine decision](../../rfcs/0008-sfz-native-samples-and-conversion.md#engine-decision-native-voice-engine-reused-sfz-parts):
 
 - `lib/liquidsfz.hh`: the event API is `add_event_note_on/off(time, channel, key[, velocity])`,
   `add_event_cc` and `add_event_pitch_bend`; telemetry is aggregate `active_voice_count()`.
@@ -138,12 +138,12 @@ Preparation must happen before a performance-time selection, regardless of playe
 | Hydrogen `.h2drumkit` / `drumkit.xml` | Portable drum-kit packaging and instrument/layer metadata. | Import is a mapping between feature sets, not automatically lossless. Preserve content attribution separately from the player's code license. |
 | GIG / DLS / Korg / other established sampler banks | Existing libraries and device interchange. [libgig](https://www.linuxsampler.org/libgig/) documents several supported file families; FluidSynth also documents DLS support. | Add when there is a concrete library/user need and an appropriate reader. A reader is not a guarantee of matching another sampler's synthesis. |
 | [DecentSampler](https://decentsampler-developers-guide.readthedocs.io/en/latest/index.html) | Documented preset/library format worth comparing for musician-created libraries. | Public format documentation and a free download do not establish an open-source engine license. No engine reuse or importer selected here. |
-| Oscairn Performance JSON + owned assets | Graph, sound assignments, native contexts, plugin state and portability metadata across different kinds of engines. | Keep the [existing container](performance-format.md); SFZ/SF2 describe instruments, not the entire Performance, MIDI graph or setlist. |
+| Oscairn Performance JSON + owned assets | Graph, sound assignments, native contexts, plugin state and portability metadata across different kinds of engines. | Keep the [existing container](../formats/performance-format.md); SFZ/SF2 describe instruments, not the entire Performance, MIDI graph or setlist. |
 
 An importer must preserve the source and give a clear unsupported-feature result. Sample
 content rights are separate from format specifications and engine licenses. An export carries
 the samples its sounds use, from whatever library they came from, with each library's license
-and attribution files ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)); what the Oscairn
+and attribution files ([RFC 0009](../../rfcs/0009-sound-assets-and-dependencies.md)); what the Oscairn
 project itself publishes in its package repository is a separate policy.
 
 ## First native sample slice
@@ -169,7 +169,7 @@ The complete slice must cover:
    independent channel sounds and held-note overlap. Reuse current sustain, pressure,
    note-ID, routing and event-timing contracts. Document interpolation quality/limits.
 4. **Persist:** samples are dependencies of the Performance, referenced with their
-   content identity rather than copied ([RFC 0008](rfcs/0008-sfz-native-samples-and-conversion.md#runtime-resources-and-persistence)).
+   content identity rather than copied ([RFC 0008](../../rfcs/0008-sfz-native-samples-and-conversion.md#runtime-resources-and-persistence)).
    A moved Performance reopens identically; missing, changed, malformed or escaping
    samples fail before replacing the live graph.
 5. **Expose:** import/prepare/select through the engine/control API and the shared themed
@@ -205,7 +205,7 @@ SFZ already describes many AWM2-like behaviors: release/legato triggers, sequent
 random alternates, key switches, controller conditions, crossfades and modulation. Its
 documented dialects and different player subsets require named compatibility profiles;
 an arbitrary `.sfz` file is not a promise of identical playback everywhere. The proposed
-approach in [RFC 0008](rfcs/0008-sfz-native-samples-and-conversion.md) is to build the native
+approach in [RFC 0008](../../rfcs/0008-sfz-native-samples-and-conversion.md) is to build the native
 sampler patch description on SFZ, with documented extensions only for demonstrated gaps.
 Keep Oscairn's public Performance container and other engines' state contracts for complete
 sounds, routing, controllers and other synthesis types. Do not introduce a parallel sampler
@@ -251,8 +251,8 @@ MODX M `.Y2U`, `.Y2L`, `.Y2A` family in its
 
 ### Conversion workflow and fidelity
 
-The canonical [conversion contract](rfcs/0008-sfz-native-samples-and-conversion.md#conversion-and-modx-m-migration)
-and [build order](rfcs/0008-sfz-native-samples-and-conversion.md#build-order-and-completion-gates)
+The canonical [conversion contract](../../rfcs/0008-sfz-native-samples-and-conversion.md#conversion-and-modx-m-migration)
+and [build order](../../rfcs/0008-sfz-native-samples-and-conversion.md#build-order-and-completion-gates)
 are in RFC 0008. Start with a read-only MODX M inventory, preserve source data, report
 mapped/approximated/rendered/unavailable items, and validate each supported destination.
 Full-library accounting and identical sound reproduction are separate goals. No conversion

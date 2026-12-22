@@ -240,7 +240,7 @@ fn an_installed_widget_is_checked_once_and_a_refused_one_is_its_fallback() {
 #[test]
 fn the_widgets_guide_matches_the_widget_contract() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let guide = std::fs::read_to_string(root.join("docs/layout-widgets.md")).unwrap().replace("\r\n", "\n");
+    let guide = std::fs::read_to_string(root.join("docs/developing/plugins/layout-widgets.md")).unwrap().replace("\r\n", "\n");
     let library = std::fs::read_to_string(root.join("ui/slint/widgets/widget-1.slint")).unwrap();
     // The first column's names of the table under `heading`, each up to its arguments.
     let names = |heading: &str| -> Vec<String> {

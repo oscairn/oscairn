@@ -53,7 +53,7 @@ This routes sequencer notes through the LV2 fifths filter into the CLAP synth, t
 audio through the LV2 amplifier. Mono outputs are centered by the graph. Audio ports
 are flattened in port-index order internally; explicit graph connections address the
 LV2 audio-port IDs and can route independent inputs/outputs and sidechains. See the
-[audio routing contract](../../docs/control-protocol.md#audio-routing). The node-only
+[audio routing contract](../../docs/developing/host/control-protocol.md#audio-routing). The node-only
 connection helper retains stereo behavior; there is no surround/bus editor.
 
 ## Supported behavior
@@ -181,9 +181,9 @@ This serialization also applies to plugins that do not advertise thread-safe res
 The shared C++ `PluginHost` API now exposes `supportsState()`, `saveState(directory)`
 and `loadState(directory)` for CLAP and LV2. Access it directly or through `Graph::host`.
 State export, preset enumeration and typed patch properties are also exposed through
-[Control/JSON-RPC](../../docs/control-protocol.md#state-export-presets-and-patch-properties).
+[Control/JSON-RPC](../../docs/developing/host/control-protocol.md#state-export-presets-and-patch-properties).
 Eligible instruments load state/presets through `sounds.prepare` followed by `sounds.select`.
-The desktop sound picker is implemented. [Performance save/reopen](../../docs/performance-format.md)
+The desktop sound picker is implemented. [Performance save/reopen](../../docs/developing/formats/performance-format.md)
 preserves the graph and every prepared instance, including state-mapped assets.
 
 Saving requires a **new directory**. A private staging directory is published only after
@@ -246,8 +246,8 @@ Neither plugin format guarantees multitimbrality. Native Oscairn instruments are
 to support concurrent sound contexts; the Basic Synth now implements the native interface
 ([RFC 0005](../../docs/rfcs/0005-sound-contexts.md)). Ordinary LV2 instances still require
 the prepared-instance pool and note-ownership router; see the
-[prepared-sound contract](../../docs/control-protocol.md#prepared-sounds).
-See the [persistent-engine design](../../docs/architecture.md#persistent-engines-and-fast-sound-switching).
+[prepared-sound contract](../../docs/developing/host/control-protocol.md#prepared-sounds).
+See the [persistent-engine design](../../docs/developing/architecture.md#persistent-engines-and-fast-sound-switching).
 
 ## Not implemented yet
 

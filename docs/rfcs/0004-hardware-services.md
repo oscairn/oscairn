@@ -20,7 +20,7 @@ drivers. Tests: `hardware-timeline-rust`, `hardware-service`, `hardware-plugin`,
 `image-profile-consistency` and `control-json-protocol`.
 
 **Capabilities as data.** A device profile's `hardware` section (RFC 0024,
-[schema](../profile.schema.json)) lists its `accelerators` and its device `clocks`; absent, the
+[schema](../developing/formats/profile.schema.json)) lists its `accelerators` and its device `clocks`; absent, the
 device is CPU-only, as every built-in profile is. An accelerator record says what it actually
 offers, not a chip label: `kind` (`dsp`, `fpga`, `sound-chip`, `realtime-core`, or `simulated` for
 tests), `abi`, the service ABI its backends are written for (`<family>/<version>`), `device` (the
@@ -76,7 +76,7 @@ path; on a failure it continues on its CPU path when its fallback was reserved, 
 while the host reports the interruption. Offline it uses its CPU path. Every Oscairn host offers
 the extension; without accelerators it lists none. Plugins in worker processes (RFC 0010) list none
 for now. The control API reports the service read-only: `hardware.capabilities`
-([control protocol](../control-protocol.md)).
+([control protocol](../developing/host/control-protocol.md)).
 
 `hardware-plugin` renders a test plugin (`hardware_fixture.cpp`) for 400 blocks of 128 frames:
 with the simulated accelerator declared, every block on the accelerator (400 jobs) and identical

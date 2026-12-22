@@ -9,11 +9,11 @@ Changing either must not change the audio graph, parameters, MIDI assignments or
 
 - Use the semantic roles below, never private color constants in a system component.
 - Use an 8-pixel spacing unit, 16-pixel outer margins and 30-pixel desktop controls with a
-  keyboard and mouse, 44 pixels with touch ([RFC 0019](rfcs/0019-adaptive-ui.md#input-mode)).
+  keyboard and mouse, 44 pixels with touch ([RFC 0019](../../rfcs/0019-adaptive-ui.md#input-mode)).
   Hardware layouts retain their measured geometry and scale as a unit. A device's screen is
   laid out at its own size in design units, the pixels of a 7" 1024 x 600 screen; a denser
   screen scales up so 44 units stay at least 6.5 mm across
-  ([RFC 0019](rfcs/0019-adaptive-ui.md#screens-of-any-size)).
+  ([RFC 0019](../../rfcs/0019-adaptive-ui.md#screens-of-any-size)).
 - Use a sans-serif family. On the desktop, text sizes are fixed by role, not by the box they
   sit in: small 12 (13 with touch), body 14 (16), buttons 13 (15), titles 18 (20), times the
   theme's font scale (`textSize` in `Theme.h`). A device's panel scales its text with the
@@ -42,7 +42,7 @@ optional plugin branding must leave system navigation/transport consistent.
 
 ## Install and apply
 
-The Settings app's **Appearance** page ([ui/SETTINGS-APP.md](../ui/SETTINGS-APP.md), the Rust
+The Settings app's **Appearance** page ([ui/SETTINGS-APP.md](../../../ui/SETTINGS-APP.md), the Rust
 UI's) lists the installed themes with the one in use marked; choosing one validates it,
 applies it throughout Oscairn and keeps the choice; **Install theme…** asks for a theme
 folder's `theme.json`, validates the theme and its fonts, copies the files it names into the
@@ -50,8 +50,7 @@ user's theme directory, then applies it. (The jump to the old plugin browser's *
 theme** selector and **Plugins** menu is gone with the JUCE app, #285.) Built-in **Oscairn Dark**, **Oscairn
 Light** and **Oscairn Classic** are ordinary theme folders shipped with the app: Dark and
 Light in the soft style below, Classic in the outlined style the app first had, and **Oscairn
-Block** with joined, square sections. An installable example is
-[Midnight](../hosts/standalone/theme-examples/midnight/theme.json).
+Block** with joined, square sections.
 
 Appearance is a per-user, per-device preference shared by all Oscairn layouts and UI
 processes. Other running UI processes pick up a selection within approximately one second;
@@ -115,7 +114,7 @@ and colors, and names it in `default`.
 
 ## Icons
 
-Icons are [Lucide](https://lucide.dev)'s (ISC; see [CREDITS](../CREDITS.md#interface-icons)),
+Icons are [Lucide](https://lucide.dev)'s (ISC; see [CREDITS](../../../CREDITS.md#interface-icons)),
 kept as SVG files in `hosts/standalone/icons/` and embedded by the Slint screens (`@image-url`),
 so an icon shown on a button has its name as the tooltip and accessible title; a toggle that is
 on is filled with the accent, as a text button is. Only plain paths, lines, polylines, circles
@@ -157,7 +156,7 @@ edges, which `drawButtonBackground` honors). Each segment stays a button of its 
 with a title and a tooltip. A segment may be text or an icon; keep text where an icon would be
 ambiguous. Joined buttons are not tabs: tabs switch views and follow the `tabs` style.
 
-Oscairn's own mark ([branding](../branding/README.md)) is built in the same way, from the
+Oscairn's own mark ([branding](../../../branding/README.md)) is built in the same way, from the
 SVGs `branding/logo.mjs` draws: `drawBrandMark` draws it in its colors for a dark or light
 ground, where the brand shows (the splash screen), and `drawMonoMark` in one ink, where it
 follows the theme like an icon (Home's header). `markName` in `Icons.h` names the mark shown;
@@ -166,7 +165,7 @@ the alternate is embedded too, so switching to it is that name alone. The app bu
 
 ## Settings pages
 
-The Settings app (the Rust one, [checklist](../ui/SETTINGS-APP.md)) lays out every page
+The Settings app (the Rust one, [checklist](../../../ui/SETTINGS-APP.md)) lays out every page
 the same way: a list of pages, a column at the left on a wide screen with a mouse, or the list
 alone and then the page with Back on a narrow or touch screen; the page's title over a
 scrolling area of rows. A row is a label (body, bold) in the left two fifths, at most 280
@@ -176,8 +175,8 @@ Narrower than 480 pixels, the label goes above its control. Rows are divided by 
 
 ## Theme format, version 7
 
-A theme is a folder named after its ID, holding `theme.json` ([schema](theme.schema.json))
-and the files it names. See the complete Midnight example. Themes contain data, fonts and an
+A theme is a folder named after its ID, holding `theme.json` ([schema](../formats/theme.schema.json))
+and the files it names. Themes contain data, fonts and an
 optional splash image only: no scripts, shaders, remote URLs or executable code. Every theme carries its own
 fonts, so text never depends on what a device has installed.
 

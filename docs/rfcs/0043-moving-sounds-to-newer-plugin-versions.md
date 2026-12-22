@@ -77,13 +77,13 @@ Read in the code and docs on 2026-11-11:
 - **Versions sit side by side.** The plugin store is `Plugins/<format>/<id>@<version>/<platform>/<bundle>`
   in the data folder, with `plugin.json` (`format`, `id`, `version`, `name`, `license`) and each
   build's publisher signatures beside it as `<bundle>.sig` (`storeFolder` and `storeBuild` in
-  `core/control/src/performance.cpp`; [the plugin store](../library-archive.md#the-plugin-store)).
+  `core/control/src/performance.cpp`; [the plugin store](../developing/formats/library-archive.md#the-plugin-store)).
 - **A document names the exact version.** Each node's `plugin` is format, ID and version, its
   path only a hint; the `lock` records each build's digest per platform
-  ([Performance format](../performance-format.md), the `lock` row). Loading takes the path hint or
+  ([Performance format](../developing/formats/performance-format.md), the `lock` row). Loading takes the path hint or
   the store's build of exactly that version; any other version makes a stand-in that keeps the
   state ("version 0.4.6 installed") (`resolvePlugin` in `performance.cpp`). There are "no silent
-  upgrades or untested state conversions" ([format](../performance-format.md)).
+  upgrades or untested state conversions" ([format](../developing/formats/performance-format.md)).
 - **Updates never move a lock on their own** (RFC 0031 [updates](0031-package-repository-and-distribution.md#updates),
   [ruled out](0031-package-repository-and-distribution.md#ruled-out)). RFC 0031 names **Use
   version 2.1** and **Update Performances using this** but specifies neither, and its Progress
@@ -250,7 +250,7 @@ For Oscairn's own libraries the owner is the publisher: the fix ships as a libra
 
 ### Setlists
 
-A Setlist entry names a Performance by its library ID only ([setlist format](../setlist-format.md));
+A Setlist entry names a Performance by its library ID only ([setlist format](../developing/formats/setlist-format.md));
 it pins no revision. So moving a Performance moves it in every Setlist that names it, as saving
 it does today. RFC 0031's "Rehearsed Setlists keep their pinned revisions" is not what the
 format does; pinning revisions belongs to the multi-device setlists of RFC 0012 that will replace
@@ -295,7 +295,7 @@ between them on the same notes:
 ### The fields
 
 Two optional fields on each plugin in an archive manifest's `plugins`
-([library archive](../library-archive.md)), beside `format`, `id`, `version`, `name` and `builds`:
+([library archive](../developing/formats/library-archive.md)), beside `format`, `id`, `version`, `name` and `builds`:
 
 ```json
 {"format": "clap", "id": "org.oscairn.analog", "version": "0.4.6", "name": "Oscairn Analog",
@@ -323,7 +323,7 @@ Two optional fields on each plugin in an archive manifest's `plugins`
 
 | Place | What it holds | Signed by |
 | --- | --- | --- |
-| The archive manifest's `plugins` | Both fields | The publisher's package signature, `library.sig`, over the manifest's exact bytes ([signatures](../library-archive.md)). Build signatures (`signing::buildMessage`: format, ID, version, platform, digest) do not cover it |
+| The archive manifest's `plugins` | Both fields | The publisher's package signature, `library.sig`, over the manifest's exact bytes ([signatures](../developing/formats/library-archive.md)). Build signatures (`signing::buildMessage`: format, ID, version, platform, digest) do not cover it |
 | The repository index's `plugins` per version ([RFC 0031](0031-package-repository-and-distribution.md#the-index-must-say-which-plugins-a-version-holds)) | `opensStateFrom` only, so a lookup can offer a newer version before downloading; about 25 bytes when present | The repository's index key, repeating the manifest |
 | The plugin store's `plugin.json` | Both fields and the key that signed them (`claimKey`) | Kept from the verified archive at install |
 | A fork's `oscairn-release.json` (oscairn/packages' `schemas/plugin-release.schema.json`) | Both fields per plugin, passed to `oscairn-sign plugin-package` | The publisher, when the import workflow signs the archive |
@@ -504,7 +504,7 @@ path.
 ## Format changes
 
 All before the first public release, so they break freely (the
-[compatibility policy](../developer-guide.md#initial-development-compatibility-policy)):
+[compatibility policy](../developing/developer-guide.md#initial-development-compatibility-policy)):
 
 - **Library archive:** `plugins[].opensStateFrom` and `plugins[].soundChanges`, optional. In the
   archive version that also brings `pluginRepositories` (RFC 0031 step 10) when they land together.

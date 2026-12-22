@@ -167,7 +167,7 @@ The Performance gains a `tunings` list and a `tuning` reference:
 
 The Scala text is stored inline, even for built-ins. Changing a built-in later then can't
 change an old Performance, and the Performance needs no tuning library on the machine that
-opens it. The reader rejects unknown fields (see the [performance format](../performance-format.md)),
+opens it. The reader rejects unknown fields (see the [performance format](../developing/formats/performance-format.md)),
 so an older build refuses a Performance with tunings rather than playing it in 12-TET.
 Incompatible changes during initial development replace the format, as that document says.
 

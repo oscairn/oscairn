@@ -241,7 +241,7 @@ The resource section shows two meters, CPU over RAM:
 ## Waits
 
 The rule: **an expected wait shows the loading indicator; the banner is for unexplained faults.** Opening a Performance is a
-normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on the FANTOM, docs/control-protocol.md,
+normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on the FANTOM, docs/developing/host/control-protocol.md,
 "Long requests"), so it never reads as a fault.
 
 - **The indicator** is `slint/loading.slint`, one component with a text and an optional progress (0..1; negative: none,

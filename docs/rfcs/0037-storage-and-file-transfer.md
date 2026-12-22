@@ -5,7 +5,7 @@ system, and for the desktop where it says so. Builds on sound assets
 ([RFC 0009](0009-sound-assets-and-dependencies.md)), the library
 ([RFC 0021](0021-sounds-performances-and-library.md)), packages
 ([RFC 0006](0006-packages-and-portability.md), [RFC 0031](0031-package-repository-and-distribution.md)
-and the [library archive](../library-archive.md)), recording ([RFC 0020](0020-recording.md)), apps
+and the [library archive](../developing/formats/library-archive.md)), recording ([RFC 0020](0020-recording.md)), apps
 ([RFC 0022](0022-apps-and-requests.md)), resource budgets ([RFC 0025](0025-resource-budgets.md)),
 network control ([RFC 0026](0026-network-control-and-web-ui.md)) and the system image
 ([RFC 0028](0028-system-image-updates-boot-and-power.md)).
@@ -45,7 +45,7 @@ Pieces exist, each deciding a little:
   the shell's file picker", which is not designed.
 - **Library sync** with a computer is one line of RFC 0026, step 6, not designed further.
 - **Cleanup** of plugins and assets nothing uses is designed in RFC 0006 and not built ("grouped
-  cleanup", [library archive](../library-archive.md)).
+  cleanup", [library archive](../developing/formats/library-archive.md)).
 - **Free space** is not budgeted anywhere. RFC 0025 budgets CPU and memory; its profile field
   `compute.storage` is read by nothing.
 
@@ -198,7 +198,7 @@ not of Oscairn's engine or apps.
 ### Browsing a drive
 
 - **The Library** lists each drive as a source beside the library's own ("SANDISK, 28 GB free"),
-  as the architecture's [user data](../architecture.md#user-data) says ("SD cards and USB drives
+  as the architecture's [user data](../developing/architecture.md#user-data) says ("SD cards and USB drives
   appear as sources"). It shows folders and the files Oscairn can use: audio files and patch
   files a plugin accepts (RFC 0009's table), `.olib` archives and unpacked package folders, and
   Performances and Sounds as folders. Other files are hidden unless **Show all files** is on
@@ -304,7 +304,7 @@ as MTP) ([kernel](https://docs.kernel.org/usb/gadget-testing.html)).
 **Recommendation:** on a profile with `usbDevice: true`, the device presents **one composite
 device: UAC2 audio, MIDI, and NCM networking**.
 
-- **Audio and MIDI** are the architecture's [USB audio and MIDI, both ways](../architecture.md#usb-audio-and-midi-both-ways):
+- **Audio and MIDI** are the architecture's [USB audio and MIDI, both ways](../developing/architecture.md#usb-audio-and-midi-both-ways):
   channels each way from the profile, the clock bridged by adaptive resampling there. This RFC
   only places them in the gadget; their design belongs to the hardware services
   ([RFC 0004](0004-hardware-services.md)). Whether `midi2` replaces `midi` follows MIDI 2.0's

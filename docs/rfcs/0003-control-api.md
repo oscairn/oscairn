@@ -25,7 +25,7 @@ and concurrent control/rendering.
 
 `JsonRpc` now exposes parameter metadata/values/text, transport and UI notes through JSON,
 with graph edits, coalescing, ordered gestures, subscriptions, batches, validation and errors.
-The implemented subset has a [wire contract and JSON Schema](../control-protocol.md). Tests drive JSON and typed controls
+The implemented subset has a [wire contract and JSON Schema](../developing/host/control-protocol.md). Tests drive JSON and typed controls
 and compare rendered samples; separate protocol tests use an independent JSON decoder.
 
 Plan item 1 now includes staged graph operations and per-client notification cursors.
@@ -52,7 +52,7 @@ The remainder of this RFC specifies the intended complete API, not existing beha
 ## Problem
 
 Today the desktop app's UI calls the engine directly, in one process. The
-[architecture](../architecture.md) needs the UI in its own process, talking to the core
+[architecture](../developing/architecture.md) needs the UI in its own process, talking to the core
 through a control API:
 
 - a UI crash must not stop the audio;

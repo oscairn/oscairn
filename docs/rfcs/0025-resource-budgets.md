@@ -350,7 +350,7 @@ never write the user's data folder.
   when cued.
 
 **Estimates in packages** (step 5, built 2026-11-09): a plugin package's build may carry
-`estimate` `{cpu, memory}` ([archive format](../library-archive.md)): its busiest block's share
+`estimate` `{cpu, memory}` ([archive format](../developing/formats/library-archive.md)): its busiest block's share
 of the block's time and the bytes it holds, as `oscairn-plugin-check` measures it on that
 platform (it now sets a budget, so the plugin is measured while it plays, and prints the line
 for `oscairn-sign plugin-package --estimate <platform> <cpu> <memory-bytes>`; the figure is at

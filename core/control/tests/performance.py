@@ -50,7 +50,7 @@ try:
         # A deliberate fresh reload of the open Performance (issue 333): it rebuilds from the saved
         # files, keeping nothing, and does not need the folder named.
         assert rpc('performance.reload')['result'] == {'reloaded': True}
-        schema = Path(__file__).resolve().parents[3] / 'docs/performance.schema.json'
+        schema = Path(__file__).resolve().parents[3] / 'docs/developing/formats/performance.schema.json'
         try:
             import jsonschema
         except ImportError:
@@ -72,7 +72,7 @@ try:
                     pass
                 else:
                     raise AssertionError(f'schema accepted malformed dependency {kind}:{item_id}')
-            protocol = json.loads((schema.parent / 'control-protocol.schema.json').read_text())
+            protocol = json.loads((schema.parents[1] / 'host/control-protocol.schema.json').read_text())
             jsonschema.Draft202012Validator.check_schema(protocol)
             protocol_validator = jsonschema.Draft202012Validator(protocol)  # once: jsonschema.validate rechecks the whole schema each call
             for method in ['performance.save', 'performance.load', 'performance.prepare']:

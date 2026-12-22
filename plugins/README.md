@@ -1,7 +1,7 @@
 # Reference plugins
 
 These are ordinary CLAP modules, built by `plugins/CMakeLists.txt`. They do not depend on
-JUCE or a particular panel layout. Start with the [developer guide](../docs/developer-guide.md)
+JUCE or a particular panel layout. Start with the [developer guide](../docs/developing/developer-guide.md)
 for build commands and the contracts for a new plugin.
 
 | Plugin | Source | Demonstrates |
@@ -118,7 +118,7 @@ There are 206 parameters, 203 writable. The parameter-only snapshot captures all
 channels, mutes, scopes and the launch request; live playheads/queued timing are not persisted.
 Performance reopening stops/rewinds and makes the saved request active. Recreate development
 saves after incompatible changes; supporting earlier Oscairn plugin versions is not required
-by the [development policy](../docs/developer-guide.md#initial-development-compatibility-policy).
+by the [development policy](../docs/developing/developer-guide.md#initial-development-compatibility-policy).
 
 Lanes 0/1 belong to tracks 1/2. Locks precede their notes and use wildcard note/key/port;
 channel scope selects the track's channel. Native contexts support this addressing.
@@ -175,7 +175,7 @@ Its limits at high rates:
   than at their sample, steps once per block however many points arrive.
 - It is modulation by parameter events, not an audio signal: the target holds each point until
   the next. True audio-rate modulation, FM above all, needs an audio-rate signal path, which
-  CLAP's parameter events are not ([roadmap](../docs/roadmap.md)).
+  CLAP's parameter events are not ([roadmap](../docs/developing/roadmap.md)).
 - A target takes 512 points a block from all the lanes reaching it. At the top rate a lane
   brings it 64 in a 128-sample block, 256 in a 512-sample one; past 512 the graph thins them,
   each newest point replacing the last one waiting for the same parameter, and counts each point

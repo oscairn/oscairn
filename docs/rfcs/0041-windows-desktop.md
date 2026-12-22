@@ -76,7 +76,7 @@ of the plan on #257). What follows is the RFC as written.
 Steps 1 and 2 run everything in the app's process, which the code already has as a mode: the
 desktop app's engine connection is in-process when given no helper and no socket
 (`hosts/standalone/Engine.h:25`), and the engine keeps `--in-process` as an alternative to
-spawning ([control protocol](../control-protocol.md#local-transport-and-client)). Plugin workers
+spawning ([control protocol](../developing/host/control-protocol.md#local-transport-and-client)). Plugin workers
 are switched off the way RFC 0040 describes for iOS (`OSCAIRN_PLUGIN_WORKER=`), so a plugin's
 crash takes the app down and the reliability level tops out below `instrument` (RFC 0027),
 shown in the status. Scanning has no Windows path today: on Windows `scan()` lists nothing and
@@ -102,7 +102,7 @@ small internal library (`core/os/`, an `oscairn_os` target) that all four call:
 | Local IPC with handle passing | `AF_UNIX` `SOCK_STREAM` + `SCM_RIGHTS` (`core/control/src/local_socket.cpp`) | `AF_UNIX` through Winsock (`core/control/src/local_transport.h`, decided below); the handle passing for `apps.connect` moves beside the socket, still to build |
 
 The framing does not change: one compact JSON document plus LF, the byte limits and the client
-cap stay as they are ([control protocol](../control-protocol.md#local-transport-and-client)).
+cap stay as they are ([control protocol](../developing/host/control-protocol.md#local-transport-and-client)).
 Only the transport's ends and the passing change. Named pipes (`\\.\pipe\...`) share one
 namespace for every user on the machine, so the name alone protects nothing: the pipe's name
 carries the user's SID to avoid clashes, and its security descriptor (below) does the protecting.
@@ -110,7 +110,7 @@ carries the user's SID to avoid clashes, and its security descriptor (below) doe
 Which handle-passing mechanism — named pipes with `DuplicateHandle`, or `AF_UNIX` plus a second
 channel — is the layer's first decision, made with a working probe of both against the existing
 `apps.connect` flow (the descriptor-riding connection,
-[control protocol](../control-protocol.md#local-transport-and-client)). The rest of the layer is
+[control protocol](../developing/host/control-protocol.md#local-transport-and-client)). The rest of the layer is
 settled.
 
 Decided (#257, #167): `AF_UNIX`. The server is one nonblocking poll loop over sockets, and
@@ -177,7 +177,7 @@ return-what-could-not-be-done shape already handles (`applyMemoryPolicy`,
   Installed libraries and archives can carry names from a case-sensitive machine: installation
   refuses two items whose folders differ only in case.
 - Line endings: the protocol already accepts CR before LF as whitespace
-  ([control protocol](../control-protocol.md#local-transport-and-client)). Files must never be
+  ([control protocol](../developing/host/control-protocol.md#local-transport-and-client)). Files must never be
   opened in text mode on Windows, which would turn LF into CRLF; whether every writer opens its
   files binary today is to check at step 1, and any that does not is fixed then.
 - Platforms: `windows-x86_64` is already in the platform list the store and the signing tool

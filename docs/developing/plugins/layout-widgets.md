@@ -3,13 +3,13 @@
 A plugin's layout file ([layout-file.md](layout-file.md)) draws its parameters with the host's controls and views. When
 a picture is the plugin's identity (a vowel space, a wavetable's frames, an envelope with handles of its own), the
 plugin can ship a **widget**: a [Slint](https://slint.dev) file the host compiles and draws inside its own page, themed,
-reachable by the dial and the knobs, on a desktop and on a device alike ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md)).
+reachable by the dial and the knobs, on a desktop and on a device alike ([RFC 0051](../../rfcs/0051-layout-widgets-and-tabs.md)).
 The widget is data the host interprets, never code it runs: it reads only its own folder, sees only the parameters it
 binds, and a widget that breaks a rule costs at most its own rectangle, which the host fills with its fallback.
 
 Reach for a vocabulary element first (`knob`, `range`, a `view`): those follow every host feature for free. Write a
 widget when none of them draws what the plugin is. A whole custom editor is the plugin's own window, a separate
-program ([RFC 0048](rfcs/0048-plugin-sdk.md#1-how-a-plugins-ui-runs-on-a-device)).
+program ([RFC 0048](../../rfcs/0048-plugin-sdk.md#1-how-a-plugins-ui-runs-on-a-device)).
 
 ## Where the files go
 
@@ -320,7 +320,7 @@ envelope's two parameters, with an `envelope` view as its fallback; the check an
 
 ```slint
 // SPDX-License-Identifier: MIT
-// The example widget of the widgets guide (docs/layout-widgets.md): a small envelope editor. Bound, in the layout's
+// The example widget of the widgets guide (docs/developing/plugins/layout-widgets.md): a small envelope editor. Bound, in the layout's
 // order: values[0] the attack, values[1] the release. The attack rises across the left half and the release falls
 // across the right half; a handle on each is dragged sideways, and each half is a focus stop, so the dial and the knobs
 // reach both without touch.
@@ -403,7 +403,7 @@ A widget several plugins want can become part of the host's vocabulary. The proc
 1. Open an issue proposing it, with the widget and the plugins that would use it.
 2. Key it on standard `oscairn.ui` fields, never one plugin's parameters; add fields to `ui.h` in a new draft where needed.
 3. The host implements it as compiled Slint in `ui/slint/`, with tests, and adds its name to the `view` names (or a new
-   element kind) in `docs/layout-file.schema.json`, `core/control/src/layout.cpp` and `docs/layout-file.md`. The widget may
+   element kind) in `docs/developing/plugins/layout-file.schema.json`, `core/control/src/layout.cpp` and `docs/developing/plugins/layout-file.md`. The widget may
    be the starting point only when its license allows; upstreaming needs a license compatible with the host's AGPL, or the
    author's permission.
 4. Plugins switch their layout to the vocabulary name in their next version and drop the widget file. A host too old to know
@@ -415,6 +415,6 @@ A widget several plugins want can become part of the host's vocabulary. The proc
 `api` is the widget API version the widget was written for; the host draws the versions it supports (1 now) and the
 fallback for any other. A widget keeps importing the library of its version (`@oscairn/widget-1.slint`). The host pins
 its Slint version, and a new host build checks every installed widget again after it starts. A widget several plugins want can
-become part of the host's vocabulary ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget)).
+become part of the host's vocabulary ([RFC 0051](../../rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget)).
 
 Not yet: data feeds from the plugin (#626), widgets in the DAW plugin and in a plugin's own desktop window (#627).

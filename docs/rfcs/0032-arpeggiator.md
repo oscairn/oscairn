@@ -30,7 +30,7 @@ Checked when built and tested; the sections below say how.
 Jacob's MODX M Performances use arpeggios everywhere. Oscairn has a transpose and a MIDI delay
 as note effects, and the KICK sequencer, but nothing that turns held keys into a pattern. The
 architecture names the arpeggiator as an event plugin in a Sound's chain
-([architecture](../architecture.md#sounds-performances-and-projects)), but no RFC says what it
+([architecture](../developing/architecture.md#sounds-performances-and-projects)), but no RFC says what it
 must do, how conversion uses it, or what the host must add.
 
 A plain up/down arpeggiator is not enough. A MONTAGE M / MODX M arpeggio is a **phrase**: a

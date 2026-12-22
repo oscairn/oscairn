@@ -4,11 +4,11 @@ Status: in progress, 2026-10-31. Started with Performances: format version 3 wit
 block (id, name, description, tags; no provenance or control owners yet), and a library of the
 Performances in the user's folder with the index as a cache, the user file (favorites and
 recents), query, rescan and save and load by ID (`library.*`, `performance.info`/`setInfo`,
-see [control-protocol.md](../control-protocol.md#library)). The desktop app has a Library
+see [control-protocol.md](../developing/host/control-protocol.md#library)). The desktop app has a Library
 app (Performances and Sounds; search, tags, favorites, recent; a click opens a
 Performance, New part adds a Sound), a Part menu (Load Sound into Part through the Library's
 pick, Save Part as Sound) and a Setlist app
-([setlist-format.md](../setlist-format.md)), and Performance > Save and Save As New. Step
+([setlist-format.md](../developing/formats/setlist-format.md)), and Performance > Save and Save As New. Step
 1's Sound documents are built (`parts.saveSound`, `parts.loadSound`, `parts.fromSound`,
 control owners, and provenance: `from`, revisions, Save and Save As New, Update from
 library), with these differences from the text below: a Sound holds a `part` object rather
@@ -306,7 +306,7 @@ are one reader.
 
 **Format changes replace version 2.** Adding the info block, provenance and control owners
 makes the Performance format version 3. Under the
-[initial-development policy](../developer-guide.md#initial-development-compatibility-policy)
+[initial-development policy](../developing/developer-guide.md#initial-development-compatibility-policy)
 there is no version 2 reader afterwards; fixtures are recreated, and version 2 documents are
 refused with a clear message, as version 1 is today.
 
@@ -459,7 +459,7 @@ filed as one or the other.
   package store when it exists), so it plays without the medium it came from.
 - CLAP preset features become tags as above.
 
-Built 2026-11-01 ([archive format](../library-archive.md); `library.contents`,
+Built 2026-11-01 ([archive format](../developing/formats/library-archive.md); `library.contents`,
 `library.install`, `library.libraries`, `library.uninstall`, `library.delete`): a library is
 one archive file (a zip, decided 2026-11-01, with a single-file form easier to share than a
 folder), read as untrusted input. Installed as a library its items are locked under its ID in
@@ -500,7 +500,7 @@ none. Each part also keeps where it came from, if it came from a Sound, as a ref
 - A Sound from a locked library comes as that library's item, locked, with its library's name
   and ID.
 
-Built 2026-11-01 (`performance.export`, the [archive format](../library-archive.md)): the export
+Built 2026-11-01 (`performance.export`, the [archive format](../developing/formats/library-archive.md)): the export
 is one archive file holding the Performance, every sample, and the Sounds as above. Installing
 it is installing a library (below), into the user's own storage by default; a part's `from`
 then points at its Sound's copy. A Sound the device already has with that content hash, by its
@@ -1047,7 +1047,7 @@ then deactivated, given the state and activated, as every state load does: a sta
 need not clear what processing left (in the converted library an FM instrument taken over
 rendered differently from a fresh load until the reset was added, 2026-11-06). One whose state already equals
 the node's is not given it again but only reset, so switching back costs no state load and no
-sample load. Plugins must make these sound alike; [the porting guide](../plugin-porting.md) says so. A
+sample load. Plugins must make these sound alike; [the porting guide](../developing/plugins/plugin-porting.md) says so. A
 render comparison, the same notes into a Session that switched and one that opened the same
 Performance fresh, checks every sample (`control-performance-switch`, in the engine and in
 workers). Its levels are the incoming Performance's from the first block: its parts' and the
@@ -1286,7 +1286,7 @@ runs each (milliseconds from `loadPerformance` until published):
 Memory follows: one instance per Basic Synth node instead of two once switched back and forth.
 Neither sfizz nor Oscairn FM (then Octet) offered `oscairn.sound-snapshots` yet, so the real Performances measured
 above are unchanged; each needs the table and `get_extension` line
-([the porting guide](../plugin-porting.md#instant-performance-changes)), and a sfizz that shares
+([the porting guide](../developing/plugins/plugin-porting.md#instant-performance-changes)), and a sfizz that shares
 samples between its contexts to skip loading them again.
 
 ##### Ringing out through the outgoing chain
@@ -1541,7 +1541,7 @@ manifest. Exact folder locations follow the platform paths already used for the 
 
 ### Control API
 
-Proposed only; [control-protocol.md](../control-protocol.md) is not changed by this RFC. A new
+Proposed only; [control-protocol.md](../developing/host/control-protocol.md) is not changed by this RFC. A new
 `library.*` namespace avoids the existing `sounds.*` methods, which mean prepared contexts.
 
 | Method | Parameters | Result |

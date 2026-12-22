@@ -212,7 +212,7 @@ Steps 1 and 2 are implemented and tested (`assets`, `sampler`, `desktop-sound-pi
 - [`oscairn::assets::Store`](../../core/plugin-host/include/oscairn/assets.h) keeps
   `libraries.tsv` (ID, fingerprint, path, name) and one `index/<id>.tsv` per library (size,
   modification time, SHA-256, path) under the data directory given in the
-  [control protocol](../control-protocol.md#sound-assets). Registering hashes every regular
+  [control protocol](../developing/host/control-protocol.md#sound-assets). Registering hashes every regular
   file once (at most 200,000; links skipped). Lookups re-hash only changed files, check paths
   stay inside the library (no `..`, links or escapes), then fall back to identical content in
   any library. Registry changes re-read the file under an exclusive `flock`, so engines in
@@ -237,7 +237,7 @@ Steps 1 and 2 are implemented and tested (`assets`, `sampler`, `desktop-sound-pi
   `library`/`directory`. The desktop picker copies an imported WAV into the user library and
   registers an imported SFZ's folder.
 - Performances record `libraries` and per-node `assets`, and check every reference before any
-  plugin loads ([format](../performance-format.md#snapshot-rules)). A test reopens a saved
+  plugin loads ([format](../developing/formats/performance-format.md#snapshot-rules)). A test reopens a saved
   Performance in a fresh store: it is refused, naming the library, until the folder is
   registered under a new ID, and then plays identically.
 
@@ -297,7 +297,7 @@ Step 4 (finished 2026-11-09), beyond the asset packages built 2026-11-07:
   installed ones included: the Sounds its Performances' parts are, the Performances its setlists
   name, and their files with each library's license texts. Installed where a file or an item is
   already (from another archive, an asset library or a repository), it is not added twice: files
-  by their hash, items by their ID and content hash ([format](../library-archive.md#installing-one)).
+  by their hash, items by their ID and content hash ([format](../developing/formats/library-archive.md#installing-one)).
   `control-archives` device S: a Performance using a Sound from an installed library, which plays
   a sample from an installed asset library, exports with both and the asset library's license
   texts; an empty device resolves everything, and one with both libraries adds only the
@@ -311,7 +311,7 @@ large folder is hashed.
 
 Items by id (2026-11-14): samples in Oscairn Sample Packs and waveforms, items of
 [RFC 0023](0023-item-types.md) types kept by handlers rather than files
-([library archive](../library-archive.md#samples-and-waveforms)):
+([library archive](../developing/formats/library-archive.md#samples-and-waveforms)):
 
 - **The reference rule changes for them.** A reference may name an item by its id instead of a
   file: `path` `sample:<id>` or `waveform:<id>`, `library` empty, and `sha256` the id. The digest

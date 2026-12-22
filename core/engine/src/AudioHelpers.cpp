@@ -90,7 +90,7 @@ namespace oscairn
         // The jobs helpers took: spin a little, as they are short, then sleep until the last wakes us.
         for(uint32_t spins = 0, d; (d = done_.load(std::memory_order_acquire)) != count;)
             if(++spins < 4096) relax();
-            else worker::waitWhileEqualRealtime(done_, d, std::chrono::seconds(1));
+            else worker::waitWhileEqual(done_, d, std::chrono::seconds(1));
         busy_.store(false, std::memory_order_release);
     }
 }

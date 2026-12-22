@@ -33,11 +33,11 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   Performance as the engine saves it. No device layer: the DAW's blocks are the clock.
 - `process/`: process startup and lifetime locks for the engine, independent of JUCE (`EngineLease` for a `--managed`
   engine, `spawnChild`). The desktop app's own start and supervision of the engine is in the Rust UI (`ui/src/desktop.rs`).
-- The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
+- The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/developing/host/rust-ui.md)).
 - `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
   session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
   which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). They use the core's JSON and `std::filesystem`, no JUCE.
-- `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/rust-ui.md), "On a computer")
+- `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/developing/host/rust-ui.md), "On a computer")
   is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
   `icons/` the UI embeds and the `desktop-rust-ui` test.
@@ -59,17 +59,16 @@ their original channel and note IDs. Unmuting joins the next step without resett
 **Use sound** assigns the chosen patch to the selected track's channel. Tracks sharing a
 channel share its selected sound. Different sounds need different channels; independent
 brightness locks also need separate sound contexts because parameters belong to a context.
-All musical settings are saved in the [Performance folder](../docs/performance-format.md).
+All musical settings are saved in the [Performance folder](../docs/developing/formats/performance-format.md).
 The selected editor tab is view state and is not saved.
 
 Development saves are disposable across incompatible changes. Recreate test Performances
 with the current build; the loader rejects mismatched versions and preserves the current
 session and source folder. Earlier Oscairn builds are not a compatibility target; see the
-[development policy](../docs/developer-guide.md#initial-development-compatibility-policy).
+[development policy](../docs/developing/developer-guide.md#initial-development-compatibility-policy).
 
-A repeatable two-sound/shared-effect example and the deferred listening checklist are in
-[queued listening tests](../docs/listening-tests.md). No listening has been signed off for
-this milestone yet.
+A repeatable two-sound/shared-effect example is
+[`engine/examples/shared-effects.py`](engine/examples/shared-effects.py).
 
 ## Desktop sound picker
 
@@ -135,11 +134,11 @@ Device callbacks larger than 512 are split into smaller processing calls; callba
 below 512 stay smaller. Splitting does not reduce the device's buffering latency.
 At 48 kHz, 512 frames span about 10.7 ms, excluding other device/driver latency.
 
-The control API's `audio.devices` and `audio.set` ([control protocol](../docs/control-protocol.md#requests-and-responses))
+The control API's `audio.devices` and `audio.set` ([control protocol](../docs/developing/host/control-protocol.md#requests-and-responses))
 list the devices and choose the device, sample rate and buffer size while the engine runs; the
 choice is saved in the data folder (`audio.json`) and wins over the profile, `--buffer-frames`
 and the CMake setting at the next start (a profile's device with its channel map stays fixed).
-The Rust Settings app's **Audio** page uses them ([Rust UI](../docs/rust-ui.md)). When the device restarts at another sample
+The Rust Settings app's **Audio** page uses them ([Rust UI](../docs/developing/host/rust-ui.md)). When the device restarts at another sample
 rate (its rate changed from outside, for example in macOS's Audio MIDI Setup), playback is
 silent while the engine activates every plugin again at the new rate on its control thread,
 keeping their state, and then goes on (`Session::setSampleRate`); the log says
@@ -158,7 +157,7 @@ The offline renderer is independent: it defaults to 512 frames at 48 kHz and acc
 
 `--profile NAME|FILE` names the device the app runs on ([RFC 0024](../docs/rfcs/0024-device-profiles.md)):
 `qemu-aarch64`, `imx8mm-evk`, `kick`, `ignite`, `modx-m` or `fantom-07` (built in, in `common/profiles/`), or a profile file
-([schema](../docs/profile.schema.json)). Without it the app makes a profile of the computer.
+([schema](../docs/developing/formats/profile.schema.json)). Without it the app makes a profile of the computer.
 Its `apps` decide Home's tiles; its block is the audio request.
 
 Settings is the Rust UI's app (the JUCE Settings app process is gone, #285). Its
@@ -266,12 +265,12 @@ never replace existing endpoints. SIGINT/SIGTERM stops the helper and removes it
 After an engine crash, verify it has stopped before removing its stale endpoint and
 starting a new helper. Reconnecting a UI preserves a running engine's state; restarting
 an engine starts the demo graph afresh; use Performance → Open Performance to restore a
-[saved folder](../docs/performance-format.md). An engine not `--managed` opens the Performance last open as it starts,
+[saved folder](../docs/developing/formats/performance-format.md). An engine not `--managed` opens the Performance last open as it starts,
 unless `--startup-performance` or `--play`. A silent live-device
 smoke test on macOS now verifies the actual KICK UI can be killed and reopened while
 the same engine keeps processing; an audible listening check remains separate.
 
-See the [wire contract](../docs/control-protocol.md) for framing, bounds, status fields
+See the [wire contract](../docs/developing/host/control-protocol.md) for framing, bounds, status fields
 and timeout semantics. The socket carries JSON-RPC; no WebSocket or gRPC is involved.
 
 ## Audio device channels
@@ -416,7 +415,7 @@ fresh demo with transport stopped. Unsaved engine state is not restored. Externa
 The engine is still its own process, so a UI crash leaves the sound playing and a plugin or
 engine crash leaves the UI up, but the app is self-contained: quitting it stops its engine
 once no other Oscairn window uses it. Each window sends `engine.attach` when it connects and
-`engine.release` when it quits normally ([protocol](../docs/control-protocol.md)). A window
+`engine.release` when it quits normally ([protocol](../docs/developing/host/control-protocol.md)). A window
 that crashes never releases, so its engine keeps playing, with its transport and state, until
 a window opens and attaches again, or until the last window still open quits normally (the user
 has quit the app). A window whose connection dropped (a timeout) reconnects once to release it. Session save/restore across engine restarts remains
@@ -452,7 +451,7 @@ Rust UI. Stable identity is `(format, plugin ID)` (CLAP ID or LV2 URI), displaye
 current installation path. Scanning does not promise that a plugin is compatible with the
 engine or hardware; the loader checks ports and requirements. Plugin code during loading
 and playback still runs in the engine process. See the
-[design language, format and install locations](../docs/design-language.md) for themes.
+[design language, format and install locations](../docs/developing/host/design-language.md) for themes.
 
 Validation on October 29, 2026: all 54 local LV2-enabled desktop/core tests passed,
 including isolated scan failure, repeated atomic replacement, failed-load reference audio,
@@ -488,6 +487,6 @@ available for pads or sequencer testing. It modifies the session, so use a fresh
 engine rather than a working Performance. This is an explicit-routing example; automatic
 Sound/chain management and persistence remain planned.
 
-Performance save/reopen uses the [versioned JSON folder format](../docs/performance-format.md), including
+Performance save/reopen uses the [versioned JSON folder format](../docs/developing/formats/performance-format.md), including
 prepared sounds, shared effects, routing and plugin state. The desktop Performance menu
 exposes Save As and Open; validation precedes replacement of the playing graph.

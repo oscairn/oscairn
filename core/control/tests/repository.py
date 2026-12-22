@@ -38,7 +38,7 @@ from pathlib import Path
 
 try:
     import jsonschema
-    protocol = json.loads((Path(__file__).resolve().parents[3] / 'docs/control-protocol.schema.json').read_text())
+    protocol = json.loads((Path(__file__).resolve().parents[3] / 'docs/developing/host/control-protocol.schema.json').read_text())
     request_validator = jsonschema.Draft202012Validator({**protocol, '$ref': '#/$defs/Request'})
 except ImportError:
     jsonschema = None

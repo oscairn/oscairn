@@ -1,9 +1,9 @@
 # RFC 0011: Performance UI, routing views and plugin editors
 
 Status: in progress, 2026-11-01. Steps 1–4, undo and Play implemented (see [Progress](#progress)). Builds on the graph, note routes and parameter
-lanes that exist today ([architecture](../architecture.md#live-note-routes)), the planned
-controller-mapping service ([physical controls](../architecture.md#physical-controls-takeover-and-direct-position-access-planned))
-and the theme contract ([design language](../design-language.md)).
+lanes that exist today ([architecture](../developing/architecture.md#live-note-routes)), the planned
+controller-mapping service ([physical controls](../developing/architecture.md#physical-controls-takeover-and-direct-position-access-planned))
+and the theme contract ([design language](../developing/host/design-language.md)).
 
 ## Progress
 
@@ -200,7 +200,7 @@ and every view shows it.
 ### Groups
 
 Several boxes can be grouped into one box that opens into its contents. A group is a
-sub-graph node that the core still manages ([architecture](../architecture.md#two-kinds-of-thing-plugins-and-the-ui)),
+sub-graph node that the core still manages ([architecture](../developing/architecture.md#two-kinds-of-thing-plugins-and-the-ui)),
 so routing, crash recovery and parameter addressing still see every plugin inside it. A group
 can expose its own knobs, each driving any parameters inside it.
 
@@ -271,7 +271,7 @@ and for plugins with no description.
    Each knob shows what modulates it (parameter lanes, aftertouch).
 2. **Structured editors**, which a plugin describes and Oscairn draws in the system theme
    with the physical controls mapped: a module grid (chillbeast's Modular,
-   [evaluation](../modular-engine-evaluation.md)), a sample map, a step lane, an envelope.
+   [evaluation](../developing/plugins/modular-engine-evaluation.md)), a sample map, a step lane, an envelope.
    Editing actions travel as plugin-defined operations through the control API, not as
    pixels.
 3. **The plugin's own window:** for third-party plugins on the desktop. On the device such a
@@ -304,7 +304,7 @@ touch strip...), its count and its **role**:
 - **fixed:** a dedicated function, named per control (volume, master, rec gain, tempo, a Super
   Knob, scene and part buttons), which assignments leave alone.
 
-A device **layout** places the controls on its panel ([design language](../design-language.md)).
+A device **layout** places the controls on its panel ([design language](../developing/host/design-language.md)).
 The controller-mapping service owns pickup, relative encoders and bank state (below).
 
 An external MIDI controller's controls join the device's while it is connected, numbered on
@@ -350,7 +350,7 @@ group, so a group shows one bank at a time.
 ### The controller-mapping service
 
 What turns a moved control into a value at its target, the same for a panel and a controller
-([architecture](../architecture.md#physical-controls-takeover-and-direct-position-access-planned)):
+([architecture](../developing/architecture.md#physical-controls-takeover-and-direct-position-access-planned)):
 
 - **Finding the control:** a message from a controller's port is looked up by port, channel and
   CC, note or pitch bend in its profile's groups; what it plays is the control's resolved target
@@ -797,7 +797,7 @@ at a 7-bit controller value v, `x` = v / 127), linear between, so a 14-bit or co
 falls between two points. A point below 0 takes the target below its start: a converted MODX
 controller box's falling curve. Such a box's ratio and polarity are the target's start and end,
 its summing the summing rule below ([the Performance format's controller
-boxes](../performance-format.md#controller-boxes)); a relative target's start and end may lie
+boxes](../developing/formats/performance-format.md#controller-boxes)); a relative target's start and end may lie
 within −2..3 for a ratio past +64. A lane-driven control (`source`) may not have one below it: the
 flattened lane curves carry no points.
 
@@ -1220,7 +1220,7 @@ protocol (`parts.addSplit` with `kind` `ports`) and the remote client. After eve
 Session tells each plugin with several outputs which it takes sound from, through CLAP's
 `clap.audio-ports-activation` (main ports always; any port a wire leaves): at the start of a
 block where the plugin can switch while processing, else at a restart; a worker forwards it and
-tells a restarted plugin again ([plugin porting](../plugin-porting.md#several-output-ports)).
+tells a restarted plugin again ([plugin porting](../developing/plugins/plugin-porting.md#several-output-ports)).
 `control-parts` checks it with a fixture instrument whose elements play into main while their
 ports are inactive: only main taken (all in main), the split with an effect on each of the other
 two ports and main dry, solo and mute of a lane, the meter (the loudest lane), a lane removed

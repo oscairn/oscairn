@@ -8,7 +8,7 @@ their supervision ([RFC 0022](0022-apps-and-requests.md#containment)), resource 
 ([RFC 0028](0028-system-image-updates-boot-and-power.md)), the shell's dialogs and banners
 ([RFC 0030](0030-system-shell-launcher-and-navigation.md)), network control and the web UI
 ([RFC 0026](0026-network-control-and-web-ui.md)), the library and its export
-([RFC 0021](0021-sounds-performances-and-library.md), the [archive format](../library-archive.md)),
+([RFC 0021](0021-sounds-performances-and-library.md), the [archive format](../developing/formats/library-archive.md)),
 packages and the trust store ([RFC 0006](0006-packages-and-portability.md#signatures),
 [RFC 0031](0031-package-repository-and-distribution.md)), device profiles
 ([RFC 0024](0024-device-profiles.md)) and internationalization
@@ -79,7 +79,7 @@ What the code does today (2026-11-07):
   own underruns and overruns are `audioUnderruns` beside it (RFC 0035), since the device started.
 - **Measurements** (RFC 0025) are kept in `measurements.json` in the data folder.
 - **Backup:** none. The library exports items as `.olib` archives with their samples and plugin
-  builds; the [architecture](../architecture.md) promises "one bundle format, three scopes: a
+  builds; the [architecture](../developing/architecture.md) promises "one bundle format, three scopes: a
   selection, a user export, and a full backup", and RFC 0006 speaks of full backups as a
   retention choice, but nothing gathers settings, the trust store, keys or app data.
 - **Factory reset:** RFC 0028 step 3, not built.
@@ -281,7 +281,7 @@ One action, **Create support file**, in Settings › About (and from a crash ban
 
 Options:
 
-- **A. A new kind of library archive,** `backup`, in the [archive format](../library-archive.md):
+- **A. A new kind of library archive,** `backup`, in the [archive format](../developing/formats/library-archive.md):
   the same zip, manifest, per-file SHA-256, path rules and limits, with roots added for this
   kind (`Libraries/`, `Apps/`, `AppData/`, `Settings/`, and `secrets.bin`), and a `packages`
   list of what is referenced but not included.

@@ -8,7 +8,7 @@ controller profiles ([RFC 0024](0024-device-profiles.md#control-groups)), Sounds
 ([RFC 0021](0021-sounds-performances-and-library.md#what-a-sound-holds)), the Play screen
 ([RFC 0011](0011-performance-ui-and-editors.md#play-the-performance-apps-first-view),
 [RFC 0019](0019-adaptive-ui.md#plugin-editor-descriptions)) and the control protocol's control
-targets and pickup ([control protocol](../control-protocol.md#requests-and-responses)).
+targets and pickup ([control protocol](../developing/host/control-protocol.md#requests-and-responses)).
 
 ## Progress
 
@@ -82,11 +82,11 @@ What exists today, checked in the code:
   That last position is private to the pickup check: nothing reads it back, and nothing keeps a
   control's position apart from a target.
 - The engine's control state is group positions, the control touched last and a move count
-  (`controllers.get`, [control protocol](../control-protocol.md#requests-and-responses), and
+  (`controllers.get`, [control protocol](../developing/host/control-protocol.md#requests-and-responses), and
   `ControllerInput::state` in `core/control/include/oscairn/controller_input.h`). **The engine
   does not report a physical control's last position.** `controls.changed` pushes the controls'
   values and the part levels, and `params.changed` the parameters' values: what plays, not where
-  the hardware sits. [architecture.md](../architecture.md#physical-controls-takeover-and-direct-position-access-planned)
+  the hardware sits. [architecture.md](../developing/architecture.md#physical-controls-takeover-and-direct-position-access-planned)
   plans three values a mapping keeps apart: the physical position (what the hardware reported,
   before takeover), the accepted mapped value (after takeover, scaling and range conversion) and
   the destination value. Only the last is reported today.
@@ -110,7 +110,7 @@ What exists today, checked in the code:
     ("The element parameters the views need", not built), as are the AWM2-class elements
     themselves in [RFC 0013](0013-awm2-class-sample-engine.md).
 - A control's target can already run backwards: `end` below `start` reverses it
-  ([control protocol](../control-protocol.md#requests-and-responses), `MacroTarget::start`/`end`
+  ([control protocol](../developing/host/control-protocol.md#requests-and-responses), `MacroTarget::start`/`end`
   in `core/control/include/oscairn/parts.h:225-227`). That range belongs to the control tree's
   targets only: a physical control resolves to an `Assignment` with no range
   (`ResolvedControl`, `core/control/include/oscairn/physical_controls.h`), so a slider playing a
@@ -118,7 +118,7 @@ What exists today, checked in the code:
 - A Sound is a saved part and carries its own controls and assignments
   ([RFC 0021](0021-sounds-performances-and-library.md#controls-owned-by-a-part)). Its document
   stores per-node data on each node (a node's `role` and `sound`) and the part's own structure in
-  `part` (`chain` and `splits`) ([performance-format.md](../performance-format.md#sounds), Sound
+  `part` (`chain` and `splits`) ([performance-format.md](../developing/formats/performance-format.md#sounds), Sound
   version 8). A `Part` has no slider-related field (`core/control/include/oscairn/parts.h:182-201`).
 - Values can go back to hardware where a profile says so (`feedback: true` on a group's `midi`,
   [RFC 0024](0024-device-profiles.md#controllers)); how motorized faders are declared is still
@@ -452,7 +452,7 @@ The report follows architecture.md's three values, and names which one it carrie
   (`params.changed`, `controls.changed`).
 
 The control-API addition is additive, on the interface that already carries control state
-([control protocol](../control-protocol.md#requests-and-responses)): `controllers.get` and the
+([control protocol](../developing/host/control-protocol.md#requests-and-responses)): `controllers.get` and the
 `controllers` topic gain `places`, each `{control, position}` (0 to 1, raw) for every control
 whose position the engine has. `controls.changed` stays what it is — the controls' values and
 part levels — because places move only when the player moves them, and the `controllers` topic
@@ -477,7 +477,7 @@ that opens in `element` mode on the organ part, a scene whose chorus hands them 
 pin is saved data, so it lives with the Performance's other mapping data — the assignments
 already save per control identity and per part (`AssignmentOverride`,
 `core/control/include/oscairn/parts.h:277`, Performance format version 13's `assignments`,
-[performance-format.md](../performance-format.md)); a pin is the same shape naming a group's
+[performance-format.md](../developing/formats/performance-format.md)); a pin is the same shape naming a group's
 mode and part instead of one control's target, and the format version current when step 5
 builds carries it, one forward (initial-development policy). The pin outranks the session's
 unsaved mode while the Performance (or, for a scene pin, the scene) is in force; clearing the pin
@@ -493,7 +493,7 @@ described above. The value text is the plugin's own (`params.text`), with no hos
 for every set, and the Oscairn Organ's own text is already its 0 to 8 drawbar steps. The row
 replaces the knob row's place while the sliders are in `element` mode and the part has a set; the
 strips underneath stay the mixer. It uses the theme's slider style like every other control
-([design language](../design-language.md)), and the design language's rules hold: text for every
+([design language](../developing/host/design-language.md)), and the design language's rules hold: text for every
 value, state shown by position and text and not color alone, a focus ring, and 44-unit touch
 targets, at least 6.5 mm across (`design-language.md:11-25`). Keyboard: focus moves along the
 row, arrows move an entry, and the value text names it, so the row works with no touch and no
@@ -503,12 +503,12 @@ mouse; each entry's accessible title is its name and value ("Upper 16', 7").
 
 - **Format:** a part's `roles` and `slidersReversed`, in a Performance's `parts[]` and a Sound's
   `part`, in the next versions, one forward as the
-  [initial-development policy](../developer-guide.md#initial-development-compatibility-policy)
+  [initial-development policy](../developing/developer-guide.md#initial-development-compatibility-policy)
   allows: Performance 14 and Sound 9, unless another change takes those numbers first. RFC
   0031's `pluginRepositories` is specified for the same two numbers
-  ([performance-format.md](../performance-format.md#where-plugins-are-published)); whichever
+  ([performance-format.md](../developing/formats/performance-format.md#where-plugins-are-published)); whichever
   builds first takes them, and the other joins that version if it lands with it or goes one
-  forward. `docs/performance.schema.json`'s part gains both. The reader refuses an unknown role
+  forward. `docs/developing/formats/performance.schema.json`'s part gains both. The reader refuses an unknown role
   name, `outputBus`, a repeated role or parameter, a gap in the `levelN` entries and a node not
   in the part's chain or splits.
 - **`parts.roles`** (new): `part`, `roles` (the list as above; empty for none, so the plugins'
@@ -562,7 +562,7 @@ fall back to 5, 4 and 3, and read a draft 6 table through its older members exac
 (the host's tests offer a draft 6 table and a draft 5 one). **What is not:** the host does not call
 `tab_count`, `tab`, `param_tab` or `value_icon`, and draws no declared tabs or icons, so a plugin
 that declares them is drawn from its module paths and the host's guessed icons until that work
-lands. The porting guide ([plugin-porting.md](../plugin-porting.md#pages-tabs-and-value-icons))
+lands. The porting guide ([plugin-porting.md](../developing/plugins/plugin-porting.md#pages-tabs-and-value-icons))
 says so to plugin authors.
 
 ## Build order and gates

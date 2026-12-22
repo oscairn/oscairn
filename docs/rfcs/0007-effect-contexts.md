@@ -3,7 +3,7 @@
 Status: first implementation complete. Delay provides independently scheduled contexts
 sharing one native engine; Basic Synth provides eight sound buses in addition to Main.
 Typed/JSON/remote control, state, resource telemetry and reference-graph tests are implemented.
-Performance persistence is implemented in the [versioned JSON format](../performance-format.md).
+Performance persistence is implemented in the [versioned JSON format](../developing/formats/performance-format.md).
 Automatic Sound-to-chain management remains planned.
 
 ## Progress
@@ -158,5 +158,5 @@ Sound/chain setup and retirement remain future work.
 A package manager, general rack editor and hardware acceleration are not prerequisites.
 
 Performance persistence now records shared engine relationships and each context’s state
-separately; see [the Performance format](../performance-format.md). Histories/tails are
+separately; see [the Performance format](../developing/formats/performance-format.md). Histories/tails are
 excluded, and successful reopen starts a fresh stopped graph.

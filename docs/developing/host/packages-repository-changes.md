@@ -8,7 +8,7 @@ each already made and tested in this repository's template, so the simplest way 
 ## 1. Dependencies between packages of any kind
 
 Archives may now name packages of any kind they need, in `dependencies.packages` beside
-`dependencies.assets` ([library archive](library-archive.md#package-dependencies)): a plugin
+`dependencies.assets` ([library archive](../formats/library-archive.md#package-dependencies)): a plugin
 package may need a types package, a sample package the types package, a Performance pack a sample
 package. Devices install them depth first from the repository the install is from.
 

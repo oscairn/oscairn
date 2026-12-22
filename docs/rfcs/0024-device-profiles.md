@@ -127,7 +127,7 @@ An illustrative profile (the values are an example, not a real product's):
   and workers' audio threads may run on (`"audioThreadCores": [1, 2, 3]`), for keeping them off
   a core that takes the interrupts without an external `taskset`. Linux only; other threads are
   not moved. It reaches the engine as `OSCAIRN_AUDIO_THREAD_CORES`
-  ([developer guide](../developer-guide.md#environment-variables)). No built-in profile sets it.
+  ([developer guide](../developing/developer-guide.md#environment-variables)). No built-in profile sets it.
 
   Optional `workerAllowance` (added 2026-11-13): each plugin worker's allowance per block in
   microseconds, how long the engine waits for a block before it is missed
@@ -180,7 +180,7 @@ An illustrative profile (the values are an example, not a real product's):
   the FANTOM-07's, the KICK's, the Ignite's and the MODX M's say `onScreen`, the EVK's and QEMU's
   (no touch) do not. The Ignite's screen now shows `kick-screen`, as the KICK's does: its panel's own
   layout, scaled into 1024 x 600, put its screen at a third of its size. For the Rust UI
-  ([docs/rust-ui.md](../rust-ui.md), added 2026-11-14): `frameRate`, the most frames a second it
+  ([docs/developing/host/rust-ui.md](../developing/host/rust-ui.md), added 2026-11-14): `frameRate`, the most frames a second it
   draws (0: no cap; absent: 30 on a device, none on a computer), and `topBar`, what its top bar's
   resource section shows: `cpu` and `ram`, each `both` (absent), `bar`, `percent` or `none`, under
   the user's choice in Settings' Top bar page. Read by the parsers and kept: the Rust UI's
@@ -206,7 +206,7 @@ An illustrative profile (the values are an example, not a real product's):
 - **`panel`** (optional, added 2026-11-08): a panel that does not speak MIDI, `{protocol, device,
   map}`: the reader (`roland-i2c-slave`, the FANTOM-0's, compiled into an image only with
   `OSCAIRN_ROLAND_FANTOM0` from `devices/roland-fantom0/`), its character device, and its message map, which turns each message
-  into a control by the identities below ([panel map schema](../panel-map.schema.json),
+  into a control by the identities below ([panel map schema](../developing/formats/panel-map.schema.json),
   [running on a FANTOM-0](../fantom-0.md)). The engine plays those controls as a controller's.
   A controller's profile has none.
 - **`keyboard`** (optional, added 2026-11-12): keys that are not MIDI, `{protocol, device}`: the
@@ -454,7 +454,7 @@ the app, [below](#mackie-control)) and the outputs that take values back.
 #### Choices status
 
 Built 2026-11-11 (`hosts/audio/ControllerPorts.h`; `controllers.inputs`, `controllers.choose`
-and `controllers.ignore` in the [control protocol](../control-protocol.md#requests-and-responses),
+and `controllers.ignore` in the [control protocol](../developing/host/control-protocol.md#requests-and-responses),
 each `system`'s alone). The choices and the ports the musician ignores are kept in the engine's
 data folder (`controllers.json`); an engine with none kept takes over the app's
 `controller-profiles.json` from its configuration folder once, leaving that file as it was. A
@@ -554,7 +554,7 @@ display.
 
 ## Step 1 status
 
-Built 2026-11-01 (`hosts/standalone/Profile.h`, [schema](../profile.schema.json)). Profiles are
+Built 2026-11-01 (`hosts/standalone/Profile.h`, [schema](../developing/formats/profile.schema.json)). Profiles are
 strict JSON, as themes are: unknown fields, wrong types and impossible values (more realtime
 cores than cores, a block under 16 frames, an unknown surface or reliability) refuse them. Built
 in: `qemu-aarch64` (its values are the QEMU test machine's), `kick` and `ignite` (best guesses,
@@ -639,7 +639,7 @@ Nothing reached a speaker. Whether `hw:1,0` on a FANTOM opens with 16 channels, 
 are its outputs, needs the unit.
 
 **The user's choice** (built 2026-11-11, `audio.devices` and `audio.set` in the
-[control protocol](../control-protocol.md#requests-and-responses)): Settings lists the output
+[control protocol](../developing/host/control-protocol.md#requests-and-responses)): Settings lists the output
 devices (and input devices when the engine opens inputs) with the rates and buffer sizes each
 offers, and sets any of the device, the rate and the buffer size. The engine saves the choice in
 the data folder (`audio.json`) and opens it at the next start ahead of the profile's device; when

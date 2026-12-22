@@ -3,9 +3,9 @@
 Status: proposed, 2026-10-31; steps 1 to 4 built 2026-11-01, in part
 ([step 1 status](#step-1-status), [step 2 status](#step-2-status), [step 3 status](#step-3-status),
 [step 4 status](#step-4-status)). Makes concrete the "bus recording" the
-[architecture](../architecture.md#layers) gives the host core, and the groovebox table's
+[architecture](../developing/architecture.md#layers) gives the host core, and the groovebox table's
 "the core records any bus; the UI decides where the result goes"
-([architecture](../architecture.md#sounds-performances-and-projects)). Builds on the graph
+([architecture](../developing/architecture.md#sounds-performances-and-projects)). Builds on the graph
 and parts ([RFC 0011](0011-performance-ui-and-editors.md)), the event timeline of
 [RFC 0004](0004-hardware-services.md#one-event-timeline-explicit-device-clocks), sound assets
 ([RFC 0009](0009-sound-assets-and-dependencies.md)) and the surfaces of
@@ -83,7 +83,7 @@ relies on it.
 
 ## Why a service and not a plugin
 
-The [layers](../architecture.md#two-kinds-of-thing-plugins-and-the-ui) say anything at an
+The [layers](../developing/architecture.md#two-kinds-of-thing-plugins-and-the-ui) say anything at an
 exact sample is a plugin. Recording is at an exact sample, but a plugin is the wrong
 place for it:
 
@@ -155,7 +155,7 @@ with no MIDI equivalent (per-note expressions on CLAP note IDs) is dropped from 
 counted; a richer format is an open question.
 
 **Into a pattern.** Recording notes into a sequencer's pattern stays the sequencer plugin's
-job, as the [groovebox table](../architecture.md#sounds-performances-and-projects) says for
+job, as the [groovebox table](../developing/architecture.md#sounds-performances-and-projects) says for
 motion recording. The service gives apps the captured notes as data (`record.notes`), and
 the app writes them into the pattern through the sequencer's own operations
 ([RFC 0011](0011-performance-ui-and-editors.md#plugin-editors)).
@@ -173,7 +173,7 @@ the app writes them into the pattern through the sequencer's own operations
 **Rings.** Each tap has a single-producer ring of 32-bit float samples, allocated off the
 audio thread when the tap is armed, touched and locked in memory so the audio thread never
 takes a page fault on it ("audio never depends on swap",
-[architecture](../architecture.md#keeping-plugins-loaded)). The write count is an absolute
+[architecture](../developing/architecture.md#keeping-plugins-loaded)). The write count is an absolute
 sample number on the engine timeline. Readers keep their own position. A reader checks the
 write count before and after copying, so it knows when the audio thread lapped it. The audio
 thread never waits for a reader.
@@ -264,11 +264,11 @@ refuse replaced, since SD cards and USB drives use them.
   samples, dropped notes and plugin failures. Files first: it is the readable record of the
   take.
 
-**Where files live.** The [user data](../architecture.md#user-data) rules apply: plain
+**Where files live.** The [user data](../developing/architecture.md#user-data) rules apply: plain
 files and folders, with the index rebuilt by scanning.
 
 - On internal storage under `OSCAIRN_DATA_HOME/recordings`, beside `assets`
-  ([control protocol](../control-protocol.md#sound-assets)), or in an `Oscairn/Recordings`
+  ([control protocol](../developing/host/control-protocol.md#sound-assets)), or in an `Oscairn/Recordings`
   folder on a chosen SD card or USB drive.
 - The Library shows them as **Recordings**. Files shows the folders.
 - When a file is closed it is hashed once and indexed as a host-owned library,
@@ -305,7 +305,7 @@ in step 3. Step 6 replaces this bound for MIDI ([below](#midi-since-capture-bega
 | 32 mono inputs, live recording only | 10 s | 61 MB |
 
 On 2 GB, the default costs about 2% of RAM. Every ring is reserved from the memory budget of
-[keeping plugins loaded](../architecture.md#keeping-plugins-loaded), so loading sounds can't
+[keeping plugins loaded](../developing/architecture.md#keeping-plugins-loaded), so loading sounds can't
 take it, it can't push sounds out, and it shows in the memory meters. A request for more
 than fits is refused with the reason.
 
@@ -433,7 +433,7 @@ later import can correct it. Once the graph compensates, taps follow it.
 
 - Graph inputs and outputs are logical ports with any channel layout, up to 256 channels per
   endpoint set, mapped to device channels by the host
-  ([audio ports](../architecture.md#audio-ports-and-hardware-routing)).
+  ([audio ports](../developing/architecture.md#audio-ports-and-hardware-routing)).
 - Parts can take an audio input, and shared buses and independent output buses exist.
 - Per-part meters with one bar per channel.
 - This RFC: any number of input taps in one take, sample-aligned, to one drive.
@@ -443,7 +443,7 @@ later import can correct it. Once the graph compensates, taps follow it.
 - Input meters per graph input channel, for setting gain; `parts.meters` covers parts only.
 - Input gain, pads and phantom power: hardware service controls (RFC 0004).
 - Channel names from the board, and changing the layout without restarting the engine (the
-  [control protocol](../control-protocol.md#audio-routing) says layout changes need a
+  [control protocol](../developing/host/control-protocol.md#audio-routing) says layout changes need a
   restart).
 - Throughput on the real drive: 32 channels of 24-bit at 48 kHz is 4.6 MB a second,
   sustained for hours.
@@ -456,7 +456,7 @@ Main, which this design covers.
 ## Control API
 
 `record.start`, `record.stop`, `record.get`, `record.takes`, `record.retro`, `record.delete` and
-the `record` topic are built, in the subset the [control protocol](../control-protocol.md#recording)
+the `record` topic are built, in the subset the [control protocol](../developing/host/control-protocol.md#recording)
 documents, with `record.rename` and `record.play` added ([step 3 status](#step-3-status)); the rest
 is proposed.
 Capability `record`.

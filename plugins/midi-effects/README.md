@@ -41,7 +41,7 @@ build/hosts/oscairn-render delayed.wav --seconds 4 \
 ```
 
 For custom routing use `graph.add`, `graph.connect` with `kind:"notes"`, `params.set` and
-`graph.commit` through the [control API](../../docs/control-protocol.md). An ordinary MIDI
+`graph.commit` through the [control API](../../docs/developing/host/control-protocol.md). An ordinary MIDI
 delay plugin does **not** legalize a feedback cycle; graph-level delayed returns are planned.
 Tests compare a transpose/delay/synth chain with directly scheduled notes, check 37/512-frame
 schedules, pressure/sustain, repeated keys, state, stop/overflow recovery and mixed audio/MIDI

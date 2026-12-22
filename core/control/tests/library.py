@@ -12,7 +12,7 @@ import tempfile
 
 try:
     import jsonschema
-    protocol = json.loads((Path(__file__).resolve().parents[3] / 'docs/control-protocol.schema.json').read_text())
+    protocol = json.loads((Path(__file__).resolve().parents[3] / 'docs/developing/host/control-protocol.schema.json').read_text())
     # Built once: compiling the schema for every request made the test take over a minute.
     request_validator = jsonschema.Draft202012Validator({**protocol, '$ref': '#/$defs/Request'})
 except ImportError:

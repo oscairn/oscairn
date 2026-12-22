@@ -5,7 +5,7 @@ Status: in progress. Input device selectors implemented (below); steps 1 (MIDI o
 - the Ignite's role as a sequencer for external MIDI and CV instruments;
 - several Oscairn devices (and other gear) following one performance.
 
-Builds on the graph's event routing ([architecture](../architecture.md#event-sources)),
+Builds on the graph's event routing ([architecture](../developing/architecture.md#event-sources)),
 timestamped hardware I/O ([RFC 0004](0004-hardware-services.md#one-event-timeline-explicit-device-clocks)),
 prepared sounds ([RFC 0005](0005-sound-contexts.md)) and the Parts views
 ([RFC 0011](0011-performance-ui-and-editors.md)).
@@ -175,7 +175,7 @@ One transport per device; sync sources and destinations are chosen per port.
 
 Ableton Link is open source under GPL-2.0-or-later, which can be combined with Oscairn's
 AGPL-3.0-or-later. Link joins the network permission rules in the
-[architecture](../architecture.md#packages-sound-packs-libraries-and-plugins): the host
+[architecture](../developing/architecture.md#packages-sound-packs-libraries-and-plugins): the host
 provides it, and plugins never open the network for it.
 
 ### Step 2 status
@@ -231,7 +231,7 @@ Per setlist, with **prepare everything that fits** as the default:
 2. **Go:** the leader sends go with a target point, by default the next bar on the shared
    timeline (Link or MIDI clock). Every device switches at that point, keeping held notes
    and tails as the scene rules require
-   ([architecture](../architecture.md#scenes-and-seamless-switching)).
+   ([architecture](../developing/architecture.md#scenes-and-seamless-switching)).
 3. **Not ready:** a device that is not ready by then keeps playing what it has and reports
    it. Nothing cuts out, and it switches at the next bar once it is ready, unless the
    setlist says to stay.
@@ -353,7 +353,7 @@ trusted as the musician's own cabling, as it is today.
   our network protocol.
 - Measuring external latency automatically (send a note, record the audio return).
 - The Ignite's own sequencer workflow and track count are a sequencer plugin's concern
-  ([sequencer evaluation](../sequencer-evaluation.md)), not this RFC's.
+  ([sequencer evaluation](../developing/plugins/sequencer-evaluation.md)), not this RFC's.
 
 ## Ruled out
 

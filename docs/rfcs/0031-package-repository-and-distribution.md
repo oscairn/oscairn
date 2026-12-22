@@ -4,7 +4,7 @@ Status: in progress; proposed 2026-11-01, and the official repository is live at
 [RFC 0006](0006-packages-and-portability.md) ("Catalogs, multi-device preparation and
 distribution polish") for packages. Builds on RFC 0006's packages, locks, offline repair and
 [signatures](0006-packages-and-portability.md#signatures), the
-[library archive](../library-archive.md), the library
+[library archive](../developing/formats/library-archive.md), the library
 ([RFC 0021](0021-sounds-performances-and-library.md)), apps
 ([RFC 0022](0022-apps-and-requests.md)), item types ([RFC 0023](0023-item-types.md)), device
 profiles ([RFC 0024](0024-device-profiles.md)), resource estimates
@@ -193,7 +193,7 @@ Checked when built and tested; the sections below say how.
       makes its snapshot with that script from a local repository). The dmg was not rebuilt.
       Not yet: Linux builds of the packages and a Linux release ([known
       gaps](#what-ships)); the device image; the starter library of Performances and
-      [its dependencies](../library-archive.md#package-dependencies), specified, not built) (#93)
+      [its dependencies](../developing/formats/library-archive.md#package-dependencies), specified, not built) (#93)
 
 ## Problem
 
@@ -289,9 +289,9 @@ blobs/<ab>/<sha256>        package files: manifests, items, samples, plugin buil
 
 ### Package files
 
-A release is published as a library archive ([format](../library-archive.md)), signed as
+A release is published as a library archive ([format](../developing/formats/library-archive.md)), signed as
 RFC 0006 says. A package that carries only plugins is a
-[plugin package](../library-archive.md#plugin-packages) (kind `plugin`, no items); apps are to
+[plugin package](../developing/formats/library-archive.md#plugin-packages) (kind `plugin`, no items); apps are to
 be another kind of the same archive. The repository stores it in pieces, each named by its hash:
 
 - the archive's manifest (`library.json`) and its signature (`library.sig`);
@@ -357,7 +357,7 @@ pieces (`blobs/<ab>/<sha256>`), named in the index by its hash:
   file every entry it holds is at or under.
 - `platform`: present on a plugin build's piece only, one of the format's five platforms.
 - At most 1,048,576 pieces and 64 MiB; a path is a safe archive path (the
-  [reading rules](../library-archive.md#reading-one)) and appears once.
+  [reading rules](../developing/formats/library-archive.md#reading-one)) and appears once.
 
 **The index.** Each version names its manifest and its pieces list by hash and size, and gives
 sizes per platform apart from what every platform shares:
@@ -398,7 +398,7 @@ platform's pieces, one at a time. Each piece must be the size and SHA-256 the li
 piece's entries must each be a safe path at or under its `path`, not a link, not written already,
 and no more bytes in all than its `installed`; a `file` piece lands at its `path`, never over an
 entry already written. The restored tree is then read by the archive's own rules, in place
-([reading rules](../library-archive.md#reading-one)), the other platforms' builds absent: an entry
+([reading rules](../developing/formats/library-archive.md#reading-one)), the other platforms' builds absent: an entry
 the manifest's `files` does not list, or not the SHA-256 it gives, refuses the install, as does a
 build of this device's platform that is not whole. A repository made by the template before 2026-11-12, naming each version's whole archive
 (`archive`), is not read: formats break freely before the first public release, and its owner
@@ -430,9 +430,9 @@ the record.
 - **What it holds:** the manifest and its signature (`library.json`, `library.sig`), what all
   platforms share (every item, sample and the other entries the manifest's `files` lists), that
   platform's plugin builds each with its signatures, and `Licenses/`. No other platform's builds.
-  It is a normal `.olib` ([format](../library-archive.md)): any Oscairn installs it by the
+  It is a normal `.olib` ([format](../developing/formats/library-archive.md)): any Oscairn installs it by the
   existing archive path, from the file browser or read in place from a USB drive
-  ([installing one](../library-archive.md#installing-one)), with the same signature, trust,
+  ([installing one](../developing/formats/library-archive.md#installing-one)), with the same signature, trust,
   license and revocation checks as any archive.
 - **A package with no plugin builds** (an asset library, a library of Sounds or Performances) has
   one archive, named without a platform: it is the whole release.
@@ -440,7 +440,7 @@ the record.
   its own signatures, which are over the build's digest and do not depend on the archive. But
   `library.json` lists every platform's builds with their paths, and `library.sig` signs those
   exact bytes, and the reader today refuses an archive whose manifest lists a build that is not
-  there ([reading one](../library-archive.md#reading-one)). So an archive holding one platform's
+  there ([reading one](../developing/formats/library-archive.md#reading-one)). So an archive holding one platform's
   builds cannot be read as the format stands. **Decided by the owner 2026-11-12:** every
   platform's export carries the same manifest and the same `library.sig`, and the reader is changed
   to accept it ([the rule](#decided-by-the-owner-2026-11-12-on-the-archives), question 1). Nothing
@@ -527,7 +527,7 @@ has no field for one, so that case does not arise.
    identity (`library.sig`, the manifest's hash) and locks are unchanged, and nothing new is
    signed: no per-platform manifest, and so no export of its own identity. The same allowance
    holds for any file the manifest's `files` lists that belongs to an absent build. This changed
-   [`docs/library-archive.md`'s reading rules](../library-archive.md#reading-one) (2026-11-12),
+   [`docs/developing/formats/library-archive.md`'s reading rules](../developing/formats/library-archive.md#reading-one) (2026-11-12),
    which until then refused an archive missing a listed build. A package with no builds is
    unaffected.
 2. **The address: a name the project controls, from the start.** Exports are served under
@@ -591,7 +591,7 @@ twice the package.
 A package can also come as a **folder**: the same tree as inside the archive, with
 `library.json`, `library.sig` and every file the manifest lists by hash. It might be on a USB
 drive or a desktop's share. This is a second form of the
-[library archive format](../library-archive.md), not a new format:
+[library archive format](../developing/formats/library-archive.md), not a new format:
 
 - It is checked by the same rules as an archive: the manifest's signature, every path rule,
   the limits, and every file's hash. A file the manifest does not list is refused, as in an
@@ -633,7 +633,7 @@ Sources:
   as a whole archive (one a person downloads by hand is theirs to put there).
 
 Reading an archive extracts every entry into a new folder before installing from it
-([format](../library-archive.md#reading-one)), and that stays so for an `.olib` from a file. From
+([format](../developing/formats/library-archive.md#reading-one)), and that stays so for an `.olib` from a file. From
 a repository (built 2026-11-12, [the format](#pieces-the-format)) a piece is downloaded into the
 data folder, beside the install's folder, hashed as it arrives, and resumed by a range request when
 cut short; a `zip` piece is then unpacked from it entry by entry with miniz's fixed buffers and the
@@ -783,7 +783,7 @@ search:
 
 ### The command
 
-`oscairn publish`, part of the `oscairn` tool ([architecture](../architecture.md#building-and-sharing-plugins)):
+`oscairn publish`, part of the `oscairn` tool ([architecture](../developing/architecture.md#building-and-sharing-plugins)):
 
 1. Packs the release into a library archive, or takes one already made.
 2. Runs the checks below locally, so a publisher sees failures before submitting.
@@ -836,8 +836,8 @@ folder of signed archives into a repository, ready to upload anywhere.
 | Check | What it proves |
 | --- | --- |
 | Schema | The manifest, item documents and type manifests are valid (RFC 0023) |
-| Archive safety | Every rule for reading an untrusted archive ([format](../library-archive.md#reading-one)) |
-| Libraries | No plugin build loads a library from outside the platform's system libraries and its own bundle, read from its Mach-O and ELF files ([rules](../library-archive.md#plugin-packages); built 2026-11-07, `package-repository-index`, `control-libraries`) |
+| Archive safety | Every rule for reading an untrusted archive ([format](../developing/formats/library-archive.md#reading-one)) |
+| Libraries | No plugin build loads a library from outside the platform's system libraries and its own bundle, read from its Mach-O and ELF files ([rules](../developing/formats/library-archive.md#plugin-packages); built 2026-11-07, `package-repository-index`, `control-libraries`) |
 | Signatures | The package signature and every build signature verify with the publisher's key |
 | Publisher | Every release of a package names the same publisher, and no publisher's ID is another's followed by a `.` and more: otherwise the owner of `io.github` could publish a newer `io.github.alice.synth`, signed with its own key, and take the package over |
 | Platforms | Each platform the package claims has its build; a first-party package has one for every supported profile ([RFC 0006](0006-packages-and-portability.md#platform-builds-and-hardware)) |
@@ -1136,7 +1136,7 @@ user removed removed. The image's Licenses screen lists the packages' licenses f
 The starter library of Performances will be a library archive in the same snapshot, installed as
 a locked library like any. Its Performances use FM and Analog, so it needs to say so: a library
 archive cannot declare the packages it depends on today. The smallest addition is specified, not
-built, in [the library archive's package dependencies](../library-archive.md#package-dependencies).
+built, in [the library archive's package dependencies](../developing/formats/library-archive.md#package-dependencies).
 
 ## Finding missing plugins
 
@@ -1154,7 +1154,7 @@ user's explicit action).
 Read in the code on 2026-11-11:
 
 - A document names each plugin by format, ID and version, its path only a hint
-  ([format](../performance-format.md)). A node loads the build at its path hint or the store's
+  ([format](../developing/formats/performance-format.md)). A node loads the build at its path hint or the store's
   build of exactly that version, or (since 2026-11-12) the one bundled with the app, found in its
   plugin folder by format and ID; any other version is not taken. Otherwise it opens as a
   stand-in that keeps its place, ports, parameters and saved state, plays silence and writes the
@@ -1163,7 +1163,7 @@ Read in the code on 2026-11-11:
   reason reads "`<id> <version>` is not here (not installed); its place and saved state are
   kept", or "(version 2.0.0 installed)" when only another version is here.
 - `session.status`'s `failures` lists each failed plugin as `node`, `name` and `reason`, the
-  reason as text ([control protocol](../control-protocol.md)). The desktop's Parts view shows the
+  reason as text ([control protocol](../developing/host/control-protocol.md)). The desktop's Parts view shows the
   first: "`<name>` is silent: `<reason>`" (`hosts/standalone/PartsView.cpp`).
 - `library.install`'s `notes` say, as text, which plugin has no build for this device ("`<name>
   <version>` has no build for this device in the archive", `performance.cpp`).
@@ -1182,7 +1182,7 @@ and plugins by format, and `platforms` for the version as a whole (`facts()` in
 (`repository::Version` in `core/control/include/oscairn/repository.h`). A package's ID is not its
 plugins' IDs: `org.oscairn.splitters` holds `org.oscairn.split` and `org.oscairn.join`, and
 setBfree's package holds its organ at 0.4.4 and its Leslie at 0.2.1
-([plugin packages](../library-archive.md#plugin-packages)). So a lookup by plugin cannot be
+([plugin packages](../developing/formats/library-archive.md#plugin-packages)). So a lookup by plugin cannot be
 answered from today's index.
 
 Each version in the index gains `plugins`, written from its manifest's `plugins`:
@@ -1207,7 +1207,7 @@ Each version in the index gains `plugins`, written from its manifest's `plugins`
   by one publisher, the first to publish it (another publisher's package carrying it is refused,
   as a package keeps its publisher now); and an ID that differs from a published one only in
   letter case is refused, as the plugin store's folders for the two would be one on a
-  case-insensitive file system (as for libraries, [installing one](../library-archive.md#installing-one)).
+  case-insensitive file system (as for libraries, [installing one](../developing/formats/library-archive.md#installing-one)).
   A plugin ID new to a package is already a human review ([proposal](#proposal)).
 - Proposed with it, for [newer versions](#versions), which are offered only with it (decided by
   the owner 2026-11-12): each plugin's `opensStateFrom`, from the manifest, and `checked` when the
@@ -1285,7 +1285,7 @@ listed in the order above.
 
 **Dependencies:** a plugin package's asset libraries, as the index names them
 (`requires.packages`), come from the same repository; `packages.install` does that today
-([asset packages](../library-archive.md#asset-packages)). The offer gives their sizes from the
+([asset packages](../developing/formats/library-archive.md#asset-packages)). The offer gives their sizes from the
 index and says which are installed already.
 
 ### Versions
@@ -1324,9 +1324,9 @@ routes, in terms the documents already use:
 
 1. **The digest matches the lock entry: accepted.** The lock entry for this plugin and this
    platform (`{format, id, version, platform, sha256}`,
-   [Performance format](../performance-format.md)) names the build's digest, the SHA-256 of a file
+   [Performance format](../developing/formats/performance-format.md)) names the build's digest, the SHA-256 of a file
    or, for a bundle, of each file's path and SHA-256 in path order. When the candidate's manifest
-   lists the same digest as the build's `sha256` ([library archive](../library-archive.md)), it is
+   lists the same digest as the build's `sha256` ([library archive](../developing/formats/library-archive.md)), it is
    byte for byte the same build, whoever serves it, and no comparison of publisher keys is needed.
    The digest is compared on the manifest, read before anything is installed. The build's
    signature must still verify, and whether its key is trusted is decided as for any install
@@ -1349,9 +1349,9 @@ second route possible, a lock entry records the key of the publisher who signed 
 now on: provisionally a `signers` list beside `sha256`, each a whole public key in lowercase hex
 as the archive's build signatures give it, written when the Performance is saved with the
 signatures of the build that loaded, and kept for other platforms and stand-ins as `sha256` is. A
-match is any of them. **This is a change to `docs/performance-format.md`'s `lock` entry, to be
+match is any of them. **This is a change to `docs/developing/formats/performance-format.md`'s `lock` entry, to be
 made when this is built, and that file is not changed now;** the Sound's lock is the same
-([format](../performance-format.md)). Formats may break freely before the first public release, so
+([format](../developing/formats/performance-format.md)). Formats may break freely before the first public release, so
 there is no migration: **a lock written before the field exists has no key**, and for it only a
 digest match, or an installed copy's recorded signer (`packages.installed` records the signers of
 the archive it came from), can satisfy the rule; with neither, a build with another digest or no
@@ -1364,16 +1364,16 @@ an older version's state:
   (`core/clap-host/third_party/clap/include/clap/ext/state.h`), and a plugin's version is "an
   arbitrary string" (`clap/plugin.h`).
 - **Oscairn's documents:** no silent upgrades and no untested state conversions
-  ([format](../performance-format.md)). RFC 0006 never picks "an arbitrary newer release"
+  ([format](../developing/formats/performance-format.md)). RFC 0006 never picks "an arbitrary newer release"
   ([state portability](0006-packages-and-portability.md#state-portability-and-format-migration))
   and never upgrades to fill a gap in repair
   ([repairing](0006-packages-and-portability.md#repairing-missing-dependencies-on-offline-instruments)).
 - **Oscairn's own plugins:** their snapshots are versioned (`oscairn-sampler-2`, the sound
   snapshots' draft 4), but until the first public release an incompatible change replaces a
   format outright and old saves are not migrated
-  ([compatibility policy](../developer-guide.md#initial-development-compatibility-policy)).
+  ([compatibility policy](../developing/developer-guide.md#initial-development-compatibility-policy)).
 - **Packages:** the manifest has no field saying which older states a version restores
-  ([format](../library-archive.md)).
+  ([format](../developing/formats/library-archive.md)).
 
 So nothing makes a newer version safe for a saved state, and this design assumes nothing. A newer
 version is offered only where its publisher says so in the signed manifest: each plugin's
@@ -1389,7 +1389,7 @@ before downloading; the device trusts the claim only from the installed archive.
 installs side by side with any other (RFC 0006), and the part moves to it only by RFC 0043's
 explicit **Use 0.4.6** (`parts.useVersion`), which opens the part with it and marks it edited: the
 saved document is unchanged until the user saves, and saving over a locked library item makes a
-new one ([control protocol](../control-protocol.md)). **Decided by the owner 2026-11-12: a newer
+new one ([control protocol](../developing/host/control-protocol.md)). **Decided by the owner 2026-11-12: a newer
 version is offered only when it declares that it opens the older one's state** (`opensStateFrom`),
 never by guessing. Without the claim nothing is offered: the stand-in's line may say that a newer
 version is published and does not say it opens this state, with no button; the Catalog still
@@ -1402,8 +1402,8 @@ The claim's own questions (what it promises, whether CI must check it) are RFC 0
 
 An archive, a Performance or a Sound may name, for each plugin it uses, the repository the plugin
 is published in: its `https://` address and its root key. The field is `pluginRepositories`,
-specified in the [library archive format](../library-archive.md#where-plugins-are-published) and
-the [Performance format](../performance-format.md#where-plugins-are-published); not read by the
+specified in the [library archive format](../developing/formats/library-archive.md#where-plugins-are-published) and
+the [Performance format](../developing/formats/performance-format.md#where-plugins-are-published); not read by the
 engine yet. On a device:
 
 - **The key is the repository, the address only where to look.** A hint whose key is a known
@@ -1639,7 +1639,7 @@ Three of the seven questions this section ended with, and an eighth added the sa
    ([versions](#versions)).
 4. **The lock records the signer's key** beside each entry (provisionally `signers`), so the
    publisher-key route can be checked from the document; planned, not built, a change to
-   `docs/performance-format.md` made when it is built. A lock written before it has no key
+   `docs/developing/formats/performance-format.md` made when it is built. A lock written before it has no key
    ([the rule](#the-same-build-and-the-same-publisher)). This was open question 8.
 
 ### Open questions on finding missing plugins
@@ -2113,7 +2113,7 @@ per platform."
   1. *The manifest:* one manifest for all platforms; the reader accepts an archive without other
      platforms' builds, requires the device's own build and that every present build match its
      digest; identity, `library.sig` and locks unchanged, nothing new signed. A change to
-     `docs/library-archive.md`'s reading rules, made when this is built.
+     `docs/developing/formats/library-archive.md`'s reading rules, made when this is built.
   2. *The address:* under `packages.oscairn.org`, from the start, redirecting to the file.
   3. *Large packages:* no archive over the size limit or with a blob base of its own, and a flag
      in the index (`noExport`, provisional) so the Catalog offers no link that isn't there.
@@ -2130,7 +2130,7 @@ per platform."
      different build) only if signed by the same publisher key as the saved build
      ([the rule](#the-same-build-and-the-same-publisher)).
   3. *The lock records the signer's key* beside each entry from now on (provisionally `signers`);
-     a lock written before has none. A change to `docs/performance-format.md`, made when built.
+     a lock written before has none. A change to `docs/developing/formats/performance-format.md`, made when built.
   4. *Yanked versions:* offered, with a confirmation that the publisher marked the version as not
      recommended; a lock naming a yanked version stays satisfiable.
 

@@ -3,7 +3,7 @@
 Status: proposed, 2026-12-13, from the owner's decisions of that day ([below](#decided-by-the-owner-2026-12-13)); steps
 1 and 4 built ([Progress](#progress)). Tracker: #620.
 Builds on the layout files of [RFC 0048](0048-plugin-sdk.md#layout-files-a-plugins-screen-as-data)
-([format](../layout-file.md)), its focus map and theme tokens ([input](0048-plugin-sdk.md#3-input-on-devices),
+([format](../developing/plugins/layout-file.md)), its focus map and theme tokens ([input](0048-plugin-sdk.md#3-input-on-devices),
 [theming](0048-plugin-sdk.md#theming)) and its UI channel ([section 2](0048-plugin-sdk.md#2-the-ui-to-dsp-channel)),
 the tab family of the Rust UI ([ui/TABS.md](../../ui/TABS.md)), the hints and views of `oscairn.ui`
 ([ui.h](../../core/clap-ext/include/oscairn-clap/ui.h)), the plugin windows of
@@ -36,7 +36,7 @@ Checked when built and tested; the sections below say how.
       workers; live positions through RFC 0048's UI channel (#626)
 - [ ] 7. The same widgets in the DAW plugin and in a plugin's own desktop window (#627)
 - [ ] 8. Plugin developer documentation: the layouts and widgets guide, the porting guide's sections, an
-      example widget, drift tests (#628). Built: [the widgets guide](../layout-widgets.md), the porting guide's
+      example widget, drift tests (#628). Built: [the widgets guide](../developing/plugins/layout-widgets.md), the porting guide's
       "Tabs" and "Custom widgets", the example in the SDK's example instrument (`sdk/rust/examples/sine/Layouts/`),
       the drift test (`ui/src/tests/widget_check.rs`). Left: the SDK template's `Layouts/`
 
@@ -294,7 +294,7 @@ import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 | `values` | `[float]` | each bound parameter's value, normalized 0 to 1 in `parameters` order |
 | `texts` | `[string]` | each one's value text, as the plugin writes it (`params.text`) |
 | `steps` | `[int]` | each one's step count (0: continuous), so a widget can snap |
-| `waiting` | `[float]` | where a physical control that has not picked the value up sits, or -1 (the hollow handle, [layout-file.md](../layout-file.md#a-physical-control-waiting-to-take-over)) |
+| `waiting` | `[float]` | where a physical control that has not picked the value up sits, or -1 (the hollow handle, [layout-file.md](../developing/plugins/layout-file.md#a-physical-control-waiting-to-take-over)) |
 | `data` | `[[float]]` | each `data` feed's latest numbers ([below](#data-from-the-plugin)) |
 | `focused` | `int` | the focus stop the cursor is on, or -1 |
 | `selected` | `int` | the entry chosen of the selection the widget shares, from 0, or -1 (#716) |
@@ -324,7 +324,7 @@ focus, activate, adjust.
 
 - The dial and the left screen knob move the page's cursor through the page's tiles and, inside a widget,
   through its stops in the order the widget lists them; the right screen knob changes the stop's value. That is
-  the generated editor's own split ([the generated parameter page](../plugin-porting.md#the-generated-editor)).
+  the generated editor's own split ([the generated parameter page](../developing/plugins/plugin-porting.md#the-generated-editor)).
 - The host draws the border cursor around the stop's rectangle, in the tab family's one cursor style, so a
   widget never draws a cursor of its own (it may still highlight the focused part, from `focused`).
 - A widget with no stops is one stop: its whole rectangle, with `adjust` going to its first bound parameter.
@@ -523,7 +523,7 @@ Enforced in two places:
     is its fallback, for the rest of the session; so is a widget that has more than 1,000 elements, repeated ones
     counted, or takes more than 33 ms for a frame at the size it is drawn (Part Edit's pane), in its trial after the
     compile (every input given) or later while it is drawn (its watch) (the owner, 2026-12-15). The page says why,
-    calmly, where its message goes ([loading, not alarm](../design-language.md)). A repeater over a count must
+    calmly, where its message goes ([loading, not alarm](../developing/host/design-language.md)). A repeater over a count must
     count a written number of at most 1,000, so no count is instantiated before it is refused; one over an array is
     counted as it is made;
   - the arrays the host passes are bounded by the contract (64 parameters, 4,096 floats a feed), so a
@@ -642,7 +642,7 @@ definition, and the cache of 8 bounds what is held (about 11 MB on the unit) as 
   tests, and the widgets of the plugins in the official repository), and the installed widgets are checked
   again on first use after the shell's Slint changed.
 - A plugin version that changes a widget is a new plugin version ([plugin versions move with every binary
-  change](../plugin-porting.md#packages-and-signing)); widget files live in the build, so they move with it.
+  change](../developing/plugins/plugin-porting.md#packages-and-signing)); widget files live in the build, so they move with it.
 
 ### Packaging
 
@@ -657,7 +657,7 @@ nothing. No new part kind. RFC 0050's limits and path rules apply, and the widge
 
 ### The layout check
 
-`core/control/src/layout.cpp` (`oscairn::layoutError`) and `docs/layout-file.schema.json` learn version 2 (the `tabs`
+`core/control/src/layout.cpp` (`oscairn::layoutError`) and `docs/developing/plugins/layout-file.schema.json` learn version 2 (the `tabs`
 block and nested pages came first, in step 3, #623; step 5 adds the rest): the
 `widget` element (its fields, its parameter references, a required `fallback` checked as an element, `source`
 under its own layout folder's `widgets/`, `api` a whole number) and the `tabs` block (levels, placements, nesting). `layout.cpp` does
@@ -711,12 +711,12 @@ three, and the interpreter's file loader in the DAW's process, which must not re
 
 Written for plugin developers, not for the host's contributors, kept current with each step:
 
-- **`docs/plugin-porting.md`**: its "Layout files" section gets "Tabs" (the host places them; the `tabs` block)
+- **`docs/developing/plugins/plugin-porting.md`**: its "Layout files" section gets "Tabs" (the host places them; the `tabs` block)
   and "Custom widgets" (when to write one, when to use a vocabulary element, when the plugin's own window), each
   a short summary that links to the guide below. "The plugin's window" says it is the escape hatch.
-- **`docs/layout-file.md`**: the format reference gains the `widget` element, the `tabs` block, version 2 and the
+- **`docs/developing/plugins/layout-file.md`**: the format reference gains the `widget` element, the `tabs` block, version 2 and the
   check's new refusals. The schema stays its machine-readable twin.
-- **A new guide, `docs/layout-widgets.md`**: "Writing a widget". The contract (in, out, stops, version), the
+- **A new guide, `docs/developing/plugins/layout-widgets.md`**: "Writing a widget". The contract (in, out, stops, version), the
   `@oscairn` library and `Theme`, data feeds and live positions, the allow list and limits, testing a widget with
   `oscairn-plugin-check` and on the desktop before the device, a checklist (stops cover every bound parameter,
   labels on every stop, theme colors, a fallback that makes sense, meaning not by color alone), and the

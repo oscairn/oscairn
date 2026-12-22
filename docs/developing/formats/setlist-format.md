@@ -1,10 +1,10 @@
 # Setlist format, version 2
 
 A setlist is a library item, of the item type `oscairn.setlist`
-([RFC 0023](rfcs/0023-item-types.md)): named pages, in order, each an ordered list of slots, and
-each slot a Performance by its library ID ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)).
+([RFC 0023](../../rfcs/0023-item-types.md)): named pages, in order, each an ordered list of slots, and
+each slot a Performance by its library ID ([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md)).
 The Setlist app reads and writes setlists through the library (`setlists.get`, `setlists.save`,
-[control protocol](control-protocol.md#setlists)); the engine never plays one by itself.
+[control protocol](../host/control-protocol.md#setlists)); the engine never plays one by itself.
 
 ## Where it is
 
@@ -86,5 +86,5 @@ entry a slot with no label. The converted setlist is a new library item with a n
 file is removed. A file that cannot be read is left where it is and said on the engine's standard
 error.
 
-Multi-device setlists ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md)) may replace
+Multi-device setlists ([RFC 0012](../../rfcs/0012-sync-external-midi-and-multi-device.md)) may replace
 this format.

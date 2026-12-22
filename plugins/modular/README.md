@@ -1,7 +1,7 @@
 # Modular
 
 chillbeast's *Modular* instrument engine from his KICK firmware fork, wrapped as an Oscairn
-CLAP instrument. See the [evaluation](../../docs/modular-engine-evaluation.md).
+CLAP instrument. See the [evaluation](../../docs/developing/plugins/modular-engine-evaluation.md).
 
 ## Upstream
 

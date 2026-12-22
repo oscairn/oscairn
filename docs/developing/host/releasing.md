@@ -33,7 +33,7 @@ any other build says it is a development build.
    ```
 
    The tag must be `v` and the version, or the workflow stops.
-3. Run [the Release workflow](../.github/workflows/release.yml) with `publish` on and that tag
+3. Run [the Release workflow](../../../.github/workflows/release.yml) with `publish` on and that tag
    ([below](#run-the-release-workflow)). It builds the tag's own commit, and attaches the files and
    their sums to a **draft** release for the tag (marked a pre-release when the version has a label),
    with notes generated from the commits since the last release; nothing publishes it.
@@ -211,7 +211,7 @@ to `ui/` alone runs it and skips the C++ builds, and a change to the C++ alone s
 
 ## The FANTOM-0 bundle
 
-The `fantom-0` job runs `os/fantom-bundle.sh` ([the bundle](fantom-0.md#running-in-a-chroot-on-rolands-linux)):
+The `fantom-0` job runs `os/fantom-bundle.sh` ([the bundle](../../fantom-0.md#running-in-a-chroot-on-rolands-linux)):
 Buildroot 2026.08.1 in the builder container (`os/docker/Dockerfile`, built on the runner each time),
 in a folder (`OSCAIRN_OS_VOLUME` as a path, in place of the Docker volume `os/build.sh` uses by default).
 The result is the root filesystem tarball, the one copied to the unit by USB memory and unpacked there.
@@ -397,12 +397,12 @@ Try one as the macOS first run above: unpacked in a scratch folder, with `HOME`,
 ## Preinstalled packages
 
 A release ships Oscairn's own published packages, which the engine installs at its first start
-on each data folder ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
-[`tools/preinstalled.txt`](../tools/preinstalled.txt) lists them, each a package ID and version
+on each data folder ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
+[`tools/preinstalled.txt`](../../../tools/preinstalled.txt) lists them, each a package ID and version
 at https://packages.oscairn.org; change it in a commit of its own, to the newest stable versions,
-before tagging. The release script runs [`tools/preinstall-fetch.py`](../tools/preinstall-fetch.py),
+before tagging. The release script runs [`tools/preinstall-fetch.py`](../../../tools/preinstall-fetch.py),
 which downloads the official repository's signed root and index and the listed packages' pieces
-for the platform ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#pieces-the-format))
+for the platform ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#pieces-the-format))
 into `Oscairn.app/Contents/Resources/Preinstalled` as a repository snapshot, and fails the release
 when anything does not verify: the root against the official root key, the index and each piece
 by hash, every signature in the archive the pieces make for the platform by the publisher key
@@ -416,7 +416,7 @@ python3 -I tools/preinstall-fetch.py --oscairn-sign build/package-cargo/release/
 ```
 
 Once the official repository is rebuilt with packages with parts (its index version 2,
-[RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)), the snapshot holds each package's manifest,
+[RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md)), the snapshot holds each package's manifest,
 signature, and the listings and blobs of every part but other platforms' builds, checked with the Rust
 `oscairn-sign` (`--oscairn-sign build/package-cargo/release/oscairn-sign`), which reads that format.
 
@@ -458,7 +458,7 @@ its source's address and revision, which `SOURCE.txt` points to; under the GPL t
 directions to the source the license asks for, so a package's source repository must stay
 available as long as the release is offered. The LV2 host (jalv's ISC) is not in the macOS
 app or the Linux tarball. The tarball's `Licenses/` is made by the same
-[`tools/release-licenses.sh`](../tools/release-licenses.sh). When Modular links another JUCE module, check `JUCE.spdx.json` for what it vendors
+[`tools/release-licenses.sh`](../../../tools/release-licenses.sh). When Modular links another JUCE module, check `JUCE.spdx.json` for what it vendors
 and add those notices to the script.
 
 `SOURCE.txt` points at the commit on GitHub, so a dmg is only complete once its commit is

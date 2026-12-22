@@ -4,11 +4,11 @@ How Oscairn gets from nothing to the [architecture](architecture.md): the smalle
 that each produce something that runs. The early phases ran on a desktop; a Roland FANTOM-07 is the one hardware
 target tried so far ([Phase 4](#phase-4-hardware-started)).
 
-The [RFCs](rfcs/README.md) and their Progress lists are the finer record of each step.
+The [RFCs](../rfcs/README.md) and their Progress lists are the finer record of each step.
 
 A checked box is built and tested; an unchecked one is still to do, with what is already done
 said beside it. A box is checked in the change that builds it, together with the
-**Progress** list of its RFC ([RFCs](rfcs/README.md)).
+**Progress** list of its RFC ([RFCs](../rfcs/README.md)).
 
 Initial development has [no backward-compatibility obligation](developer-guide.md#initial-development-compatibility-policy)
 for earlier Oscairn builds. Replace obsolete structures and recreate development fixtures;
@@ -33,10 +33,10 @@ covers the core, so Oscairn has its own:
   (the JUCE session, touchscreen panel, player and audio-device benchmark that came with it
   were removed as unused on 2026-11-12);
 - [x] AGPL-3.0-or-later, with plugin loading as the license boundary
-  ([RFC 0001](rfcs/0001-license.md)).
+  ([RFC 0001](../rfcs/0001-license.md)).
 
-The control API uses JSON-RPC over a local socket ([RFC 0003](rfcs/0003-control-api.md)).
-The UI toolkit on devices is proposed in [RFC 0019](rfcs/0019-adaptive-ui.md#toolkit): JUCE for
+The control API uses JSON-RPC over a local socket ([RFC 0003](../rfcs/0003-control-api.md)).
+The UI toolkit on devices is proposed in [RFC 0019](../rfcs/0019-adaptive-ui.md#toolkit): JUCE for
 the desktop and touch panels, chosen later for small screens.
 
 ## Phase 2: headless core on the desktop (milestone met)
@@ -47,16 +47,16 @@ in sync with MIDI clock, and renders an identical file in CI on every run.
 - [x] realtime graph with lock-free live editing; CLAP hosting; sample-accurate event routing;
 - [x] transport with its own tempo or an external MIDI clock;
 - [x] the core as a library that does not own the audio device or the process;
-- [x] parameter events between plugins ([RFC 0002](rfcs/0002-param-target.md));
+- [x] parameter events between plugins ([RFC 0002](../rfcs/0002-param-target.md));
 - [x] offline renderer, and CI on Linux and macOS with a ThreadSanitizer run;
-- [ ] the hardware-services interface ([RFC 0004](rfcs/0004-hardware-services.md)); step 1 built:
+- [ ] the hardware-services interface ([RFC 0004](../rfcs/0004-hardware-services.md)); step 1 built:
   capability, clock and event contracts, the CPU-only and simulated services, and the draft
-  `oscairn.hardware` extension ([status](rfcs/0004-hardware-services.md#step-1-status));
+  `oscairn.hardware` extension ([status](../rfcs/0004-hardware-services.md#step-1-status));
 - [x] file formats and a library index: Performances, Sounds and the library
-  ([RFC 0021](rfcs/0021-sounds-performances-and-library.md)); packages and Projects remain
+  ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md)); packages and Projects remain
   (Phase 5);
 - [ ] the complete control API: transport, engine and UI separation done (Phase 3); the OS
-  services split and the OSC bridge remain ([RFC 0003](rfcs/0003-control-api.md#progress));
+  services split and the OSC bridge remain ([RFC 0003](../rfcs/0003-control-api.md#progress));
 - [ ] CPU and deadline measurements.
 
 ## Phase 3: first sequencer and first workflow (milestone met; one check open)
@@ -65,7 +65,7 @@ Goal: something new running "on the device" before anyone has the device.
 
 - [x] a two-track sequencer with editable A/B patterns, independent 1–16-step lengths, MIDI
   channels, mutes and lock lanes; exact bar-boundary launches, KICK controls and Performance
-  save/reopen. [Listening checks remain queued](listening-tests.md);
+  save/reopen;
 - [x] a desktop app (JUCE) with live audio, MIDI input, a Groovebox screen for editing the
   pattern (removed, #358), and panel layouts described in data: a desktop window, the KICK's panel, and a
   concept keyboard.
@@ -84,7 +84,7 @@ Goal: something new running "on the device" before anyone has the device.
   Jacob confirmed SMK37 notes, pressure response and PLAY/STOP on October 28, 2026.
 - [x] optional LV2 hosting through Lilv: mixed CLAP/LV2 graphs, sample-timed control ports,
   MIDI/pressure translation and time atoms, with fixture and upstream-example tests.
-- [x] [LV2 prior-art audit](../core/lv2-host/AUDIT.md) against Jalv, MOD mod-host, Carla and
+- [x] [LV2 prior-art audit](../../core/lv2-host/AUDIT.md) against Jalv, MOD mod-host, Carla and
   Ardour, with contract/recovery fixes, regression tests and source credits.
 - [x] LV2 Worker scheduling adapted from Jalv, with bounded queues, draining teardown,
   synchronous offline work and independent upstream sampler Worker tests.
@@ -98,11 +98,11 @@ Goal: something new running "on the device" before anyone has the device.
   CLAP/LV2 routing are tested; the desktop's default stereo workflow is preserved.
 - [x] initial native sound contexts in the Basic Synth: prepared patches, independent channel
   selection, held-voice preservation, note-ID/FIFO ownership, sustain and safe retirement;
-  typed/JSON/remote controls and concurrent reference-audio tests ([RFC 0005](rfcs/0005-sound-contexts.md)).
+  typed/JSON/remote controls and concurrent reference-audio tests ([RFC 0005](../rfcs/0005-sound-contexts.md)).
 - [x] native sounds from a plugin's CLAP presets (draft 5): presets published through CLAP preset
   discovery, indexed at scan in their own process and within limits, prepared as native contexts
   with the SDK's helpers, the Basic Synth's factory presets, listed in the desktop sound picker
-  ([RFC 0005](rfcs/0005-sound-contexts.md#presets)).
+  ([RFC 0005](../rfcs/0005-sound-contexts.md#presets)).
 
 - [x] prepared-instance switching for ordinary CLAP/LV2 instruments: defaults, state/preset
   preparation, independent channel parts, held-note ownership and explicit tail retirement;
@@ -125,12 +125,12 @@ Goal: something new running "on the device" before anyone has the device.
   generic parameters/presets and atomic instrument/effect replacement. Failed loads preserve
   the working graph; compatible main buses remap, ambiguous buses and parameter mappings
   require explicit edits. The first UI exposes the demo instrument/effect slots.
-- [x] shared [design language and installable themes](design-language.md): semantic colors,
+- [x] shared [design language and installable themes](host/design-language.md): semantic colors,
   typography and control styling across layouts, browser and generated editors; built-in
   Dark/Light shipped as replaceable theme folders with the bundled Inter font, validated
   theme-folder installation and per-device selection shared across UI processes.
   Theme changes do not touch audio or routing.
-- [x] Oscairn's [mark](../branding/README.md) in the app (the bundle's icon, Home's header) and
+- [x] Oscairn's [mark](../../branding/README.md) in the app (the bundle's icon, Home's header) and
   a splash screen while the engine starts, which a theme may change (theme format 7), so a
   product can brand its start-up
 
@@ -139,19 +139,19 @@ new core, from a UI that talks to it only through the control API.
 
 **Milestone met** (October 31, 2026): the two-track sequencer, the Groovebox screen and the
 KICK layout drive a separate engine process only through the control API; Jacob checked
-notes, pressure and PLAY/STOP on October 28 and listened to the sequencer on October 30
-([results](listening-tests.md)). One check is open: holding a pad while switching tracks.
+notes, pressure and PLAY/STOP on October 28 and listened to the sequencer on October 30.
+One check is open: holding a pad while switching tracks.
 The work still open moved to [Phase 3b](#phase-3b-performance-instrument-in-progress).
 
-- [ ] holding a pad while switching tracks, checked by listening ([listening tests](listening-tests.md))
+- [ ] holding a pad while switching tracks, checked by listening
 
 ### Finished in the build order
 
 - [x] **Native effect contexts and per-sound audio — implemented foundation:** Delay contexts,
   Basic Synth output buses and typed/JSON/remote controls now pass independent-reference,
-  lifetime, tail and resource tests ([RFC 0007](rfcs/0007-effect-contexts.md)). Explicit
+  lifetime, tail and resource tests ([RFC 0007](../rfcs/0007-effect-contexts.md)). Explicit
   routing preserves outgoing voices/chains; automatic chain management remains future work.
-- [x] **Minimal save/reopen — implemented:** [versioned JSON Performance folders](performance-format.md)
+- [x] **Minimal save/reopen — implemented:** [versioned JSON Performance folders](formats/performance-format.md)
   retain graph, all prepared sounds, shared effect state, assets and mappings. Restore
   validates a replacement before publication. A missing dependency preserves the current
   graph and original folder; opening unresolved nodes as disabled placeholders, archive
@@ -159,11 +159,11 @@ The work still open moved to [Phase 3b](#phase-3b-performance-instrument-in-prog
   plugin/assets, save failure and render/state comparisons are tested.
 - [x] **Two tracks and A/B patterns — implemented:** independent lengths, channels and mutes,
   bar-boundary launches, per-track sound selection and full parameter persistence.
-  Automated timing/roundtrip tests pass; Jacob listened on October 30, 2026
-  ([results](listening-tests.md)); holding a pad while switching tracks remains untested.
+  Automated timing/roundtrip tests pass; Jacob listened on October 30, 2026;
+  holding a pad while switching tracks remains untested.
 - [x] **Sound assets as dependencies — steps 1–2 implemented:** asset store, registered
   folders, the `oscairn.assets` contract and Performance preflight
-  ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md#implementation-status)).
+  ([RFC 0009](../rfcs/0009-sound-assets-and-dependencies.md#implementation-status)).
 - [x] **CI failing since worker step 2 — fixed:** GitHub Actions failed on every push since "Run
   plugins in worker processes" (October 30, 2026); all three jobs pass again from run
   41152651659 (October 31). The causes:
@@ -197,34 +197,34 @@ Decided 2026-11-08, from what the milestone test found:
 
 - A scene's Store, Rename, Scope and Transition are in one **Edit…** menu for the selected
   scene, and the scenes have a row of their own on the Parts list; a scene button is still one
-  tap ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#scenes-status)).
+  tap ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#scenes-status)).
 - Switching scenes and moving controls stay outside undo; Undo names the edit it would take
-  back, on its button too ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#undo-status)).
+  back, on its button too ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#undo-status)).
 - A new control target maps the control's whole travel through its own range and curve, 0 to
   1 by default; adding it can move its parameter, as modulation does, and its editor sets
   either end to the parameter's present value
-  ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
+  ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 - Notes held when a plugin's worker crashes are not replayed after its restart
-  ([RFC 0010](rfcs/0010-plugin-worker-isolation.md#failure-handling)).
+  ([RFC 0010](../rfcs/0010-plugin-worker-isolation.md#failure-handling)).
 
 ### Next build and test order
 
-1. **Performance UI** ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#progress))
+1. **Performance UI** ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#progress))
    - [x] step 1: wire ownership, parts, implicit Mixes and port-level routes with channel
      rules, saved in the Performance format (now version 7) and in the control protocol
-     ([status](rfcs/0011-performance-ui-and-editors.md#step-1-status))
+     ([status](../rfcs/0011-performance-ui-and-editors.md#step-1-status))
    - [x] step 2: zones, shared buses, the desktop's Parts and Part views, scenes
    - [x] step 3: splits (lanes with zones and a Mix, joining after) in the model, protocol and
      Part page, including left/right, mid/side and band splits through the bundled Split and
      Join plugins; the Mixer with part solo and meters
-     ([status](rfcs/0011-performance-ui-and-editors.md#step-3-status))
-   - [x] undo for every edit ([status](rfcs/0011-performance-ui-and-editors.md#undo-status));
+     ([status](../rfcs/0011-performance-ui-and-editors.md#step-3-status))
+   - [x] undo for every edit ([status](../rfcs/0011-performance-ui-and-editors.md#undo-status));
      preset and state loads remain
    - [x] step 4: the Routing view on the desktop, laid out by signal flow so no wire passes
      under a box, with parts collapsed (expandable in place), focus on what is chosen, a line
      per channel on audio wires and wire meters
-     ([status](rfcs/0011-performance-ui-and-editors.md#step-4-status))
-   - [ ] the adaptive UI ([RFC 0019](rfcs/0019-adaptive-ui.md#progress)): view models drawn
+     ([status](../rfcs/0011-performance-ui-and-editors.md#step-4-status))
+   - [ ] the adaptive UI ([RFC 0019](../rfcs/0019-adaptive-ui.md#progress)): view models drawn
      for the desktop and the device panel (done), a desktop shell like Gig Performer's with a
      keyboard-and-mouse or touch input mode (started), described plugin editors covering
      step 5's knob pages (done for every plugin's parameters on Desktop, Panel and the
@@ -233,26 +233,26 @@ Decided 2026-11-08, from what the milestone test found:
      operator views, drawn and edited on Desktop and Panel; the engines' declarations remain),
      and Panel screens of any size and density: profiles give a screen's diagonal, the UI scales
      so a touch target is at least 6.5 mm, and screen layouts reflow to fill each screen
-     ([status](rfcs/0019-adaptive-ui.md#screens-of-any-size); the Mixer, Routing and Controls
+     ([status](../rfcs/0019-adaptive-ui.md#screens-of-any-size); the Mixer, Routing and Controls
      pages' touch sizes remain)
    - [ ] plugin windows (built on macOS: a worker shows the plugin's own window beside the app's,
-     [RFC 0019 step 4](rfcs/0019-adaptive-ui.md#step-4-status); editing it while audio plays
+     [RFC 0019 step 4](../rfcs/0019-adaptive-ui.md#step-4-status); editing it while audio plays
      not yet checked), then step 6's physical controls (default layers, banks as wide as
      each control group of the device's profile, overrides saved in the Performance format
      (now version 9) and learn on a panel's knobs done; external MIDI controllers' groups,
      default targets per group and a Sound's own assignments, the mod wheel's among them, done;
      roles declared in `oscairn.ui` (or from names) filling the role banks, and screen knobs
      following the editor page shown, done;
-     [status](rfcs/0011-performance-ui-and-editors.md#step-6-status))
-   - [x] Play, the Performance app's first view ([status](rfcs/0011-performance-ui-and-editors.md#play-status))
-   - [ ] the UI in Rust, replacing the JUCE app's screens one at a time ([Rust UI](rust-ui.md)): the
+     [status](../rfcs/0011-performance-ui-and-editors.md#step-6-status))
+   - [x] Play, the Performance app's first view ([status](../rfcs/0011-performance-ui-and-editors.md#play-status))
+   - [ ] the UI in Rust, replacing the JUCE app's screens one at a time ([Rust UI](host/rust-ui.md)): the
      default interface since 2026-11-25, on the FANTOM bundle (a screen without `"ui"` is rust) and
      in the desktop app (it starts `oscairn-ui` against its engine); the Recorder is the Rust UI's
      app too (Home's Recordings tile opens it, no JUCE handover)
      - [x] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): imx8mm-evk's and
        qemu-aarch64's `oscairn-session` (board/common/session) starts the Rust UI on KMS, as the
        FANTOM bundle's does; kick, ignite and modx-m have no image yet
-     - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):
+     - [ ] the desktop's window structure and the rest of [Desktop: still to do](host/rust-ui.md#desktop-still-to-do):
        separate windows where the JUCE app opens them, resizable and responsive; plugin editor
        windows; one app, not two processes; native scaling checked on Retina and non-Retina
        displays; menus; file dialogs; drag and drop; keyboard shortcuts; the audio and MIDI device
@@ -264,81 +264,81 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] the full scene model: blocks and wires enabled per scene, and what each scene saves
      (plugins and wires switched off and on, seamlessly, scenes recording all of it with a
      scope, and the desktop's controls for it, done
-     ([status](rfcs/0011-performance-ui-and-editors.md#scenes-status)); transitions (a glide per
+     ([status](../rfcs/0011-performance-ui-and-editors.md#scenes-status)); transitions (a glide per
      scene along a curve, launching on the beat or bar, a control morphing between scenes) and
      the mappings' scenes as one table done);
      seamless on the engine's draining and retiring (notes held on a disabled block play on
      until released, its tail rings out). Scene changes today set levels, mutes and values without
      rebuilding, so held notes and tails already carry on
-     ([RFC 0011](rfcs/0011-performance-ui-and-editors.md))
+     ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md))
    - [x] plugins as control sources: a plugin's param-target lane drives a control, its tree
      flattened into the graph at commit so the lane's events reach every target at their sample
-     ([RFC 0002](rfcs/0002-param-target.md#lanes-driving-controls)); a first-party LFO
-     ([plugins](../plugins/README.md#lfo)); control lines in the Routing view, in a color of
-     their own ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-4-status)); the LFO
+     ([RFC 0002](../rfcs/0002-param-target.md#lanes-driving-controls)); a first-party LFO
+     ([plugins](../../plugins/README.md#lfo)); control lines in the Routing view, in a color of
+     their own ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#step-4-status)); the LFO
      reaches 1,357 Hz, its points closer at high rates; every relative target is CLAP
      modulation however its control is driven, the summed value only on a parameter that takes
-     none ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)); control lines
+     none ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#the-control-tree)); control lines
      routed around the boxes
    - [ ] audio-rate modulation: a modulation port or sidechain carrying an audio-rate signal
      from a modulator to a target, for FM and the like, which parameter events cannot carry (a
      target holds each point until the next, or reads them once per block)
-2. **Native sample patches** ([sample players and formats](sample-players-and-formats.md),
-   [ESP notes](yamaha-esp-samples-research.md)). The Legacy Sampler lives in its own
+2. **Native sample patches** ([sample players and formats](plugins/sample-players-and-formats.md),
+   [ESP notes](../devices/yamaha-montage-modx-m.md)). The Legacy Sampler lives in its own
    repository, [oscairn/legacy-sampler](https://github.com/oscairn/legacy-sampler), since October 31, 2026
    (like the FM and analog engines' forks), fetched at a pinned commit for the tests only. Since
    November 6, 2026 it is deprecated and no longer bundled with the desktop app or the OS image;
    it can be built from its repository and installed by hand.
    - [x] first slice: one-region SFZ patches over preloaded WAV with shared PCM, held-note
      ownership, desktop import and samples saved as Performance dependencies
-     ([RFC 0008 step 2](rfcs/0008-sfz-native-samples-and-conversion.md#step-2-status)),
+     ([RFC 0008 step 2](../rfcs/0008-sfz-native-samples-and-conversion.md#step-2-status)),
      including a reproducible liquidsfz cache-sharing probe; Jacob listened on October 30, 2026
    - [ ] multisample, FLAC and streaming for large pianos, reusing sfizz/liquidsfz parsing
      where it separates cleanly. Extend SFZ only for demonstrated gaps; SoundFont remains a
      separate engine candidate.
    - [ ] an engine that can do everything an AWM2 Part can (decided by Jacob, October 30,
-     2026; [RFC 0013](rfcs/0013-awm2-class-sample-engine.md), in progress), specified from
+     2026; [RFC 0013](../rfcs/0013-awm2-class-sample-engine.md), in progress), specified from
      Yamaha's documentation and black-box measurements, with no Yamaha code; Yamaha
      waveforms imported from the user's own installation, never included. Order:
      multisample (RFC 0008 step 3), the measurement harness and AEG tables, elements and XA
      Control, filters and FEG, PEG and LFOs, Drum Parts, then full converter coverage.
    - [ ] the other MODX M engines on the same rules: an 8-operator FM engine starting from
-     MSFA ([RFC 0014](rfcs/0014-fm-engine.md)), an analog-modeling engine
-     ([RFC 0015](rfcs/0015-analog-modeling-engine.md)) and effects covering every MODX M
-     effect type, its slots mapped onto ordinary parts and buses ([RFC 0016](rfcs/0016-effects-suite.md)), all proposed
-3. **Plugin worker isolation** ([RFC 0010](rfcs/0010-plugin-worker-isolation.md#progress)):
+     MSFA ([RFC 0014](../rfcs/0014-fm-engine.md)), an analog-modeling engine
+     ([RFC 0015](../rfcs/0015-analog-modeling-engine.md)) and effects covering every MODX M
+     effect type, its slots mapped onto ordinary parts and buses ([RFC 0016](../rfcs/0016-effects-suite.md)), all proposed
+3. **Plugin worker isolation** ([RFC 0010](../rfcs/0010-plugin-worker-isolation.md#progress)):
    plugins in supervised worker processes, so a crash, hang or overrun silences only its own
    node and the plugin recovers. Moved here from Phase 5 on October 30, 2026, ahead of Phase 4
    hardware work and further third-party plugin features.
    - [x] step 1: hand-off measured on macOS
-     ([results](rfcs/0010-plugin-worker-isolation.md#step-1-measurements))
+     ([results](../rfcs/0010-plugin-worker-isolation.md#step-1-measurements))
    - [x] step 2: one plugin per worker with identical rendering
-     ([status](rfcs/0010-plugin-worker-isolation.md#step-2-status))
+     ([status](../rfcs/0010-plugin-worker-isolation.md#step-2-status))
    - [x] step 3: crashes, hangs and overruns contained to their node, on macOS
-     ([status](rfcs/0010-plugin-worker-isolation.md#step-3-status))
+     ([status](../rfcs/0010-plugin-worker-isolation.md#step-3-status))
    - [x] step 4: a failed plugin restarted with its prepared sounds' state and parameters
-     ([status](rfcs/0010-plugin-worker-isolation.md#step-4-status))
+     ([status](../rfcs/0010-plugin-worker-isolation.md#step-4-status))
    - [x] step 5: native engines (Basic Synth, Legacy Sampler, Delay with its effect contexts) in
      workers, with sound assets across the boundary and a placement policy with per-plugin
-     overrides ([status](rfcs/0010-plugin-worker-isolation.md#step-5-status))
+     overrides ([status](../rfcs/0010-plugin-worker-isolation.md#step-5-status))
    - [ ] step 6: memory and CPU limits, sandboxing (limits done, with CPU time and memory per
      worker in `session.status`; sandboxing not started)
-     ([status](rfcs/0010-plugin-worker-isolation.md#step-6-status))
+     ([status](../rfcs/0010-plugin-worker-isolation.md#step-6-status))
    - [ ] step 7: LV2 in workers
    - [ ] measurements on native Linux and the target; workers by default in the app (workers
-     by default done: [status](rfcs/0010-plugin-worker-isolation.md#workers-in-the-desktop-app),
+     by default done: [status](../rfcs/0010-plugin-worker-isolation.md#workers-in-the-desktop-app),
      `OSCAIRN_PLUGIN_WORKER=` turns them off; Linux arm64 measured only in a VM,
-     [results](rfcs/0010-plugin-worker-isolation.md#step-1-measurements))
+     [results](../rfcs/0010-plugin-worker-isolation.md#step-1-measurements))
    - [x] workers reporting CLAP sleep, so a seamless change can retire a plugin in a worker as
      soon as it is done, not after a silence window
-   - [ ] parallel graph rendering ([RFC 0034](rfcs/0034-parallel-graph-rendering.md#progress)):
+   - [ ] parallel graph rendering ([RFC 0034](../rfcs/0034-parallel-graph-rendering.md#progress)):
      independent parts render at the same time, plugins in workers each in its own process and
      the engine's on real-time helper threads, sample for sample as serial rendering
      - [x] waves, with plugins in workers in parallel
      - [x] audio helpers for plugins in the engine's process
      - [ ] measured on the target
    - [ ] audio scheduling and placement on small devices
-     ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#progress), accepted 2026-11-13 but for decision 6):
+     ([RFC 0045](../rfcs/0045-audio-scheduling-on-small-devices.md#progress), accepted 2026-11-13 but for decision 6):
      a missed worker block that no longer ends the part's notes, an allowance from the block's
      deadline, the display off the audio cores, one block of latency for a heavy part only, and
      share by default, split under load
@@ -349,7 +349,7 @@ Decided 2026-11-08, from what the milestone test found:
        callback's deadline
      - [ ] the miss policy, core placement, automatic latency, splitting
        under load, readiness and the timing report
-4. **Sequencers** ([the comparison](sequencer-evaluation.md) of the KICK firmware's sequencer
+4. **Sequencers** ([the comparison](plugins/sequencer-evaluation.md) of the KICK firmware's sequencer
    with chillbeast's work, zynseq and hosted plugins)
    - [x] the evaluation, recommending the KICK model and workflow with sample-accurate
      playback rewritten in an Oscairn plugin
@@ -357,25 +357,25 @@ Decided 2026-11-08, from what the milestone test found:
      and launcher-style patterns and scenes), settled on or combined later
    - [ ] swing and further sequencer workflow, following that choice
    - [ ] keep the shared theme and generated-editor contract current as screens are added
-5. **Modular instrument** ([plugins/modular](../plugins/modular/README.md))
+5. **Modular instrument** ([plugins/modular](../../plugins/modular/README.md))
    - [x] chillbeast's engine with its history, wrapped as a CLAP instrument with factory
      presets and bundled in the desktop app; playable
    - [ ] the patch editor
    - [ ] the upstream sample-grid fix
    - [ ] native sound contexts
-6. **Voice budget** ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md#progress)): stealing
+6. **Voice budget** ([RFC 0018](../rfcs/0018-voice-budget-and-stealing.md#progress)): stealing
    the least audible notes across parts, fading them first, with per-part note limits,
    reserves and priority; later, plugins that opt in steal their own voices.
    - [x] a choke fades a voice over 3 ms in the SDK helper (Basic Synth and Legacy Sampler);
      per-note volume; the host's 5 ms volume fade before it chokes a stolen note
    - [x] per-part note limits that steal released notes first and spare the bass and melody
-     ([step 2](rfcs/0018-voice-budget-and-stealing.md#step-2-status))
+     ([step 2](../rfcs/0018-voice-budget-and-stealing.md#step-2-status))
    - [x] reserves and priority per part, and one note count across a part's lanes
    - [x] step 3's shared budget: stealing across parts by measured cost at note-on, counted on the Parts list (the device gate unverified)
    - [x] step 4's extension for plugins that steal their own voices (`oscairn.voice-budget/draft-1`, the Basic Synth; the AWM2-class gate not yet; the deprecated Legacy Sampler won't get it)
 7. **Sounds, Performances and the library**
-   ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#progress)) and apps that ask each
-   other for them ([RFC 0022](rfcs/0022-apps-and-requests.md#progress))
+   ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#progress)) and apps that ask each
+   other for them ([RFC 0022](../rfcs/0022-apps-and-requests.md#progress))
    - [x] Performance format 3 with an info block (name, description, tags, color)
    - [x] the library of Performances and Sounds, with its cache, favorites and recents;
      Save and Save As New
@@ -387,7 +387,7 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] RFC 0022 step 2: the Setlist as a program of its own, started from its manifest and
      supervised by the shell (restarts, the hang rule, its memory maximum, its log), its pick and
      send over the control API
-   - [x] **setlists as library items** ([format](setlist-format.md), an RFC 0023 item type):
+   - [x] **setlists as library items** ([format](formats/setlist-format.md), an RFC 0023 item type):
      named pages of slots, with empty slots, labels and placeholders; exported with their
      Performances and everything those need, installed with the slots pointing at the copies; a
      library export with the setlists chosen; the Setlist app's old files converted at startup
@@ -398,15 +398,15 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] content hashes for Sounds and Performances (beside their IDs, not instead), written
      at every save and kept in the library index
    - [ ] authors in the info block; preset and state loads marking a part edited
-   - [x] **libraries**, as one archive file ([format](library-archive.md)): a sound pack or
+   - [x] **libraries**, as one archive file ([format](formats/library-archive.md)): a sound pack or
      exported library, its Sounds and Performances locked (Save As New makes your own copy);
      items can be deleted and libraries uninstalled, and reinstalling puts back whatever is
-     missing ([design](rfcs/0021-sounds-performances-and-library.md#libraries))
+     missing ([design](../rfcs/0021-sounds-performances-and-library.md#libraries))
    - [ ] the factory content, as a preloaded library (none exists yet)
    - [x] **importing:** as a locked library or into your own storage (editable, new IDs), and
      all of it or chosen items; importing again skips copies still unchanged, by content hash
    - [ ] the same choice of parts for any package, such as only its plugin
-     ([RFC 0006](rfcs/0006-packages-and-portability.md#choosing-what-to-import))
+     ([RFC 0006](../rfcs/0006-packages-and-portability.md#choosing-what-to-import))
    - [x] the desktop's Install, Export, Delete and Uninstall: **Export Performance...** and
      **Install Library...** in the Performance menu, **Delete** and **Libraries...** in the
      Library app, locked items marked
@@ -417,10 +417,10 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] **exporting with its Sounds and assets:** every sample, waveform and other asset
      always travels; a part's Sound travels when the part is unedited since it, and as an
      option when it was edited; importing adds what the device lacks, by hash
-     ([design](rfcs/0021-sounds-performances-and-library.md#exporting-a-performance))
+     ([design](../rfcs/0021-sounds-performances-and-library.md#exporting-a-performance))
    - [x] hiding tags from the tag list, and tag colors: the user's, in the library's user file;
      right-click a tag in the Library app, and **Libraries...** shows a hidden one again
-   - [ ] **item types** ([RFC 0023](rfcs/0023-item-types.md#progress), proposed): kinds of
+   - [ ] **item types** ([RFC 0023](../rfcs/0023-item-types.md#progress), proposed): kinds of
      item declared by manifests (managed, stored by content, or indexed in place), so the
      library, archives and pickers work for any type, and packages can add types such as a DJ
      deck's tracks and crates. Built: steps 1 to 5, Oscairn's own types as manifests;
@@ -429,21 +429,21 @@ Decided 2026-11-08, from what the milestone test found:
      index in SQLite, for libraries of tens of thousands of items
    - [x] **importing a Performance:** all of it, or at least one chosen part and scene; parts
      bring their plugins, buses, wiring and controls, scenes come under free names, in one
-     step to undo ([design](rfcs/0021-sounds-performances-and-library.md#importing-a-performance))
+     step to undo ([design](../rfcs/0021-sounds-performances-and-library.md#importing-a-performance))
    - [x] engine support for seamless changes: draining note connections (no new notes, held
      ones still released) and retiring nodes (idle once silent or asleep), with plugins'
-     CLAP sleep reported ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
+     CLAP sleep reported ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
      Loading a Sound into a part cuts, by decision: it is editing
    - [x] **seamless Performance changes**, in setlists and wherever a Performance opens: the
      outgoing Performance's held notes and tails ring out while the next one plays
-     ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching)). A change that
+     ([status](../rfcs/0021-sounds-performances-and-library.md#seamless-switching)). A change that
      would not fit beside the outgoing one opens as a cut, and the desktop says so
-     ([RFC 0025](rfcs/0025-resource-budgets.md#status))
+     ([RFC 0025](../rfcs/0025-resource-budgets.md#status))
    - [x] the next setlist entry prepared while one plays (plugins created, state and sounds
      loaded), so the cue only publishes it: 0.6 ms instead of 39 ms in `control-setlist-change`
-     ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching))
+     ([status](../rfcs/0021-sounds-performances-and-library.md#seamless-switching))
    - [x] audition: a Sound in a part's place, or a Performance in the open one's, put back as it
-     was (the same plugins) or kept ([status](rfcs/0021-sounds-performances-and-library.md#audition))
+     was (the same plugins) or kept ([status](../rfcs/0021-sounds-performances-and-library.md#audition))
    - [ ] tag suggestions, plugin presets in the library, `LibraryModel`, and the Library on the
      panel and compact screens (RFC 0021 steps 2–7; editing an item's info and tags, copying, a
      source filter, the tag column, compact rows and the item menu are done)
@@ -452,7 +452,7 @@ Decided 2026-11-08, from what the milestone test found:
 Also open:
 
 - [ ] swing, additional tracks/patterns and more lanes in the sequencer
-- [ ] **the arpeggiator** ([RFC 0032](rfcs/0032-arpeggiator.md#progress), proposed): a phrase
+- [ ] **the arpeggiator** ([RFC 0032](../rfcs/0032-arpeggiator.md#progress), proposed): a phrase
   arpeggiator doing everything a MONTAGE M / MODX M arpeggio does, built in its own repository;
   SysEx between plugins for pushed phrases, a beat grid shared while the transport is stopped,
   conversion of each Part's arpeggio, measurement against the reference, user phrases in the
@@ -460,9 +460,9 @@ Also open:
 - [x] sounds spilling over to another instance when an engine's slots are full, and parts
   sharing one engine, so a Performance or setlist uses as few instances as its sounds need. The
   goal: as little memory as possible, with switching as instant as possible, above all from one
-  setlist entry to the next ([RFC 0005](rfcs/0005-sound-contexts.md),
-  [RFC 0007](rfcs/0007-effect-contexts.md)). Built in three slices
-  ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#fewer-instances-reusing-what-is-loaded)):
+  setlist entry to the next ([RFC 0005](../rfcs/0005-sound-contexts.md),
+  [RFC 0007](../rfcs/0007-effect-contexts.md)). Built in three slices
+  ([RFC 0021](../rfcs/0021-sounds-performances-and-library.md#fewer-instances-reusing-what-is-loaded)):
   the next Performance's effects as contexts of a playing engine, spilling when it is full; a
   native instrument's next sounds prepared beside in its playing instance; parts sharing one
   instance of a native instrument, each its own sound, channel and output bus, formed on their own
@@ -472,25 +472,25 @@ Also open:
 - [ ] automatic Sound/effect-chain preparation and retirement, and asset-bearing native
   patches (Setlist and library persistence are done: item 7)
 - [ ] stable format/plugin identities and state provenance in persistent library data,
-  following [RFC 0006](rfcs/0006-packages-and-portability.md). Installation paths locate
+  following [RFC 0006](../rfcs/0006-packages-and-portability.md). Installation paths locate
   binaries but must not become portable package identities. Custom plugin pages and
   broader graph editing follow the current generic editor.
 - [ ] hardware capabilities, timestamped input, scheduled output and engine backend
   selection, defined before hardware MIDI/CV implementation
-  ([RFC 0004](rfcs/0004-hardware-services.md), proposed); the control API remains outside
+  ([RFC 0004](../rfcs/0004-hardware-services.md), proposed); the control API remains outside
   this performance-event path
 - the KICK's real panel as a control surface:
   - [x] pad mapping: a per-Performance pad map (note, channel, velocity, pressure per pad,
     banks A–H, chromatic, drum and in-key fills) with the desktop's pad editor
-    ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#pads))
+    ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#pads))
   - [ ] the panel itself driving Oscairn
 - MIDI input curves and filters:
   - [x] note zones (key, velocity and channel ranges, transpose, velocity curve or fixed
     velocity) on part inputs and note wires
-    ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-1-status)); the Part page edits
+    ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#step-1-status)); the Part page edits
     key and velocity ranges and transpose
   - [x] parts choosing which MIDI inputs play them, by kind, port or name, whatever channel
-    they send on ([RFC 0012 selectors](rfcs/0012-sync-external-midi-and-multi-device.md#choosing-devices-selectors))
+    they send on ([RFC 0012 selectors](../rfcs/0012-sync-external-midi-and-multi-device.md#choosing-devices-selectors))
   - [ ] the velocity curve editor
 - [ ] shared controller mappings with knob/slider pickup, direct position access,
   relative-encoder tracking and explicit feedback/ownership rules; plugins may opt
@@ -498,15 +498,15 @@ Also open:
   ([planned architecture](architecture.md#physical-controls-takeover-and-direct-position-access-planned));
   started: pickup, relative encodings and buttons for external controllers' profiles, played
   in the engine on its MIDI input threads, with part levels, mutes and the master as live gains
-  ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#instant-controls)), values sent
+  ([RFC 0011](../rfcs/0011-performance-ui-and-editors.md#instant-controls)), values sent
   back to knobs whose profile takes them, and Mackie Control's LEDs, faders and names
-  ([RFC 0024](rfcs/0024-device-profiles.md#mackie-control))
-- [ ] **Sliders that follow a part, and organ drawbars** ([RFC 0042](rfcs/0042-sliders-and-drawbars.md#progress), proposed):
+  ([RFC 0024](../rfcs/0024-device-profiles.md#mackie-control))
+- [ ] **Sliders that follow a part, and organ drawbars** ([RFC 0042](../rfcs/0042-sliders-and-drawbars.md#progress), proposed):
   sliders default to the mixer and the `element` mode hands them to the selected part's slider
   set; a Sound declares its set (an organ's nine drawbars, a sampled Sound's element levels) and
   its direction, the plugin's hints the default; entries past the sliders go to the first free
   knob, and the screen shows the whole set at value and at physical position
-- [ ] **Panel sections** ([RFC 0044](rfcs/0044-panel-sections.md#progress), proposed 2026-11-11):
+- [ ] **Panel sections** ([RFC 0044](../rfcs/0044-panel-sections.md#progress), proposed 2026-11-11):
   a profile names its panel's piano, organ and synth sections; a Performance binds a part to
   each, and the section's controls act on that part by declared role, dark where the Sound has
   none; binding itself when each section has one obvious part by Sound tag, asking otherwise;
@@ -514,7 +514,7 @@ Also open:
   boards without the section, a label on the part
 - [ ] recording as an engine service: any graph input, output, part or bus and the notes
   played, to WAV/RF64 off the audio thread, with retroactive capture
-  ([RFC 0020](rfcs/0020-recording.md)); started: takes of outputs, inputs, plugin ports, parts
+  ([RFC 0020](../rfcs/0020-recording.md)); started: takes of outputs, inputs, plugin ports, parts
   and notes to float WAV and a MIDI file, over the control API (steps 1 and 2); the retroactive
   buffer in the memory budget, Capture, starts on bar lines and lengths (step 3); takes from
   earlier runs, delete, rename, playback and the `record` topic, and Record, Capture and a
@@ -529,14 +529,14 @@ they shared is now part of the MIT plugin SDK beside the extension headers
 (`core/clap-ext/include/oscairn-clap/sound-contexts-plugin.hpp`), so a plugin in its own
 repository vendors that folder.
 
-The subsequent [conversion plan](rfcs/0008-sfz-native-samples-and-conversion.md#conversion-and-modx-m-migration)
+The subsequent [conversion plan](../rfcs/0008-sfz-native-samples-and-conversion.md#conversion-and-modx-m-migration)
 covers SFZ interchange and Jacob's MODX M library migration: inventory first, explicit
 fidelity/loss reports, then tested sound/Performance adapters and model-specific Yamaha
 write-back. It is planned work, not part of the first WAV implementation.
 
 Package-manager comparison comes at the package milestone, before permanent distribution
 format commitments: evaluate libmamba/Nix and libsolv as a narrower fallback using the
-[defined prototype](rfcs/0006-packages-and-portability.md#implementation-candidates-and-decision-timing).
+[defined prototype](../rfcs/0006-packages-and-portability.md#implementation-candidates-and-decision-timing).
 No package-manager dependency or prototype is required for the next desktop step.
 
 ## Requirements for every product
@@ -546,7 +546,7 @@ first, then others (a tabletop module, a groovebox, a pedal or multi-effects, a 
 drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of all of them:
 
 - [ ] **device profiles:** one manifest per product that the image, engine, UI, mappings,
-  packages and admission read instead of flags ([RFC 0024](rfcs/0024-device-profiles.md#progress)).
+  packages and admission read instead of flags ([RFC 0024](../rfcs/0024-device-profiles.md#progress)).
   Built: the schema, the desktop's, QEMU, KICK and Ignite profiles (the last two estimated),
   `--profile`, the app's surface, layout, apps, audio block and audio device with its channel
   map following it, the engine's
@@ -554,7 +554,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   Elite and the MODX M over USB, estimated) with `oscairn-midi-monitor` to read them, and Mackie
   Control ports read and fed back
 - [ ] **knowing before loading whether it fits:** CPU and memory measured on the device, and
-  admission for loading, editing and seamless changes ([RFC 0025](rfcs/0025-resource-budgets.md#progress)).
+  admission for loading, editing and seamless changes ([RFC 0025](../rfcs/0025-resource-budgets.md#progress)).
   Built: measuring, estimates (a package's declared ones for what is not measured yet, said at
   install and in the library), refusing a Performance or plugin over the budget, and a change
   that would not fit beside the last Performance becoming a cut; CPU at rest and per voice,
@@ -566,34 +566,34 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   shell asking before an app opens, with an app process's manifest reservation, raised to what
   it was measured using. Not yet: other opportunistic items, the
   image's wiring, testing on the QEMU image and hardware
-  ([design](rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic))
+  ([design](../rfcs/0025-resource-budgets.md#memory-reserved-committed-and-opportunistic))
 - [ ] **builds for every device's platform:** first-party plugins and apps on Linux ARM64 beside
   the desktop; packages without a build install as unavailable, saying so
-  ([RFC 0006](rfcs/0006-packages-and-portability.md#platform-builds-and-hardware))
+  ([RFC 0006](../rfcs/0006-packages-and-portability.md#platform-builds-and-hardware))
 - [ ] **network control and the web UI:** the control API over TLS to paired clients, with
   permissions, discovery, several clients and a web UI served by the device
-  ([RFC 0026](rfcs/0026-network-control-and-web-ui.md#progress))
+  ([RFC 0026](../rfcs/0026-network-control-and-web-ui.md#progress))
 - [ ] **reliability levels:** desktop, instrument and pass-through, with a watchdog and, for
-  pedals and mixers, audio passing through an engine failure ([RFC 0027](rfcs/0027-reliability-levels.md#progress))
+  pedals and mixers, audio passing through an engine failure ([RFC 0027](../rfcs/0027-reliability-levels.md#progress))
 - [ ] **the system image:** read-only A/B system with signed updates and fallback, factory reset,
   boot to each product's target, safe power loss, power management
-  ([RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#progress))
-- [ ] **item types and apps per product** ([RFC 0023](rfcs/0023-item-types.md#progress),
-  [RFC 0022](rfcs/0022-apps-and-requests.md#progress))
+  ([RFC 0028](../rfcs/0028-system-image-updates-boot-and-power.md#progress))
+- [ ] **item types and apps per product** ([RFC 0023](../rfcs/0023-item-types.md#progress),
+  [RFC 0022](../rfcs/0022-apps-and-requests.md#progress))
 - [ ] **the system shell:** one top bar (showing only what the product's buttons do not),
   Home, Back and the running apps, a launcher that is a replaceable app with home cards for
   instruments, recorders, DJ units and more, and one flow language (levels, sheets, dialogs,
-  menus, toasts, banners) for every app and surface ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md#progress)).
+  menus, toasts, banners) for every app and surface ([RFC 0030](../rfcs/0030-system-shell-launcher-and-navigation.md#progress)).
   Built: Home inside the app, first in every window, with the profile's apps as tiles; on a
   panel, each app in a frame with a Home icon unless a layout button is bound to `home`, and
   layout buttons for `home` and `back` (Back goes Home for now). The rest of the top bar, the
   running apps, the launcher as its own app and the flow language remain
 - [ ] **internationalization:** catalogs, installable translations, locale formatting, layouts
-  for longer text and right-to-left scripts ([RFC 0029](rfcs/0029-internationalization.md#progress)).
+  for longer text and right-to-left scripts ([RFC 0029](../rfcs/0029-internationalization.md#progress)).
   Until then, text and identifiers use American English throughout (format names included:
   `colors`, `favorites`)
 - [ ] the licensing arrangement for products other makers build
-  ([RFC 0001](rfcs/0001-license.md#open-question-products-other-makers-build))
+  ([RFC 0001](../rfcs/0001-license.md#open-question-products-other-makers-build))
 
 ## Phase 4: hardware (started)
 
@@ -611,7 +611,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   new rate yet (the error names them). Needed: render tests of every plugin at each rate
   (192 kHz untested), and the device's ALSA configuration.
 - [ ] External MIDI and CV, clock and Link out, and setlists across several devices
-  ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md)): needed by the Ignite and by
+  ([RFC 0012](../rfcs/0012-sync-external-midi-and-multi-device.md)): needed by the Ignite and by
   rigs of several Oscairn devices. Steps 1–2 (a part's MIDI out, clock out) are built, with the
   desktop's controls for them (the Part page's MIDI out, Clock out beside the transport), untried on hardware.
 
@@ -622,7 +622,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
 
 - [x] an Oscairn OS image built with current Buildroot, booting into Oscairn in QEMU's
   generic ARM64 machine (no emulator models the target chips).
-- [ ] Hardware services ([RFC 0004](rfcs/0004-hardware-services.md)): first a CPU backend and
+- [ ] Hardware services ([RFC 0004](../rfcs/0004-hardware-services.md)): first a CPU backend and
   simulated clocks/queues, then a board adapter. Inventory actual peripheral ownership,
   firmware availability and clock domains before assigning work to a real-time core or
   panel MCU. Validate input timestamps, scheduled MIDI/CV/clock output, cancellation,
@@ -638,10 +638,10 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   and offline rendering supported.
 - [ ] The KICK (i.MX8M Mini), once beta units exist: an image for its board, built for its
   Cortex-A53, and a hardware-services adapter for its panel, screen and audio. What exists
-  for it today, and how to try it on an emulator: [running on a KICK](kick.md). A first step
+  for it today, and how to try it on an emulator: [running on a KICK](../devices/kick.md). A first step
   builds: `oscairn_imx8mm_evk_defconfig`, for NXP's i.MX8M Mini EVK (the same SoC, mainline
   boot chain and kernel, its codec and HDMI drivers, built for the Cortex-A53); it has not been
-  booted on a board ([os/](../os/README.md#imx8m-mini-evk)).
+  booted on a board ([os/](../../os/README.md#imx8m-mini-evk)).
 - [ ] The Ignite (BE 0716-AAF), which uses the same board family and panel protocol: a 64-track
   MIDI and CV sequencer with a General MIDI sound engine. Its features need several MIDI
   ports (5 DIN pairs, USB device and USB host), CV/Gate with calibration, sync in and out,
@@ -657,7 +657,7 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   2026 the bundle ran on a FANTOM-07: the engine played through `hw:1,0`, the keys and panel were
   read, the app filled the screen and the sliders set part levels. Not done: an image of Oscairn's
   own, starting at power-on, the unit's audio inputs, MAIN OUT and SUB OUT
-  ([running on a FANTOM-0](fantom-0.md)).
+  ([running on a FANTOM-0](../fantom-0.md)).
 - [ ] A DJ deck, once Behringer publishes its details (it has been teased; nothing is public
   yet): several clocks with decks as the master, high-resolution jog input, a track player
   with key lock, track analysis, DJ mixer outputs and cue, waveform streams, and the three
@@ -668,10 +668,10 @@ drum module, a DJ unit, a Eurorack module, a DAW plugin). These are required of 
   interfaces and controllers, on every device whose hardware allows it.
 - [ ] An RK3588 board, once the target hardware is known: real-time kernel, audio on isolated
   cores, measured latency. The real-time kernel is a build option now
-  (`BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL`, [RFC 0035](rfcs/0035-system-base.md#progress)), built
+  (`BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL`, [RFC 0035](../rfcs/0035-system-base.md#progress)), built
   and booted in QEMU with `cyclictest` in a test variant; the audio cores (an isolated cpuset
   partition with the engine and its workers, `nohz_full=`, interrupts kept off) are built and
-  checked in QEMU; the hardware measurement is [written down](kick.md#measuring-latency), not run.
+  checked in QEMU; the hardware measurement is [written down](../devices/kick.md#measuring-latency), not run.
 
 ## Phase 5: the rest of the architecture
 
@@ -679,9 +679,9 @@ Each starts as an RFC:
 
 - [ ] VST3 hosting
 - [ ] macOS Audio Units hosting (AUv2/AUv3 scope to decide)
-- [ ] **Windows desktop, process and IPC support** ([RFC 0041](rfcs/0041-windows-desktop.md#progress), proposed):
+- [ ] **Windows desktop, process and IPC support** ([RFC 0041](../rfcs/0041-windows-desktop.md#progress), proposed):
   one process first, then workers over a cross-platform process, shared-memory and pipe layer
-- [ ] **iOS and iPadOS developer builds** ([RFC 0040](rfcs/0040-ios-developer-builds.md#progress), proposed):
+- [ ] **iOS and iPadOS developer builds** ([RFC 0040](../rfcs/0040-ios-developer-builds.md#progress), proposed):
   signed by their user, not on the App Store; one process, plugins bundled at signing time
 - [ ] the sampler workflow: slicing, resampling, looper
 - [ ] the Live workflow (splits, layers, scenes): parts with splits, layers and scenes exist
@@ -694,7 +694,7 @@ Each starts as an RFC:
 - [ ] signed updates with A/B system images
 - [ ] the platform as a DAW plugin
 
-- [ ] **Packages and portability** ([RFC 0006](rfcs/0006-packages-and-portability.md), in progress;
+- [ ] **Packages and portability** ([RFC 0006](../rfcs/0006-packages-and-portability.md), in progress;
   built: stand-ins for plugins not here, the plugin store with Used by and removal, locks in
   documents, archives carrying and installing every platform's CLAP builds with every file
   hashed, optional signatures on items, plugin builds and whole archives with a trust store, and
@@ -727,7 +727,7 @@ Each starts as an RFC:
   reviewed Git capability-profile catalog with authenticated offline snapshots and explicit
   verification status. Add multiple-device preparation/readiness and revision-aware editing
   round trips without silently merging opaque states or overwriting rehearsed setlists.
-- [ ] **The package repository** ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#progress), in progress, the official repository live):
+- [ ] **The package repository** ([RFC 0031](../rfcs/0031-package-repository-and-distribution.md#progress), in progress, the official repository live):
   a static, signed index and package files that any web host, mirror, folder or USB drive can
   serve; several repositories per device; publishing with signatures required, CI checks,
   immutable versions and yanking; Install… in the Library and a Catalog app filtered by the
@@ -746,7 +746,7 @@ Each starts as an RFC:
   pieces, a device downloading what all platforms share and its own platform's builds only, and
   a ready-made archive per platform of each version to download by hand, linked from the
   Catalog's details)
-- [ ] **Finding missing plugins** ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#finding-missing-plugins),
+- [ ] **Finding missing plugins** ([RFC 0031](../rfcs/0031-package-repository-and-distribution.md#finding-missing-plugins),
   proposed 2026-11-11): a plugin a library, Performance or Sound needs and this device lacks is
   looked up by its exact format and ID in the repositories' indexes, offline from the kept ones,
   and offered with its asset libraries, or the stand-in says why not (no repository has it, not
@@ -754,7 +754,7 @@ Each starts as an RFC:
   adding by its key's fingerprint; nothing fetched, added or installed without the user; never
   on stage while opening, preparing or changing Performances. Built 2026-11-11: its prerequisite,
   serials seen and kept indexes keyed by root key, so a repository cannot claim another's ID
-- [ ] **Moving sounds to newer plugin versions** ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#progress),
+- [ ] **Moving sounds to newer plugin versions** ([RFC 0043](../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#progress),
   proposed 2026-11-11): a Sound, a Performance, a library, a Setlist or everything using a plugin
   version moved to an installed newer one only by the musician's action, with a plan of what
   changes, a Compare of old against new and Undo; the publisher's signed `opensStateFrom` and
@@ -762,7 +762,7 @@ Each starts as an RFC:
   listed with what keeps each one and removed from Settings' Installed content, never on their own
 - [ ] **Keeping plugins loaded:** a memory budget, unloading the least recently used, setlist
   preparation options and a setlist check; CPU, memory and storage meters. Loaded items beyond
-  the open Performance are opportunistic memory ([RFC 0025](rfcs/0025-resource-budgets.md#the-order-of-eviction)).
+  the open Performance are opportunistic memory ([RFC 0025](../rfcs/0025-resource-budgets.md#the-order-of-eviction)).
 - [ ] **Native plugins outside Oscairn:** first one engine as a direct CLAP/VST3 plugin on
   supported Windows/macOS/Linux targets and AU on macOS, with shared canonical state/assets
   and tested host/format behavior; evaluate existing wrappers. Then the whole Oscairn graph
@@ -770,7 +770,7 @@ Each starts as an RFC:
   separate Oscairn app to be running. Test old DAW-session state, runtime versions and
   missing assets; another DAW does not automatically understand our package lock.
 - [ ] **Plugin looks:** pages and themes described in data, then sandboxed custom views.
-- [ ] **Choosing between apps** ([RFC 0022](rfcs/0022-apps-and-requests.md) step 3): when two
+- [ ] **Choosing between apps** ([RFC 0022](../rfcs/0022-apps-and-requests.md) step 3): when two
   installed apps offer one action (two setlist apps, two libraries), the musician picks one
   once and may change the default per action in settings; nothing ranks Oscairn's own apps
   first. Today the first app to offer an action answers it. Before this: step 2, actions
@@ -778,13 +778,13 @@ Each starts as an RFC:
 - [ ] **From Gig Performer's feature set** (compared October 31, 2026):
   - [ ] **Backing tracks:** an audio file player that follows the transport and setlist, as
     an app or plugin.
-  - [ ] **Recorder:** an app on the engine's recording service ([RFC 0020](rfcs/0020-recording.md)).
+  - [ ] **Recorder:** an app on the engine's recording service ([RFC 0020](../rfcs/0020-recording.md)).
   - [ ] **OSC** control in and out, alongside MIDI and the control protocol.
   - [x] **Smooth transitions:** parameter changes on a scene change glide over a set time
-    instead of jumping ([status](rfcs/0011-performance-ui-and-editors.md#scenes-status)).
+    instead of jumping ([status](../rfcs/0011-performance-ui-and-editors.md#scenes-status)).
   - [ ] **Scripting:** user scripts that react to events and drive the graph and controls,
     sandboxed like plugins. MIDI scripts in a part's chain are proposed in
-    [RFC 0033](rfcs/0033-script-block.md#progress): a Lua script block with an Oscairn API
+    [RFC 0033](../rfcs/0033-script-block.md#progress): a Lua script block with an Oscairn API
     (notes, scheduling, the part's scale and chord, parameter lanes, phrases for the
     arpeggiator), a fixed memory arena, an instruction budget, captured errors and recycling.
     Scripts that drive the UI, the library or graph edits are not covered yet.

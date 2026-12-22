@@ -5,7 +5,7 @@ Number them in order (`0002-...md`) and keep the status line up to date
 (proposed, in progress, accepted, replaced). Each RFC has a **Progress** checklist after its
 status: one box per build step or deliverable, checked in the same change that builds and
 tests it, with a note on what remains of a step that is partly done. The
-[roadmap](../roadmap.md) keeps the same boxes at a coarser grain.
+[roadmap](../developing/roadmap.md) keeps the same boxes at a coarser grain.
 
 | RFC | Title | Status |
 | --- | --- | --- |
@@ -60,4 +60,4 @@ tests it, with a note on what remains of a step that is partly done. The
 | [0049](0049-control-layer-in-rust.md) | The control layer in Rust (#23 stage 4, with stage 3) | accepted 2026-12-06; not built (steps start now) |
 | [0050](0050-packages-with-multiple-part-types.md) | Repository packages with multiple part types | accepted 2026-12-06; built as RFC 0049 step 2 |
 | [0051](0051-layout-widgets-and-tabs.md) | Custom widgets in layout files, and tabs the host places | proposed |
-| [0052](0052-models-as-library-items.md) | Models as library items: plugins list models by type | proposed; not built |
+| [0052](0052-models-as-library-items.md) | Models as library items: plugins list models by type, kept in `Items/<type-id>/` | in progress; slices 1 to 3, 5, 6 and 8 to 10 built |

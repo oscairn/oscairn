@@ -9,7 +9,7 @@ Nothing under `core/` uses JUCE; [`tools/check-core-no-juce.sh`](../tools/check-
 The host supplies output buffers and sample-timed events; the session owns graph execution,
 transport and the UI note queue. See [control](control/README.md) for the current scope and
 thread contract. The complete control API is not implemented (what remains is in the
-[roadmap](../docs/roadmap.md)).
+[roadmap](../docs/developing/roadmap.md)).
 
 `engine/` holds the graph and transport. The engine thread's core (note routing and the voice
 budget), the graph's audio (buffers, mixing, output guard, meters) and its run loop are Rust, in
@@ -23,5 +23,5 @@ existing CLAP-shaped representation internally, translated at the LV2 boundary. 
 
 `Graph::add` wraps eligible ordinary instruments in an eight-instance sound pool;
 `loadPlugin` returns the raw format adapter. Native-context plugins bypass the pool.
-The [developer guide](../docs/developer-guide.md) explains the distinction and links
+The [developer guide](../docs/developing/developer-guide.md) explains the distinction and links
 plugin, host, controller and hardware integration contracts.

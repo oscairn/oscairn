@@ -49,9 +49,9 @@ Oscairn sets out to solve both. How, and how much of it is built today:
   one. Scene changes do the same
   ([RFC 0021](docs/rfcs/0021-sounds-performances-and-library.md#seamless-switching)).
 - **Your sounds are files.** Sounds and Performances are plain folders in a
-  [documented format](docs/performance-format.md); each plugin's state inside is that
+  [documented format](docs/developing/formats/performance-format.md); each plugin's state inside is that
   plugin's own data. A library, or a Performance with its Sounds and samples, exports to and
-  installs from one [archive file](docs/library-archive.md).
+  installs from one [archive file](docs/developing/formats/library-archive.md).
 - **Sounds that move between devices** (in part). An exported Performance or Sound carries
   its samples and every build of each CLAP plugin it uses that the exporting machine has,
   hashed and optionally signed; installing it puts the builds in a plugin store, and a plugin
@@ -89,10 +89,10 @@ are used here only to describe compatibility or what the documents compare with.
 >   arpeggiator, besides those that come with the app (the Basic Synth, Modular, Delay, an
 >   LFO, a step sequencer, and MIDI transpose, delay and splitters);
 > - **Performances** of parts and buses (splits, layers, sends, scenes with transitions,
->   controls such as Super Knobs, undo), saved as [folders](docs/performance-format.md) and
+>   controls such as Super Knobs, undo), saved as [folders](docs/developing/formats/performance-format.md) and
 >   changed seamlessly while notes and tails ring out;
 > - a **library** of Performances and Sounds with tags, favorites, editing, audition, and
->   installable or exportable [archives](docs/library-archive.md);
+>   installable or exportable [archives](docs/developing/formats/library-archive.md);
 > - **resource budgets** measured on the device, refusing what would not fit;
 > - a **desktop app** that starts at Home, with the Performance, Library and Setlist
 >   apps, themes, and the panel layouts of the KICK, the Ignite, a MODX M screen and a 49-key
@@ -100,11 +100,11 @@ are used here only to describe compatibility or what the documents compare with.
 > - a **Linux image** that boots into it, tested in QEMU ([`os/`](os/README.md)).
 >
 > Not yet: an Oscairn image of its own for a keyboard, running on a KICK's board (see
-> [running on a KICK](docs/kick.md)), VST3 and AU hosting, and most of the system shell's top bar.
+> [running on a KICK](docs/devices/kick.md)), VST3 and AU hosting, and most of the system shell's top bar.
 > The one hardware target tried so far is described under [The hardware target](#the-hardware-target).
 
-See the [roadmap](docs/roadmap.md) for implementation status and planned work.
-For plugins, controllers and integrations, start with the [developer guide](docs/developer-guide.md)
+See the [roadmap](docs/developing/roadmap.md) for implementation status and planned work.
+For plugins, controllers and integrations, start with the [developer guide](docs/developing/developer-guide.md)
 and [documentation index](docs/README.md).
 
 ## Try it
@@ -137,14 +137,14 @@ through the ALSA sequencer, or, on a kernel without one, ALSA raw MIDI). With no
 Rust UI's playing keyboard (Play's keyboard link) is the way to play.
 
 Options: `--profile kick` (the device whose block size and settings the engine runs with; see
-[running on a KICK](docs/kick.md)), `--play` (start the transport at launch, so the sequencer
+[running on a KICK](docs/devices/kick.md)), `--play` (start the transport at launch, so the sequencer
 part plays: nothing plays at start without it), `--plugins DIR`, `--connect SOCKET` (use a running
 engine), and `--audio null` (the engine on a device that writes nowhere, with no MIDI device
 opened: for tests and scripted checks).
 
 ### The Rust UI
 
-The UI is Rust ([Rust UI](docs/rust-ui.md)): `oscairn-ui` is the interface on a device and on a
+The UI is Rust ([Rust UI](docs/developing/host/rust-ui.md)): `oscairn-ui` is the interface on a device and on a
 computer. The desktop app carries it (`-DOSCAIRN_UI=ON`; cargo downloads its crates on the first
 build) and starts it against its own engine; or run `cd ui && cargo build` and
 `oscairn-ui --socket PATH` against a running engine. The `ui-rust` test is registered only with
@@ -178,7 +178,7 @@ and it stays off; every other publisher's plugins still ask the first time. A pr
 other repositories in its profile; hiding the official one is possible but discouraged, always
 stays one switch away, and leaves the official publisher's key out of the trust store too. The engine lists and installs from it
 through the control API (`packages.list`, `packages.install`; see the
-[control protocol](docs/control-protocol.md)). In the desktop app, the Library's **Install…**
+[control protocol](docs/developing/host/control-protocol.md)). In the desktop app, the Library's **Install…**
 offers the **Catalog**, the packages of the repositories turned on by tab (Performances, Sounds,
 Plugins, and Content: the asset libraries an instrument reads, such as FM's cartridges), each
 with its details and Install, or Installed with its version, and a **File**. A plugin from a publisher you have not trusted asks
@@ -277,14 +277,14 @@ What is in place:
   parameter metadata/values, transport and UI notes; physical MIDI enters the audio path
   directly. A JSON-RPC adapter exposes controls and staged graph edits, with parameter coalescing,
   ordered gestures, per-client notifications and a
-  [wire contract and schema](docs/control-protocol.md). A bounded Unix socket server,
+  [wire contract and schema](docs/developing/host/control-protocol.md). A bounded Unix socket server,
   cached remote client and separate `oscairn-engine` helper support explicit desktop
   connections via `--connect SOCKET` ([instructions](hosts/README.md)). The desktop now
   starts or reconnects to its bundled helper by default, keeps playing if the UI crashes and stops it when the app quits,
   and offers fresh-session recovery after helper failure ([RFC 0003](docs/rfcs/0003-control-api.md)).
 - **Desktop workflow:** isolated CLAP/LV2 discovery, plugin selection for the demo instrument
   and effect, generic parameter/preset controls, and prepared sound switching. A shared
-  [design language](docs/design-language.md) covers all layouts and generated editors;
+  [design language](docs/developing/host/design-language.md) covers all layouts and generated editors;
   users can install themes (data plus their own fonts) and apply them throughout Oscairn.
 - **oscairn.param-target** ([RFC 0002](docs/rfcs/0002-param-target.md)): a CLAP
   extension for parameter changes between plugins, such as a sequencer's per-step locks,
@@ -311,7 +311,7 @@ What is in place:
 The [MIDI effect references](plugins/midi-effects/README.md) add transpose and a single-stream
 MIDI delay, with held-note ownership, expression/sustain and exact sample scheduling.
 State export, preset enumeration and typed patch properties are available through the
-[control API](docs/control-protocol.md#state-export-presets-and-patch-properties).
+[control API](docs/developing/host/control-protocol.md#state-export-presets-and-patch-properties).
 
 ## The hardware target
 
@@ -322,7 +322,7 @@ the unit's audio device. The bundle does not replace or modify Roland's firmware
 Oscairn image of its own for the FANTOM. What was tried on the unit and what has not been (the
 unit's audio inputs, MAIN OUT and SUB OUT, several controls, starting at power-on) is in
 [running on a FANTOM-0](docs/fantom-0.md); what is not listed there as tried is untested. Nothing
-has run on a KICK ([running on a KICK](docs/kick.md)).
+has run on a KICK ([running on a KICK](docs/devices/kick.md)).
 
 **Installing Oscairn on a keyboard is at your own risk.** It is alpha software and the project gives no warranty
 (see [`LICENSE`](LICENSE)). Read the FANTOM-0 page before you try it.
@@ -347,14 +347,14 @@ Report bugs and propose changes as issues and pull requests at
 [github.com/oscairn/oscairn](https://github.com/oscairn/oscairn). A change to public behavior comes
 with its owning document, its schema if it has one, and a test in the same change
 ([documentation index](docs/README.md)). To write a plugin, start with the
-[developer guide](docs/developer-guide.md). Oscairn is in initial development: its own APIs and file
-formats have no compatibility guarantee yet ([policy](docs/developer-guide.md#initial-development-compatibility-policy)).
+[developer guide](docs/developing/developer-guide.md). Oscairn is in initial development: its own APIs and file
+formats have no compatibility guarantee yet ([policy](docs/developing/developer-guide.md#initial-development-compatibility-policy)).
 
 ## Design in brief
 
 The design the code is built towards; parts of it are not built yet. In full:
-[architecture](docs/architecture.md), and what exists and what comes next:
-[roadmap](docs/roadmap.md).
+[architecture](docs/developing/architecture.md), and what exists and what comes next:
+[roadmap](docs/developing/roadmap.md).
 
 - **Event sources.** Keyboards, pads, MIDI, sequencers and the DAW are all event sources that
   feed the same graph. Live playing, groovebox sequencing and DAW use are one model.
@@ -382,8 +382,8 @@ The design the code is built towards; parts of it are not built yet. In full:
 | `hosts/` | Programs built on the core: headless (render to file, for CI), desktop, later device and plugin builds. |
 | `devices/` | Code for one device family's own hardware, outside the core: `roland-fantom0/` reads the Roland FANTOM-06, -07 and -08's panel and keys, built in only with `OSCAIRN_ROLAND_FANTOM0` ([running on a FANTOM-0](docs/fantom-0.md)). |
 | `plugins/` | First-party plugins: step sequencer, basic synth, delay, split and join, MIDI effects, the Modular wrapper; Oscairn's arpeggiator is a package built in its own repository (see [where plugins and packages live](#where-plugins-and-packages-live)). |
-| `tools/` | Developer tools: `oscairn-sign` (signing keys and plugin builds), the MIDI monitor and the worker hand-off bench ([developer guide](docs/developer-guide.md#tools)). |
-| `docs/` | [Architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and design decisions in [`rfcs/`](docs/rfcs/README.md). |
+| `tools/` | Developer tools: `oscairn-sign` (signing keys and plugin builds), the MIDI monitor and the worker hand-off bench ([developer guide](docs/developing/developer-guide.md#tools)). |
+| `docs/` | [Architecture](docs/developing/architecture.md), [roadmap](docs/developing/roadmap.md), and design decisions in [`rfcs/`](docs/rfcs/README.md). |
 
 ## License
 

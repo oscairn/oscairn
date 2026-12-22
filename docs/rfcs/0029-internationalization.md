@@ -1,7 +1,7 @@
 # RFC 0029: Internationalization
 
 Status: proposed, 2026-11-01. Required for every product Oscairn runs on. Builds on the design
-language's [themes and layouts](../design-language.md), adaptive UI
+language's [themes and layouts](../developing/host/design-language.md), adaptive UI
 ([RFC 0019](0019-adaptive-ui.md)) and packages ([RFC 0006](0006-packages-and-portability.md)).
 
 ## Progress
@@ -24,7 +24,7 @@ the library's words, a plugin editor's parameter names.
 ## Outcome
 
 Text the user reads comes from a catalog, in American English until translated
-(the [roadmap](../roadmap.md) rule: American spelling throughout until now). Translations are
+(the [roadmap](../developing/roadmap.md) rule: American spelling throughout until now). Translations are
 packages anyone can make and install, like themes. Numbers, times and note names follow the
 user's locale. Layouts leave room for longer words and right-to-left scripts.
 

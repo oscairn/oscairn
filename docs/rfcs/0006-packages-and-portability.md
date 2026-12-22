@@ -2,8 +2,8 @@
 
 Status: in progress. This is the packaging and transfer contract to build toward; what is
 built is signed plugin builds carried in archives into a plugin store, and installing packages from
-signed repositories ([RFC 0031](0031-package-repository-and-distribution.md)), not a project format. It refines [Portable sounds](../architecture.md#portable-sounds)
-and [Packages](../architecture.md#packages-sound-packs-libraries-and-plugins).
+signed repositories ([RFC 0031](0031-package-repository-and-distribution.md)), not a project format. It refines [Portable sounds](../developing/architecture.md#portable-sounds)
+and [Packages](../developing/architecture.md#packages-sound-packs-libraries-and-plugins).
 
 ## Progress
 
@@ -12,7 +12,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 1. Format-qualified IDs, package references and provenance in persisted identities; profiles, manifest and lock schemas
       (audited 2026-11-09 against [completion check 1](#implementation-sequence-and-completion-checks).
       Built: documents name a plugin by format, ID and version, its path only a hint
-      ([format](../performance-format.md)); the lock, each plugin build's digest per platform, in
+      ([format](../developing/formats/performance-format.md)); the lock, each plugin build's digest per platform, in
       Performances and Sounds; provenance in `info` (`revision`, `parent`: revision ancestry;
       `origin`: the archive and item a copy came from); a package's identity by its manifest's
       SHA-256, checked against a repository's index; resolution through the plugin store by format,
@@ -100,7 +100,7 @@ plugin state; the LV2 adapter collects assets registered through state path mapp
 the CLAP adapter saves an opaque stream and plugin ID. Neither proves that all third-party
 assets have been found or that state works on another OS. There is no package resolver,
 Setlist/library persistence, AU/VST3 adapter or cross-format state converter.
-[Performance version 1 folders](../performance-format.md) now persist the graph, prepared
+[Performance version 1 folders](../developing/formats/performance-format.md) now persist the graph, prepared
 sounds and shared effect state using installed plugins; they are not managed packages.
 No changes to the audio graph are required for this proposal: package resolution and state
 preparation belong to library/control services, before a ready graph is published.
@@ -140,7 +140,7 @@ remain usable; a user can deliberately save a reduced/substituted version of the
 Made 2026-11-01, for the first slice:
 
 - **The archive is the library archive,** `.olib`, extended to version 2
-  ([format](../library-archive.md)), not a second package format: plugin builds go under
+  ([format](../developing/formats/library-archive.md)), not a second package format: plugin builds go under
   `Plugins/<format>/<id>@<version>/<platform>/`, listed in the manifest with each build's digest.
   An unpacked folder with the same tree is a second form of it, and installs are to stream entry
   by entry ([RFC 0031](0031-package-repository-and-distribution.md#installing-in-little-space)).
@@ -158,7 +158,7 @@ Made 2026-11-01, for the first slice:
   and each plugin build its digest, checked on extraction: an archive is whole and as it was
   made. Who made it is proven by the optional [signatures](#signatures) that followed.
 - **The lock is in the document,** `lock` in `performance.json` and `sound.json`
-  ([format](../performance-format.md)), not a separate lockfile: each plugin's build digest per
+  ([format](../developing/formats/performance-format.md)), not a separate lockfile: each plugin's build digest per
   platform. Saving keeps other platforms' entries and a stand-in's.
 - **The store** is `OSCAIRN_DATA_HOME/Plugins/<format>/<id>@<version>/<platform>/<bundle>`, one
   build per version and platform, tried after the saved path. Installing keeps every platform's
@@ -206,7 +206,7 @@ another, each `{key, signature}` (the signer's public key and the signature, in 
   signature without being able to make one. The same build re-signed by its vendor later (a new
   key) gets another entry; nothing in the bundle changes.
 - **App signature: who made this app?** An app travels in a package of format 4 as one `app` part
-  per platform ([library-archive.md](../library-archive.md#version-4), RFC 0022 step 5), and each
+  per platform ([library-archive.md](../developing/formats/library-archive.md#version-4), RFC 0022 step 5), and each
   carries `signatures` over `oscairn-app-1\0` + its ID, version, platform and digest, each
   NUL-terminated (`oscairn-sign app` makes one; the platform is signed so that one platform's
   build cannot be relabeled as another's), to be judged for install as a plugin build is, against keys

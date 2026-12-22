@@ -9,7 +9,7 @@ what it did with the test fixtures is kept in `tests/vectors`, which `clap-host-
 host's own windows for plugins' editors are Rust too (`rust/src/window.rs`: Cocoa on macOS through the Objective-C
 runtime, none elsewhere yet); the C++ left here is the test fixtures. It has no device or JUCE dependency.
 The [shared PluginHost](../plugin-host/include/oscairn/plugin_host.h) and graph build on it;
-new plugin authors should start with the [developer guide](../../docs/developer-guide.md).
+new plugin authors should start with the [developer guide](../../docs/developing/developer-guide.md).
 The vendored CLAP SDK revision is in `third_party/clap/upstream.json`.
 
 ## Build and use
@@ -50,7 +50,7 @@ see [host instructions](../../hosts/README.md).
   mono-to-stereo duplication for a mono instrument on the stereo convenience path.
 - Native CLAP notes and MIDI events are translated according to input-port dialects.
   Core callers supply sample-timed events. Oscairn's graph adds source ownership and
-  prepared sound switching above this raw adapter; see the [developer guide](../../docs/developer-guide.md).
+  prepared sound switching above this raw adapter; see the [developer guide](../../docs/developing/developer-guide.md).
 - The caller supplies CLAP transport flags/positions. Oscairn uses its Session transport;
   the raw host does not invent an independent timeline or open a MIDI device.
 - Host extensions include thread-check, parameters, state dirty notifications,

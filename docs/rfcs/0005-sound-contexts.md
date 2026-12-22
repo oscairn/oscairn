@@ -2,11 +2,11 @@
 
 Status: first instrument implementation. The Basic Synth and its typed/JSON/remote
 controls implement this contract. Ordinary CLAP/LV2 instruments also have a host-owned instance pool, documented in the
-[control protocol](../control-protocol.md#prepared-sounds); it does not implement this
+[control protocol](../developing/host/control-protocol.md#prepared-sounds); it does not implement this
 plugin extension. The Legacy Sampler prepares SFZ patches through draft 3. Automatic effect-chain transitions
-remain to do; [sample research and implementation scope](../sample-players-and-formats.md)
+remain to do; [sample research and implementation scope](../developing/plugins/sample-players-and-formats.md)
 cover the next asset milestone. Performance persistence is implemented in the
-[versioned folder format](../performance-format.md). The desktop sound picker is implemented; native effect contexts
+[versioned folder format](../developing/formats/performance-format.md). The desktop sound picker is implemented; native effect contexts
 and per-sound audio are specified separately in [RFC 0007](0007-effect-contexts.md).
 
 ## Progress
@@ -109,7 +109,7 @@ playing sound.
 
 **Plugins without native contexts** keep the instance pool: the preset is loaded with CLAP
 `preset-load` into a fresh spare instance, never into the playing one, which is then selected
-([control protocol](../control-protocol.md#prepared-sounds)). That is instant to switch but
+([control protocol](../developing/host/control-protocol.md#prepared-sounds)). That is instant to switch but
 costs an instance per sound; it is not instant to prepare.
 
 **What a Sound saves.** Nothing new. A Sound or Performance saves the plugin's full snapshot:
@@ -156,7 +156,7 @@ limits:
 the factory and a provider from two functions (where the presets are, and the presets in one
 location), and `sound-contexts-plugin.hpp`'s `Engine::preparePreset` implements
 `prepare_preset` from one hook, `readPreset(kind, location, loadKey, patch, error)`: read
-preset X into my Patch. [Plugin porting](../plugin-porting.md#presets) lists what each kind of
+preset X into my Patch. [Plugin porting](../developing/plugins/plugin-porting.md#presets) lists what each kind of
 plugin provides.
 
 ## Preparing a snapshot beside
@@ -380,7 +380,7 @@ rendering retains its previous behavior.
 ## Control and verification
 
 The control API exposes `sounds.get`, `sounds.prepare`, `sounds.select`, and
-`sounds.discard`; see the [wire contract](../control-protocol.md#prepared-sounds).
+`sounds.discard`; see the [wire contract](../developing/host/control-protocol.md#prepared-sounds).
 They operate immediately on plugin context state, independently of staged graph edits.
 Selection acknowledgement means queued, not already applied; query the selected-channel
 mask to observe application. Closing a control client does not discard contexts.

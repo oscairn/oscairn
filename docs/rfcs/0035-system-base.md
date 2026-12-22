@@ -43,7 +43,7 @@ on it beside the playing app (QEMU's figures meaningless), on the audio core sin
 and reports the engine's `audioUnderruns` from `session.status` beside it. Not done:
 `compare-audio.py` has not run on the variant, the product QEMU image is still
 `CONFIG_PREEMPT`, and nothing has run on a device (the procedure is in
-[docs/kick.md](../kick.md#measuring-latency)), so neither box is ticked: both gates need a device.
+[docs/devices/kick.md](../devices/kick.md#measuring-latency)), so neither box is ticked: both gates need a device.
 
 Steps 3 and 4, partly built (2026-11-08; os/README.md, "Audio cores"). From the profile's
 `realtimeCores` (the last cores; core 3 of four) at `instrument` and `pass-through`: `nohz_full=`
@@ -129,7 +129,7 @@ schedules the guest's CPUs as host threads, as RFC 0010's container measurements
 numbers show the VM's scheduling"). The engine already counts what matters to the music:
 `session.status` reports `cpuLoad` (the callback's share of the block) and `deadlineMisses`, but
 the latter sums plugin workers' misses and "is not an audio-device underrun counter"
-([control protocol](../control-protocol.md)). Beside it, `audioUnderruns` counts the device's
+([control protocol](../developing/host/control-protocol.md)). Beside it, `audioUnderruns` counts the device's
 own underruns and overruns since it started: ALSA's xruns on Linux and CoreAudio's overload
 notifications on macOS, as JUCE's `getXRunCount` gives them, and where a device gives none, the
 callbacks that arrived more than a buffer late (`hosts/audio/AudioEngine.cpp`). It has not been
@@ -393,7 +393,7 @@ advice; it goes to counsel with RFC 0001's open question.
 
 The architecture promises "a container image with the same cross-compilers as the OS images, and
 a CI template, so anyone can build for every device from any computer"
-([building and sharing plugins](../architecture.md#building-and-sharing-plugins)). RFC 0006 says
+([building and sharing plugins](../developing/architecture.md#building-and-sharing-plugins)). RFC 0006 says
 device builds use "their actual Oscairn Buildroot SDK/profile, not merely the label 'ARM64
 Linux'". RFC 0022 decided no platform is mandatory for a third party but CI for every platform
 should be easy. The package repository has a template (`tools/package-repository/template/`)

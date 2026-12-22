@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "oscairn:package-part:1",
   "title": "An Oscairn part listing, version 1",
-  "description": "Every file one part of a package installs, and how each travels (RFC 0050, docs/library-archive.md \"Version 4\"): in a pack (a stored or deflated zip of small files), as one blob named by its SHA-256, or as 16 MiB chunks. Stored as a blob and named in the manifest by its hash (docs/package.schema.json). The schema is strict. The rules across files (no path twice, none differing only in case, none both a file and a folder, a file larger than 16,777,216 bytes chunked in exactly ceil(size / 16,777,216) chunks and a smaller one not, every pack holding at least one file, at most 65,536 files per pack and 64 MiB of names) are the reference reader's, core/package/rust/src/listing.rs.",
+  "description": "Every file one part of a package installs, and how each travels (RFC 0050, docs/developing/formats/library-archive.md \"Version 4\"): in a pack (a stored or deflated zip of small files), as one blob named by its SHA-256, or as 16 MiB chunks. Stored as a blob and named in the manifest by its hash (docs/package.schema.json). The schema is strict. The rules across files (no path twice, none differing only in case, none both a file and a folder, a file larger than 16,777,216 bytes chunked in exactly ceil(size / 16,777,216) chunks and a smaller one not, every pack holding at least one file, at most 65,536 files per pack and 64 MiB of names) are the reference reader's, core/package/rust/src/listing.rs.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "version", "files"],

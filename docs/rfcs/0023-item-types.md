@@ -98,7 +98,7 @@ Where this RFC left a choice, the smaller reading was taken:
   the first scan 11.0 s and 6.8 s; resident memory after it +184 MiB and +104 MiB (peak 368 and
   149 MiB); the index 20 MiB of JSON, then 30 MiB with SQLite's write-ahead log.
 - **Setlists** are the first type built on these steps (decided 2026-11-13): `oscairn.setlist`,
-  managed, in `Setlists/<name>.osetlist/setlist.json` ([format](../setlist-format.md)). How an item
+  managed, in `Setlists/<name>.osetlist/setlist.json` ([format](../developing/formats/setlist-format.md)). How an item
   refers to another (the open question) is answered for this one type only: a setlist's slots name
   Performances by library ID, an export carries them (a whole library's, those of any library,
   installed ones included), and an install refuses an archive missing one but for placeholders,
@@ -121,7 +121,7 @@ Where this RFC left a choice, the smaller reading was taken:
   anything. Items refer to them by id through `oscairn.assets` references (`sample:<id>`,
   `waveform:<id>`, [RFC 0009](0009-sound-assets-and-dependencies.md#implementation-status)), a
   waveform to its samples through its file; exports and installs follow those references
-  ([library archive](../library-archive.md#samples-and-waveforms)). Not built: a build without
+  ([library archive](../developing/formats/library-archive.md#samples-and-waveforms)). Not built: a build without
   the handlers (it would refuse the types), and library index entries for these items.
 - **Models** (2026-12-19): plugins' models (the organ's voicings, the rotary's models) are managed
   items of types their packages declare, listed by type through `oscairn.assets`, named by Performances and
@@ -241,7 +241,7 @@ as it goes.
 - **A picker inside an app's window** is a component from the SDK, over the query API: the
   standard list, search and filters, which the app embeds and styles with the theme. Apps
   are separate processes, so one app's picker is not drawn inside another's window.
-- Archives ([format](../library-archive.md)) hold one folder per type, named by the type's
+- Archives ([format](../developing/formats/library-archive.md)) hold one folder per type, named by the type's
   `folder`; installing one installs items of every type the device knows, and keeps those of
   types it does not know until the type is installed.
 

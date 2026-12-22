@@ -1,11 +1,11 @@
 # Library archive format, version 3
 
-Version 4, packages with several part types ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)),
+Version 4, packages with several part types ([RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md)),
 is being built: its format is [below](#version-4), read and written by `core/package/rust`. Devices
 read version 3 until the cutover (#541), when this document is rewritten as version 4.
 
 A library, an exported Performance, Sound or setlist, or a plugin package is one archive file
-([RFC 0021](rfcs/0021-sounds-performances-and-library.md#libraries)): a zip holding
+([RFC 0021](../../rfcs/0021-sounds-performances-and-library.md#libraries)): a zip holding
 
 | Entry | What it is |
 | --- | --- |
@@ -14,12 +14,12 @@ A library, an exported Performance, Sound or setlist, or a plugin package is one
 | `Performances/<folder>/` | Each Performance as the library keeps it: `performance.json` ([format](performance-format.md)) and `nodes/` |
 | `Sounds/<folder>/` | Each Sound the same way, `sound.json` and `nodes/` |
 | `Setlists/<folder>/` | Each setlist, `setlist.json` ([format](setlist-format.md), [below](#setlists)) |
-| `<type folder>/<folder>/` | Each item of any other [item type](rfcs/0023-item-types.md) the reading device knows, in its type's folder, as the library keeps it |
+| `<type folder>/<folder>/` | Each item of any other [item type](../../rfcs/0023-item-types.md) the reading device knows, in its type's folder, as the library keeps it |
 | `Assets/<first 16 hex digits of the SHA-256>/<file>` | Each sample file the items' plugins use, once; in an [asset package](#asset-packages), `Assets/<path>`, the library's files at their paths |
 | `<type folder>/<id><extension>` | Each item of a type kept by a handler that the items use: with the sample pack types, `Items/org.oscairn.sample-types.sample/<id>.osp` and `Items/org.oscairn.sample-types.waveform/<id>.owf` ([samples and waveforms](#samples-and-waveforms)) |
-| `Plugins/<format>/<id>@<version>/<platform>/<bundle>` | Each plugin build the items use ([RFC 0006](rfcs/0006-packages-and-portability.md)), a file or a bundle folder as installed; characters other than letters, digits, `.`, `-`, `@` and `_` in the ID and version are `_` |
+| `Plugins/<format>/<id>@<version>/<platform>/<bundle>` | Each plugin build the items use ([RFC 0006](../../rfcs/0006-packages-and-portability.md)), a file or a bundle folder as installed; characters other than letters, digits, `.`, `-`, `@` and `_` in the ID and version are `_` |
 | `Licenses/<file>` | Its license texts and notices ([license and source](#license-and-source)) |
-| `Types/<package ID>/<file>.json` | A library's: each [item type](rfcs/0023-item-types.md#the-manifest) it declares, its ID under that package ID, or the type of an exported item a package declared; installed with it ([RFC 0023](rfcs/0023-item-types.md) step 3) |
+| `Types/<package ID>/<file>.json` | A library's: each [item type](../../rfcs/0023-item-types.md#the-manifest) it declares, its ID under that package ID, or the type of an exported item a package declared; installed with it ([RFC 0023](../../rfcs/0023-item-types.md) step 3) |
 
 No name in the archive may be both a file and a folder (`Assets/x` and `Assets/x/y`): the archive is refused. So is one with two names that differ only in case (`Assets/A` and `Assets/a`), on every platform, as a case-insensitive filesystem would unpack them as one file.
 
@@ -35,8 +35,8 @@ The manifest:
 | `dependencies` | `{"assets": [...]}`: the asset libraries a plugin package needs, each `{id, version}`, the least version; empty for every other kind. `packages`, beside it: the packages a library, Performance or Sound needs ([below](#package-dependencies)). Not built: no reader takes it yet |
 | `license` | Its license, an SPDX expression (at most 256 bytes); empty when it names none. A plugin package names one |
 | `source` | `null`, or where its source is: `{url, revision}`, an `https://` address and the exact commit or tag (at most 2048 and 128 bytes, no spaces or control characters) |
-| `items` | Each item's `kind` (its [item type](rfcs/0023-item-types.md)'s: `performance`, `sound`, or another type's), `id` (as plain as the library's: an exported item's ID is its archive's), `name`, `path`, its folder in the archive, and `signatures` (optional) |
-| `plugins` | Each plugin's `format`, `id`, `version`, `name` and `builds`: each build's `platform` (such as `macos-arm64` or `linux-arm64`), `path` in the archive, `sha256`, its digest as a [Performance's lock](performance-format.md) gives it, `signatures` (optional) and `estimate` (optional, [RFC 0025](rfcs/0025-resource-budgets.md#status): `{cpu,memory}`, its busiest block's share of the block's time, 0 to 64, and the bytes it holds, at most 1 TiB, as `oscairn-plugin-check` measures it on that platform; installing keeps it beside the build as `estimate.json`, and a device that has not measured the plugin counts it at this); and the publisher's claim ([RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)), both optional: `opensStateFrom`, the oldest version of the same format and ID whose saved state this version opens (it loads, the same audio and note ports, every parameter keeps its ID, value and meaning), and `soundChanges`, at most 1,000 bytes of plain text saying what may sound different from those versions (absent: the same sound). With a claim, the version and `opensStateFrom` are both one to four dot-separated numbers and `opensStateFrom` is not newer; `soundChanges` needs `opensStateFrom`. An archive breaking these is refused. Only `library.sig` signs the claim: an install keeps it only when the archive is signed whole by a key that also signed that plugin's builds in it and a build of it that is in the store after the install (a build already there from another signer is kept, and so is not this key's) |
+| `items` | Each item's `kind` (its [item type](../../rfcs/0023-item-types.md)'s: `performance`, `sound`, or another type's), `id` (as plain as the library's: an exported item's ID is its archive's), `name`, `path`, its folder in the archive, and `signatures` (optional) |
+| `plugins` | Each plugin's `format`, `id`, `version`, `name` and `builds`: each build's `platform` (such as `macos-arm64` or `linux-arm64`), `path` in the archive, `sha256`, its digest as a [Performance's lock](performance-format.md) gives it, `signatures` (optional) and `estimate` (optional, [RFC 0025](../../rfcs/0025-resource-budgets.md#status): `{cpu,memory}`, its busiest block's share of the block's time, 0 to 64, and the bytes it holds, at most 1 TiB, as `oscairn-plugin-check` measures it on that platform; installing keeps it beside the build as `estimate.json`, and a device that has not measured the plugin counts it at this); and the publisher's claim ([RFC 0043](../../rfcs/0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)), both optional: `opensStateFrom`, the oldest version of the same format and ID whose saved state this version opens (it loads, the same audio and note ports, every parameter keeps its ID, value and meaning), and `soundChanges`, at most 1,000 bytes of plain text saying what may sound different from those versions (absent: the same sound). With a claim, the version and `opensStateFrom` are both one to four dot-separated numbers and `opensStateFrom` is not newer; `soundChanges` needs `opensStateFrom`. An archive breaking these is refused. Only `library.sig` signs the claim: an install keeps it only when the archive is signed whole by a key that also signed that plugin's builds in it and a build of it that is in the store after the install (a build already there from another signer is kept, and so is not this key's) |
 | `files` | Every other entry's SHA-256, by its path |
 | `pluginRepositories` | Optional: where the plugins its items use are published ([below](#where-plugins-are-published)). Not built: no reader takes it yet |
 
@@ -47,7 +47,7 @@ plugins list goes in once, by its hash, whatever [asset library](#asset-packages
 library's files are kept out; every sample and waveform of the sample pack types they list goes
 in by its id, a waveform with the samples it names ([below](#samples-and-waveforms)). The license texts of each asset
 library whose files go in go with them, under `Licenses/<library ID>/`. Each model item their
-`dependencies.items` name ([RFC 0052](rfcs/0052-models-as-library-items.md#exports-and-imports))
+`dependencies.items` name ([RFC 0052](../../rfcs/0052-models-as-library-items.md#exports-and-imports))
 goes in whole, under its type's folder, with its type under `Types/` and, when an installed library
 holds it, that library's license texts under `Licenses/<library ID>/` (a library installed locked
 keeps its package's license texts for this). The item is the one a load would pick: the same id and
@@ -193,7 +193,7 @@ or `readelf`, so a macOS build is checked on Linux too:
   `libfreetype.so.6`, `libfontconfig.so.1`). Not `libGL`: the image has none. And no symbol
   version it needs (`DT_VERNEED`) is newer than every image has: up to `GLIBC_2.44` and
   `GLIBCXX_3.4.34`, and no `GLIBC_PRIVATE`
-  ([the Linux allowlist](plugin-porting.md#the-linux-allowlist)). A sanitizer build of Oscairn
+  ([the Linux allowlist](../plugins/plugin-porting.md#the-linux-allowlist)). A sanitizer build of Oscairn
   (tests, never a release) also accepts its sanitizer's runtime (`libtsan.so`, `libasan.so`,
   `libubsan.so`, `liblsan.so`, `libclang_rt.*`) and the rpaths macOS adds to find it, since it
   links that runtime into every binary it makes; a normal build refuses them.
@@ -206,13 +206,13 @@ verify` lists each as an `outside` line, the package repository's checks refuse 
 `oscairn-plugin-check` reports it.
 
 Apps are packaged in version 4 ([below](#version-4)): an `app` part per platform, each the folder
-its `app.json` is in, signed as [RFC 0006](rfcs/0006-packages-and-portability.md#signatures)
+its `app.json` is in, signed as [RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)
 describes. The installer puts this device's build into the app store, and updates and removes it
-as the [control protocol](control-protocol.md) says under "Apps in packages".
+as the [control protocol](../host/control-protocol.md) says under "Apps in packages".
 
 ## Asset packages
 
-An asset package carries an asset library ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)):
+An asset package carries an asset library ([RFC 0009](../../rfcs/0009-sound-assets-and-dependencies.md)):
 files plugins read, such as a synth's factory patches and wavetables, and nothing else. `kind`
 is `asset`, `items` and `plugins` are empty, its `id` is the library's ID, it names a `license`,
 and the manifest's `assets` gives the library's `version` (a plain name, as an ID is) and each
@@ -222,7 +222,7 @@ file under `Assets/` by its `path` there, `sha256` and `size`:
 "assets": {"version": "1.9.0", "files": [{"path": "wavetables/basic.wt", "sha256": "<64 hex digits>", "size": 16384}]}
 ```
 
-**Exports** ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md#where-files-live)): an export
+**Exports** ([RFC 0009](../../rfcs/0009-sound-assets-and-dependencies.md#where-files-live)): an export
 made on a device carries the library's files it uses, whatever the library's license, with its
 license texts. A package (plugin or asset) whose license names a `LicenseRef-` must carry its
 text under `Licenses/`. An `assets.redistribute` member, which older tools wrote, is read and
@@ -246,7 +246,7 @@ before it that is now ignored), and `.licenses/` its
 license texts. Preset discovery crawls folders, so a library needs that tree. One version of a library is
 installed at a time: a new one is built beside the old one, moved into place, and the old one
 removed. A plugin finds the folder through `oscairn.assets`' `library_root`, from its preset
-provider too ([plugin porting](plugin-porting.md)).
+provider too ([plugin porting](../plugins/plugin-porting.md)).
 
 **Dependencies.** A plugin package names the asset libraries it needs, each by ID and the least
 version, in `dependencies.assets` (every kind has `"dependencies": {"assets": [...]}`; only a
@@ -257,7 +257,7 @@ each it lacks that is at least the one named, from the same repository, installe
 install fails when the repository has none. The plugin store keeps the libraries a plugin
 package needs in `assets.tsv` (`id<TAB>version` lines) in each of its plugins' folders.
 
-**Removal** ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md) step 4, from explicit roots):
+**Removal** ([RFC 0009](../../rfcs/0009-sound-assets-and-dependencies.md) step 4, from explicit roots):
 an installed asset library is used by a library item (Sound or Performance) whose document
 references it, by ID or by bytes it holds; by the open Performance; by a Performance saved with
 `performance.save` outside the library (the engine keeps each such folder in `assets/roots.tsv`
@@ -273,7 +273,7 @@ library installed by hand is never collected.
 
 Built 2026-11-14. Samples in [Oscairn Sample Packs](https://github.com/oscairn/samplepack)
 (`.osp`, its `docs/format.md`) and waveforms (`.owf`, its `docs/waveform.md`) are items of two
-[item types](rfcs/0023-item-types.md) kept by handlers: code in Oscairn, built on the samplepack
+[item types](../../rfcs/0023-item-types.md) kept by handlers: code in Oscairn, built on the samplepack
 library, that verifies such an item, stores it and finds it. A type names its handler in its
 manifest; the package `org.oscairn.sample-types` declares both (its manifests are in
 `core/control/types/org.oscairn.sample-types/`, packed with `oscairn-sign library-package`), a
@@ -356,7 +356,7 @@ record whose `source` or `license` is not the archive's.
 
 ## Where plugins are published
 
-Specified 2026-11-11 ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-repository-hint)).
+Specified 2026-11-11 ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#the-repository-hint)).
 **Not built:** no reader takes it yet. Today's archive reader looks up only the manifest fields it
 knows and passes over others (`core/control/src/package.cpp`), so an archive carrying it installs,
 and nothing reads it.
@@ -421,7 +421,7 @@ A converter writing libraries that use published, signed packages:
 
 ## Package dependencies
 
-Specified 2026-11-11 ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-starter-library)),
+Specified 2026-11-11 ([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#the-starter-library)),
 for the starter library of Performances that comes with Oscairn and any library whose items use FM,
 the VA or another published plugin; widened 2026-11-14 to every kind, so that a plugin package can
 need a types package (the Sampler needs `org.oscairn.sample-types`), a sample package the types package,
@@ -472,7 +472,7 @@ installed package needs is not removed: `library.uninstall`, `assets.uninstall` 
 device's build of a plugin package's plugin (`plugins.remove`) refuse, naming the dependents, as an
 asset library in use is refused today. Remove the dependents first. `packages.removal` says what
 needs a package of any kind and which of its dependencies nothing else would use, and
-`packages.uninstall` removes it, with those if asked ([control protocol](control-protocol.md)).
+`packages.uninstall` removes it, with those if asked ([control protocol](../host/control-protocol.md)).
 
 **Packing it.** `oscairn-sign plugin-package`, `asset-package` and `library-package` take
 `--package-dependency <id> <least-version>`. `library-package` packs a tree into a library with no
@@ -511,7 +511,7 @@ An archive is untrusted. Reading extracts it into a new folder of its own, refus
 nothing behind:
 
 - an entry outside `library.json`, `library.sig`, the folders of the item types the device knows
-  (`Performances/`, `Sounds/`, `Assets/` and each other type's, [RFC 0023](rfcs/0023-item-types.md)),
+  (`Performances/`, `Sounds/`, `Assets/` and each other type's, [RFC 0023](../../rfcs/0023-item-types.md)),
   `Plugins/` and `Licenses/`, and an item of a type the device does not know;
 - a plugin package naming no license, or under the GPL, LGPL or AGPL without its `source` or a
   file under `Licenses/`, and a `source` that is not an `https://` address and a revision;
@@ -551,7 +551,7 @@ nothing behind:
   ([samples and waveforms](#samples-and-waveforms)).
 
 **An archive made for one device** (decided 2026-11-12,
-[RFC 0031](rfcs/0031-package-repository-and-distribution.md#ready-made-archives-per-platform)):
+[RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#ready-made-archives-per-platform)):
 a build the manifest lists for **another** platform may be absent, and so may every file `files`
 lists under its path. Such an archive keeps the release's manifest and `library.sig` unchanged,
 listing every platform's builds, so its identity and signatures are the release's. A build for
@@ -570,7 +570,7 @@ extracted.
 ## Signatures
 
 Every signature is optional, and what is signed is the publisher's choice
-([RFC 0006](rfcs/0006-packages-and-portability.md#signatures)). Each is `{key, signature}`:
+([RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)). Each is `{key, signature}`:
 the signer's Ed25519 public key (64 hex digits) and the signature (128), over a message that
 says what it signs:
 
@@ -588,12 +588,12 @@ from the data folder's `Keys/`. A build's signatures travel with it: an export c
 and noting any that is not over that build; an install, and `plugins.addBuild`, keep them in the
 store the same way, beside the build. A signature that does not verify is refused like a wrong
 hash. Who signed is reported; whether that is
-trusted is the installing device's [trust store](rfcs/0006-packages-and-portability.md#signatures).
+trusted is the installing device's [trust store](../../rfcs/0006-packages-and-portability.md#signatures).
 
 ## As a folder
 
 A package can also be an unpacked folder
-([RFC 0031](rfcs/0031-package-repository-and-distribution.md#installing-in-little-space)): the
+([RFC 0031](../../rfcs/0031-package-repository-and-distribution.md#installing-in-little-space)): the
 same tree as inside the zip, with `library.json` and every file it lists by hash. It is a second
 form of this format, read by the same rules, except that hidden files a desktop adds are
 skipped. Each file is copied into the install's folder in the data folder and hashed there, so
@@ -634,7 +634,7 @@ that. A pulled drive or a bad hash leaves nothing behind.
   carrying a device's builds). A Performance whose plugin is not at its `pathHint` finds this
   device's build there. A build already there with the same digest is left; a different one is
   kept and reported; a plugin with no build for this device is reported.
-- **Signatures** ([RFC 0006](rfcs/0006-packages-and-portability.md#signatures)): before anything
+- **Signatures** ([RFC 0006](../../rfcs/0006-packages-and-portability.md#signatures)): before anything
   is installed, each plugin build that would go into the store is judged against the device's
   trust store. One unsigned or signed by an unknown key refuses the install, listing them, until
   the user says yes (`acceptUnsignedCode`); one signed by a revoked key is never installed, and
@@ -669,7 +669,7 @@ Not yet: a Sound from a locked library exported as that library's item, and grou
 
 ## Version 4
 
-The format of [RFC 0050](rfcs/0050-packages-with-multiple-part-types.md), read and written by
+The format of [RFC 0050](../../rfcs/0050-packages-with-multiple-part-types.md), read and written by
 `core/package/rust` (the reader, `read.rs`; the writer, `write.rs`). The RFC says why; this says what.
 
 **The container.** A `.olib` is a zip (the writer stores its entries; a reader takes deflated ones too), and a package folder is the same tree:
@@ -699,7 +699,7 @@ bytes its files take, which must be the sum of its listing's sizes):
 | `assets` | `id`, `version`, `name`, `license`, `source?` (its own, else the manifest's) |
 | `library` | `id`, `version`, `name`, `license?` (its own, or none) and `source?` (its own, else the manifest's), `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
 | `licenses` | none |
-| `app` | `platform` (one of the five), `id`, `version` (plain, as part versions are), `name`, `sha256`, `signatures?`, `license?` and `source?` (its own, else the manifest's). One platform's build of an app ([RFC 0022](rfcs/0022-apps-and-requests.md#packaging)): the part's files are the app's folder, `app.json` at its root. `sha256` is the digest of the whole part as one folder (a folder bundle's `bundleDigest`: each file's path and SHA-256, one per line, in path order), which the reader computes from the listing and compares; each signature is over `oscairn-app-1\0` and the app's ID, version, platform and digest, each NUL-terminated (the platform signed as a plugin build's is: the digest says what the files are, not which platform they are for) |
+| `app` | `platform` (one of the five), `id`, `version` (plain, as part versions are), `name`, `sha256`, `signatures?`, `license?` and `source?` (its own, else the manifest's). One platform's build of an app ([RFC 0022](../../rfcs/0022-apps-and-requests.md#packaging)): the part's files are the app's folder, `app.json` at its root. `sha256` is the digest of the whole part as one folder (a folder bundle's `bundleDigest`: each file's path and SHA-256, one per line, in path order), which the reader computes from the listing and compares; each signature is over `oscairn-app-1\0` and the app's ID, version, platform and digest, each NUL-terminated (the platform signed as a plugin build's is: the digest says what the files are, not which platform they are for) |
 
 A kind this reader does not know refuses the whole package, naming it. A
 field the format does not define is refused, as is a missing one or one of the wrong type; numbers
@@ -756,4 +756,4 @@ file (`library.install`) or a repository whose index is version 2 (`packages.ins
 each part by its kind's rule: an `assets` part as an asset library (shared, the first signer's, never
 downgraded), the build parts into the plugin store with the licenses part beside them, each `library`
 part as a locked library, this device's `app` part into the app store (`Apps/<id>@<version>/<platform>/`). The rules, as clients see them, are in the
-[control protocol](control-protocol.md) under "Packages with parts".
+[control protocol](../host/control-protocol.md) under "Packages with parts".

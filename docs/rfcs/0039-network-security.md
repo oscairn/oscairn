@@ -5,7 +5,7 @@ port or radio. Builds on network control and the web UI
 ([RFC 0026](0026-network-control-and-web-ui.md)), which already decides the transport, pairing,
 pinned certificates and permissions; this RFC fills in what 0026 leaves to it and does not
 reopen those decisions. Also builds on the control API ([RFC 0003](0003-control-api.md)) and its
-[local transport](../control-protocol.md#local-transport-and-client), signatures and the trust
+[local transport](../developing/host/control-protocol.md#local-transport-and-client), signatures and the trust
 store ([RFC 0006](0006-packages-and-portability.md#signatures)), apps and their permissions
 ([RFC 0022](0022-apps-and-requests.md#permissions)), multi-device setlists
 ([RFC 0012](0012-sync-external-midi-and-multi-device.md#network-control-and-safety)), reliability

@@ -2,7 +2,7 @@
 
 The Rust SDK of [RFC 0048](../../docs/rfcs/0048-plugin-sdk.md#4-the-sdk) (step 12, issue 403), MIT. A crate that
 lets you write a CLAP instrument or effect in safe Rust, with the Oscairn extensions a plugin needs to behave well
-on the instrument ([the porting guide](../../docs/plugin-porting.md#the-rust-sdk)). This is its first slice: what an
+on the instrument ([the porting guide](../../docs/developing/plugins/plugin-porting.md#the-rust-sdk)). This is its first slice: what an
 effect or a plain instrument needs. What it does not do yet is listed [below](#not-yet).
 
 ```text
@@ -109,7 +109,7 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
     local, verified path;
   - `VOICE_BUDGET`: `oscairn.voice-budget` draft 1 (`set_voice_limits`, `active_voices`, `voice_notes`, and
     `HONORS_VOLUME`), and with `VOICE_IMPORTANCE` draft 2's `voice_importance` too.
-- **Layout files** (docs/layout-file.md) are data shipped beside the build in `Layouts/`; they bind parameters by
+- **Layout files** (docs/developing/plugins/layout-file.md) are data shipped beside the build in `Layouts/`; they bind parameters by
   module path, `oscairn.ui` field and index, which the table sets. The gain example has one; `oscairn-plugin-check`
   validates it.
 - **Threads:** `&mut self` is safe: the crate never runs two of your methods at once. A main-thread call (state
@@ -124,7 +124,7 @@ bindings vendored in `core/clap-host/rust/vendor` (clap-sys 0.5.0 and oscairn-cl
 
 `oscairn_plugin::testing::Harness` loads a plugin through its own `clap_entry` in-process, renders blocks with
 events, and saves and loads state (the examples' `tests/` use it). The real check is Oscairn's:
-`oscairn-plugin-check Gain.clap com.example.gain effect` (docs/plugin-porting.md, "Testing"). In this repository
+`oscairn-plugin-check Gain.clap com.example.gain effect` (docs/developing/plugins/plugin-porting.md, "Testing"). In this repository
 `cmake --build` builds both examples (`build/sdk/rust/`), and ctest runs `rust-sdk-cargo` (the crate's and the
 examples' tests), `control-plugin-check-rust-effect` and `control-plugin-check-rust-instrument`, through the Rust
 CLAP host.

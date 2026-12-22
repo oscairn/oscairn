@@ -1,7 +1,7 @@
 # Layout files: a plugin's screen as data
 
 *RFC 0048, "Layout files: a plugin's screen as data". The format here and its schema are
-`docs/layout-file.schema.json`; the reference implementation of the validation is
+`docs/developing/plugins/layout-file.schema.json`; the reference implementation of the validation is
 `core/control/src/layout.cpp` (`oscairn::layoutError`), called by `oscairn-plugin-check` at install
 (`core/control/tests/plugin_check.cpp`). Its Rust port, `core/layout/rust` (`oscairn_layout::check`), refuses the
 same files with the same words, and the UI reads layouts through it (`oscairn_layout::read`), so the UI draws only
@@ -16,7 +16,7 @@ parameters appear on which page, how they are shown, and where; for vocabulary e
 drawing and the theme, while a widget uses [the widget contract](layout-widgets.md#the-contract-widget-api-1).
 
 A layout file is **one screen mode** ([RFC 0048, "Screen sizes and
-fallback"](../rfcs/0048-plugin-sdk.md#screen-sizes-and-fallback)): a `full` or a `compact` mode,
+fallback"](../../rfcs/0048-plugin-sdk.md#screen-sizes-and-fallback)): a `full` or a `compact` mode,
 with the minimum screen it works at. A plugin covers the sizes it wants with one file each. A mode
 a file does not cover, and every plugin without a fitting file, gets the generated editor.
 
@@ -28,7 +28,7 @@ crash the host that draws it.
 
 ## Where the files live
 
-A plugin's layout files live in a `Layouts/` folder [beside its build](./plugin-porting.md) — in the
+A plugin's layout files live in a `Layouts/` folder [beside its build](plugin-porting.md) — in the
 build folder itself when the build is a directory, or in the folder that holds a build file.
 `oscairn-plugin-check` finds and checks every `*.json` there. A package carries them inside the
 plugin's build, and installs them with it.
@@ -57,7 +57,7 @@ would open `ORG.EXAMPLE.REVERB/` for `org.example.reverb`, a device would not, s
 names as the folder lists them. A link is never followed: not `Layouts/`, not a plugin's folder,
 not a layout file. A linked one is skipped, so one plugin's folder cannot read another's files.
 
-`widgets` is reserved inside `Layouts/`: widget files ([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#packaging))
+`widgets` is reserved inside `Layouts/`: widget files ([RFC 0051](../../rfcs/0051-layout-widgets-and-tabs.md#packaging))
 sit beside the layouts that use them, in `Layouts/widgets/` for the plain layouts and in
 `Layouts/<plugin id>/widgets/` for a plugin's own. A widget element's `source` is a path under its own
 layout folder's `widgets/` (`widgets/vowel.slint`), of plain names only (no `..`, `.`, empty part,
@@ -210,7 +210,7 @@ are elements of any kind, shown for the selected row, their `{i}` naming that ro
 ### Widgets
 
 A version 2 file may draw a widget the plugin ships: a `.slint` file the host compiles and draws inside its own page
-([RFC 0051](rfcs/0051-layout-widgets-and-tabs.md#the-widget-element); writing one: [the widgets guide](layout-widgets.md)).
+([RFC 0051](../../rfcs/0051-layout-widgets-and-tabs.md#the-widget-element); writing one: [the widgets guide](layout-widgets.md)).
 
 ```json
 { "element": "widget",
@@ -242,7 +242,7 @@ selection still plays its controls first, then the widget's mapping, then the re
 ### Item pickers
 
 An `item-picker` is a host-drawn library item chooser bound to an item type, not a parameter
-([RFC 0052](rfcs/0052-models-as-library-items.md#the-layout-element)). The built-in choice is first;
+([RFC 0052](../../rfcs/0052-models-as-library-items.md#the-layout-element)). The built-in choice is first;
 the host opens the Library's pick view for the type.
 
 ```json
@@ -333,7 +333,7 @@ handle** at the control's position beside the solid handle at the value, on ever
 a drawbar, a slider, a knob (a hollow dot on the arc) and a row of the generated editor's list.
 Moving the control to the value takes it over; the hollow handle then goes. A layout file says
 nothing about it: the engine reports what waits (`controllers.get`'s `waiting`,
-[control protocol](control-protocol.md#requests-and-responses)) and the theme draws the handle.
+[control protocol](../host/control-protocol.md#requests-and-responses)) and the theme draws the handle.
 
 ## Example: an FM-like plugin
 

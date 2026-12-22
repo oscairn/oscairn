@@ -36,7 +36,7 @@ Preserve existing opcode meanings. Add documented Oscairn extensions only for a 
 requirement that existing semantics cannot express. Do not create a parallel native
 sampler format merely to rename SFZ regions, key ranges or envelope parameters.
 
-Keep the existing [Performance container](../performance-format.md) for graph routing,
+Keep the existing [Performance container](../developing/formats/performance-format.md) for graph routing,
 MIDI/channel assignments, multiple engines, shared effects and controller relationships.
 FM, organ and other plugins retain their own documented state contracts. Sample-patch
 text references owned audio assets; it does not contain engine binaries, active voices
@@ -49,7 +49,7 @@ This is an Oscairn dialect/profile, not a claim to define an official new SFZ ve
 Publish the specification, conformance fixtures and implementation under explicit open
 licenses; retain upstream notices for reused code. Propose generally useful extensions
 upstream without making Oscairn releases depend on their adoption. Initial development
-may replace drafts; [released formats require compatibility](../developer-guide.md#initial-development-compatibility-policy).
+may replace drafts; [released formats require compatibility](../developing/developer-guide.md#initial-development-compatibility-policy).
 
 ## Map behavior before adding syntax
 
@@ -70,7 +70,7 @@ and version; syntax support alone is insufficient evidence of equivalent sound.
 
 SFZ's [hierarchy](https://sfzformat.com/headers/) and
 [existing extensions](https://sfzformat.com/versions/) provide precedent, not an automatic
-one-to-one Yamaha mapping. The [research note](../sample-players-and-formats.md) contains
+one-to-one Yamaha mapping. The [research note](../developing/plugins/sample-players-and-formats.md) contains
 player evaluations, converter candidates and the limits of the ESP inspection.
 
 ## Baseline and extension contract
@@ -220,7 +220,7 @@ number. Loops, layers, articulations, filters, pan and preprocessing are step 3.
 
 ### AWM2 gap matrix (documentation level)
 
-Terms come from the MONTAGE M manuals and the [ESP notes](../yamaha-esp-samples-research.md).
+Terms come from the MONTAGE M manuals and the [ESP notes](../devices/yamaha-montage-modx-m.md).
 Units, curves and selection rules are **not** verified against exports or hardware.
 [RFC 0013](0013-awm2-class-sample-engine.md) makes full AWM2 capability the Sampler's target:
 "approximated" below is a step toward that, not the end state.
@@ -242,12 +242,12 @@ Units, curves and selection rules are **not** verified against exports or hardwa
 
 ### Engine decision: native voice engine, reused SFZ parts
 
-Decided by Jacob, 2026-10-29, after the [ESP library inventory](../yamaha-esp-samples-research.md#jacobs-library-and-factory-content-2026-10-29).
+Decided by Jacob, 2026-10-29, after the [ESP library inventory](../devices/yamaha-montage-modx-m.md#what-a-library-holds).
 Converting Yamaha sounds requires envelopes, filters and interpolation tuned against ESP
 measurements, which existing SFZ players do not model; large SFZ pianos require mature
 parsing and disk streaming, which they do.
 
-Evidence: liquidsfz `4cc901d1` (see the [research note](../sample-players-and-formats.md#integration-gaps-verified-in-source)).
+Evidence: liquidsfz `4cc901d1` (see the [research note](../developing/plugins/sample-players-and-formats.md#integration-gaps-verified-in-source)).
 Its public API cannot satisfy the native note contract without patching the library:
 
 - `note_off(channel, key)` releases every attack voice on that key, so neither CLAP
@@ -300,7 +300,7 @@ acceptance has not happened** and is queued with the other listening tests.
   `detect_odr_violation=0`: every plugin exports `clap_entry`).
 - Linux and macOS CI, including Linux ThreadSanitizer, pass with the libsndfile dependency.
 - Reference renders against liquidsfz `4cc901d1` ([comparison tool](https://github.com/oscairn/legacy-sampler/blob/main/research/liquidsfz_compare.cpp),
-  [results](../sample-players-and-formats.md#reference-renders-against-liquidsfz)): after
+  [results](../developing/plugins/sample-players-and-formats.md#reference-renders-against-liquidsfz)): after
   matching level, pitch, transposition, tuning, volume, velocity and release agree within
   0.34% RMS. The release uses liquidsfz's exponential curve, and (Jacob, 2026-10-30) the
   Legacy Sampler adopts liquidsfz's default level: CC7 volume 100 on its squared curve and the
@@ -308,10 +308,10 @@ acceptance has not happened** and is queued with the other listening tests.
   0.6% is not in liquidsfz's gain path and is unexplained. CC7 and CC10 changes are not
   implemented yet; only their default values are matched.
 - Step 3 groundwork: reuse sfizz's parser and value helpers, implement the region model and
-  streaming in Oscairn following sfizz's `FilePool` design ([research](../sample-players-and-formats.md#parser-and-streaming-reuse-for-multisample-step-3-groundwork)).
+  streaming in Oscairn following sfizz's `FilePool` design ([research](../developing/plugins/sample-players-and-formats.md#parser-and-streaming-reuse-for-multisample-step-3-groundwork)).
 - Not done: FLAC, multisample/streaming (step 3, required by the Salamander Grand Piano:
   641 regions, release triggers, round robin and pedal triggers in 12 groups), and an
-  interactive run of the desktop import, queued as [listening test 3](../listening-tests.md#3-sampler-import-and-playback-rfc-0008-step-2).
+  interactive run of the desktop import.
 
 ## Integration checklist
 

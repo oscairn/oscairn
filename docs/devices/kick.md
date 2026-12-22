@@ -1,13 +1,27 @@
 # Running Oscairn on a KICK or a KICK emulator
 
+## Status & Support Matrix
+
+| | Status |
+| --- | --- |
+| **Tier** | Experimental / Emulator |
+| **Audio** | Untested on the instrument; no driver for its codec |
+| **MIDI** | Untested on the instrument; whatever inputs Linux's ALSA lists are played |
+| **Display / UI** | The `kick` and `kick-screen` layouts show on a computer; no driver for the instrument's display |
+| **Panel controls** | Not read: its panel protocol is not implemented. The drawn panel works with a mouse on a computer |
+| **Storage** | Untested |
+| **Persistent install** | None: there is no image for its board |
+| **Physically tested** | No, on no firmware version |
+| **Sound / Performance conversion** | N/A |
+
 Oscairn has not yet run on a KICK or on any i.MX8M Mini board. An image for NXP's i.MX8M Mini
 EVK builds, but has never been booted. This page says what exists for the KICK today, how to try
 it on an emulator or an EVK, and what to expect, as of November 8, 2026.
 
 ## What exists
 
-- **A device profile for the KICK** (`--profile kick`, [RFC 0024](rfcs/0024-device-profiles.md)):
-  [hosts/common/profiles/kick.json](../hosts/common/profiles/kick.json). Its values are
+- **A device profile for the KICK** (`--profile kick`, [RFC 0024](../rfcs/0024-device-profiles.md)):
+  [hosts/common/profiles/kick.json](../../hosts/common/profiles/kick.json). Its values are
   **estimates** (cores, memory, audio, controls, MIDI, network), not measured on a unit. It makes
   the app fill the display with no title or menu bar, show the KICK's screen layout
   (`kick-screen`, 1024 × 600), request 128-frame audio blocks, and offer the Library and Setlist
@@ -15,11 +29,11 @@ it on an emulator or an EVK, and what to expect, as of November 8, 2026.
 - **Two layouts:** `kick-screen`, the screen alone as the device shows it, and `kick`, the whole
   front panel drawn on a computer screen (with the geometry of chillbeast's KickEM simulator
   board), for trying the KICK's flow on a desktop.
-- **A Linux image** ([os/](../os/README.md)) built with Buildroot for QEMU's generic ARM64
+- **A Linux image** ([os/](../../os/README.md)) built with Buildroot for QEMU's generic ARM64
   machine. It boots straight into Oscairn full screen under X11. It is **not** built for the
   KICK's board.
 - **An image for the i.MX8M Mini EVK** (`oscairn_imx8mm_evk_defconfig`,
-  [os/](../os/README.md#imx8m-mini-evk)), NXP's reference board for the KICK's SoC: the same
+  [os/](../../os/README.md#imx8m-mini-evk)), NXP's reference board for the KICK's SoC: the same
   userspace on Buildroot's EVK boot chain (TF-A, U-Boot, `flash.bin` on the SD card), mainline
   Linux 6.18 with the EVK's device tree and only the drivers its hardware needs (its WM8524 codec
   and HDMI bridge among them), built for the
@@ -29,7 +43,7 @@ it on an emulator or an EVK, and what to expect, as of November 8, 2026.
 
 ## What you see
 
-The app starts at **Home** ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md)): a top
+The app starts at **Home** ([RFC 0030](../rfcs/0030-system-shell-launcher-and-navigation.md)): a top
 bar and the apps as tiles.
 
 - **Performance:** opens on Play, the live view (scenes, a strip per part with level, meter, mute and
@@ -75,12 +89,12 @@ build-app/hosts/standalone/app/oscairn-ui --profile kick --socket "$HOME/.oscair
 ```
 
 The engine loads the demo plugins from the build tree, or from `--plugins DIR`; see
-[launching](../hosts/README.md#launching). A native Linux build of the desktop app is untested; the image's
+[launching](../../hosts/README.md#launching). A native Linux build of the desktop app is untested; the image's
 cross-compiled build is the tested Linux path.
 
 ### With the Oscairn image
 
-`os/build.sh` builds the QEMU image (needs Docker; see [os/](../os/README.md)). To use the
+`os/build.sh` builds the QEMU image (needs Docker; see [os/](../../os/README.md)). To use the
 KICK's profile, set `OSCAIRN_ARGS="--profile kick"` in `/etc/default/oscairn` (in the image's
 overlay, `os/buildroot/board/common/session/etc/default/oscairn`, before building).
 
@@ -99,13 +113,13 @@ Two things to change for an emulator of the KICK's hardware, neither tried yet:
 
 Build `os/build.sh oscairn_imx8mm_evk_defconfig`, write `sdcard.img` to a microSD card, set the
 board to boot from it and watch the console on the micro-USB debug port (UART2, the second of
-its two serial ports, 115200 baud): [flashing and booting](../os/README.md#flashing-and-booting-an-evk).
+its two serial ports, 115200 baud): [flashing and booting](../../os/README.md#flashing-and-booting-an-evk).
 Nobody has done this yet; what the console shows, `aplay -l` and the logs below are what to
 report.
 
 ## Measuring latency
 
-For the owner to run on hardware ([RFC 0035](rfcs/0035-system-base.md#measuring), steps 1 and 2).
+For the owner to run on hardware ([RFC 0035](../rfcs/0035-system-base.md#measuring), steps 1 and 2).
 Nothing here has been run on a device yet.
 
 **The image.** A product defconfig gets a real-time kernel with
@@ -134,7 +148,7 @@ kill %1 %2; rm -f /root/load
 
 Run the same on the board's non-real-time kernel (`CONFIG_PREEMPT`, the option off) for the
 baseline step 1 asks for. Watch the engine meanwhile: `session.status`'s `audioUnderruns` should
-not move ([control API](control-protocol.md)).
+not move ([control API](../developing/host/control-protocol.md)).
 
 **What to accept.** The figure is each thread's `Max:` line, in microseconds. RFC 0035's proposed
 gate is a maximum below 100 µs over 12 hours under load, and lower than the non-real-time
@@ -173,4 +187,4 @@ room's temperature if the board throttles.
 The session logs to `/var/log/oscairn-engine.log` and `/var/log/oscairn-ui.log` (the Rust UI).
 Useful to know: whether the UI reaches Home, the audio block size it reports, whether touch
 reaches the app, whether the demo plays without dropouts, and the `budget.estimate` the
-[control API](control-protocol.md) gives for the open Performance.
+[control API](../developing/host/control-protocol.md) gives for the open Performance.

@@ -123,7 +123,7 @@ LV2 host and `PreparedInstrument` (#23 stage 9).
   A rough count of the `Session` calls they make is about 50 distinct methods (a grep, not an
   exact list; step 4's first PR makes the exact one).
 - **The Rust UI**, out of process, over JSON-RPC on the local socket (`ui/src/client.rs`). It shares
-  no code with `core/control`, only the protocol (`docs/control-protocol.md`, about 330 distinct dotted
+  no code with `core/control`, only the protocol (`docs/developing/host/control-protocol.md`, about 330 distinct dotted
   names in `json_rpc.cpp`, methods and notifications). If the responses are equal the UI cannot tell.
 - **The desktop supervisor**: `hosts/process/EngineProcess.cpp` uses `LocalClient` to probe and
   lease the engine's socket.
@@ -247,7 +247,7 @@ Everything the Session core's port is checked against, built and proven against 
 4. **Transcript sources.** The protocol tests (`json_rpc`, `local_socket`, `control_flow`); the
    Session tests as they move (below); sessions recorded on a desktop and on the FANTOM playing
    real Performances, switching, editing and installing; and generated walks over
-   `docs/control-protocol.schema.json` for coverage.
+   `docs/developing/host/control-protocol.schema.json` for coverage.
 5. **The tests move onto it** while the C++ is still the implementation, so each moved test is
    green against the C++ before it is asked of the Rust (see "How the tests move").
 6. **`RemoteControl` is deleted** (no caller outside tests); its test cases go with it.

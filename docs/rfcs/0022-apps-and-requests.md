@@ -9,14 +9,14 @@ Status: in progress, 2026-10-31. Step 1 is built in the desktop app: the registr
 per action for now (the first to offer it). Step 2 is built (2026-11-08): the Setlist is its own
 program (`hosts/standalone/apps/setlist/`), started from its manifest by the shell's supervisor
 (`AppProcesses`) with a connection the engine makes for it, its picks and sends relayed by the
-engine (`apps.*`, [control protocol](../control-protocol.md#apps)), each part of the gate checked
+engine (`apps.*`, [control protocol](../developing/host/control-protocol.md#apps)), each part of the gate checked
 by `desktop-apps` on macOS (the Linux build not yet run); on a panel its window is placed over the
 shell's frame until step 6's display path. Its stdout and stderr go straight to its log file,
 rotated when it starts (not yet a pipe the shell reads), and after an engine restart it is started
 again rather than handed a fresh connection. The chooser is not built. Step 4's permissions are
 built (2026-11-11): the shell asks for an app's connection with its manifest's permissions, and
 the engine holds that connection, and those the app asks for itself, to them
-([control protocol](../control-protocol.md#permissions)), checked by `control-local-stream`, as are its rate limits
+([control protocol](../developing/host/control-protocol.md#permissions)), checked by `control-local-stream`, as are its rate limits
 (a budget per app, refused with `-32010`, a flooder disconnected; proposed figures, to be tuned on a device). Step 3 is built (2026-12-13) in the Rust UI, which is now the apps' host (`ui/src/apps/`): it
 reads the manifests, starts an app with the connection the engine makes for it, passes requests both ways, and where
 two apps or more offer an action, asks the musician once and keeps the choice (`apps.json`), changed on Settings' Apps
@@ -35,7 +35,7 @@ made through one, so none inherits an app's descriptor or the shell's connection
 Close, restarted at once, Open again, the banner's Details), which needs an app process shown (steps 6 and 7). An app's own
 request that no choice settles is canceled, not yet shown as a chooser over it. Step 5 is built (2026-12-15, #156):
 an app travels in a package of format 4 as an `app` part per platform, signed over `oscairn-app-1`
-([library-archive.md](../library-archive.md#version-4)), packed and signed by `oscairn-sign` and read and checked by
+([library-archive.md](../developing/formats/library-archive.md#version-4)), packed and signed by `oscairn-sign` and read and checked by
 the Rust reader. The installer puts this device's build into `Apps/<id>@<version>/<platform>/`, read-only, judged
 against keys trusted for `apps` (unsigned or unknown asks, a revoked key's never; an update only from the key that
 installed the version here, still trusted, never older or equal in value, and asking for more permissions only with the person's yes, #710); the
@@ -43,16 +43,16 @@ permissions it asked for are recorded at install and are all the host grants; it
 publisher's key and handed to no other; an update goes in beside the version here and the host starts it at the app's
 next start, keeping it once it has run 5 s (`apps.started`) and going back to the version before it when it fails
 first (`apps.failed`); removal is refused while the app runs and keeps `AppData/<id>/` unless asked
-([control protocol](../control-protocol.md#libraries), "Apps in packages"). Checked by `control-app-install` and, end
+([control protocol](../developing/host/control-protocol.md#libraries), "Apps in packages"). Checked by `control-app-install` and, end
 to end with the host and the real engine, by `ui-rust`'s `apps_host`. The install prompt is built (2026-12-15, #710):
 a first install, and an update asking for more, wait for the person's yes to every permission the app asks for, which
 only the trusted client sends (`grant`); the Rust UI shows the app, its publisher and whether its key is trusted, and
 each permission in plain words, then asks `system`, `network` and `background` one by one ([control
-protocol](../control-protocol.md#libraries), "Apps in packages"). Not yet: the Library's install question shows the
+protocol](../developing/host/control-protocol.md#libraries), "Apps in packages"). Not yet: the Library's install question shows the
 app's signer as it does a plugin build's. [What an app is](#what-an-app-is) was decided 2026-11-06: native
 programs in their own processes, contained like plugin workers; the build order below follows
 from it. Builds on the separation of apps from the sound
-engine ([architecture](../architecture.md#two-kinds-of-thing-plugins-and-the-ui)), the
+engine ([architecture](../developing/architecture.md#two-kinds-of-thing-plugins-and-the-ui)), the
 control API ([RFC 0003](0003-control-api.md)), the library
 ([RFC 0021](0021-sounds-performances-and-library.md)) and setlists
 ([RFC 0012](0012-sync-external-midi-and-multi-device.md)).
@@ -116,7 +116,7 @@ So an app is a whole program with its own UI:
 A ported DAW is native code, so apps are native programs, each in its own process, reaching the
 engine through the control API. Oscairn's own apps follow the same model and get nothing a third
 party's could not. This replaces the architecture's "one first-party UI, with Live and Groovebox
-as screens inside it" ([two kinds of thing](../architecture.md#two-kinds-of-thing-plugins-and-the-ui)):
+as screens inside it" ([two kinds of thing](../developing/architecture.md#two-kinds-of-thing-plugins-and-the-ui)):
 timing still belongs in event plugins, and the UI is now several apps under one shell.
 
 ### The model
@@ -243,7 +243,7 @@ what only apps do:
 - **No file paths from apps:** methods that take a path (loading a plugin bundle, importing a
   file) take from an app only store identities and paths its sandbox grants. The local socket
   today is "a same-user control interface, including native plugin loading; it is not a sandbox
-  for untrusted clients" ([control protocol](../control-protocol.md#local-transport-and-client)):
+  for untrusted clients" ([control protocol](../developing/host/control-protocol.md#local-transport-and-client)):
   an app's connection is the untrusted kind.
 
 ### Containment

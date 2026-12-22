@@ -56,7 +56,7 @@ What exists today, read in the code and docs on 2026-11-11:
 
 - **Control groups have four roles and no sections.** A group is `kind`, `count`, `sensing` and
   `role`: `notes`, `screen`, `assign` (plays banks) or `fixed` (a dedicated function each, named
-  in `functions`) ([RFC 0024](0024-device-profiles.md#control-groups); `docs/profile.schema.json`,
+  in `functions`) ([RFC 0024](0024-device-profiles.md#control-groups); `docs/developing/formats/profile.schema.json`,
   whose group fields are `count`, `functions`, `kind`, `midi`, `modes`, `paging`, `role`, `rows`,
   `sensing` and `target`; validated in `hosts/standalone/Profile.cpp` around line 179). Nothing
   groups controls by what part of the panel they sit in.
@@ -87,11 +87,11 @@ What exists today, read in the code and docs on 2026-11-11:
 - **Sounds carry free tags,** stored in the item's info block, searched by `library.query`'s
   `tags` (all must match), `favorites` and `kind`
   ([RFC 0021](0021-sounds-performances-and-library.md#oscairns-tags),
-  [control protocol](../control-protocol.md#library)). There is no fixed category tree, by
+  [control protocol](../developing/host/control-protocol.md#library)). There is no fixed category tree, by
   design. A part knows its Sound only through `from.sound`.
 - **Loading and creating parts from Sounds exist:** `parts.loadSound` replaces a part's chain with
   a Sound's and keeps its input, output, sends, fader and solo; `parts.fromSound` makes a new part
-  listening to every key with the Sound loaded ([control protocol](../control-protocol.md#sounds)).
+  listening to every key with the Sound loaded ([control protocol](../developing/host/control-protocol.md#sounds)).
 - **Effects have node roles:** a node may carry `insertion-a`, `insertion-b`, `part-eq`, `reverb`,
   `variation`, `master-effect`, `master-eq` or `arpeggiator` (`graph.role`,
   [RFC 0016](0016-effects-suite.md#where-the-effects-go)); a part's sends are its levels into
@@ -529,9 +529,9 @@ and a section is the Performance's layout, like the name), so loading a Sound in
 keeps the binding.
 
 - **Saved** with the part, in the next Performance format version, one forward as the
-  [initial-development policy](../developer-guide.md#initial-development-compatibility-policy)
+  [initial-development policy](../developing/developer-guide.md#initial-development-compatibility-policy)
   allows; RFC 0042's part `roles` and pin and RFC 0043's `stateSavedBy` would share that version
-  if they land together. `docs/performance.schema.json`'s `Part` gains `section` (a string of at
+  if they land together. `docs/developing/formats/performance.schema.json`'s `Part` gains `section` (a string of at
   most 32 bytes, lowercase letters, digits and `-`).
 - **Kept whatever the device:** a slot this device does not have is kept, unread, and saved back
   as it was ([below](#the-same-performance-elsewhere)).
@@ -674,7 +674,7 @@ section identity (`synth/knob:1`) beside `knob:N` and the rest, and `validPhysic
 - **`control`, the main case:** the knob drives one of the Performance's controls, which can have
   any number of targets, each with its own range (`start`, `end`, end below start reversing),
   curve, `relative` and the scenes it is off in (`controls.targets`,
-  [control protocol](../control-protocol.md#requests-and-responses)); a relative target on a
+  [control protocol](../developing/host/control-protocol.md#requests-and-responses)); a relative target on a
   parameter that takes CLAP modulation is sent as modulation on top of the parameter's own value
   (`MacroTarget::delivery`, `parts.h`). So the synth section's cutoff knob drives a control whose
   two targets are two plugins' cutoffs, in the bound part or any other: the Super Knob mechanism,
@@ -846,7 +846,7 @@ the profile has sections:
   the section names as tabs. **Compact** shows a list of sections, each opening its controls as a
   list of parameters, as compact editors do now.
 - The design language's rules hold: every value as text, state by text and position and not color
-  alone, a focus ring, keyboard operation ([design language](../design-language.md)).
+  alone, a focus ring, keyboard operation ([design language](../developing/host/design-language.md)).
 
 ### The test panel on the desktop
 

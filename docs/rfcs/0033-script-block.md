@@ -53,7 +53,7 @@ timeout, a memory limit, recycling and captured errors, and must not block the e
 
 Scope: this RFC covers MIDI scripts in the audio graph. Scripts that drive the UI, the library
 or graph edits are not covered. Controller mappings keep their JavaScript, outside the audio
-path ([architecture](../architecture.md#external-controllers-and-hardware)).
+path ([architecture](../developing/architecture.md#external-controllers-and-hardware)).
 
 ## Prior art
 

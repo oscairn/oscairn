@@ -1,6 +1,6 @@
 # RFC 0015: An analog-modeling engine
 
-Status: proposed, 2026-10-30. Not implemented. Follows the [architecture](../architecture.md#engines)'s
+Status: proposed, 2026-10-30. Not implemented. Follows the [architecture](../developing/architecture.md#engines)'s
 plan for "an analog-modeling engine that scales from CPU-only devices to supported DSP- or
 FPGA-assisted ones". Same rules as [RFC 0013](0013-awm2-class-sample-engine.md): a new engine
 written for Oscairn, with no Yamaha code or content.

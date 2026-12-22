@@ -1,6 +1,6 @@
 # RFC 0014: An 8-operator FM engine
 
-Status: proposed, 2026-10-30. Not implemented. Follows the [architecture](../architecture.md#engines)'s
+Status: proposed, 2026-10-30. Not implemented. Follows the [architecture](../developing/architecture.md#engines)'s
 plan for "an FM engine, starting from an existing open engine where licenses allow (such as
 Dexed / MSFA)". Same rules as [RFC 0013](0013-awm2-class-sample-engine.md): a new engine
 written for Oscairn, with no Yamaha code or content.

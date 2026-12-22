@@ -14,7 +14,7 @@
         "kind": { "$ref": "#/$defs/Field" },
         "kinds": {
           "type": "object",
-          "description": "The kind field's value for each message kind (Roland's PMDWEncoder, PMDWADChange, PMDWSwitchOn, PMDWSwitchOff); all different",
+          "description": "The kind field's value for each message kind (an encoder's step, an analog control's change, a switch pressed, a switch released); all different",
           "properties": {
             "encoder": { "$ref": "#/$defs/Code" },
             "analog": { "$ref": "#/$defs/Code" },

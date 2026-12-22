@@ -11,7 +11,7 @@
 | **Panel controls** | Not read: its panel protocol is not implemented. The drawn panel works with a mouse on a computer |
 | **Storage** | Untested |
 | **Persistent install** | None: there is no image for its board |
-| **Physically tested** | No, on no firmware version |
+| **Physically tested** | No: no unit tried, so no firmware version |
 | **Sound / Performance conversion** | N/A |
 
 Oscairn has not yet run on a KICK or on any i.MX8M Mini board. An image for NXP's i.MX8M Mini

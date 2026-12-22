@@ -330,8 +330,9 @@ fn options(args: &[String], spec: &mut Spec, extra: &[&str]) -> Result<Option<Ve
     Ok(Some(rest.to_vec()))
 }
 
-/// The items of a library folder: each Performances/, Sounds/ and Setlists/ folder holding its
-/// document, by the ID and name in the document's info.
+/// The items of a library folder: each built-in Performances/, Sounds/ and Setlists/ folder holding
+/// its document, and each Items/<type-id>/<entry>/ folder holding a JSON document with `format` and
+/// `info.{id,name}`, by the ID and name in the document's info.
 fn items(folder: &Path) -> Result<Vec<Item>> {
     let mut out = Vec::new();
     for (top, kind, document) in
@@ -348,6 +349,59 @@ fn items(folder: &Path) -> Result<Vec<Item>> {
             let field = |k: &str| v.get("info").and_then(|i| i.get(k)).and_then(serde_json::Value::as_str);
             let (Some(id), Some(item_name)) = (field("id"), field("name")) else { return Err(fail(format!("{} has no info.id and info.name", doc.display()))) };
             out.push(Item { kind: kind.into(), id: id.into(), name: item_name.into(), path: format!("{top}/{name}"), signatures: Vec::new() });
+        }
+    }
+    if let Ok(type_dirs) = fs::read_dir(folder.join("Items")) {
+        let mut type_ids: Vec<String> = type_dirs
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        type_ids.sort();
+        for type_id in type_ids {
+            if !oscairn_package::rules::plain_id(&type_id) || !type_id.contains('.') {
+                return Err(fail(format!("Items/{type_id}: not a valid item type ID")));
+            }
+            let Ok(entries) = fs::read_dir(folder.join("Items").join(&type_id)) else { continue };
+            let mut names: Vec<String> = entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !n.starts_with('.'))
+                .collect();
+            names.sort();
+            for name in names {
+                let entry_dir = folder.join("Items").join(&type_id).join(&name);
+                let Ok(files) = fs::read_dir(&entry_dir) else { continue };
+                let mut json_files: Vec<String> = files
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| !n.starts_with('.') && n.ends_with(".json"))
+                    .collect();
+                json_files.sort();
+                let mut found: Option<(String, String)> = None;
+                for jf in json_files {
+                    let doc = entry_dir.join(&jf);
+                    let Ok(text) = fs::read(&doc) else { continue };
+                    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) else { continue };
+                    if v.get("format").and_then(serde_json::Value::as_str).is_none() {
+                        continue;
+                    }
+                    let field = |k: &str| v.get("info").and_then(|i| i.get(k)).and_then(serde_json::Value::as_str);
+                    if let (Some(id), Some(item_name)) = (field("id"), field("name")) {
+                        if found.is_some() {
+                            return Err(fail(format!("Items/{type_id}/{name} has more than one item document")));
+                        }
+                        found = Some((id.into(), item_name.into()));
+                    }
+                }
+                let Some((id, item_name)) = found else {
+                    return Err(fail(format!("Items/{type_id}/{name} has no JSON document with format, info.id and info.name")));
+                };
+                out.push(Item { kind: type_id.clone(), id, name: item_name, path: format!("Items/{type_id}/{name}"), signatures: Vec::new() });
+            }
         }
     }
     Ok(out)
@@ -825,5 +879,36 @@ fn main() -> ExitCode {
             eprintln!("oscairn-sign: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_scans_custom_items_under_items_type_id() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = Scratch::new("items-test");
+        let entry = dir.0.join("Items/org.oscairn.va.model/Yamaha AN-X.omodel");
+        fs::create_dir_all(&entry)?;
+        fs::write(
+            entry.join("model.json"),
+            r#"{"format":"org.oscairn.va.model","version":1,"info":{"id":"a1b2c3d4e5f60718","name":"Yamaha AN-X"}}"#,
+        )?;
+        let got = items(&dir.0)?;
+        assert_eq!(got.len(), 1);
+        let item = got.first().ok_or("missing item")?;
+        assert_eq!(item.kind, "org.oscairn.va.model");
+        assert_eq!(item.id, "a1b2c3d4e5f60718");
+        assert_eq!(item.name, "Yamaha AN-X");
+        assert_eq!(item.path, "Items/org.oscairn.va.model/Yamaha AN-X.omodel");
+
+        // Duplicate item document in same folder must fail loudly.
+        fs::write(
+            entry.join("other.json"),
+            r#"{"format":"org.oscairn.va.model","version":1,"info":{"id":"1111111111111111","name":"Dup"}}"#,
+        )?;
+        assert!(items(&dir.0).is_err());
+        Ok(())
     }
 }

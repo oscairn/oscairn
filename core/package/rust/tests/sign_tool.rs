@@ -244,3 +244,64 @@ fn package_and_plugin_package_carry_layouts_without_changing_bundle_digest() {
     ]);
     assert_eq!(code, 1, "symlink inside --layouts dir must fail");
 }
+
+#[test]
+fn package_library_scans_items_under_items_type_id() {
+    use oscairn_package::{Container, Selection, read};
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(std::env::temp_dir().join(format!("oscairn-sign-items-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+
+    let key = dir.0.join("author.key");
+    assert_eq!(sign(&["key", path(&key)]).0, 0);
+
+    let lib = dir.0.join("lib");
+    let model_dir = lib.join("Items/org.oscairn.va.model/Yamaha AN-X.omodel");
+    std::fs::create_dir_all(&model_dir).unwrap();
+    std::fs::write(
+        model_dir.join("model.json"),
+        r#"{"format":"org.oscairn.va.model","version":1,"info":{"id":"a1b2c3d4e5f60718","name":"Yamaha AN-X"}}"#,
+    )
+    .unwrap();
+
+    let pkg = dir.0.join("va-yamaha.olib");
+    let (code, _, err) = sign(&[
+        "package",
+        "--key",
+        path(&key),
+        "--id",
+        "org.oscairn.va.yamaha",
+        "--name",
+        "Yamaha VA Models",
+        "--release",
+        "0.1.0",
+        "--license",
+        "MIT",
+        "--models-for",
+        "org.oscairn.va@0.16.0",
+        "--library",
+        "org.oscairn.va.yamaha",
+        "0.1.0",
+        "Yamaha VA Models",
+        path(&lib),
+        path(&pkg),
+    ]);
+    assert_eq!(code, 0, "package --library with Items/<type-id>/ failed: {err}");
+
+    let c = Container::open(&pkg).unwrap();
+    let extracted = dir.0.join("extracted");
+    let p = read(&c, &extracted, &Selection::default()).unwrap();
+    assert_eq!(p.manifest.parts.len(), 1);
+    let part = &p.manifest.parts[0];
+    assert_eq!(part.items.len(), 1);
+    assert_eq!(part.items[0].kind, "org.oscairn.va.model");
+    assert_eq!(part.items[0].id, "a1b2c3d4e5f60718");
+    assert_eq!(part.items[0].name, "Yamaha AN-X");
+    assert_eq!(part.items[0].path, "Items/org.oscairn.va.model/Yamaha AN-X.omodel");
+}

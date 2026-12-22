@@ -236,34 +236,76 @@ namespace oscairn
         for(const auto& list : {itemTypes(), p.types})
             for(const auto& t : list) { folders.insert(t.folder); if(!t.handler.empty()) kept[t.folder] = t.extensions.at(0); }
         std::map<std::string, std::string> dormantKindFolder, dormantFolderKind; // 1-to-1 mapping for unknown kinds
-        std::set<std::string> dormantPaths; // <TypeFolder>/<ItemName> prefixes of declared dormant items
+        std::set<std::string> dormantPaths; // <TypeFolder>/<ItemName> or Items/<TypeId>/<ItemName> prefixes of declared dormant items
         for(const auto& item : p.items)
         {
             if(typeOf(item.kind)) continue;
-            const auto slash = item.path.find('/');
-            if(slash == std::string::npos || slash == 0 || slash + 1 >= item.path.size() || item.path.find('/', slash + 1) != std::string::npos)
-                bad("an item's path is wrong: " + item.path);
-            const auto top = item.path.substr(0, slash), leaf = item.path.substr(slash + 1);
-            if(folders.count(top) || reservedName(top) || reservedName(leaf))
+            std::string folderKey, leaf;
+            if(item.path.rfind("Items/", 0) == 0)
+            {
+                const auto rest = item.path.substr(6);
+                const auto slash = rest.find('/');
+                if(slash == std::string::npos || slash == 0 || slash + 1 >= rest.size() || rest.find('/', slash + 1) != std::string::npos)
+                    bad("an item's path is wrong: " + item.path);
+                const auto kindDir = rest.substr(0, slash);
+                leaf = rest.substr(slash + 1);
+                if(kindDir != item.kind || reservedName(leaf))
+                    bad("an item's path is wrong: " + item.path);
+                folderKey = "Items/" + kindDir;
+            }
+            else
+            {
+                const auto slash = item.path.find('/');
+                if(slash == std::string::npos || slash == 0 || slash + 1 >= item.path.size() || item.path.find('/', slash + 1) != std::string::npos)
+                    bad("an item's path is wrong: " + item.path);
+                const auto top = item.path.substr(0, slash);
+                leaf = item.path.substr(slash + 1);
+                if(top == "Items" || reservedName(top) || reservedName(leaf))
+                    bad("an item's folder is reserved or belongs to another type: " + item.path);
+                folderKey = top;
+            }
+            if(folders.count(folderKey))
                 bad("an item's folder is reserved or belongs to another type: " + item.path);
-            const auto topLower = lower(top);
-            if(dormantKindFolder.count(item.kind) && dormantKindFolder[item.kind] != topLower)
+            const auto folderLower = lower(folderKey);
+            if(dormantKindFolder.count(item.kind) && dormantKindFolder[item.kind] != folderLower)
                 bad("items of one unknown type in two folders: " + item.path);
-            if(dormantFolderKind.count(topLower) && dormantFolderKind[topLower] != item.kind)
+            if(dormantFolderKind.count(folderLower) && dormantFolderKind[folderLower] != item.kind)
                 bad("two unknown item types in one folder: " + item.path);
-            dormantKindFolder[item.kind] = topLower;
-            dormantFolderKind[topLower] = item.kind;
+            dormantKindFolder[item.kind] = folderLower;
+            dormantFolderKind[folderLower] = item.kind;
             dormantPaths.insert(item.path);
         }
+        auto inKnownFolder = [&](const std::string& path) {
+            const auto s1 = path.find('/');
+            if(s1 == std::string::npos) return false;
+            const auto top = path.substr(0, s1);
+            if(folders.count(top)) return true;
+            if(top == "Items")
+            {
+                const auto s2 = path.find('/', s1 + 1);
+                if(s2 != std::string::npos && folders.count(path.substr(0, s2))) return true;
+            }
+            return false;
+        };
         std::map<std::string, size_t> dormantFileCounts;
         for(const auto& [path, sha] : part.files)
         {
             const auto top = path.substr(0, path.find('/'));
-            if(!folders.count(top))
+            if(!inKnownFolder(path))
             {
-                const auto slash1 = path.find('/');
-                const auto slash2 = slash1 == std::string::npos ? std::string::npos : path.find('/', slash1 + 1);
-                const auto itemPrefix = slash2 == std::string::npos ? std::string() : path.substr(0, slash2);
+                std::string itemPrefix;
+                if(path.rfind("Items/", 0) == 0)
+                {
+                    const auto s2 = path.find('/', 6);
+                    const auto s3 = s2 == std::string::npos ? std::string::npos : path.find('/', s2 + 1);
+                    if(s3 != std::string::npos) itemPrefix = path.substr(0, s3);
+                }
+                else
+                {
+                    const auto s1 = path.find('/');
+                    const auto s2 = s1 == std::string::npos ? std::string::npos : path.find('/', s1 + 1);
+                    if(s2 != std::string::npos) itemPrefix = path.substr(0, s2);
+                }
                 if(itemPrefix.empty() || !dormantPaths.count(itemPrefix))
                 {
                     // Most often the folder of an item type a package it needs declares (samples, waveforms): name them, as version 3 does.
@@ -313,7 +355,10 @@ namespace oscairn
                 continue;
             }
             if(type->kind() != item.kind || !type->indexed()) bad("an item's kind or ID is wrong: " + item.path);
-            if(item.path.substr(0, item.path.find('/')) != type->folder || item.path.find('/', item.path.find('/') + 1) != std::string::npos || !p.files.count(item.path + "/" + type->document))
+            const std::string prefix = type->folder + "/";
+            const bool pathOk = item.path.rfind(prefix, 0) == 0 && item.path.size() > prefix.size() &&
+                                item.path.find('/', prefix.size()) == std::string::npos;
+            if(!pathOk || !p.files.count(item.path + "/" + type->document))
                 bad("an item is not in its part: " + item.path);
             if(item.signatures.empty()) continue;
             std::string hash;

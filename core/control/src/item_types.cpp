@@ -35,13 +35,18 @@ namespace oscairn
                 at = end + 1;
             }
         }
-        // A folder in the data folder and in archives: a plain name, never one Oscairn keeps there for itself.
+        // A folder in the data folder and in archives: a plain name (never one Oscairn keeps there
+        // for itself), or Items/<type-id> matching the type's own ID.
         bool plainFolder(std::string_view f)
         {
-            static const char* const reserved[] = {"Plugins", "Licenses", "Libraries", "AssetLibraries", "Keys", "AppData", "library", "assets", "signer"};
+            static const char* const reserved[] = {"Plugins", "Licenses", "Libraries", "AssetLibraries", "Keys", "AppData", "library", "assets", "signer", "Items"};
             return !f.empty() && f.size() <= 64 && std::isalnum(static_cast<unsigned char>(f.front())) &&
                    std::all_of(f.begin(), f.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'; }) &&
                    std::none_of(std::begin(reserved), std::end(reserved), [&](const char* r) { return f == r; });
+        }
+        bool typeFolderOk(std::string_view folder, std::string_view id)
+        {
+            return plainFolder(folder) || (folder.starts_with("Items/") && folder.substr(6) == id);
         }
         // Oscairn's own types (RFC 0023 step 1), as manifests like any other.
         const char* const builtIn[] = {
@@ -81,7 +86,7 @@ namespace oscairn
         if(t.name.empty() || t.name.size() > 64 || t.plural.empty() || t.plural.size() > 64) bad("its name or plural is empty or too long");
         if(t.storage != "managed" && t.storage != "content" && t.storage != "in-place") bad("its storage is not managed, content or in-place");
         if(t.identity != "id" && t.identity != "content" && t.identity != "payload" && t.identity != "path") bad("its identity is not id, content, payload or path");
-        if(!plainFolder(t.folder)) bad("its folder is not a plain name: " + t.folder);
+        if(!typeFolderOk(t.folder, t.id)) bad("its folder is not a plain name or Items/<type-id>: " + t.folder);
         const V r = detail::member(d, "recognize");
         if(!r || r->type != json_type_object) bad("it says nothing of how its items are recognized");
         if(const V folder = detail::member(r, "folder"))

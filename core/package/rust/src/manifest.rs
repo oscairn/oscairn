@@ -588,8 +588,13 @@ fn item(e: &Value) -> Result<Item> {
         path: o.str("path")?.to_owned(),
         signatures: signing::signatures(o.get("signatures"))?,
     };
-    // `<type folder>/<name>`; the type itself is checked against the part's files when it is read.
-    if !plain_id(&item.kind) || !plain_id(&item.id) || !safe_path(&item.path) || item.path.split('/').count() != 2 {
+    // `<type folder>/<name>` or `Items/<kind>/<name>`; the type itself is checked against the part's files when it is read.
+    let path_ok = match item.path.split('/').count() {
+        2 => true,
+        3 => item.path.strip_prefix("Items/").and_then(|rest| rest.split_once('/')).is_some_and(|(kind, _)| kind == item.kind),
+        _ => false,
+    };
+    if !plain_id(&item.kind) || !plain_id(&item.id) || !safe_path(&item.path) || !path_ok {
         return Err(refused(format!("an item's kind, ID or path is wrong: {}", item.path)));
     }
     if !name_ok(&item.name) {

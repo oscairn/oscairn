@@ -397,8 +397,8 @@ export component Envelope inherits OscairnWidget {
 
 ## Upstreaming a widget
 
-A widget several plugins want can become part of the host's vocabulary. The process is [RFC 0051's upstreaming process]
-(rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget):
+A widget several plugins want can become part of the host's vocabulary. The process is
+[RFC 0051's upstreaming process](../../rfcs/0051-layout-widgets-and-tabs.md#upstreaming-a-widget):
 
 1. Open an issue proposing it, with the widget and the plugins that would use it.
 2. Key it on standard `oscairn.ui` fields, never one plugin's parameters; add fields to `ui.h` in a new draft where needed.

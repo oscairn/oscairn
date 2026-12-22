@@ -43,7 +43,7 @@ on it beside the playing app (QEMU's figures meaningless), on the audio core sin
 and reports the engine's `audioUnderruns` from `session.status` beside it. Not done:
 `compare-audio.py` has not run on the variant, the product QEMU image is still
 `CONFIG_PREEMPT`, and nothing has run on a device (the procedure is in
-[docs/devices/kick.md](../devices/kick.md#measuring-latency)), so neither box is ticked: both gates need a device.
+[docs/devices/behringer-kick-ignite.md](../devices/behringer-kick-ignite.md#measuring-latency)), so neither box is ticked: both gates need a device.
 
 Steps 3 and 4, partly built (2026-11-08; os/README.md, "Audio cores"). From the profile's
 `realtimeCores` (the last cores; core 3 of four) at `instrument` and `pass-through`: `nohz_full=`

@@ -100,7 +100,7 @@ are used here only to describe compatibility or what the documents compare with.
 > - a **Linux image** that boots into it, tested in QEMU ([`os/`](os/README.md)).
 >
 > Not yet: an Oscairn image of its own for a keyboard, running on a KICK's board (see
-> [running on a KICK](docs/devices/kick.md)), VST3 and AU hosting, and most of the system shell's top bar.
+> [running on a KICK](docs/devices/behringer-kick-ignite.md)), VST3 and AU hosting, and most of the system shell's top bar.
 > The one hardware target tried so far is described under [The hardware target](#the-hardware-target).
 
 See the [roadmap](docs/developing/roadmap.md) for implementation status and planned work.
@@ -137,7 +137,7 @@ through the ALSA sequencer, or, on a kernel without one, ALSA raw MIDI). With no
 Rust UI's playing keyboard (Play's keyboard link) is the way to play.
 
 Options: `--profile kick` (the device whose block size and settings the engine runs with; see
-[running on a KICK](docs/devices/kick.md)), `--play` (start the transport at launch, so the sequencer
+[running on a KICK](docs/devices/behringer-kick-ignite.md)), `--play` (start the transport at launch, so the sequencer
 part plays: nothing plays at start without it), `--plugins DIR`, `--connect SOCKET` (use a running
 engine), and `--audio null` (the engine on a device that writes nowhere, with no MIDI device
 opened: for tests and scripted checks).
@@ -322,7 +322,7 @@ the unit's audio device. The bundle does not replace or modify Roland's firmware
 Oscairn image of its own for the FANTOM. What was tried on the unit and what has not been (the
 unit's audio inputs, MAIN OUT and SUB OUT, several controls, starting at power-on) is in
 [running on a FANTOM-0](docs/fantom-0.md); what is not listed there as tried is untested. Nothing
-has run on a KICK ([running on a KICK](docs/devices/kick.md)).
+has run on a KICK ([running on a KICK](docs/devices/behringer-kick-ignite.md)).
 
 **Installing Oscairn on a keyboard is at your own risk.** It is alpha software and the project gives no warranty
 (see [`LICENSE`](LICENSE)). Read the FANTOM-0 page before you try it.

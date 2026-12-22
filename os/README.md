@@ -18,7 +18,7 @@ Cortex-A76/A55). It tests the toolchain, packaging and startup, not board-specif
 
 The QEMU image does not suit the KICK: Cortex-A76/A55 code is ARMv8.2, and the KICK's
 Cortex-A53 is ARMv8.0, so its binaries may stop with an illegal instruction there. The EVK
-image is built for the Cortex-A53. See [running on a KICK](../docs/devices/kick.md).
+image is built for the Cortex-A53. See [running on a KICK](../docs/devices/behringer-kick-ignite.md).
 
 ## What is in the image
 
@@ -231,7 +231,7 @@ Built and booted on 2026-11-07: the kernel reports `SMP PREEMPT_RT`, `boot-test.
 it (Oscairn running, audio opened, Home on screen), and a 60 s `cyclictest` run beside the
 playing app reported maxima of 3.5 to 4.5 ms per core. QEMU's figures mean nothing for
 hardware (its guest cores are host threads); `compare-audio.py` was not run on it. The
-procedure for a device is in [running on a KICK](../docs/devices/kick.md#measuring-latency).
+procedure for a device is in [running on a KICK](../docs/devices/behringer-kick-ignite.md#measuring-latency).
 
 ## Audio cores
 
@@ -275,7 +275,7 @@ Only a device can check the rest: that `nohz_full=` stops the tick on the audio 
 `LOC` column of `/proc/interrupts` stays still there while it plays), the EVK's governor and idle
 states (`/sys/devices/system/cpu/cpu3/cpufreq/scaling_governor` and `cpuidle/state*/disable`),
 where the SAI and SDMA interrupts land, and whether any of it lowers `cyclictest`'s maximum and the
-underrun count (the procedure in [running on a KICK](../docs/devices/kick.md#measuring-latency)). Not
+underrun count (the procedure in [running on a KICK](../docs/devices/behringer-kick-ignite.md#measuring-latency)). Not
 built: the audio interface's interrupt on an audio core at priority 90 (the profile does not name
 it yet), releasing the frequency and idle states when nothing sounds, and `realtimeCores` as a
 list of cores.
@@ -377,7 +377,7 @@ Report what stops where, and the output of `aplay -l`,
 - A board image for an RK3588 development board (mainline kernel), with a real audio
   interface and a real-time kernel, and latency measurements.
 - Booting the i.MX8M Mini EVK image on a board, then the KICK, once units exist: its kernel,
-  display, audio codec, and a driver for the panel ([what exists today](../docs/devices/kick.md)).
+  display, audio codec, and a driver for the panel ([what exists today](../docs/devices/behringer-kick-ignite.md)).
 - Signed updates with A/B system images.
 
 ## Optional LV2 hosting

@@ -468,7 +468,7 @@ fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
 fn wait_on_with(ns: u64, wait: impl FnOnce(u64)) {
     // The continuous user clock advances during sleep while the Mach-absolute kernel timeout does not. Bound every
     // kernel wait so its wake returns to the user-space deadline check instead of sleeping for the whole remaining time.
-    wait(ns.min(MACOS_WAIT_SLICE_NS).max(1));
+    wait(ns.clamp(1, MACOS_WAIT_SLICE_NS));
 }
 #[cfg(target_os = "macos")]
 pub fn wake(word: &AtomicU32, _: Event) {

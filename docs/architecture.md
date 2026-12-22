@@ -208,12 +208,13 @@ authors from the standard and gain nothing.
 | Extension | What it does | Plan |
 | --- | --- | --- |
 | `oscairn.param-target` event space and `oscairn.param-target-lanes/draft` ([RFC 0002](rfcs/0002-param-target.md)) | A plugin sends parameter changes on numbered lanes; the host routes them to other plugins' parameters in the same block | **Propose upstream.** CLAP has no way for one plugin to change another's parameters |
-| Voice budget, planned ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md)) | Plugins report their sounding voices and cost, take a voice limit and steal their own voices | **Propose upstream** once built. `clap.voice-info` gives capacity, not use |
-| `oscairn.ui/draft-5` ([RFC 0019](rfcs/0019-adaptive-ui.md)) | A hint per parameter: the control it wants (knob, slider, buttons, switch, list, range), a priority, a group drawn joined, a role (cutoff, attack, an effect's mix) for the role banks ([RFC 0011](rfcs/0011-performance-ui-and-editors.md)), and its place in a rich view (an envelope, a key or velocity map, an FM operator view with its algorithms' routings, an envelope stage's seconds); drafts 3 and 4 are still read, without views and without seconds | **Propose upstream** once it works on more than one surface; use `clap.remote-controls` where that is enough |
+| `oscairn.voice-budget/draft-2` ([RFC 0018](rfcs/0018-voice-budget-and-stealing.md)) | Plugins report their sounding voices and cost, take a voice limit and steal their own voices | **Propose upstream.** `clap.voice-info` gives capacity, not use |
+| `oscairn.ui/draft-6` ([RFC 0019](rfcs/0019-adaptive-ui.md)) | A hint per parameter: the control it wants (knob, slider, buttons, switch, list, range), a priority, a group drawn joined, a role (cutoff, attack, an effect's mix) for the role banks ([RFC 0011](rfcs/0011-performance-ui-and-editors.md)), and its place in a rich view (an envelope, a key or velocity map, an FM operator view with its algorithms' routings, an envelope stage's seconds); drafts 3 and 4 are still read, without views and without seconds | **Propose upstream** once it works on more than one surface; use `clap.remote-controls` where that is enough |
 | `oscairn.sound-contexts/draft-5` ([RFC 0005](rfcs/0005-sound-contexts.md)) | Several prepared patches inside one instance, switched under held notes | Keep. Specific to Oscairn's sound switching |
 | `oscairn.sound-snapshots/draft-4` ([RFC 0005](rfcs/0005-sound-contexts.md#preparing-a-snapshot-beside)) | A saved snapshot's sounds prepared beside the playing ones, so a Performance change reuses the playing instance; a hidden ring-out buffer for the outgoing sounds, routed through the outgoing chain; one sound saved on its own and a sound's values read, so parts share one instance on their own | Keep, with sound contexts |
 | `oscairn.effect-contexts/draft` ([RFC 0007](rfcs/0007-effect-contexts.md)) | Independent effect instances sharing one engine | Keep, for the same reason |
-| `oscairn.assets/draft-1` and `oscairn.asset-dependencies/draft-2` ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)) | Shared libraries of files referenced by hash; plugins declare the files a sound needs | Keep. CLAP's `resource-directory` draft is per instance and copies files, so it stays an adapter only |
+| `oscairn.assets/draft-5` and `oscairn.asset-dependencies/draft-2` ([RFC 0009](rfcs/0009-sound-assets-and-dependencies.md)) | Shared libraries of files referenced by hash; plugins declare the files a sound needs, and list the installed items of a type | Keep. CLAP's `resource-directory` draft is per instance and copies files, so it stays an adapter only |
+| `oscairn.item-choice/draft-1` ([RFC 0052](rfcs/0052-models-as-library-items.md)) | The host's item picker hands a chosen library item, such as a model, to the plugin while it plays | Keep, with assets |
 
 CLAP drafts come before new extensions of our own:
 
@@ -813,7 +814,9 @@ Like the libraries on a MODX or Montage, people can share and reuse sound packs;
 them, without fixed slots, and without DRM. Third-party plugins (engines, effects,
 sequencers), layouts and themes install the same way.
 
-This is planned behavior. [RFC 0006](rfcs/0006-packages-and-portability.md) specifies
+How a plugin and its models are packaged today is in the plugin guide's
+[Plugin architecture](plugin-porting.md#plugin-architecture). The rest of this section is planned behavior.
+[RFC 0006](rfcs/0006-packages-and-portability.md) specifies
 managed packages, shared runtime dependencies, target selection, external vendor plugins
 and missing-plugin handling. A managed package is self-contained through its declared
 dependency closure and platform baseline; it need not duplicate every shared library.

@@ -1,6 +1,8 @@
-# Porting a plugin to Oscairn
+# Writing and porting plugins for Oscairn
 
-For developers bringing an existing CLAP plugin to Oscairn. A plugin that already follows
+For developers writing a plugin for Oscairn or bringing an existing CLAP plugin to it. How a plugin is
+built, packaged, given models and kept compatible is in [Plugin architecture](#plugin-architecture);
+the rest is what the host does, topic by topic. A plugin that already follows
 the CLAP specification usually needs **no changes** to load and play. This page lists what
 the host requires, what it does not support yet, and the optional Oscairn extensions that
 make a plugin fit the instrument better. LV2 plugins load too when Oscairn is built with
@@ -36,6 +38,288 @@ Planned: an SDK, plugin UIs that show on every device and export to VST3, AU and
    process and in the engine ([Testing](#testing)).
 9. **Sign each build** with `oscairn-sign` and ship the `.sig` beside the bundle
    ([Packages and signing](#packages-and-signing)).
+
+## Plugin architecture
+
+The decisions every Oscairn plugin follows, new or ported, each with where its details are. Rules marked
+**checked** are refused by a tool; the others are the project's conventions, which a review holds. Where an
+older RFC's text differs (RFC 0052's table of type folders predates `Items/`), this page and the code are current.
+
+| Topic | In short |
+| --- | --- |
+| [Code and ABI](#code-and-abi) | CLAP, in Rust: a `no_std` DSP crate under a thin plugin crate, nothing allocated on the audio thread |
+| [The package](#the-package) | One format 4 `.olib` with builds, layouts, item types, init and example libraries and licenses |
+| [Item types and folders](#item-types-and-folders) | Every item type that is not Oscairn's own lives in `Items/<type-id>/` |
+| [Models](#models) | A built-in neutral model named Oscairn in every plugin; makers' models in packages of their own |
+| [Data or compiled](#data-or-compiled) | Models are data where that costs about what compiled code does, else they name a compiled kernel |
+| [Versions and saved sounds](#versions-and-saved-sounds) | Parameter IDs are permanent; each release claims which saved states it opens, and proves it |
+| [The plugin's screen](#the-plugins-screen) | Layout files with `item-picker` elements; Slint widgets only where no element will do |
+| [What a public repository may hold](#what-a-public-repository-may-hold) | Our own code, words and measurements; nothing of a vendor's |
+
+### Code and ABI
+
+- **CLAP, in Rust.** New plugins and ports are Rust ([RFC 0048](rfcs/0048-plugin-sdk.md#4-the-sdk)). Three crates
+  serve them, and their names are easy to confuse:
+
+  | Crate | Where | What it is |
+  | --- | --- | --- |
+  | `oscairn-plugin` | [`sdk/rust`](../sdk/rust/README.md) in this repository | The SDK: a `Plugin` trait, parameters, state, events and most of the CLAP side ([The Rust SDK](#the-rust-sdk)). Start here |
+  | `oscairn-clap` | [oscairn-clap](https://github.com/oscairn/oscairn-clap/tree/main/rust) | Thin safe wrappers for `oscairn.ui` and `oscairn.voice-budget`, and the extension IDs |
+  | `oscairn-clap-sys` | the same | Raw bindings of every Oscairn extension header, over `clap-sys` 0.5.0's types |
+
+  [Oscairn Effects](https://github.com/oscairn/effects) is built on the SDK;
+  [Oscairn FM](https://github.com/oscairn/fm) is written on `oscairn-clap-sys` directly.
+- **Two crates per plugin.** The signal path is a `no_std` crate with no CLAP, no files and no allocation: it says how
+  much memory it needs at a rate and is handed it. A thin plugin crate holds everything else: parameters, state,
+  extensions, reading models, and allocating on the main thread. Build the DSP crate for a target with no standard
+  library in CI, so it stays that way (Effects and FM build theirs for `thumbv7em-none-eabihf`).
+- **Nothing allocated, freed or locked on the audio thread,** a change of model included. Prove it with a test whose
+  global allocator counts (Effects' `plugin/tests/effect_models.rs` counts through the block that swaps a model in).
+- **The extensions a plugin with sounds or models implements** (the whole list:
+  [Oscairn extensions](#oscairn-extensions)):
+
+  | Extension | Side | Who needs it |
+  | --- | --- | --- |
+  | `oscairn.assets/draft-5` | host | A plugin that reads samples, or lists its installed models |
+  | `oscairn.asset-dependencies/draft-2` | plugin | A plugin whose state names samples or model items |
+  | `oscairn.item-choice/draft-1` | plugin | A plugin whose layout has an `item-picker` (**checked**) |
+  | `oscairn.sound-contexts/draft-5` | plugin | An instrument: several parts and prepared sounds in one instance |
+  | `oscairn.effect-contexts/draft` | plugin | An effect: many slots sharing one engine |
+
+- **`oscairn_host_assets_t` has exactly six members, in this order:** `resolve`, `library_root`, `create`,
+  `resolve_sample`, `item_count`, `item_get`. The host answers every draft's ID with this one table, and each draft
+  only added members at its end. So:
+  - use the generated binding (`oscairn_host_assets` in `oscairn-clap-sys`), not a struct of your own;
+  - if you must mirror it, declare all six, or `item_count` and `item_get` are read from another member's place and
+    the call jumps into the wrong function. Assert the size and the two offsets against the binding at compile time,
+    as Effects' `plugin/src/rotary_model.rs` does. A test with a mock host cannot catch this when the mock
+    copies the same mistake;
+  - read only the members the draft you were given has: ask for `draft-5` before touching the last two.
+
+### The package
+
+A plugin ships as one version 4 package, a `.olib` of **parts** signed once
+([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md), [the format](library-archive.md#version-4)). The part kinds
+are `build`, `assets`, `library`, `licenses` and `app`; a plugin package uses the first four:
+
+| What | Part | `oscairn-sign package` | Release manifest |
+| --- | --- | --- | --- |
+| The plugin, one bundle per platform | `build`, required | `--build <platform>=<bundle>` | `builds` |
+| Its `Layouts/` | inside each `build` part, beside the bundle | `--layouts <folder>` | `layouts` (`layouts.zip`) |
+| The item types it declares, `Types/<package id>/*.json` | `library`, **required** | `--library <id> <version> <name> <folder>` | `examples`, or the `init` library |
+| Its init library: the Sound it starts from | `library`, required | `--library ...` | `init` |
+| Example Sounds and Performances | `library`, optional: the user may leave it out | `--library ... --optional` | `examples` |
+| Files the plugin reads that are not items | `assets`, required | `--assets <id> <version> <name> <folder>` | `assets` |
+| License texts and notices | `licenses` | `--license-file <file>` | `licenseFiles` |
+
+The last column is for Oscairn's own plugins: a GitHub release carries `oscairn-release.json`
+([its schemas](https://github.com/oscairn/packages/tree/main/schemas)), and
+[`import-release.py`](https://github.com/oscairn/packages/blob/main/scripts/import-release.py) checks it, plays the
+builds, and packs and signs the `.olib`. It makes an `examples` library that holds a `Types/` folder a required part, and
+any other an optional one.
+
+- **Types go in a required part** (**checked**): an `item-picker` may name only a type declared by a required library
+  part of the plugin's own package, or by a package it depends on. The part may hold only `Types/`, no items.
+- **An instrument that is silent without content** ships an init library, so there is a Sound to check it with
+  ([Testing](#testing)).
+
+### Item types and folders
+
+An item type ([RFC 0023](rfcs/0023-item-types.md)) says how a kind of library item is recognized and where it is kept.
+
+- **Oscairn's own types** keep their top-level folders: `Performances/`, `Sounds/`, `Setlists/` and `Assets/`.
+- **Every other type's folder is `Items/<type-id>`,** the type's `id` exactly (**checked**: any other folder is refused).
+  There are no other top-level type folders, so two types can never claim one.
+
+```json
+{ "format": "oscairn.type", "version": 1,
+  "id": "com.example.organ.voicing", "name": "Voicing", "plural": "Voicings",
+  "recognize": { "folder": ".ovoicing", "document": "voicing.json", "format": "com.example.organ.voicing" },
+  "storage": "managed", "folder": "Items/com.example.organ.voicing", "identity": "id", "fields": [] }
+```
+
+- The `id` is lowercase reverse-DNS under the ID of the package that declares it (**checked**).
+- `recognize.folder` is the item folder's suffix: a dot and a lowercase word, at most 16 characters with the dot
+  (**checked**).
+- Leave out `recognize.version`: the library then lists every document version, and the plugin says which it reads
+  ([below](#data-or-compiled)).
+
+| Storage | Where an item is | Example |
+| --- | --- | --- |
+| `managed`: a folder holding a document | `Items/<type-id>/<Entry>.<suffix>/<document>.json` | `Items/com.example.organ.voicing/Bright.ovoicing/voicing.json` |
+| `content`, kept by a handler: one file named by its content's SHA-256 | `Items/<type-id>/<sha256>.<ext>` | `Items/org.oscairn.sample-types.sample/<sha256>.osp` |
+
+A managed item's document names its `format`, its `version` and an `info` block with `id` and `name`.
+`oscairn-sign package --library` lists items by itself: each `Items/<type-id>/<entry>/` folder must hold exactly one JSON
+document with `format`, `info.id` and `info.name`, or packing fails (**checked**).
+
+### Models
+
+A **model** is what makes a plugin sound like one particular instrument or unit: its curves, constants and voicing, and
+sometimes its wiring. Models are library items of a type the plugin's package declares
+([RFC 0052](rfcs/0052-models-as-library-items.md)), chosen in the host's picker, never a CLAP parameter: a parameter's
+list of values is fixed, and the installed models are not.
+
+**Every plugin has a built-in neutral model named `Oscairn`.**
+
+- It is compiled in, needs no package, and plays well as the plugin opens. A plugin with several Types (a
+  reverb's Hall, Room and Plate) has one **for every Type**.
+- `set_item` with NULL selects it and is never refused; `get_item` then returns false (**checked**, for every picker).
+- It is the fallback: a state naming a model that is not installed plays the current Type's Oscairn, and the host reports
+  "... is not installed; Oscairn plays". The plugin keeps every other parameter as saved.
+- It is neutral: nothing in it, nor in the plugin's defaults, names a maker.
+- A field a model document leaves out takes the built-in model's value.
+
+**Makers' models are packages of their own,** `org.oscairn.<plugin>.<maker>` (such as `org.oscairn.organ.hammond` for
+`org.oscairn.organ`), released from the plugin's repository.
+
+- The release manifest has `"kind": "models"` (format `oscairn.model-release`). That is the release's kind, not a part
+  kind: the package is one `library` part holding only `Items/<type-id>/<entry>/` folders, with no builds and no types.
+- It names the plugin's package in **`modelsFor`** (`{"id", "version"}`, the least version; `oscairn-sign`'s
+  `--models-for <id>[@<version>]`). This is a soft relation: never put the plugin in `dependencies.packages` or
+  `requires`. Installing models never fetches the plugin and is never refused for lacking it; the installer warns, and
+  names the plugin's package when the repository has it.
+- **Models installed first are dormant:** kept, listed read-only and in no picker, until the package that
+  declares their type is installed. Then they work, with no reinstall; the order does not matter.
+- For Oscairn's repository the type must already be published: the import refuses items of a type no package
+  there declares. So publish the plugin's package first, then its models.
+
+**Where a maker's name may appear:**
+
+| Yes | No |
+| --- | --- |
+| The model package's ID, name, summary and tags | The plugin's name, ID, description and features |
+| A model item's `info` (`id`, `name`, `description`) | Parameter names, value texts, Types, pages and layout labels |
+| The page that documents the model package, with a trademark notice | The built-in Oscairn models and their defaults |
+
+A model ID that an earlier build saved in its states must still load, so code may keep such an ID as an alias; nothing else
+in a plugin's binary should name a maker. A name says which instrument a model was made to sound like, never an
+affiliation.
+
+**Not met yet,** and not to copy: Oscairn Effects' Tremolo & Rotary has no built-in Oscairn for its Rotary Type (it passes
+the sound through when no model is chosen), and Effects' binary still holds makers' names in its table of compiled kernels.
+
+How a plugin lists models, receives a choice and swaps it in while playing: [Models as library
+items](#models-as-library-items).
+
+### Data or compiled
+
+A model is **data** by default: a document (`model.json`, `voicing.json`) and, where the topology itself differs, a graph
+of delay lines, taps and filters that compiled nodes run.
+
+| Use data for | Use a compiled kernel for |
+| --- | --- |
+| Tables, curves and laws, voicings, constants, filter settings, delay lengths and taps | An algorithm whose loop needs native code of its own to fit the device's time |
+| Topologies that existing compiled nodes run at close to the compiled cost | A model not yet moved to data, so its package and picker need not wait |
+
+**Measure, on the device.** The budget is the FANTOM-0's: a 128-frame block at 48 kHz is 2.67 ms, for everything that
+plays. Keep a data model's cost as close to the compiled one's as you can, and optimize rather than raise the budget.
+[Effects' measurements](https://github.com/oscairn/effects/blob/main/docs/design-mode-model.md#cost-evidence-fantom-0-2026-12-19)
+show both outcomes: rotary laws as data and one hall reverb as a graph of fused nodes cost within 1.5% of compiled,
+while another hall cost 13% more. One run each, on a unit in use: read a percent or two as noise.
+
+**A compiled model is still an item.** Its document is a **bridge** that names the kernel, so the picker, packages,
+exports and saved states treat it as any other model:
+
+```json
+{ "format": "com.example.reverb.model", "version": 1,
+  "info": { "id": "com.example.reverb.big-hall", "name": "Big Hall", "fits": { "type": 0 } },
+  "type": "Hall", "kernel": "tank-hall-b" }
+```
+
+(Effects' reader also requires the other `info` members, as the library writes them.) Name a kernel for its
+structure, not for a maker.
+
+**Versioning, so that models of a new maker never break saved sounds:**
+
+- **The document's `version`** counts up whenever its format changes, a new member included: readers are strict and
+  refuse members they do not know. The type's ID stays the same; only a different kind of thing is a new type.
+- **The plugin says what it reads:** `max_version` in `item_count` and `maxVersion` on the `item-picker`. Newer
+  items are then not offered to an older plugin. Keep reading every older version.
+- **`modelsFor`'s version** is the first plugin release that reads what the package holds: raise it when the models need
+  a new document version or a new kernel.
+- **Kernel names are permanent.** A document naming a kernel the build lacks is refused, so never rename, remove or reuse
+  one that a published item names. Ship the plugin with a new kernel before the models that name it.
+- **`info.id` is permanent** once published; saved states name the model by it.
+- **The host's hash covers the document, not the kernel.** An edited document is reported as changed when a sound
+  that uses it opens. A kernel that sounds different is not seen by the host: say so in `SOUND_CHANGES`, or give the new
+  sound a new kernel name. When a kernel's model becomes data, keep its `info.id`.
+
+### Versions and saved sounds
+
+[RFC 0043](rfcs/0043-moving-sounds-to-newer-plugin-versions.md) has the rules for moving a saved sound to a newer
+version; [Packages and signing](#packages-and-signing) has the promise word by word.
+
+- **Never remove a parameter ID, and never give one a new meaning.** Keep a retired selector as
+  `CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_READONLY`, so old states still load it, and translate its
+  value to what replaced it. (Effects' hidden Mode is not read-only, as writing it still picks the Type and model.)
+  `oscairn-plugin-check` leaves read-only parameters out of its comparisons, so test the translation yourself. Picker IDs
+  and the values a picker's `filter` compares are permanent in the same way.
+- **The claim.** In Oscairn's plugin repositories the release configuration (`release.conf`) holds two settings:
+
+  | Setting | Manifest field | What it says |
+  | --- | --- | --- |
+  | `OPENS_STATE_FROM` | `opensStateFrom` | The oldest version whose saved states this release opens with nothing lost |
+  | `SOUND_CHANGES` | `soundChanges` | What may sound different from those versions, in plain words, at most 1,000 bytes |
+
+  Both are per plugin, and use the plugin's own version, not the package's. When a release cannot keep the promise, move
+  `OPENS_STATE_FROM` up to it. Moving a model out to a package of its own is a sound change: say that
+  states naming it play Oscairn until the package is installed.
+- **Saved-state fixtures.** Keep states saved by each published build in `tests/states/<version>/*.state`, or
+  `tests/states/<plugin id>/<version>/*.state` where a bundle holds several plugins. The import plays every published
+  version from `OPENS_STATE_FROM` up against the new build, and refuses the release when one of them has no states here
+  (**checked**). Add a version's folder once it is published, and never edit an old one.
+- **A changed binary is a new version, for every plugin in it.** A `.clap` holding several plugins is one binary: when
+  any of it changes, raise the version in **every** descriptor. A device's store keeps the build it has for an ID and
+  version, so an unchanged version would leave the old build in place.
+- **Tags:**
+
+  | Release | Tag | Example |
+  | --- | --- | --- |
+  | A plugin of our own | `vX.Y.Z` | `v0.5.2` |
+  | A maker's model package, from the same repository | `<maker>-vX.Y.Z` | `yamaha-v0.2.1` |
+  | A fork of an upstream project, whose own `v` tags are taken | `oscairn-vX.Y.Z` | `oscairn-v0.3.9` |
+
+  The version in the tag is the package's (**checked**).
+
+### The plugin's screen
+
+- **Ship a layout file** ([Layout files](#layout-files), [the format](layout-file.md)): JSON in `Layouts/`, or in
+  `Layouts/<plugin id>/` for each plugin of a bundle, with a `full` file and, where needed, a `compact` one. Without one
+  that fits, the host draws the generated editor.
+- **Choose models with an `item-picker`** ([its fields](layout-file.md#item-pickers)):
+
+  ```json
+  { "element": "item-picker", "id": "model", "type": "org.oscairn.effects.reverb-model", "label": "Model",
+    "none": "Oscairn", "maxVersion": 1, "filter": { "field": "type", "param": 2 } }
+  ```
+
+  `none` names the built-in choice: `Oscairn` for models. `filter` offers only the models that fit the current Type: it
+  compares a stepped parameter's value with the item's `info.fits.<field>`. Give the picker the same `id` and
+  `type` in the full and the compact file, as it is one choice.
+- **Write a widget only when no element or view draws what the plugin is** ([Writing a widget](layout-widgets.md)).
+  A widget is a `.slint` file in the layout folder's `widgets/`, with a fallback element.
+  - **Under 33 ms a frame** (**checked**), on the FANTOM-0 too. That device draws in software, so the cost is mostly the
+    area repainted: a `Path` spanning the widget repaints all of it at every change
+    ([measured](rfcs/0051-layout-widgets-and-tabs.md#device-cost)). Prefer rectangles, and keep any `Path` small,
+    with tight bounds. Effects' EQ curve is 24 rectangles and no `Path`.
+  - **Nothing at rest:** redraw only when a value changes. Timers and endless animations are refused (**checked**).
+  - **Check it** with `oscairn-ui --check-widgets <layout file>`, which `oscairn-plugin-check` also runs.
+    It times the frame on the computer it runs on, so a pass on a desktop does not show that the device keeps up: run it
+    on the device too.
+
+### What a public repository may hold
+
+Plugin, package and Oscairn repositories are public, and so is their history: a commit message, an issue and a
+deleted file stay readable.
+
+- **Never commit** a vendor's binaries, firmware, samples, presets, code or disassembly, or the names of symbols
+  inside them; nor private paths, host names, addresses or keys. That holds for commit messages, comments, test
+  data, issues and release notes too.
+- **Do commit** findings in your own words, values you measured, and how you measured them, so that another person can repeat
+  it.
+- Compare against a vendor's software outside the repository, and commit the numbers.
+- Reused open source keeps its license and notices ([Licenses](#licenses)).
 
 ## What the host checks
 
@@ -1207,7 +1491,7 @@ What changes for the plugin:
 ## Packages and signing
 
 - **Moving to another device:** an exported Performance or Sound
-  ([archive](library-archive.md), format 3) carries every build of each CLAP plugin it uses
+  ([archive](library-archive.md), format 4) carries every build of each CLAP plugin it uses
   that the exporting machine has: its own, and other platforms' added to its plugin store.
   Installing it puts them in the store (`Plugins/clap/<id>@<version>/<platform>/` in the data
   folder). A Performance records each plugin build's digest in its `lock`
@@ -1404,7 +1688,8 @@ page:
   [claim](#packages-and-signing) (`--opens-state-from`) promises; check it with `oscairn-plugin-check --state-from`.
 - **Oscairn extensions** by a constant each: `oscairn.memory` (`DECLARES_MEMORY`), `oscairn.asset-dependencies`
   draft 2 (`LISTS_ASSETS`, and `Host::resolve` for `oscairn.assets`), and `oscairn.voice-budget` draft 1
-  (`VOICE_BUDGET`, `HONORS_VOLUME`) or draft 2 (`VOICE_IMPORTANCE`). A [layout file](layout-file.md) ships in
+  (`VOICE_BUDGET`, `HONORS_VOLUME`) or draft 2 (`VOICE_IMPORTANCE`), and `oscairn.effect-contexts`
+  (`EFFECT_CONTEXTS`). CLAP's latency, tail and render mode are there too. A [layout file](layout-file.md) ships in
   `Layouts/` beside the build and binds the table's module paths, fields and indexes.
 - **Two examples** are built and checked with every build: `sdk/rust/examples/gain` (an effect with a layout file)
   and `sdk/rust/examples/sine` (an instrument with chokes, the volume expression and the voice budget). ctest's
@@ -1412,9 +1697,9 @@ page:
   and `rust-sdk-cargo` the crate's own tests, which load plugins through their `clap_entry` with the crate's test
   host (`oscairn_plugin::testing::Harness`).
 
-Not in the crate yet (issue 403 lists them): native sound contexts and snapshots, native effect contexts, the
-voice-importance order helper, latency, tail and preset discovery, `oscairn.ui` tabs and icons, parameter-target
-lanes, beat and harmony. A plugin needing one now writes that extension against `oscairn_plugin::sys` itself, or
+Not in the crate yet: native sound contexts and snapshots, the voice-importance order helper, preset discovery,
+`oscairn.ui` tabs and icons, parameter-target lanes, beat, harmony, and helpers for listing and choosing model items
+(`oscairn.assets/draft-5`'s list, `oscairn.item-choice`). A plugin needing one now writes that extension against `oscairn_plugin::sys` itself, or
 stays on the C++ helpers for the moment.
 
 ## Testing

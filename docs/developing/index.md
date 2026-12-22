@@ -1,4 +1,4 @@
-# Developing for Oscairn
+# Developer documentation
 
 Start with the [developer guide](developer-guide.md) to build a plugin, controller, host or
 hardware integration. It describes the current contracts and runnable examples. The

@@ -9,7 +9,8 @@ an implemented capability.
 | --- | --- |
 | Build and run Oscairn | [Project README](../README.md) |
 | Write an instrument, effect or sequencer | [Developer guide](developer-guide.md), [reference plugins](../plugins/README.md) |
-| Bring an existing CLAP plugin to Oscairn | [Porting a plugin](plugin-porting.md) |
+| See the decisions every plugin follows: ABI, package, item types, models, saved states, layouts | [Plugin architecture](plugin-porting.md#plugin-architecture) |
+| Bring an existing CLAP plugin to Oscairn | [Writing and porting plugins](plugin-porting.md) |
 | Test a plugin as built, through the library, an archive and the plugin store | [Test before publishing a plugin](developer-guide.md#test-before-publishing-a-plugin) |
 | Sign plugin builds and archives | [Signing keys and plugin builds](developer-guide.md#signing-keys-and-plugin-builds), [signatures in archives](library-archive.md#signatures) |
 | Run plugins in worker processes, or set their memory limits | [In a worker process](plugin-porting.md#in-a-worker-process), [environment variables](developer-guide.md#environment-variables), [RFC 0010](rfcs/0010-plugin-worker-isolation.md) |

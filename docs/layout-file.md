@@ -251,8 +251,9 @@ the host opens the Library's pick view for the type.
   "place": { "x": 0, "y": 0, "w": 3, "h": 1 } }
 ```
 
-- `id` is required: 1 to 32 bytes of lowercase letters, digits and `-`, unique among the plugin's
-  `item-picker` elements in all its layout files, pages and placements. Several pickers may name one type.
+- `id` is required: 1 to 32 bytes of lowercase letters, digits and `-`, unique among
+  the file's `item-picker` elements. The same `id` in another of the plugin's layout files (its compact one) is the same
+  picker, so give it the same `type`. Several pickers may name one type.
 - `type` is required: a reverse-DNS item type ID, at most 128 bytes, declared by the plugin's package or
   a package it depends on. Oscairn's own `oscairn.` types are not picker types.
 - `none` is an optional string of 1 to 32 bytes, default `Oscairn`: the built-in choice's name. A waveform
@@ -400,7 +401,7 @@ the JSON path and the problem, when:
   whole number), or its `fallback` is not a control, a `label` or a `view` (or fails as that element would);
 - a `selection` lacks `id` or `count` (a whole number from 1 to 64), or is inside a `detail`;
 - an `item-picker` lacks a valid `id` or `type`, has an invalid `none` or `maxVersion`, reuses a picker `id`
-  in another of the plugin's layouts, has a malformed `filter`, or names a filter parameter that is not stepped
+  in the same file, has a malformed `filter`, or names a filter parameter that is not stepped
   (or does not exist); `parameter` and `fallback` are not fields of this element;
 - a `parameter` misses a `module` or `index`, is not an object, names `field` that is not an
   `oscairn.ui` field, or does not resolve — no parameter of the plugin has that module, field and

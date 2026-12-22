@@ -260,6 +260,11 @@ pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration, event: Event
     }
     true
 }
+
+/// As wait_shared; Windows already bounds the short real-time wait in wait_shared.
+pub fn wait_shared_realtime(word: &AtomicU32, value: u32, timeout: Duration, event: Event) -> bool {
+    wait_shared(word, value, timeout, event)
+}
 pub fn wake(_: &AtomicU32, event: Event) {
     // SAFETY: as in wait_shared.
     unsafe { SetEvent(event as Handle) };

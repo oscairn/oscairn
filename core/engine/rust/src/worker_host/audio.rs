@@ -1085,7 +1085,7 @@ impl Node {
             self.count(SLEEPS, 1);
             s.waiting.store(1, Relaxed);
             fence(SeqCst);
-            let woke = sys::wait_shared(&s.done, sequence.wrapping_sub(1), std::time::Duration::from_nanos(left as u64), self.done_event);
+            let woke = sys::wait_shared_realtime(&s.done, sequence.wrapping_sub(1), std::time::Duration::from_nanos(left as u64), self.done_event);
             s.waiting.store(0, Relaxed);
             woke
         };

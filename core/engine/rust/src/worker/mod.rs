@@ -720,10 +720,15 @@ fn audio<const H: u8>(a: Arc<Audio>) {
     let mut period = 0i64;
     let mut spin = 0u32;
     let mut rendered: [*const Node; MAX_NODES] = [std::ptr::null(); MAX_NODES];
-    let sleep = |rung: u32, timeout: i64| {
+    let sleep = |rung: u32, timeout: i64, realtime: bool| {
         bell.sleeping.store(1, SeqCst);
         if bell.ring.load(SeqCst) == rung {
-            sys::wait_shared(&bell.ring, rung, Duration::from_nanos(timeout.max(0) as u64), ring);
+            let timeout = Duration::from_nanos(timeout.max(0) as u64);
+            if realtime {
+                sys::wait_shared_realtime(&bell.ring, rung, timeout, ring);
+            } else {
+                sys::wait_shared(&bell.ring, rung, timeout, ring);
+            }
         }
         bell.sleeping.store(0, Relaxed);
     };
@@ -794,7 +799,7 @@ fn audio<const H: u8>(a: Arc<Audio>) {
             let due = period_start + period;
             let early = due - i64::from(spin) - sys::steady_ns();
             if early > 0 {
-                sleep(rung, early);
+                sleep(rung, early, true);
             }
             let until = due + i64::from(spin);
             while bell.ring.load(Acquire) == rung && sys::steady_ns() < until {
@@ -805,7 +810,7 @@ fn audio<const H: u8>(a: Arc<Audio>) {
             }
             spin = 0; // blocks stopped coming: no more spinning until they come again
         }
-        sleep(rung, 1_000_000_000);
+        sleep(rung, 1_000_000_000, false);
     }
 }
 

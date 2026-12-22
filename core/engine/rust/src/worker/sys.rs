@@ -411,6 +411,11 @@ fn wait_shared_with(
 pub fn wait_shared(word: &AtomicU32, value: u32, timeout: Duration, _: Event) -> bool {
     wait_shared_with(word, value, timeout, steady_ns, wait_on)
 }
+
+/// As wait_shared, but with the short real-time deadline bound on macOS. Control waits use wait_shared's longer bound.
+pub fn wait_shared_realtime(word: &AtomicU32, value: u32, timeout: Duration, _: Event) -> bool {
+    wait_shared_with(word, value, timeout, steady_ns, wait_on_realtime)
+}
 #[cfg(target_os = "linux")]
 fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     extern "C" {
@@ -423,6 +428,11 @@ fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
     let t = Timespec { sec: (ns / 1_000_000_000) as i64, nsec: (ns % 1_000_000_000) as i64 };
     // SAFETY: FUTEX_WAIT (shared) on our word, with our timeout.
     unsafe { syscall(SYS_FUTEX, word.as_ptr(), 0 as c_int, value, &t as *const Timespec, std::ptr::null::<u32>(), 0 as c_int) };
+}
+
+#[cfg(target_os = "linux")]
+fn wait_on_realtime(word: &AtomicU32, value: u32, ns: u64) {
+    wait_on(word, value, ns);
 }
 #[cfg(target_os = "linux")]
 pub fn wake(word: &AtomicU32, _: Event) {
@@ -458,17 +468,27 @@ pub fn timebase() -> (u64, u64) {
 #[cfg(target_os = "macos")]
 const MACOS_WAIT_SLICE_NS: u64 = 200_000; // RFC 0045's default 200 us spin quantum
 #[cfg(target_os = "macos")]
-fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
-    wait_on_with(ns, |timeout| {
+const MACOS_LONG_WAIT_NS: u64 = 50_000_000; // replay.rs:522's existing 50 ms control-wait quantum
+#[cfg(target_os = "macos")]
+fn wait_on_bounded(word: &AtomicU32, value: u32, ns: u64, bound: u64) {
+    wait_on_with(ns, bound, |timeout| {
         // SAFETY: a shared wait on our word (OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME).
         unsafe { os_sync_wait_on_address_with_timeout(word.as_ptr().cast(), u64::from(value), std::mem::size_of::<u32>(), OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME, timeout) };
     });
 }
 #[cfg(target_os = "macos")]
-fn wait_on_with(ns: u64, wait: impl FnOnce(u64)) {
-    // The continuous user clock advances during sleep while the Mach-absolute kernel timeout does not. Bound every
-    // kernel wait so its wake returns to the user-space deadline check instead of sleeping for the whole remaining time.
-    wait(ns.clamp(1, MACOS_WAIT_SLICE_NS));
+fn wait_on(word: &AtomicU32, value: u32, ns: u64) {
+    wait_on_bounded(word, value, ns, MACOS_LONG_WAIT_NS);
+}
+#[cfg(target_os = "macos")]
+fn wait_on_realtime(word: &AtomicU32, value: u32, ns: u64) {
+    wait_on_bounded(word, value, ns, MACOS_WAIT_SLICE_NS);
+}
+#[cfg(target_os = "macos")]
+fn wait_on_with(ns: u64, bound: u64, wait: impl FnOnce(u64)) {
+    // Both bounds make the Mach-absolute kernel wait sleep-aware: the continuous user clock advances during sleep,
+    // and every wake returns to the user-space deadline check. The long bound avoids a syscall storm on idle sleeps.
+    wait(ns.clamp(1, bound));
 }
 #[cfg(target_os = "macos")]
 pub fn wake(word: &AtomicU32, _: Event) {
@@ -773,10 +793,10 @@ mod tests {
         let result = super::wait_shared_with(
             &word,
             1,
-            std::time::Duration::from_millis(20),
+            std::time::Duration::from_millis(2),
             || continuous.get(),
             |_, _, ns| {
-                super::wait_on_with(ns, |timeout| {
+                super::wait_on_with(ns, super::MACOS_WAIT_SLICE_NS, |timeout| {
                     calls.set(calls.get() + 1);
                     if !slept.replace(true) {
                         // CLOCK_MONOTONIC_RAW advances during sleep; the Mach-absolute timeout does not.
@@ -790,5 +810,18 @@ mod tests {
         assert!(!result);
         assert_eq!(calls.get(), 1);
         assert!(continuous.get() <= 10_000_000_000 + super::MACOS_WAIT_SLICE_NS as i64 + 1_000_000);
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn wait_slice_handles_zero_and_large_timeouts() {
+        let (slice, long) = (super::MACOS_WAIT_SLICE_NS, super::MACOS_LONG_WAIT_NS);
+        for (input, bound, expected) in [
+            (0, slice, 1), (1, slice, 1), (slice, slice, slice), (slice + 1, slice, slice),
+            (0, long, 1), (long, long, long), (u64::MAX, long, long),
+        ] {
+            let mut got = 0;
+            super::wait_on_with(input, bound, |timeout| got = timeout);
+            assert_eq!(got, expected, "input {input}, bound {bound}");
+        }
     }
 }

@@ -18,8 +18,13 @@ use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/input_keys.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
-static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/input_keys.txt"));
+/// What the C++ answered on this system (tests/recorded/input_keys-macos.txt or -linux.txt, core/test-support/recorded.rs); it is built and asked only
+/// with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(if cfg!(target_os = "macos") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/input_keys-macos.txt")
+} else {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/input_keys-linux.txt")
+});
 
 /// The oracle, built once: the C++ InputKeys as a program reading records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {

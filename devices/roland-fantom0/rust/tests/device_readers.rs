@@ -19,8 +19,13 @@ use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered (tests/recorded/device_readers.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
-static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/device_readers.txt"));
+/// What the C++ answered on this system (tests/recorded/device_readers-macos.txt or -linux.txt, core/test-support/recorded.rs); it is built and asked only
+/// with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(if cfg!(target_os = "macos") {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/device_readers-macos.txt")
+} else {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/device_readers-linux.txt")
+});
 
 /// The oracle, built once: the real DeviceReaders.cpp, the link it calls, and the panel and control
 /// libraries it reaches, as a program reading lamp-set records from stdin.

@@ -201,3 +201,58 @@ fn reopen_last(server: &mut LocalServer) -> Option<UnixStream> {
         None
     })
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use oscairn_audio_host::audio_host::AudioEngine;
+    use oscairn_control::session::{ControlInput, ControlInputKind};
+    use oscairn_control::JsonRpc;
+    use std::time::{Duration, Instant};
+
+    /// panel_startup_test: the engine started as `oscairn-fantom-start` starts it, on the null device and the startup Performance, with or
+    /// without --device-profile fantom-07: its control groups and what slider 1's messages (analog 9, 0 to 127) play, as the panel's
+    /// sink plays them (`controller_control`, by identity).
+    fn started(profile: Option<&str>, plugins: &Path) -> (usize, usize, f64) {
+        let mut args = vec!["--socket", "unused.sock", "--audio", "null"];
+        args.extend(profile.map(|p| ["--device-profile", p]).into_iter().flatten());
+        let mut options = Options::parse(args.into_iter().map(Into::into)).unwrap().unwrap();
+        let profile = device_profile(&mut options).unwrap();
+        let mut engine = AudioEngine::new(options.audio, profile.as_ref().map(|p| &p.base), None, |rate, frames, layout| {
+            session(rate, frames, layout, plugins, profile.as_ref())
+        })
+        .unwrap();
+        let until = Instant::now() + Duration::from_millis(50);
+        engine.run(|| Instant::now() >= until, |_| {});
+        let got = engine.with_session(|s| JsonRpc::new().dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"controllers.get","params":{}}"#)).unwrap_or_default();
+        let list = got.split("\"positions\":[").nth(1).and_then(|r| r.split(']').next()).unwrap_or_default();
+        let groups = if list.is_empty() { 0 } else { list.split(',').count() };
+        // Slider 1 bottom to top and back to the middle, as the owner moved it.
+        let sweep: Vec<i32> = (0..=127).step_by(8).chain([127]).chain((64..=120).rev().step_by(8)).collect();
+        let played = engine.with_session(|s| sweep.iter().filter(|&&v| s.controller_control("fader:1", ControlInput { kind: ControlInputKind::Absolute, value: f64::from(v) / 127.0 })).count());
+        let until = Instant::now() + Duration::from_millis(100);
+        engine.run(|| Instant::now() >= until, |_| {});
+        let level = engine.with_session(|s| s.parts().iter().find(|p| p.name == "Synth").map_or(-1.0, |p| p.level));
+        (groups, played, level)
+    }
+
+    #[test]
+    fn the_engine_alone_plays_slider_1_on_the_synth_parts_level_only_with_its_profile() {
+        let Some(plugins) = std::env::var_os("OSCAIRN_TEST_PLUGINS").filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGINS not set: skipped");
+            return;
+        };
+        let folder = std::env::temp_dir().join(format!("oscairn-panel-startup-{}", std::process::id()));
+        oscairn_control::local_transport::make_private_directory(&folder).unwrap();
+        std::env::set_var("OSCAIRN_DATA_HOME", &folder);
+        std::env::set_var("OSCAIRN_CONFIG_HOME", &folder);
+        let before = started(None, Path::new(&plugins));
+        assert_eq!((before.0, before.1), (0, 0), "started without the app, the engine had no control groups, so fader:1 played nothing");
+        assert!((before.2 - 1.0).abs() < 1e-9, "and the Synth part stayed at {}", before.2);
+        let after = started(Some("fantom-07"), Path::new(&plugins));
+        assert_eq!(after.0, 18, "with --device-profile fantom-07, the profile's 18 groups");
+        assert!(after.1 > 0 && (after.2 - 64.0 / 127.0).abs() < 1e-6, "slider 1 picked up at the top and plays the Synth part's level, down to 64 of 127: {} ({} moves played)", after.2, after.1);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

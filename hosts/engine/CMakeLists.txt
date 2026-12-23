@@ -237,7 +237,7 @@ set_tests_properties(engine-pump PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 # do: the workspace's abort profile cannot be linked with cpal's unwinding.
 if(engine_shell_rust)
     add_test(NAME engine-shell-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} CARGO_PROFILE_RELEASE_PANIC=unwind
-        CARGO_PROFILE_RELEASE_LTO=off ${SAMPLEPACK_CARGO} test --release --locked --offline --features shell --tests
+        CARGO_PROFILE_RELEASE_LTO=off OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --release --locked --offline --features shell --tests
         --target-dir "${CMAKE_BINARY_DIR}/engine-shell-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(engine-shell-rust PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
 endif()

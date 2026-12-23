@@ -2740,6 +2740,10 @@ mod tests {
         assert_eq!(after.cpu, 0.0);
         assert_eq!(after.memory, 32 * MIB);
         assert_eq!(after.declared, 200);
+        // And the file written then keeps the memory and no CPU (estimates.cpp reads it back).
+        let written = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let own = written.split("\"org.test.synth@1.0.0#200\":").nth(1).ok_or("no record")?;
+        assert!(own.starts_with(&format!(r#"{{"cpu":0,"rest":0,"voice":0,"voices":0,"memory":{},"#, 32 * MIB)), "{own}");
         let _ = fs::remove_file(&path);
         Ok(())
     }

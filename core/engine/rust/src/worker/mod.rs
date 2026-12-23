@@ -1677,6 +1677,13 @@ mod tests {
         assert_eq!(cpu_mask(Some("1,3")), 0b1010);
         assert_eq!(cpu_mask(Some("3-1")), 0);
         assert_eq!(cpu_mask(Some("x")), 0);
+        assert_eq!(cpu_mask(Some("1-3")), 0b1110);
+        assert_eq!(cpu_mask(Some("0,2,5-6")), 0b110_0101);
+        assert_eq!(cpu_mask(Some("63")), 1 << 63);
+        for malformed in ["", "1,", "64", "a"] {
+            assert_eq!(cpu_mask(Some(malformed)), 0, "{malformed:?} is none");
+        }
+        assert_eq!(cpu_mask(None), 0);
         assert_eq!(audio_thread_mask(Some("0-3"), None, 2), 0b1111);
         assert_eq!(audio_thread_mask(None, Some("2-3"), 3), 0b1000);
         assert_eq!(audio_thread_mask(None, Some("2-3"), -1), 0b1100);

@@ -5,7 +5,7 @@
 //! process's.
 mod common;
 use common::*;
-use oscairn_control::session::{ChainPlace, DeviceRule, EndpointKind, InputKind, MidiEndpoint, DEVICE_MATCHES, DEVICE_RULE_KINDS, MacroTarget, PartInput, SplitKind, Wire, GRAPH_OUTPUT};
+use oscairn_control::session::{Budget, ChainPlace, DeviceRule, EndpointKind, InputKind, MidiEndpoint, NoteZone, DEVICE_MATCHES, DEVICE_RULE_KINDS, MacroTarget, PartInput, SplitKind, Wire, GRAPH_OUTPUT};
 
 const GAIN: u32 = 7;
 const PORTS: &str = "org.oscairn.test.element-ports";
@@ -447,5 +447,49 @@ fn a_ports_split_in_a_worker_is_told_its_ports_again_after_a_restart() -> Res {
         dipped = dipped || !near(level, 5.0);
     }
     assert!(dipped && near(level, 5.0), "the worker restarted, told its ports again: the same routing: {level}");
+    Ok(())
+}
+
+// The per-part voice budget: under a CPU budget the notes are given up past it, and a part's reserve is kept while the other, with a
+// priority, gives up its own (the voice fixture costs 60 us a note).
+#[test]
+fn a_parts_reserve_is_kept_when_the_budget_runs_out() -> Res {
+    let Some([voices]) = fixtures(["OSCAIRN_TEST_VOICES"]) else { return Ok(()) };
+    let _home = Home::new("parts-voice-budget")?;
+    place("", 0);
+    fixture_env("OSCAIRN_FIXTURE_VOICE_US", Some("60"));
+    fixture_env("OSCAIRN_LOAD_GUARD", Some("off")); // blocks run as fast as they can, not at a device's pace
+    let mut s = session(FRAMES)?;
+    s.set_budget(Budget { cpu: 0.2, ..Budget::default() })?;
+    let (a, b) = (s.add_part("A", PartInput::default(), None)?, s.add_part("B", PartInput::default(), None)?);
+    let (na, nb) = (s.add("a", &voices, "org.oscairn.test.voices")?, s.add("b", &voices, "org.oscairn.test.voices")?);
+    s.insert_into_part(a, 0, na, ChainPlace::default())?;
+    s.insert_into_part(b, 0, nb, ChainPlace::default())?;
+    let (first, second) = (NoteZone { channels: 1, ..NoteZone::default() }, NoteZone { channels: 2, ..NoteZone::default() });
+    s.set_part_input(a, PartInput { zones: vec![first], priority: 5, ..PartInput::default() })?;
+    s.set_part_input(b, PartInput { zones: vec![second], reserve: 4, ..PartInput::default() })?;
+    s.commit()?;
+    blocks(&mut s, FRAMES, 40)?; // measured at rest
+    for channel in [1, 0] {
+        for i in 0..6 {
+            s.note(true, 60 + i, 1.0, channel)?;
+            blocks(&mut s, FRAMES, 2)?;
+        }
+    }
+    blocks(&mut s, FRAMES, 40)?;
+    let (mut stolen_a, mut stolen_b) = (0, 0);
+    for m in s.part_meters() {
+        if m.part == a {
+            stolen_a = m.stolen + m.hard_chokes;
+        }
+        if m.part == b {
+            stolen_b = m.stolen + m.hard_chokes;
+        }
+    }
+    s.set_budget(Budget::default())?;
+    fixture_env("OSCAIRN_FIXTURE_VOICE_US", None);
+    fixture_env("OSCAIRN_LOAD_GUARD", None);
+    assert!(stolen_a > 0, "past B's reserve, A gives notes up too: {stolen_a}");
+    assert!(stolen_b <= 2, "B, playing six, keeps its reserve of four: {stolen_b}");
     Ok(())
 }

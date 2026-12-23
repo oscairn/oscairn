@@ -150,7 +150,7 @@ fn an_engine_naming_no_node_and_a_symlink_are_refused() -> Res {
         }
         let revision = s.revision();
         let why = s.load_performance(&path(&bad), false).err().unwrap_or_default();
-        let reason = ["missing shared engine root", "invalid or oversized asset tree"][which];
+        let reason = if which == 0 { "missing shared engine root" } else { "invalid or oversized asset tree" };
         assert!(why.contains(reason), "bad{which} is refused for {reason}: {why}");
         assert_eq!(s.revision(), revision, "bad{which} changed nothing in the open graph");
     }
@@ -252,7 +252,7 @@ fn what_is_prepared_is_kept_and_read_again() -> Res {
     a.load_performance(&path(&assigned), false)?;
     let synth_now = node(&a, "synth")?;
     let overrides = a.assignments();
-    assert!(overrides.len() == 1 && overrides[0].control == "knob:1" && overrides[0].target.node == synth_now, "overrides carried by the prepared one: {overrides:?}");
+    assert!(matches!(overrides, [o] if o.control == "knob:1" && o.target.node == synth_now), "overrides carried by the prepared one: {overrides:?}");
     assert!(!a.prepare_performance("")?, "letting go of a prepared one");
     Ok(())
 }

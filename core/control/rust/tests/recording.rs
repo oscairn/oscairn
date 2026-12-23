@@ -305,8 +305,9 @@ fn an_earlier_take_plays_back_and_is_renamed_and_deleted() {
         render(&mut session, &mut out);
     }
     assert!(session.service().is_ok());
-    assert!(out[..samples.len()] == samples[..], "played back, the outputs are the take's samples");
-    assert!(out[samples.len()..].iter().all(|v| *v == 0.0), "and silence once it ends");
+    let (played, after) = out.split_at(samples.len());
+    assert!(played == samples, "played back, the outputs are the take's samples");
+    assert!(after.iter().all(|v| *v == 0.0), "and silence once it ends");
     assert!(find(&mut session).is_some_and(|t| !t.playing), "it is no longer playing once it ended");
     call(&mut rpc, &mut session, "record.play", &format!(r#"{{"take":{take}}}"#));
     render(&mut session, &mut out);
@@ -370,7 +371,7 @@ fn takes_are_named_by_number_when_the_time_is_unknown() {
     assert_eq!(take(&mut again, &mut again_rpc, &mut again_audio, "Song"), "Take 0003 Song", "a restarted engine goes on counting");
     std::env::set_var("OSCAIRN_TIME", "known");
     let dated = take(&mut again, &mut again_rpc, &mut again_audio, "Dated");
-    assert!(dated.len() == 19 + 6 && dated.as_bytes()[4] == b'-' && dated.as_bytes()[10] == b' ' && dated.ends_with(" Dated"), "with the time known, the clock names it: {dated}");
+    assert!(dated.len() == 19 + 6 && dated.as_bytes().get(4) == Some(&b'-') && dated.as_bytes().get(10) == Some(&b' ') && dated.ends_with(" Dated"), "with the time known, the clock names it: {dated}");
     std::env::remove_var("OSCAIRN_TIME");
     std::env::remove_var("OSCAIRN_DATA_HOME");
     let _ = fs::remove_dir_all(&root);

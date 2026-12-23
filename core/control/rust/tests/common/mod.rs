@@ -265,6 +265,15 @@ impl GraphRig {
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
+    /// As `block`, with the sources the events came from (one each), as devices tag them.
+    pub fn block_tagged(&mut self, frames: usize, events: &[oscairn_engine_core::Event], tags: &[u8]) -> bool {
+        let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+        let now = self.transport.current();
+        self.audio.begin_block();
+        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, if tags.is_empty() { None } else { Some(tags) });
+        self.transport.advance(frames as u32);
+        ok
+    }
     /// A graph with an input port of `channels` (the hardware's) as well as the stereo main output.
     pub fn with_input(rate: f64, block: u32, channels: u32) -> Res<GraphRig> {
         use oscairn_engine_core::graph::Port;

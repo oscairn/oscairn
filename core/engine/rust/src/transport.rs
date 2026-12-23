@@ -477,4 +477,19 @@ mod tests {
             }
         }
     }
+
+    /// A rewind keeps the absolute MIDI timestamp domain: a clock started after it counts from the stream's own times.
+    #[test]
+    fn a_rewind_then_midi_clock_moves_on() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.set_playing(true);
+        t.advance(48000);
+        t.rewind();
+        assert_eq!((t.position, t.current().song_pos_beats), (0, 0));
+        t.set_clock_source(ClockSource::MidiClock);
+        t.midi_clock(0xfa, 48000, 0);
+        t.midi_clock(0xf8, 48000, 0);
+        t.advance(1000);
+        assert!(t.current().song_pos_beats > CLAP_BEATTIME_FACTOR / 25, "{}", t.current().song_pos_beats);
+    }
 }

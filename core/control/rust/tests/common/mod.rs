@@ -314,4 +314,66 @@ impl GraphRig {
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
+    /// Audio from `from` to `to`, both channels, at unity.
+    pub fn wire(&mut self, from: u32, to: u32) -> Res {
+        let c = oscairn_engine_core::graph::Connection { from: (from, 0, 0), to: (to, 0, 0), channels: 2, gain: 1.0, live: [0; 4] };
+        self.graph.connect_audio(&c).map_err(|r| r.0.to_owned())
+    }
+    /// Notes from the graph input to `to`, through `zone` (none: every note).
+    pub fn feed(&mut self, to: u32, zone: Option<oscairn_engine_core::graph::Zone>) -> Res {
+        let zones: Vec<_> = zone.into_iter().collect();
+        self.graph.connect_notes(oscairn_engine_core::graph::GRAPH_INPUT, to, &zones).map_err(|r| r.0.to_owned())
+    }
+    /// Part `p` + 1's zone: the MIDI channel `p` (a part of the test) and nothing else.
+    pub fn part_zone(p: u32) -> oscairn_engine_core::graph::Zone {
+        let mut z = oscairn_engine_core::graph::Zone::new([0, 127], [0.0, 1.0], 1 << p, 0, 1.0, 0.0);
+        z.part = p + 1;
+        z
+    }
+    pub fn commit(&mut self) -> Res {
+        self.graph.commit(true).map_err(|r| r.0.to_owned())
+    }
+    /// `blocks` blocks of `frames` on a real-time thread paced at the period, as a device's callback plays them, the events
+    /// `notes(graph, block)` gives each. `left`: the time the callback is given after the block (its deadline), as a host
+    /// without one has none. `took` gets each block's wall time in microseconds. Nothing services the graph's plugins between blocks (a test that wants it does so in `notes`).
+    pub fn play(&mut self, frames: usize, blocks: u32, left: Left, took: Option<&mut Vec<f64>>, mut notes: impl FnMut(&mut oscairn_engine_core::graph::Graph, u32) -> Vec<oscairn_engine_core::Event> + Send) {
+        let period = Duration::from_nanos((frames as f64 / self.graph.rate() * 1e9) as u64);
+        let whole = (period.as_nanos() as f64 * 0.85) as i64; // worker::mixingReserve
+        let mut spent = Vec::new();
+        let (graph, audio, transport) = (&mut self.graph, &mut self.audio, &mut self.transport);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                realtime(period);
+                let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+                let mut next = Instant::now();
+                for block in 0..blocks {
+                    let events = notes(graph, block);
+                    let start = Instant::now();
+                    let now = transport.current();
+                    audio.begin_block();
+                    audio.set_callback_deadline(match left {
+                        Left::None => 0,
+                        Left::Whole => steady_now() + whole,
+                        Left::Us(us) => steady_now() + us * 1000,
+                    });
+                    audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), &events, None);
+                    audio.set_callback_deadline(0);
+                    transport.advance(frames as u32);
+                    spent.push(start.elapsed().as_secs_f64() * 1e6);
+                    next += period;
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            });
+        });
+        if let Some(t) = took {
+            t.extend(spent);
+        }
+    }
+}
+/// What `GraphRig::play` leaves a callback after each block.
+#[derive(Clone, Copy)]
+pub enum Left {
+    None,
+    Whole,
+    Us(i64),
 }

@@ -95,9 +95,9 @@ fn notes_give_way_before_a_workers_block_is_missed() -> Res {
     for (r, what) in [(&open, "no guard"), (&guarded, "guard"), (&budgeted, "guard, 75% budget")] {
         eprintln!("{what}: A missed {} blocks after block {SETTLE}, restarted {} times, last block {:.0} us; A gave up {} notes ({} choked), B {}", r.misses, r.restarts, r.last, r.stolen, r.chokes, r.b_stolen);
     }
-    // The C++ Graph kept all twenty notes without the guard and A's worker missed 299 of 300 blocks. Here, after three blocks missed in
-    // a row, the plugin sounds nothing (seen: sounding 11, then 0), and the overload ends with three misses, none counted after block
-    // 300: not claimed, its cause not found.
+    if timing {
+        assert!(open.misses > 50 || open.restarts > 0, "without the guard A's worker misses blocks, or is restarted as too slow and its notes are lost");
+    }
     for (r, with) in [(&guarded, "with the guard"), (&budgeted, "with a 75% budget")] {
         assert!(r.stolen + r.chokes > 0, "{with} A's notes give way");
         assert_eq!(r.b_stolen, 0, "{with} B's notes, on a lane of their own, are not given up for A's");

@@ -11,6 +11,8 @@ pub mod context;
 mod budget;
 pub mod bench;
 pub mod device_thread;
+#[cfg(test)]
+mod digests;
 mod edit;
 mod edit_nodes;
 mod edit_notes;

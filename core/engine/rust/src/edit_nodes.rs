@@ -109,3 +109,141 @@ pub struct NodeEdits {
 #[no_mangle]
 pub static rust_graph_node_edits: NodeEdits =
     NodeEdits { create, destroy, put, erase, set_retiring, get, list, carry_over, effect_source };
+
+/// engine-graph-nodes-diff: random edits on two node tables (a current graph and its replacement) held to the digests
+/// recorded from the C++ it replaced; after every edit both tables are folded whole, every field, and every answer.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::digests::{Digests, Rng};
+
+    fn listed(t: *const Nodes) -> Vec<Node> {
+        let mut data = std::ptr::null();
+        // SAFETY: a live table, somewhere to write; the list is copied before the next change.
+        unsafe {
+            let n = list(t, &mut data);
+            crate::edit::slice(data, n).to_vec()
+        }
+    }
+    fn fold_node(d: &mut Digests, n: &Node) {
+        d.add(n.id);
+        d.add(n.retiring);
+        d.add(n.audio_inputs);
+        d.add(n.audio_outputs);
+        d.add(n.group);
+    }
+    fn fold(d: &mut Digests, t: *const Nodes) {
+        let l = listed(t);
+        d.add(l.len() as u32);
+        for n in &l {
+            fold_node(d, n);
+        }
+    }
+
+    #[test]
+    fn nodes_replay_the_recorded_digests() {
+        let mut rng = Rng::new();
+        let mut d = Digests::new();
+        let (mut carried, mut sources, mut foreign) = (0usize, 0usize, 0usize);
+        for run in 0..400 {
+            // SAFETY: made by create; destroyed once, at the run's end (or when renewed).
+            let mut r = unsafe { [create(), create()] };
+            for step in 0..200 {
+                let g = if rng.chance(30) { 1 } else { 0 };
+                let op = rng.draw(8);
+                let (t, other) = (r[g], r[1 - g]);
+                match op {
+                    0 | 1 => {
+                        let id = 1 + rng.draw(12);
+                        let retiring = rng.chance(20);
+                        let audio_inputs = rng.draw(9);
+                        let audio_outputs = rng.draw(9);
+                        let high = rng.draw(3) as u64; // groups alike in their low 32 bits: all 64 count (they are addresses)
+                        let group = high << 32 | (1 + rng.draw(4)) as u64;
+                        // SAFETY: a live table and node.
+                        unsafe { put(t, &Node { id, retiring, audio_inputs, audio_outputs, group }) };
+                    }
+                    2 => {
+                        let id = 1 + rng.draw(13);
+                        // SAFETY: a live table.
+                        unsafe { erase(t, id) };
+                    }
+                    3 => {
+                        let id = 1 + rng.draw(13);
+                        let on = rng.chance(50);
+                        // SAFETY: a live table.
+                        unsafe { set_retiring(t, id, on) };
+                    }
+                    4 => {
+                        let id = 1 + rng.draw(13);
+                        let mut a = Node { id: 0, retiring: false, audio_inputs: 0, audio_outputs: 0, group: 0 };
+                        // SAFETY: a live table and somewhere to write.
+                        let x = unsafe { get(t, id, &mut a) };
+                        assert!(!x || a.id == id, "gets, step {step}");
+                        d.add(x);
+                        if x {
+                            fold_node(&mut d, &a);
+                        }
+                    }
+                    5 => {
+                        let mut ids = Vec::new();
+                        for n in listed(other) {
+                            let mut x = n;
+                            // SAFETY: a live table and somewhere to write.
+                            if !unsafe { get(t, n.id, &mut x) } && rng.chance(50) {
+                                ids.push(n.id);
+                            }
+                        }
+                        carried += ids.len();
+                        // SAFETY: live tables; each ID is in `other`.
+                        unsafe { carry_over(t, other, ids.as_ptr(), ids.len() as u32) };
+                    }
+                    6 => {
+                        let l = listed(t);
+                        if !l.is_empty() {
+                            let id = l[rng.draw(l.len() as u32) as usize].id;
+                            let mut except = Vec::new();
+                            for n in &l {
+                                if rng.chance(40) {
+                                    except.push(n.id);
+                                }
+                            }
+                            if rng.chance(20) {
+                                except.push(1 + rng.draw(13));
+                            }
+                            // SAFETY: a live table with `id` in it.
+                            let a = unsafe { effect_source(t, id, except.as_ptr(), except.len() as u32) };
+                            d.add(a);
+                            sources += 1;
+                            foreign += (a != id) as usize;
+                        }
+                    }
+                    _ => {
+                        r.swap(0, 1);
+                        if rng.chance(50) {
+                            // SAFETY: the old table is freed once, and replaced.
+                            unsafe {
+                                destroy(r[1]);
+                                r[1] = create();
+                            }
+                        }
+                    }
+                }
+                for t in r {
+                    assert!(listed(t).windows(2).all(|w| w[0].id < w[1].id), "the order, step {step}");
+                }
+                fold(&mut d, r[0]);
+                fold(&mut d, r[1]);
+            }
+            for t in r {
+                // SAFETY: each table is destroyed once.
+                unsafe { destroy(t) };
+            }
+            if run % 4 == 3 {
+                d.end();
+            }
+        }
+        assert!(carried >= 1000 && sources >= 1000 && foreign >= 300, "too little coverage ({carried} carried, {sources} sources, {foreign} elsewhere)");
+        d.check("engine-graph-nodes-diff.digests");
+    }
+}

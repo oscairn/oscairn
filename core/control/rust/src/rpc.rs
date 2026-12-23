@@ -1433,15 +1433,18 @@ fn graph_json(session: &mut Session) -> String {
         ));
     }
     let wires: Vec<String> = session.wires().iter().map(wire_json).collect();
-    let outputs: Vec<String> = graph.output_ports().iter().map(|p| format!(r#"{{"id":{},"name":{},"channels":{},"flags":0}}"#, p.id, json::quote(session.output_port_name(p.id).unwrap_or("Main")), p.channels)).collect();
+    let port = |p: &oscairn_engine_core::graph::Port, name: Option<&str>| format!(r#"{{"id":{},"name":{},"channels":{},"flags":0}}"#, p.id, json::quote(name.unwrap_or_default()), p.channels);
+    let inputs: Vec<String> = graph.input_ports().iter().map(|p| port(p, session.input_port_name(p.id))).collect();
+    let outputs: Vec<String> = graph.output_ports().iter().map(|p| port(p, session.output_port_name(p.id))).collect();
     let mappings: Vec<String> =
         graph.mappings().iter().map(|m| format!(r#"{{"from":{},"lane":{},"to":{},"param":{}}}"#, m.source, m.lane, m.target, m.param)).collect();
     format!(
-        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":[],"audioOutputs":{},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
+        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":{},"audioOutputs":{},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
         session.revision(),
         session.staged(),
         crate::session::GRAPH_INPUT,
         crate::session::GRAPH_OUTPUT,
+        join(&inputs),
         join(&outputs),
         join(&nodes),
         join(&connections),
@@ -3002,7 +3005,7 @@ mod tests {
     }
 
     #[test]
-    fn output_names_follow_the_audio_layout() {
+    fn port_names_follow_the_audio_layout() {
         let mut rpc = JsonRpc::new();
         let mut replay = Session::new(48_000.0, 128).unwrap();
         let answer = rpc.dispatch(&mut replay, br#"{"jsonrpc":"2.0","id":1,"method":"graph.get"}"#).unwrap();
@@ -3011,13 +3014,14 @@ mod tests {
         let mut engine = Session::with_layout_named(
             48_000.0,
             128,
-            Vec::new(),
+            vec![oscairn_engine_core::graph::Port { id: 0, channels: 4 }],
             vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+            vec!["Device inputs".to_owned()],
             vec!["Device outputs".to_owned()],
         )
         .unwrap();
         let answer = rpc.dispatch(&mut engine, br#"{"jsonrpc":"2.0","id":2,"method":"graph.get"}"#).unwrap();
-        assert!(answer.contains(r#""audioOutputs":[{"id":0,"name":"Device outputs""#), "{answer}");
+        assert!(answer.contains(r#""audioInputs":[{"id":0,"name":"Device inputs","channels":4,"flags":0}],"audioOutputs":[{"id":0,"name":"Device outputs""#), "{answer}");
     }
     #[test]
     fn save_sound_returned_id_feeds_from_sound() {

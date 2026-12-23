@@ -409,6 +409,109 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     assert_eq!(sent(&saw), [], "nothing sent");
 }
 
+// The Sidechain action (#830): a plugin with a side audio input has it on the bar, and its menu names what feeds that
+// input: None, the device's inputs (a pair, or one jack of it) and the other parts before their faders, never what the
+// plugin itself feeds. The choice is user wires, the old ones out first, one commit. By the dial through More at the
+// keyboard's size, then by touch.
+#[test]
+fn part_edit_chooses_a_sidechain_by_the_dial_and_touch() {
+    let mut graph = super::part::part_graph();
+    graph["nodes"][1]["audioInputs"] = json!([{"id": 0, "name": "Carrier", "channels": 2, "flags": 1}, {"id": 1, "name": "Modulator", "channels": 2, "flags": 0}]);
+    for (node, channels) in [(0, 2), (1, 2), (2, 2), (3, 1)] {
+        graph["nodes"][node]["audioOutputs"] = json!([{"id": 0, "channels": channels, "flags": 1}]);
+    }
+    graph["audioInputs"] = json!([{"id": 0, "name": "A/D in", "channels": 2, "flags": 0}]);
+    let part = |id: u64, part: u64, from: u64, to: u64, fader: bool| json!({"id": id, "kind": "audio", "owner": "part", "part": part, "from": from, "to": to, "fromPort": 0, "toPort": 0, "channels": [], "fader": fader, "connected": true});
+    // Keys: Chorus, Rhodes, out, and sent to Reverb (Hall); Low goes out from Bass.
+    graph["wires"] = json!([part(1, 10, 2, 1, false), part(2, 10, 1, 0xFFFF_FFFFu64, true), part(3, 10, 1, 3, false), part(4, 11, 4, 0xFFFF_FFFFu64, true), part(5, 12, 3, 0xFFFF_FFFFu64, true)]);
+    let mut f = super::bar::play_on_the_shell("part-edit-sidechain", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let has = |ui: &Shell| ui.global::<Bar>().get_actions().iter().any(|a| a.label == "Sidechain");
+    let ticks = |ui: &Shell| ui.global::<crate::MenuState>().get_rows().iter().map(|r| (r.label.to_string(), r.tick == 1)).collect::<Vec<_>>();
+    let row = |label: &str, on: bool| (label.to_string(), on);
+    let sent = |saw: &[(String, serde_json::Value)]| -> Vec<(String, serde_json::Value)> { saw.iter().filter(|(m, _)| m.starts_with("wires.") && m != "wires.meters" || m == "graph.commit").cloned().collect() };
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    assert!(!has(&ui), "PART has no side input");
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 });
+    assert_eq!((at(&ui).2.as_str(), has(&ui)), ("Rhodes", false));
+    shell::act(Action::Move { pane: None, by: -1 });
+    assert_eq!((at(&ui).2.as_str(), has(&ui)), ("Chorus", true));
+    f.screen.resize(1280, 720);
+    f.screen.set_scale(1.55);
+    f.screen.frame();
+    f.screen.frame();
+    shell::act(Action::Move { pane: Some(2), by: 1 });
+    shell::act(Action::Move { pane: None, by: 1 });
+    assert!(ui.global::<Bar>().get_more_cursor());
+    shell::act(Action::Confirm(None));
+    f.screen.frame();
+    while menu_rows(&ui).iter().find(|r| r.2).map(|r| r.0.as_str()) != Some("Sidechain") {
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    shell::act(Action::Confirm(None));
+    f.screen.frame();
+    // Reverb is not there: Chorus feeds it (through Rhodes and the send), so it would be a loop.
+    assert_eq!(ticks(&ui), [row("None", true), row("A/D in", false), row("A/D in 1", false), row("A/D in 2", false), row("Low", false)]);
+    png(&f.screen, "part-edit-sidechain-fantom");
+    saw.clear();
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Confirm(None));
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(sent(&saw), [("wires.connect".to_string(), json!({"kind": "audio", "from": 0xFFFF_FFFEu32, "to": 2, "fromPort": 0, "toPort": 1})), ("graph.commit".into(), json!({}))]);
+    // The engine's graph with the wire: the input is ticked; choosing it again sends nothing; Low by touch takes its place.
+    let changed = |f: &mut Fixture, g: &serde_json::Value, saw: &mut Vec<(String, serde_json::Value)>| {
+        f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+        f.pump();
+        serve(f, g, saw);
+    };
+    let tap_sidechain = |ui: &Shell, f: &mut Fixture, choice: Option<&str>| {
+        ui.global::<Bar>().invoke_more_tapped();
+        f.screen.frame();
+        let at = |label: &str| menu_rows(ui).iter().position(|r| r.0 == label).unwrap() as i32;
+        ui.global::<crate::MenuState>().invoke_tapped(at("Sidechain"));
+        f.screen.frame();
+        if let Some(choice) = choice {
+            ui.global::<crate::MenuState>().invoke_tapped(at(choice));
+        }
+    };
+    let with = |wire: serde_json::Value| {
+        let mut g = graph.clone();
+        g["wires"].as_array_mut().unwrap().push(wire);
+        g
+    };
+    let wired = with(json!({"id": 9, "kind": "audio", "owner": "user", "from": 0xFFFF_FFFEu32, "to": 2, "fromPort": 0, "toPort": 1, "channels": [], "fader": false, "connected": true}));
+    changed(&mut f, &wired, &mut saw);
+    saw.clear();
+    tap_sidechain(&ui, &mut f, None);
+    assert_eq!(ticks(&ui)[..2], [row("None", false), row("A/D in", true)]);
+    ui.global::<crate::MenuState>().invoke_tapped(1);
+    serve(&mut f, &wired, &mut saw);
+    assert_eq!(sent(&saw), [], "what it has already changes nothing");
+    tap_sidechain(&ui, &mut f, Some("Low"));
+    serve(&mut f, &wired, &mut saw);
+    let low = ("wires.connect".to_string(), json!({"kind": "audio", "from": 4, "to": 2, "fromPort": 0, "toPort": 1}));
+    assert_eq!(sent(&saw), [("wires.disconnect".to_string(), json!({"wire": 9})), low, ("graph.commit".into(), json!({}))]);
+    // One jack of the pair goes to both sides of the plugin.
+    saw.clear();
+    tap_sidechain(&ui, &mut f, Some("A/D in 2"));
+    serve(&mut f, &wired, &mut saw);
+    assert_eq!(sent(&saw)[1].1["channels"], json!([[1, 0], [1, 1]]));
+    // A Performance from a device with an input this one lacks: said, and None takes it out.
+    let mut elsewhere = with(json!({"id": 9, "kind": "audio", "owner": "user", "from": 0xFFFF_FFFEu32, "to": 2, "fromPort": 3, "toPort": 1, "channels": [], "fader": false, "connected": false}));
+    elsewhere["audioInputs"] = json!([]);
+    changed(&mut f, &elsewhere, &mut saw);
+    saw.clear();
+    tap_sidechain(&ui, &mut f, None);
+    assert_eq!(ticks(&ui), [row("None", false), row("An audio input that is not there", true), row("Low", false)]);
+    ui.global::<crate::MenuState>().invoke_tapped(0);
+    serve(&mut f, &elsewhere, &mut saw);
+    assert_eq!(sent(&saw), [("wires.disconnect".to_string(), json!({"wire": 9})), ("graph.commit".into(), json!({}))]);
+}
+
 // A plugin that does not play (#531, owner 2026-12-05): bypassed draws a hollow ring with the signal line through
 // it, the tile dimmed and "Bypassed · passes through" at the top of its pane; silent off draws a red square, the
 // tile outlined in the danger color and "Off · silent". `graph.get`'s `offMode` says which (#477); an engine

@@ -336,6 +336,12 @@ maximum are split with the same mapping, using preallocated storage. On macOS, e
 inputs may require system microphone/audio-input permission; usage descriptions are
 included in both the helper and desktop app. Default launches do not request capture.
 
+Where the audio input does not open, or lacks a channel asked for, the Rust audio host
+(`hosts/audio/rust`) opens the output alone: the graph's input is silent, `session.status` lists its
+channels as unavailable and `audio.devices` says why in its `notice`. It is tried again when the
+device is next opened (`audio.set`, or a device that stopped); an input chosen with `audio.set` must open, or
+the device plays as it did before. The C++ host refuses such a stream.
+
 `session.status` reports selected physical channel names/indices/availability and
 `audioReady`; the desktop shows unavailable audio when the device changes incompatibly.
 Sample-rate, device identity or channel-name changes suspend rendering rather than

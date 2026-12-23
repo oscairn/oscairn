@@ -392,6 +392,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             list(APPEND control_rust_env OSCAIRN_TEST_EXTRACTOR=$<TARGET_FILE:oscairn-extract-fixture>) # extractors.rs
         endif()
         list(APPEND control_rust_env OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>)
+        list(APPEND control_rust_env OSCAIRN_TEST_AUDIO_PORTS=$<$<TARGET_EXISTS:oscairn-audio-fixture>:$<TARGET_FILE:oscairn-audio-fixture>>) # for sidechain.rs
         list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_NOTES=$<$<TARGET_EXISTS:oscairn-hostile-notes-fixture>:$<TARGET_FILE:oscairn-hostile-notes-fixture>>) # for hostile_notes.rs
         list(APPEND control_rust_env OSCAIRN_TEST_FIXTURE_V1=$<TARGET_FILE:kick-clap-fixture-normal> OSCAIRN_TEST_FIXTURE_V2=$<TARGET_FILE:kick-clap-fixture-v2> OSCAIRN_TEST_SIGN=${package_sign})
         if(control_lv2_features)
@@ -751,6 +752,11 @@ set_tests_properties(control-plugin-check-state-from-sound PROPERTIES PASS_REGUL
 set_tests_properties(control-plugin-check-state-from control-plugin-check-state-from-changed control-plugin-check-state-from-sound control-plugin-check-state-from-sound-changes control-plugin-check-state-from-ports PROPERTIES TIMEOUT 120)
 
 if(OSCAIRN_POSIX_HOST) # RFC 0041: its fixtures (core/CMakeLists.txt, past the POSIX cutoff), the plugin worker
+# An effect with a side input, silent without a signal there (#830), and one with a mono side input beside its main one:
+# the check feeds them, saved, exported, installed and with --state-from too.
+add_test(NAME control-plugin-check-sidechain COMMAND oscairn-plugin-check $<TARGET_FILE:oscairn-audio-fixture> org.oscairn.test.vocoder effect)
+add_test(NAME control-plugin-check-sidechain-mono COMMAND oscairn-plugin-check $<TARGET_FILE:oscairn-audio-fixture> org.oscairn.test.audio-ports effect)
+set_tests_properties(control-plugin-check-sidechain control-plugin-check-sidechain-mono PROPERTIES TIMEOUT 60)
 add_executable(oscairn-parts-test tests/parts.cpp)
 target_include_directories(oscairn-parts-test PRIVATE ../clap-host/tests)
 target_link_libraries(oscairn-parts-test PRIVATE oscairn_control)

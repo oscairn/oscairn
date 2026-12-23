@@ -167,10 +167,10 @@ pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id:
 }
 
 impl Session {
-    /// The startup Performance (AudioEngine's) from the plugins in `plugins`, on an audio layout whose outputs are named: a
+    /// The startup Performance (AudioEngine's) from the plugins in `plugins`, on an audio layout whose ports are named: a
     /// Synth part, the synth into the delay, and a Sequencer part whose step sequencer plays the synth, with undo starting there.
-    pub fn startup(rate: f64, frames: u32, inputs: Vec<Port>, outputs: Vec<Port>, output_names: Vec<String>, plugins: &Path) -> Result<Session, String> {
-        let mut session = Session::with_layout_named(rate, frames, inputs, outputs, output_names)?;
+    pub fn startup(rate: f64, frames: u32, inputs: Vec<Port>, outputs: Vec<Port>, input_names: Vec<String>, output_names: Vec<String>, plugins: &Path) -> Result<Session, String> {
+        let mut session = Session::with_layout_named(rate, frames, inputs, outputs, input_names, output_names)?;
         session.set_bundled_plugins(vec![plugins.to_owned()]);
         let file = |name: &str| plugins.join(name).to_string_lossy().into_owned();
         let seq = session.add("sequencer", &file("oscairn-step-sequencer.clap"), "")?;

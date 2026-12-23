@@ -626,7 +626,11 @@ and the dial in its settings; Back goes from the pane to the column (the dial th
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
 and lane inside one) then `graph.commit`, the moved tile kept chosen; the first plugin's Move up and the last one's
-Move down are greyed, as both are on PART, the sends and "+ Add". A plugin's Parameters on the chain screen open Part Edit on that plugin, and Back returns
+Move down are greyed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
+there too: a menu of what feeds that input (`edit::Column::sidechain_menu`), ticked at what does now: None, each audio
+input of the device (a pair, or one channel of it) and each other part or bus before its fader, those the plugin feeds
+left out. The choice is `wires.disconnect` of what fed it and `wires.connect`, then one `graph.commit`; a source made in
+Routing, or an input this device lacks, shows as it is. A plugin's Parameters on the chain screen open Part Edit on that plugin, and Back returns
 to the chain. The top bar is "Part N · name" (then the plugin's name), with Routing
 (no part switcher: parts are chosen from Play or the Parts list). The pane is the theme's `Pane` (`theme.slint`): it starts on the pixel after the splitter, its content
 keeps the margin, and a bar docked to its bottom spans its full width. Tests: `src/tests/part_edit.rs`.

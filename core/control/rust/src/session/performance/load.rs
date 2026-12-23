@@ -652,18 +652,18 @@ pub(super) fn parameter_refs(d: &Value) -> Result<BTreeMap<String, BTreeSet<u32>
 pub(super) fn has_param(graph: &Graph, node: u32, param: u32) -> bool {
     graph.node(node).is_some_and(|n| n.host.parameters(|ps| ps.iter().any(|p| p.id == param)))
 }
-/// A port list as the document has it: each port's ID, channels and flags (checkPorts).
-fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String> {
-    let entries = array(list, MAX_AUDIO_CHANNELS)?;
-    if entries.len() != expected.len() {
-        return Err(bad("audio port layout changed"));
-    }
-    for (e, &(id, channels, flags)) in entries.iter().zip(expected) {
+/// A port list as the document has it: each port's ID, channels and flags.
+fn read_ports(list: &Value) -> Result<Vec<(u32, u32, u32)>, String> {
+    let port = |e: &Value| -> Result<_, String> {
         fields(e, &["id", "channels", "flags"])?;
-        if integer(field(e, "id")?, u32::MAX)? != id || integer(field(e, "channels")?, u32::MAX)? != channels || integer(field(e, "flags")?, u32::MAX)? != flags
-        {
-            return Err(bad("audio port layout changed"));
-        }
+        Ok((integer(field(e, "id")?, u32::MAX)?, integer(field(e, "channels")?, u32::MAX)?, integer(field(e, "flags")?, u32::MAX)?))
+    };
+    array(list, MAX_AUDIO_CHANNELS)?.iter().map(port).collect()
+}
+/// checkPorts: the document's ports are those here.
+fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String> {
+    if array(list, MAX_AUDIO_CHANNELS)?.len() != expected.len() || read_ports(list)? != expected {
+        return Err(bad("audio port layout changed"));
     }
     Ok(())
 }
@@ -1675,8 +1675,10 @@ impl Session {
         if !(1.0..=1000.0).contains(&tempo) || (clock != "internal" && clock != "midi") {
             return Err(bad("invalid transport"));
         }
-        check_ports(field(d, "audioInputs")?, &[])?;
-        // shortcut: the default audio layout only, whose outputs have no flags (as the save writes them).
+        // The audio inputs of where it was saved need not be here: a wire from one that is missing stays, silent and not
+        // connected, until the Performance is opened where the input is.
+        read_ports(field(d, "audioInputs")?)?;
+        // The outputs have no flags (as the save writes them).
         let outputs: Vec<(u32, u32, u32)> = self.graph.output_ports().iter().map(|p| (p.id, p.channels, 0)).collect();
         check_ports(field(d, "audioOutputs")?, &outputs)?;
         // Every required sound asset must resolve before any plugin loads; report all that do not. An optional one missing

@@ -202,6 +202,48 @@ fn a_profiles_channel_map_fixes_the_device_and_is_never_left_out() -> Result<(),
     Ok(())
 }
 
+// The audio input is missing or too small (#830): the output plays on without it, said in audio.devices and in the status's
+// inputs, and tried again with the next choice. An input the user chooses there must open, or what played before does.
+#[test]
+fn a_missing_audio_input_is_silent_and_the_output_plays() -> Result<(), String> {
+    let _home = Home::new();
+    let mic = |name: &str, channels: u32| Device { channels, ..fake(name) };
+    let takes = config(&[("--audio-inputs", "0,1")]);
+    let there = |e: &mut AudioEngine| status(e).audio_inputs.iter().map(|i| i.available).collect::<Vec<_>>();
+    // Whether the Session is played: its transport moves.
+    let plays = |e: &mut AudioEngine, backend: &NullBackend| {
+        e.with_session(|s| s.set_playing(true));
+        render(backend, 4);
+        let from = e.with_session(|s| s.transport_state().beat);
+        render(backend, 20);
+        e.with_session(|s| s.transport_state().beat) > from
+    };
+
+    let backend = NullBackend::new(vec![fake("Studio")], vec![mic("Mic", 2), mic("Narrow", 1)], false);
+    let mut e = engine(takes.clone(), Some(&backend))?;
+    let d = devices(&mut e);
+    assert_eq!((d.input.as_str(), d.notice.as_str(), there(&mut e), plays(&mut e, &backend)), ("Mic", "", vec![true, true], true));
+    let input = |name: &str| AudioSetting { input: Some(name.into()), ..AudioSetting::default() };
+    let refused = set(&mut e, input("Narrow")).unwrap_err();
+    assert!(refused.contains("the audio input Narrow lacks the channels asked for") && refused.contains("plays again"), "{refused}");
+    assert_eq!((devices(&mut e).input.as_str(), there(&mut e), plays(&mut e, &backend)), ("Mic", vec![true, true], true));
+    drop(e);
+
+    for (inputs, why) in [(vec![], "no audio input device"), (vec![mic("Narrow", 1)], "lacks the channels")] {
+        let backend = NullBackend::new(vec![fake("Studio")], inputs, false);
+        let mut e = engine(takes.clone(), Some(&backend))?;
+        let d = devices(&mut e);
+        assert!(d.notice.contains("No audio input, so it is silent: the ") && d.notice.contains(why), "{}", d.notice);
+        let s = status(&mut e);
+        assert_eq!((s.audio_ready, s.audio_device.as_str(), d.input.as_str(), there(&mut e)), (true, "Studio", "", vec![false, false]));
+        assert!(plays(&mut e, &backend), "{why}");
+        let d = set(&mut e, rate(96000.0))?;
+        assert!(d.sample_rate == 96000.0 && d.notice.contains(why), "another choice still can be made: {}", d.notice);
+        assert!(plays(&mut e, &backend), "{why}, at another rate");
+    }
+    Ok(())
+}
+
 #[test]
 fn no_device_keeps_the_engine_up_until_one_comes_and_one_that_goes_is_replaced() -> Result<(), String> {
     let _home = Home::new();

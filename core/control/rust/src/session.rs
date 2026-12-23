@@ -631,6 +631,7 @@ pub struct Session {
     pub frames: u32,
     graph: Graph,
     // The host's AudioLayout port names, kept beside the engine core's nameless ports.
+    input_names: Vec<String>,
     output_names: Vec<String>,
     audio: Option<SessionAudio>,
     shared: Arc<Shared>,
@@ -881,23 +882,25 @@ impl Session {
 
     /// Session::Session with an AudioLayout: the hardware's input ports (sent from GRAPH_INPUT) and output ports.
     pub fn with_layout(rate: f64, frames: u32, inputs: Vec<oscairn_engine_core::graph::Port>, outputs: Vec<oscairn_engine_core::graph::Port>) -> Result<Session, String> {
-        let output_names = outputs.iter().map(|_| "Main".to_owned()).collect();
-        Self::with_layout_named(rate, frames, inputs, outputs, output_names)
+        Self::with_layout_named(rate, frames, inputs, outputs, Vec::new(), Vec::new())
     }
 
-    /// The same layout with the host's output port names, as ChannelMap::layout supplies them to the C++ Session.
+    /// The same layout with the host's port names ("Input" and "Main" where it gives none), as ChannelMap::layout supplies them to the C++ Session.
     pub(crate) fn with_layout_named(
         rate: f64,
         frames: u32,
         inputs: Vec<oscairn_engine_core::graph::Port>,
         outputs: Vec<oscairn_engine_core::graph::Port>,
+        input_names: Vec<String>,
         output_names: Vec<String>,
     ) -> Result<Session, String> {
         if !rate.is_finite() || rate <= 0.0 || frames == 0 {
             return Err("session needs a positive sample rate and block size".into());
         }
         let _ = timing::now(); // initialize the monotonic origin before the audio thread starts
-        let output_names: Vec<String> = (0..outputs.len()).map(|i| output_names.get(i).cloned().unwrap_or_else(|| "Main".to_owned())).collect();
+        let names = |given: Vec<String>, count: usize, unnamed: &str| (0..count).map(|i| given.get(i).cloned().unwrap_or_else(|| unnamed.to_owned())).collect();
+        let input_names = names(input_names, inputs.len(), "Input");
+        let output_names = names(output_names, outputs.len(), "Main");
         let (graph, graph_audio) = Graph::with_layout(rate, frames, inputs, outputs).map_err(|r| r.0.to_owned())?;
         let shared = Arc::new(Shared {
             rate: AtomicF64::new(rate),
@@ -961,6 +964,7 @@ impl Session {
             rate,
             frames,
             graph,
+            input_names,
             output_names,
             audio: Some(audio),
             shared,
@@ -1106,6 +1110,11 @@ impl Session {
         &self.graph
     }
 
+    /// The host's name for an audio layout input port, as graph.get reports it.
+    pub(crate) fn input_port_name(&self, port: u32) -> Option<&str> {
+        let index = self.graph.input_ports().iter().position(|p| p.id == port)?;
+        self.input_names.get(index).map(String::as_str)
+    }
     /// The host's name for an audio layout output port, as graph.get and recording report it.
     pub(crate) fn output_port_name(&self, port: u32) -> Option<&str> {
         let index = self.graph.output_ports().iter().position(|p| p.id == port)?;

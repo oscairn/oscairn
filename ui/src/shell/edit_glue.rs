@@ -95,7 +95,15 @@ impl App {
         self.edit_adds = adds;
     }
 
-    /// A choice of the "+ Add" menu: the plugin inserted, or the send made (at -6 dB, as a send's level starts).
+    /// "Sidechain" on the bar: the menu of what can feed the chosen plugin's side input (edit::Column::sidechain_menu).
+    fn edit_sidechain_menu(&mut self) {
+        let (items, adds) = self.edit.sidechain_menu(&self.last_graph);
+        self.open_menu(self.screen, "Sidechain", items);
+        self.edit_adds = adds;
+    }
+
+    /// A choice of the "+ Add" menu: the plugin inserted, or the send made (at -6 dB, as a send's level starts); or of
+    /// the Sidechain menu, in one commit, so one undo takes it back.
     pub(super) fn edit_add(&mut self, id: usize) {
         let Some(add) = std::mem::take(&mut self.edit_adds).into_iter().nth(id) else { return };
         let part = self.edit.part;
@@ -110,6 +118,18 @@ impl App {
                 let name = self.last_graph["parts"].as_array().into_iter().flatten().find(|p| p["id"].as_u64() == Some(bus)).and_then(|p| p["name"].as_str()).unwrap_or("a bus");
                 self.edit.want = Some((0, format!("Send to {name}")));
                 self.send(Request::Chain(chain::Request::Edit), "parts.send", json!({"part": part, "bus": bus, "level": 0.5}));
+                self.send(Request::Chain(chain::Request::Edit), "graph.commit", json!({}));
+            }
+            crate::edit::Add::Sidechain { disconnect, connect } => {
+                if disconnect.is_empty() && connect.is_empty() {
+                    return;
+                }
+                for wire in disconnect {
+                    self.send(Request::Chain(chain::Request::Edit), "wires.disconnect", json!({"wire": wire}));
+                }
+                for wire in connect {
+                    self.send(Request::Chain(chain::Request::Edit), "wires.connect", wire);
+                }
                 self.send(Request::Chain(chain::Request::Edit), "graph.commit", json!({}));
             }
         }
@@ -150,8 +170,11 @@ impl App {
     }
 
     /// The bar's own actions of Part Edit: Routing, with the chosen plugin chosen there; Move up and Move down, the
-    /// chosen plugin one place along its chain (`parts.move`, then `graph.commit`, as the chain screen moves it).
+    /// chosen plugin one place along its chain (`parts.move`, then `graph.commit`, as the chain screen moves it); Sidechain.
     pub(super) fn edit_tool(&mut self, i: usize) {
+        if i == 3 {
+            return self.edit_sidechain_menu();
+        }
         if i > 0 {
             if let Some(params) = self.edit.move_params(i == 2) {
                 self.send(Request::Chain(chain::Request::Edit), "parts.move", params);

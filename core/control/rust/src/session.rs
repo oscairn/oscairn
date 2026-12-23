@@ -151,6 +151,16 @@ pub struct SessionStatus {
     pub failures: Vec<WorkerFailure>,
     /// Each plugin in a worker, by its node.
     pub workers: Vec<WorkerStatus>,
+    /// RFC 0043: a plugin played at two or more versions at once, each a library of its own (a stand-in plays nothing).
+    pub mixed_versions: Vec<MixedVersions>,
+}
+
+/// A plugin played at more than one version (Control::MixedVersions): its format and ID, the versions oldest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MixedVersions {
+    pub format: String,
+    pub id: String,
+    pub versions: Vec<String>,
 }
 
 /// A device channel the host's channel map selects (Control::DeviceChannel).
@@ -228,6 +238,7 @@ impl Session {
             held_notes: self.held_notes(),
             failures: Vec::new(),
             workers: Vec::new(),
+            mixed_versions: Vec::new(),
         }
         .with_plugins(self)
     }

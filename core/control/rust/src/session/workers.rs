@@ -4,6 +4,7 @@
 //! (budget.cpp's measure, with no budget). The workers themselves, their restarts and giving up are the worker host's
 //! (oscairn_engine_core::worker_host); the graph places each plugin where the placement policy says.
 use super::{Session, SessionAudio, SessionStatus};
+use crate::files::repository::older;
 use oscairn_clap_host::oscairn_clap_statistics;
 use oscairn_engine_core::pool::Host;
 use oscairn_engine_core::timing::{BlockTiming, Snapshot, WARMUP_BLOCKS};
@@ -242,6 +243,7 @@ impl SessionStatus {
     // A worker's counts since it loaded, not since this Performance took it over (reusedBase_: no resident instances
     // are taken over by count yet).
     pub(super) fn with_plugins(mut self, s: &Session) -> SessionStatus {
+        let mut played: std::collections::BTreeMap<(&str, String), Vec<String>> = std::collections::BTreeMap::new();
         for (&node, name) in &s.nodes {
             let Some(host) = s.graph.node(node).map(|n| n.host.clone()) else { continue };
             let st = host.worker_statistics();
@@ -249,6 +251,13 @@ impl SessionStatus {
             self.late_blocks += st.lateBlocks;
             self.silent_blocks += st.silentBlocks;
             let why = host.failure();
+            if why.is_empty() {
+                let (lv2, id, version) = host.descriptor(|d| (d.path.to_string_lossy().ends_with(".lv2"), d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned()));
+                let versions = played.entry((if lv2 { "lv2" } else { "clap" }, id)).or_default();
+                if !versions.contains(&version) {
+                    versions.push(version);
+                }
+            }
             let guard = s.graph.output_guard(node);
             self.bad_output_blocks += guard.0;
             if !why.is_empty() {
@@ -287,6 +296,12 @@ impl SessionStatus {
                 self.deadline_misses += st.deadlineMisses;
                 self.late_blocks += st.lateBlocks;
                 self.silent_blocks += st.silentBlocks;
+            }
+        }
+        for ((format, id), mut versions) in played {
+            if versions.len() > 1 {
+                versions.sort_by(|a, b| if older(a, b) { std::cmp::Ordering::Less } else if older(b, a) { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Equal });
+                self.mixed_versions.push(super::MixedVersions { format: format.to_owned(), id, versions });
             }
         }
         self

@@ -1111,5 +1111,10 @@ mod tests {
         assert_eq!(role_from_name("Attack", "Amp"), "attack");
         assert_eq!(role_from_name("CUTOFF", ""), "cutoff");
         assert_eq!(role_from_name("", ""), "");
+        assert_eq!(role_from_name("Attack", "Filter envelope"), "filterAttack");
+        assert_eq!(role_from_name("RESONANCE", ""), "resonance");
+        assert_eq!(role_from_name("Wet", ""), "mix");
+        assert_eq!(role_from_name("Gain", ""), "", "a name that is no role's");
+        assert_eq!(role_from_name("Cutoff 2", ""), "", "a second cutoff is none");
     }
 }

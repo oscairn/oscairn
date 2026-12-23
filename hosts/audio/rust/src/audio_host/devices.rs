@@ -133,11 +133,20 @@ struct CpuAwake(#[allow(dead_code)] Option<std::fs::File>);
 impl CpuAwake {
     #[cfg(target_os = "linux")]
     fn hold() -> Self {
+        Self::request(std::env::var_os("OSCAIRN_CPU_LATENCY").is_some_and(|v| v == "keep"), "/dev/cpu_dma_latency")
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn hold() -> Self {
+        CpuAwake(None)
+    }
+    /// A 32-bit 0 written to `device` and the file kept open, which is the request (closing it ends it); `keep` (the system's own
+    /// setting kept) asks for nothing. A device that is not there holds nothing.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn request(keep: bool, device: &str) -> Self {
         use std::io::Write;
-        if std::env::var_os("OSCAIRN_CPU_LATENCY").is_some_and(|v| v == "keep") {
+        if keep {
             return CpuAwake(None);
         }
-        let device = "/dev/cpu_dma_latency";
         let asked = std::fs::OpenOptions::new().write(true).open(device).and_then(|mut file| file.write_all(&0i32.to_ne_bytes()).map(|()| file));
         if let Err(e) = &asked {
             static SAID: std::sync::Once = std::sync::Once::new();
@@ -145,9 +154,25 @@ impl CpuAwake {
         }
         CpuAwake(asked.ok())
     }
-    #[cfg(not(target_os = "linux"))]
-    fn hold() -> Self {
-        CpuAwake(None)
+}
+
+#[cfg(test)]
+mod cpu_awake_tests {
+    use super::CpuAwake;
+    #[test]
+    fn a_stand_in_file_holds_the_request_until_let_go() {
+        let stand = std::env::temp_dir().join(format!("oscairn-cpu-latency-{}", std::process::id()));
+        let device = stand.to_string_lossy().into_owned();
+        let bytes = || std::fs::read(&stand).unwrap_or_default();
+        assert!(std::fs::write(&stand, b"").is_ok());
+        assert!(CpuAwake::request(true, &device).0.is_none() && bytes().is_empty(), "keep asks for nothing");
+        let held = CpuAwake::request(false, &device);
+        assert!(held.0.is_some() && bytes() == [0u8; 4], "held: a 32-bit 0 written, the file kept open");
+        let again = CpuAwake::request(false, &device);
+        assert!(again.0.is_some() && bytes().len() == 4, "held again (the device restarting): the same request");
+        drop((held, again));
+        assert!(std::fs::remove_file(&stand).is_ok());
+        assert!(CpuAwake::request(false, &device).0.is_none(), "a device not here: nothing held, and the engine goes on");
     }
 }
 

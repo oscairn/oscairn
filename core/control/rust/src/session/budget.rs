@@ -2531,6 +2531,35 @@ mod tests {
         Ok(())
     }
 
+    /// admission.cpp's: ticks of 8 blocks at 5 %. A spike of two ticks at the whole block moves the busiest load not at all; one
+    /// of three by at most their blocks' weight (24 of FAST_BLOCKS of the difference).
+    #[test]
+    fn busiest_load_follows_the_median_of_its_ticks() {
+        let mut b = BusiestLoad::default();
+        for _ in 0..2000 {
+            b.add(0.05, 8);
+        }
+        let steady = b.fast;
+        let mut most = 0f64;
+        for _ in 0..2 {
+            b.add(1.0, 8);
+        }
+        for _ in 0..500 {
+            b.add(0.05, 8);
+            most = most.max(b.fast);
+        }
+        assert!((steady - 0.05).abs() < 1e-9 && most <= steady + 1e-12, "a spike of two ticks: {steady} then {most}");
+        for _ in 0..3 {
+            b.add(1.0, 8);
+        }
+        most = 0.0;
+        for _ in 0..500 {
+            b.add(0.05, 8);
+            most = most.max(b.fast);
+        }
+        assert!(most <= 0.05 + 0.95 * 24.0 / BusiestLoad::FAST_BLOCKS + 1e-9, "a spike of three ticks: {most}");
+    }
+
     #[test]
     fn busiest_load_ignores_short_spike() {
         let mut bl = BusiestLoad::default();

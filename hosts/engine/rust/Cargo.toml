@@ -17,7 +17,7 @@ name = "oscairn-engine-host"
 path = "src/main.rs"
 required-features = ["shell"]
 
-# The control socket as the shell serves it (tests/pump.rs): ctest engine-pump-rust.
+# The control socket as the shell serves it (tests/pump.rs): ctest engine-shell-rust.
 [[test]]
 name = "pump"
 required-features = ["shell"]

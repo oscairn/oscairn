@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use oscairn_control::files::library::{LibraryItem, LibraryQuery};
+use oscairn_control::files::setlist::{Page, Setlist, Slot};
 use oscairn_control::json::quote;
 use oscairn_control::session::{Budget, ChainPlace, ExportSigning, InstallError, Installed, InstalledPlugin, PartInput, TrustedKey};
 use oscairn_control::Session;
@@ -1040,4 +1041,198 @@ fn what_does_not_fit_the_device_is_said() {
         e.set_budget(Budget::default()).unwrap();
         assert_eq!(unfit(&mut e), ["", ""], "nor without a budget");
     }
+}
+
+// ---- Setlists as library items (core/control/tests/setlists.cpp) ----
+
+fn slot(id: &str, name: &str, color: &str, label: &str) -> Option<Slot> {
+    Some(Slot { id: id.into(), name: name.into(), color: color.into(), label: label.into() })
+}
+
+fn of_type(s: &mut Session, kind: &str) -> Vec<LibraryItem> {
+    s.library_query(&LibraryQuery { types: vec![kind.into()], ..LibraryQuery::default() }).unwrap().items.into_iter().map(|i| i.item).collect()
+}
+
+/// Device "a" with three Performances that use the plugin and a sample, the setlists Friday (two pages, an empty slot, labels, a
+/// placeholder) and Sunday, and Friday exported as Friday.olib and the library as Library.olib. The IDs: bass, strings, extra, Friday, Sunday, and
+/// the Sound the Performances' part is of (they carry it too).
+fn setlists_on_a(t: &Bench) -> [String; 6] {
+    let (sound, bass, _) = t.packed();
+    let mut a = t.device("a");
+    a.load_performance_from_library(&bass, false).unwrap();
+    let strings = a.save_performance_to_library("Strings Pad", true).unwrap();
+    let extra = a.save_performance_to_library("Extra", true).unwrap();
+    let mut friday = Setlist { mode: "grid".into(), columns: 4, rows: 3, ..Setlist::default() };
+    friday.info.name = "Friday".into();
+    friday.info.tags = vec!["live".into()];
+    friday.pages = vec![
+        Page { name: "Set 1".into(), slots: vec![slot(&bass, "Set", "#e5484d", ""), None, slot(&strings, "Strings Pad", "", "Opener")] },
+        Page { name: "Encore".into(), slots: vec![slot("", "Piano Ballad (CP80)", "", ""), slot(&bass, "Set", "", "Bass again")] },
+    ];
+    let friday_id = a.save_setlist(friday.clone()).unwrap();
+    let mut sunday = Setlist::default();
+    sunday.info.name = "Sunday".into();
+    sunday.pages = vec![Page { name: "Page 1".into(), slots: vec![slot(&extra, "Extra", "", "")] }];
+    let sunday_id = a.save_setlist(sunday).unwrap();
+    let nothing = Vec::<String>::new();
+    assert_eq!(a.export_library_item(&friday_id, &t.file("Friday.olib"), false, &ExportSigning::default()).unwrap(), nothing, "nothing left out of the setlist's export");
+    a.export_library(&t.file("Library.olib"), "My Library!", &[friday_id.clone()], &ExportSigning::default()).unwrap();
+    [bass, strings, extra, friday_id, sunday_id, sound]
+}
+
+#[test]
+fn a_setlist_is_saved_read_back_and_exported_with_its_performances() {
+    let Some(t) = bench("setlist-export") else { return };
+    let [bass, strings, extra, friday_id, _, sound] = setlists_on_a(&t);
+    let mut a = t.device("a");
+    let back = a.setlist(&friday_id).unwrap();
+    assert_eq!((back.info.name.as_str(), back.info.tags.as_slice(), back.mode.as_str(), back.columns, back.rows, back.pages.len()), ("Friday", &["live".to_owned()][..], "grid", 4, 3, 2));
+    assert_eq!(back.pages[0].slots, [slot(&bass, "Set", "#e5484d", ""), None, slot(&strings, "Strings Pad", "", "Opener")], "a setlist saved and read back as it was");
+    assert_eq!(back.pages[1].slots, [slot("", "Piano Ballad (CP80)", "", ""), slot(&bass, "Set", "", "Bass again")]);
+    let listed = of_type(&mut a, "oscairn.setlist");
+    let folder = Path::new(&listed[0].path);
+    assert!(listed.len() == 2 && listed[0].kind == "setlist" && !listed[0].revision.is_empty() && !listed[0].hash.is_empty(), "a library item with a revision and a content hash");
+    assert!(folder.join("setlist.json").exists() && folder.parent().unwrap().file_name().unwrap() == "Setlists" && folder.extension().unwrap() == "osetlist", "in Setlists/");
+    assert_eq!(of_type(&mut a, "oscairn.performance").len(), 3, "a query by type lists that type only");
+
+    let mut again = back.clone();
+    again.pages[0].name = "First set".into();
+    assert_eq!(a.save_setlist(again.clone()).unwrap(), friday_id);
+    let saved = a.setlist(&friday_id).unwrap();
+    assert!(saved.pages[0].name == "First set" && saved.info.parent == back.info.revision, "saved over as its next revision, the one before as its parent");
+    let mut bad = again.clone();
+    bad.pages[0].slots[0] = slot(&bass, "Set", "red", "");
+    assert!(a.save_setlist(bad).is_err(), "a slot's color that is not #rrggbb is refused");
+    let mut bad = again.clone();
+    bad.pages.clear();
+    assert!(a.save_setlist(bad).is_err(), "a setlist with no page is refused");
+    let mut bad = again.clone();
+    bad.pages[0].slots.push(slot("", "", "", ""));
+    assert!(a.save_setlist(bad).is_err(), "a placeholder with no name is refused");
+    assert!(a.setlist(&bass).is_err(), "a Performance is not a setlist");
+    assert!(a.audition_start(&friday_id, 0, &[]).is_err(), "a setlist is not auditioned");
+
+    // The setlist, the Performances its slots name (each once, in order), the plugin.
+    let packed = a.archive_contents(&t.file("Friday.olib")).unwrap();
+    let ids: Vec<_> = packed.items.iter().map(|i| format!("{}:{}", i.kind, i.id)).collect();
+    assert_eq!((packed.kind.as_str(), packed.id.as_str(), packed.name.as_str()), ("setlist", friday_id.as_str(), "Friday"));
+    assert_eq!(
+        ids,
+        [format!("setlist:{friday_id}"), format!("performance:{bass}"), format!("performance:{strings}"), format!("sound:{sound}")],
+        "the export holds the setlist and its two Performances, each once, and the Sound they are of"
+    );
+    assert_eq!(manifest(&t.at("Friday.olib")).plugins.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [SYNTH], "and the plugin they use");
+
+    // A slot whose Performance has left the library goes as a placeholder, and says so.
+    let mut gone = again;
+    gone.info.id.clear();
+    gone.info.name = "Gone".into();
+    gone.pages[0].slots.push(slot("0123456789abcdef", "Left", "", ""));
+    let gone_id = a.save_setlist(gone).unwrap();
+    let notes = a.export_library_item(&gone_id, &t.file("Gone.olib"), false, &ExportSigning::default()).unwrap();
+    assert!(notes.len() == 1 && notes[0].contains("Left") && notes[0].contains("placeholder"), "a missing Performance is said: {notes:?}");
+    let mut d = t.device("gone-reader");
+    install(&mut d, &t.file("Gone.olib"), true, true);
+    let listed = of_type(&mut d, "oscairn.setlist")[0].id.clone();
+    let read = d.setlist(&listed).unwrap();
+    assert_eq!(read.pages[0].slots.last().cloned().flatten(), slot("", "Left", "", ""), "and goes as a placeholder, so the archive reads");
+    a.delete_library_item(&gone_id).unwrap();
+
+    // The library exported with Friday only: every Performance, Friday, not Sunday.
+    assert!(a.export_library(&t.file("None.olib"), "Mine", &[bass.clone()], &ExportSigning::default()).is_err(), "a library export names setlists only");
+    let lib = a.archive_contents(&t.file("Library.olib")).unwrap();
+    let held: std::collections::BTreeSet<_> = lib.items.iter().map(|i| i.id.clone()).collect();
+    assert_eq!((lib.kind.as_str(), lib.id.as_str(), lib.name.as_str()), ("package", "My-Library-", "My Library!"));
+    assert_eq!(held, [bass, strings, extra, friday_id, sound].into_iter().collect(), "the chosen setlist, not the other, and every Performance");
+}
+
+#[test]
+fn a_setlist_installs_with_its_slots_remapped_or_kept() {
+    let Some(t) = bench("setlist-install") else { return };
+    let [bass, strings, _, friday_id, _, _] = setlists_on_a(&t);
+    let friday = t.file("Friday.olib");
+    // Into the user's own storage: new IDs, the slots pointing at the copies.
+    let mut b = t.device("b");
+    let installed = install(&mut b, &friday, false, true);
+    assert_eq!(installed.added, 4, "the setlist, its two Performances and their Sound installed");
+    assert!(installed.notes.iter().all(|n| !n.contains("sample")), "no sample missing: {:?}", installed.notes);
+    let (setlists, performances) = (of_type(&mut b, "oscairn.setlist"), of_type(&mut b, "oscairn.performance"));
+    assert!(setlists.len() == 1 && setlists[0].id != friday_id && setlists[0].origin.item == friday_id, "the setlist copied under a new ID, recording where it came from");
+    let copy = |name: &str| performances.iter().find(|p| p.name == name).unwrap().id.clone();
+    let (copy_bass, copy_strings) = (copy("Set"), copy("Strings Pad"));
+    assert!(copy_bass != bass && copy_strings != strings, "the Performances copied under new IDs");
+    let s = b.setlist(&setlists[0].id).unwrap();
+    assert_eq!(s.pages[0].slots, [slot(&copy_bass, "Set", "#e5484d", ""), None, slot(&copy_strings, "Strings Pad", "", "Opener")], "its slots point at the copies");
+    assert_eq!(s.pages[1].slots, [slot("", "Piano Ballad (CP80)", "", ""), slot(&copy_bass, "Set", "", "Bass again")], "the placeholder and the label kept");
+    let again = install(&mut b, &friday, false, true);
+    assert_eq!((again.added, again.skipped), (0, 4), "installed again, nothing is copied twice");
+    // Chosen alone, a setlist brings its Performances.
+    let mut b2 = t.device("b2");
+    let chosen = b2.install_archive(&friday, false, &[friday_id.clone()], true, None).unwrap();
+    assert_eq!((chosen.added, of_type(&mut b2, "oscairn.performance").len()), (3, 2), "a setlist chosen brings the Performances it names");
+
+    // As a library, every ID kept.
+    let mut c = t.device("c");
+    let installed = install(&mut c, &friday, true, true);
+    let s = c.setlist(&friday_id).unwrap();
+    let item = c.library_query(&LibraryQuery { id: friday_id.clone(), ..LibraryQuery::default() }).unwrap().items;
+    assert!(installed.added == 4 && item.len() == 1 && item[0].item.library == friday_id, "as a library: locked");
+    assert!(s.pages[0].slots[0].as_ref().unwrap().id == bass && s.pages[0].slots[2].as_ref().unwrap().id == strings, "IDs kept, slots as they were");
+    let own = install(&mut c, &friday, false, true);
+    assert_eq!((own.added, own.skipped), (0, 4), "items already here as a library are not added twice");
+    assert_ne!(c.save_setlist(s).unwrap(), friday_id, "saving a locked setlist makes the user's own copy");
+    assert_eq!(c.setlist(&friday_id).unwrap().pages.len(), 2);
+
+    // The library export installs as a library too.
+    let mut e = t.device("lib");
+    assert_eq!(install(&mut e, &t.file("Library.olib"), true, true).added, 5);
+}
+
+#[test]
+fn a_setlist_written_by_hand_installs_only_when_it_holds_what_it_names() {
+    let Some(t) = bench("setlist-hand") else { return };
+    let root = t.at("hand");
+    performance(&root, "1111111111111111", "Bass Split", "");
+    let set = |slots: &str| {
+        let document = format!(
+            r#"{{"format":"oscairn.setlist","version":2,"info":{{"id":"7d0c5e2a9b13f4c8","name":"Hand","description":"","tags":[],"color":"","revision":"","parent":"","hash":"","origin":null}},
+ "display": {{"mode": "list", "columns": 4, "rows": 3}},
+ "pages": [{{"name": "Set", "slots": [{slots}]}}]}}
+"#
+        );
+        put(&root.join("Setlists/Hand.osetlist/setlist.json"), document);
+    };
+    let part = r#""kind":"library","id":"hand-made","version":"1","name":"Hand made","items":[{"kind":"setlist","id":"7d0c5e2a9b13f4c8","name":"Hand","path":"Setlists/Hand.osetlist"},{"kind":"performance","id":"1111111111111111","name":"Bass Split","path":"Performances/1111111111111111"}]"#;
+    let bass = r#"{"id": "1111111111111111", "name": "Bass Split", "color": "", "label": ""}"#;
+    set(&format!(r#"{bass}, null, {{"id": "", "name": "CP80", "color": "", "label": ""}}, {{"id": "feedfacefeedface", "name": "Missing", "color": "", "label": ""}}"#));
+    package(&t.at("Missing.olib"), "hand-made", r#","release":"1""#, "", &[(&root, part.to_owned())], None);
+    let mut d = t.device("d");
+    let why = d.install_archive(&t.file("Missing.olib"), false, &[], true, None).err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(why.contains("does not hold"), "{why}");
+    assert!(of_type(&mut d, "oscairn.setlist").is_empty() && of_type(&mut d, "oscairn.performance").is_empty(), "a setlist naming a Performance the archive lacks is refused, leaving nothing");
+
+    set(&format!(r#"{bass}, null, {{"id": "", "name": "CP80", "color": "", "label": "Placeholder"}}"#));
+    package(&t.at("Hand.olib"), "hand-made", r#","release":"1""#, "", &[(&root, part.to_owned())], None);
+    assert_eq!(install(&mut d, &t.file("Hand.olib"), false, true).added, 2, "a setlist written by hand, with a placeholder, installs");
+    let (setlists, copies) = (of_type(&mut d, "oscairn.setlist"), of_type(&mut d, "oscairn.performance"));
+    let s = d.setlist(&setlists[0].id).unwrap();
+    assert_eq!(s.pages[0].slots, [slot(&copies[0].id, "Bass Split", "", ""), None, slot("", "CP80", "", "Placeholder")], "its slot points at the copy, the placeholder as written");
+}
+
+#[test]
+fn a_version_1_setlist_file_is_converted_when_the_session_starts() {
+    let Some(t) = bench("setlist-v1") else { return };
+    put(
+        &t.at("e/Setlists/Old.json"),
+        r##"{"format":"oscairn.setlist","version":1,"name":"Old","display":{"mode":"grid","columns":2,"rows":1},"entries":[{"id":"aaaaaaaaaaaaaaaa","name":"One","color":"#e5484d"},{"id":"bbbbbbbbbbbbbbbb","name":"Two","color":""},{"id":"cccccccccccccccc","name":"Three","color":""}]}"##,
+    );
+    put(&t.at("e/Setlists/Broken.json"), "{not a setlist");
+    let mut e = t.device("e");
+    let setlists = of_type(&mut e, "oscairn.setlist");
+    assert!(setlists.len() == 1 && setlists[0].name == "Old" && !t.at("e/Setlists/Old.json").exists(), "a version 1 setlist converted, its file removed");
+    let s = e.setlist(&setlists[0].id).unwrap();
+    assert_eq!((s.mode.as_str(), s.columns, s.rows, s.pages.len(), s.pages[0].name.as_str(), s.pages[0].slots.len()), ("grid", 2, 1, 2, "Page 1", 2));
+    assert_eq!(s.pages[0].slots[0], slot("aaaaaaaaaaaaaaaa", "One", "#e5484d", ""));
+    assert_eq!(s.pages[1].slots, [slot("cccccccccccccccc", "Three", "", "")], "a page per screen of its grid, each entry a slot");
+    assert!(t.at("e/Setlists/Broken.json").exists(), "a file that cannot be read stays where it is");
 }

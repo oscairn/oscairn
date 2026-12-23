@@ -70,6 +70,9 @@ if(TARGET oscairn_plugin_rust) # the Rust shell alone follows the DAW's transpor
     add_test(NAME plugin-clap-transport COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:${oscairn_rust_shell}>
         $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_delay>)
     set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
+    # clap_shell.cpp's checks on the Rust shell, as a Rust host: the descriptor, ports, parameters, notes at many block sizes, automation, state
+    add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:${oscairn_rust_shell}> $<TARGET_FILE:oscairn_basic_synth>)
+    set_tests_properties(plugin-clap-shell-rust PROPERTIES TIMEOUT 180)
 endif()
 
 # VST3 and AU (RFC 0047 steps 3 and 4, #295, #296): the same plugin through clap-wrapper (free-audio/clap-wrapper,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::indexing_slicing)]
 //! control_flow.cpp on the Rust Session: a drag's gestures coalesced to begin, final value and end, per-subscriber rate
 //! limits and history loss, two gestures before a tick, backpressure on the plugin's event queue, a plugin's output
 //! overflow, staged graph edits and a refused cycle, removal, and a loaded Performance notifying graph.changed.

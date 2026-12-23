@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::indexing_slicing)]
 //! Integration tests for `plugins.*`, `pads.play`/`pads.pressure`, `panel.lamps`, `midi.ignore`,
 //! `graph.replace`, `instruments.share`, `notes.controller` with `input`, and `transport.set`/`get`
 //! `clockOutputs` (#23).

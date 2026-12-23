@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::indexing_slicing)]
 //! pads.cpp on the Rust Session: a pad played through zones and channels, a bank change leaving a held pad's release, pad
 //! pressure none, poly and channel, input.aftertouch (poly passes a key's pressure per note, channel folds it, a part that
 //! does not receive aftertouch gets neither, a pad's 0xA0 folds only in channel mode, the Performance file names the mode only

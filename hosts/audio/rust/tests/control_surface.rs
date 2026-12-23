@@ -69,7 +69,7 @@ fn state() -> MackieState {
 }
 /// The banks of the part with a synth (Gain, Tone) and a delay (Mix): the knobs, then the effects; none with nothing selected.
 fn banks(selected: u32) -> Vec<Bank> {
-    let slots = |first: Assignment| Bank { slots: std::iter::once(first).chain(std::iter::repeat(Assignment::default()).take(7)).collect() };
+    let slots = |first: Assignment| Bank { slots: std::iter::once(first).chain(std::iter::repeat_n(Assignment::default(), 7)).collect() };
     if selected == 0 {
         return Vec::new();
     }

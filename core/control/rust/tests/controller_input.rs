@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::indexing_slicing)]
 //! controller_input.cpp's checks the transcripts and unit tests do not make: list navigation's totals, a device with only
 //! wheels, identical controllers (RFC 0024), and the box law's tables played by a controller. The control thread maps a
 //! controller's message here (the C++ mapped it in the audio thread), so each is heard after a service tick.
@@ -96,7 +97,7 @@ fn lone_wheels_play_their_positions() -> Res {
     s.set_controllers(vec![pitch, modulation], Vec::new())?;
     s.service()?;
     let abs = |value: f64| ControlInput { kind: ControlInputKind::Absolute, value };
-    let mut sound = |s: &mut Rig| -> Res<(i64, i64)> {
+    let sound = |s: &mut Rig| -> Res<(i64, i64)> {
         block(s, FRAMES)?;
         let (l, r) = block(s, FRAMES)?;
         Ok(((f64::from(l[FRAMES - 1]) * 16383.0).round() as i64, (f64::from(r[FRAMES - 1]) * 127.0).round() as i64))

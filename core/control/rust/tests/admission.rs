@@ -248,3 +248,74 @@ fn a_failed_plugin_is_not_kept_warm() -> Res {
     place("", 0);
     Ok(())
 }
+
+/// A sound whose figure is far from the plugin's others is its own (parts.cpp's outlierSound): a Performance's state tied to the
+/// measurement of its key, the plugin's ordinary sounds opened at their median without the "may not fit" notice, the loud one still
+/// getting it, and an outlier unused for four weeks worn off.
+#[test]
+fn an_outlier_sound_keeps_its_own_figure_until_it_wears_off() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_MEMORY"]) else { return Ok(()) };
+    let home = Home::new("admission-outlier")?;
+    place("", 0);
+    let memory = "org.kick.test.memory";
+    let (ordinary, loud) = (home.path("outlier-ordinary"), home.path("outlier-loud"));
+    {
+        let mut s = session(FRAMES)?;
+        for i in 0..3 {
+            let (_, _) = part(&mut s, &format!("m{i}"), &fixture, memory)?;
+        }
+        s.save_performance(&ordinary)?;
+    }
+    {
+        let mut s = session(FRAMES)?;
+        let (node, _) = part(&mut s, "loud", &fixture, memory)?;
+        s.set_parameter(node, 7, 0.75)?;
+        blocks(&mut s, FRAMES, 4)?;
+        s.save_performance(&loud)?;
+    }
+    {
+        let mut s = session(FRAMES)?;
+        s.set_budget(Budget { cpu: 0.9, ..Budget::default() })?;
+        s.load_performance(&loud, false)?;
+        blocks(&mut s, FRAMES, 400)?;
+    } // saves what it measured
+    let file = home.0.join("home/measurements.json");
+    let doc = std::fs::read(&file).ok().and_then(|text| json::parse(&text)).ok_or("no measurements saved")?;
+    let Some(Value::Object(states)) = doc.member("states") else { return Err("no states saved".into()) };
+    let (state, tied) = match states.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>().as_slice() {
+        [(k, Value::String(v))] => (k.clone(), v.clone()),
+        other => return Err(format!("the loud Performance's state tied to its key: {other:?}")),
+    };
+    assert!(tied.ends_with(&format!("#{}", 13 * MIB)), "the loud sound's key names its 13 MiB: {tied}");
+    let build = tied.rsplit_once('#').map(|(b, _)| format!("{b}#")).ok_or("no build in the key")?;
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs() / 86400; // days since the epoch
+    let write = |outlier_day: u64| -> Res {
+        let record = |key: &str, cpu: f64, day: u64| {
+            format!(r#"{}:{{"cpu":{cpu},"rest":0.01,"voice":0,"voices":0,"memory":{},"samples":100000,"day":{day}}}"#, json::quote(key), 10 * MIB)
+        };
+        let plugins = [
+            record(&format!("{build}{}", 5 * MIB), 0.02, today),
+            record(&format!("{build}{}", 7 * MIB), 0.025, today),
+            record(&format!("{build}{}", 9 * MIB), 0.03, today),
+            record(&tied, 0.51, outlier_day),
+        ];
+        std::fs::write(&file, format!(r#"{{"version":6,"plugins":{{{}}},"states":{{{}:{}}}}}"#, plugins.join(","), json::quote(&state), json::quote(&tied))).map_err(|e| e.to_string())
+    };
+    let opened = |performance: &str| -> Res<(oscairn_control::session::Estimate, String)> {
+        let mut s = session(FRAMES)?;
+        s.set_budget(Budget { cpu: 0.3, ..Budget::default() })?;
+        let e = s.estimate(performance)?;
+        s.load_performance(performance, false)?;
+        let said = s.session_status().notices.concat();
+        Ok((e, said))
+    };
+    write(today)?;
+    let (e, said) = opened(&ordinary)?;
+    assert!(e.fits && !e.uncertain && e.longest < 0.1 && !said.contains("may not fit"), "ordinary parts of the plugin open without the notice, at its sounds' median: {} {said}", e.longest);
+    let (e, said) = opened(&loud)?;
+    assert!(e.uncertain && e.longest > 0.5 && said.contains("may not fit"), "the outlier's own sound still gets it: {} {said}", e.longest);
+    write(today - 28)?;
+    let (e, said) = opened(&loud)?;
+    assert!(!e.uncertain && e.longest < 0.1 && !said.contains("may not fit"), "unused four weeks, its busiest figure has worn off: {} {said}", e.longest);
+    Ok(())
+}

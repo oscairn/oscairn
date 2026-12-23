@@ -1235,4 +1235,114 @@ mod tests {
         assert!(store::create_opened_at(&root, &std::fs::File::open(&large).unwrap(), "large.wav").unwrap_err().contains("over 512 MiB"));
         std::fs::remove_dir_all(&home).unwrap();
     }
+
+    fn write(file: &Path, text: &str) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    fn failure(root: &Path, library: &str, path: &str, sha: &str) -> String {
+        resolve_ref(root, library, path, sha).unwrap_err()
+    }
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oscairn-assets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    // FIPS 180-4 / NIST example vectors.
+    #[test]
+    fn sha256_gives_the_nist_example_digests() {
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        assert_eq!(sha256_hex(&vec![b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    }
+
+    // A registered folder keeps its ID, resolves its files and the content hash, and refuses what leaves it or changed.
+    #[test]
+    fn a_registered_folder_resolves_by_path_and_by_content_and_refuses_what_leaves_it_or_changed() {
+        let dir = temp("registered");
+        let (piano, other, root) = (dir.join("Grand piano \u{fc}"), dir.join("Other copy"), dir.join("store"));
+        write(&piano.join("piano.sfz"), "<region> sample=samples/C4.wav\n");
+        write(&piano.join("samples/C4.wav"), "C4 audio");
+        write(&dir.join("outside.wav"), "outside");
+        std::os::unix::fs::symlink(dir.join("outside.wav"), piano.join("samples/escape.wav")).unwrap();
+        let id = register(&root, &piano, None, &[]).unwrap();
+        assert_eq!(register(&root, &piano, None, &[]).unwrap(), id, "re-registering a folder keeps its ID");
+        let libraries = load_libraries(&root);
+        assert_eq!((libraries.len(), libraries[&id].name.as_str(), libraries[&id].fingerprint.len()), (1, "Grand piano \u{fc}", 64));
+        assert_eq!(load_index(&root, &id).len(), 2, "indexed without its links");
+        assert_eq!(locate(&root, &piano.join("samples")), Some(AssetFolder { library: id.clone(), directory: "samples".into() }), "locate a directory inside a library");
+        assert_eq!(locate(&root, &dir), None, "directories outside libraries are not located");
+
+        let (file, hash) = resolve_ref(&root, &id, "samples/C4.wav", "").unwrap();
+        assert_eq!((Path::new(&file), hash.as_str()), (std::fs::canonicalize(piano.join("samples/C4.wav")).unwrap().as_path(), sha256_hex(b"C4 audio").as_str()), "resolve fills in the content hash");
+        write(&piano.join("samples/folder.name/file:part"), "colon");
+        register(&root, &piano, None, &[]).unwrap();
+        let colon = resolve_ref(&root, "", "samples/folder.name/file:part", &sha256_hex(b"colon")).unwrap().0;
+        assert_eq!(Path::new(&colon), std::fs::canonicalize(piano.join("samples/folder.name/file:part")).unwrap(), "an ordinary dotted-colon asset path still resolves");
+        assert!(failure(&root, &id, "../outside.wav", "").contains("invalid asset path"), "paths cannot leave the library");
+        assert!(failure(&root, &id, "samples/escape.wav", "").contains("outside library"), "links cannot leave the library");
+        assert!(failure(&root, &id, "samples/missing.wav", "").contains("not found in library"), "missing file reported");
+        assert!(failure(&root, "0123456789abcdef", "x.wav", "").contains("is not registered"), "unknown library reported");
+
+        // Identical bytes in another library satisfy a reference with a known hash.
+        let saved = sha256_hex(b"C4 audio");
+        write(&other.join("C4 copy.wav"), "C4 audio");
+        register(&root, &other, None, &[]).unwrap();
+        std::fs::remove_file(piano.join("samples/C4.wav")).unwrap();
+        assert_eq!(Path::new(&resolve_ref(&root, &id, "samples/C4.wav", &saved).unwrap().0), std::fs::canonicalize(other.join("C4 copy.wav")).unwrap(), "content hash finds the same file in another library");
+        write(&piano.join("samples/C4.wav"), "edited audio");
+        std::fs::remove_file(other.join("C4 copy.wav")).unwrap();
+        assert!(failure(&root, &id, "samples/C4.wav", &saved).contains("changed since it was saved"), "an edited file does not satisfy the saved hash");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // An imported file lives in the user library and survives deleting the original, also through a linked data home; registrations persist and are
+    // shared by every store on one root.
+    #[test]
+    fn an_imported_file_outlives_its_original_and_registrations_persist_and_are_shared() {
+        let dir = temp("imported");
+        let root = dir.join("store");
+        write(&dir.join("Downloads/take 1.wav"), "take one");
+        let imported = import(&root, &dir.join("Downloads/take 1.wav").to_string_lossy()).unwrap();
+        std::fs::remove_dir_all(dir.join("Downloads")).unwrap();
+        let (file, _) = resolve_ref(&root, &imported.library, &imported.path, "").unwrap();
+        assert!(file.ends_with("take 1.wav") && imported.library == "user", "imported file resolves after the original is deleted");
+        // A data home reached through a link (macOS's /var is /private/var) still resolves.
+        std::fs::create_dir_all(dir.join("real home")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real home"), dir.join("linked")).unwrap();
+        write(&dir.join("take 2.wav"), "take two");
+        let linked = dir.join("linked");
+        let second = import(&linked, &dir.join("take 2.wav").to_string_lossy()).unwrap();
+        assert!(resolve_ref(&linked, &second.library, &second.path, "").unwrap().0.ends_with("take 2.wav"), "the user library resolves through a linked data home");
+        // Registrations persist (every call reads them again) and two writers on one root keep each other's.
+        write(&dir.join("A/a.wav"), "a");
+        write(&dir.join("B/b.wav"), "b");
+        let shared = dir.join("shared");
+        let (a, b) = std::thread::scope(|scope| {
+            let (a, b) = (scope.spawn(|| register(&shared, &dir.join("A"), None, &[]).unwrap()), scope.spawn(|| register(&shared, &dir.join("B"), None, &[]).unwrap()));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(load_libraries(&shared).keys().cloned().collect::<std::collections::BTreeSet<_>>(), [a.clone(), b].into(), "registrations from separate writers are both kept");
+        assert_eq!(resolve_ref(&shared, &a, "a.wav", "").unwrap().1.len(), 64, "a library registered by another writer resolves");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // An asset library staged and moved in whole is registered with the hashes it was given, and no file is read again: one given wrong shows.
+    #[test]
+    fn a_library_registered_with_its_hashes_given_is_not_read_again() {
+        let dir = temp("given");
+        let root = dir.join("data/assets");
+        write(&dir.join("unpacked/a.wav"), "a");
+        write(&dir.join("unpacked/sub/b.wav"), "b");
+        let given = sha256_hex(b"not b");
+        let files = [("a.wav".to_owned(), sha256_hex(b"a")), ("sub/b.wav".to_owned(), given.clone())];
+        register_library(&root, &dir.join("unpacked"), "org.test.staged", "Staged", &files).unwrap();
+        let index = load_index(&root, "org.test.staged");
+        assert_eq!(index["sub/b.wav"].sha256, given, "registered with the hashes given, no file read again");
+        assert_eq!(index["a.wav"].sha256, sha256_hex(b"a"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

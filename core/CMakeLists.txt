@@ -607,6 +607,13 @@ set_tests_properties(clap-host-rust-replay PROPERTIES TIMEOUT 60 SKIP_RETURN_COD
 string(REPLACE ".vectors" "-null-importance.vectors" clap_host_null_vectors ${clap_host_vectors})
 add_test(NAME clap-host-rust-null-importance-replay COMMAND oscairn-clap-host-rust-test --replay ${clap_host_null_vectors} ${clap_host_fixtures})
 set_tests_properties(clap-host-rust-null-importance-replay PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT "OSCAIRN_FIXTURE_VOICE_BUDGET=1;OSCAIRN_FIXTURE_NULL_IMPORTANCE=1")
+# The same two recordings, replayed in Rust (clap-host/rust/tests/vectors_replay.rs): the fixtures' paths, and it skips where no
+# recording exists for this target.
+add_test(NAME clap-host-vectors-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
+    "OSCAIRN_TEST_RECORDING=$<TARGET_FILE:oscairn-recording-fixture>" "OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>"
+    "OSCAIRN_TEST_VOICES=$<TARGET_FILE:oscairn-voice-fixture>" ${SAMPLEPACK_CARGO} test --offline --release --test vectors_replay
+    --target-dir "${CMAKE_CURRENT_BINARY_DIR}/clap-host-vectors-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
+set_tests_properties(clap-host-vectors-rust PROPERTIES TIMEOUT 300)
 add_custom_target(clap-host-vectors COMMAND ${CMAKE_COMMAND} -E env OSCAIRN_FIXTURE_VOICE_BUDGET=1 $<TARGET_FILE:oscairn-clap-host-rust-test> --record ${clap_host_vectors} ${clap_host_fixtures}
     COMMAND ${CMAKE_COMMAND} -E env OSCAIRN_FIXTURE_VOICE_BUDGET=1 OSCAIRN_FIXTURE_NULL_IMPORTANCE=1 $<TARGET_FILE:oscairn-clap-host-rust-test> --record ${clap_host_null_vectors} ${clap_host_fixtures}
     DEPENDS oscairn-clap-host-rust-test VERBATIM)

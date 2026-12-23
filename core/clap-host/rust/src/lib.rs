@@ -3,7 +3,7 @@
 //! it replaced (kick::clap::Host, deleted), which core/engine/tests/clap_host_rust.cpp replays from recorded vectors.
 
 #[rustfmt::skip] // generated (core/engine/rust/bindgen), checked by clap_host_h_unchanged
-mod bindings;
+pub mod bindings; // the C ABI's types, for Rust callers of the rust_clap_* functions
 pub mod discovery;
 pub mod event;
 pub mod hardware_service;

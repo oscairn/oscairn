@@ -380,18 +380,14 @@ fn control(t: &mut Transcript, scratch: &str, h: *mut Host, n: &str, ids: &[u32]
         }
     };
     list(t, &format!("{n}sounds"));
-    let mut values: Vec<oscairn_sound_parameter_t> = Vec::new();
-    for i in 0..ids.len() {
-        if values.len() >= 2 {
-            break;
-        }
-        if flags[i] & CLAP_PARAM_IS_READONLY == 0 {
-            // SAFETY: plain old data, zeroed whole: the recorder hashes the struct's padding too.
-            let mut v: oscairn_sound_parameter_t = unsafe { std::mem::zeroed() };
-            v.id = ids[i];
-            v.value = minimum[i];
-            values.push(v);
-        }
+    // SAFETY: plain old data, zeroed where it lies and its fields set there: the recorder hashes the struct's padding too, which a
+    // struct moved into place need not keep (on Linux it did not).
+    let mut values: Box<[oscairn_sound_parameter_t; 2]> = unsafe { Box::new_zeroed().assume_init() };
+    let mut given = 0;
+    for i in (0..ids.len()).filter(|&i| flags[i] & CLAP_PARAM_IS_READONLY == 0).take(values.len()) {
+        values[given].id = ids[i];
+        values[given].value = minimum[i];
+        given += 1;
     }
     let assets = store();
     let (mut sound, mut patched, mut named) = (0u32, 0u32, 0u32);
@@ -408,7 +404,7 @@ fn control(t: &mut Transcript, scratch: &str, h: *mut Host, n: &str, ids: &[u32]
     unsafe {
         rust_clap_set_assets(h, &assets);
         result(t, &format!("{n}prepare patch"), i32::from(rust_clap_prepare_sound(h, c"Patched".as_ptr(), none, 0, c"region.sfz".as_ptr(), c"lib.one".as_ptr(), c"kit".as_ptr(), &mut patched)));
-        result(t, &format!("{n}prepare"), i32::from(rust_clap_prepare_sound(h, c"Second".as_ptr(), values.as_ptr(), values.len() as u32, c"".as_ptr(), c"".as_ptr(), c"".as_ptr(), &mut sound)));
+        result(t, &format!("{n}prepare"), i32::from(rust_clap_prepare_sound(h, c"Second".as_ptr(), values.as_ptr(), given as u32, c"".as_ptr(), c"".as_ptr(), c"".as_ptr(), &mut sound)));
         t.put(&format!("{n}prepared"), sound);
         let long = c"A name far longer than the sixty-three bytes a sound's name may hold, surely";
         result(t, &format!("{n}prepare bad"), i32::from(rust_clap_prepare_sound(h, long.as_ptr(), none, 0, c"".as_ptr(), c"".as_ptr(), c"".as_ptr(), &mut sound)));

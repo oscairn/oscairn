@@ -6,7 +6,11 @@
 use oscairn_control::{JsonRpc, Session};
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// The data folder and OSCAIRN_TIME are the process's: one test at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn call(rpc: &mut JsonRpc, session: &mut Session, method: &str, params: &str) -> String {
     let req = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
@@ -30,6 +34,7 @@ fn write_take(dir: &Path, state: &str, files: &[(&str, &[u8])]) {
 #[test]
 #[allow(clippy::panic)]
 fn recording_slice_one_end_to_end() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = std::env::temp_dir().join(format!("oscairn-rust-recording-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let data = root.join("data");
@@ -242,6 +247,131 @@ fn recording_slice_one_end_to_end() {
     let no_audio = call(&mut rpc, &mut session, "record.play", r#"{"take":2}"#);
     assert!(no_audio.contains(r#""code":-32602"#) && no_audio.contains("that take has no audio to play"), "{no_audio}");
 
+    std::env::remove_var("OSCAIRN_DATA_HOME");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A 32-bit float stereo WAV of `frames` (a left that counts up and a right that counts down), and what it holds.
+fn write_wav(path: &Path, frames: usize) -> Vec<f32> {
+    let samples: Vec<f32> = (0..frames).flat_map(|i| [(i + 1) as f32 / 2048.0, -((i + 1) as f32) / 4096.0]).collect();
+    let data: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + data.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend([3, 0, 2, 0]); // IEEE float, two channels
+    wav.extend(48_000_u32.to_le_bytes());
+    wav.extend((48_000_u32 * 8).to_le_bytes());
+    wav.extend([8, 0, 32, 0]);
+    wav.extend(b"data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    assert!(fs::write(path, wav).is_ok());
+    samples
+}
+
+/// A take of an earlier run plays back into the outputs only when asked, offline, and is renamed and deleted (recording.cpp).
+#[test]
+#[allow(clippy::panic)]
+fn an_earlier_take_plays_back_and_is_renamed_and_deleted() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!("oscairn-rust-recording-play-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let recs = root.join("data").join("recordings");
+    std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
+    let lick = recs.join("2026-12-17 08-00-00 Lick");
+    write_take(&lick, "done", &[]);
+    let samples = write_wav(&lick.join("Main.wav"), 1000);
+    assert!(fs::write(lick.join("take.json"), r#"{"format":"oscairn.take","state":"done","error":"","sampleRate":48000,"start":0,"frames":1000,"droppedNotes":0,"files":[{"file":"Main.wav"}],"overruns":[]}"#).is_ok());
+    let Ok(mut session) = Session::new(48_000.0, 128) else { panic!("session init failed") };
+    let mut rpc = JsonRpc::new();
+    let Some(mut audio) = session.take_audio() else { panic!("expected SessionAudio") };
+    let take = session.record_takes().into_iter().find(|t| t.folder.ends_with(" Lick")).map_or(0, |t| t.take);
+    assert!(take > 0, "the take of an earlier run is found");
+    let mut render = |session: &mut Session, out: &mut Vec<f32>| {
+        assert!(session.service().is_ok());
+        let (mut l, mut r) = ([0.0_f32; 128], [0.0_f32; 128]);
+        assert!(audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 128));
+        out.extend(l.iter().zip(&r).flat_map(|(l, r)| [*l, *r]));
+    };
+    let find = |session: &mut Session| session.record_takes().into_iter().find(|t| t.take == take);
+    let mut out = Vec::new();
+    render(&mut session, &mut out);
+    assert!(out.iter().all(|v| *v == 0.0) && find(&mut session).is_some_and(|t| !t.playing), "nothing plays until asked");
+    assert!(call(&mut rpc, &mut session, "record.play", &format!(r#"{{"take":{take}}}"#)).contains(r#""accepted":true"#));
+    out.clear();
+    while out.len() < samples.len() + 512 * 2 {
+        render(&mut session, &mut out);
+    }
+    assert!(session.service().is_ok());
+    assert_eq!(&out[..samples.len()], &samples[..], "played back, the outputs are the take's samples");
+    assert!(out[samples.len()..].iter().all(|v| *v == 0.0), "and silence once it ends");
+    assert!(find(&mut session).is_some_and(|t| !t.playing), "it is no longer playing once it ended");
+    call(&mut rpc, &mut session, "record.play", &format!(r#"{{"take":{take}}}"#));
+    render(&mut session, &mut out);
+    assert!(find(&mut session).is_some_and(|t| t.playing), "playing while it plays");
+    call(&mut rpc, &mut session, "record.play", r#"{"take":0}"#);
+    assert!(session.service().is_ok());
+    assert!(find(&mut session).is_some_and(|t| !t.playing), "and stopped when asked");
+
+    assert!(call(&mut rpc, &mut session, "record.rename", &format!(r#"{{"take":{take},"name":"Best lick"}}"#)).contains(r#""accepted":true"#));
+    let renamed = find(&mut session).map(|t| t.folder).unwrap_or_default();
+    let name = Path::new(&renamed).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    assert!(name.ends_with(" Best lick") && name.len() == 19 + 1 + 9 && Path::new(&renamed).exists(), "renamed, its folder keeps its time and takes the name: {renamed}");
+    let empty = call(&mut rpc, &mut session, "record.rename", &format!(r#"{{"take":{take},"name":"  "}}"#));
+    assert!(empty.contains(r#""code":-32602"#) && Path::new(&renamed).exists(), "an empty name is refused: {empty}");
+    assert!(call(&mut rpc, &mut session, "record.delete", &format!(r#"{{"take":{take}}}"#)).contains(r#""accepted":true"#));
+    assert!(find(&mut session).is_none() && !Path::new(&renamed).exists(), "deleted, its folder goes");
+    assert!(call(&mut rpc, &mut session, "record.delete", &format!(r#"{{"take":{take}}}"#)).contains(r#""code":-32602"#), "a take deleted is no longer found");
+    std::env::remove_var("OSCAIRN_DATA_HOME");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// RFC 0035: with the time unknown, a take's folder is named by a take number the device never gives twice, not by the clock;
+/// with it known, by the clock as before.
+#[test]
+#[allow(clippy::panic)]
+fn takes_are_named_by_number_when_the_time_is_unknown() {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let root = std::env::temp_dir().join(format!("oscairn-rust-recording-names-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
+    std::env::set_var("OSCAIRN_TIME", "unknown");
+    let folder_of = |session: &mut Session, take: u32| session.record_takes().into_iter().find(|t| t.take == take).map(|t| Path::new(&t.folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    // A take of `name`, stopped after a block and waited for; its folder's name.
+    let take = |session: &mut Session, rpc: &mut JsonRpc, audio: &mut oscairn_control::session::SessionAudio, name: &str| -> String {
+        let started = call(rpc, session, "record.start", &format!(r#"{{"name":"{name}"}}"#));
+        let id: u32 = started.split("\"take\":").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{started}"));
+        let (mut l, mut r) = ([0.0_f32; 128], [0.0_f32; 128]);
+        assert!(audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 128));
+        assert!(call(rpc, session, "record.stop", &format!(r#"{{"take":{id}}}"#)).contains(r#""accepted":true"#));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && !session.record_takes().iter().any(|t| t.take == id && t.state == "done") {
+            assert!(session.service().is_ok());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        folder_of(session, id).unwrap_or_default()
+    };
+    let Ok(mut session) = Session::new(48_000.0, 128) else { panic!("session init failed") };
+    let mut rpc = JsonRpc::new();
+    let Some(mut audio) = session.take_audio() else { panic!("expected SessionAudio") };
+    let first = take(&mut session, &mut rpc, &mut audio, "Song");
+    assert_eq!(first, "Take 0001 Song", "the first take with the time unknown is take 1");
+    assert!(fs::create_dir_all(root.join("data/recordings/Take 0002 Song")).is_ok()); // one copied in
+    let second = take(&mut session, &mut rpc, &mut audio, "Song");
+    assert_eq!(second, "Take 0002 Song 2", "the next is take 2, beside the folder already there");
+    let id = session.record_takes().into_iter().find(|t| t.folder.ends_with("Take 0001 Song")).map_or(0, |t| t.take);
+    assert!(call(&mut rpc, &mut session, "record.rename", &format!(r#"{{"take":{id},"name":"Best"}}"#)).contains(r#""accepted":true"#));
+    assert!(session.record_takes().iter().any(|t| t.folder.ends_with("Take 0001 Best")), "renamed, it keeps its take number");
+    let Ok(mut again) = Session::new(48_000.0, 128) else { panic!("session init failed") };
+    let Some(mut again_audio) = again.take_audio() else { panic!("expected SessionAudio") };
+    let mut again_rpc = JsonRpc::new();
+    assert_eq!(take(&mut again, &mut again_rpc, &mut again_audio, "Song"), "Take 0003 Song", "a restarted engine goes on counting");
+    std::env::set_var("OSCAIRN_TIME", "known");
+    let dated = take(&mut again, &mut again_rpc, &mut again_audio, "Dated");
+    assert!(dated.len() == 19 + 6 && dated.as_bytes()[4] == b'-' && dated.as_bytes()[10] == b' ' && dated.ends_with(" Dated"), "with the time known, the clock names it: {dated}");
+    std::env::remove_var("OSCAIRN_TIME");
     std::env::remove_var("OSCAIRN_DATA_HOME");
     let _ = fs::remove_dir_all(&root);
 }

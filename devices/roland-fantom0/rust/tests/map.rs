@@ -13,6 +13,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/map.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/map.txt"));
+
 /// The oracle, built once: the C++ map reader as a program reading one map from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -50,6 +55,11 @@ fn map_path() -> PathBuf {
 
 /// The oracle's output for `input` on stdin (its `parse` mode).
 fn run(input: &[u8]) -> String {
+    CPP.text(input, || ask_cpp(input))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(input: &[u8]) -> String {
     let mut child = Command::new(&*ORACLE).arg("parse").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
     // Written on its own thread: a large input fills the oracle's output pipe while it is still being written.
     let mut stdin = child.stdin.take().expect("the oracle's stdin");

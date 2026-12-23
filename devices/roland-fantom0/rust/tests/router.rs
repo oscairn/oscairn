@@ -13,6 +13,11 @@ use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/router.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/router.txt"));
+
 /// The oracle, built once: the C++ reader and the link as a program reading records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -38,6 +43,11 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
 
 /// The oracle's output for `input` on stdin in its `reader` mode.
 fn run(input: &[u8]) -> String {
+    CPP.text(input, || ask_cpp(input))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(input: &[u8]) -> String {
     let mut child = Command::new(&*ORACLE).arg("reader").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
     // Written on its own thread: the oracle writes to the pty as it reads, and its output pipe is not
     // read until it ends.

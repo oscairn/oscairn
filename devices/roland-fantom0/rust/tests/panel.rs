@@ -15,6 +15,11 @@ use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/panel.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel.txt"));
+
 /// The oracle, built once: the C++ decoder and the C++ map parser as a program reading the map from a
 /// file and messages from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -53,6 +58,11 @@ fn map_path() -> PathBuf {
 
 /// The oracle's output for `input` on stdin, in `mode`.
 fn run(mode: &str, input: &[u8]) -> String {
+    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", input].concat(), || ask_cpp(mode, input))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(mode: &str, input: &[u8]) -> String {
     let mut child =
         Command::new(&*ORACLE).arg(mode).arg(map_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
     // Written on its own thread: a large input fills the oracle's output pipe while it is still being written.

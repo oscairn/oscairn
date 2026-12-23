@@ -16,6 +16,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/input_keys.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/input_keys.txt"));
+
 /// The oracle, built once: the C++ InputKeys as a program reading records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -44,6 +49,11 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
 
 /// The oracle's output for `input` on stdin, fed in chunks of `chunk` bytes.
 fn run(input: &[u8], chunk: usize) -> String {
+    CPP.text([chunk.to_string().as_bytes(), b"\0", input].concat(), || ask_cpp(input, chunk))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(input: &[u8], chunk: usize) -> String {
     let mut child = Command::new(&*ORACLE).arg(chunk.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
     // Written on its own thread: a large input's records fill the oracle's output pipe while it is still being written.
     let mut stdin = child.stdin.take().expect("the oracle's stdin");
@@ -222,11 +232,13 @@ fn a_waiting_reader_stops() {
 /// file that is no input device is passed over. (No test here has a real input device to find.)
 #[test]
 fn a_missing_device_is_said_as_the_cpp_says_it() {
-    let folder = std::env::temp_dir().join(format!("oscairn-input-{}", std::process::id()));
+    let folder = recorded::folder("input-keys");
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::write(folder.join("event0"), "gpio-keys").expect("a file");
     let folder_text = folder.to_str().expect("UTF-8");
-    let expected = Command::new(&*ORACLE).args(["find", folder_text]).output().expect("runs the oracle");
+    let expected = CPP.text(["find\0".as_bytes(), folder_text.as_bytes()].concat(), || {
+        String::from_utf8_lossy(&Command::new(&*ORACLE).args(["find", folder_text]).output().expect("runs the oracle").stdout).into_owned()
+    });
     let (send, said) = std::sync::mpsc::channel();
     let log = move |line: &str| send.send(format!("{line}\n")).expect("the test listens");
     let reader = InputKeys::open("gpio-keys", keys(), |_: &str, _: ControlInput| {}, log, folder_text);
@@ -234,6 +246,6 @@ fn a_missing_device_is_said_as_the_cpp_says_it() {
     drop(reader);
     std::fs::remove_dir_all(&folder).expect("removes the folder");
     let said: String = said.iter().collect();
-    assert_eq!(said, String::from_utf8_lossy(&expected.stdout));
+    assert_eq!(said, expected);
     assert_eq!(said.lines().count(), 1, "{said}");
 }

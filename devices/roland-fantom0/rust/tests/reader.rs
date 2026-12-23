@@ -15,7 +15,6 @@ use std::io::{Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -171,6 +170,11 @@ impl Pty {
     }
 }
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/reader.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/reader.txt"));
+
 /// The oracle, built once: the real C++ reader on a pty, reading commands and records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -196,6 +200,11 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
 
 /// The oracle's output for `args` with `input` on stdin.
 fn run_oracle(args: &[String], input: &[u8]) -> String {
+    CPP.text([args.join("\0").as_bytes(), b"\0\0", input].concat(), || ask_cpp(args, input))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(args: &[String], input: &[u8]) -> String {
     let mut child = {
         let _guard = FORK_LOCK.lock().unwrap();
         Command::new(&*ORACLE).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle")
@@ -521,10 +530,8 @@ fn readerfail_rust(path: &str) -> String {
     out
 }
 
-static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
-
 fn temp_path(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("oscairn-bmc-reader-{label}-{}-{}", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::SeqCst)))
+    recorded::folder(&format!("bmc-reader-{label}"))
 }
 
 /// A path that cannot be opened and a plain file that cannot be made raw: the C++'s log line, once,

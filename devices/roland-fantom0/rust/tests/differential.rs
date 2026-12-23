@@ -17,6 +17,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/differential.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/differential.txt"));
+
 /// The oracle, built once: the C++ parser and encoders as a program reading records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -42,6 +47,11 @@ static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
 
 /// The oracle's output for `input` on stdin, in `mode` with `chunk` as its second argument.
 fn run(mode: &str, input: &[u8], chunk: usize) -> String {
+    CPP.text([mode.as_bytes(), b"\0", chunk.to_string().as_bytes(), b"\0", input].concat(), || ask_cpp(mode, input, chunk))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(mode: &str, input: &[u8], chunk: usize) -> String {
     let mut child = Command::new(&*ORACLE)
         .arg(mode)
         .arg(chunk.to_string())

@@ -1,0 +1,78 @@
+# What the C++ answered (core/test-support/recorded.rs): `> HASH LENGTH` of a question, then the answer's bytes.
+> 12bf8ef261e64343 35
+ok 1
+sent 0c0075008537481600000004
+
+> 5f60e16ecd7070bf 400
+raw 0 0
+wrote 
+message 0 903c64
+message 0 803c28
+message 1 b0407f
+message 0 904001
+message 2 c005
+message 3 d007
+message 4 804200
+message 0 804100
+message 0 904150
+message 0 80411e
+message 0 90435a
+message 1 b0407f
+message 0 804000
+message 0 804300
+message 1 b04000
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 03 04 00 00 00 00 00 02
+counts 1 23 15 0 2 86 3
+
+> 67c48cf2fd45d117 284
+raw 0 0
+wrote 0c00750080300000010000041200e102000000006c00c1041200e103ffff0000e83ce900
+message 0 903c64
+message 0 803c28
+log cold start: the panel's start word sent
+log cold start: the sound engine told the Linux side is up (selector 2, value 0, then selector 3)
+counts 1 2 2 0 0 0 0
+
+> 7979787fe49189ca 36
+raw 0 0
+wrote 
+counts 1 0 0 0 0 0 0
+
+> 7e424a25caf2a43a 163
+raw 0 0
+wrote 
+message 0 904150
+message 1 b0407f
+message 0 804100
+message 1 b04000
+log dropped 1 MIDI messages queued before <pty> was opened
+counts 1 4 4 1 0 0 0
+
+> 9eaca17c9caf5dba 112
+log cannot open /tmp/private-oscairn-recorded-0000000000-bmc-reader-missing: No such file or directory
+counts 0
+
+> aee443955da1070b 365
+raw 0 0
+wrote 0c00750080300000010000040e00ef01000000cf000000051000ef00010000000c0cff071200e102010203046c00c1041200e103ffff0000e83ce900
+message 0 903c64
+message 0 803c28
+log cold start: the panel's start word sent
+log Local Switch off sent
+log cold start: the sound engine told the Linux side is up (selector 2, value 67305985, then selector 3)
+counts 1 2 2 0 0 0 0
+
+> c4cfae706d3721de 5
+ok 0
+
+> debf29e67bc3c4b2 150
+log /tmp/private-oscairn-recorded-0000000000-bmc-reader-plain cannot be made raw with echo off; not reading it, so nothing read is sent back
+counts 0
+
+> f4d8325a83616ec3 110
+raw 0 0
+wrote 0e00ef01000000cf000000051000ef00010000000c0cff07
+log Local Switch off sent
+counts 1 0 0 0 0 0 0
+

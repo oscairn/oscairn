@@ -20,6 +20,11 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/panel_reader.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader.txt"));
+
 /// The oracle, built once: the C++ PanelReader reading a pipe or serving a stand-in holder.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -219,6 +224,11 @@ fn oracle_records(steps: &[Step]) -> (Vec<u8>, Vec<Option<(u64, u64)>>) {
 }
 
 fn run_oracle(mode: &str, records: &[u8], extra: Option<&str>) -> String {
+    CPP.text([mode.as_bytes(), b"\0", map_path().to_string_lossy().as_bytes(), b"\0", extra.unwrap_or("-").as_bytes(), b"\0", records].concat(), || ask_cpp(mode, records, extra))
+}
+
+/// What the C++ answers: the oracle, run.
+fn ask_cpp(mode: &str, records: &[u8], extra: Option<&str>) -> String {
     let mut command = Command::new(&*ORACLE);
     command.arg(mode).arg(map_path());
     if let Some(extra) = extra {
@@ -517,7 +527,7 @@ fn wait_events(events: &Arc<Mutex<Vec<PanelEvent>>>, n: usize) -> bool {
 
 #[test]
 fn the_panel_reader_reattaches_and_resets_like_the_cpp() {
-    let path = std::env::temp_dir().join(format!("oscairn-panel-reader-lifecycle-{}.sock", std::process::id()));
+    let path = recorded::folder("panel-reader-lifecycle");
     let path_text = path.to_str().expect("the temporary path is UTF-8").to_string();
     let _ = std::fs::remove_file(&path);
 

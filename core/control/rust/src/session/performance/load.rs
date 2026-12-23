@@ -1289,6 +1289,8 @@ impl Session {
                 prepared = Some(self.performance.prepared_more.swap_remove(pos));
             }
         }
+        // The rest of the further entries were prepared for the open that was: they go, and the UI names the new neighbors.
+        self.performance.prepared_more.clear();
         // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
         let changed = |n: &u32| self.unsaved() || self.performance.edited.contains(n) || !self.nodes.contains_key(n);
         prepared = prepared.filter(|p| !p.held.iter().any(|(was, _)| changed(was)));

@@ -217,6 +217,12 @@ add_dependencies(oscairn-hardware-plugin-test oscairn-hardware-fixture)
 add_test(NAME hardware-plugin COMMAND oscairn-hardware-plugin-test $<TARGET_FILE:oscairn-hardware-fixture>
     "${CMAKE_CURRENT_SOURCE_DIR}/hardware/tests/simulated-profile.json")
 set_tests_properties(hardware-plugin PROPERTIES TIMEOUT 30)
+# The same, in Rust: the Rust hardware service behind the Rust CLAP host's table (clap-host/rust/src/hardware_service.rs).
+add_test(NAME hardware-plugin-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
+    "OSCAIRN_TEST_HARDWARE=$<TARGET_FILE:oscairn-hardware-fixture>" ${SAMPLEPACK_CARGO} test --offline --release
+    --test hardware_plugin --target-dir "${CMAKE_CURRENT_BINARY_DIR}/hardware-plugin-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
+set_tests_properties(hardware-plugin-rust PROPERTIES TIMEOUT 300 DEPENDS hardware-plugin)
 
 # RFC 0010: hosts plugins in their own processes for the engine, in Rust (engine/rust/src/worker; #23 stage 2). The C++
 # worker it replaced is kept as recorded vectors (worker-vectors below).

@@ -6,6 +6,7 @@
 mod bindings;
 pub mod discovery;
 pub mod event;
+pub mod hardware_service;
 mod host;
 mod instance;
 pub mod isolated;

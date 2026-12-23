@@ -1366,3 +1366,20 @@ fn models_for_manifest_rules_and_item_limits() {
     let err = Manifest::parse(too_many.to_string().as_bytes()).unwrap_err().to_string();
     assert!(err.contains("more than 65,536 items"), "unexpected error: {err}");
 }
+
+#[test]
+fn a_manifest_just_over_4_mib_is_read_and_one_over_16_mib_is_not() {
+    let t = Temp::new();
+    let olib = valid(&t.0, false, true);
+    let raw = Container::open(&olib).unwrap().manifest().to_vec();
+    let padded = |bytes: usize| {
+        let mut m = raw.clone();
+        let close = m.len() - m.iter().rev().position(|b| *b == b'}').unwrap() - 1;
+        m.splice(close..close, std::iter::repeat_n(b' ', bytes - raw.len()));
+        m
+    };
+    let big = padded((4 << 20) + 1);
+    assert!(big.len() > 4 << 20);
+    assert_eq!(Manifest::parse(&big).unwrap().id, "org.example.test");
+    assert!(Manifest::parse(&padded((16 << 20) + 1)).unwrap_err().to_string().contains("over 16 MiB"));
+}

@@ -199,4 +199,28 @@ mod tests {
         assert_eq!(by_components("a-b", "a/b"), Ordering::Greater);
         assert_eq!(by_components("Contents/MacOS/x", "Contents/Info.plist"), Ordering::Greater);
     }
+
+    /// A listing of `count` whole files whose paths are `path(i)`.
+    fn listed(count: usize, path: impl Fn(usize) -> String) -> Vec<u8> {
+        let zero = "0".repeat(64);
+        let files: Vec<String> = (0..count).map(|i| format!(r#"{{"path":"{}","sha256":"{zero}","size":0}}"#, path(i))).collect();
+        format!(r#"{{"format":"oscairn.part","version":1,"files":[{}]}}"#, files.join(",")).into_bytes()
+    }
+
+    /// The old zip-entry limits, as a listing has them: more than 65,536 files, 64 MiB of names, a path of about 610 bytes.
+    #[test]
+    fn a_listing_of_seventy_thousand_files_is_read_and_one_of_over_64_mib_of_names_is_not() {
+        assert_eq!(Listing::parse(&listed(70_000, |i| format!("Assets/{i}"))).unwrap().files.len(), 70_000);
+        // 250 + 242 bytes of folder and name: 135,000 of them are past 64 MiB, well under the 1,048,576 files.
+        let long = |i: usize| {
+            let n = i.to_string();
+            format!("Assets/{}/{n}{}", "a".repeat(250), "b".repeat(242 - n.len()))
+        };
+        let why = Listing::parse(&listed(135_000, long)).unwrap_err().to_string();
+        assert!(why.contains("64 MiB of names"), "{why}");
+        assert_eq!(Listing::parse(&listed(134_000, long)).map(|l| l.files.len()).ok(), Some(134_000), "just under it is read");
+        let path = format!("Assets/{}/{}/{}", "a".repeat(250), "b".repeat(250), "c".repeat(100));
+        assert_eq!(path.len(), 609); // the C++ test calls it 610
+        assert_eq!(Listing::parse(&listed(1, |_| path.clone())).unwrap().files.first().map(|f| f.path.len()), Some(609));
+    }
 }

@@ -1,0 +1,48 @@
+{
+ "budget": {
+  "cpu": 0.75,
+  "memory": 568747623
+ },
+ "capture": {
+  "seconds": 15
+ },
+ "memory": {
+  "alwaysAvailable": [
+   {
+    "app": "oscairn.performance",
+    "reserve": 157286400
+   }
+  ],
+  "available": 209715200,
+  "device": 1040187392,
+  "floor": 314572800,
+  "margin": 52009369,
+  "nextCommitted": false,
+  "nextPrepared": false,
+  "opportunistic": 0,
+  "reserved": 419430400,
+  "running": [],
+  "share": 568747623,
+  "shell": 0
+ },
+ "repositories": {
+  "repositories": [
+   {
+    "address": "https://packages.oscairn.org",
+    "enabled": false,
+    "id": "6a2dd1acf4d4e23c",
+    "key": "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841",
+    "name": "Oscairn",
+    "origin": "official"
+   },
+   {
+    "address": "https://packages.example.org",
+    "enabled": true,
+    "id": "9a2db2e23f1504cd",
+    "key": "abababababababababababababababababababababababababababababababab",
+    "name": "Example",
+    "origin": "device"
+   }
+  ]
+ }
+}

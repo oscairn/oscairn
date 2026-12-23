@@ -1,0 +1,768 @@
+{
+ "answers": {
+  "SIGINT": [
+   0,
+   false
+  ],
+  "SIGTERM": [
+   0,
+   false
+  ],
+  "audio.devices": {
+   "bufferSize": 128,
+   "fixed": true,
+   "input": "",
+   "inputs": [],
+   "notice": "",
+   "output": "null",
+   "outputs": [
+    {
+     "bufferSizes": [
+      64,
+      128,
+      256,
+      512
+     ],
+     "name": "null",
+     "sampleRates": [
+      48000,
+      44100,
+      88200,
+      96000
+     ]
+    }
+   ],
+   "sampleRate": 48000,
+   "source": "null"
+  },
+  "controllers.get": {
+   "navigation": {},
+   "positions": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "touched": "",
+   "touches": 0,
+   "waiting": []
+  },
+  "controllers.inputs": {
+   "inputs": []
+  },
+  "ignored": [
+   {
+    "inputs": []
+   },
+   {
+    "error": {
+     "code": -32602,
+     "data": null,
+     "message": "No controller profile is named none"
+    }
+   }
+  ],
+  "lamps": {
+   "sent": 0,
+   "supported": false,
+   "unknown": []
+  },
+  "on": true,
+  "refused": [
+   {
+    "error": {
+     "code": -32602,
+     "data": null,
+     "message": "12345 Hz is not a sample rate null offers (48000, 44100, 88200, 96000)"
+    }
+   },
+   {
+    "error": {
+     "code": -32602,
+     "data": null,
+     "message": "--audio null fixes the audio device: null"
+    }
+   },
+   {
+    "error": {
+     "code": -32602,
+     "data": null,
+     "message": "--audio null fixes the audio device: null"
+    }
+   }
+  ],
+  "second": [
+   1,
+   "oscairn-engine: Socket path already exists; refusing to replace it: ~/run/engine.sock"
+  ],
+  "session.status": {
+   "audioDevice": "null",
+   "audioDeviceList": 0,
+   "audioInputs": [],
+   "audioOutputs": [
+    {
+     "available": true,
+     "deviceChannel": 0,
+     "name": "Output 1"
+    },
+    {
+     "available": true,
+     "deviceChannel": 1,
+     "name": "Output 2"
+    }
+   ],
+   "audioReady": true,
+   "audioUnderruns": 0,
+   "badOutputBlocks": 0,
+   "bufferSize": 128,
+   "cpuLoad": 0.01298023302761378,
+   "deadlineMisses": 0,
+   "failures": [],
+   "graphEventDrops": 0,
+   "heldNotes": [],
+   "lateBlocks": 0,
+   "midiEventDrops": 0,
+   "midiInputs": [],
+   "midiOutputs": [],
+   "midiPortList": 0,
+   "mixedVersions": [],
+   "notices": [],
+   "refusal": "",
+   "refusedLoads": 0,
+   "ringOut": {
+    "chokedOlder": 0,
+    "cut": 0,
+    "fadeEnded": 0,
+    "faded": 0,
+    "kept": 0,
+    "limitEnded": 0,
+    "panicEnded": 0,
+    "partial": 0,
+    "releasedFaded": 0,
+    "releasedSilent": 0
+   },
+   "sampleRate": 48000,
+   "silentBlocks": 0,
+   "workers": [
+    {
+     "allowance": 1333.333,
+     "block": 1,
+     "blockMax": 2.125,
+     "cpu": 0.004344416666666667,
+     "late": 0,
+     "memory": 3260848,
+     "name": "sequencer",
+     "node": 1,
+     "silent": 0
+    },
+    {
+     "allowance": 1333.333,
+     "block": 10.125,
+     "blockMax": 17.291,
+     "cpu": 0.0048312500000000005,
+     "late": 0,
+     "memory": 4112792,
+     "name": "synth",
+     "node": 2,
+     "silent": 0
+    },
+    {
+     "allowance": 1333.333,
+     "block": 1.167,
+     "blockMax": 2.0420000000000003,
+     "cpu": 0.0044436250000000005,
+     "late": 0,
+     "memory": 3932568,
+     "name": "delay",
+     "node": 3,
+     "silent": 0
+    }
+   ]
+  },
+  "set": {
+   "bufferSize": 256,
+   "fixed": true,
+   "input": "",
+   "inputs": [],
+   "notice": "",
+   "output": "null",
+   "outputs": [
+    {
+     "bufferSizes": [
+      64,
+      128,
+      256,
+      512
+     ],
+     "name": "null",
+     "sampleRates": [
+      48000,
+      44100,
+      88200,
+      96000
+     ]
+    }
+   ],
+   "sampleRate": 48000,
+   "source": "null"
+  },
+  "timing": [
+   "bucketBounds",
+   "callback",
+   "cores",
+   "instances",
+   "lateness",
+   "open",
+   "warmupBlocks",
+   "workers"
+  ]
+ },
+ "keyboard and panel on darwin": {
+  "end": 0,
+  "held": [
+   {
+    "keys": [
+     60,
+     64
+    ],
+    "source": 1
+   }
+  ],
+  "inputs": [
+   [
+    {
+     "kind": "usb",
+     "name": "FANTOM keys",
+     "port": 0,
+     "source": 1
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0x81",
+     "port": 0,
+     "source": 2
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xA1",
+     "port": 0,
+     "source": 3
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xB2",
+     "port": 0,
+     "source": 4
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xC8",
+     "port": 0,
+     "source": 5
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xD8",
+     "port": 0,
+     "source": 6
+    }
+   ],
+   {
+    "inputs": [
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM keys",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0x81",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xA1",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xB2",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xC8",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xD8",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     }
+    ]
+   }
+  ],
+  "lamps": [
+   [
+    {
+     "sent": 1,
+     "supported": true,
+     "unknown": []
+    },
+    "0c0075008552481600000004"
+   ],
+   [
+    {
+     "sent": 0,
+     "supported": true,
+     "unknown": []
+    },
+    ""
+   ],
+   [
+    {
+     "sent": 3,
+     "supported": true,
+     "unknown": []
+    },
+    "0c0075008554080a000000040c00750085640814000000040c0075008574081e00000004"
+   ],
+   [
+    {
+     "sent": 1,
+     "supported": true,
+     "unknown": [
+      "nothing"
+     ]
+    },
+    "0c0075008553083c00000004"
+   ]
+  ]
+ },
+ "refusals": [
+  [
+   "--help",
+   0,
+   "oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\n  [--play] (the startup Performance, its sequencer playing)\nChannel indices are zero-based; list order defines logical graph channels.\n",
+   ""
+  ],
+  [
+   "--socket s --help",
+   0,
+   "oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\n  [--play] (the startup Performance, its sequencer playing)\nChannel indices are zero-based; list order defines logical graph channels.\n",
+   ""
+  ],
+  [
+   "",
+   2,
+   "",
+   "--socket is required; its parent must be a private directory owned by this user"
+  ],
+  [
+   "--audio null",
+   2,
+   "",
+   "--socket is required; its parent must be a private directory owned by this user"
+  ],
+  [
+   "--socket",
+   2,
+   "",
+   "Unknown or incomplete argument: --socket"
+  ],
+  [
+   "--loud",
+   2,
+   "",
+   "Unknown or incomplete argument: --loud"
+  ],
+  [
+   "--socket s --loud",
+   2,
+   "",
+   "Unknown or incomplete argument: --loud"
+  ],
+  [
+   "--socket s --panel-device",
+   2,
+   "",
+   "Unknown or incomplete argument: --panel-device"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio loud",
+   2,
+   "",
+   "--audio takes null"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-inputs x",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs none",
+   1,
+   "",
+   "oscairn-engine: Audio device needs at least one output"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs 1,1",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs 0,300",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-channels 0",
+   2,
+   "",
+   "--device-channels is 1 to 256"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-channels 2 --audio-outputs 5",
+   1,
+   "",
+   "oscairn-engine: A mapped channel is beyond --device-channels"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --sample-rate 1",
+   2,
+   "",
+   "--sample-rate is 8000 to 384000"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --sample-rate nan",
+   2,
+   "",
+   "--sample-rate is 8000 to 384000"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --buffer-frames 0",
+   2,
+   "",
+   "--buffer-frames is 16 to 8192"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --buffer-frames 128x",
+   2,
+   "",
+   "--buffer-frames is 16 to 8192"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --keyboard-local maybe",
+   2,
+   "",
+   "--keyboard-local takes off"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-key-map 30",
+   2,
+   "",
+   "--input-key-map is CODE=FUNCTION,..."
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-key-map 30=play",
+   1,
+   "",
+   "oscairn-engine: --input-keys and --input-key-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-keys keys",
+   1,
+   "",
+   "oscairn-engine: --input-keys and --input-key-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-device /dev/panel",
+   1,
+   "",
+   "oscairn-engine: --panel-device and --panel-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-map map.json",
+   1,
+   "",
+   "oscairn-engine: --panel-device and --panel-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-device /dev/panel --panel-map ~/none.json",
+   1,
+   "",
+   "oscairn-engine: this build reads no panel (OSCAIRN_ROLAND_FANTOM0 is off)"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile no-such-device",
+   2,
+   "",
+   "oscairn-engine: profile: no profile named no-such-device and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile ~/none.json",
+   2,
+   "",
+   "oscairn-engine: profile: no profile named ~/none.json and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile ~/bad.json",
+   2,
+   "",
+   "oscairn-engine: profile: not valid JSON"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --controller ~/none.json",
+   1,
+   "",
+   "oscairn-engine: profile: no profile named ~/none.json and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --controller ~/bad.json",
+   1,
+   "",
+   "oscairn-engine: profile: not valid JSON"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null",
+   1,
+   "",
+   "oscairn-engine: socket parent directory: No such file or directory"
+  ]
+ ],
+ "refusals with the FANTOM's readers": [
+  [
+   "--help",
+   0,
+   "oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\n  [--play] (the startup Performance, its sequencer playing)\nChannel indices are zero-based; list order defines logical graph channels.\n",
+   ""
+  ],
+  [
+   "--socket s --help",
+   0,
+   "oscairn-engine --socket /private/directory/control.sock [--plugins DIR]\n  [--input-device NAME] [--output-device NAME]\n  [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]\n  [--device-channels N] [--sample-rate HZ] [--buffer-frames N]\n  [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)\n  [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)\n  [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)\n  [--controller FILE]... (a controller's profile, beside the built-in ones)\n  [--audio null] (a device that writes nowhere, at real-time pace, and no MIDI device: for tests)\n  [--startup-performance] (the startup Performance, not the one last open)\n  [--play] (the startup Performance, its sequencer playing)\nChannel indices are zero-based; list order defines logical graph channels.\n",
+   ""
+  ],
+  [
+   "",
+   2,
+   "",
+   "--socket is required; its parent must be a private directory owned by this user"
+  ],
+  [
+   "--audio null",
+   2,
+   "",
+   "--socket is required; its parent must be a private directory owned by this user"
+  ],
+  [
+   "--socket",
+   2,
+   "",
+   "Unknown or incomplete argument: --socket"
+  ],
+  [
+   "--loud",
+   2,
+   "",
+   "Unknown or incomplete argument: --loud"
+  ],
+  [
+   "--socket s --loud",
+   2,
+   "",
+   "Unknown or incomplete argument: --loud"
+  ],
+  [
+   "--socket s --panel-device",
+   2,
+   "",
+   "Unknown or incomplete argument: --panel-device"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio loud",
+   2,
+   "",
+   "--audio takes null"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-inputs x",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs none",
+   1,
+   "",
+   "oscairn-engine: Audio device needs at least one output"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs 1,1",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --audio-outputs 0,300",
+   2,
+   "",
+   "Audio channels must be unique zero-based indices 0..255"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-channels 0",
+   2,
+   "",
+   "--device-channels is 1 to 256"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-channels 2 --audio-outputs 5",
+   1,
+   "",
+   "oscairn-engine: A mapped channel is beyond --device-channels"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --sample-rate 1",
+   2,
+   "",
+   "--sample-rate is 8000 to 384000"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --sample-rate nan",
+   2,
+   "",
+   "--sample-rate is 8000 to 384000"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --buffer-frames 0",
+   2,
+   "",
+   "--buffer-frames is 16 to 8192"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --buffer-frames 128x",
+   2,
+   "",
+   "--buffer-frames is 16 to 8192"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --keyboard-local maybe",
+   2,
+   "",
+   "--keyboard-local takes off"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-key-map 30",
+   2,
+   "",
+   "--input-key-map is CODE=FUNCTION,..."
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-key-map 30=play",
+   1,
+   "",
+   "oscairn-engine: --input-keys and --input-key-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --input-keys keys",
+   1,
+   "",
+   "oscairn-engine: --input-keys and --input-key-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-device /dev/panel",
+   1,
+   "",
+   "oscairn-engine: --panel-device and --panel-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-map map.json",
+   1,
+   "",
+   "oscairn-engine: --panel-device and --panel-map come together"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --panel-device /dev/panel --panel-map ~/none.json",
+   1,
+   "",
+   "oscairn-engine: cannot read the panel map ~/none.json"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile no-such-device",
+   2,
+   "",
+   "oscairn-engine: profile: no profile named no-such-device and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile ~/none.json",
+   2,
+   "",
+   "oscairn-engine: profile: no profile named ~/none.json and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --device-profile ~/bad.json",
+   2,
+   "",
+   "oscairn-engine: profile: not valid JSON"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --controller ~/none.json",
+   1,
+   "",
+   "oscairn-engine: profile: no profile named ~/none.json and no such file"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null --controller ~/bad.json",
+   1,
+   "",
+   "oscairn-engine: profile: not valid JSON"
+  ],
+  [
+   "--socket ~/run/engine.sock --audio null",
+   1,
+   "",
+   "oscairn-engine: socket parent directory: No such file or directory"
+  ]
+ ]
+}

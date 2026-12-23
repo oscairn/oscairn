@@ -172,10 +172,16 @@ if(Python3_Interpreter_FOUND)
         # The engine on the Rust Session: a Performance saved, loaded and played over its socket, the note heard in a take.
         add_test(NAME engine-rust-session COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_session.py" $<TARGET_FILE:oscairn_engine_host>)
         set_tests_properties(engine-rust-session PROPERTIES TIMEOUT 120)
-        # The same real profile started on both engines sets the session up alike: budget, memory classes, repositories, capture.
+        # A real profile sets the session up as the C++ engine did: budget, memory classes, repositories, capture. That engine is
+        # held to the record too, until step 5 deletes it.
         add_test(NAME engine-rust-profile-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_budget.py"
-            $<TARGET_FILE:oscairn_engine_cpp_host> $<TARGET_FILE:oscairn_engine_host> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
-        set_tests_properties(engine-rust-profile-budget PROPERTIES TIMEOUT 120)
+            $<TARGET_FILE:oscairn_engine_host> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+        add_test(NAME engine-cpp-profile-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_budget.py"
+            $<TARGET_FILE:oscairn_engine_cpp_host> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+        add_test(NAME engine-cpp-parity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/shell_parity.py"
+            $<TARGET_FILE:oscairn_engine_cpp_host> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+        set_tests_properties(engine-rust-profile-budget engine-cpp-profile-budget PROPERTIES TIMEOUT 120)
+        set_tests_properties(engine-cpp-parity PROPERTIES TIMEOUT 180)
         # As hosts/audio's control-repository-web and control-preinstall-web.
         set(package_tools "${CMAKE_BINARY_DIR}/package-cargo/release/oscairn-sign${CMAKE_EXECUTABLE_SUFFIX}" $<TARGET_FILE:kick-clap-fixture-normal>
             "${PROJECT_SOURCE_DIR}/tools/package-repository/template/scripts/build-index.py" $<TARGET_FILE:oscairn_web_rpc_rust_test>)
@@ -205,12 +211,12 @@ if(Python3_Interpreter_FOUND)
             set_tests_properties(engine-shell-preinstall PROPERTIES TIMEOUT 120)
             engine_shell_test(assets rust_assets.py $<TARGET_FILE:oscairn-asset-synth>)
             engine_shell_test(sounds rust_sounds.py $<TARGET_FILE:oscairn-test-sampler>)
-            # Every answer that is the host's, from both shells: options, status, devices, controllers, the profile's setup.
+            # Every answer that is the host's, held to the C++ shell's: options, status, devices, controllers, the profile's setup.
             add_test(NAME engine-shell-parity COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/shell_parity.py"
-                $<TARGET_FILE:oscairn_engine_cpp_host> $<TARGET_FILE:oscairn-engine-rust> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+                $<TARGET_FILE:oscairn-engine-rust> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
             set_tests_properties(engine-shell-parity PROPERTIES TIMEOUT 180)
             add_test(NAME engine-shell-profile-budget COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/profile_budget.py"
-                $<TARGET_FILE:oscairn_engine_cpp_host> $<TARGET_FILE:oscairn-engine-rust> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
+                $<TARGET_FILE:oscairn-engine-rust> "${PROJECT_SOURCE_DIR}/hosts/common/profiles/fantom-07.json")
             set_tests_properties(engine-shell-profile-budget PROPERTIES TIMEOUT 120)
         endif()
     endif()

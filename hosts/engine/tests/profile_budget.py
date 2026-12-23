@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Both engine control layers set up the session the same from a real device profile, with a repository of its own added:
-the budget and memory classes, the repositories and the capture bounds (SessionSetup).
+"""An engine sets the session up from a real device profile, with a repository of its own added, as the C++ one did (its
+answers are in recorded/profile_budget.json): the budget and memory classes, the repositories and the capture bounds.
 
-    profile_budget.py CPP_ENGINE RUST_ENGINE PROFILE.json
+    profile_budget.py ENGINE PROFILE.json [--record]
 """
 import json
 import os
@@ -12,7 +12,8 @@ import sys
 import tempfile
 import time
 
-cpp_engine, rust_engine, profile_file = sys.argv[1:4]
+engine, profile_file = sys.argv[1:3]
+record = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recorded", "profile_budget.json")
 with open(profile_file, encoding="utf-8") as source:
     profile = json.load(source)
 profile["repositories"] = {"list": [{"address": "https://packages.example.org", "name": "Example", "key": "ab" * 32}], "hideOfficial": True}
@@ -72,10 +73,17 @@ def engine_setup(engine):
             log.close()
 
 
-cpp = engine_setup(cpp_engine)
-rust = engine_setup(rust_engine)
+now = engine_setup(engine)
+del now["memory"]["committed"]  # what the process holds as it is asked
+if sys.argv[3:] == ["--record"]:
+    with open(record, "w", encoding="utf-8") as out:
+        json.dump(now, out, indent=1, sort_keys=True)
+        out.write("\n")
+    sys.exit()
+with open(record, encoding="utf-8") as kept:
+    cpp = json.load(kept)
 assert cpp["budget"]["cpu"] == expected, (cpp, expected, profile_file)
 assert cpp["memory"]["alwaysAvailable"], cpp
 assert any(r["address"] == "https://packages.example.org" for r in cpp["repositories"]["repositories"]), cpp
-assert rust == cpp, (cpp, rust, profile_file)
-print("ok: C++ and Rust engines set the session up alike from the profile:", json.dumps(cpp))
+assert now == cpp, (cpp, now, profile_file)
+print("ok: the engine sets the session up from the profile as the C++ one did:", json.dumps(now))

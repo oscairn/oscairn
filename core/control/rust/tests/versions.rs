@@ -775,7 +775,7 @@ fn save_synth(s: &mut Session, name: &str) -> String {
 }
 
 fn wait(s: &mut Session, job: u64) -> oscairn_control::session::VersionJob {
-    for _ in 0..3000 {
+    for _ in 0..5000 {
         let j = s.version_job(job).unwrap();
         if j.state != "running" {
             return j;
@@ -1470,4 +1470,41 @@ fn comparing_versions_by_audition_keeping_b_is_the_move_and_the_budget_refuses()
         "over the budget, refused naming both, nothing changed: {refused}"
     );
     s.set_budget(Budget::default()).unwrap();
+}
+
+/// A state the new build never loads, and one that takes 1 GiB (the worker limit here is 256 MiB): each refuses its item, the plugin in a
+/// worker of its own though no placement policy names one; and a cancel (the session going) ends an item waiting on its worker at once.
+#[test]
+fn a_version_that_hangs_or_hogs_refuses_its_item_in_a_worker_and_a_cancel_acts_at_once() {
+    let Some([_, v2, _, _]) = real() else { return };
+    for name in ["hang", "hog"] {
+        let Some(build) = Some(Path::new(&v2).with_file_name(format!("kick-clap-fixture-v2_{name}.clap"))).filter(|p| p.exists()) else { return eprintln!("v2_{name} not beside the v2 fixture: skipped") };
+        let [fixture, _, sign, worker] = real().unwrap();
+        let home = TempHome::new(&format!("moves-isolation-{name}"));
+        make_key(&home.path.join("author.key")).unwrap();
+        std::env::set_var("OSCAIRN_WORKER_MEMORY_MB", "256"); // read when the Session starts, under the folder's lock
+        let mut s = Session::new(48_000.0, 128).unwrap();
+        s.set_version_worker(worker.clone());
+        install_synth(&mut s, &home, [&sign, &fixture], "author.key", "1", false, false);
+        install_synth(&mut s, &home, [&sign, build.to_str().unwrap()], "author.key", "2", true, true);
+        let a = save_synth(&mut s, "Alpha");
+        let started = Instant::now();
+        let scope = oscairn_control::session::VersionScope { items: vec![a.clone()], ..Default::default() };
+        let job = s.plan_version_move(v1(), "2".into(), scope.clone()).unwrap();
+        let plan = wait(&mut s, job);
+        let took = started.elapsed().as_secs_f64();
+        assert!(status(&plan, &a).starts_with("refused") && took < 90.0, "{name}: refused in a worker within its limits: {} after {took} s", status(&plan, &a));
+        if name == "hang" {
+            let begun = Instant::now();
+            {
+                let mut t = Session::new(48_000.0, 128).unwrap();
+                t.set_version_worker(worker);
+                t.plan_version_move(v1(), "2".into(), scope).unwrap();
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            let gone = begun.elapsed().as_secs_f64();
+            assert!(gone < 15.0, "the session goes at once though an item waits on a hung plugin: {gone} s");
+        }
+        std::env::remove_var("OSCAIRN_WORKER_MEMORY_MB");
+    }
 }

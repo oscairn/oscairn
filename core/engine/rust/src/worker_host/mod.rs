@@ -290,6 +290,15 @@ fn spin_us(v: Option<&str>) -> i64 {
     v.and_then(|v| v.parse::<i64>().ok()).filter(|us| (1..=1_000_000).contains(us)).unwrap_or(0)
 }
 
+/// The spin window in nanoseconds: `us` microseconds held to half the allowance; none for 0.
+fn spin_ns(us: i64, allowance: i64) -> i64 {
+    if us > 0 {
+        (us * 1000).min(allowance / 2)
+    } else {
+        0
+    }
+}
+
 /// A plugin loaded into a worker and the effect contexts made from it: what a restarted worker loads again to make them,
 /// and the description it must repeat. Its nodes hold it.
 pub(crate) struct Engine {
@@ -520,7 +529,7 @@ impl Process {
         let budget = if o != 0 { o } else { worker_allowance(n, self.rate(), None) };
         self.budget_ns.store(budget, SeqCst);
         let us = self.spin_us.load(Relaxed);
-        self.spin_ns.store(if us > 0 { (us * 1000).min(budget / 2) } else { 0 }, SeqCst);
+        self.spin_ns.store(spin_ns(us, budget), SeqCst);
         self.miss_limit.store(8u32.max((0.25 / (f64::from(n) / self.rate())).ceil() as u32), SeqCst);
     }
     /// The audio thread, with each block's length: one that comes twice in a row is the running length (the odd tail of a
@@ -1733,4 +1742,29 @@ pub(crate) fn plugin_processes() -> Vec<i32> {
 /// The plugin host pool's cost of a process: its plugins' costs, a tenth of the block each one not measured yet. Under HOSTS.
 pub(crate) fn cost(h: &pool::Hosts, p: &Process) -> f64 {
     lock(&p.nodes).iter().map(|n| h.costs.get(n.get().id()).copied().unwrap_or(0.1)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn allowance_is_half_the_period_or_a_valid_override() {
+        assert_eq!(worker_allowance(128, 48000.0, None), 1_333_333, "half the block's period");
+        assert_eq!(worker_allowance(256, 48000.0, Some("")), 2_666_666);
+        assert_eq!(worker_allowance(64, 44100.0, None), 725_623);
+        assert_eq!(worker_allowance(128, 48000.0, Some("2000")), 2_000_000, "an override in microseconds");
+        assert_eq!(worker_allowance(128, 48000.0, Some("50000")), 50_000_000);
+        for bad in ["0", "-5", "1.5", "abc", "99999999999"] {
+            assert_eq!(worker_allowance(128, 48000.0, Some(bad)), 1_333_333, "{bad} leaves the derived allowance");
+        }
+    }
+    #[test]
+    fn spin_window_is_held_to_half_the_allowance() {
+        let allowed = 1_333_333;
+        assert_eq!(spin_ns(spin_us(Some("200")), allowed), 200_000, "a spin window within half the allowance");
+        assert_eq!(spin_ns(spin_us(Some("5000")), allowed), allowed / 2, "clamped to half the allowance");
+        for none in [None, Some(""), Some("0"), Some("-3"), Some("1.5"), Some("2000000")] {
+            assert_eq!(spin_ns(spin_us(none), allowed), 0, "{none:?}: none");
+        }
+    }
 }

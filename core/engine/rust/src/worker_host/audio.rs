@@ -1098,15 +1098,13 @@ impl Node {
         if done {
             self.worker_times(seen);
         }
-        // realtime.h's blockOutcome.
-        if !ready && !done {
-            self.missed_block(&self.silent);
-            return silence(a);
-        }
-        if !ready && seen - sent > budget {
-            self.missed_block(&self.late);
-        } else {
-            a.consecutive_misses = 0;
+        match block_outcome(ready, done, seen - sent, budget) {
+            BlockOutcome::Silent => {
+                self.missed_block(&self.silent);
+                return silence(a);
+            }
+            BlockOutcome::Late => self.missed_block(&self.late),
+            BlockOutcome::OnTime => a.consecutive_misses = 0,
         }
         for c in 0..no {
             // SAFETY: the started outputs, no of them, each frames long.
@@ -1742,9 +1740,40 @@ impl Node {
     }
 }
 
+/// A block's outcome from the times the engine saw (realtime.h's BlockOutcome).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BlockOutcome {
+    OnTime,
+    Late,
+    Silent,
+}
+/// realtime.h's blockOutcome: a block done when the engine came for it is on time, however long since; found done within the
+/// allowance on time, past it late (and played); never found done, silent.
+fn block_outcome(ready: bool, done: bool, elapsed: i64, allowance: i64) -> BlockOutcome {
+    if ready {
+        BlockOutcome::OnTime
+    } else if !done {
+        BlockOutcome::Silent
+    } else if elapsed > allowance {
+        BlockOutcome::Late
+    } else {
+        BlockOutcome::OnTime
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn block_outcomes() {
+        let allowance = 1_333_000; // 1333 us
+        assert_eq!(block_outcome(true, true, 5_000_000, allowance), BlockOutcome::OnTime, "done when the engine came for it, however long since");
+        assert_eq!(block_outcome(false, true, 1_333_000, allowance), BlockOutcome::OnTime, "found done by the allowance");
+        assert_eq!(block_outcome(false, true, 1_334_000, allowance), BlockOutcome::Late, "found done past the allowance is late, and played");
+        assert_eq!(block_outcome(false, true, 3_750_000, allowance), BlockOutcome::Late);
+        assert_eq!(block_outcome(false, false, 1_333_000, allowance), BlockOutcome::Silent, "never found done is silent");
+        assert_eq!(block_outcome(false, false, 200_000, allowance), BlockOutcome::Silent);
+    }
     #[test]
     fn lists() {
         assert!(listed(Some("a,org.x,b"), b"org.x"));

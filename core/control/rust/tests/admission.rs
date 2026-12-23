@@ -319,3 +319,28 @@ fn an_outlier_sound_keeps_its_own_figure_until_it_wears_off() -> Res {
     assert!(!e.uncertain && e.longest < 0.1 && !said.contains("may not fit"), "unused four weeks, its busiest figure has worn off: {} {said}", e.longest);
     Ok(())
 }
+
+/// admission.cpp: a chain whose busiest figures and rest are both past the budget is refused, naming its costliest part (a chain
+/// whose rest fits opens, said, in admission.txt).
+#[test]
+fn a_chain_past_the_budget_at_rest_is_refused() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = Home::new("admission-rest")?;
+    place("", 0);
+    const EFFECT: &str = "org.kick.test.effect";
+    measured(&home, &[(&fixture, EFFECT)], 0.4, MIB)?; // 40 % of a block, at rest too
+    let saved = home.path("chained");
+    let mut s = session(FRAMES)?;
+    let seat = s.add_part("Two", PartInput::default(), None)?;
+    for (i, name) in ["first", "second"].into_iter().enumerate() {
+        let node = s.add(name, &fixture, EFFECT)?;
+        s.insert_into_part(seat, i as u32, node, ChainPlace::default())?;
+    }
+    s.commit()?;
+    s.save_performance(&saved)?;
+    let mut s = session(FRAMES)?;
+    s.set_budget(Budget { cpu: 0.75, ..Budget::default() })?;
+    let why = refusal(s.load_performance(&saved, false), "a chain of two at 40 % each, at rest too, against 75 %")?;
+    assert!(why.contains("costliest part") && why.contains("needs 80% of the audio time"), "{why}");
+    Ok(())
+}

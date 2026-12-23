@@ -617,6 +617,49 @@ fn the_reader_stops_promptly_in_its_pause() {
     assert!(elapsed < Duration::from_millis(300), "stopping took {elapsed:?}, not woken from its pause");
 }
 
+/// CPU seconds this process has used.
+fn cpu_seconds() -> f64 {
+    #[repr(C)]
+    struct Usage {
+        user: [i64; 2],
+        system: [i64; 2],
+        rest: [i64; 14],
+    }
+    extern "C" {
+        fn getrusage(who: i32, usage: *mut Usage) -> i32;
+    }
+    let mut usage = Usage { user: [0; 2], system: [0; 2], rest: [0; 14] };
+    assert_eq!(unsafe { getrusage(0, &mut usage) }, 0, "getrusage");
+    let seconds = |t: [i64; 2]| t[0] as f64 + t[1] as f64 / 1e6;
+    seconds(usage.user) + seconds(usage.system)
+}
+
+/// The reader does not spin while the device is gone (the C++ test's CPU check). It is measured in a process of its own, as
+/// the other tests' threads would count in this one's CPU.
+#[test]
+fn the_reader_does_not_spin_while_the_device_is_gone() {
+    if std::env::var_os("OSCAIRN_NO_SPIN_CHILD").is_none() {
+        let me = std::env::current_exe().expect("this test program");
+        let out = Command::new(me)
+            .args(["--exact", "the_reader_does_not_spin_while_the_device_is_gone", "--nocapture"])
+            .env("OSCAIRN_NO_SPIN_CHILD", "1")
+            .output()
+            .expect("runs itself");
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mut pty = Pty::open();
+    let reader = LinkReader::new(pty.path.clone(), |_, _| {}, |_| {}, Duration::ZERO, false, None);
+    wait_open(&reader);
+    pty.close();
+    sleep_ms(100);
+    let before = cpu_seconds();
+    sleep_ms(1500);
+    let used = cpu_seconds() - before;
+    assert!(used < 0.2, "the reader used {used} s of CPU in 1.5 s with the device gone");
+    drop(reader);
+}
+
 /// The panel's lamps over the keyboard's link, as an engine host opens both: the cases of
 /// tests/panel_lamp_test.cpp, and a call for more changes than a second allows, refused whole.
 #[test]

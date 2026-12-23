@@ -137,6 +137,11 @@ fn key_file(name: &str) -> Result<PathBuf, TrustError> {
 }
 
 impl Session {
+    /// Stands other keys in for the built-in ones (C++ `setBuiltInKeys`), as a test of the built-in rules needs.
+    pub fn set_built_in_keys(&mut self, keys: Vec<TrustedKey>) {
+        self.trust.built_in_keys = Some(keys);
+    }
+
     fn built_in_keys(&self) -> Vec<TrustedKey> {
         if self.repositories.hide_official {
             return Vec::new();

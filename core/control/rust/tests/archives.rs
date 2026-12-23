@@ -370,6 +370,27 @@ fn a_plugin_rebuilt_in_place_is_exported_as_rebuilt() {
 }
 
 #[test]
+fn a_store_reached_through_a_link_says_the_open_performance_plays_its_build() {
+    let Some(t) = bench("link") else { return };
+    t.packed();
+    let archive = t.file("Set.olib");
+    fs::create_dir_all(t.at("real-l")).unwrap();
+    std::os::unix::fs::symlink(t.at("real-l"), t.at("l")).unwrap();
+    let mut l = t.device("l");
+    install(&mut l, &archive, false, true);
+    let performance = items(&mut l, "performance")[0].id.clone();
+    l.load_performance_from_library(&performance, false).unwrap();
+    let p = l.installed_plugins().unwrap().remove(0);
+    assert!(l.session_status().failures.is_empty() && p.open, "the open Performance plays its build");
+    assert!(l.remove_plugin(&p.format, &p.id, &p.version, "").is_err() && !l.installed_plugins().unwrap().is_empty(), "and it is not removed");
+    let node = l.parts()[0].chain[0];
+    l.remove(node, false).unwrap();
+    l.commit().unwrap();
+    let held = l.installed_plugins().unwrap().remove(0).kept_by;
+    assert!(held.iter().any(|k| k.kind == "undo"), "once removed from the Performance, the undo history holds it: {held:?}");
+}
+
+#[test]
 fn a_performance_plays_the_stores_build() {
     let Some(t) = bench("store") else { return };
     t.packed();
@@ -578,6 +599,51 @@ fn a_signed_export_and_who_is_trusted() {
     fs::write(t.at("Changed.olib/library.json"), changed).unwrap();
     let why = refusal(&mut i, &t.file("Changed.olib"), false);
     assert!(why.contains("signature"), "{why}");
+}
+
+#[test]
+fn a_built_in_publisher_key_is_trusted_without_trust_json_and_a_profile_can_hide_it() {
+    let Some(t) = bench("builtin") else { return };
+    let author = Key::from_seed(&[7; 32]);
+    signed_export(&t, &author, false, "Signed.olib");
+    let signed = t.file("Signed.olib");
+    as_folder(Path::new(&signed), &t.at("Changed.olib"), &|_| false);
+    let changed = fs::read_to_string(t.at("Changed.olib/library.json")).unwrap().replace("\"Signed\"", "\"Signer\"");
+    fs::write(t.at("Changed.olib/library.json"), changed).unwrap();
+    let official = "db87e97dba5b24564c782f473c543681bd87c0818bc2e41f37d1f100f3360d69";
+    let built_in = TrustedKey { id: String::new(), key: author.public_key(), name: "Author".into(), scope: ["apps", "content", "plugins"].map(Into::into).to_vec(), revoked: false };
+
+    let mut k = t.device("builtin");
+    let keys = k.trusted_keys().unwrap();
+    assert!(
+        keys.iter().any(|x| x.key == official && x.id == "b284be6bea2fadb1" && x.name == "Oscairn" && !x.revoked && x.scope == ["apps", "content", "plugins"])
+            && !t.at("builtin/trust.json").exists(),
+        "a fresh device trusts the official publisher, built in, not written to trust.json"
+    );
+    assert!(refusal(&mut k, &signed, false).contains(&format!("by an unknown key {}", key_id(&author.public_key()))), "another key still asks");
+    k.set_built_in_keys(vec![built_in.clone()]);
+    let installed = install(&mut k, &signed, false, false);
+    assert!(installed.added == 1 && installed.code[0].status == "trusted" && installed.code[0].key_name == "Author" && !t.at("builtin/trust.json").exists());
+    let why = refusal(&mut k, &t.file("Changed.olib"), false);
+    assert!(why.contains("signature"), "an archive that does not verify is refused all the same: {why}");
+
+    let mut k = t.device("builtin-revoked");
+    k.set_built_in_keys(vec![built_in.clone()]);
+    k.set_trusted_key(trusted(&author, true)).unwrap();
+    let installed = install(&mut k, &signed, false, true);
+    assert!(installed.code[0].status == "revoked" && !t.at("builtin-revoked/Plugins").exists(), "revoked in trust.json, the built-in key's build is refused");
+
+    let mut k = t.device("builtin-removed");
+    k.set_built_in_keys(vec![built_in.clone()]);
+    k.remove_trusted_key(&key_id(&author.public_key())).unwrap();
+    assert!(k.trusted_keys().unwrap().iter().any(|x| x.key == author.public_key() && x.scope.is_empty()), "removed, it stays trusted for nothing");
+    assert!(refusal(&mut k, &signed, false).contains("by an unknown key"), "and its build asks");
+
+    let mut k = t.device("builtin-profile");
+    k.set_built_in_keys(vec![built_in]);
+    k.set_device_repositories(&[], true).unwrap();
+    assert!(k.trusted_keys().unwrap().iter().all(|x| x.key != author.public_key()), "a profile hiding the official repository leaves the built-in key out");
+    assert!(refusal(&mut k, &signed, false).contains("by an unknown key"), "and its build asks");
 }
 
 #[test]

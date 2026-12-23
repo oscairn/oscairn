@@ -361,3 +361,379 @@ pub static rust_graph_note_edits: NoteEdits = NoteEdits {
     hold,
     release,
 };
+
+/// engine-graph-notes-diff: random edits on two note graphs (a current graph and its replacement) held to the digests
+/// recorded from the C++ they replaced: connections made, rezoned and taken apart, draining marks, nodes erased, saves put
+/// back, connections carried over and taken over from the other graph, taps and harmonies replaced keeping or renewing their
+/// ledgers, plans' holds kept past their notes, and the two graphs swapped and renewed. After every edit both graphs are
+/// folded whole: every list and field, zones bit for bit, each ledger's shape, and which ledgers are shared, numbered by
+/// first appearance across both graphs.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::digests::{cpp_zone, Digests, Rng};
+    use crate::edit::{self, Port, Tap as KeepTap};
+    use std::collections::VecDeque;
+
+    const INPUT: u32 = 0xFFFF_FFFE;
+
+    unsafe extern "C" fn no_node(_: *mut c_void, _: u32) -> bool {
+        false
+    }
+    unsafe extern "C" fn no_ports(_: *mut c_void, _: u32, _: bool, _: *mut Port, _: u32) -> u32 {
+        0
+    }
+    unsafe extern "C" fn no_main(_: *mut c_void, _: u32, _: bool, _: *mut u32, _: u32) -> u32 {
+        0
+    }
+    unsafe extern "C" fn no_channels(_: *mut c_void, _: u32, _: bool) -> u32 {
+        0
+    }
+    // The context is the table of retiring marks, changed only between edits.
+    unsafe extern "C" fn is_retiring(c: *mut c_void, id: u32) -> bool {
+        // SAFETY: the context is the live table `facts` was made from.
+        unsafe { (*c.cast::<BTreeMap<u32, bool>>()).get(&id).copied().unwrap_or(false) }
+    }
+    fn facts(retiring: &BTreeMap<u32, bool>) -> Facts {
+        Facts {
+            context: (retiring as *const BTreeMap<u32, bool>).cast_mut().cast(),
+            exists: no_node,
+            ports: no_ports,
+            main_ports: no_main,
+            rings_out: no_node,
+            channels: no_channels,
+            retiring: is_retiring,
+            note_ports: no_channels,
+        }
+    }
+
+    fn any_node(rng: &mut Rng) -> u32 {
+        if rng.chance(20) {
+            return INPUT;
+        }
+        1 + rng.draw(6)
+    }
+    fn random_zones(rng: &mut Rng) -> Vec<Zone> {
+        let count = if rng.chance(40) { 0 } else { 1 + rng.draw(8) };
+        (0..count)
+            .map(|_| {
+                let mut z = cpp_zone();
+                z.part = rng.draw(3);
+                z.low_key = rng.draw(128) as u8;
+                z.transpose = (rng.draw(25) as i8) - 12;
+                if rng.chance(5) {
+                    z.curve = f64::NAN;
+                }
+                let velocity = rng.draw(4);
+                z.low_velocity = velocity as f64 / 8.0;
+                z
+            })
+            .collect()
+    }
+    fn some_nodes(rng: &mut Rng) -> Vec<u32> {
+        (1..=6).filter(|_| rng.chance(40)).collect()
+    }
+    fn list<T: Copy>(f: unsafe extern "C" fn(*const Notes, *mut *const T) -> u32, n: *const Notes) -> Vec<T> {
+        let mut data = std::ptr::null();
+        // SAFETY: a live graph and somewhere to write; the list is copied before the next change.
+        unsafe {
+            let count = f(n, &mut data);
+            crate::edit::slice(data, count).to_vec()
+        }
+    }
+    /// Whether each new tap or harmony took the ledger `keep` names, or a new one.
+    fn kept_as_said(before: &[*mut NoteRoute], after: &[*mut NoteRoute], keep: &[i32]) -> bool {
+        keep.iter().enumerate().all(|(i, &k)| if k >= 0 { after[i] == before[k as usize] } else { !before.contains(&after[i]) })
+    }
+
+    // Both graphs whole into the digests: every list and field, each ledger's shape, and ledgers (and harmonies' last chords)
+    // numbered by first appearance across both graphs.
+    fn fold(d: &mut Digests, a: [*mut Notes; 2]) {
+        let mut ids: Vec<*const c_void> = Vec::new();
+        fn id(ids: &mut Vec<*const c_void>, p: *const c_void) -> u32 {
+            match ids.iter().position(|&x| x == p) {
+                Some(i) => i as u32,
+                None => {
+                    ids.push(p);
+                    ids.len() as u32 - 1
+                }
+            }
+        }
+        fn ledger(d: &mut Digests, ids: &mut Vec<*const c_void>, x: *mut NoteRoute) {
+            d.add(id(ids, x.cast()));
+            let (mut p, mut c, mut f) = (0u32, 0u16, 0u32);
+            // SAFETY: a live ledger and somewhere to write.
+            unsafe { crate::rust_core_route_shape(x, &mut p, &mut c, &mut f) };
+            d.add(p);
+            d.add(c);
+            d.add(f);
+        }
+        for g in a {
+            let notes = list(connections, g);
+            d.add(notes.len() as u32);
+            for n in &notes {
+                d.add(n.from);
+                d.add(n.to);
+                ledger(d, &mut ids, n.ledger);
+                // SAFETY: the zones the list names, `zone_count` of them.
+                d.zones(unsafe { crate::edit::slice(n.zones, n.zone_count) });
+            }
+            let mut data = std::ptr::null();
+            // SAFETY: a live graph and somewhere to write; `2 * k` IDs are read before the next change.
+            let draining_ids = unsafe {
+                let k = draining(g, &mut data);
+                crate::edit::slice(data, 2 * k).to_vec()
+            };
+            d.add(draining_ids.len() as u32 / 2);
+            for v in draining_ids {
+                d.add(v);
+            }
+            let taps = list(taps, g);
+            d.add(taps.len() as u32);
+            for t in &taps {
+                d.add(t.key);
+                d.add(t.from);
+                d.add(t.destination);
+                d.add(t.ports);
+                d.add(t.channel);
+                ledger(d, &mut ids, t.ledger);
+                // SAFETY: as above.
+                d.zones(unsafe { crate::edit::slice(t.zones, t.zone_count) });
+            }
+            let harmonies = list(harmonies, g);
+            d.add(harmonies.len() as u32);
+            for h in &harmonies {
+                d.add(h.key);
+                d.add(h.input);
+                d.add(h.root);
+                d.add(h.scale);
+                d.add(h.node_count);
+                // SAFETY: the nodes the list names.
+                for &n in unsafe { crate::edit::slice(h.nodes, h.node_count) } {
+                    d.add(n);
+                }
+                ledger(d, &mut ids, h.ledger);
+                d.add(id(&mut ids, h.last));
+                // SAFETY: as above.
+                d.zones(unsafe { crate::edit::slice(h.zones, h.zone_count) });
+            }
+        }
+    }
+
+    #[test]
+    fn notes_replay_the_recorded_digests() {
+        let mut rng = Rng::new();
+        let mut d = Digests::new();
+        let (mut shared, mut kept, mut renewed, mut taken) = (0usize, 0usize, 0usize, 0usize);
+        for run in 0..400 {
+            // SAFETY: made here, destroyed once each (renewed ones too).
+            let mut r = unsafe { [create(), create()] };
+            let mut saved: [*mut Notes; 2] = [std::ptr::null_mut(); 2];
+            let mut holds: VecDeque<*mut Hold> = VecDeque::new();
+            let mut retiring: BTreeMap<u32, bool> = BTreeMap::new();
+            for step in 0..200 {
+                let g = if rng.chance(30) { 1 } else { 0 };
+                let op = rng.draw(15);
+                let (t, other) = (r[g], r[1 - g]);
+                match op {
+                    0..=2 => {
+                        let zones = random_zones(&mut rng);
+                        let from = any_node(&mut rng);
+                        let to = 1 + rng.draw(6);
+                        let ports = rng.draw(4);
+                        let fade = if rng.draw(2) != 0 { 240 } else { 0 };
+                        let clap = rng.draw(65536) as u16;
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { connect(t, from, to, zones.as_ptr(), zones.len() as u32, ports, clap, fade) };
+                    }
+                    3 => {
+                        let l = list(connections, t);
+                        let n = l.len() as u32;
+                        let from = if n > 0 && rng.chance(70) { l[rng.draw(n) as usize].from } else { any_node(&mut rng) };
+                        let to = if n > 0 && rng.chance(70) { l[rng.draw(n) as usize].to } else { 1 + rng.draw(6) };
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { disconnect(t, from, to) };
+                    }
+                    4 => {
+                        let from = any_node(&mut rng);
+                        let to = 1 + rng.draw(6);
+                        let on = rng.chance(60);
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { set_draining(t, from, to, on) };
+                    }
+                    5 => {
+                        let node = any_node(&mut rng);
+                        let on = rng.chance(50);
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { erase_node(t, node, on) };
+                    }
+                    6 => {
+                        // a save, or a save put back (Graph::replace on failure)
+                        if !saved[g].is_null() && rng.chance(60) {
+                            // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                            unsafe { restore(t, saved[g]) };
+                        }
+                        if !saved[g].is_null() {
+                            // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                            unsafe { destroy(saved[g]) };
+                        }
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        saved[g] = unsafe { save(t) };
+                    }
+                    7 => {
+                        let ids = some_nodes(&mut rng);
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { carry_over(t, other, ids.as_ptr(), ids.len() as u32) };
+                    }
+                    8 => {
+                        for id in 1..=6 {
+                            if rng.chance(30) {
+                                let e = retiring.entry(id).or_default();
+                                *e = !*e;
+                            }
+                        }
+                        let from = 1 + rng.draw(6);
+                        let node = 1 + rng.draw(6);
+                        let f = facts(&retiring);
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { take_notes(t, &f, other, from, node) };
+                    }
+                    9 | 10 => {
+                        // every tap replaced, as Graph::setMidiTaps: some keep their ledgers
+                        let old = list(taps, t);
+                        let zones: Vec<Vec<Zone>> = (0..rng.draw(5)).map(|_| Vec::new()).collect();
+                        let mut zones = zones;
+                        let mut staged = Vec::new();
+                        let (o, mut n): (Vec<KeepTap>, Vec<KeepTap>) = (old.iter().map(|t| KeepTap { key: t.key, from: t.from, destination: t.destination }).collect(), Vec::new());
+                        for z in &mut zones {
+                            *z = random_zones(&mut rng);
+                            let key = rng.draw(4);
+                            let from = if rng.chance(50) { INPUT } else { 1 + rng.draw(2) };
+                            let destination = rng.draw(2) as u64;
+                            let ports = rng.draw(8) as u64;
+                            let channel = rng.draw(17) as u8;
+                            staged.push(Tap { key, from, destination, ports, channel, zones: z.as_ptr(), zone_count: z.len() as u32, ledger: std::ptr::null_mut() });
+                            n.push(KeepTap { key, from, destination });
+                        }
+                        let mut keep = vec![0i32; n.len()];
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { edit::keep_taps(o.as_ptr(), o.len() as u32, n.as_ptr(), n.len() as u32, keep.as_mut_ptr()) };
+                        for &x in &keep {
+                            if x >= 0 {
+                                kept += 1;
+                            } else {
+                                renewed += 1;
+                            }
+                            d.add(x);
+                        }
+                        let before: Vec<_> = old.iter().map(|t| t.ledger).collect();
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { set_taps(t, staged.as_ptr(), staged.len() as u32, keep.as_ptr()) };
+                        let after: Vec<_> = list(taps, t).iter().map(|t| t.ledger).collect();
+                        assert!(after.len() == keep.len() && kept_as_said(&before, &after, &keep), "which taps kept their ledgers, edit {step}");
+                    }
+                    11 => {
+                        // every harmony replaced, as Graph::setHarmonies
+                        let old = list(harmonies, t);
+                        let count = rng.draw(4) as usize;
+                        let mut zones: Vec<Vec<Zone>> = vec![Vec::new(); count];
+                        let mut nodes: Vec<Vec<u32>> = vec![Vec::new(); count];
+                        let mut staged = Vec::new();
+                        let o: Vec<edit::Harmony> = old.iter().map(|h| edit::Harmony { key: h.key, input: h.input, zones: h.zones, zone_count: h.zone_count }).collect();
+                        let mut n = Vec::new();
+                        for i in 0..count {
+                            let key = rng.draw(4);
+                            let same = old.iter().find(|h| h.key == key);
+                            zones[i] = match same {
+                                // SAFETY: the zones the list names.
+                                Some(s) if rng.chance(60) => unsafe { crate::edit::slice(s.zones, s.zone_count).to_vec() },
+                                _ => random_zones(&mut rng),
+                            };
+                            nodes[i] = some_nodes(&mut rng);
+                            let input = match same {
+                                Some(s) if rng.chance(70) => s.input,
+                                _ => rng.chance(50),
+                            };
+                            let root = rng.draw(12) as u8;
+                            let scale = (1 + 2 * rng.draw(2048)) as u16;
+                            staged.push(HarmonyStaged {
+                                key,
+                                input,
+                                root,
+                                scale,
+                                zones: zones[i].as_ptr(),
+                                zone_count: zones[i].len() as u32,
+                                nodes: nodes[i].as_ptr(),
+                                node_count: nodes[i].len() as u32,
+                                ledger: std::ptr::null_mut(),
+                                last: std::ptr::null_mut(),
+                            });
+                            n.push(edit::Harmony { key, input, zones: zones[i].as_ptr(), zone_count: zones[i].len() as u32 });
+                        }
+                        let mut keep = vec![0i32; n.len()];
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { edit::keep_harmonies(o.as_ptr(), o.len() as u32, n.as_ptr(), n.len() as u32, keep.as_mut_ptr()) };
+                        for &x in &keep {
+                            if x >= 0 {
+                                kept += 1;
+                            } else {
+                                renewed += 1;
+                            }
+                            d.add(x);
+                        }
+                        let before: Vec<_> = old.iter().map(|h| h.ledger).collect();
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { set_harmonies(t, staged.as_ptr(), staged.len() as u32, keep.as_ptr()) };
+                        let after: Vec<_> = list(harmonies, t).iter().map(|h| h.ledger).collect();
+                        assert!(after.len() == keep.len() && kept_as_said(&before, &after, &keep), "which harmonies kept their ledgers, edit {step}");
+                    }
+                    12 => {
+                        // a plan holds the ledgers; plans are freed oldest first, now and then
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        holds.push_back(unsafe { hold(t) });
+                        while holds.len() > 3 || (!holds.is_empty() && rng.chance(20)) {
+                            // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                            unsafe { release(holds.pop_front().expect("a hold")) };
+                        }
+                    }
+                    13 => r.swap(0, 1), // a replacement published: the graphs trade places
+                    _ => {
+                        // a graph renewed (Graph::prepareReplacement), the other and the plans keep their ledgers
+                        // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                        unsafe { destroy(t) };
+                        // SAFETY: as above.
+                        r[g] = unsafe { create() };
+                    }
+                }
+                fold(&mut d, r);
+                // How often edits share a ledger between the graphs (carried over, taken over).
+                let (x, y) = (list(connections, r[0]), list(connections, r[1]));
+                for a in &x {
+                    for b in &y {
+                        if a.ledger == b.ledger {
+                            shared += 1;
+                            taken += (a.to != b.to) as usize;
+                        }
+                    }
+                }
+            }
+            for h in holds {
+                // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                unsafe { release(h) };
+            }
+            for g in 0..2 {
+                // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                unsafe { destroy(r[g]) };
+                if !saved[g].is_null() {
+                    // SAFETY: live graphs, saves and holds made here and used while live, and arrays as long as their counts.
+                    unsafe { destroy(saved[g]) };
+                }
+            }
+            if run % 4 == 3 {
+                d.end();
+            }
+        }
+        assert!(shared >= 100 && taken >= 20 && kept >= 100 && renewed >= 100, "the random edits no longer share, take over, keep and renew ledgers");
+        d.check("engine-graph-notes-diff.digests");
+    }
+}

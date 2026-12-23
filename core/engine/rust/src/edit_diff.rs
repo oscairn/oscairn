@@ -6,7 +6,7 @@
 //! for bit) are folded after every edit.
 
 use super::*;
-use crate::digests::{Digests, Rng};
+use crate::digests::{cpp_zone, Digests, Rng};
 use std::collections::BTreeMap;
 
 const INPUT: u32 = 0xFFFF_FFFE;
@@ -179,26 +179,6 @@ fn random_live(rng: &mut Rng) -> Vec<f32> {
             v => v as f32 / 7.0,
         })
         .collect()
-}
-/// A NoteZone as note_zone.h defaults it.
-pub(crate) fn cpp_zone() -> Zone {
-    Zone {
-        low_key: 0,
-        high_key: 127,
-        low_velocity: 0.0,
-        high_velocity: 1.0,
-        channels: 0xFFFF,
-        transpose: 0,
-        curve: 1.0,
-        fixed_velocity: 0.0,
-        sources: !0,
-        max_notes: 0,
-        part: 0,
-        reserve: 0,
-        priority: 0,
-        pedals: 0,
-        functions: 0,
-    }
 }
 fn random_zones(rng: &mut Rng) -> Vec<Zone> {
     let count = rng.draw(10);

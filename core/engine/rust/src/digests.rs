@@ -5,6 +5,8 @@
 
 pub const GRAPH_VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/graph-vectors");
 
+use crate::route::Zone;
+
 pub struct Digests {
     hash: u64,
     lines: Vec<u64>,
@@ -38,6 +40,27 @@ impl Digests {
     pub fn add<T: Fold>(&mut self, v: T) {
         v.fold(self)
     }
+    /// A zone list as graph_digests.h folds it: the count, then each field.
+    pub fn zones(&mut self, zones: &[Zone]) {
+        self.add(zones.len() as u32);
+        for z in zones {
+            self.add(z.low_key);
+            self.add(z.high_key);
+            self.add(z.low_velocity);
+            self.add(z.high_velocity);
+            self.add(z.channels);
+            self.add(z.transpose);
+            self.add(z.curve);
+            self.add(z.fixed_velocity);
+            self.add(z.sources);
+            self.add(z.max_notes);
+            self.add(z.part);
+            self.add(z.reserve);
+            self.add(z.priority);
+            self.add(z.pedals);
+            self.add(z.functions);
+        }
+    }
     pub fn end(&mut self) {
         self.lines.push(self.hash);
         self.hash = BASIS;
@@ -53,6 +76,26 @@ impl Digests {
     }
 }
 
+/// A NoteZone as note_zone.h defaults it.
+pub fn cpp_zone() -> Zone {
+    Zone {
+        low_key: 0,
+        high_key: 127,
+        low_velocity: 0.0,
+        high_velocity: 1.0,
+        channels: 0xFFFF,
+        transpose: 0,
+        curve: 1.0,
+        fixed_velocity: 0.0,
+        sources: !0,
+        max_notes: 0,
+        part: 0,
+        reserve: 0,
+        priority: 0,
+        pedals: 0,
+        functions: 0,
+    }
+}
 /// The generators' xorshift: one draw per statement (argument order differs between compilers in the C++).
 pub struct Rng(pub u64);
 impl Rng {

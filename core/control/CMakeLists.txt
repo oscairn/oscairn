@@ -401,7 +401,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture>
             OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>> OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo>)
         # Fixtures the graph_*.rs tests of the engine's own checks load (tests/graph_*.rs); a name where its target exists.
-        foreach(fixture FOLLOWER:oscairn-follower-fixture SPLITTERS:oscairn_splitters TRANSPOSE:oscairn_transpose MIDI_DELAY:oscairn_midi_delay AUDIO_MIDI:oscairn-audio-midi-fixture)
+        foreach(fixture FOLLOWER:oscairn-follower-fixture LIFECYCLE:oscairn-lifecycle-fixture SPLITTERS:oscairn_splitters TRANSPOSE:oscairn_transpose MIDI_DELAY:oscairn_midi_delay AUDIO_MIDI:oscairn-audio-midi-fixture)
             string(REPLACE ":" ";" fixture ${fixture})
             list(GET fixture 0 fixture_name)
             list(GET fixture 1 fixture_target)

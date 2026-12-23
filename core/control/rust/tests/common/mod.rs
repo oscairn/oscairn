@@ -5,7 +5,10 @@
 use oscairn_control::json::{self, Value};
 use oscairn_control::session::SessionAudio;
 use oscairn_control::{JsonRpc, Session};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -87,6 +90,46 @@ pub fn placements() -> Vec<(&'static str, String, u32)> {
     all
 }
 
+/// Counts what a thread allocates and frees while COUNTING is set (the C++ tests' forbidAllocation): `block` sets it around
+/// the audio half, and a block that allocates fails the test.
+pub struct Counting;
+pub static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    pub static COUNTING: Cell<bool> = const { Cell::new(false) };
+    static THIS_THREAD: Cell<u64> = const { Cell::new(0) };
+}
+fn count() {
+    if COUNTING.with(Cell::get) {
+        ALLOCATIONS.fetch_add(1, SeqCst);
+        THIS_THREAD.with(|c| c.set(c.get() + 1));
+    }
+}
+#[allow(unsafe_code)] // an allocator is unsafe to write; the crate denies it elsewhere
+// SAFETY: System's allocator, unchanged; only counted.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: the caller's layout, passed on.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        count();
+        // SAFETY: memory System.alloc gave, with its layout.
+        unsafe { System.dealloc(p, layout) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+/// Runs the audio half's `f`, failing the test if this thread allocated or freed in it.
+pub fn forbid_allocation<T>(f: impl FnOnce() -> T) -> T {
+    let before = THIS_THREAD.with(Cell::get);
+    COUNTING.with(|c| c.set(true));
+    let out = f();
+    COUNTING.with(|c| c.set(false));
+    assert_eq!(THIS_THREAD.with(Cell::get), before, "the audio half allocates and frees nothing");
+    out
+}
+
 /// A Session with its audio half, rendered by the test itself.
 pub struct Rig {
     pub audio: SessionAudio,
@@ -147,7 +190,7 @@ pub fn node(s: &Session, name: &str) -> Res<u32> {
 pub fn block(s: &mut Rig, frames: usize) -> Res<(Vec<f32>, Vec<f32>)> {
     s.service()?;
     let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-    s.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32);
+    forbid_allocation(|| s.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32));
     Ok((l, r))
 }
 pub fn blocks(s: &mut Rig, frames: usize, count: usize) -> Res {

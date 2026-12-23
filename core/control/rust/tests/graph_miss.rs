@@ -7,6 +7,7 @@
 //! extra block too. The carry of a busy worker's events is one block's: past it, the oldest events that are not releases go and a
 //! release kept takes effect, and only a release lost makes the block one whose events were lost.
 //! (Two parts sharing one Basic Synth through the stalling worker are in shared_parts.rs's neighborhood: not here.)
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_engine_core::Event;

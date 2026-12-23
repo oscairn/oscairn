@@ -12,9 +12,11 @@
 //!   - the unit's take: 30 piano keys struck and never let go under the pedal, then a key every 40 blocks, the lane rising from 70 %
 //!     to some 90 % of its limit: no voice given up while the lane's measured time stays within its limit; then with a real
 //!     overload in the middle the limit comes back after it, so the keys struck after it sound.
+//!
 //! In every case no part goes silent and every plugin keeps to its caps. A claim a slow machine could fail by itself is checked only
 //! when the guard counted no lost block on the part it is about. Timed: run alone by control-rust-timing.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_engine_core::{placement_groups, PlacementScope, Event};

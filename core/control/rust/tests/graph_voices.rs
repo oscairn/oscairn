@@ -3,6 +3,7 @@
 //! (RFC 0018, RFC 0046's importance report). A plugin's report lists the voices it would give up first; the Basic Synth keeps
 //! one pool across the sounds of a Performance change; a plugin with elements before notes gives its elements up before its
 //! notes; drafts 1 and 2 of the extension both keep the voice budget, in the engine and through a worker.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_clap_sys::oscairn_voice_budget_context_t as Context;
@@ -46,7 +47,7 @@ fn importance(worker: &str) -> Res {
     fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("50000"));
     let mut g = GraphRig::new(48000.0, FRAMES as u32)?;
     let s = one(&mut g, &synth)?;
-    assert!(host(&g, s).voice_budget() && host(&g, s).in_worker() == !worker.is_empty(), "the Basic Synth offers oscairn.voice-budget, in a worker when asked");
+    assert!(host(&g, s).voice_budget() && host(&g, s).in_worker() != worker.is_empty(), "the Basic Synth offers oscairn.voice-budget, in a worker when asked");
     // No reserve, so held voices are listed too; no limit yet.
     let mut limits = [ctx(SELECTED, 0, 0)];
     host(&g, s).set_voice_limits(0, &limits);

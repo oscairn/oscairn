@@ -6,6 +6,7 @@
 //! the cases are `ignore`d here and run alone by control-rust-timing; where the machine is a loaded CI runner (CI set) only
 //! the claim that notes give way is checked, not how soon the losses stop.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_engine_core::graph::Graph;
@@ -28,7 +29,7 @@ fn restarts(g: &Graph, n: u32) -> u64 {
 }
 /// `count` notes of one MIDI channel struck two blocks apart from block 20, held.
 fn held(block: u32, count: u32, channel: i16) -> Vec<Event> {
-    if block >= 20 && block < 20 + 2 * count && block % 2 == 0 {
+    if block >= 20 && block < 20 + 2 * count && block.is_multiple_of(2) {
         vec![Event::note(true, 48 + ((block - 20) / 2 * 3) as i16, 1.0, 0, channel, 0)]
     } else {
         Vec::new()
@@ -288,7 +289,7 @@ fn pedalled(voices: &str, worker: &str, own: bool) -> Res<(u32, u64, u64)> {
                 e.push(Event::midi(0xb0 | p as u8, 64, 127, 0));
             }
             let key = if (20..52).contains(&block) { Some((block - 20) / 2) } else if block >= 52 && block % 8 == 0 { Some(block / 8 % 16) } else { None };
-            if let Some(key) = key.filter(|_| block % 2 == 0) {
+            if let Some(key) = key.filter(|_| block.is_multiple_of(2)) {
                 e.push(Event::note(true, 48 + key as i16, 1.0, 0, p, 0));
             }
             let up = if (21..53).contains(&block) { Some((block - 21) / 2) } else if block >= 53 && block % 8 == 1 { Some(block / 8 % 16) } else { None };
@@ -330,6 +331,7 @@ fn notes_give_way_when_the_callback_reaches_its_deadline() -> Res {
     env(&[("OSCAIRN_FIXTURE_VOICE_US", "20")]);
     let mut given = [0u64; 4];
     let (mut heavy_reached, mut ample_reached) = (false, false);
+    #[allow(clippy::needless_range_loop)] // the run number also picks the settings
     for run in 0..4 {
         if run == 3 {
             env(&[("OSCAIRN_DEADLINE_SLACK_US", "900")]);

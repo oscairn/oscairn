@@ -7,6 +7,7 @@
 //! (The test Sampler's sound through the asset store and the placement overrides are not here.)
 //! Played at the block's pace so the supervisor works in real time; the restart is waited for, never assumed to take a number of blocks.
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_clap_sys::oscairn_sound_parameter as Value;
@@ -352,8 +353,8 @@ fn a_snapshots_sounds_beside_the_playing_ones_come_back_and_the_limits_outlast_r
     p.host().select_sound(old, -1).map_err(|f| f.message)?;
     p.play(&[]);
     let selected = p.host().prepare_snapshot(&snapshot).map_err(|f| f.message)?;
-    for ch in 0..16 {
-        p.host().select_sound(selected[ch], ch as i16).map_err(|f| f.message)?;
+    for (ch, &sound) in selected.iter().enumerate().take(16) {
+        p.host().select_sound(sound, ch as i16).map_err(|f| f.message)?;
     }
     p.play(&[]);
     assert!(p.host().discard_sound(old, false).map_err(|f| f.message)?, "Basic Synth: the outgoing sound goes once idle");

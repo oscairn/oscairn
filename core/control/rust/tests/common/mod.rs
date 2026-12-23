@@ -381,6 +381,7 @@ pub struct Listed {
 impl GraphRig {
     /// `node`'s importance report (oscairn.voice-budget draft 2), one entry for each context it lists.
     #[allow(unsafe_code)] // the report's pointer, which the host keeps until the next block
+    #[allow(clippy::indexing_slicing)] // the count is clamped to the array just above
     pub fn importance(&self, node: u32) -> Vec<Listed> {
         let Some(h) = self.graph.node(node) else { return Vec::new() };
         let (lists, n) = h.host.importance_report();

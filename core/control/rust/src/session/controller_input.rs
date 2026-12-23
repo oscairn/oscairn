@@ -1477,6 +1477,14 @@ impl Session {
     // shortcut: on the control thread (the C++ plays it on the host's panel thread, under the controller input's lock);
     // a host's panel thread hands its controls over as the MIDI threads do (MidiQueue) once a Rust host has a panel.
     pub fn controller_control(&mut self, control: &str, mut input: ControlInput) -> bool {
+        if control == "play" || control == "stop" {
+            // On the press, as the app's Play and Stop; a release plays nothing.
+            let press = input.kind == InputKind::Switch && input.value >= 0.5;
+            if press {
+                self.set_playing(control == "play");
+            }
+            return press;
+        }
         if control == "record" {
             // The press toggles a take (service() does it); a release does nothing.
             let press = input.kind == InputKind::Switch && input.value >= 0.5;
@@ -1522,7 +1530,7 @@ impl Session {
     /// does not play and always records its navigation; outside list mode it plays first and records navigation only if
     /// nothing played it.
     pub fn controller_control_with_navigation(&mut self, control: &str, input: ControlInput, navigation: Navigation) -> bool {
-        if control == "record" {
+        if matches!(control, "play" | "stop" | "record") {
             return self.controller_control(control, input);
         }
         let lists = self.controller.lists;

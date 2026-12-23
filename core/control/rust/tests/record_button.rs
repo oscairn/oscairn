@@ -46,3 +46,19 @@ fn the_record_button_toggles_a_take_and_its_lamp() -> Res {
     assert_eq!(lamps(), record(false), "and its end puts it out");
     Ok(())
 }
+
+/// The panel's PLAY and STOP buttons (the FANTOM-07's), by the names its panel reader gives: the press starts and stops
+/// the transport, a release plays nothing.
+#[test]
+fn the_transport_buttons_play_and_stop() -> Res {
+    let _home = Home::new("transport-buttons")?;
+    let mut s = session(FRAMES)?;
+    let switch = |value: f64| ControlInput { kind: ControlInputKind::Switch, value };
+    let playing = |s: &mut Rig| block(s, FRAMES).map(|_| s.transport_state().playing);
+    assert!(!playing(&mut s)?, "the transport is stopped at start");
+    assert!(s.controller_control("play", switch(1.0)) && playing(&mut s)?, "PLAY pressed starts the transport");
+    assert!(!s.controller_control("play", switch(0.0)) && playing(&mut s)?, "its release plays nothing and leaves it playing");
+    assert!(s.controller_control_with_navigation("stop", switch(1.0), Navigation::default()) && !playing(&mut s)?, "STOP pressed stops it, in list mode too");
+    assert!(!s.controller_control("stop", switch(0.0)) && !playing(&mut s)?, "and its release plays nothing");
+    Ok(())
+}

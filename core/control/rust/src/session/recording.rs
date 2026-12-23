@@ -617,6 +617,11 @@ impl Session {
         Ok(())
     }
 
+    /// The recorder, for tests: its memory and the take recording (`Session::recorder`).
+    pub fn recorder(&self) -> &Recorder {
+        &self.recording.recorder
+    }
+
     pub fn record_retro_seconds(&self) -> f64 {
         self.recording.recorder.retro_seconds()
     }

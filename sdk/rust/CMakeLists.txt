@@ -26,8 +26,8 @@ add_test(NAME rust-sdk-cargo COMMAND ${sdk_env} ${SAMPLEPACK_CARGO} test --relea
     WORKING_DIRECTORY "${sdk_dir}")
 set_tests_properties(rust-sdk-cargo PROPERTIES TIMEOUT 300)
 # RFC 0048 step 12's gate: the Rust plugins pass the same checks as a C++ one (plugins/'s Delay, control-plugin-check-audio-effect).
-add_test(NAME control-plugin-check-rust-effect COMMAND oscairn-plugin-check "${sdk_example_gain}" org.oscairn.example.gain effect --param 1=-12)
-add_test(NAME control-plugin-check-rust-instrument COMMAND oscairn-plugin-check "${sdk_example_sine}" org.oscairn.example.sine synth --param 1=-24)
+add_test(NAME control-plugin-check-rust-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_gain}" org.oscairn.example.gain effect --param 1=-12)
+add_test(NAME control-plugin-check-rust-instrument COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_sine}" org.oscairn.example.sine synth --param 1=-24)
 set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument PROPERTIES TIMEOUT 60)
 set_tests_properties(control-plugin-check-rust-effect PROPERTIES PASS_REGULAR_EXPRESSION "ok: layout .*gain.json is valid")
 set_tests_properties(control-plugin-check-rust-effect control-plugin-check-rust-instrument PROPERTIES FAIL_REGULAR_EXPRESSION "FAIL")
@@ -47,7 +47,7 @@ if(OSCAIRN_UI AND OSCAIRN_UI_WIDGETS)
     if(NOT WIN32)
         add_test(NAME control-plugin-check-widget-crash COMMAND ${CMAKE_COMMAND} -E env
             OSCAIRN_WIDGET_CHECK=${PROJECT_SOURCE_DIR}/core/control/tests/widget-check/crashes.sh
-            $<TARGET_FILE:oscairn-plugin-check> "${sdk_example_sine}" org.oscairn.example.sine synth)
+            "${OSCAIRN_PLUGIN_CHECK}" "${sdk_example_sine}" org.oscairn.example.sine synth)
         set_tests_properties(control-plugin-check-widget-crash PROPERTIES TIMEOUT 60
             PASS_REGULAR_EXPRESSION "FAIL: widgets of sine.json: the widget check ended abnormally \\(signal")
     endif()
@@ -59,7 +59,7 @@ foreach(kind ${layout_kinds})
     set(out "${CMAKE_CURRENT_BINARY_DIR}/layout-bundle-${kind}")
     add_test(NAME control-plugin-check-layouts-${kind}-setup COMMAND ${CMAKE_COMMAND} -DBUILD=${sdk_example_gain}
         -DLAYOUT=${sdk_dir}/examples/gain/Layouts/gain.json -DOUT=${out} -DKIND=${kind} -P "${sdk_dir}/layout_bundle.cmake")
-    add_test(NAME control-plugin-check-layouts-${kind} COMMAND oscairn-plugin-check "${out}/oscairn-example-gain.clap" org.oscairn.example.gain effect)
+    add_test(NAME control-plugin-check-layouts-${kind} COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${out}/oscairn-example-gain.clap" org.oscairn.example.gain effect)
     set_tests_properties(control-plugin-check-layouts-${kind}-setup PROPERTIES FIXTURES_SETUP layout-bundle-${kind})
     set_tests_properties(control-plugin-check-layouts-${kind} PROPERTIES FIXTURES_REQUIRED layout-bundle-${kind} TIMEOUT 60)
 endforeach()

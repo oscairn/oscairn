@@ -56,7 +56,7 @@ pub(crate) fn plain_path(path: &str) -> String {
 }
 
 /// How a path is written, to compare it: plain on Windows (build_paths.h's written).
-pub(crate) fn written(path: &Path) -> PathBuf {
+pub fn written(path: &Path) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(plain_path(&path.to_string_lossy()))
     } else {
@@ -65,12 +65,12 @@ pub(crate) fn written(path: &Path) -> PathBuf {
 }
 
 /// Where a folder really is, to hold a loaded build's path against (build_paths.h's realFolder).
-pub(crate) fn real_folder(folder: &Path) -> PathBuf {
+pub fn real_folder(folder: &Path) -> PathBuf {
     written(&std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()))
 }
 
 /// Whether the build a host names is strictly inside `folder` (a `real_folder`).
-pub(crate) fn build_inside(build: &str, folder: &Path) -> bool {
+pub fn build_inside(build: &str, folder: &Path) -> bool {
     written(Path::new(build)).strip_prefix(folder).is_ok_and(|rest| rest.components().next().is_some())
 }
 

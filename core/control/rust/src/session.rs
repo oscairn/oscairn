@@ -1106,6 +1106,11 @@ impl Session {
         &self.graph
     }
 
+    /// ProcessingMode::Offline for the plugins this Session loads from now on (clap.render's mode).
+    pub fn set_offline(&mut self) {
+        self.graph.set_offline();
+    }
+
     /// The host's name for an audio layout output port, as graph.get and recording report it.
     pub(crate) fn output_port_name(&self, port: u32) -> Option<&str> {
         let index = self.graph.output_ports().iter().position(|p| p.id == port)?;

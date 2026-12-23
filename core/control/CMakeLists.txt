@@ -378,7 +378,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     set(oscairn_replay_rust "${control_cargo_dir}/release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
         COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION}
-            OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${control_lv2_env} ${SAMPLEPACK_CARGO} build --release --locked
+            OSCAIRN_VERSIONS_WORKER=${control_versions_worker} OSCAIRN_SAMPLE_TYPES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/types/org.oscairn.sample-types
+            OSCAIRN_UI_BINARY=${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX} ${control_lv2_env} ${SAMPLEPACK_CARGO} build --release --locked
             -p oscairn-control --bins ${control_lv2_features} --target-dir "${control_cargo_dir}" ${core_cargo_source}
         BYPRODUCTS "${oscairn_replay_rust}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust"
         COMMENT "cargo build the Rust control layer and its tests" VERBATIM)
@@ -620,31 +621,37 @@ target_compile_definitions(oscairn-plugin-check PRIVATE OSCAIRN_SAMPLE_TYPES_DIR
 if(OSCAIRN_UI AND OSCAIRN_UI_WIDGETS AND NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(oscairn-plugin-check PRIVATE OSCAIRN_UI_BINARY="${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
+# The tests run the tool of the control layer that is built: the Rust one (rust/src/bin) unless this is a C++ or sanitizer build.
+if(OSCAIRN_CONTROL STREQUAL "rust" AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set(OSCAIRN_PLUGIN_CHECK "${control_cargo_dir}/release/oscairn-plugin-check${CMAKE_EXECUTABLE_SUFFIX}" CACHE INTERNAL "")
+else()
+    set(OSCAIRN_PLUGIN_CHECK $<TARGET_FILE:oscairn-plugin-check> CACHE INTERNAL "")
+endif()
 
 # RFC 0052 slice 11b: refused packages for the package type, extension and set_item(NULL) rules.
 add_executable(oscairn-plugin-check-package-test tests/plugin_check_package.cpp)
 target_link_libraries(oscairn-plugin-check-package-test PRIVATE oscairn_control)
 add_dependencies(oscairn-plugin-check-package-test oscairn-plugin-check kick-clap-fixture-normal)
-add_test(NAME control-plugin-check COMMAND oscairn-plugin-check-package-test $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:kick-clap-fixture-normal>)
+add_test(NAME control-plugin-check COMMAND oscairn-plugin-check-package-test "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(control-plugin-check PROPERTIES TIMEOUT 120)
 # Where a loaded build is (src/build_paths.h): Windows' \\?\ prefix, separators, a folder written another way.
 add_executable(oscairn-build-paths-test tests/build_paths.cpp)
 target_include_directories(oscairn-build-paths-test PRIVATE src)
 add_test(NAME control-build-paths COMMAND oscairn-build-paths-test)
 # A note effect is checked for the notes it sends, an audio effect for sound.
-add_test(NAME control-plugin-check-note-effect COMMAND oscairn-plugin-check $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect)
+add_test(NAME control-plugin-check-note-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect)
 # A note effect's edit is checked by the notes it sends (here transposed a fourth), as it makes no sound.
-add_test(NAME control-plugin-check-note-effect-edit COMMAND oscairn-plugin-check $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect --param 1=5)
+add_test(NAME control-plugin-check-note-effect-edit COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn_transpose> org.oscairn.transpose effect --param 1=5)
 # clap.render: a plugin that renders differently unless told offline (KICK_FIXTURE_RENDER_DRIFT) passes because the check tells it
 # offline, and says so; one with a hard real-time requirement is rendered in real time, and says so.
-add_test(NAME control-plugin-check-render-offline COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
+add_test(NAME control-plugin-check-render-offline COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
 set_tests_properties(control-plugin-check-render-offline PROPERTIES TIMEOUT 120
     ENVIRONMENT "KICK_FIXTURE_RENDER_DRIFT=1" PASS_REGULAR_EXPRESSION "render mode: clap.render offline.*render there differs by rms 0 \\(0: identical\\).*PASSED")
-add_test(NAME control-plugin-check-render-hard-realtime COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
+add_test(NAME control-plugin-check-render-hard-realtime COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
 set_tests_properties(control-plugin-check-render-hard-realtime PROPERTIES TIMEOUT 120
     ENVIRONMENT "KICK_FIXTURE_RENDER_DRIFT=1;KICK_FIXTURE_HARD_REALTIME=1" PASS_REGULAR_EXPRESSION "render mode: real time, as before \\(clap.render says it has a hard real-time requirement\\)")
 # A read-only parameter is an output: one that changes between instances does not fail "every parameter as saved", and is listed.
-add_test(NAME control-plugin-check-read-only COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
+add_test(NAME control-plugin-check-read-only COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal> org.kick.test.synth synth)
 set_tests_properties(control-plugin-check-read-only PROPERTIES TIMEOUT 120
     ENVIRONMENT "KICK_FIXTURE_READONLY_DRIFT=1" PASS_REGULAR_EXPRESSION "read-only parameter 99 \\(Read only\\) opened again: .*PASSED")
 # RFC 0048's layout files (docs/layout-file.md): a valid FM-like layout passes, and a schema,
@@ -692,56 +699,56 @@ if(OSCAIRN_UI AND OSCAIRN_UI_WIDGETS AND NOT CMAKE_CROSSCOMPILING)
     set(widget_rest "\"component\":\"W\",\"api\":1,\"parameters\":[{\"id\":7}],\"fallback\":{\"element\":\"knob\",\"parameter\":{\"id\":7}},\"place\":{\"w\":4,\"h\":2,\"y\":0,\"x\"")
     file(WRITE "${widget_bundle}/Layouts/w.json" "{\"format\":\"oscairn.layout\",\"version\":2,\"screen\":{\"mode\":\"compact\",\"min\":{\"width\":320,\"height\":240}},\"pages\":[{\"id\":\"main\",\"elements\":[{\"element\":\"widget\",\"source\":\"widgets/plain.slint\",${widget_rest}:0}},{\"element\":\"widget\",\"source\":\"widgets/ticks.slint\",${widget_rest}:4}}]}]}")
     add_test(NAME control-plugin-check-widgets-setup COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:kick-clap-fixture-normal> "${widget_bundle}/fixture.clap")
-    add_test(NAME control-plugin-check-widgets COMMAND oscairn-plugin-check "${widget_bundle}/fixture.clap" org.kick.test.synth synth)
+    add_test(NAME control-plugin-check-widgets COMMAND "${OSCAIRN_PLUGIN_CHECK}" "${widget_bundle}/fixture.clap" org.kick.test.synth synth)
     set_tests_properties(control-plugin-check-widgets-setup PROPERTIES FIXTURES_SETUP widget_bundle)
     set_tests_properties(control-plugin-check-widgets PROPERTIES FIXTURES_REQUIRED widget_bundle TIMEOUT 120 PASS_REGULAR_EXPRESSION
         "ok: widget w.json/pages/0/elements/0 widgets/plain.slint \\(W\\) compiles.*FAIL: widget w.json/pages/0/elements/1 widgets/ticks.slint \\(W\\): ticks.slint:3: a widget may not run a timer")
 endif()
-add_test(NAME control-plugin-check-audio-effect COMMAND oscairn-plugin-check ./$<TARGET_FILE_NAME:oscairn_delay> org.oscairn.delay effect
+add_test(NAME control-plugin-check-audio-effect COMMAND "${OSCAIRN_PLUGIN_CHECK}" ./$<TARGET_FILE_NAME:oscairn_delay> org.oscairn.delay effect
     WORKING_DIRECTORY $<TARGET_FILE_DIR:oscairn_delay>)
 set_tests_properties(control-plugin-check-note-effect control-plugin-check-note-effect-edit control-plugin-check-audio-effect PROPERTIES TIMEOUT 60)
 # RFC 0043 step 5: --state-from, the machine check of a publisher's claim, on the test synth at versions 1 and 2:
 # a version 2 that reads 1's state passes; one that reads a parameter differently fails naming it; one that sounds
 # different fails without --sound-changes and passes, reporting it, with; one with other ports fails naming them.
-add_test(NAME control-plugin-check-state-from COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
-add_test(NAME control-plugin-check-state-from-changed COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_changed> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-changed COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_changed> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
-add_test(NAME control-plugin-check-state-from-sound COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_sound> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-sound COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_sound> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
-add_test(NAME control-plugin-check-state-from-sound-changes COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_sound> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-sound-changes COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_sound> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8 --sound-changes)
-add_test(NAME control-plugin-check-state-from-ports COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_ports> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-ports COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_ports> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1)
 # A silent test state proves nothing: the fixture's gain at 0 is silence, so that state fails instead of passing.
-add_test(NAME control-plugin-check-state-from-silent COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-silent COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0)
 # An added parameter: neutral at its default (45, sits at 0, the render the same) passes with a note; one that sits at .5 and halves the level fails on the render.
-add_test(NAME control-plugin-check-state-from-added COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_added> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-added COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_added> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
-add_test(NAME control-plugin-check-state-from-added-loud COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2_added_loud> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-added-loud COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2_added_loud> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
 # A plugin whose notes are random from a seed set at state load: the moved state's first render after loading is compared
 # with the old build's first render after loading, so it passes; a second render would play other levels and fail.
-add_test(NAME control-plugin-check-state-from-note-random COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-note-random COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
 set_tests_properties(control-plugin-check-state-from-note-random PROPERTIES TIMEOUT 120 ENVIRONMENT KICK_FIXTURE_NOTE_RANDOM=1)
 # A plugin that keeps ringing for seconds without reporting sleep (a long reverb): each render the check compares is a Session
 # of its own, so the old render's retired instances do not play into the new one (#781).
-add_test(NAME control-plugin-check-state-from-long-tail COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-long-tail COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 1 --param 7=0.8)
 set_tests_properties(control-plugin-check-state-from-long-tail PROPERTIES TIMEOUT 120 ENVIRONMENT KICK_FIXTURE_LONG_TAIL=1)
 set_tests_properties(control-plugin-check-state-from-added PROPERTIES PASS_REGULAR_EXPRESSION "note: the defaults: new parameter 45 \\(Added\\) at its default.*PASSED")
 set_tests_properties(control-plugin-check-state-from-added-loud PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: the defaults: renders the same as 1 within -60 dB")
 # The version is the plugin's own, not a package's: a version it does not have in that build is refused, naming the right one.
-add_test(NAME control-plugin-check-state-from-package-version COMMAND oscairn-plugin-check $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
+add_test(NAME control-plugin-check-state-from-package-version COMMAND "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-v2> org.kick.test.synth synth
     --state-from $<TARGET_FILE:kick-clap-fixture-normal> 0.3.8)
 set_tests_properties(control-plugin-check-state-from-package-version PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: give the plugin's own version, not the package's: org.kick.test.synth is 1 in that archive, not 0.3.8")
 set_tests_properties(control-plugin-check-state-from-added control-plugin-check-state-from-added-loud control-plugin-check-state-from-package-version PROPERTIES TIMEOUT 120)
 if(Python3_Interpreter_FOUND)
     # --state with --state-from: a fixture silent by default fails on its defaults and passes on a state that sounds.
     add_test(NAME control-plugin-check-state-from-state COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_check_state.py"
-        $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:kick-clap-fixture-v2>)
+        "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:kick-clap-fixture-v2>)
     set_tests_properties(control-plugin-check-state-from-state PROPERTIES TIMEOUT 300)
 endif()
 set_tests_properties(control-plugin-check-state-from-silent PROPERTIES PASS_REGULAR_EXPRESSION "FAIL: with every --param: the test state is silent in 1" TIMEOUT 120)

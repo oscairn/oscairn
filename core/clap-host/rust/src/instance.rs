@@ -235,6 +235,13 @@ impl Instance {
     pub fn prepares_snapshots(&self) -> bool {
         !self.0.sound_snapshots.is_null()
     }
+    /// clap.render: None when the plugin offers none to set; else whether it has a hard real-time requirement.
+    pub fn render_requirement(&self) -> Option<bool> {
+        let p = self.0.live();
+        let r = p.ext::<clap_sys::ext::render::clap_plugin_render>(clap_sys::ext::render::CLAP_EXT_RENDER)?;
+        r.set?;
+        Some(r.has_hard_realtime_requirement.is_some_and(|f| p.call(f, ())))
+    }
     /// Loaded for offline rendering (clap.render's mode).
     pub fn offline(&self) -> bool {
         self.0.offline.get()

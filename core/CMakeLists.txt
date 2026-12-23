@@ -752,7 +752,7 @@ add_executable(oscairn-plugin-check-content-test control/tests/plugin_check_cont
 target_link_libraries(oscairn-plugin-check-content-test PRIVATE oscairn_control)
 target_compile_definitions(oscairn-plugin-check-content-test PRIVATE OSCAIRN_SAMPLE_TYPES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control/types/org.oscairn.sample-types")
 add_dependencies(oscairn-plugin-check-content-test samplepack_cli oscairn-sample-fixture oscairn-sample-fixture-v2 oscairn-plugin-check)
-add_test(NAME control-plugin-check-content COMMAND oscairn-plugin-check-content-test $<TARGET_FILE:oscairn-plugin-check> $<TARGET_FILE:oscairn-sample-fixture> "${SAMPLEPACK_CLI}" $<TARGET_FILE:oscairn-sample-fixture-v2>)
+add_test(NAME control-plugin-check-content COMMAND oscairn-plugin-check-content-test "${OSCAIRN_PLUGIN_CHECK}" $<TARGET_FILE:oscairn-sample-fixture> "${SAMPLEPACK_CLI}" $<TARGET_FILE:oscairn-sample-fixture-v2>)
 set_tests_properties(control-plugin-check-content PROPERTIES TIMEOUT 180)
 # Several sampler parts on one pack: the Performance opens in workers and its estimate counts each copy and is not below what the workers hold.
 add_library(oscairn-pack-holder MODULE control/tests/pack_holder.cpp)

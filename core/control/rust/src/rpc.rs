@@ -1260,7 +1260,7 @@ fn parameter(session: &Session, node: u32, v: Option<&Value>) -> Result<u32> {
 fn widget_name(widget: u32) -> &'static str {
     ["auto", "slider", "knob", "buttons", "switch", "list", "range"].get(widget as usize).copied().unwrap_or("auto")
 }
-fn field_name(field: u32) -> String {
+pub fn field_name(field: u32) -> String {
     const STAGES: [&str; 6] = ["delay", "attack", "hold", "decay", "sustain", "release"];
     const MAPS: [&str; 11] = [
         "keyLow",

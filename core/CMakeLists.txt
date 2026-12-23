@@ -206,6 +206,15 @@ add_test(NAME plugin-host-discovery-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
 set_tests_properties(plugin-host-discovery-rust PROPERTIES TIMEOUT 300)
 
+# The Rust CLAP host with the fixture binary and the scan helper HostTests.cpp is given: the catalog, the isolated scan, the helper that ends
+# itself, declared memory and the oscairn.ui hints of each draft (clap-host/rust/tests/host_fixtures.rs; the crash, hang and hog fixtures
+# are found beside the normal one).
+add_test(NAME clap-host-fixtures-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
+    "OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>" "OSCAIRN_TEST_SCAN=$<TARGET_FILE:oscairn-plugin-scan>"
+    ${SAMPLEPACK_CARGO} test --offline --test host_fixtures --target-dir "${CMAKE_CURRENT_BINARY_DIR}/clap-host-fixtures-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
+set_tests_properties(clap-host-fixtures-rust PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+
 # The hardware tests that load plugins and set the process's hardware, which reach the Rust CLAP host.
 add_executable(oscairn-hardware-service-test hardware/tests/service.cpp)
 target_link_libraries(oscairn-hardware-service-test PRIVATE oscairn_hardware_sim)

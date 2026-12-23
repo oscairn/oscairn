@@ -93,21 +93,21 @@ impl Slot {
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 #[repr(C)]
 pub struct Zone {
-    low_key: u8,
-    high_key: u8,
-    low_velocity: f64,
-    high_velocity: f64,
-    channels: u16,
-    transpose: i8,
-    curve: f64,
-    fixed_velocity: f64,
-    sources: u64,
+    pub(crate) low_key: u8,
+    pub(crate) high_key: u8,
+    pub(crate) low_velocity: f64,
+    pub(crate) high_velocity: f64,
+    pub(crate) channels: u16,
+    pub(crate) transpose: i8,
+    pub(crate) curve: f64,
+    pub(crate) fixed_velocity: f64,
+    pub(crate) sources: u64,
     pub max_notes: u16,
     pub part: u32,
     pub reserve: u16,
     pub priority: u8,
-    pedals: u8, // whose pedals the part takes: two bits per class, PedalReceive (All 0, None 1, Own 2)
-    functions: u16, // the same for pitch bend, CC 1, 2, 4, 11, 65 and channel pressure (note_zone.h Function)
+    pub(crate) pedals: u8, // whose pedals the part takes: two bits per class, PedalReceive (All 0, None 1, Own 2)
+    pub(crate) functions: u16, // the same for pitch bend, CC 1, 2, 4, 11, 65 and channel pressure (note_zone.h Function)
 }
 
 impl Zone {

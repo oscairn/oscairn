@@ -666,3 +666,7 @@ pub static rust_graph_edits: Edits = Edits {
     committed,
     ramping,
 };
+
+#[cfg(test)]
+#[path = "edit_diff.rs"]
+mod diff;

@@ -62,3 +62,24 @@ fn the_transport_buttons_play_and_stop() -> Res {
     assert!(!s.controller_control("stop", switch(0.0)) && !playing(&mut s)?, "and its release plays nothing");
     Ok(())
 }
+
+/// A device with no "record" lamp: the host answers unknown for it and sends nothing; a take's start and stop pass whole.
+#[test]
+fn a_device_without_a_record_lamp_answers_unknown() -> Res {
+    let _home = Home::new("record-lamp-unknown")?;
+    let mut s = session(FRAMES)?;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    s.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
+        seen.lock().map_err(|e| e.to_string())?.extend(lamps.iter().map(|l| l.control.clone()));
+        Ok(Lamps { supported: true, sent: 0, unknown: vec!["record".into()] })
+    })));
+    block(&mut s, FRAMES)?; // the idle engine names the record lamp it keeps off too
+    let take = s.record_start(&[], "Take", Default::default()).map_err(|e| format!("{e:?}"))?;
+    block(&mut s, FRAMES)?;
+    s.record_stop(take).map_err(|e| format!("{e:?}"))?;
+    block(&mut s, FRAMES)?;
+    let asked = asked.lock().map_err(|e| e.to_string())?;
+    assert!(!asked.is_empty() && asked.iter().all(|c| c == "record"), "only the record lamp is asked for: {asked:?}");
+    Ok(())
+}

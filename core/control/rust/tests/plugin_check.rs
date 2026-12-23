@@ -5,7 +5,7 @@
 //! fixture is silent until it has content; --state and --asset, --library and --sound, and --state-from (RFC 0043) pass or fail
 //! with the tool's own words.
 #![cfg(unix)]
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, dead_code)] // the sample files are shared with other tests
 
 mod common;
 use common::Home;

@@ -1482,7 +1482,9 @@ fn a_version_that_hangs_or_hogs_refuses_its_item_in_a_worker_and_a_cancel_acts_a
         let [fixture, _, sign, worker] = real().unwrap();
         let home = TempHome::new(&format!("moves-isolation-{name}"));
         make_key(&home.path.join("author.key")).unwrap();
-        std::env::set_var("OSCAIRN_WORKER_MEMORY_MB", "256"); // read when the Session starts, under the folder's lock
+        // the process's policy is read once, so it is set here (the folder's lock is held) and put back below
+        let before = oscairn_engine_core::placement_policy();
+        oscairn_engine_core::set_placement_policy(oscairn_engine_core::PlacementPolicy { memory_limit: 256 << 20, ..before.clone() });
         let mut s = Session::new(48_000.0, 128).unwrap();
         s.set_version_worker(worker.clone());
         install_synth(&mut s, &home, [&sign, &fixture], "author.key", "1", false, false);
@@ -1505,6 +1507,6 @@ fn a_version_that_hangs_or_hogs_refuses_its_item_in_a_worker_and_a_cancel_acts_a
             let gone = begun.elapsed().as_secs_f64();
             assert!(gone < 15.0, "the session goes at once though an item waits on a hung plugin: {gone} s");
         }
-        std::env::remove_var("OSCAIRN_WORKER_MEMORY_MB");
+        oscairn_engine_core::set_placement_policy(before);
     }
 }

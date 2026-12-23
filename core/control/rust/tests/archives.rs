@@ -1076,7 +1076,7 @@ fn setlists_on_a(t: &Bench) -> [String; 6] {
     let sunday_id = a.save_setlist(sunday).unwrap();
     let nothing = Vec::<String>::new();
     assert_eq!(a.export_library_item(&friday_id, &t.file("Friday.olib"), false, &ExportSigning::default()).unwrap(), nothing, "nothing left out of the setlist's export");
-    a.export_library(&t.file("Library.olib"), "My Library!", &[friday_id.clone()], &ExportSigning::default()).unwrap();
+    a.export_library(&t.file("Library.olib"), "My Library!", std::slice::from_ref(&friday_id), &ExportSigning::default()).unwrap();
     [bass, strings, extra, friday_id, sunday_id, sound]
 }
 
@@ -1139,7 +1139,7 @@ fn a_setlist_is_saved_read_back_and_exported_with_its_performances() {
     a.delete_library_item(&gone_id).unwrap();
 
     // The library exported with Friday only: every Performance, Friday, not Sunday.
-    assert!(a.export_library(&t.file("None.olib"), "Mine", &[bass.clone()], &ExportSigning::default()).is_err(), "a library export names setlists only");
+    assert!(a.export_library(&t.file("None.olib"), "Mine", std::slice::from_ref(&bass), &ExportSigning::default()).is_err(), "a library export names setlists only");
     let lib = a.archive_contents(&t.file("Library.olib")).unwrap();
     let held: std::collections::BTreeSet<_> = lib.items.iter().map(|i| i.id.clone()).collect();
     assert_eq!((lib.kind.as_str(), lib.id.as_str(), lib.name.as_str()), ("package", "My-Library-", "My Library!"));
@@ -1168,7 +1168,7 @@ fn a_setlist_installs_with_its_slots_remapped_or_kept() {
     assert_eq!((again.added, again.skipped), (0, 4), "installed again, nothing is copied twice");
     // Chosen alone, a setlist brings its Performances.
     let mut b2 = t.device("b2");
-    let chosen = b2.install_archive(&friday, false, &[friday_id.clone()], true, None).unwrap();
+    let chosen = b2.install_archive(&friday, false, std::slice::from_ref(&friday_id), true, None).unwrap();
     assert_eq!((chosen.added, of_type(&mut b2, "oscairn.performance").len()), (3, 2), "a setlist chosen brings the Performances it names");
 
     // As a library, every ID kept.

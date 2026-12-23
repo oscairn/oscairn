@@ -327,6 +327,7 @@ mod tests {
 
     /// RFC 0023's manifest and each way core/control/tests/item_types.cpp has it refused.
     #[test]
+    #[allow(clippy::indexing_slicing)]
     fn a_manifest_that_names_paths_reuses_a_kept_folder_or_claims_another_id_is_refused() {
         let base = r#"{"format":"oscairn.type","version":1,"id":"org.example.pattern","name":"Pattern","plural":"Patterns","recognize":{"folder":".opattern","document":"pattern.json","format":"org.example.pattern","version":1},"storage":"managed","folder":"Items/org.example.pattern","identity":"id","fields":[{"id":"steps","name":"Steps","facet":true}]}"#;
         let with = |key: &str, to: &str| base.replacen(key, to, 1);
@@ -363,6 +364,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::panic)]
     fn a_type_is_added_once_and_never_over_another_types_folder_in_any_case() {
         let manifest = |id: &str| format!(r#"{{"format":"oscairn.type","version":1,"id":"{id}","name":"P","plural":"Ps","recognize":{{"folder":".op","document":"p.json","format":"{id}","version":1}},"storage":"managed","folder":"Items/{id}","identity":"id"}}"#);
         let mut types = built_in();

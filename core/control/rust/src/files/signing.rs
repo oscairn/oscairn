@@ -183,6 +183,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::indexing_slicing)]
     fn a_key_id_is_the_hash_of_its_bytes_and_each_purpose_has_its_own_message() {
         use oscairn_package::signing::{archive_message, build_message, index_message, item_message, key_id, verify};
         let key = Key::from_seed(&oscairn_package::signing::unhex::<32>("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap());

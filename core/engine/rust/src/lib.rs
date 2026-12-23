@@ -18,6 +18,8 @@ mod core_diff;
 #[cfg(test)]
 mod run_diff;
 #[cfg(test)]
+mod audio_diff;
+#[cfg(test)]
 mod vectors;
 mod edit;
 mod edit_nodes;

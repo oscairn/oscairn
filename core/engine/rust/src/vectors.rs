@@ -35,6 +35,17 @@ fn digest(bytes: &[u8], mut h: u64) -> u64 {
     h
 }
 
+/// Samples with every NaN as one pattern, 0x7FC00000: the NaN arithmetic makes from infinities is the CPU's default, not the
+/// core's choice; that a sample is NaN is what the vectors hold.
+pub fn canonical(words: &[u32]) -> Vec<u8> {
+    words
+        .iter()
+        .flat_map(|&x| {
+            (if x & 0x7F80_0000 == 0x7F80_0000 && x & 0x007F_FFFF != 0 { 0x7FC0_0000 } else { x }).to_le_bytes()
+        })
+        .collect()
+}
+
 /// The bytes of events, as a test hands them to the tape.
 pub fn event_bytes(events: &[Event]) -> Vec<u8> {
     events.iter().flat_map(|e| e.0).collect()

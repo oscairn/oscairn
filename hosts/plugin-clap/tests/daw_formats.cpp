@@ -7,7 +7,6 @@
 //   oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap rust|cpp
 //
 // The shell inside: what the C++ one does not do, as it goes at RFC 0049's flip, is checked on the Rust one alone.
-#include "oscairn/session.h"
 #include "AllocationGuard.h"
 
 #include <public.sdk/source/common/memorystream.h>
@@ -30,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -293,7 +293,7 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if(argc < 4) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap rust|cpp\n"); return 2; }
+    if(argc < 5) { std::fprintf(stderr, "usage: oscairn-daw-formats-test Oscairn.vst3|Oscairn.component basic-synth.clap rust|cpp oscairn-json-rpc\n"); return 2; }
     const std::string bundle = argv[1], synthPath = argv[2];
     const bool rust = std::string(argv[3]) == "rust";
     const auto home = fs::temp_directory_path() / ("oscairn-daw-formats-test-" + std::to_string(getpid()));
@@ -302,14 +302,22 @@ int main(int argc, char** argv)
     setenv("OSCAIRN_DATA_HOME", home.c_str(), 1); // the library the test builds, not the user's
     setenv("OSCAIRN_BUNDLED_PLUGINS", fs::path(synthPath).parent_path().c_str(), 1);
 
-    std::string performance; // the library: the Basic Synth alone
+    // The library: the Basic Synth alone, saved by a control session (core/control/rust/src/bin/oscairn-json-rpc.rs).
+    const auto requests = home / "requests";
+    std::ofstream(requests) << R"({"jsonrpc":"2.0","id":1,"method":"parts.add","params":{"name":"Synth"}})" "\n"
+        << R"({"jsonrpc":"2.0","id":2,"method":"graph.add","params":{"name":"synth","path":")" << synthPath << "\"}}\n"
+        << R"({"jsonrpc":"2.0","id":3,"method":"parts.insert","params":{"part":1,"index":0,"node":"synth"}})" "\n"
+           R"({"jsonrpc":"2.0","id":4,"method":"graph.commit","params":{}})" "\n"
+           R"({"jsonrpc":"2.0","id":5,"method":"library.save","params":{"name":"DAW Synth"}})" "\n";
+    std::string performance, answers;
+    if(auto* const session = popen(("'" + std::string(argv[4]) + "' < '" + requests.string() + "'").c_str(), "r"))
     {
-        oscairn::Session s(48000, 512);
-        const auto part = s.addPart("Synth");
-        s.insertIntoPart(part, 0, s.add("synth", synthPath));
-        s.commit();
-        performance = s.savePerformanceToLibrary("DAW Synth", true);
+        for(int c; (c = std::fgetc(session)) != EOF;) answers += char(c);
+        pclose(session);
     }
+    const std::string saved = R"("id":5,"result":{"id":")";
+    if(const auto at = answers.find(saved); at != std::string::npos) performance = answers.substr(at + saved.size(), answers.find('"', at + saved.size()) - at - saved.size());
+    check(!performance.empty(), "the Performance is saved: " + answers);
 
     std::function<std::unique_ptr<Plugin>()> make;
     IPtr<Vst::HostApplication> host = owned(new Vst::HostApplication);

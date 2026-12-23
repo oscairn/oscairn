@@ -2086,8 +2086,9 @@ mod tests {
         let tr = transport(120.0, 0.0, false);
         let id = rec.start(&dir.join("ov"), &taps, "", Start::default()).unwrap();
         // Write 1024 frames (> 512 ring capacity) while writer is held
+        let signal = |frame: u64| (frame + 1) as f32 / 4096.0; // each frame its own value, to see the file aligned
         for b in 0..8_u64 {
-            let mut l = [1.0_f32; 128];
+            let mut l: [f32; 128] = std::array::from_fn(|i| signal(b * 128 + i as u64));
             ra.begin(b * 128, &tr);
             ra.end(&ga, &[l.as_mut_ptr()], 128);
             if b == 0 {
@@ -2100,7 +2101,14 @@ mod tests {
         let done = wait_done(&mut rec, id);
         assert_eq!(done.state, "done", "error: {}", done.error);
         assert_eq!(done.frames, 1024);
-        assert!(!done.overruns.is_empty(), "expected overrun when writer was held");
+        // Exactly the range lost: a ring (512 frames), less the block the audio thread may be writing (recording.cpp).
+        let lost = 1024 + 128 - 512;
+        assert_eq!(done.overruns, [Overrun { start: 0, frames: lost }], "one overrun, the exact range lost");
+        let (samples, channels, _) = read_wav(&dir.join("ov").join("Main.wav")).unwrap();
+        assert_eq!((samples.len(), channels), (1024, 1), "the file keeps every frame's place");
+        assert!(samples[..lost as usize].iter().all(|v| *v == 0.0), "the lost span is silence");
+        assert!((lost as usize..1024).all(|i| samples[i] == signal(i as u64)), "after the overrun, the file is the signal, aligned");
+        assert!(fs::read_to_string(dir.join("ov").join("take.json")).unwrap().contains(&format!("\"overruns\":[[0,{lost}]]")), "take.json lists the overrun");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2144,6 +2152,8 @@ mod tests {
         let done = wait_done(&mut rec, id);
         assert_eq!(done.state, "failed");
         assert_eq!(done.error, "diskFull");
+        let (samples, _, _) = read_wav(&dir.join("full").join("Main.wav")).expect("its file is still a valid WAV");
+        assert!(samples.is_empty(), "with no samples");
         let _ = fs::remove_dir_all(&dir);
     }
 }

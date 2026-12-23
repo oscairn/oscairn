@@ -313,3 +313,49 @@ fn package_library_scans_items_under_items_type_id() {
     assert_eq!(part.items[0].name, "Yamaha AN-X");
     assert_eq!(part.items[0].path, "Items/org.oscairn.va.model/Yamaha AN-X.omodel");
 }
+
+/// A 64-bit little-endian Mach-O bundle (arm64, MH_BUNDLE) with one LC_LOAD_DYLIB of `name`.
+fn mach_o(name: &str) -> Vec<u8> {
+    let size = (24 + name.len() + 1).div_ceil(8) * 8;
+    let mut command = vec![0u8; size];
+    command[..4].copy_from_slice(&0xcu32.to_le_bytes());
+    command[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+    command[8..12].copy_from_slice(&24u32.to_le_bytes());
+    command[24..24 + name.len()].copy_from_slice(name.as_bytes());
+    let mut header = vec![0u8; 32];
+    header[..4].copy_from_slice(&0xfeedfacfu32.to_le_bytes());
+    header[4..8].copy_from_slice(&0x0100000cu32.to_le_bytes());
+    header[12..16].copy_from_slice(&8u32.to_le_bytes());
+    header[16..20].copy_from_slice(&1u32.to_le_bytes());
+    header[20..24].copy_from_slice(&(size as u32).to_le_bytes());
+    [header, command].concat()
+}
+
+#[test]
+fn a_build_linking_homebrew_is_refused_packed_only_when_told_and_reported_by_verify() {
+    let dir = Scratch(std::env::temp_dir().join(format!("oscairn-sign-outside-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let (build, package) = (dir.0.join("Brew.clap"), dir.0.join("Brew.olib"));
+    std::fs::write(&build, mach_o("/opt/homebrew/lib/libfftw3.3.dylib")).unwrap();
+    let platform_build = format!("macos-arm64={}", path(&build));
+    let fftw = "/opt/homebrew/lib/libfftw3.3.dylib";
+
+    let (code, out, err) = sign(&["plugin-package", "--license", "MIT", path(&package), "clap", "com.example.brew", "1.0", "Brew", &platform_build]);
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(format!("{out}{err}").contains(fftw) && !package.exists(), "refused, naming the library, and no file packed: {out}{err}");
+    let (code, out, err) = sign(&["plugin-package", "--license", "MIT", "--allow-outside-libraries", path(&package), "clap", "com.example.brew", "1.0", "Brew", &platform_build]);
+    let text = format!("{out}{err}");
+    assert!(code == 0 && text.contains("outside") && text.contains(fftw), "packs it when told, saying so: {text}");
+    let (code, out, _) = sign(&["verify", path(&package)]);
+    assert!(code == 0 && out.contains(&format!("outside clap com.example.brew 1.0 macos-arm64 Brew.clap: {fftw}")), "verify reports it: {out}");
+}
+
+#[test]
+fn oscairns_own_plugins_load_only_the_systems_libraries_and_their_own() {
+    for name in ["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_EFFECT", "OSCAIRN_TEST_INSTRUMENT", "OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_LFO"] {
+        let Some(plugin) = std::env::var_os(name).filter(|p| !p.is_empty()) else { continue };
+        let outside = oscairn_package::libraries::outside_libraries(Path::new(&plugin)).unwrap();
+        assert!(outside.is_empty(), "{name} loads from outside: {outside:?}");
+    }
+}

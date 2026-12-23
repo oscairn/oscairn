@@ -78,3 +78,23 @@ pub fn remember_preinstalled(id: &str, version: &str, release: &str) -> Result<(
     }
     write_record(&r)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    /// tools/preinstalled.txt (RFC 0031): each line an ID and a dotted version, each ID once, and a Sampler comes with its types package.
+    #[test]
+    fn the_list_a_release_ships_is_well_formed_and_the_sampler_has_its_types() {
+        let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/preinstalled.txt")).unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let (id, version) = line.split_once([' ', '\t']).unwrap_or((line, ""));
+            let version = version.trim();
+            assert!(!id.is_empty(), "a package line has an id: '{line}'");
+            assert!(!version.is_empty() && version.split('.').all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())), "a package line has a dotted version: '{line}'");
+            assert!(ids.insert(id.to_owned()), "a package is listed once: {id}");
+        }
+        assert!(!ids.is_empty(), "the list is not empty");
+        assert!(!ids.contains("org.oscairn.sampler") || ids.contains("org.oscairn.sample-types"), "the Sampler lists its types package too, so a first run installs both");
+    }
+}

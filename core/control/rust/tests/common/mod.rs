@@ -244,3 +244,25 @@ pub fn realtime(period: Duration) {
         let _ = (period, libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p));
     }
 }
+
+/// The engine's Graph alone, without a Session, as core/engine/tests drive it: its two halves and a transport.
+pub struct GraphRig {
+    pub audio: oscairn_engine_core::graph::GraphAudio,
+    pub graph: oscairn_engine_core::graph::Graph,
+    pub transport: oscairn_engine_core::transport::Transport,
+}
+impl GraphRig {
+    pub fn new(rate: f64, block: u32) -> Res<GraphRig> {
+        let (graph, audio) = oscairn_engine_core::graph::Graph::new(rate, block).map_err(|r| r.0.to_owned())?;
+        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0) })
+    }
+    /// One block with `events`, at the transport's place, which goes on: whether it rendered, and the two channels.
+    pub fn block(&mut self, frames: usize, events: &[oscairn_engine_core::Event]) -> (bool, Vec<f32>, Vec<f32>) {
+        let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+        let now = self.transport.current();
+        self.audio.begin_block();
+        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None);
+        self.transport.advance(frames as u32);
+        (ok, l, r)
+    }
+}

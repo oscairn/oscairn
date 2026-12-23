@@ -2,8 +2,8 @@
 //! The step sequencer and the Delay played by themselves against the engine's transport, as core/engine/tests drove them:
 //! sequencer_params, sequencer_timing, sequencer_tracks, midi_clock and delay_glide.
 mod common;
-use clap_sys::events::{clap_event_header, clap_event_note, clap_event_param_value, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE};
-use common::{fixtures, ClapEvent, Direct, Res};
+use clap_sys::events::{clap_event_note, clap_event_param_value, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE};
+use common::{at, fixtures, is, param_event, ClapEvent, Direct, Res};
 use oscairn_engine_core::transport::{ClockSource, Transport};
 use std::collections::BTreeMap;
 
@@ -56,15 +56,7 @@ mod ids {
 }
 
 fn parameter(id: u32, value: f64, time: u32) -> ClapEvent {
-    let header = clap_event_header { size: size_of::<clap_event_param_value>() as u32, time, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_PARAM_VALUE, flags: 0 };
-    ClapEvent::from(&clap_event_param_value { header, param_id: id, cookie: std::ptr::null_mut(), note_id: -1, port_index: -1, channel: -1, key: -1, value })
-}
-fn at(mut e: ClapEvent, time: u32) -> ClapEvent {
-    e.header_mut().time = time;
-    e
-}
-fn is(e: &ClapEvent, kind: u16) -> bool {
-    e.header().space_id == CLAP_CORE_EVENT_SPACE_ID && e.header().type_ == kind
+    param_event(id, value, time)
 }
 fn value(d: &Direct, id: u32) -> f64 {
     d.0.parameter_value(id)

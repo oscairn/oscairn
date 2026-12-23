@@ -265,6 +265,23 @@ impl GraphRig {
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
+    /// A graph with an input port of `channels` (the hardware's) as well as the stereo main output.
+    pub fn with_input(rate: f64, block: u32, channels: u32) -> Res<GraphRig> {
+        use oscairn_engine_core::graph::Port;
+        let (graph, audio) = oscairn_engine_core::graph::Graph::with_layout(rate, block, vec![Port { id: 0, channels }], vec![Port { id: 0, channels: 2 }]).map_err(|r| r.0.to_owned())?;
+        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0) })
+    }
+    /// One block with `inputs` (the layout's input channels) and no events: whether it rendered, and the two channels.
+    pub fn block_in(&mut self, inputs: &[Vec<f32>]) -> (bool, Vec<f32>, Vec<f32>) {
+        let frames = inputs[0].len();
+        let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+        let now = self.transport.current();
+        let ins: Vec<*const f32> = inputs.iter().map(|c| c.as_ptr()).collect();
+        self.audio.begin_block();
+        let ok = self.audio.process_with_listener(&ins, &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), &[], None, None);
+        self.transport.advance(frames as u32);
+        (ok, l, r)
+    }
     /// As `block`, with `listener` told every node's incoming and emitted note events.
     pub fn block_listening(&mut self, frames: usize, events: &[oscairn_engine_core::Event], listener: &mut dyn oscairn_engine_core::graph::Listener) -> (bool, Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
@@ -331,4 +348,28 @@ impl Direct {
         };
         if ok { Ok(self.0.output_events().to_vec()) } else { Err("process refused the block".into()) }
     }
+}
+
+/// A CLAP parameter event for `id` at `time` in its block, for any note.
+pub fn param_event(id: u32, value: f64, time: u32) -> ClapEvent {
+    use clap_sys::events::{clap_event_header, clap_event_param_value, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE};
+    let header = clap_event_header { size: size_of::<clap_event_param_value>() as u32, time, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_PARAM_VALUE, flags: 0 };
+    ClapEvent::from(&clap_event_param_value { header, param_id: id, cookie: std::ptr::null_mut(), note_id: -1, port_index: -1, channel: -1, key: -1, value })
+}
+/// The event at `time` in its block instead.
+pub fn at(mut e: ClapEvent, time: u32) -> ClapEvent {
+    e.header_mut().time = time;
+    e
+}
+/// Whether it is a core event of `kind`.
+pub fn is(e: &ClapEvent, kind: u16) -> bool {
+    e.header().space_id == clap_sys::events::CLAP_CORE_EVENT_SPACE_ID && e.header().type_ == kind
+}
+/// A transport event of zeros whose only flag is "playing" (or none), as a host that fills nothing else in sends one.
+#[allow(unsafe_code)] // clap_event_transport is plain old data
+pub fn bare_transport(playing: bool) -> clap_sys::events::clap_event_transport {
+    // SAFETY: every field of a transport event is a number; all zeros is valid.
+    let mut t: clap_sys::events::clap_event_transport = unsafe { std::mem::zeroed() };
+    t.flags = if playing { clap_sys::events::CLAP_TRANSPORT_IS_PLAYING } else { 0 };
+    t
 }

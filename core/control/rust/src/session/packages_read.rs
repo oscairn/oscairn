@@ -927,15 +927,14 @@ impl Session {
 
     /// `Session::loadPerformanceFromLibrary` (`library.load`).
     pub fn load_performance_from_library(&mut self, id: &str, fresh: bool) -> Result<(), String> {
-        let mut l = open_library()?;
-        let path = l
+        let path = self
+            .library()?
             .find(id)
             .filter(|item| item.kind == "performance")
             .map(|item| item.path.clone())
             .ok_or_else(|| bad("no such Performance in the library"))?;
         self.load_performance(&path, fresh)?;
-        l.used(id)?;
-        Ok(())
+        self.library()?.used(id) // the listing library.query answers from
     }
 
     /// `Session::installedPackages` (`packages.installed`).

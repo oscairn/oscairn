@@ -18,6 +18,7 @@ use super::super::budget::Sharing;
 use super::super::parts::{bus_ways, split_paths, BUS_VISITS, RELEASE_SLOT, RETIRING_SLOT, SPLIT_VISITS};
 use super::super::export::{bundle_name, lexically_normal};
 use super::{bad, weakly_canonical, check_item_dependencies, check_info, item_dependency, item_load_notices, lv2_path, saved_item_dependencies, validate_tree, LockEntry, PerformanceInfo};
+use crate::files::info::{str, strings};
 use crate::json::{self, Value};
 use crate::rpc;
 use crate::transport::ClockSource;
@@ -907,24 +908,21 @@ pub(super) fn read_lock(d: &Value) -> Result<Vec<LockEntry>, String> {
 /// library.cpp's readInfo over the document already parsed.
 pub(super) fn read_info(d: &Value) -> Result<PerformanceInfo, String> {
     let info = d.member("info").filter(|i| matches!(i, Value::Object(_))).ok_or("no info block")?;
-    let s = |v: Option<&Value>| if let Some(Value::String(s)) = v { s.clone() } else { String::new() };
     let mut out = PerformanceInfo {
-        id: s(info.member("id")),
-        name: s(info.member("name")),
-        description: s(info.member("description")),
-        color: s(info.member("color")),
-        revision: s(info.member("revision")),
-        parent: s(info.member("parent")),
-        hash: s(info.member("hash")),
+        id: str(info.member("id"))?,
+        name: str(info.member("name"))?,
+        description: str(info.member("description"))?,
+        tags: strings(info.member("tags"))?,
+        color: str(info.member("color"))?,
+        revision: str(info.member("revision"))?,
+        parent: str(info.member("parent"))?,
+        hash: str(info.member("hash"))?,
         ..Default::default()
     };
-    if let Some(Value::Array(tags)) = info.member("tags") {
-        out.tags = tags.iter().map(|t| s(Some(t))).collect();
-    }
     if let Some(o) = info.member("origin").filter(|o| !matches!(o, Value::Null)) {
-        out.origin = super::Origin { library: s(o.member("library")), item: s(o.member("item")), hash: s(o.member("hash")) };
+        out.origin = super::Origin { library: str(o.member("library"))?, item: str(o.member("item"))?, hash: str(o.member("hash"))? };
     }
-    if out.id.len() > 64 || check_info(&out).is_err() {
+    if out.id.is_empty() || out.id.len() > 64 || check_info(&out).is_err() {
         return Err("invalid info".into());
     }
     Ok(out)

@@ -1985,7 +1985,15 @@ impl Session {
                     if !replace || bundle_digest(existing).ok().as_deref() == Some(build.sha256.as_str()) {
                         continue;
                     }
-                    // shortcut: check open Performance node host paths once Session exposes host descriptor paths.
+                    // Never under the open Performance, as plugins.remove refuses.
+                    let here = store_folder(&plugin.format, &plugin.id, &plugin.version)?.join(&this_platform);
+                    if build.platform == this_platform && self.plays_build(&crate::files::real_folder(&here)) {
+                        return Err(bad(format!(
+                            "the open Performance plays {} {}; remove it from the Performance or open another before replacing its build",
+                            plugin.name, plugin.version
+                        ))
+                        .into());
+                    }
                     replaced.insert((plugin.id.clone(), build.platform.clone()));
                 }
                 let what = format!("{} {} ({})", plugin.name, plugin.version, build.platform);

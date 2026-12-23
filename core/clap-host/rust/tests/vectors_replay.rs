@@ -1177,6 +1177,10 @@ fn target() -> String {
 /// Runs the child over the fixtures with `null_importance` (the voice fixture's draft 2 table with a null importance, taken as draft 1)
 /// and compares its transcript with the recording `file_suffix` names. A target with no recording is skipped, as the C++ driver was.
 fn replay(file_suffix: &str, null_importance: bool) {
+    if std::env::var_os("OSCAIRN_TEST_RECORDING").is_none() {
+        println!("skipped: no fixtures named (ctest clap-host-vectors-rust names them)");
+        return;
+    }
     let vectors = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../tests/vectors/{}{file_suffix}.vectors", target()));
     let Ok(file) = std::fs::read(&vectors) else {
         println!("skipped: no vectors for {} at {}", target(), vectors.display());

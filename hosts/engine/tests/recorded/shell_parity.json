@@ -377,6 +377,156 @@
    ]
   ]
  },
+ "keyboard and panel on linux": {
+  "end": 0,
+  "held": [
+   {
+    "keys": [
+     60,
+     64
+    ],
+    "source": 1
+   }
+  ],
+  "inputs": [
+   [
+    {
+     "kind": "usb",
+     "name": "FANTOM keys",
+     "port": 0,
+     "source": 1
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0x81",
+     "port": 0,
+     "source": 2
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xA1",
+     "port": 0,
+     "source": 3
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xB2",
+     "port": 0,
+     "source": 4
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xC8",
+     "port": 0,
+     "source": 5
+    },
+    {
+     "kind": "usb",
+     "name": "FANTOM MIDI 0xD8",
+     "port": 0,
+     "source": 6
+    }
+   ],
+   {
+    "inputs": [
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM keys",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0x81",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xA1",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xB2",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xC8",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     },
+     {
+      "automatic": true,
+      "chosen": [],
+      "ignored": false,
+      "name": "FANTOM MIDI 0xD8",
+      "playing": [],
+      "profiles": [],
+      "use": ""
+     }
+    ]
+   }
+  ],
+  "lamps": [
+   [
+    {
+     "sent": 1,
+     "supported": true,
+     "unknown": []
+    },
+    "0c0075008552481600000004"
+   ],
+   [
+    {
+     "sent": 0,
+     "supported": true,
+     "unknown": []
+    },
+    ""
+   ],
+   [
+    {
+     "sent": 3,
+     "supported": true,
+     "unknown": []
+    },
+    "0c0075008554080a000000040c00750085640814000000040c0075008574081e00000004"
+   ],
+   [
+    {
+     "sent": 1,
+     "supported": true,
+     "unknown": [
+      "nothing"
+     ]
+    },
+    "0c0075008553083c00000004"
+   ]
+  ],
+  "slider": [
+   1,
+   0.5039370078740157
+  ]
+ },
  "refusals": [
   [
    "--help",

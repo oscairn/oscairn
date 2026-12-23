@@ -85,5 +85,9 @@ with open(record, encoding="utf-8") as kept:
 assert cpp["budget"]["cpu"] == expected, (cpp, expected, profile_file)
 assert cpp["memory"]["alwaysAvailable"], cpp
 assert any(r["address"] == "https://packages.example.org" for r in cpp["repositories"]["repositories"]), cpp
+# What is kept for the system is the recorded 400 MiB, or more where the process holds more; the plugins' share is the rest.
+memory, was = now["memory"], cpp["memory"]
+assert memory["reserved"] >= was["reserved"] and now["budget"]["memory"] == memory["share"] == memory["device"] - memory["reserved"] - memory["margin"], now
+memory["reserved"], memory["share"], now["budget"]["memory"] = was["reserved"], was["share"], cpp["budget"]["memory"]
 assert now == cpp, (cpp, now, profile_file)
 print("ok: the engine sets the session up from the profile as the C++ one did:", json.dumps(now))

@@ -499,10 +499,14 @@ fn asset_package(file: &Path, id: &str, version: &str, from: &Path, license: &st
 
 /// A library's package of (kind, ID, name) items, each from the folder of its ID in `root`.
 fn library_package(file: &Path, id: &str, version: &str, root: &Path, items: &[(&str, &str, &str)]) {
+    signed_library_package(file, id, version, root, items, None);
+}
+
+fn signed_library_package(file: &Path, id: &str, version: &str, root: &Path, items: &[(&str, &str, &str)], key: Option<&Key>) {
     let folder = |kind: &str| if kind == "sound" { "Sounds" } else { "Performances" };
     let list: Vec<_> = items.iter().map(|(kind, item, name)| format!(r#"{{"kind":"{kind}","id":"{item}","name":"{name}","path":"{}/{item}"}}"#, folder(kind))).collect();
     let part = format!(r#""kind":"library","id":"{id}","version":"{version}","name":"{id}","items":[{}]"#, list.join(","));
-    package(file, id, &format!(r#","release":"{version}""#), "", &[(root, part)], None);
+    package(file, id, &format!(r#","release":"{version}""#), "", &[(root, part)], key);
 }
 
 fn sound_text(id: &str, name: &str, origin: &str) -> String {
@@ -907,6 +911,45 @@ fn an_asset_library_its_versions_and_who_needs_it() {
     assert!(tree.exists(), "a preview removes nothing");
     l.collect_assets(true).unwrap();
     assert!(!tree.exists() && !t.at("l/assets/store").join(sha256(b"table bytes, fixed")).exists(), "and its stored files go with it");
+}
+
+/// A library or asset library of an installed ID belongs to the key that installed it: another key's, and an older version, are refused.
+#[test]
+fn a_library_and_an_asset_library_are_owned_by_the_key_that_installed_them() {
+    let Some(t) = bench("owners") else { return };
+    let (mine, theirs) = (Key::from_seed(&[7; 32]), Key::from_seed(&[8; 32]));
+    put(&t.at("m-files/a.wt"), "owned table bytes");
+    let mut m = t.device("m");
+    let pack = |name: &str, version: &str, key: &Key| {
+        asset_package(&t.at(name), "org.example.owned", version, &t.at("m-files"), "MIT", Some(key));
+        t.file(name)
+    };
+    install(&mut m, &pack("Owned-1.0.olib", "1.0", &mine), false, false);
+    let other = refusal(&mut m, &pack("Taken-1.1.olib", "1.1", &theirs), false);
+    assert!(other.contains("another publisher") && t.at("m/AssetLibraries/org.example.owned/1.0").is_dir(), "another key's asset library of an installed ID is refused: {other}");
+    let older = install(&mut m, &pack("Owned-0.9.olib", "0.9", &mine), false, false);
+    assert!(older.notes.iter().any(|n| n.contains("the newer 1.0 here is kept")) && t.at("m/AssetLibraries/org.example.owned/1.0").is_dir() && !t.at("m/AssetLibraries/org.example.owned/0.9").exists(), "an older version leaves the newer: {older:?}");
+    install(&mut m, &pack("Owned-1.1.olib", "1.1", &mine), false, false);
+    assert!(t.at("m/AssetLibraries/org.example.owned/1.1").is_dir(), "the owner's newer version installs");
+
+    sound(&t.at("owners-files"), "n.sound", "Bass");
+    let lib = |name: &str, id: &str, key: Option<&Key>| {
+        // A version of its own, as a different key's package would have: the same version and files is one already here.
+        let version = if key.is_some_and(|k| k.public_key() == theirs.public_key()) { "2" } else { "1" };
+        signed_library_package(&t.at(name), id, version, &t.at("owners-files"), &[("sound", "n.sound", "Bass")], key);
+        t.file(name)
+    };
+    let mut o = t.device("owners");
+    install(&mut o, &lib("O-lib.olib", "org.example.lib", Some(&mine)), true, false);
+    assert!(t.at("owners/Libraries/org.example.lib").is_dir(), "a signed library installs");
+    let other = refusal(&mut o, &lib("O-other.olib", "org.example.lib", Some(&theirs)), true);
+    assert!(other.contains("another publisher"), "another key's library of an installed ID is refused: {other}");
+    install(&mut o, &lib("O-free.olib", "org.example.free", None), true, false);
+    let claimed = refusal(&mut o, &lib("O-claim.olib", "org.example.free", Some(&theirs)), true);
+    assert!(claimed.contains("installed here unsigned"), "a signed package does not take over an unsigned library unasked: {claimed}");
+    fs::create_dir_all(t.at("owners/Libraries/org.example.manual/Sounds")).unwrap();
+    let manual = refusal(&mut o, &lib("O-manual.olib", "org.example.manual", Some(&mine)), true);
+    assert!(manual.contains("installed here unsigned"), "a library here with no owner known is not claimed unasked: {manual}");
 }
 
 /// RFC 0009 step 4: no restriction on export. A library exported carries what its items use from installed libraries: the

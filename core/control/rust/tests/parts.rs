@@ -408,3 +408,44 @@ fn the_receive_switch_set_on_a_playing_part_takes_effect_at_once() -> Res {
     assert!(near(heard, 0.0), "set to take no sustain with the pedal down: its release lets go: {heard}");
     Ok(())
 }
+
+// The ports split of the test above with its plugin in a worker, where the engine forwards the taken ports: named once the split is
+// made, again after a lane is removed and added, and again to a worker killed and restarted, the routing the same after it.
+#[test]
+fn a_ports_split_in_a_worker_is_told_its_ports_again_after_a_restart() -> Res {
+    let Some([audio, fixture, worker]) = fixtures(["OSCAIRN_TEST_AUDIO", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
+    let _home = Home::new("parts-ports-worker")?;
+    place(&worker, 0);
+    let mut s = session(FRAMES)?;
+    let inst = s.add("Elements", &audio, PORTS)?;
+    let (a, b) = (s.add("Insertion A", &fixture, EFFECT)?, s.add("Insertion B", &fixture, EFFECT)?);
+    s.set_parameter(a, GAIN, 0.5)?;
+    s.set_parameter(b, GAIN, 0.25)?;
+    let part = s.add_part("Sampler", keyless(), None)?;
+    let split = s.add_split(part, 0, ChainPlace::default(), SplitKind::Ports, inst, 0)?;
+    s.insert_into_part(part, 0, a, ChainPlace { split, lane: 1 })?;
+    s.insert_into_part(part, 0, b, ChainPlace { split, lane: 2 })?;
+    s.commit()?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 4.0 + 0.5 + 0.5), "in a worker, the ports named: A and B through their lanes, main dry: {heard}");
+    s.remove_lane(part, split, 2)?;
+    s.commit()?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 4.0 + 2.0 + 0.5), "in a worker, B's lane removed: its element in main: {heard}");
+    assert_eq!(s.add_lane(part, split)?, 2, "added again");
+    s.insert_into_part(part, 0, b, ChainPlace { split, lane: 2 })?;
+    s.commit()?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 5.0), "in a worker, B's lane added again: {heard}");
+    kill_workers()?;
+    // The kill is heard (silence, or the old routing) before the restart is; until it is so, 30 s at most.
+    let (mut dipped, mut level) = (false, 5.0f32);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < end && !(dipped && near(level, 5.0)) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        level = block(&mut s, FRAMES)?.0[FRAMES - 1];
+        dipped = dipped || !near(level, 5.0);
+    }
+    assert!(dipped && near(level, 5.0), "the worker restarted, told its ports again: the same routing: {level}");
+    Ok(())
+}

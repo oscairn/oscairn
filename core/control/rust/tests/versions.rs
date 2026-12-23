@@ -711,3 +711,317 @@ fn crash_child_of_a_move() {
     let job = u64_of(result(&started).member("job"));
     assert_eq!(str_of(poll_until_done(&mut session, &mut rpc, job).member("state")), "done");
 }
+
+// ---- The independent review's cases (core/control/tests/moves_review.cpp), on the kick fixture at versions 1 and 2 ----
+
+const SYNTH: &str = "org.kick.test.synth";
+
+/// The fixtures at versions 1 and 2, the signer and the versions worker, or None where CMake did not build them.
+fn real() -> Option<[String; 4]> {
+    let var = |name: &str| std::env::var(name).ok().filter(|p| !p.is_empty());
+    let found = (var("OSCAIRN_TEST_FIXTURE_V1"), var("OSCAIRN_TEST_FIXTURE_V2"), var("OSCAIRN_TEST_SIGN"), var("OSCAIRN_VERSIONS_WORKER"));
+    let (Some(v1), Some(v2), Some(sign), Some(worker)) = found else {
+        eprintln!("version-move fixtures, signer or worker not set: skipped");
+        return None;
+    };
+    Some([v1, v2, sign, worker])
+}
+
+fn v1() -> PluginVersion {
+    PluginVersion { format: "clap".into(), id: SYNTH.into(), version: "1".into() }
+}
+
+/// A build of the synth at `version`, signed by `key`, packed with or without the claim to open version 1's state, installed.
+fn install_synth(s: &mut Session, home: &TempHome, [sign, fixture]: [&str; 2], key: &str, version: &str, claim: bool, trust: bool) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let folder = home.path.join(format!("build-{version}-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (build, archive) = (folder.join("Synth.clap"), folder.join("Synth.olib"));
+    std::fs::copy(fixture, &build).unwrap();
+    let (key_file, build_file) = (home.path.join(key).to_string_lossy().into_owned(), build.to_string_lossy().into_owned());
+    run_sign(sign, &["build".into(), key_file.clone(), "clap".into(), SYNTH.into(), version.into(), platform(), build_file.clone()]).unwrap();
+    let mut args: Vec<String> = ["plugin-package", "--license", "MIT", "--key"].map(String::from).into();
+    args.push(key_file);
+    if claim {
+        args.extend(["--opens-state-from".into(), SYNTH.into(), "1".into()]);
+    }
+    args.extend([archive.to_string_lossy().into_owned(), "clap".into(), SYNTH.into(), version.into(), "Synth".into(), format!("{}={build_file}", platform())]);
+    run_sign(sign, &args).unwrap();
+    s.install_archive(&archive.to_string_lossy(), false, &[], true, None).unwrap();
+    if trust {
+        for p in s.installed_plugins().unwrap() {
+            if p.version == version && !p.claim_key.is_empty() {
+                s.set_trusted_key(TrustedKey { id: String::new(), key: p.claim_key, name: "Author".into(), scope: vec!["plugins".into()], revoked: false }).unwrap();
+            }
+        }
+    }
+}
+
+/// A part playing version 1 at gain .8, saved as a Performance of the library.
+fn save_synth(s: &mut Session, name: &str) -> String {
+    let build = std::path::PathBuf::from(std::env::var_os("OSCAIRN_DATA_HOME").unwrap()).join("Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join(platform()).join("Synth.clap");
+    let mut t = Session::new(48_000.0, 128).unwrap();
+    let node = t.add("synth", build.to_str().unwrap(), SYNTH).unwrap();
+    let part = t.add_part(name, PartInput::default(), None).unwrap();
+    t.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    t.commit().unwrap();
+    t.set_parameter(node, 7, 0.8).unwrap();
+    t.service().unwrap();
+    let id = t.save_performance_to_library(name, true).unwrap();
+    drop(t);
+    s.library_rescan().unwrap();
+    id
+}
+
+fn wait(s: &mut Session, job: u64) -> oscairn_control::session::VersionJob {
+    for _ in 0..3000 {
+        let j = s.version_job(job).unwrap();
+        if j.state != "running" {
+            return j;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the job ends");
+}
+
+fn all() -> oscairn_control::session::VersionScope {
+    oscairn_control::session::VersionScope { all: true, ..Default::default() }
+}
+
+fn status(j: &oscairn_control::session::VersionJob, id: &str) -> String {
+    j.items.iter().find(|i| i.id == id).map_or("absent".into(), |i| if i.reason.is_empty() { i.status.clone() } else { format!("{} ({})", i.status, i.reason) })
+}
+
+fn item_path(s: &mut Session, id: &str) -> PathBuf {
+    PathBuf::from(&s.library_query(&LibraryQuery { id: id.into(), ..LibraryQuery::default() }).unwrap().items[0].item.path)
+}
+
+fn version_of(s: &mut Session, item: &str) -> &'static str {
+    let doc = std::fs::read_to_string(item_path(s, item).join("performance.json")).unwrap();
+    if doc.contains(r#""version":"2","pathHint""#) {
+        "2"
+    } else if doc.contains(r#""version":"1","pathHint""#) {
+        "1"
+    } else {
+        "?"
+    }
+}
+
+fn two_builds(tag: &str) -> Option<(TempHome, Session, [String; 4])> {
+    let [v1, v2, sign, worker] = real()?;
+    let home = TempHome::new(tag);
+    make_key(&home.path.join("author.key")).unwrap();
+    make_key(&home.path.join("other.key")).unwrap();
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    s.set_version_worker(worker.clone());
+    install_synth(&mut s, &home, [&sign, &v1], "author.key", "1", false, false);
+    Some((home, s, [v1, v2, sign, worker]))
+}
+
+#[test]
+fn a_claim_under_a_revoked_or_untrusted_key_is_not_honored() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("review-d1") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let key = s.installed_plugins().unwrap().into_iter().find(|p| p.version == "2").unwrap().claim_key;
+    assert!(!key.is_empty(), "the claim is kept");
+    let plan = |s: &mut Session| {
+        let job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+        wait(s, job)
+    };
+    assert!(plan(&mut s).claim.is_some(), "a claim under a trusted key is honored");
+    let trust = |s: &mut Session, scope: &str, revoked: bool| {
+        s.set_trusted_key(TrustedKey { id: String::new(), key: key.clone(), name: "author".into(), scope: vec![scope.into()], revoked }).unwrap();
+    };
+    trust(&mut s, "plugins", true);
+    assert!(plan(&mut s).claim.is_none(), "a claim signed by a revoked key is not honored");
+    trust(&mut s, "content", false);
+    assert!(plan(&mut s).claim.is_none(), "nor one whose key is not trusted for plugins");
+    let (b, c) = (save_synth(&mut s, "Beta"), save_synth(&mut s, "Gamma"));
+    let why = format!("{:?}", s.move_versions(v1(), "2".into(), vec![b, c], false).unwrap_err());
+    assert!(why.contains("does not say it opens"), "without a trusted claim, two items are refused: {why}");
+}
+
+#[test]
+fn another_keys_archive_of_a_build_does_not_replace_the_claim() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("review-d2") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, false);
+    // Another key signs the same build bytes and says nothing of version 1's state.
+    let folder = home.path.join("other-build");
+    std::fs::create_dir_all(&folder).unwrap();
+    let build = folder.join("Synth.clap");
+    std::fs::copy(&v2, &build).unwrap();
+    let (key, build_file, archive) = (home.path.join("other.key").to_string_lossy().into_owned(), build.to_string_lossy().into_owned(), folder.join("O.olib").to_string_lossy().into_owned());
+    run_sign(&sign, &["build".into(), key.clone(), "clap".into(), SYNTH.into(), "2".into(), platform(), build_file.clone()]).unwrap();
+    let args = ["plugin-package", "--license", "MIT", "--key", &key, "--opens-state-from", SYNTH, "0", &archive, "clap", SYNTH, "2", "Synth", &format!("{}={build_file}", platform())];
+    run_sign(&sign, &args.map(String::from)).unwrap();
+    s.install_archive(&archive, false, &[], true, None).unwrap();
+    let shown = |s: &mut Session| s.installed_plugins().unwrap().into_iter().find(|p| p.version == "2").unwrap();
+    assert_eq!(shown(&mut s).opens_state_from, "1", "another publisher's archive must not replace the recorded claim");
+    // A claim whose key signed no stored build (plugin.json edited, or its builds replaced since) is shown as none.
+    let json = home.path.join("Plugins/clap").join(plugin_folder_name(SYNTH, "2")).join("plugin.json");
+    std::fs::write(json, format!(r#"{{"format":"clap","id":"{SYNTH}","version":"2","name":"Synth","license":"MIT","opensStateFrom":"1","claimKey":"{}"}}"#, "a".repeat(64))).unwrap();
+    let p = shown(&mut s);
+    assert!(p.opens_state_from.is_empty() && p.claim_key.is_empty(), "plugins.list shows no claim under a key that signed no stored build: {}", p.claim_key);
+}
+
+#[test]
+fn a_move_that_cannot_record_itself_fails_and_a_later_job_can_start() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("review-d3") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let a = save_synth(&mut s, "Alpha");
+    let before = std::fs::read_to_string(item_path(&mut s, &a).join("performance.json")).unwrap();
+    std::fs::write(home.path.join("Moves"), "x").unwrap(); // Moves is a file, as a full disk would leave it
+    let started = s.move_versions(v1(), "2".into(), vec![a.clone()], false).unwrap();
+    let job = wait(&mut s, started);
+    assert!(job.state == "failed" && !job.error.is_empty(), "the job ends failed, saying why: {}", job.state);
+    assert!(std::fs::read_to_string(item_path(&mut s, &a).join("performance.json")).unwrap() == before && status(&job, &a).starts_with("refused"), "the item is as it was: {}", status(&job, &a));
+    std::fs::remove_file(home.path.join("Moves")).unwrap();
+    let planned = s.plan_version_move(v1(), "2".into(), all());
+    assert!(planned.is_ok(), "a later job can start: {:?}", planned.as_ref().err());
+    wait(&mut s, planned.unwrap());
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The move (or undo) of the one kept move, in `at` in a process of its own, ended at step `crash` of its journal (0: never) or held there
+/// `pause` (OSCAIRN_MOVE_PAUSE_AT); the child, not yet waited for.
+fn real_child(at: &Path, stage: &str, crash: u32, pause: u32) -> std::process::Child {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "crash_child_of_a_real_move"]).env("OSCAIRN_DATA_HOME", at).env("OSCAIRN_TEST_CRASH_STAGE", stage);
+    child.env("OSCAIRN_MOVE_CRASH_AT", crash.to_string()).env("OSCAIRN_MOVE_PAUSE_AT", pause.to_string());
+    child.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap()
+}
+
+/// Nothing by itself: real_child runs it.
+#[test]
+fn crash_child_of_a_real_move() {
+    let Ok(stage) = std::env::var("OSCAIRN_TEST_CRASH_STAGE") else { return };
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    s.set_version_worker(std::env::var("OSCAIRN_VERSIONS_WORKER").unwrap());
+    if stage == "undo" {
+        let id = s.version_moves()[0].move_id.clone();
+        s.undo_version_move(&id).unwrap();
+        return;
+    }
+    let items: Vec<String> = s.library_query(&LibraryQuery::default()).unwrap().items.into_iter().map(|i| i.item.id).collect();
+    let job = s.move_versions(v1(), "2".into(), items, false).unwrap();
+    wait(&mut s, job);
+}
+
+/// After a crash: every item in the library, at one version or the other, opening without a stand-in; each at version 2 named by the kept
+/// move, its old folder there; no copy or journal left half done.
+fn recovered(at: &Path, items: &[String], what: &str) {
+    std::env::set_var("OSCAIRN_DATA_HOME", at);
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    let moves = s.version_moves();
+    for e in std::fs::read_dir(at.join("Moves")).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(e.path()).unwrap().flatten() {
+            assert!(!f.file_name().to_string_lossy().ends_with(".new"), "{what}: a copy left beside the journal: {:?}", f.file_name());
+        }
+    }
+    for item in items {
+        let v = version_of(&mut s, item);
+        assert!(v == "1" || v == "2", "{what}: {item} is in the library at a version ({v})");
+        if v == "2" {
+            assert!(!moves.is_empty() && moves[0].items.contains(item) && at.join("Moves").join(&moves[0].move_id).join(item).is_dir(), "{what}: {item} moved and kept for undo");
+        }
+        s.load_performance_from_library(item, false).unwrap();
+        assert!(s.session_status().failures.is_empty(), "{what}: {item} opens");
+    }
+    if let Some(m) = moves.first() {
+        let journal = std::fs::read_to_string(at.join("Moves").join(&m.move_id).join("move.json")).unwrap();
+        assert!(journal.contains(r#""state":"done""#) && m.undoable, "{what}: the kept move is settled");
+    }
+}
+
+#[test]
+fn a_crash_at_each_step_of_a_move_of_two_items_and_its_undo_loses_neither() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("review-crash") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let items = vec![save_synth(&mut s, "Alpha"), save_synth(&mut s, "Beta")];
+    drop(s);
+    let base = home.path.clone();
+    let fresh = |name: &str, from: &Path| {
+        let to = std::env::temp_dir().join(format!("oscairn-review-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&to);
+        copy_tree(from, &to);
+        to
+    };
+    let code = |mut child: std::process::Child| child.wait().unwrap().code();
+    for step in 1..=10 {
+        let at = fresh(&format!("move-{step}"), &base);
+        assert_eq!(code(real_child(&at, "move", step, 0)), Some(if step <= 9 { 86 } else { 0 }), "the move's child ends at step {step}");
+        recovered(&at, &items, &format!("move, crash at step {step}"));
+        let _ = std::fs::remove_dir_all(at);
+    }
+    let moved = fresh("moved", &base);
+    assert_eq!(code(real_child(&moved, "move", 0, 0)), Some(0), "a whole move");
+    for step in 1..=6 {
+        let at = fresh(&format!("undo-{step}"), &moved);
+        assert_eq!(code(real_child(&at, "undo", step, 0)), Some(if step <= 5 { 86 } else { 0 }), "the undo's child ends at step {step}");
+        recovered(&at, &items, &format!("undo, crash at step {step}"));
+        let _ = std::fs::remove_dir_all(at);
+    }
+
+    // A second process starts while the first is mid-move (held 4 s after its first item went aside): it leaves the move alone,
+    // and the move completes with every item moved and kept.
+    let at = fresh("two-processes", &base);
+    let child = real_child(&at, "move", 0, 5);
+    let swapping = || {
+        std::fs::read_dir(at.join("Moves")).into_iter().flatten().flatten().any(|m| std::fs::read_to_string(m.path().join("move.json")).is_ok_and(|j| j.contains(r#""state":"swapping""#)))
+    };
+    for _ in 0..600 {
+        if swapping() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(swapping(), "the first process is mid-move");
+    std::thread::sleep(Duration::from_millis(300)); // past its first rename, into the pause
+    std::env::set_var("OSCAIRN_DATA_HOME", &at);
+    drop(Session::new(48_000.0, 128).unwrap()); // starts, and must not settle the live move
+    assert_eq!(code(child), Some(0), "the first process completes its move");
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    let moves = s.version_moves();
+    assert!(moves.len() == 1 && moves[0].items.len() == 2, "the move is kept whole");
+    for item in &items {
+        assert!(version_of(&mut s, item) == "2" && at.join("Moves").join(&moves[0].move_id).join(item).is_dir(), "{item} moved and kept, though another process started meanwhile");
+    }
+    drop(s);
+
+    // Forget refuses an undo cut short; a journal without its state is unreadable, not "done with nothing".
+    let at = fresh("forget", &moved);
+    std::env::set_var("OSCAIRN_DATA_HOME", &at);
+    let mut s = Session::new(48_000.0, 128).unwrap();
+    let move_id = s.version_moves()[0].move_id.clone();
+    let journal = at.join("Moves").join(&move_id).join("move.json");
+    let bytes = std::fs::read_to_string(&journal).unwrap();
+    assert!(bytes.contains(r#""undoing":[]"#) && bytes.contains(r#""state":"done","#), "the journal as written: {bytes}");
+    std::fs::write(&journal, bytes.replacen(r#""undoing":[]"#, &format!(r#""undoing":["{}"]"#, items[0]), 1)).unwrap();
+    let why = format!("{:?}", s.forget_version_move(&move_id).unwrap_err());
+    assert!(why.contains("not settled") && at.join("Moves").join(&move_id).join(&items[0]).is_dir(), "forget refuses an undo cut short, keeping the folders: {why}");
+    std::fs::write(&journal, bytes.replacen(r#""state":"done","#, "", 1)).unwrap();
+    assert!(s.version_moves().is_empty() && s.forget_version_move(&move_id).is_err() && at.join("Moves").join(&move_id).join(&items[0]).is_dir(), "a journal without its state is not read as done");
+    std::fs::write(&journal, &bytes).unwrap();
+    // A move's folder with only copies (cut short before its journal, by an older build) goes at a start; one holding more stays.
+    std::fs::create_dir_all(at.join("Moves/2026-11-28-copies/x.new/nodes")).unwrap();
+    std::fs::create_dir_all(at.join("Moves/2026-11-28-other/x.new")).unwrap();
+    std::fs::create_dir_all(at.join("Moves/2026-11-28-other/someone-else")).unwrap();
+    drop(Session::new(48_000.0, 128).unwrap());
+    let cleaned = !at.join("Moves/2026-11-28-copies").exists() && at.join("Moves/2026-11-28-other/someone-else").is_dir();
+    for name in ["moved", "two-processes", "forget"] {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("oscairn-review-{name}-{}", std::process::id())));
+    }
+    assert!(cleaned, "a folder of copies only is cleaned, one with anything else kept");
+}

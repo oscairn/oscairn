@@ -164,8 +164,9 @@ add_test(NAME engine-controller-ports COMMAND oscairn_controller_ports_test)
 # audio-device's and the core's builds fetched: its Cargo.lock names no others. It builds the control crate
 # with them.
 # OSCAIRN_TEST_PLUGINS: the plugins folder of this build, the startup Performance's synth for the tests that listen (tests/audio_host_sound.rs,
-# audio_host_rt.rs); audio-rust-workers runs the listening ones again with every plugin in a worker (device_selection_test's WORKER).
-add_test(NAME audio-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --locked --offline
+# audio_host_rt.rs); OSCAIRN_TEST_MEMORY: the fixture plugin of tests/panel_chain.rs (the FANTOM-0's panel reader into a Session); audio-rust-workers runs the listening ones again with every plugin in a worker (device_selection_test's WORKER).
+add_test(NAME audio-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer>
+    OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal> ${SAMPLEPACK_CARGO} test --locked --offline
     $<$<BOOL:${OSCAIRN_ROLAND_FANTOM0}>:--features=roland-fantom0>
     --target-dir "${CMAKE_CURRENT_BINARY_DIR}/audio-rust-target" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/rust COMMAND_EXPAND_LISTS)
 set_tests_properties(audio-rust PROPERTIES TIMEOUT 900)

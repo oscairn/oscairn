@@ -209,6 +209,12 @@ fn the_real_session_plays_the_surface_and_gives_the_level_back_to_the_controller
     play(&mut surfaces, &mut session, 5, &[0xe0, 0x00, 0x40]);
     assert!((session.parts()[0].level - 8192.0 / 16383.0).abs() < 0.01, "the first fader sets the first part's level: {}", session.parts()[0].level);
     assert_eq!(knobs.borrow().iter().filter(|m| m.as_slice() == [0xb0, 20, 64]).count(), 1, "the level goes back to the controller's fader, once: {:?}", knobs.borrow());
+    // Half a second on, the controller's fader follows the Session's own level, not what it last sent.
+    let part = session.parts()[0].id;
+    session.set_part_level(part, 0.25, false)?;
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    play(&mut surfaces, &mut session, 5, &[]);
+    assert_eq!(knobs.borrow().last().map(Vec::as_slice), Some(&[0xb0, 20, 32][..]), "the Session's level goes to the controller's fader: {:?}", knobs.borrow());
     play(&mut surfaces, &mut session, 5, &[0x90, 0x10, 127]);
     assert!(session.parts()[0].mute, "Mute on the first strip mutes it");
     play(&mut surfaces, &mut session, 5, &[0x90, 0x08, 127]);

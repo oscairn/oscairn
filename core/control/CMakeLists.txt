@@ -404,6 +404,9 @@ if(NOT CMAKE_CROSSCOMPILING)
                 list(APPEND control_rust_env "OSCAIRN_TEST_LV2_SAMPLER=${PROJECT_BINARY_DIR}/core/lv2-host/tests/upstream sampler.lv2") # for sound_assets.rs
             endif()
         endif()
+        # The workers that lie, stall or hold back voices and the SysEx echo, for worker_hostile.rs, graph_miss.rs and graph_voices.rs.
+        list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_WORKER=$<TARGET_FILE:oscairn-protocol-hostile-worker> OSCAIRN_TEST_SYSEX=$<TARGET_FILE:oscairn-sysex-fixture>
+            OSCAIRN_TEST_STALLING_WORKER=$<TARGET_FILE:oscairn-stalling-worker> OSCAIRN_TEST_VOICE_HOSTILE_WORKER=$<TARGET_FILE:oscairn-hostile-worker>)
         list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture> OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>>
             OSCAIRN_TEST_SPLITTERS=$<TARGET_FILE:oscairn_splitters> OSCAIRN_TEST_TRANSPOSE=$<TARGET_FILE:oscairn_transpose> OSCAIRN_TEST_AUDIO=$<TARGET_FILE:oscairn-audio-fixture>
             OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo> OSCAIRN_TEST_NOTE_CRASH=$<TARGET_FILE:kick-clap-fixture-note_crash>)

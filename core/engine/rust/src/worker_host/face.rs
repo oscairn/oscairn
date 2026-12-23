@@ -524,6 +524,10 @@ impl WorkerPlugin {
     pub fn parameter_text(&self, id: u32, value: f64) -> Vec<u8> {
         self.node.parameter_text(id, value).unwrap_or_default()
     }
+    /// parameter_text with the failure of the request, as its caller's exception was.
+    pub fn try_parameter_text(&self, id: u32, value: f64) -> Result<Vec<u8>, Failure> {
+        self.node.parameter_text(id, value).map_err(failure)
+    }
     pub fn set_parameter(&self, id: u32, value: f64) -> bool {
         self.node.set_parameter(id, value)
     }

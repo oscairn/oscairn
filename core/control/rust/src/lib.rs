@@ -3,7 +3,7 @@
 //! checked against it on the control transcripts (core/control/tests/replay.py).
 
 #[cfg(unix)]
-mod asset_store;
+pub mod asset_store; // its answer and table, for the tests that lend a worker the store
 pub mod capi;
 pub mod files;
 /// JSON as the C++ reads it, shared with the layout reader (core/layout/rust).

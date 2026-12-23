@@ -22,13 +22,8 @@ use std::time::Duration;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered on this system (tests/recorded/panel_reader-macos.txt or -linux.txt, core/test-support/recorded.rs); it is built and asked only
-/// with OSCAIRN_ORACLE set.
-static CPP: recorded::Recorded = recorded::Recorded::new(if cfg!(target_os = "macos") {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader-macos.txt")
-} else {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader-linux.txt")
-});
+/// What the C++ answered (tests/recorded/panel_reader.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_reader.txt"));
 
 /// The oracle, built once: the C++ PanelReader reading a pipe or serving a stand-in holder.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {

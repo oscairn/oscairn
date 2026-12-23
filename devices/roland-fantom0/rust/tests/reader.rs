@@ -172,13 +172,8 @@ impl Pty {
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered on this system (tests/recorded/reader-macos.txt or -linux.txt, core/test-support/recorded.rs); it is built and asked only
-/// with OSCAIRN_ORACLE set.
-static CPP: recorded::Recorded = recorded::Recorded::new(if cfg!(target_os = "macos") {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/reader-macos.txt")
-} else {
-    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/reader-linux.txt")
-});
+/// What the C++ answered (tests/recorded/reader.txt, core/test-support/recorded.rs); it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/reader.txt"));
 
 /// The oracle, built once: the real C++ reader on a pty, reading commands and records from stdin.
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {

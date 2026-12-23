@@ -118,6 +118,25 @@ mod tests {
         assert_eq!(plain_path(r"\\server\share\a.clap"), r"\\server\share\a.clap");
     }
 
+    // A write that cannot finish reports it and leaves neither a temporary file nor a changed target.
+    #[test]
+    fn a_write_that_cannot_finish_fails_and_leaves_the_file_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("oscairn-write-failure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("state.json");
+        write_atomically(&file, "old").unwrap();
+        // The target is a folder, so the move over it fails after the temporary file was written.
+        let blocked = folder.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert_eq!(write_atomically(&blocked, "new").unwrap_err(), format!("cannot write {}", blocked.display()));
+        assert!(!folder.join(".blocked.tmp").exists(), "the temporary file is removed");
+        // A parent that is a file cannot hold the file at all.
+        assert!(write_atomically_bytes(&file.join("inner"), b"x").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn a_build_is_placed_in_its_real_folder_only() {
         let folder = PathBuf::from("a").join("Plugins");

@@ -400,6 +400,13 @@ if(NOT CMAKE_CROSSCOMPILING)
         endif()
         list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture>
             OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>> OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo>)
+        # Fixtures the graph_*.rs tests of the engine's own checks load (tests/graph_*.rs); a name where its target exists.
+        foreach(fixture FOLLOWER:oscairn-follower-fixture)
+            string(REPLACE ":" ";" fixture ${fixture})
+            list(GET fixture 0 fixture_name)
+            list(GET fixture 1 fixture_target)
+            list(APPEND control_rust_env OSCAIRN_TEST_${fixture_name}=$<$<TARGET_EXISTS:${fixture_target}>:$<TARGET_FILE:${fixture_target}>>)
+        endforeach()
     endif()
     # Every test program, past one that fails: one CI run shows them all.
     add_test(NAME control-rust COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")

@@ -265,4 +265,70 @@ impl GraphRig {
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
+    /// As `block`, with `listener` told every node's incoming and emitted note events.
+    pub fn block_listening(&mut self, frames: usize, events: &[oscairn_engine_core::Event], listener: &mut dyn oscairn_engine_core::graph::Listener) -> (bool, Vec<f32>, Vec<f32>) {
+        let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+        let now = self.transport.current();
+        self.audio.begin_block();
+        let ok = self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None, Some(listener));
+        self.transport.advance(frames as u32);
+        (ok, l, r)
+    }
+    /// `blocks` blocks of `frames` with `events` in the first: the left channel of all of them.
+    pub fn play(&mut self, frames: usize, blocks: usize, events: &[oscairn_engine_core::Event]) -> Vec<f32> {
+        let mut out = Vec::new();
+        for b in 0..blocks {
+            let (ok, l, _) = self.block(frames, if b == 0 { events } else { &[] });
+            assert!(ok, "a block renders");
+            out.extend(l);
+        }
+        out
+    }
+    /// The plugin `path` (`id`, or the first) as the one node between the input and the output: the input's notes in through
+    /// `zones`, its stereo pair out, committed.
+    pub fn plug(&mut self, path: &str, id: &str, zones: &[oscairn_engine_core::graph::Zone]) -> Res<u32> {
+        use oscairn_engine_core::graph::{Connection, GRAPH_INPUT, GRAPH_OUTPUT};
+        let n = self.graph.add(path, id)?;
+        self.graph.connect_notes(GRAPH_INPUT, n, zones).map_err(|r| r.0.to_owned())?;
+        self.graph.connect_audio(&Connection { from: (n, 0, 0), to: (GRAPH_OUTPUT, 0, 0), channels: 2, gain: 1.0, live: [0; 4] }).map_err(|r| r.0.to_owned())?;
+        self.graph.commit(true).map_err(|r| r.0.to_owned())?;
+        Ok(n)
+    }
+    /// A node's host.
+    pub fn host(&self, node: u32) -> std::sync::Arc<oscairn_engine_core::pool::Host> {
+        self.graph.node(node).expect("the node is in the graph").host.clone()
+    }
+}
+
+/// A plugin driven by itself, with no graph around it, as core/engine/tests' `loaded` plugins were: the events it is handed
+/// at their times, the transport, and the events it sends out.
+pub struct Direct(pub oscairn_engine_core::plugin::Plugin);
+pub type ClapEvent = oscairn_clap_host::event::Event;
+impl Direct {
+    pub fn load(path: &str, id: &str, rate: f64, frames: u32) -> Res<Direct> {
+        oscairn_engine_core::plugin::Plugin::load(path, id, rate, frames, false, 0, None).map(Direct).map_err(|f| f.message)
+    }
+    /// One block of `frames` with no audio, `events` in at their own times: the events it put out.
+    pub fn process(&self, frames: u32, events: &[ClapEvent], transport: Option<&clap_sys::events::clap_event_transport>) -> Res<Vec<ClapEvent>> {
+        self.process_audio(frames, &[], &mut [], events, transport)
+    }
+    /// As `process`, with `inputs` handed (each `frames` long) and the plugin's audio written to `outputs`.
+    #[allow(unsafe_code)] // the plugin's process takes pointers
+    pub fn process_audio(
+        &self,
+        frames: u32,
+        inputs: &[Vec<f32>],
+        outputs: &mut [Vec<f32>],
+        events: &[ClapEvent],
+        transport: Option<&clap_sys::events::clap_event_transport>,
+    ) -> Res<Vec<ClapEvent>> {
+        let ins: Vec<*const f32> = inputs.iter().map(|c| c.as_ptr()).collect();
+        let outs: Vec<*mut f32> = outputs.iter_mut().map(|c| c.as_mut_ptr()).collect();
+        // SAFETY: this thread is the plugin's one audio thread; every channel is at least `frames` long and the events and the
+        // transport outlive the call.
+        let ok = unsafe {
+            self.0.process(ins.as_ptr(), ins.len() as u32, outs.as_ptr(), outs.len() as u32, frames, events.as_ptr(), events.len() as u32, transport.map_or(std::ptr::null(), std::ptr::from_ref))
+        };
+        if ok { Ok(self.0.output_events().to_vec()) } else { Err("process refused the block".into()) }
+    }
 }

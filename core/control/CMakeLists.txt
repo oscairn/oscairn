@@ -553,9 +553,9 @@ if(TARGET oscairn-app-fixtures)
     add_dependencies(oscairn-replay oscairn-app-fixtures)
     add_dependencies(oscairn_control_rust oscairn-app-fixtures)
 endif()
-# versions.rs and plugin_check.rs look for these beside the fixtures they are given.
+# versions.rs, plugin_check.rs, archives.rs and sound_assets.rs look for these beside the fixtures they are given.
 if(TARGET oscairn_control_rust)
-    foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2 samplepack_cli)
+    foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2 samplepack_cli oscairn_basic_synth oscairn_splitters oscairn-test-sampler)
         if(TARGET ${fixture})
             add_dependencies(oscairn_control_rust ${fixture})
         endif()

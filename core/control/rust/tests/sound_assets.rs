@@ -5,7 +5,7 @@
 //! The C++ test did this with the LV2 eg-sampler (its sample property is in the LV2 test below, which needs that plugin);
 //! here the shipped test sampler plays the same file. Typed property encoding is in src/rpc/properties.rs.
 #![cfg(unix)]
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod common;
 use common::*;
 use oscairn_control::session::{GRAPH_INPUT, GRAPH_OUTPUT};

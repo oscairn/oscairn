@@ -379,6 +379,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::unwrap_used)]
     fn a_handler_is_one_oscairn_has_and_keeps_one_type_stored_by_content() {
         let head = r#"{"format":"oscairn.type","version":1,"id":"com.example.other","name":"Other","plural":"Others","folder":"Items/com.example.other","fields":[],"#;
         let with = |recognize: &str, handler: &str| format!(r#"{head}"recognize":{{"extensions":[{recognize}]}},"storage":"content","identity":"content","handler":"{handler}"}}"#);

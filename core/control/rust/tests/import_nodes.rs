@@ -237,6 +237,7 @@ fn a_whole_import_sounds_as_the_performance_opened_and_a_held_note_plays_on() ->
 }
 
 #[test]
+#[allow(clippy::indexing_slicing)]
 fn into_a_performance_that_shares_its_names_the_scenes_keep_the_arriving_parts_and_controls_follow_them() -> Res {
     let Some([fixture, delay]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_EFFECT"]) else { return Ok(()) };
     let home = Home::new("import-names")?;

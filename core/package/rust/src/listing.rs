@@ -209,6 +209,7 @@ mod tests {
 
     /// The old zip-entry limits, as a listing has them: more than 65,536 files, 64 MiB of names, a path of about 610 bytes.
     #[test]
+    #[allow(clippy::unwrap_used)]
     fn a_listing_of_seventy_thousand_files_is_read_and_one_of_over_64_mib_of_names_is_not() {
         assert_eq!(Listing::parse(&listed(70_000, |i| format!("Assets/{i}"))).unwrap().files.len(), 70_000);
         // 250 + 242 bytes of folder and name: 135,000 of them are past 64 MiB, well under the 1,048,576 files.

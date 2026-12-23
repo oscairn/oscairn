@@ -69,7 +69,7 @@ fn an_archives_install_takes_bounded_memory() {
         r#"{{"format":"oscairn.package","version":4,"id":"big","name":"big","release":"1.0.0","plugins":[],"parts":[{{"role":"required","listing":{{"sha256":"{:064}","size":1}},"installed":1,"kind":"library","id":"big","version":"1.0.0","name":"big","items":[]}}]}}"#,
         1
     );
-    write(&archive, &Manifest::parse(text.as_bytes()).unwrap(), &[stage.clone()], None).unwrap();
+    write(&archive, &Manifest::parse(text.as_bytes()).unwrap(), std::slice::from_ref(&stage), None).unwrap();
     fs::remove_dir_all(&stage).unwrap();
 
     std::env::set_var("OSCAIRN_RELIABILITY", "instrument");

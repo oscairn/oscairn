@@ -370,6 +370,35 @@ impl GraphRig {
         }
     }
 }
+/// A context's importance report: the voices it has and the least important of them, first to go first, each as its tier,
+/// level in dB and whether it was just struck.
+pub struct Listed {
+    pub voices: u32,
+    pub least: Vec<(u8, f32, bool)>,
+}
+impl GraphRig {
+    /// `node`'s importance report (oscairn.voice-budget draft 2), one entry for each context it lists.
+    #[allow(unsafe_code)] // the report's pointer, which the host keeps until the next block
+    pub fn importance(&self, node: u32) -> Vec<Listed> {
+        let Some(h) = self.graph.node(node) else { return Vec::new() };
+        let (lists, n) = h.host.importance_report();
+        if lists.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: n entries the host's report holds, read before the next block.
+        let all = unsafe { std::slice::from_raw_parts(lists, n as usize) };
+        all.iter().map(|l| Listed { voices: u32::from(l.voices), least: l.least[..usize::from(l.count).min(l.least.len())].iter().map(|e| (e.tier, e.level_db, e.flags & 1 != 0)).collect() }).collect()
+    }
+    /// `node`'s voice report: its voices, its cost and each note it lists as (key, voices, loudness).
+    #[allow(unsafe_code)] // the report's pointer, which the host keeps until the next block
+    pub fn voice_report(&self, node: u32) -> (u32, f64, Vec<(i16, u32, f32)>) {
+        let Some(h) = self.graph.node(node) else { return (0, 0.0, Vec::new()) };
+        let (voices, cost, notes, count) = h.host.voice_report();
+        // SAFETY: count entries the host's report holds, read before the next block.
+        let list = if notes.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(notes, count as usize) } };
+        (voices, cost, list.iter().map(|n| (n.key, n.voices, n.loudness)).collect())
+    }
+}
 /// What `GraphRig::play` leaves a callback after each block.
 #[derive(Clone, Copy)]
 pub enum Left {

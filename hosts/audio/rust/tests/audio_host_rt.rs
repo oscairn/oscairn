@@ -51,8 +51,13 @@ fn render(backend: &NullBackend, blocks: u32) {
     COUNTING.with(|c| c.set(false));
 }
 
+/// The counter is the process's, so one test counts at a time.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_callback_allocates_nothing() -> Result<(), String> {
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    CALLS.store(0, Relaxed);
     let home = std::env::temp_dir().join(format!("oscairn-audio-host-rt-{}", std::process::id()));
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     std::env::set_var("OSCAIRN_DATA_HOME", &home);
@@ -89,8 +94,64 @@ fn the_callback_allocates_nothing() -> Result<(), String> {
             engine.with_session(|s| s.set_audio(&rate)).map_err(|e| e.to_string())?;
         }
     }
+    // The clock goes out when it is due, by the wall clock: the blocks above took a few milliseconds.
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    engine.run(|| std::time::Instant::now() >= until, |_| {});
     assert!(!backend.sent().is_empty() && engine.with_session(|s| s.session_status()).midi_event_drops > 0, "the paths meant were taken");
     assert_eq!(CALLS.load(Relaxed), 0, "allocations and frees in the callback");
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+/// callback_allocation_test: the startup Performance's synth sounding, the transport running and an audio input to hand over,
+/// 4000 blocks of 128 frames; with OSCAIRN_TEST_PLUGINS, the build's plugins folder (ctest audio-rust sets it), else skipped.
+#[test]
+fn the_callback_allocates_nothing_with_notes_the_transport_and_an_input() -> Result<(), String> {
+    let Some(plugins) = std::env::var_os("OSCAIRN_TEST_PLUGINS").filter(|p| !p.is_empty()) else {
+        eprintln!("OSCAIRN_TEST_PLUGINS not set: skipped");
+        return Ok(());
+    };
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    CALLS.store(0, Relaxed);
+    let home = std::env::temp_dir().join(format!("oscairn-audio-host-rt-input-{}", std::process::id()));
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    std::env::set_var("OSCAIRN_DATA_HOME", &home);
+    std::env::set_var("OSCAIRN_CONFIG_HOME", &home);
+    let device = |name: &str| Device { name: name.into(), rates: vec![48000.0], sizes: vec![128], channels: 2 };
+    let backend = NullBackend::new(vec![device("Test")], vec![device("Test in")], false);
+    let mut config = AudioConfiguration::default();
+    config.set_option("--audio-inputs", "0,1").map_err(|e| e.message())?; // the callback has an input to hand over too
+    let mut engine = AudioEngine::new(config, None, Some(Backend::Null(backend.clone())), |rate, frames, layout| {
+        let ports = |ports: &[oscairn_audio_host::channel_map::AudioPort]| ports.iter().map(|p| Port { id: p.id, channels: p.channels }).collect();
+        let names = layout.outputs.iter().map(|p| p.name.clone()).collect();
+        Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names, std::path::Path::new(&plugins))
+    })?;
+    engine.run(|| true, |_| {}); // no tick yet
+    let mut stream = backend.playing().ok_or("no stream is playing")?;
+    assert_eq!(stream.info().input_channels, 2, "the device has the input");
+    for request in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"transport.set","params":{"tempo":120,"playing":true}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"notes.send","params":{"on":true,"key":60,"velocity":0.8}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"notes.send","params":{"on":true,"key":64,"velocity":0.8}}"#,
+    ] {
+        let reply = engine.with_session(|s| JsonRpc::new().dispatch(s, request.as_bytes())).unwrap_or_default();
+        assert!(!reply.contains("\"error\""), "{reply}");
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(20);
+    engine.run(|| std::time::Instant::now() >= until, |_| {}); // the control thread's side of it done
+    for _ in 0..20 {
+        stream.render(); // warmed up
+    }
+    let mut peak = 0.0f32;
+    COUNTING.with(|c| c.set(true));
+    for _ in 0..4000 {
+        peak = stream.render().iter().fold(peak, |most, x| most.max(x.abs()));
+    }
+    COUNTING.with(|c| c.set(false));
+    assert!(peak >= 0.01, "nothing sounded (peak {peak}), so the callback was not exercised");
+    assert_eq!(CALLS.load(Relaxed), 0, "allocations and frees in the callback");
+    drop(stream);
     drop(engine);
     let _ = std::fs::remove_dir_all(&home);
     Ok(())

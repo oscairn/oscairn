@@ -5,11 +5,12 @@
 //! process's.
 mod common;
 use common::*;
-use oscairn_control::session::{ChainPlace, InputKind, MacroTarget, PartInput, SplitKind, Wire, GRAPH_OUTPUT};
+use oscairn_control::session::{ChainPlace, DeviceRule, EndpointKind, InputKind, MidiEndpoint, DEVICE_MATCHES, DEVICE_RULE_KINDS, MacroTarget, PartInput, SplitKind, Wire, GRAPH_OUTPUT};
 
 const GAIN: u32 = 7;
 const PORTS: &str = "org.oscairn.test.element-ports";
 const SYNTH: &str = "org.kick.test.synth";
+const MIDI: &str = "org.kick.test.midi";
 const EFFECT: &str = "org.kick.test.effect";
 
 fn near(a: f32, b: f64) -> bool {
@@ -246,5 +247,164 @@ fn a_solo_undone_saves_the_same_performance() -> Res {
     }
     assert!(same && energy > 0.0, "and the two play the same");
     assert!(live, "as the Session that saved them");
+    Ok(())
+}
+
+// How the pedals of two devices reach parts (the MIDI fixture sustains as an instrument does): the panel (the built-in source) and a
+// second keyboard, "Upper", which the Piano part alone plays from.
+const SUSTAIN_NONE: u8 = 1; // the sustain pedal's two bits: RECEIVE_NAMES' "none"
+const SUSTAIN_OWN: u8 = 2;
+struct TwoKeyboards {
+    s: Rig,
+}
+impl TwoKeyboards {
+    fn new(fixture: &str, upper_from: u8) -> Res<Self> {
+        let mut s = session(FRAMES)?;
+        s.set_midi_inputs(vec![MidiEndpoint { kind: EndpointKind::Usb, source: 2, name: "Upper".into(), port: 2 }]);
+        let (a, b) = (s.add("a", fixture, MIDI)?, s.add("b", fixture, MIDI)?);
+        s.set_parameter(a, GAIN, 0.5)?;
+        s.set_parameter(b, GAIN, 0.25)?;
+        let rule = |kind: &str, matching: &str, pattern: &str| {
+            let mut r = DeviceRule::default();
+            r.kind = DEVICE_RULE_KINDS.iter().position(|k| *k == kind).unwrap_or_default();
+            r.matching = DEVICE_MATCHES.iter().position(|m| *m == matching).unwrap_or_default();
+            r.pattern = pattern.into();
+            r
+        };
+        let from_upper = PartInput { devices: vec![rule("usbNamed", "contains", "Upper")], pedals: upper_from, ..PartInput::default() };
+        let upper = s.add_part("Piano", from_upper, None)?;
+        s.insert_into_part(upper, 0, a, ChainPlace::default())?;
+        let from_panel = PartInput { devices: vec![rule("builtIn", "equals", "")], ..PartInput::default() };
+        let lower = s.add_part("Pad", from_panel, None)?;
+        s.insert_into_part(lower, 0, b, ChainPlace::default())?;
+        s.commit()?;
+        Ok(TwoKeyboards { s })
+    }
+    fn play(&mut self, key: i32, input: &str) -> Res<f32> {
+        self.s.note_from(true, key, 1.0, 0, input)?;
+        tail(&mut self.s)?;
+        self.s.note_from(false, key, 0.0, 0, input)?;
+        Ok(tail(&mut self.s)?.0)
+    }
+    fn settle(&mut self) -> Res<f32> {
+        Ok(tail(&mut self.s)?.0)
+    }
+}
+
+#[test]
+fn the_panels_pedal_holds_a_part_playing_from_another_keyboard() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("parts-pedal-other")?;
+    place("", 0);
+    let mut k = TwoKeyboards::new(&fixture, 0)?;
+    k.s.controller(64, 127, 0)?;
+    let heard = k.play(60, "Upper")?;
+    assert!(near(heard, 0.5), "the panel's pedal holds a part playing only from the second keyboard: {heard}");
+    k.s.controller(64, 0, 0)?;
+    let heard = k.settle()?;
+    assert!(near(heard, 0.0), "and lets it go: {heard}");
+    Ok(())
+}
+
+#[test]
+fn a_part_with_its_own_pedals_only_is_not_held_by_the_panels() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("parts-pedal-own")?;
+    place("", 0);
+    let mut k = TwoKeyboards::new(&fixture, SUSTAIN_OWN)?;
+    k.s.controller(64, 127, 0)?;
+    let heard = k.play(60, "Upper")?;
+    assert!(near(heard, 0.0), "with its own devices' pedals only, the panel's pedal does not hold it: {heard}");
+    k.s.controller_from(64, 127, 0, "Upper")?;
+    let heard = k.play(62, "Upper")?;
+    assert!(near(heard, 0.5), "the second keyboard's own pedal does: {heard}");
+    Ok(())
+}
+
+#[test]
+fn two_pedals_down_hold_until_both_are_up() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("parts-pedal-two")?;
+    place("", 0);
+    let mut k = TwoKeyboards::new(&fixture, 0)?;
+    k.s.controller(64, 127, 0)?;
+    k.s.controller_from(64, 127, 0, "Upper")?;
+    let heard = k.play(60, "Upper")?;
+    assert!(near(heard, 0.5), "both pedals down: held: {heard}");
+    k.s.controller(64, 0, 0)?;
+    let heard = k.settle()?;
+    assert!(near(heard, 0.5), "one pedal up, the other still down: still held: {heard}");
+    k.s.controller_from(64, 0, 0, "Upper")?;
+    let heard = k.settle()?;
+    assert!(near(heard, 0.0), "both up: released: {heard}");
+    Ok(())
+}
+
+// The part's receive switch off: its notes end at key-up while the other part holds; and set on a playing part, it takes effect at once.
+#[test]
+fn a_part_taking_no_sustain_lets_go_at_key_up() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("parts-pedal-none")?;
+    place("", 0);
+    let mut s = session(FRAMES)?;
+    let (a, b) = (s.add("a", &fixture, MIDI)?, s.add("b", &fixture, MIDI)?);
+    s.set_parameter(a, GAIN, 0.5)?;
+    s.set_parameter(b, GAIN, 0.25)?;
+    let bass = s.add_part("Bass", PartInput { pedals: SUSTAIN_NONE, ..PartInput::default() }, None)?;
+    s.insert_into_part(bass, 0, a, ChainPlace::default())?;
+    let pad = s.add_part("Pad", PartInput::default(), None)?;
+    s.insert_into_part(pad, 0, b, ChainPlace::default())?;
+    s.commit()?;
+    s.controller(64, 127, 0)?;
+    s.note(true, 48, 1.0, 0)?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 0.75), "both parts sound: {heard}");
+    s.note(false, 48, 0.0, 0)?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 0.25), "key up with the pedal down: the part taking no sustain lets go, the other holds: {heard}");
+    s.controller(64, 0, 0)?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 0.0), "pedal up: both silent: {heard}");
+    Ok(())
+}
+
+#[test]
+fn the_receive_switch_set_on_a_playing_part_takes_effect_at_once() -> Res {
+    let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let _home = Home::new("parts-pedal-live")?;
+    place("", 0);
+    let mut s = session(FRAMES)?;
+    let a = s.add("a", &fixture, MIDI)?;
+    s.set_parameter(a, GAIN, 0.5)?;
+    let bass = s.add_part("Bass", PartInput::default(), None)?;
+    s.insert_into_part(bass, 0, a, ChainPlace::default())?;
+    s.commit()?;
+    s.note(true, 48, 1.0, 0)?;
+    tail(&mut s)?;
+    let deaf = PartInput { pedals: SUSTAIN_NONE, ..s.parts()[0].input.clone() };
+    s.set_part_input(bass, deaf.clone())?;
+    s.commit()?; // as parts.input commits
+    s.controller(64, 127, 0)?;
+    tail(&mut s)?;
+    s.note(false, 48, 0.0, 0)?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 0.0), "set to take no sustain while playing: key up with the pedal down lets go: {heard}");
+    s.controller(64, 0, 0)?;
+    block(&mut s, FRAMES)?;
+    // Set while the pedal is down: the pedal's release still reaches the part, which lets go.
+    s.set_part_input(bass, PartInput { pedals: 0, ..deaf.clone() })?;
+    s.commit()?;
+    block(&mut s, FRAMES)?;
+    s.controller(64, 127, 0)?;
+    s.note(true, 50, 1.0, 0)?;
+    tail(&mut s)?;
+    s.set_part_input(bass, deaf)?;
+    s.commit()?;
+    block(&mut s, FRAMES)?;
+    s.note(false, 50, 0.0, 0)?;
+    tail(&mut s)?;
+    s.controller(64, 0, 0)?;
+    let heard = tail(&mut s)?.0;
+    assert!(near(heard, 0.0), "set to take no sustain with the pedal down: its release lets go: {heard}");
     Ok(())
 }

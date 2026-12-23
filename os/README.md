@@ -266,6 +266,26 @@ USB device and host) pass. Each checked against the other's profile fails, namin
 gadget and host the QEMU image lacks or the EVK image has, and a QEMU build whose session was
 made to name the EVK's profile stopped at `target-finalize` with the same mismatches.
 
+## USB flash drives
+
+**Every device with a USB port a flash drive fits must import and export `.olib` archives with one**
+([#836](https://github.com/oscairn/oscairn/issues/836)). For a new device that means:
+
+- The system mounts a drive by itself when it is plugged in, also while Oscairn runs, under
+  `/media`, `/run/media` or `/mnt`, at least FAT32 and exFAT, writable, and unmounts it when it is pulled out.
+- Oscairn sees those mounts. Where it runs in a chroot, the folder is mounted there as a slave of the
+  system's, so that later mounts reach it; the FANTOM-0's bundle
+  [does](../docs/fantom-0.md#usb-flash-drives). Nothing internal, a boot partition above all, is
+  mounted there with them.
+- The Library's file chooser (`ui/src/library/files.rs`) then shows a **USB Drive** row in every
+  folder, for Install and Export, reached without touch. It takes from `/proc/mounts` the disks
+  (`/dev/sd*`) mounted under those three folders. On a computer it is what is in macOS's
+  `/Volumes`, and Windows's removable drive letters.
+
+The images built here do not meet it yet: their kernels have no USB storage, FAT or exFAT and
+nothing mounts a drive. That is [#133](https://github.com/oscairn/oscairn/issues/133)
+([RFC 0037](../docs/rfcs/0037-storage-and-file-transfer.md), which mounts at `/media/<volume UUID>`).
+
 ## Real-time kernel
 
 `BR2_PACKAGE_OSCAIRN_REALTIME_KERNEL` (in the `oscairn` package's options) builds the kernel with

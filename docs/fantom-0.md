@@ -566,7 +566,7 @@ On the unit, as root, in the directory it was unpacked in:
 ```
 
 `start-chroot.sh` mounts the system's `/proc`, `/sys`, `/dev`, `/dev/pts` and `/dev/shm` under
-the bundle, and a tmpfs of its own on its `/run` and `/tmp`, then runs the command (a shell
+the bundle, and a tmpfs of its own on its `/run` and `/tmp`, and the system's USB drives ([USB flash drives](#usb-flash-drives)), then runs the command (a shell
 without one) in the bundle with an environment of its own. Running it again keeps the mounts
 already there. `stop-chroot.sh` unmounts them, once nothing in the bundle runs. Nothing outside
 the bundle's directory changes but those mounts. Programs in the bundle use Roland's devices
@@ -599,6 +599,32 @@ then `oscairn-fantom-start` puts it on the bundle's own X server instead ([The d
 `start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where the X server's
 libinput reads the touch screen's properties (without it libinput refused the device: "udev
 device never initialized").
+
+### USB flash drives
+
+A flash drive in **USB MEMORY** is for importing and exporting `.olib` archives, as on
+[every device with a USB port](../os/README.md#usb-flash-drives). Roland's system mounts one under
+`/run/media`, by its device's name (`/run/media/sda1`, as an
+update's log on the unit has it). `start-chroot.sh` mounts that folder on the bundle's `/run/media`
+with `--rbind` and makes it a slave (`--make-rslave`): a drive plugged in or pulled out while
+Oscairn runs comes and goes in the bundle too, and unmounting in the bundle never unmounts the
+system's. Roland's system has the internal storage's partitions there as well
+(`/run/media/mmcblk2p1`, the boot partition), so the script unmounts, in the bundle only,
+everything there that is not a USB disk (`/dev/sd*`). `stop-chroot.sh` unmounts the drives, then
+the folder. If the mount fails the script says so and Oscairn starts without the drives.
+
+In the app the drive is the **USB Drive** row of the file chooser: Library, Install, File; or an
+item's Export. The cursor buttons or the dial reach it like any other row, and ENTER goes into the
+drive.
+
+`devices/roland-fantom0/tests/fantom_chroot.sh` tests both scripts with stand-ins for `mount` and
+`umount`. On December 23 they also ran in Docker (BusyBox, real mounts, tmpfs in place of the
+drives): a mount made after the start showed in the bundle, one removed went from it, and after the
+stop the system's own mounts were as before. **Not yet run on the unit:** whether Roland's
+system mounts a drive by itself while its application is not running, and whether it mounts it
+writable, are unknown. There is no Eject yet
+([#133](https://github.com/oscairn/oscairn/issues/133)): wait for "Exported." and a few seconds
+more before pulling a drive out.
 
 ## Starting Oscairn on the unit
 

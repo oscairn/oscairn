@@ -10,7 +10,7 @@ check() { if eval "$2"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
 t=$(cd -P "$(mktemp -d)" && pwd -P)
 [ -n "$t" ] && [ "$t" != / ] || exit 1
 trap 'kill ${boot:-} 2>/dev/null; rm -rf "${t:?}"' EXIT
-export OSCAIRN_PROC="$t/proc" OSCAIRN_BOOT_DIR="$t/oscairn-boot" OSCAIRN_BOOT_RUN="$t/run"
+export OSCAIRN_PROC="$t/proc" OSCAIRN_MEDIA="$t/media" OSCAIRN_BOOT_DIR="$t/oscairn-boot" OSCAIRN_BOOT_RUN="$t/run"
 data=$t/oscairn-data inside=root/.local/share/oscairn
 mkdir -p "$t/proc" "$t/bin" "$t/run" "$OSCAIRN_BOOT_DIR" "$data/Performances/Gig" "$data/Libraries/l" "$data/recordings"
 echo performance > "$data/Performances/Gig/performance.json"; echo item > "$data/Libraries/l/item"

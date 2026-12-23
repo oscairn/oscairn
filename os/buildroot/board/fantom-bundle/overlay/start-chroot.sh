@@ -11,6 +11,11 @@
 # It fails, starting nothing, when the folder is not there or the bundle's own holds content, which
 # the mount would hide. Without the file the data folder is the bundle's own.
 #
+# USB drives: the system's /run/media, where it mounts them (sda1), is mounted on the bundle's with
+# what is mounted there, as a slave: a drive plugged in or pulled out later comes and goes in the
+# bundle too, and nothing unmounted in the bundle is unmounted in the system. What is not a USB disk
+# there, the instrument's own boot partition above all, is taken out of the bundle's.
+#
 #   ./start-chroot.sh [COMMAND [ARGUMENTS...]]
 set -eu
 root=$(cd -P "$(dirname "$0")" && pwd -P) # the real folder: /proc/mounts names it so, never the oscairn-current link
@@ -30,6 +35,18 @@ done
 if [ -d /run/udev ] && ! mounted /run/udev; then
 	mkdir -p "$root/run/udev"
 	mount --bind /run/udev "$root/run/udev"
+fi
+media=${OSCAIRN_MEDIA:-/run/media} # a stand-in for a test
+if ! mounted /run/media; then
+	mkdir -p "$media" "$root/run/media" # the system makes its own only with the first drive
+	if mount --rbind "$media" "$root/run/media" && mount --make-rslave "$root/run/media"; then
+		# Deepest first; a space in a path is \040 in the mount table.
+		grep " $root/run/media/" "${OSCAIRN_PROC:-/proc}/mounts" | grep -v '^/dev/sd' | sort -r -k 2,2 | while read -r device at rest; do
+			umount "$(printf '%b' "$at")" || echo "start-chroot.sh: $device stays mounted on $at" >&2
+		done
+	else
+		echo "start-chroot.sh: mounting $media in the bundle failed: USB drives may not show there" >&2
+	fi
 fi
 
 data=/root/.local/share/oscairn named=${OSCAIRN_BOOT_DIR:-/home/root/oscairn-boot}/data-folder

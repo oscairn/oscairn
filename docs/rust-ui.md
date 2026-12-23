@@ -887,7 +887,7 @@ whole and **Home's tile opens it** (the JUCE Library app and the `OSCAIRN_UI_LIB
 - Tests: `src/tests/library*.rs` against `library_fake.rs`, a fake engine that answers as the real handlers do
   (`ui/LIBRARY-APP.md` "Verified shapes").
 
-The second cut: a file chooser over the local file system (`files.rs`: Up, folders, files with sizes, Save here, Choose
+The second cut: a file chooser over the local file system (`files.rs`: Up, a row for each USB drive, folders, files with sizes, Save here, Choose
 this folder); installing an archive (`install.rs`: signer, own or locked, which items, the plugin builds, the warning for
 code from an unknown source and the refusal for a revoked key, Install anyway); exporting an item and the library
 (`export.rs`: edited parts' Sounds, signature or a new key, written beside and renamed over an old file); the Libraries

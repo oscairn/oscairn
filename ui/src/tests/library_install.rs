@@ -316,6 +316,37 @@ fn an_item_is_exported_with_its_choices() {
     assert_eq!(r.c.path(), ["Library", "Performances"]);
 }
 
+// A USB drive (#836) is one row from wherever the chooser starts, reached by moves and presses alone: an archive on it is
+// installed, an item exported to it, and once it is pulled out the next chooser starts in a folder that is there.
+#[test]
+fn a_usb_drive_is_a_shortcut_to_install_from_and_export_to() {
+    let (dir, stick) = (folder("usb-home"), folder("usb-stick"));
+    std::fs::write(stick.join("pack.olib"), b"x").unwrap();
+    crate::library::files::plug_in(&[&stick]);
+    let mut r = Rig::new(library());
+    open_chooser(&mut r, &dir);
+    assert_eq!(labels(r.ui()), ["‹ Up", "USB Drive"]);
+    r.press_row("USB Drive");
+    assert_eq!(labels(r.ui()), ["‹ Up", "USB Drive", "pack.olib"]);
+    r.e.calls.clear();
+    r.press_row("pack.olib");
+    assert_eq!(r.e.called("library.contents")[0]["file"], stick.join("pack.olib").display().to_string());
+    let mut r = Rig::new(library());
+    r.c.set_files_dir(dir.clone());
+    options_for(&mut r, "Brass Corner");
+    r.c.chosen(EXPORT);
+    r.press_row("USB Drive");
+    r.press_row("Save here");
+    r.e.calls.clear();
+    r.press_row("Export");
+    assert_eq!(r.e.called("library.export")[0]["file"], stick.join("Brass Corner.olib").display().to_string());
+    crate::library::files::plug_in(&[]);
+    std::fs::remove_dir_all(&stick).unwrap();
+    options_for(&mut r, "Brass Corner");
+    r.c.chosen(EXPORT);
+    assert!(!info(r.ui()).join(" ").contains("Cannot read"), "{:?}", info(r.ui()));
+}
+
 // A file that is there is asked about, and written over only once the new archive is written: a refused export keeps it.
 #[test]
 fn a_file_written_over_is_kept_until_the_new_one_is_written() {

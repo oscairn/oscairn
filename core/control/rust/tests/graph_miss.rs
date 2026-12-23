@@ -46,9 +46,14 @@ fn counts(g: &GraphRig, n: u32) -> (u64, u64, u64, u64) {
 /// 200 blocks of a graph's node, about 1 ms apart so the stall's real time passes; `events` gives each block's, knowing whether the
 /// worker was busy in the two blocks before (in the stall, not a stray miss). The stall is the longest row of blocks not handed
 /// over (first_busy to last_busy): a loaded machine may miss another block or two besides.
-fn play(g: &mut GraphRig, node: u32, mut events: impl FnMut(i32, bool) -> Vec<Event>) -> Run {
+fn play(g: &mut GraphRig, node: u32, events: impl FnMut(i32, bool) -> Vec<Event>) -> Run {
+    play_with(g, node, events, |_, _| {})
+}
+/// `play`, with `between` called before each block with the graph (the block's number first).
+fn play_with(g: &mut GraphRig, node: u32, mut events: impl FnMut(i32, bool) -> Vec<Event>, mut between: impl FnMut(i32, &mut GraphRig)) -> Run {
     let (mut blocks, mut row, mut first, mut last) = (Vec::new(), 0, -1, -1);
     for i in 0..200 {
+        between(i, g);
         let before = counts(g, node);
         let e = events(i, row >= 2);
         let (_, l, _) = g.block(FRAMES, &e);
@@ -261,5 +266,54 @@ fn the_carry_of_a_busy_worker_is_one_blocks_events() -> Res {
             assert!(decaying && l[FRAMES - 1] == 0.0, "{name}: the note off kept takes effect after the stall, the oldest of the rest dropped");
         }
     }
+    Ok(())
+}
+
+/// Two parts sharing one Basic Synth in a worker that stalls a block: both keep their notes.
+#[test]
+fn two_parts_sharing_one_synth_in_a_stalling_worker_keep_their_notes() -> Res {
+    use oscairn_engine_core::context::{Engine, SoundContext};
+    use oscairn_engine_core::graph::Zone;
+    use oscairn_engine_core::pool::Host;
+    let Some([synth, stalling]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_STALLING_WORKER"]) else { return Ok(()) };
+    let _home = Home::new("miss-shared")?;
+    fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("30000"));
+    fixture_env("OSCAIRN_WORKER_EXTRA_BLOCK", None);
+    fixture_env("OSCAIRN_TEST_WORKER_STALL", Some("30:150000"));
+    place(&stalling, 0);
+    let mut loader = GraphRig::new(RATE, FRAMES as u32)?;
+    let plugin = loader.graph.add(&synth, "")?;
+    fixture_env("OSCAIRN_TEST_WORKER_STALL", None);
+    let host = loader.graph.node(plugin).expect("the node is there").host.clone();
+    let bus = SoundContext::bus_parameter(&host).ok_or("the Basic Synth has no output bus parameter")?;
+    let engine = Engine::new(host.clone(), bus);
+    host.set_active_outputs(0b111); // main and the two buses, as a Session tells a shared instance
+    let sound = |name: &str| host.prepare_sound(name, &[], "", "", "", "", "").map_err(|f| f.message);
+    let (sa, sb) = (sound("A")?, sound("B")?);
+    let (ca, cb) = (SoundContext::new(engine.clone(), 0, 1, Some(sa), false)?, SoundContext::new(engine, 1, 2, Some(sb), false)?);
+    let mut g = GraphRig::new(RATE, FRAMES as u32)?;
+    let (a, b) = (g.graph.add_host(std::sync::Arc::new(Host::Context(ca)))?, g.graph.add_host(std::sync::Arc::new(Host::Context(cb)))?);
+    g.feed(a, Some(Zone::new([0, 63], [0.0, 1.0], 0xFFFF, 0, 1.0, 0.0)))?;
+    g.feed(b, Some(Zone::new([64, 127], [0.0, 1.0], 0xFFFF, 0, 1.0, 0.0)))?;
+    g.wire(a, 0xFFFF_FFFF)?;
+    g.wire(b, 0xFFFF_FFFF)?;
+    g.commit()?;
+    let r = play_with(
+        &mut g,
+        a,
+        |i, _| if i == 5 { vec![Event::note(true, 40, 0.8, 0, 0, 0), Event::note(true, 90, 0.8, 0, 0, 0)] } else { Vec::new() },
+        |i, g| {
+            if i == 150 {
+                g.graph.take_peaks(a); // from here on, well after the stall
+                g.graph.take_peaks(b);
+            }
+        },
+    );
+    let peaks = (g.graph.take_peaks(a)[0], g.graph.take_peaks(b)[0]);
+    if !stalled(&r, "shared") {
+        return Ok(());
+    }
+    assert_eq!(r.miss_panics, 0, "shared: no panic after the missed blocks");
+    assert!(peaks.0 > 0.0 && peaks.1 > 0.0, "shared: both parts' held notes sound after the stall: {}, {}", peaks.0, peaks.1);
     Ok(())
 }

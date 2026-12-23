@@ -1025,6 +1025,120 @@ fn collection_keeps_what_the_roots_use_and_removes_the_rest() {
     assert!(second.libraries == ["org.test.gig", "org.test.needed"] && !blob("org.test.gig") && !blob("org.test.needed") && blob("org.test.item"), "with their last root gone they are collected: {:?}", second.libraries);
 }
 
+/// One bundle holding two plugins (Oscairn's Splitters), packed once by oscairn-sign with each plugin signed, under the AGPL, with its license
+/// text and source; both install into the store, list, and play from it; a second AGPL plugin from another repository exports with its own source.
+#[test]
+fn one_bundle_of_two_plugins_is_packed_once_installed_each_and_exported_with_its_own_source() {
+    let Some(t) = bench("splitters") else { return };
+    let (Some(tool), Some(plugin)) = (std::env::var_os("OSCAIRN_TEST_SIGN").filter(|p| !p.is_empty()), std::env::var_os("OSCAIRN_TEST_PLUGIN").filter(|p| !p.is_empty())) else { return };
+    let splitters = Path::new(&plugin).with_file_name("oscairn-splitters.clap");
+    if !splitters.exists() {
+        eprintln!("oscairn-splitters.clap not beside the Basic Synth: skipped");
+        return;
+    }
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(&tool).args(args).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let key_file = t.file("author.key");
+    assert!(run(&["key", &key_file]).0, "the author's key is made");
+    let author_seed = fs::read_to_string(&key_file).unwrap();
+    let author = Key::from_seed(&oscairn_package::signing::unhex::<32>(author_seed.lines().nth(1).unwrap()).unwrap());
+    let build = t.at("s-build/oscairn-splitters.clap");
+    put(&build, fs::read(&splitters).unwrap());
+    let mut probe = t.device("s-probe");
+    let node = probe.add("split", build.to_str().unwrap(), "org.oscairn.split").unwrap();
+    let part = probe.add_part("Split", PartInput::default(), None).unwrap();
+    probe.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    probe.commit().unwrap();
+    let version = t.version(&mut probe);
+    drop(probe);
+    let (build_text, platform_text) = (build.to_str().unwrap().to_owned(), platform());
+    let (signed, why) = run(&["build", &key_file, "clap", "org.oscairn.split,org.oscairn.join", &version, &platform_text, &build_text]);
+    assert!(signed && signers(&build).len() == 2, "the bundle is signed for each plugin: {why}");
+
+    let copying = t.file("s-build/COPYING");
+    fs::write(&copying, "GNU AFFERO GENERAL PUBLIC LICENSE\n").unwrap();
+    let (package, target) = (t.file("Splitters.olib"), format!("{platform_text}={build_text}"));
+    let pack = |to: &str, options: &[&str]| {
+        let mut args = vec!["plugin-package", "--key", &key_file, "--license", "AGPL-3.0-or-later"];
+        args.extend_from_slice(options);
+        args.extend(["--plugin", "org.oscairn.split", "Oscairn Split", "--plugin", "org.oscairn.join", "Oscairn Join", to, "clap", "org.oscairn.splitters", &version, "Oscairn Splitters", &target]);
+        run(&args)
+    };
+    let without = t.file("Without.olib");
+    let (ok, why) = pack(&without, &["--license-file", &copying]);
+    assert!(!ok && why.contains("come without their source") && !Path::new(&without).exists(), "an AGPL plugin package without its source is refused: {why}");
+    let (ok, why) = pack(&without, &["--source", "https://github.com/oscairn/oscairn", "v0.1.0"]);
+    assert!(!ok && why.contains("or a licenses part") && !Path::new(&without).exists(), "an AGPL plugin package without its license text is refused: {why}");
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    let (ok, why) = pack(&package, &["--license-file", &copying, "--source", "https://github.com/oscairn/oscairn", revision]);
+    assert!(ok && why.contains(&format!("packed org.oscairn.splitters {version} with 2 parts")), "oscairn-sign packs a bundle with two plugins: {why}");
+    let read = manifest(Path::new(&package));
+    let builds = &read.parts[0].builds;
+    assert!(read.id == "org.oscairn.splitters" && read.plugins.len() == 2 && builds.len() == 2 && builds[0].path == builds[1].path && builds.iter().all(|b| b.signatures.len() == 1), "the bundle is in it once, listed and signed for each plugin");
+    assert!(read.license == "AGPL-3.0-or-later" && read.source_url == "https://github.com/oscairn/oscairn" && read.source_revision == revision && read.parts.iter().any(|p| p.kind == Kind::Licenses), "it carries its license, its license text and its source");
+    let listed = std::process::Command::new("unzip").args(["-Z1", &package]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&listed.stdout).lines().count(), 6, "the archive holds the bundle once, and the license text (manifest, signature, and each part's listing and pack)");
+    // A signature over another ID, such as a preset-discovery provider's, is not packed.
+    let provider = t.at("s-provider/oscairn-splitters.clap");
+    put(&provider, fs::read(&splitters).unwrap());
+    let provider_text = provider.to_str().unwrap().to_owned();
+    run(&["build", &key_file, "clap", "org.oscairn.split,org.oscairn.join,org.oscairn.splitters.presets", &version, &platform_text, &provider_text]);
+    let extra = t.file("Provider.olib");
+    let (ok, why) = run(&["plugin-package", "--license", "MIT", "--plugin", "org.oscairn.split", "Split", "--plugin", "org.oscairn.join", "Join", &extra, "clap", "org.oscairn.splitters", &version, "Splitters", &format!("{platform_text}={provider_text}")]);
+    assert!(!ok && why.contains("is not over this build of any --plugin") && !Path::new(&extra).exists(), "a signature over an ID not packed is refused: {why}");
+
+    let other = t.build("s-other/Kick.clap", "");
+    let other_text = other.to_str().unwrap().to_owned();
+    let mut p = t.device("s-other-probe");
+    synth_part(&mut p, "Other", &other);
+    let other_version = t.version(&mut p);
+    drop(p);
+    let (ok, why) = run(&["build", &key_file, "clap", SYNTH, &other_version, &platform_text, &other_text]);
+    assert!(ok, "the other plugin is signed: {why}");
+    // The data folder is the process's: every probe is done before the device "s" is made.
+    let mut s = t.device("s");
+    s.set_trusted_key(trusted(&author, false)).unwrap();
+    let contents = s.archive_contents(&package).unwrap();
+    assert!(contents.license == "AGPL-3.0-or-later" && contents.source_url == "https://github.com/oscairn/oscairn" && contents.source_revision.len() == 40, "its contents give its license and source");
+    let installed = install(&mut s, &package, false, false);
+    assert!(installed.notes.is_empty() && installed.code.len() == 2 && installed.code.iter().all(|c| c.status == "trusted"), "both plugins install, each trusted: {installed:?}");
+    let list = s.installed_plugins().unwrap();
+    assert!(list.len() == 2 && list[0].id == "org.oscairn.join" && list[1].id == "org.oscairn.split" && list.iter().all(|p| p.platforms == [platform()]), "the store lists each plugin");
+    let stored = |id: &str| t.at("s/Plugins/clap").join(plugin_folder_name(id, &version)).join(platform()).join("oscairn-splitters.clap");
+    let (split, join) = (stored("org.oscairn.split"), stored("org.oscairn.join"));
+    assert!(bundle_digest(&split).unwrap() == bundle_digest(&build).unwrap() && bundle_digest(&join).unwrap() == bundle_digest(&build).unwrap(), "each has the whole bundle in the store");
+    assert!(split.parent().unwrap().parent().unwrap().join("Licenses/COPYING").exists() && join.parent().unwrap().parent().unwrap().join("Licenses/COPYING").exists(), "and the license text beside it");
+    s.add("split", split.to_str().unwrap(), "org.oscairn.split").unwrap();
+    s.add("join", join.to_str().unwrap(), "org.oscairn.join").unwrap();
+    s.commit().unwrap();
+    assert!(s.session_status().failures.is_empty(), "both load from the store");
+
+    // A second copyleft plugin from another repository: a Performance playing both exports each build part with its own source.
+    let other_package = t.file("Other.olib");
+    let (ok, why) = run(&[
+        "plugin-package", "--key", &key_file, "--license", "AGPL-3.0-or-later", "--license-file", &copying, "--source", "https://example.com/other", &"1".repeat(40), &other_package, "clap", SYNTH, &other_version, "KICK Synth",
+        &format!("{platform_text}={other_text}"),
+    ]);
+    assert!(ok, "a second AGPL plugin package, from another repository: {why}");
+    assert_eq!(install(&mut s, &other_package, false, false).code.len(), 1);
+    let other_stored = t.at("s/Plugins/clap").join(plugin_folder_name(SYNTH, &other_version));
+    s.add("other", other_stored.join(platform()).join("Kick.clap").to_str().unwrap(), SYNTH).unwrap();
+    s.commit().unwrap();
+    let pair = t.file("Pair.olib");
+    s.export_performance(&pair, false, &ExportSigning::default()).unwrap();
+    let exported = manifest(Path::new(&pair));
+    let source_of = |id: &str| exported.parts.iter().find(|p| p.builds.iter().any(|b| b.id == id)).map(|p| format!("{} {}", p.source_url, p.source_revision)).unwrap_or_default();
+    assert_eq!(source_of("org.oscairn.split"), format!("https://github.com/oscairn/oscairn {revision}"));
+    assert_eq!(source_of(SYNTH), format!("https://example.com/other {}", "1".repeat(40)), "two AGPL plugins from two repositories export, each build part with its own source");
+    // Without its source, a copyleft build part is refused, and no archive is left.
+    fs::remove_file(other_stored.join("source.json")).unwrap();
+    let refused = t.file("Refused.olib");
+    let why = s.export_performance(&refused, false, &ExportSigning::default()).unwrap_err();
+    assert!(why.contains("has no source") && !Path::new(&refused).exists(), "a copyleft build with no source is refused by an export: {why}");
+}
+
 /// RFC 0009 step 4: no restriction on export. A library exported carries what its items use from installed libraries: the
 /// Sound, the samples whatever their license, and each asset library's license texts.
 #[test]

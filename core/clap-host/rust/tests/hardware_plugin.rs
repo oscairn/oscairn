@@ -171,6 +171,10 @@ fn silence(a: &[f32]) -> usize {
 
 #[test]
 fn the_fixture_renders_on_the_accelerator_or_its_cpu_path() {
+    if std::env::var_os("OSCAIRN_TEST_HARDWARE").is_none() {
+        eprintln!("skipped: OSCAIRN_TEST_HARDWARE names the fixture (ctest hardware-plugin-rust sets it)");
+        return;
+    }
     let profile = from_profile(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../hardware/tests/simulated-profile.json")).expect("the simulated profile"))
         .expect("the profile parses");
     let mut failures = Vec::new();

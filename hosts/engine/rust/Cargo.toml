@@ -17,6 +17,13 @@ name = "oscairn-engine-host"
 path = "src/main.rs"
 required-features = ["shell"]
 
+# For the tests that fetch from a web server (hosts/engine/CMakeLists.txt).
+[[bin]]
+name = "oscairn-web-rpc"
+path = "src/bin/oscairn-web-rpc.rs"
+test = false
+required-features = ["web-rpc"]
+
 [dependencies]
 oscairn-control = { path = "../../../core/control/rust" }
 oscairn-engine-core = { path = "../../../core/engine/rust" }
@@ -33,6 +40,7 @@ lv2 = ["oscairn-control/lv2"]
 transcript = ["oscairn-control/transcript"]
 # The Rust shell, with the devices it plays: the staticlib leaves them to the C++ host.
 shell = ["oscairn-audio-host/host"]
+web-rpc = []
 # CMake's OSCAIRN_ROLAND_FANTOM0: the shell reads a FANTOM-0's panel and keys.
 roland-fantom0 = ["shell", "oscairn-audio-host/roland-fantom0", "oscairn-hosts-common/roland-fantom0"]
 

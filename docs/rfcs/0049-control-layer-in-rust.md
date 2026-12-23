@@ -13,7 +13,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 3. Transcript recorder, replay harness, and the C++ tests moved onto it (no port)
 - [ ] 4. The Session core in Rust, grown behind `OSCAIRN_CONTROL` and made the default
 
-  `OSCAIRN_CONTROL` defaults to `rust` (2026-12-23): `oscairn-engine` (still the C++ shell; #23 stage 7's Rust one is installed with `OSCAIRN_ENGINE_SHELL=rust`), the DAW plugin in
+  `OSCAIRN_CONTROL` defaults to `rust` (2026-12-23): `oscairn-engine` (#23 stage 7's Rust shell on Linux and macOS, `OSCAIRN_ENGINE_SHELL`; the C++ shell on Windows), the DAW plugin in
   every format and `control-replay` are on the Rust `Session`. `cpp` stays as a way back until step 5, and is still the
   default in a sanitizer build, whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
   - the FANTOM: the timing below, on the unit, and the owner playing it;
@@ -24,8 +24,8 @@ Checked when built and tested; the sections below say how.
 
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
   `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, a sanitizer build of the Rust, and
-  the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, but is not the default yet
-  and lacks Windows' stop event and transport.
+  the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, and is the default but on
+  Windows, whose stop event and transport it lacks.
 
   The slices, one PR each, each with its transcripts 0-diff:
   1. A C seam over the Rust `Session` and `LocalServer` (the calls above), and `oscairn-engine` built with

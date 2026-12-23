@@ -6,8 +6,9 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
 - `engine/rust/`: the engine's shell in Rust, `oscairn-engine-rust`: all the C++ shell does (command line, device profile,
   managed lease, control socket, main loop, audio devices, MIDI, controllers, panel and keyboard) on the Rust `Session`. Built with
   `OSCAIRN_CONTROL=rust` (below), and held to the C++ shell's own tests and answers (`engine-shell-*`).
-  `-DOSCAIRN_ENGINE_SHELL=rust` installs it as `oscairn-engine`; the default is still `cpp`. Linux and macOS: Windows needs its
-  stop event and transport here first.
+  It is what `oscairn-engine` installs as on Linux and macOS; `-DOSCAIRN_ENGINE_SHELL=cpp` installs the C++ shell instead, the
+  way back until RFC 0049's step 5, and the default on Windows (whose stop event and transport it lacks), in a sanitizer build
+  and with `OSCAIRN_CONTROL=cpp`. A build folder made before keeps its old choice.
   Its library (`src/lib.rs`, `engine/RustHost.h`) is the Rust that C++ shell links: the `Session` and its socket server, and
   around them web repositories, a profile's session setup, preinstalled packages and Mackie surfaces.
 - `audio/`: shared audio/MIDI adapter. It opens the audio output (cpal, through `audio-device/`,

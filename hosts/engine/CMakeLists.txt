@@ -61,19 +61,34 @@ else()
 endif()
 add_dependencies(oscairn_engine_host oscairn_step_sequencer oscairn_basic_synth oscairn_delay oscairn-plugin-worker)
 # RFC 0049: the engine's shell in Rust (rust/src/main.rs), oscairn-engine-rust, held to the C++ shell's own tests below. The one
-# chosen here is installed, put in the desktop app and given to the UI's tests, as oscairn-engine.
-set(OSCAIRN_ENGINE_SHELL cpp CACHE STRING "The shell oscairn-engine is installed with: cpp or rust (RFC 0049)")
+# chosen here is installed, put in the desktop app and given to the UI's tests, as oscairn-engine: rust, the default wherever it is
+# built, or cpp, the way back until step 5 deletes it. Not on Windows yet, nor under a sanitizer, whose runtime its workers'
+# programs have, not it.
+set(engine_shell_possible OFF)
+if(OSCAIRN_CONTROL STREQUAL "rust" AND OSCAIRN_POSIX_HOST AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    set(engine_shell_possible ON)
+endif()
+set(engine_shell_default cpp)
+if(engine_shell_possible)
+    set(engine_shell_default rust)
+endif()
+set(OSCAIRN_ENGINE_SHELL ${engine_shell_default} CACHE STRING "The shell oscairn-engine is installed with: rust or cpp (RFC 0049)")
 set_property(CACHE OSCAIRN_ENGINE_SHELL PROPERTY STRINGS cpp rust)
 if(NOT OSCAIRN_ENGINE_SHELL MATCHES "^(cpp|rust)$")
     message(FATAL_ERROR "OSCAIRN_ENGINE_SHELL is cpp or rust, not ${OSCAIRN_ENGINE_SHELL}")
 endif()
-# Not under a sanitizer, whose runtime its workers' programs have, not it. A device's build has it only where it is chosen.
+# A device's build has the Rust shell only where it is chosen.
 set(engine_shell_rust OFF)
-if(OSCAIRN_CONTROL STREQUAL "rust" AND OSCAIRN_POSIX_HOST AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize" AND (NOT CMAKE_CROSSCOMPILING OR OSCAIRN_ENGINE_SHELL STREQUAL "rust"))
+if(engine_shell_possible AND (NOT CMAKE_CROSSCOMPILING OR OSCAIRN_ENGINE_SHELL STREQUAL "rust"))
     set(engine_shell_rust ON)
     set(shell_features shell)
     if(OSCAIRN_ROLAND_FANTOM0)
         list(APPEND shell_features roland-fantom0)
+    endif()
+    if(NOT CMAKE_CROSSCOMPILING)
+        list(APPEND shell_features web-rpc) # a test driver, below
+        list(GET _sp_triples 0 triple)
+        set(web_rpc_rust "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/oscairn-web-rpc")
     endif()
     # ALSA by this build's pkg-config, as hosts/audio-device.
     oscairn_core_program(oscairn-engine-rust oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine-rust" FEATURES ${shell_features} ENV
@@ -179,6 +194,15 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME engine-rust-sounds COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_sounds.py" $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:oscairn-test-sampler>)
         set_tests_properties(engine-rust-sounds PROPERTIES TIMEOUT 120)
         if(engine_shell_rust)
+            # The two above with the driver in Rust too.
+            set(package_tools_rust ${package_tools})
+            list(POP_BACK package_tools_rust)
+            list(APPEND package_tools_rust "${web_rpc_rust}")
+            add_test(NAME engine-shell-repository-web COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/core/control/tests/repository.py"
+                "${web_rpc_rust}" $<TARGET_FILE:oscairn_basic_synth> ${package_tools_rust})
+            set_tests_properties(engine-shell-repository-web PROPERTIES TIMEOUT 180)
+            add_test(NAME engine-shell-preinstall COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/core/control/tests/preinstall.py" ${package_tools_rust})
+            set_tests_properties(engine-shell-preinstall PROPERTIES TIMEOUT 120)
             engine_shell_test(assets rust_assets.py $<TARGET_FILE:oscairn-asset-synth>)
             engine_shell_test(sounds rust_sounds.py $<TARGET_FILE:oscairn-test-sampler>)
             # Every answer that is the host's, from both shells: options, status, devices, controllers, the profile's setup.

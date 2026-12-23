@@ -377,4 +377,20 @@ mod tests {
         clash.folder = "sounds".into();
         assert!(add_item_type(&mut types, clash).is_err(), "a folder another type has, in any letter case, is refused");
     }
+
+    #[test]
+    fn a_handler_is_one_oscairn_has_and_keeps_one_type_stored_by_content() {
+        let head = r#"{"format":"oscairn.type","version":1,"id":"com.example.other","name":"Other","plural":"Others","folder":"Items/com.example.other","fields":[],"#;
+        let with = |recognize: &str, handler: &str| format!(r#"{head}"recognize":{{"extensions":[{recognize}]}},"storage":"content","identity":"content","handler":"{handler}"}}"#);
+        let why = |manifest: String| read_item_type(manifest.as_bytes()).err().unwrap_or_default();
+        assert!(why(with(r#"".osp""#, "midi")).contains("not one Oscairn has"), "a handler Oscairn lacks is refused");
+        assert!(why(with(r#"".wav""#, "sample")).contains("stored and identified by content"), "a handler's type has its files' extension");
+        // Two types never name one handler: the sample types package declares the first.
+        let mut types = built_in();
+        let own = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../types/org.oscairn.sample-types/sample.json")).unwrap();
+        let sample = read_declared_type(&types, &own, "org.oscairn.sample-types").unwrap();
+        add_item_type(&mut types, sample).unwrap();
+        let second = read_item_type(with(r#"".osp""#, "sample").as_bytes()).unwrap();
+        assert!(add_item_type(&mut types, second).err().unwrap_or_default().contains("kept by its handler"), "two types never name one handler");
+    }
 }

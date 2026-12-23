@@ -392,6 +392,7 @@ if(NOT CMAKE_CROSSCOMPILING)
             list(APPEND control_rust_env OSCAIRN_TEST_INSTRUMENT=$<TARGET_FILE:oscairn-sample-fixture> OSCAIRN_TEST_VOICES=$<TARGET_FILE:oscairn-voice-fixture>
                 OSCAIRN_TEST_GROWING=$<TARGET_FILE:oscairn-growing-synth>) # the first a plain instrument, for pool.rs
             list(APPEND control_rust_env OSCAIRN_TEST_EXTRACTOR=$<TARGET_FILE:oscairn-extract-fixture>) # extractors.rs
+            list(APPEND control_rust_env OSCAIRN_TEST_SAMPLEPACK=${SAMPLEPACK_CLI}) # sample_packs.rs
         endif()
         list(APPEND control_rust_env OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>)
         list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_NOTES=$<$<TARGET_EXISTS:oscairn-hostile-notes-fixture>:$<TARGET_FILE:oscairn-hostile-notes-fixture>>) # for hostile_notes.rs
@@ -554,7 +555,7 @@ if(TARGET oscairn-app-fixtures)
 endif()
 # versions.rs and plugin_check.rs look for these beside the fixtures they are given.
 if(TARGET oscairn_control_rust)
-    foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2)
+    foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2 samplepack_cli)
         if(TARGET ${fixture})
             add_dependencies(oscairn_control_rust ${fixture})
         endif()

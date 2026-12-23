@@ -1222,9 +1222,33 @@ impl Session {
                                     break;
                                 }
                                 let out = to.join(&rel);
-                                for candidate in [libraries_dir.join(&q.id).join(&rel), data.join(&rel)] {
+                                let mut here = vec![libraries_dir.join(&q.id).join(&rel), data.join(&rel)];
+                                // An installed item type's file is named by its type's ID, whatever name the package gave it (RFC 0023).
+                                if rel.starts_with("Types/") {
+                                    let beside = data.join(&rel).parent().and_then(|dir| fs::read_dir(dir).ok());
+                                    here.extend(beside.into_iter().flatten().flatten().map(|e| e.path()));
+                                }
+                                for candidate in here {
                                     if !out.exists() && candidate.is_file() && sha256_file(&candidate).is_ok_and(|h| h == sha) {
                                         copy_entry(&candidate, &out, true)?;
+                                    }
+                                }
+                                // A sample or waveform kept by its handler is in the device's store, not a file there.
+                                for handler in ["sample", "waveform"] {
+                                    let Some(t) = item_types::handler_type(&types, handler) else { continue };
+                                    let Some(ext) = t.extensions.first() else { continue };
+                                    let content = rel.strip_prefix(&format!("{}/", t.folder)).and_then(|r| r.strip_suffix(ext.as_str()));
+                                    let Some(content) = content.filter(|_| !out.exists()) else { continue };
+                                    if let Some(parent) = out.parent() {
+                                        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                                    }
+                                    let _ = if handler == "sample" {
+                                        samples::export_sample(&assets, content, &out)
+                                    } else {
+                                        samples::installed_waveform(&assets, content).and_then(|(file, _)| copy_entry(&file, &out, true))
+                                    };
+                                    if out.exists() && !sha256_file(&out).is_ok_and(|h| h == sha) {
+                                        let _ = fs::remove_file(&out);
                                     }
                                 }
                                 if !out.exists() {

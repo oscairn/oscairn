@@ -300,6 +300,16 @@ impl GraphRig {
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
+    /// One block with `events`, and the MIDI the graph's taps sent to hardware (first byte, ports) during it.
+    pub fn block_midi(&mut self, frames: usize, events: &[oscairn_engine_core::Event]) -> Vec<(u8, u64)> {
+        let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+        let now = self.transport.current();
+        self.audio.clear_midi_out();
+        self.audio.begin_block();
+        assert!(self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None, None));
+        self.transport.advance(frames as u32);
+        self.audio.midi_out().iter().map(|m| (m.bytes[0], m.ports)).collect()
+    }
     /// `blocks` blocks of `frames` with `events` in the first: the left channel of all of them.
     pub fn play(&mut self, frames: usize, blocks: usize, events: &[oscairn_engine_core::Event]) -> Vec<f32> {
         let mut out = Vec::new();

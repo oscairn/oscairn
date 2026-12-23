@@ -952,6 +952,79 @@ fn a_library_and_an_asset_library_are_owned_by_the_key_that_installed_them() {
     assert!(manual.contains("installed here unsigned"), "a library here with no owner known is not claimed unasked: {manual}");
 }
 
+/// RFC 0009 step 4: collection works from explicit roots. A library Sound, the open Performance, a Performance saved outside the
+/// library (also while its drive is away) and a plugin package in the store each keep the asset libraries they use; uninstalling a
+/// used library is refused, naming the user. (The C++ test's library "installed by hand" has no format 4 counterpart: a library
+/// package's asset part always installs as a dependency.)
+#[test]
+fn collection_keeps_what_the_roots_use_and_removes_the_rest() {
+    let Some(t) = bench("collect") else { return };
+    let Some(plugin) = std::env::var_os("OSCAIRN_TEST_PLUGIN").filter(|p| !p.is_empty()) else { return };
+    let sampler = Path::new(&plugin).with_file_name("oscairn-test-sampler.clap");
+    if !sampler.exists() {
+        eprintln!("oscairn-test-sampler.clap not beside the Basic Synth: skipped");
+        return;
+    }
+    let author = Key::from_seed(&[7; 32]);
+    let mut q = t.device("q");
+    q.use_own_assets();
+    for (n, id) in ["org.test.unused", "org.test.item", "org.test.gig", "org.test.needed"].into_iter().enumerate() {
+        put(&t.at(&format!("q-{id}/tone.wav")), wav(n as u16 + 1));
+        put(&t.at(&format!("q-{id}/notes.txt")), id);
+        asset_package(&t.at(&format!("{id}.olib")), id, "1", &t.at(&format!("q-{id}")), "MIT", Some(&author));
+        install(&mut q, &t.file(&format!("{id}.olib")), false, false);
+    }
+    let blob = |id: &str| t.at("q/assets/store").join(sha256(id.as_bytes())).exists();
+    // A library Sound uses org.test.item.
+    let part = synth_part(&mut q, "Keys", &t.fixture);
+    q.save_part_as_sound(part, "Keys", false).unwrap();
+    use_asset(&mut q, &[("org.test.item", "notes.txt", &sha256(b"org.test.item"))]);
+    let node = q.parts()[0].chain[0];
+    q.remove(node, false).unwrap();
+    q.commit().unwrap();
+    // The test sampler plays org.test.gig, and the Performance is saved outside the library.
+    let player = q.add("player", sampler.to_str().unwrap(), "").unwrap();
+    let sound = q.prepare_sound(player, "Gig", &[], "", "", "<region> sample=tone.wav\n", "org.test.gig", "").map_err(|e| e.message).unwrap();
+    assert!(q.select_sound(player, sound, -1).map_err(|e| e.message).unwrap());
+    q.commit().unwrap();
+    let (drive, gig) = (t.at("q-drive"), t.at("q-drive/Shows/Gig"));
+    fs::create_dir_all(gig.parent().unwrap()).unwrap();
+    q.save_performance(gig.to_str().unwrap()).unwrap();
+    assert!(fs::read_to_string(gig.join("performance.json")).unwrap().contains("org.test.gig"), "the saved Performance lists the library");
+    // A plugin package needing org.test.needed.
+    let build = t.build("q-build/Needs.clap", "");
+    sign(&build, &author, &platform(), &[(SYNTH, "1")]);
+    plugin_package(&t.at("Needs.olib"), &build, &[(SYNTH, "1")], r#","assets":[{"id":"org.test.needed","version":"1"}]"#, Some(&author));
+    install(&mut q, &t.file("Needs.olib"), false, true);
+
+    let used_by = |q: &Session, id: &str| q.uninstall_asset_library(id).unwrap_err();
+    assert!(used_by(&q, "org.test.item").contains("the asset library org.test.item is used by Keys"));
+    assert!(used_by(&q, "org.test.needed").contains("org.test.needed is used by "));
+    let gig_users = used_by(&q, "org.test.gig");
+    assert!(gig_users.contains("the open Performance") && gig_users.contains(gig.to_str().unwrap()), "the open Performance and the saved one use the sampler's: {gig_users}");
+    let preview = q.collect_assets(false).unwrap();
+    assert!(preview.libraries == ["org.test.unused"] && preview.bytes > 0 && blob("org.test.unused"), "a preview names only the unused dependency, removing nothing");
+    assert!(t.at("q/AssetLibraries/org.test.item").exists(), "refused, the used library is still there");
+    // Only the saved Performance holds org.test.gig now, also while its drive is away.
+    q.remove(player, false).unwrap();
+    q.commit().unwrap();
+    let saved_only = used_by(&q, "org.test.gig");
+    assert!(saved_only.contains(gig.to_str().unwrap()) && !saved_only.contains("the open Performance"), "the saved Performance alone: {saved_only}");
+    fs::rename(&drive, t.at("q-away")).unwrap();
+    let first = q.collect_assets(true).unwrap();
+    assert!(
+        first.libraries == ["org.test.unused"] && !blob("org.test.unused") && blob("org.test.gig") && blob("org.test.item") && blob("org.test.needed"),
+        "collection removes the unused dependency and its stored files, keeping the rest: {:?}",
+        first.libraries
+    );
+    fs::rename(t.at("q-away"), &drive).unwrap();
+    // Its Performance deleted and the plugin package removed: then they go too.
+    fs::remove_dir_all(&gig).unwrap();
+    q.remove_plugin("clap", SYNTH, "1", "").unwrap();
+    let second = q.collect_assets(true).unwrap();
+    assert!(second.libraries == ["org.test.gig", "org.test.needed"] && !blob("org.test.gig") && !blob("org.test.needed") && blob("org.test.item"), "with their last root gone they are collected: {:?}", second.libraries);
+}
+
 /// RFC 0009 step 4: no restriction on export. A library exported carries what its items use from installed libraries: the
 /// Sound, the samples whatever their license, and each asset library's license texts.
 #[test]

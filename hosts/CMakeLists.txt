@@ -1,7 +1,8 @@
 # A Rust program of the core's workspace (core/Cargo.toml): `package`'s binary of its name built by cargo with the engine core's
 # flags and put at `output`; `name` is an imported executable, for tests and installs. ENV: more of cargo's environment. FEATURES: the package's.
+# NO_TESTS: the caller has its unit tests run its own way.
 function(oscairn_core_program name package output)
-    cmake_parse_arguments(PARSE_ARGV 3 program "" "" "ENV;FEATURES")
+    cmake_parse_arguments(PARSE_ARGV 3 program "NO_TESTS" "" "ENV;FEATURES")
     set(env ${OSCAIRN_CORE_CARGO_ENV})
     string(ASCII 31 us) # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f
     set(flags "")
@@ -34,7 +35,7 @@ function(oscairn_core_program name package output)
     else()
         list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${built} "${output}")
     endif()
-    if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    if(NOT program_NO_TESTS AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
         # Its unit tests, compiled with the build so that ctest only runs them, offline.
         list(GET _sp_triples 0 triple)
         set(test ${CMAKE_COMMAND} -E env ${env} ${program_ENV} ${SAMPLEPACK_CARGO} test --release --locked -p ${package} ${options}

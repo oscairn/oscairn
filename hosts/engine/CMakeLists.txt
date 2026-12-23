@@ -91,7 +91,7 @@ if(engine_shell_possible AND (NOT CMAKE_CROSSCOMPILING OR OSCAIRN_ENGINE_SHELL S
         set(web_rpc_rust "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/oscairn-web-rpc")
     endif()
     # ALSA by this build's pkg-config, as hosts/audio-device.
-    oscairn_core_program(oscairn-engine-rust oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine-rust" FEATURES ${shell_features} ENV
+    oscairn_core_program(oscairn-engine-rust oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine-rust" NO_TESTS FEATURES ${shell_features} ENV
         PKG_CONFIG_ALLOW_CROSS=1
         OSCAIRN_VERSION=${PROJECT_VERSION}
         OSCAIRN_PLUGIN_DIR=$<TARGET_FILE_DIR:oscairn_step_sequencer>
@@ -233,11 +233,12 @@ if(KICK_CLAP_SANITIZE OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
 endif()
 add_test(NAME engine-pump COMMAND oscairn_engine_pump_test ${pump_timing})
 set_tests_properties(engine-pump PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
-# The Rust shell's tests (rust/tests): offline, on the crates the control layer's build fetched. Panics unwind, as the test harness's
-# do: the workspace's abort profile cannot be linked with cpal's unwinding.
-if(engine_shell_rust)
+# The Rust shell's tests, its unit tests too: offline, on the crates the control layer's build fetched. Panics unwind, as the test
+# harness's do, in a target folder of its own: the audio device crate is a cdylib too, so its one file cannot hold both kinds of panic.
+if(engine_shell_rust AND NOT CMAKE_CROSSCOMPILING)
+    list(JOIN shell_features "," shell_test_features)
     add_test(NAME engine-shell-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} CARGO_PROFILE_RELEASE_PANIC=unwind
-        CARGO_PROFILE_RELEASE_LTO=off OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --release --locked --offline --features shell --tests
+        CARGO_PROFILE_RELEASE_LTO=off OSCAIRN_TEST_PLUGINS=$<TARGET_FILE_DIR:oscairn_step_sequencer> ${SAMPLEPACK_CARGO} test --release --locked --offline --features "${shell_test_features}" --tests
         --target-dir "${CMAKE_BINARY_DIR}/engine-shell-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
     set_tests_properties(engine-shell-rust PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
 endif()

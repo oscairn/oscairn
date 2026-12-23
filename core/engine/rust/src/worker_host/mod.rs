@@ -1776,4 +1776,19 @@ mod tests {
             assert_eq!(spin_ns(spin_us(none), allowed), 0, "{none:?}: none");
         }
     }
+
+    /// OSCAIRN_WORKER_MEMORY_MB is a worker's memory limit in MiB; what is not a whole number leaves the default (4096). One test
+    /// for the three values, as the environment is the process's.
+    #[test]
+    fn the_memory_limit_comes_from_the_environment() {
+        let limit = |value: &str| {
+            std::env::set_var("OSCAIRN_WORKER_MEMORY_MB", value);
+            PlacementPolicy::from_env().memory_limit
+        };
+        let (a, b, c) = (limit("512"), limit("abc"), limit("-5"));
+        std::env::remove_var("OSCAIRN_WORKER_MEMORY_MB");
+        assert_eq!(a, 512 << 20, "512 gives 512 MiB");
+        assert_eq!(b, 4096 << 20, "abc leaves the default");
+        assert_eq!(c, 4096 << 20, "-5 leaves the default");
+    }
 }

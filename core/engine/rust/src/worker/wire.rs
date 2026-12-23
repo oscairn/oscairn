@@ -178,3 +178,22 @@ pub fn receive(socket: Socket) -> Wire<Vec<u8>> {
     sys::read_all(socket, &mut data)?;
     Ok(data)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record count the rest of the reply cannot hold is refused before anything is sized by it.
+    #[test]
+    fn a_count_the_reply_cannot_hold_is_refused() {
+        let refused = |n: u32, records: usize| {
+            let mut w = Writer(Vec::new());
+            w.u32(n);
+            w.0.extend(std::iter::repeat_n(b'x', records * 16));
+            Reader::new(w.0).count(16).is_err()
+        };
+        assert!(refused(u32::MAX, 0), "the largest count was accepted");
+        assert!(refused(3, 2), "a count past the reply's end was accepted");
+        assert!(!refused(2, 2), "a count the reply holds was refused");
+    }
+}

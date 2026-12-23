@@ -830,3 +830,7 @@ pub unsafe extern "C" fn rust_graph_plan_free(output: *mut u8, size: usize) {
         drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(output, size)) });
     }
 }
+
+#[cfg(test)]
+#[path = "plan_diff.rs"]
+mod diff;

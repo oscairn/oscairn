@@ -61,6 +61,9 @@ impl Digests {
             self.add(z.functions);
         }
     }
+    pub fn hash(&self) -> u64 {
+        self.hash
+    }
     pub fn end(&mut self) {
         self.lines.push(self.hash);
         self.hash = BASIS;

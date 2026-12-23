@@ -17,6 +17,11 @@ name = "oscairn-engine-host"
 path = "src/main.rs"
 required-features = ["shell"]
 
+# The control socket as the shell serves it (tests/pump.rs): ctest engine-pump-rust.
+[[test]]
+name = "pump"
+required-features = ["shell"]
+
 # For the tests that fetch from a web server (hosts/engine/CMakeLists.txt).
 [[bin]]
 name = "oscairn-web-rpc"

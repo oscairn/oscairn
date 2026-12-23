@@ -78,3 +78,32 @@ fn replacement_carries_over_and_removes() -> Result<(), String> {
     assert!(g.contains(c));
     Ok(())
 }
+
+/// Graph::ringOut when one of the outgoing chain's plugins was taken over by the incoming Performance (performance_switch.cpp):
+/// the synth plays into a Delay that rings out and into another plugin taken over (not carried, added again under a new ID).
+/// The way into the Delay still rings out of the ring-out buffer (two channels), the other is left out and counted; before,
+/// one such way left none at all.
+#[test]
+fn a_way_into_a_plugin_taken_over_is_left_out_of_the_ring_out() -> Result<(), String> {
+    let (Some(synth), Some(delay)) = (std::env::var("OSCAIRN_TEST_PLUGIN").ok().filter(|p| !p.is_empty()), std::env::var("OSCAIRN_TEST_EFFECT").ok().filter(|p| !p.is_empty()))
+    else {
+        eprintln!("OSCAIRN_TEST_PLUGIN or OSCAIRN_TEST_EFFECT not set: skipped");
+        return Ok(());
+    };
+    let why = |r: oscairn_engine_core::graph::Refused| r.0.to_string();
+    let (mut g, _audio) = Graph::new(48000.0, 128).map_err(why)?;
+    let (s, fx, taken) = (g.add(&synth, "")?, g.add(&delay, "")?, g.add(&delay, "")?);
+    let audio = |from, to| Connection { from: (from, 0, 0), to: (to, 0, 0), channels: 2, gain: 1.0, live: [0; 4] };
+    for (from, to) in [(s, fx), (fx, GRAPH_OUTPUT), (s, taken), (taken, GRAPH_OUTPUT)] {
+        g.connect_audio(&audio(from, to)).map_err(why)?;
+    }
+    g.commit(false).map_err(why)?;
+    let (mut next, _) = Graph::new(48000.0, 128).map_err(why)?;
+    next.carry_over(&g, &BTreeSet::from([fx])).map_err(why)?;
+    let host = |id| g.node(id).map(|n| n.host.clone()).ok_or("no node");
+    let now = next.add_host(host(s)?)?;
+    next.add_host(host(taken)?)?;
+    let lost = next.ring_out(&g, s, now).map_err(why)?;
+    assert!(next.ring_out_routes(now) == 2 && lost == 2, "a way into a plugin taken over is left out, the others ring: {} routes, {lost} left out", next.ring_out_routes(now));
+    Ok(())
+}

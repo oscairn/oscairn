@@ -179,6 +179,10 @@ pub fn session(frames: usize) -> Res<Rig> {
     if let Some(own) = std::env::var_os("OSCAIRN_DATA_HOME").map(|h| Path::new(&h).with_file_name("plugins")).filter(|p| p.is_dir()) {
         folders = vec![own];
     }
+    // Copies of a fixture under other names (a build of its own for a test), in a folder the test made beside the data folder.
+    if let Some(copies) = std::env::var_os("OSCAIRN_DATA_HOME").map(|h| Path::new(&h).with_file_name("copies")).filter(|p| p.is_dir()) {
+        folders.push(copies);
+    }
     s.set_bundled_plugins(folders);
     let audio = s.take_audio().ok_or("no audio half")?;
     Ok(Rig { audio, s })

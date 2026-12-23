@@ -9,6 +9,7 @@ use oscairn_control::session::{ChainPlace, PartInput, TrustedKey};
 use oscairn_control::json::{self, Value};
 use oscairn_control::{JsonRpc, Session};
 use oscairn_package::rules::{platform, plugin_folder_name};
+use oscairn_package::write::bundle_digest;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
@@ -1024,4 +1025,449 @@ fn a_crash_at_each_step_of_a_move_of_two_items_and_its_undo_loses_neither() {
         let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("oscairn-review-{name}-{}", std::process::id())));
     }
     assert!(cleaned, "a folder of copies only is cleaned, one with anything else kept");
+}
+
+// ---- Moving library items to a newer version, on the real fixtures (core/control/tests/version_moves.cpp) ----
+
+/// The text of a version error, as a caller reads it.
+fn why(e: oscairn_control::session::VersionError) -> String {
+    use oscairn_control::session::VersionError::{Busy, Failed, Invalid};
+    match e {
+        Invalid(m) | Busy(m) | Failed(m) => m,
+    }
+}
+
+/// A part playing version 1 at gain .8, saved as a Sound and a Performance: their IDs (Performance, Sound).
+fn save_pair(s: &mut Session, name: &str) -> (String, String) {
+    let build = PathBuf::from(std::env::var_os("OSCAIRN_DATA_HOME").unwrap()).join("Plugins/clap").join(plugin_folder_name(SYNTH, "1")).join(platform()).join("Synth.clap");
+    let mut t = Session::new(48_000.0, 128).unwrap();
+    let node = t.add("synth", build.to_str().unwrap(), SYNTH).unwrap();
+    let part = t.add_part(name, PartInput::default(), None).unwrap();
+    t.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    t.commit().unwrap();
+    t.set_parameter(node, 7, 0.8).unwrap();
+    t.service().unwrap();
+    let sound = t.save_part_as_sound(part, &format!("{name} Sound"), true).unwrap().id;
+    let performance = t.save_performance_to_library(name, true).unwrap();
+    drop(t);
+    s.library_rescan().unwrap();
+    (performance, sound)
+}
+
+/// Every file in a folder by its path, with its bytes.
+fn tree(folder: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(path.strip_prefix(root).unwrap().to_string_lossy().into_owned(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(folder, folder, &mut out);
+    out
+}
+
+fn node_version(s: &Session, node: u32) -> String {
+    s.graph().node(node).map_or(String::new(), |n| n.host.descriptor(|d| d.version.to_string_lossy().into_owned()))
+}
+
+fn data(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("OSCAIRN_DATA_HOME").unwrap()).join(name)
+}
+
+fn stored_build(version: &str) -> PathBuf {
+    data("Plugins/clap").join(plugin_folder_name(SYNTH, version)).join(platform()).join("Synth.clap")
+}
+
+fn text(s: &mut Session, item: &str) -> String {
+    std::fs::read_to_string(item_path(s, item).join("performance.json")).unwrap()
+}
+
+#[test]
+fn a_move_writes_the_version_keeps_the_item_and_undo_puts_it_back() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-main") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let (a, b, spare) = (save_pair(&mut s, "Alpha"), save_pair(&mut s, "Beta"), save_pair(&mut s, "Spare"));
+    let before = tree(&item_path(&mut s, &a.0));
+    // The plan: every item using version 1, the claim, nothing changed.
+    let job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+    let plan = wait(&mut s, job);
+    assert!(plan.state == "done" && plan.items.len() == 6 && status(&plan, &a.0) == "movable" && status(&plan, &a.1) == "movable", "{} items", plan.items.len());
+    assert_eq!(plan.items.iter().find(|i| i.id == a.0).unwrap().nodes, 1);
+    assert!(plan.claim.as_ref().is_some_and(|c| c.opens_state_from == "1") && plan.move_id.is_empty(), "with the publisher's claim");
+    assert!(tree(&item_path(&mut s, &a.0)) == before && !data("Moves").exists(), "the plan changes nothing");
+    // The move.
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone(), a.1.clone()], false).unwrap();
+    let moved = wait(&mut s, job);
+    assert!(moved.state == "done" && status(&moved, &a.0) == "moved" && status(&moved, &a.1) == "moved" && !moved.move_id.is_empty(), "{}, {}", status(&moved, &a.0), status(&moved, &a.1));
+    let doc = text(&mut s, &a.0);
+    let digest = bundle_digest(&stored_build("2")).unwrap();
+    assert!(doc.contains(&format!(r#""version":"2","pathHint":"{}""#, stored_build("2").display())), "the node names version 2 and its build here: {doc}");
+    assert!(
+        doc.contains(&format!(r#""id":"{SYNTH}","version":"2","platform":"{}","sha256":"{digest}""#, platform())) && !doc.contains(&format!(r#""id":"{SYNTH}","version":"1","platform""#)),
+        "the lock holds version 2's build by its digest, version 1's no more: {doc}"
+    );
+    assert!(tree(&data("Moves").join(&moved.move_id).join(&a.0)) == before, "the item as it was is kept for undo, byte for byte");
+    let moves = s.version_moves();
+    assert!(moves.len() == 1 && moves[0].move_id == moved.move_id && moves[0].to == "2" && moves[0].items.len() == 2 && moves[0].undoable, "the move is kept");
+    s.load_performance_from_library(&a.0, false).unwrap();
+    let node = *s.graph().nodes().map(|(id, _)| id).collect::<Vec<_>>().first().unwrap();
+    assert!(s.session_status().failures.is_empty() && node_version(&s, node) == "2" && (s.parameter(node, 7).unwrap() - 0.8).abs() < 1e-9, "the item opens with version 2, its setting kept");
+    // The open Performance's own item is not moved: saving it would write the old versions over the move.
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone()], false).unwrap();
+    let open = wait(&mut s, job);
+    assert!(status(&open, &a.0).contains("is the open Performance") && open.move_id.is_empty(), "the open Performance's item is refused: {}", status(&open, &a.0));
+    s.load_performance_from_library(&spare.0, false).unwrap();
+    // Undo puts it back exactly; then one saved since the move is left.
+    let undone = s.undo_version_move(&moved.move_id).unwrap();
+    assert!(undone.len() == 2 && undone.iter().all(|u| !u.saved_since) && tree(&item_path(&mut s, &a.0)) == before && s.version_moves().is_empty(), "undo restores the items exactly");
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone(), b.0.clone()], false).unwrap();
+    let moved = wait(&mut s, job);
+    s.load_performance_from_library(&a.0, false).unwrap();
+    s.save_performance_to_library("Alpha", false).unwrap();
+    s.load_performance_from_library(&spare.0, false).unwrap();
+    let partly = s.undo_version_move(&moved.move_id).unwrap();
+    assert!(partly.len() == 2 && partly.iter().filter(|u| u.id == a.0 && u.saved_since).count() == 1, "undo leaves an item saved since the move: {partly:?}");
+    assert!(text(&mut s, &a.0).contains(r#""version":"2","pathHint""#) && text(&mut s, &b.0).contains(r#""version":"1","pathHint""#), "and puts back the other");
+    let kept = s.version_moves();
+    assert!(kept.len() == 1 && !kept[0].undoable, "what is left of the move is listed, not undoable");
+    s.forget_version_move(&moved.move_id).unwrap();
+    assert!(s.version_moves().is_empty(), "and forgotten");
+    // A state version 2 refuses (once): that item is refused, the rest moves.
+    let refuse = home.path.join("refuse");
+    std::fs::write(&refuse, "1").unwrap();
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_STATE", "KICK_FIXTURE_REFUSE_STATE", Some(refuse.to_str().unwrap()));
+    let c = save_pair(&mut s, "Gamma");
+    let job = s.move_versions(v1(), "2".into(), vec![b.0.clone(), c.0.clone()], false).unwrap();
+    let some = wait(&mut s, job);
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_STATE", "KICK_FIXTURE_REFUSE_STATE", None);
+    let (first, second) = if b.0 < c.0 { (&b.0, &c.0) } else { (&c.0, &b.0) };
+    assert!(status(&some, first).starts_with("refused") && status(&some, first).contains("does not open in 2") && status(&some, second) == "moved", "{}, {}", status(&some, first), status(&some, second));
+    assert!(text(&mut s, first).contains(r#""version":"1","pathHint""#), "the refused item is untouched");
+    // A locked library's item: listed, never moved.
+    let archive = home.path.join("Locked.olib");
+    s.export_library_item(&b.1, archive.to_str().unwrap(), false, &Default::default()).unwrap();
+    s.delete_library_item(&b.1).unwrap();
+    s.install_archive(archive.to_str().unwrap(), true, &[], true, None).unwrap();
+    let scope = oscairn_control::session::VersionScope { items: vec![b.1.clone()], ..Default::default() };
+    let job = s.plan_version_move(v1(), "2".into(), scope).unwrap();
+    let locked = wait(&mut s, job);
+    assert!(status(&locked, &b.1) == "locked" && locked.items.iter().find(|i| i.id == b.1).unwrap().locked, "a locked library's item is listed as locked: {}", status(&locked, &b.1));
+    assert!(why(s.move_versions(v1(), "1".into(), vec![b.0.clone()], false).unwrap_err()).contains("only a newer version"), "a move to the same or an older version is refused");
+    // Not during a show.
+    std::env::set_var("OSCAIRN_RELIABILITY", "instrument");
+    s.set_playing(true);
+    let refused = s.move_versions(v1(), "2".into(), vec![b.0.clone()], false).map_err(why);
+    s.set_playing(false);
+    std::env::remove_var("OSCAIRN_RELIABILITY");
+    assert_eq!(refused.unwrap_err(), "Stop the transport to move sounds", "at instrument, refused while the transport runs");
+}
+
+#[test]
+fn a_parameter_version_2_reads_differently_is_listed_and_its_state_written() {
+    let Some((home, mut s, [_, _, sign, _])) = two_builds("moves-changed") else { return };
+    let Some(changed) = std::env::var_os("OSCAIRN_TEST_FIXTURE_V2").map(|p| Path::new(&p).with_file_name("kick-clap-fixture-v2_changed.clap")).filter(|p| p.exists()) else { return eprintln!("v2_changed not beside the v2 fixture: skipped") };
+    install_synth(&mut s, &home, [&sign, changed.to_str().unwrap()], "author.key", "2", true, true);
+    let a = save_pair(&mut s, "Alpha");
+    let scope = oscairn_control::session::VersionScope { items: vec![a.0.clone()], ..Default::default() };
+    let job = s.plan_version_move(v1(), "2".into(), scope).unwrap();
+    let plan = wait(&mut s, job);
+    let item = plan.items.iter().find(|i| i.id == a.0).unwrap();
+    assert!(item.status == "changed" && !item.changes.is_empty(), "the plan lists the parameter version 2 reads differently: {}", status(&plan, &a.0));
+    let c = &item.changes[0];
+    assert!(c.param == 7 && c.name == "Gain" && (c.before.unwrap() - 0.8).abs() < 1e-9 && (c.after.unwrap() - 0.4).abs() < 1e-9, "{c:?}");
+    let state = |s: &mut Session| -> Vec<u8> { tree(&item_path(s, &a.0).join("nodes")).into_iter().filter(|(p, _)| p.ends_with("state.clap")).flat_map(|(_, b)| b).collect() };
+    let old = state(&mut s);
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone()], false).unwrap();
+    let moved = wait(&mut s, job);
+    let now = state(&mut s);
+    let gain = f64::from_ne_bytes(now.get(..8).unwrap().try_into().unwrap());
+    assert!(status(&moved, &a.0) == "moved" && now != old && (gain - 0.4).abs() < 1e-9, "the state is saved again as version 2 writes it: {}, gain {gain}", status(&moved, &a.0));
+}
+
+#[test]
+fn another_ports_refuse_an_item_and_no_claim_moves_one_item_at_a_time() {
+    let Some((home, mut s, [_, _, sign, _])) = two_builds("moves-ports") else { return };
+    let Some(ports) = std::env::var_os("OSCAIRN_TEST_FIXTURE_V2").map(|p| Path::new(&p).with_file_name("kick-clap-fixture-v2_ports.clap")).filter(|p| p.exists()) else { return eprintln!("v2_ports not beside the v2 fixture: skipped") };
+    // Version 2 with other ports, without the claim: refused, naming the ports.
+    install_synth(&mut s, &home, [&sign, ports.to_str().unwrap()], "author.key", "2", false, false);
+    let a = save_pair(&mut s, "Alpha");
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone()], true).unwrap();
+    let moved = wait(&mut s, job);
+    assert!(status(&moved, &a.0).contains("ports are not the same"), "other ports refuse the item: {}", status(&moved, &a.0));
+    // Version 2 without the claim: one item at a time, and only when asked.
+    drop((s, home)); // one data folder at a time
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-noclaim") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", false, false);
+    let (a, b) = (save_pair(&mut s, "Alpha").0, save_pair(&mut s, "Beta").0);
+    let job = s.plan_version_move(v1(), "2".into(), all()).unwrap();
+    let plan = wait(&mut s, job);
+    assert!(plan.claim.is_none() && status(&plan, &a) == "noClaim", "the plan says there is no claim: {}", status(&plan, &a));
+    assert!(why(s.move_versions(v1(), "2".into(), vec![a.clone(), b], true).unwrap_err()).contains("does not say it opens"), "more than one item is refused");
+    assert!(why(s.move_versions(v1(), "2".into(), vec![a.clone()], false).unwrap_err()).contains("does not say it opens"), "one item needs withoutClaim");
+    let job = s.move_versions(v1(), "2".into(), vec![a.clone()], true).unwrap();
+    assert_eq!(status(&wait(&mut s, job), &a), "moved", "one item moves with withoutClaim");
+}
+
+#[test]
+fn the_open_performance_moves_all_or_none_and_edit_undo_puts_version_1_back() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-open") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let build = stored_build("1");
+    let (n1, n2) = (s.add("one", build.to_str().unwrap(), SYNTH).unwrap(), s.add("two", build.to_str().unwrap(), SYNTH).unwrap());
+    let (p1, p2) = (s.add_part("One", PartInput::default(), None).unwrap(), s.add_part("Two", PartInput::default(), None).unwrap());
+    s.insert_into_part(p1, 0, n1, ChainPlace::default()).unwrap();
+    s.insert_into_part(p2, 0, n2, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    s.set_parameter(n1, 7, 0.8).unwrap();
+    s.set_parameter(n2, 7, 0.3).unwrap();
+    s.service().unwrap();
+    let gain = |s: &Session, n| s.parameter(n, 7).unwrap();
+    assert!(s.session_status().mixed_versions.is_empty(), "one version: no mix");
+    // All or none: the second node refusing its state as it is replaced (the 6th state load: two checks a node, then the
+    // replacements) puts the first back too, and leaves no step of its own.
+    let nth = home.path.join("refuse-nth");
+    std::fs::write(&nth, "6").unwrap();
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", Some(nth.to_str().unwrap()));
+    let history = s.history();
+    let refused = s.use_version(v1(), "2".into(), vec![], false);
+    set_fixture_env(c"KICK_FIXTURE_REFUSE_NTH", "KICK_FIXTURE_REFUSE_NTH", None);
+    s.service().unwrap();
+    let left = std::fs::read_to_string(&nth).unwrap_or_default();
+    assert!(
+        refused.is_err() && node_version(&s, n1) == "1" && node_version(&s, n2) == "1" && (gain(&s, n1) - 0.8).abs() < 1e-9 && (gain(&s, n2) - 0.3).abs() < 1e-9 && s.history() == history,
+        "a replacement failing puts back every node as it was, with no step: {:?}; {}{}; left {left}",
+        refused.as_ref().err(),
+        node_version(&s, n1),
+        node_version(&s, n2)
+    );
+    let used = s.use_version(v1(), "2".into(), vec![n1], false).unwrap();
+    s.service().unwrap();
+    let mixed = s.session_status().mixed_versions;
+    assert!(node_version(&s, n1) == "2" && node_version(&s, n2) == "1" && used.changes.is_empty(), "one node moved: {} {}", node_version(&s, n1), node_version(&s, n2));
+    assert!(mixed.len() == 1 && mixed[0].id == SYNTH && mixed[0].versions == ["1", "2"], "two versions loaded, said in mixedVersions: {mixed:?}");
+    assert!((gain(&s, n1) - 0.8).abs() < 1e-9 && s.session_status().failures.is_empty(), "its setting kept");
+    s.use_version(v1(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    assert!(node_version(&s, n2) == "2" && s.session_status().mixed_versions.is_empty() && (gain(&s, n2) - 0.3).abs() < 1e-9, "all moved: one version, settings kept");
+    assert!(s.undo().unwrap() && node_version(&s, n2) == "1" && node_version(&s, n1) == "2", "edit.undo puts version 1 back");
+    s.service().unwrap();
+    assert!((gain(&s, n2) - 0.3).abs() < 1e-9, "with its state");
+    assert!(why(s.use_version(v1(), "2".into(), vec![n1], false).unwrap_err()).contains("does not play"), "a node at another version is refused");
+}
+
+#[test]
+fn the_open_performance_without_the_claim_moves_only_when_asked_and_not_to_other_ports() {
+    let Some((home, mut s, [_, _, sign, _])) = two_builds("moves-open-ports") else { return };
+    let Some(ports) = std::env::var_os("OSCAIRN_TEST_FIXTURE_V2").map(|p| Path::new(&p).with_file_name("kick-clap-fixture-v2_ports.clap")).filter(|p| p.exists()) else { return eprintln!("v2_ports not beside the v2 fixture: skipped") };
+    install_synth(&mut s, &home, [&sign, ports.to_str().unwrap()], "author.key", "2", false, false);
+    let n = s.add("one", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    assert!(why(s.use_version(v1(), "2".into(), vec![], false).unwrap_err()).contains("does not say it opens"), "without the claim, refused");
+    assert!(why(s.use_version(v1(), "2".into(), vec![], true).unwrap_err()).contains("ports are not the same") && node_version(&s, n) == "1", "other ports: refused, nothing changed");
+}
+
+#[test]
+fn what_keeps_a_version_and_what_removal_leaves() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-keep") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let kinds = |s: &mut Session, version: &str| -> String {
+        s.installed_plugins().unwrap().into_iter().filter(|p| p.id == SYNTH && p.version == version).flat_map(|p| p.kept_by).map(|b| format!("{} ", b.kind)).collect()
+    };
+    let listed = s.installed_plugins().unwrap();
+    let one = listed.iter().find(|p| p.version == "1").unwrap();
+    assert!(listed.iter().find(|p| p.version == "2").unwrap().newest && !one.newest && one.kept_by.is_empty(), "the newest version is marked; nothing keeps version 1");
+    let preview = s.remove_unused_plugins(&[]).unwrap();
+    assert!(preview.len() == 1 && preview[0].version == "1" && preview[0].bytes > 0 && !preview[0].removed && stored_build("1").exists(), "the preview offers version 1 alone, the newest never, and removes nothing");
+    s.keep_plugin(&v1(), true).unwrap();
+    assert!(kinds(&mut s, "1") == "kept " && s.remove_unused_plugins(&[]).unwrap().is_empty(), "a version marked to keep is kept");
+    s.keep_plugin(&v1(), false).unwrap();
+    let a = save_pair(&mut s, "Alpha");
+    assert_eq!(kinds(&mut s, "1"), "item item ", "items using it keep it");
+    {
+        let mut t = Session::new(48_000.0, 128).unwrap();
+        let n = t.add("synth", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+        let p = t.add_part("Outside", PartInput::default(), None).unwrap();
+        t.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+        t.commit().unwrap();
+        t.save_performance(home.path.join("outside").to_str().unwrap()).unwrap();
+        let open = t.installed_plugins().unwrap();
+        assert!(open.iter().any(|p| p.version == "1" && p.kept_by.iter().any(|k| k.kind == "open" && k.name == "the open Performance")), "the open Performance keeps it");
+    }
+    assert_eq!(kinds(&mut s, "1"), "item item outside ", "a Performance saved outside the library keeps it");
+    std::fs::remove_dir_all(home.path.join("outside")).unwrap();
+    let job = s.move_versions(v1(), "2".into(), vec![a.0.clone(), a.1.clone()], false).unwrap();
+    let moved = wait(&mut s, job);
+    assert_eq!(kinds(&mut s, "1"), "move ", "a kept move keeps the version it left");
+    s.forget_version_move(&moved.move_id).unwrap();
+    let preview = s.remove_unused_plugins(&[]).unwrap();
+    assert!(preview.len() == 1 && preview[0].version == "1", "unused again");
+    // A source that cannot be read keeps every version, never counts as unused: an item's document, a saved Performance's
+    // folder on a drive that is away, a kept move's journal.
+    let spare = save_pair(&mut s, "Spare");
+    let doc = item_path(&mut s, &spare.0).join("performance.json");
+    let bytes = std::fs::read(&doc).unwrap();
+    std::fs::write(&doc, "{ not json").unwrap();
+    assert!(kinds(&mut s, "1").contains("unreadable") && s.remove_unused_plugins(&[]).unwrap().is_empty(), "an unreadable item document keeps it: {}", kinds(&mut s, "1"));
+    // A document that parses but whose nodes are not what the format says (here: none listed) keeps it too.
+    std::fs::write(&doc, String::from_utf8(bytes.clone()).unwrap().replacen(r#""nodes":"#, r#""nodez":"#, 1)).unwrap();
+    assert!(kinds(&mut s, "1").contains("unreadable"), "a document whose nodes cannot be read keeps it: {}", kinds(&mut s, "1"));
+    std::fs::write(&doc, bytes).unwrap();
+    s.delete_library_item(&spare.0).unwrap();
+    s.delete_library_item(&spare.1).unwrap();
+    // A library folder the user added, on a drive that is away, keeps it.
+    let usb = home.path.join("usb");
+    std::fs::create_dir_all(usb.join("sounds")).unwrap();
+    let sounds = std::fs::canonicalize(usb.join("sounds")).unwrap(); // the library holds a folder by its real path
+    s.add_library_folder(sounds.to_str().unwrap()).unwrap();
+    std::fs::rename(&usb, home.path.join("usb-unplugged")).unwrap();
+    assert!(kinds(&mut s, "1").contains("unreadable"), "a library folder on a drive that is away keeps it: {}", kinds(&mut s, "1"));
+    std::fs::rename(home.path.join("usb-unplugged"), &usb).unwrap();
+    s.remove_library_folder(sounds.to_str().unwrap()).unwrap();
+    {
+        let mut t = Session::new(48_000.0, 128).unwrap();
+        let n = t.add("synth", stored_build("2").to_str().unwrap(), SYNTH).unwrap();
+        let p = t.add_part("Away", PartInput::default(), None).unwrap();
+        t.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+        t.commit().unwrap();
+        t.save_performance(home.path.join("drive/away").to_str().unwrap()).unwrap();
+    }
+    std::fs::rename(home.path.join("drive"), home.path.join("drive-unplugged")).unwrap();
+    assert!(kinds(&mut s, "1").contains("unreadable"), "a saved Performance on a drive that is away keeps it: {}", kinds(&mut s, "1"));
+    std::fs::rename(home.path.join("drive-unplugged"), home.path.join("drive")).unwrap();
+    std::fs::create_dir_all(data("Moves/2026-11-28-broken")).unwrap();
+    std::fs::write(data("Moves/2026-11-28-broken/move.json"), "{ not json").unwrap();
+    assert!(kinds(&mut s, "1").contains("unreadable"), "an unreadable kept move keeps it: {}", kinds(&mut s, "1"));
+    std::fs::remove_dir_all(data("Moves/2026-11-28-broken")).unwrap();
+    // While a version job runs (a state load held 6 s), nothing is removed.
+    let slow = home.path.join("slow-once");
+    std::fs::write(&slow, "x").unwrap();
+    set_fixture_env(c"KICK_FIXTURE_SLOW_LOAD_ONCE", "KICK_FIXTURE_SLOW_LOAD_ONCE", Some(slow.to_str().unwrap()));
+    let busy = save_pair(&mut s, "Busy");
+    let scope = oscairn_control::session::VersionScope { items: vec![busy.0.clone()], ..Default::default() };
+    let job = s.plan_version_move(v1(), "2".into(), scope).unwrap();
+    let refused = s.remove_unused_plugins(&[v1()]).unwrap_err();
+    assert!(refused.contains("version job is running"), "removal is refused while a version job runs: {refused}");
+    wait(&mut s, job);
+    set_fixture_env(c"KICK_FIXTURE_SLOW_LOAD_ONCE", "KICK_FIXTURE_SLOW_LOAD_ONCE", None);
+    s.delete_library_item(&busy.0).unwrap();
+    s.delete_library_item(&busy.1).unwrap();
+    let b = save_pair(&mut s, "Beta"); // used between the preview and the removal
+    let done = s.remove_unused_plugins(&[v1()]).unwrap();
+    assert!(done.len() == 1 && !done[0].removed && !done[0].kept_by.is_empty() && done[0].kept_by[0].kind == "item" && stored_build("1").exists(), "a version used since the preview is kept, saying why");
+    s.delete_library_item(&b.0).unwrap();
+    s.delete_library_item(&b.1).unwrap();
+    let done = s.remove_unused_plugins(&[v1(), PluginVersion { format: "clap".into(), id: SYNTH.into(), version: "2".into() }]).unwrap();
+    assert!(
+        done.len() == 2 && done[0].removed && !stored_build("1").exists() && !done[1].removed && done[1].kept_by.last().is_some_and(|k| k.kind == "newest") && stored_build("2").exists(),
+        "removed only when asked and unused; the newest stays: {done:?}"
+    );
+}
+
+#[test]
+fn the_undo_history_and_an_auditions_set_aside_performance_keep_their_versions() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-history") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let has = |s: &mut Session, version: &str, kind: &str| s.installed_plugins().unwrap().iter().any(|p| p.id == SYNTH && p.version == version && p.kept_by.iter().any(|k| k.kind == kind));
+    let tried = {
+        let mut t = Session::new(48_000.0, 128).unwrap(); // a library Performance playing version 2 alone
+        let n = t.add("synth", stored_build("2").to_str().unwrap(), SYNTH).unwrap();
+        let p = t.add_part("Tried", PartInput::default(), None).unwrap();
+        t.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+        t.commit().unwrap();
+        t.save_performance_to_library("Tried", true).unwrap()
+    };
+    s.library_rescan().unwrap();
+    let n = s.add("synth", stored_build("1").to_str().unwrap(), SYNTH).unwrap();
+    let p = s.add_part("Open", PartInput::default(), None).unwrap();
+    s.insert_into_part(p, 0, n, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    s.use_version(v1(), "2".into(), vec![], false).unwrap();
+    s.service().unwrap();
+    assert!(!has(&mut s, "1", "open") && has(&mut s, "1", "undo"), "after parts.useVersion the undo history keeps version 1");
+    assert!(s.remove_unused_plugins(&[]).unwrap().is_empty(), "so it is not offered for removal");
+    assert!(s.undo().unwrap() && has(&mut s, "1", "open"), "edit.undo plays it again");
+    s.service().unwrap();
+    s.audition_start(&tried, 0, &[]).unwrap();
+    assert!(!has(&mut s, "1", "open") && has(&mut s, "1", "audition"), "auditioning a Performance on version 2: the set-aside one keeps version 1");
+    assert!(s.remove_unused_plugins(&[]).unwrap().is_empty(), "nothing offered for removal while it is set aside");
+    s.audition_stop(false).unwrap();
+    assert!(has(&mut s, "1", "open"), "audition.stop plays it again");
+}
+
+#[test]
+fn comparing_versions_by_audition_keeping_b_is_the_move_and_the_budget_refuses() {
+    use oscairn_control::session::{Budget, Compared};
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("moves-compare") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let a = save_pair(&mut s, "Alpha");
+    let p = s.add_part("One", PartInput::default(), None).unwrap();
+    s.commit().unwrap();
+    s.load_sound(p, &a.1).unwrap();
+    s.service().unwrap();
+    let chain = |s: &Session| s.parts().iter().find(|q| q.id == p).unwrap().chain.clone();
+    let (own, history) = (chain(&s), s.history());
+    let to2 = [Compared { format: "clap".into(), id: SYNTH.into(), from: "1".into(), to: "2".into() }];
+    let why = |e: oscairn_control::session::AuditionError| format!("{e:?}");
+    assert!(why(s.audition_switch("b").unwrap_err()).contains("no versions"), "switching with nothing compared is refused");
+    s.audition_start(&a.1, p, &to2).unwrap();
+    s.service().unwrap();
+    let b = chain(&s);
+    assert!(b.len() == 1 && b != own && node_version(&s, b[0]) == "2" && (s.parameter(b[0], 7).unwrap() - 0.8).abs() < 1e-9 && s.session_status().failures.is_empty(), "side b: the Sound at version 2, its setting kept");
+    s.set_parameter(b[0], 7, 0.6).unwrap();
+    s.service().unwrap();
+    s.audition_switch("a").unwrap();
+    s.service().unwrap();
+    assert!(chain(&s) == own && node_version(&s, own[0]) == "1" && (s.parameter(own[0], 7).unwrap() - 0.8).abs() < 1e-9, "side a: the part's own plugin at version 1");
+    s.audition_switch("b").unwrap();
+    s.service().unwrap();
+    assert!(chain(&s) == b && node_version(&s, b[0]) == "2" && (s.parameter(b[0], 7).unwrap() - 0.6).abs() < 1e-9, "side b again: the same instance, as it was left");
+    s.audition_switch("a").unwrap();
+    s.audition_stop(true).unwrap();
+    s.service().unwrap();
+    assert!(chain(&s) == own && s.audition().id.is_empty() && node_version(&s, own[0]) == "1" && s.history() == history, "keeping side a is stopping: the history as it was");
+    let other = [Compared { format: "clap".into(), id: SYNTH.into(), from: "3".into(), to: "4".into() }];
+    assert!(why(s.audition_start(&a.1, p, &other).unwrap_err()).contains("does not play") && chain(&s) == own && s.audition().id.is_empty(), "a version the item does not play is refused, the part as it was");
+    // Keeping side b is the move: as the Sound loaded and moved with parts.useVersion, one step to undo.
+    s.audition_start(&a.1, p, &to2).unwrap();
+    s.audition_stop(true).unwrap();
+    s.service().unwrap();
+    let kept = chain(&s);
+    let mut t = Session::new(48_000.0, 128).unwrap();
+    let tp = t.add_part("One", PartInput::default(), None).unwrap();
+    t.commit().unwrap();
+    t.load_sound(tp, &a.1).unwrap();
+    t.use_version(v1(), "2".into(), vec![], false).unwrap();
+    t.service().unwrap();
+    let moved = t.parts().iter().find(|x| x.id == tp).unwrap().chain.clone();
+    assert!(
+        kept.len() == 1 && moved.len() == 1 && node_version(&s, kept[0]) == "2" && node_version(&t, moved[0]) == "2" && (s.parameter(kept[0], 7).unwrap() - t.parameter(moved[0], 7).unwrap()).abs() < 1e-9
+            && s.session_status().failures.is_empty(),
+        "kept, side b equals the move"
+    );
+    assert!(s.undo().unwrap() && chain(&s) == own && node_version(&s, own[0]) == "1", "undone in one step, the part's own plugin back");
+    // Over the budget: the Sound alone fits, the two together do not.
+    let budget = |memory| Budget { cpu: 0.9, memory, ..Budget::default() };
+    s.set_budget(budget(1 << 40)).unwrap();
+    let path = item_path(&mut s, &a.1).to_string_lossy().into_owned();
+    let sound = s.estimate(&path).unwrap().memory;
+    let (mut lo, mut hi) = (0u64, 1u64 << 40);
+    while hi - lo > (1 << 16) {
+        let mid = lo + (hi - lo) / 2;
+        s.set_budget(budget(mid)).unwrap();
+        if s.estimate(&path).unwrap().fits { hi = mid } else { lo = mid }
+    }
+    s.set_budget(budget(hi + sound / 2)).unwrap();
+    let refused = why(s.audition_start(&a.1, p, &to2).unwrap_err());
+    assert!(
+        refused.contains(&format!("comparing Alpha Sound with {SYNTH} 1 and 2")) && refused.contains("MiB more than is free") && chain(&s) == own && s.audition().id.is_empty(),
+        "over the budget, refused naming both, nothing changed: {refused}"
+    );
+    s.set_budget(Budget::default()).unwrap();
 }

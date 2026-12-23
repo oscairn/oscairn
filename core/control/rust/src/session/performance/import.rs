@@ -60,13 +60,17 @@ fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
-    let mut n = 2u32;
+    // "Verse" gives "Verse 2", "Scene 3" gives "Scene 4": a name that ends in a number goes on from it (performance.cpp's nextFree).
+    let (base, mut n) = match name.rsplit_once(' ') {
+        Some((base, tail)) if !tail.is_empty() && tail.len() <= 8 && tail.bytes().all(|c| c.is_ascii_digit()) => (base, tail.parse::<u32>().unwrap_or(1)),
+        _ => (name, 1),
+    };
     loop {
-        let candidate = format!("{name} {n}");
+        n = n.saturating_add(1);
+        let candidate = format!("{base} {n}");
         if !taken(&candidate) {
             return candidate;
         }
-        n = n.saturating_add(1);
     }
 }
 

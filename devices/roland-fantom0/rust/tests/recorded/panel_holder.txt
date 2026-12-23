@@ -1,0 +1,23 @@
+# What the C++ answered (core/test-support/recorded.rs): `> HASH LENGTH` of a question, then the answer's bytes.
+> 630853b55c723d4f 1339
+r1 event 84090c74 2 9 500 0 3ff0000000000000 0 0 0 0 0 66616465723a31
+r1 event 84090c75 2 9 501 0 3ff0000000000000 0 0 0 0 0 66616465723a31
+r1 log attached to the panel holder at /tmp/private-oscairn-recorded-0000000000-panel-holder/holder.sock
+r1 counts 2 0 0
+r2 event 84090c74 2 9 500 0 3ff0000000000000 0 0 0 0 0 66616465723a31
+r2 event 84090c75 2 9 501 0 3ff0000000000000 0 0 0 0 0 66616465723a31
+r2 log attached to the panel holder at /tmp/private-oscairn-recorded-0000000000-panel-holder/holder.sock
+r2 counts 2 0 0
+holder status 1
+holder log seam: open read-write FLAGS
+holder log holding /tmp/private-oscairn-recorded-0000000000-panel-holder/device; readers attach at /tmp/private-oscairn-recorded-0000000000-panel-holder/holder.sock
+holder log another panel holder runs (/tmp/private-oscairn-recorded-0000000000-panel-holder/holder.sock is taken); not opening /tmp/private-oscairn-recorded-0000000000-panel-holder/device
+holder log a reader attached (1 now)
+holder log a reader detached (0 left)
+holder log a reader attached (1 now)
+holder log a reader attached (2 now)
+holder log a reader detached (1 left)
+holder log a reader detached (0 left)
+holder log waiting on /tmp/private-oscairn-recorded-0000000000-panel-holder/device: Input/output error
+holder log released /tmp/private-oscairn-recorded-0000000000-panel-holder/device
+

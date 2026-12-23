@@ -18,6 +18,11 @@ use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_holder.txt"));
+
 static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = manifest.join("../tests/panel_reader_oracle.cpp");
@@ -185,15 +190,17 @@ fn compare(rust: &str, cpp: &str) {
 
 #[test]
 fn the_panel_holder_holds_the_same_device_as_the_cpp() {
-    let base = format!("oscairn-panel-holder-{}", std::process::id());
-    let socket_path = std::env::temp_dir().join(format!("{base}.sock"));
-    let device_path = std::env::temp_dir().join(format!("{base}.device"));
+    let folder = recorded::folder("panel-holder");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir(&folder).expect("makes the test's folder");
+    let (socket_path, device_path) = (folder.join("holder.sock"), folder.join("device"));
     let socket_text = socket_path.to_str().expect("UTF-8 socket path").to_string();
     let device_text = device_path.to_str().expect("UTF-8 device path").to_string();
-    let _ = std::fs::remove_file(&socket_path);
     std::fs::write(&device_path, b"").expect("writes the stand-in device file");
 
-    let cpp = run_oracle(&socket_text, &device_text);
+    // Opened O_RDWR | O_NOCTTY | O_CLOEXEC, whose number is the system's.
+    let flags = [(format!("read-write {}", if cfg!(target_os = "macos") { 0x102_0002 } else { 0o2_000_402 }), "read-write FLAGS")];
+    let cpp = recorded::unmarked(&CPP.text("holder", || recorded::marked(&run_oracle(&socket_text, &device_text), &flags)), &flags);
 
     let _ = std::fs::remove_file(&socket_path);
     let holder_logs = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -310,8 +317,7 @@ fn the_panel_holder_holds_the_same_device_as_the_cpp() {
     assert!(wait_log(&holder_logs, |l| count_log(l, "released ") == 1), "the holder releases the device");
     drop(data_write);
     drop(bell_write);
-    let _ = std::fs::remove_file(&socket_path);
-    let _ = std::fs::remove_file(&device_path);
+    let _ = std::fs::remove_dir_all(&folder);
 
     let mut rust = String::new();
     rust.push_str(&prefixed("r1", &events1.lock().unwrap(), &logs1.lock().unwrap(), stats1));

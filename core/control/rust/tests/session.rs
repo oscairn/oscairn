@@ -281,6 +281,9 @@ fn control_runs_beside_the_audio_thread() -> Res {
             s.set_parameter(id, 1, f64::from(i % 100) / 100.0)?;
             s.note(i % 2 == 0, 60, 0.8, 0)?;
             s.transport_state();
+            if i % 50 == 0 {
+                s.commit()?; // a new plan, handed to the audio thread as it plays
+            }
             s.service()
         });
         run.store(false, SeqCst);

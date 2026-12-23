@@ -730,6 +730,13 @@ jobs:
         # engine-midi and engine-midi-rust open ports through the ALSA sequencer, which a hosted runner lacks (no snd-seq
         # module for its kernel); they run on macOS (CoreMIDI) and on the device.
         run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|audio-rust$|plugin-clap)' -E '^engine-midi(-rust)?$'
+      - name: ThreadSanitizer (the Rust engine core and control layer)
+        # RFC 0049 step 5: what the C++ thread-sanitizer shards hold the C++ to, for the Rust that replaces it.
+        if: matrix.control == 'rust'
+        run: |
+          rustup component add rust-src --toolchain 1.95.0
+          tools/rust-tsan.sh build -p oscairn-engine-core --lib
+          tools/rust-tsan.sh build -p oscairn-control --tests
 
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,

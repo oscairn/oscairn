@@ -373,7 +373,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     # With the layout reader it shares with the UI (core/layout/rust), and the JSON reader in it.
     set(control_versions_worker "$<$<TARGET_EXISTS:oscairn-plugin-worker>:$<TARGET_FILE:oscairn-plugin-worker>>")
     set(control_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION}
-        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} ${control_lv2_env} ${SAMPLEPACK_CARGO} test --release --locked
+        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} OSCAIRN_SAMPLE_TYPES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/types/org.oscairn.sample-types ${control_lv2_env}
+        ${SAMPLEPACK_CARGO} test --release --locked
         -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} --target-dir "${control_cargo_dir}")
     set(oscairn_replay_rust "${control_cargo_dir}/release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_target(oscairn_control_rust ALL COMMAND ${control_cargo} ${core_cargo_source} --no-run
@@ -547,6 +548,14 @@ endif()
 if(TARGET oscairn-app-fixtures)
     add_dependencies(oscairn-replay oscairn-app-fixtures)
     add_dependencies(oscairn_control_rust oscairn-app-fixtures)
+endif()
+# versions.rs and plugin_check.rs look for these beside the fixtures they are given.
+if(TARGET oscairn_control_rust)
+    foreach(fixture kick-clap-fixture-v2 kick-clap-fixture-v2_changed kick-clap-fixture-v2_ports kick-clap-fixture-v2_hang kick-clap-fixture-v2_hog oscairn-sample-fixture-v2)
+        if(TARGET ${fixture})
+            add_dependencies(oscairn_control_rust ${fixture})
+        endif()
+    endforeach()
 endif()
 
 add_executable(oscairn-libraries-test tests/libraries.cpp)

@@ -2154,6 +2154,20 @@ impl Session {
                 items.push(i);
             }
         }
+        // A setlist chosen brings the Performances its slots name (installUnpacked's).
+        let mut n = 0;
+        while let Some(&item) = items.get(n) {
+            n += 1;
+            if item.kind != "setlist" {
+                continue;
+            }
+            let bytes = read_bounded(&unit.root.join(&item.path).join("setlist.json"), 1 << 20)?;
+            for id in setlist::setlist_performances(&setlist::read_setlist(&bytes, &all_types)?) {
+                if let (false, Some(at)) = (items.iter().any(|i| i.id == id), part.items.iter().find(|i| i.id == id)) {
+                    items.push(at);
+                }
+            }
+        }
         // The model items they name, for install_archive's missing_items once everything is in (RFC 0052).
         for i in items.iter().filter(|i| i.kind == "performance" || i.kind == "sound") {
             let Some(t) = item_types::item_type(&all_types, &i.kind) else { continue };

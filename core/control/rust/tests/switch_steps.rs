@@ -454,3 +454,88 @@ fn an_instance_past_the_warm_limit_is_taken_over_first() -> Res {
 }
 /// How many instances stay kept warm with no memory classes (load.rs's WARM_LIMIT).
 const WARM: u8 = 32;
+
+impl Saved {
+    /// One instrument at `gain` in a part at `level`, through a master at `master`.
+    fn single(&self, name: &str, gain: f64, level: f64, master: f64) -> Res<String> {
+        let file = self.home.path(name);
+        let mut s = session(FRAMES)?;
+        let node = s.add("instrument", &self.instrument, "")?;
+        let part = s.add_part("Part", PartInput::default(), None)?;
+        s.insert_into_part(part, 0, node, ChainPlace::default())?;
+        s.commit()?;
+        assert!(s.set_parameter(node, 7, gain)?, "instrument gain");
+        s.set_part_level(part, level, false)?;
+        s.set_master(master, 0.0)?;
+        blocks(&mut s, FRAMES, 2)?;
+        s.save_performance(&file)?;
+        Ok(file)
+    }
+}
+/// What a Session that switched to `file` sounds like against one that opened it: a note on four keys, sample for sample.
+fn compare(switched: &mut Rig, file: &str, start: usize, what: &str) -> Res {
+    let mut fresh = session(FRAMES)?;
+    fresh.load_performance(file, false)?;
+    let mut energy = 0.0_f64;
+    for b in 0..600 {
+        for key in [20, 60, 70, 100] {
+            if b == start + key as usize % 7 {
+                switched.note(true, key, 0.8, 0)?;
+                fresh.note(true, key, 0.8, 0)?;
+            }
+            if b == 150 + key as usize % 5 {
+                switched.note(false, key, 0.0, 0)?;
+                fresh.note(false, key, 0.0, 0)?;
+            }
+        }
+        let (x, y) = (block(switched, FRAMES)?, block(&mut fresh, FRAMES)?);
+        assert!(x == y, "{what}: different at block {b}");
+        energy += x.0.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>();
+    }
+    assert!(energy > 1e-3, "{what}: audible");
+    Ok(())
+}
+
+/// A Performance's levels start at its own, as when it opens in a new Session, not ramp from the last one's in the block the
+/// change is heard in: L's part and master are low, M's full.
+#[test]
+fn levels_start_at_their_own() -> Res {
+    let Some(saved) = saved("steps-levels")? else { return Ok(()) };
+    let (l, m) = (saved.single("levels-l", 0.5, 0.25, 0.5)?, saved.single("levels-m", 0.5, 1.0, 1.0)?);
+    let mut t = session(FRAMES)?;
+    t.load_performance(&l, false)?;
+    blocks(&mut t, FRAMES, 10)?;
+    t.load_performance(&m, false)?;
+    compare(&mut t, &m, 0, "levels: L -> M")?;
+    blocks(&mut t, FRAMES, 1200)?; // quiet: every plugin silent the three seconds ringing out asks
+    t.load_performance(&l, false)?;
+    compare(&mut t, &l, 0, "levels: M -> L")
+}
+
+/// A taken-over instance is reset: a voice left under the silence threshold (KICK_FIXTURE_STUCK, which no release or state load
+/// ends) must not sound in Q, which takes P's instance kept warm.
+#[test]
+fn a_taken_over_instance_is_reset() -> Res {
+    let Some(saved) = saved("steps-stuck")? else { return Ok(()) };
+    let (p, q) = (saved.single("stuck-p", 1e-6, 1.0, 1.0)?, saved.single("stuck-q", 0.5, 1.0, 1.0)?);
+    fixture_env("KICK_FIXTURE_STUCK", Some("1"));
+    let mut t = session(FRAMES)?;
+    t.load_performance(&p, false)?;
+    t.note(true, 60, 1.0, 0)?;
+    blocks(&mut t, FRAMES, 10)?;
+    t.note(false, 60, 0.0, 0)?;
+    blocks(&mut t, FRAMES, 1200)?;
+    t.load_performance(&saved.incoming, false)?; // shares nothing: P's instance rings out and is kept warm
+    for _ in 0..48000 * 31 / FRAMES {
+        if t.leaving().is_empty() {
+            break;
+        }
+        block(&mut t, FRAMES)?;
+    }
+    t.load_performance(&q, false)?;
+    let open = t.engine_timing(false).open;
+    assert_eq!((open.reused, open.kept, open.loaded), (1, 0, 0), "Q takes over P's instance kept warm: {open:?}");
+    let result = compare(&mut t, &q, 3, "stuck: P's instance kept warm, then Q's");
+    fixture_env("KICK_FIXTURE_STUCK", None);
+    result
+}

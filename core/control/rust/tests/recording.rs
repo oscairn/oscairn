@@ -305,7 +305,7 @@ fn an_earlier_take_plays_back_and_is_renamed_and_deleted() {
         render(&mut session, &mut out);
     }
     assert!(session.service().is_ok());
-    assert_eq!(&out[..samples.len()], &samples[..], "played back, the outputs are the take's samples");
+    assert!(out[..samples.len()] == samples[..], "played back, the outputs are the take's samples");
     assert!(out[samples.len()..].iter().all(|v| *v == 0.0), "and silence once it ends");
     assert!(find(&mut session).is_some_and(|t| !t.playing), "it is no longer playing once it ended");
     call(&mut rpc, &mut session, "record.play", &format!(r#"{{"take":{take}}}"#));

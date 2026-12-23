@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The step sequencer and the Delay played by themselves against the engine's transport, as core/engine/tests drove them:
 //! sequencer_params, sequencer_timing, sequencer_tracks, midi_clock and delay_glide.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use clap_sys::events::{clap_event_note, clap_event_param_value, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_NOTE_OFF, CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_VALUE};
 use common::{at, fixtures, is, param_event, ClapEvent, Direct, Res};
@@ -357,9 +358,9 @@ fn the_sequencer_follows_a_midi_clock_and_stops_with_it() -> Res {
     let steps = (last_pulse / 6) as usize; // steps that start before the stop
     assert!(note_ons.len() >= steps, "{} note-ons, expected at least {steps}", note_ons.len());
     assert!(note_ons[0] >= pulse_time(0) && note_ons[0] <= pulse_time(0) + BLOCK, "the first step starts in the block after the first pulse");
-    for k in 1..steps {
-        let error = note_ons[k] - pulse_time(k as i64 * 6);
-        assert!(error.abs() <= 2, "step {k} at {}, its pulse is at {}", note_ons[k], pulse_time(k as i64 * 6));
+    for (k, on) in note_ons.iter().enumerate().take(steps).skip(1) {
+        let error = on - pulse_time(k as i64 * 6);
+        assert!(error.abs() <= 2, "step {k} at {on}, its pulse is at {}", pulse_time(k as i64 * 6));
     }
     assert!(note_ons.iter().all(|on| *on <= stop_time + BLOCK), "a note started after stop");
     assert!(!playing_after_stop, "the transport kept playing after stop");

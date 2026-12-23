@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Basic Synth on the engine's Graph alone, as core/engine/tests drove it: a choke's fade, pressure, the wheels, and
 //! the notes the host lets through.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::graph::Listener;

@@ -2,6 +2,7 @@
 //! SysEx between plugins, as core/engine/tests/sysex.cpp drove it: the fixture's source sends notes and SysEx on a note wire to its
 //! echo, which sends on what it receives; the graph's listener sees what the echo sent. At 256- and 37-sample blocks, in the
 //! engine and in workers.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, placements, GraphRig, Home, Res};
 use oscairn_engine_core::graph::Listener;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Zones on note connections, as core/engine/tests/note_zones.cpp drove them: the notes a zone passes reach a transpose plugin set to
 //! 0 semitones, whose output shows exactly what arrived.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Zone, GRAPH_INPUT};

@@ -2,6 +2,7 @@
 //! The engine's output guard with the voice fixture, as core/engine/tests/output_guard.cpp drove it: a plugin's block holding 1e9
 //! is not heard and is counted on its node, a loud block and one carrying data pass, the plugin plays on, a worker unrestarted.
 //! In the engine and in workers.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixture_env, fixtures, place, placements, GraphRig, Home, Res};
 use oscairn_engine_core::Event;

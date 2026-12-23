@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A new sample rate (the audio device's changed): every plugin is activated again at it, in the engine and in workers, keeping
 //! its state, and never while it processes. As core/engine/tests/sample_rate.cpp drove it, rendered offline.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, placements, GraphRig, Home, Res};
 use oscairn_engine_core::transport::Transport;

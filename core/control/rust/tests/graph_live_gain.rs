@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A live gain ramped over many blocks on the audio thread (the Performance switch's fade), heard sample by sample, as
 //! core/engine/tests/live_gain_ramp.cpp checked it. The route carries a constant 1 through slot 1, so the output is the gain.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{GraphRig, Res};
 use oscairn_engine_core::graph::{Connection, GRAPH_INPUT, GRAPH_OUTPUT};

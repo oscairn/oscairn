@@ -4,6 +4,7 @@
 //! from going, hold a place under the note limit, and count as a live note in the shared budget. As
 //! core/engine/tests/reset_notes.cpp drove it: the tail fixture ends its voice on reset without NOTE_END; its host is reset behind
 //! the graph's back in the engine, through a prepared instrument, in a worker, and a Basic Synth two nodes share.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::context::SoundContext;

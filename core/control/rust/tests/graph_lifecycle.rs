@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine's Graph under overflow and failure, with the lifecycle fixture, as core/engine/tests/graph_lifecycle.cpp drove it:
 //! a late note-off surviving saturated sources, the drops counted, and a retiring node whose plugin fails every block.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Connection, GRAPH_INPUT, GRAPH_OUTPUT};

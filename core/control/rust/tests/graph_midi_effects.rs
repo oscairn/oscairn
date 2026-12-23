@@ -2,6 +2,7 @@
 //! The MIDI effects (Transpose and MIDI Delay) played by themselves and in the engine's Graph, as
 //! core/engine/tests/midi_effects.cpp drove them: ownership of mapped notes, sustain, exact samples, stop and overflow recovery,
 //! state, and graphs with MIDI processors in the chain.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use clap_sys::events::{
     clap_event_note, clap_event_note_expression, clap_event_header, clap_event_midi, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION,
@@ -236,7 +237,7 @@ fn audio_and_midi_outputs_are_preserved_through_mixed_dependencies() -> Res {
             2 => vec![Event::note(false, 72, 0.0, 85, 0, 0)],
             _ => vec![],
         };
-        let (ok1, l, r) = g.block_in(&[input.clone()]);
+        let (ok1, l, r) = g.block_in(std::slice::from_ref(&input));
         let (ok2, el, er) = reference.block(512, &notes);
         assert!(ok1 && ok2, "hybrid render");
         assert!(l == el, "the synth's audio is preserved through the mixed dependencies in block {block}");

@@ -104,6 +104,7 @@ pub fn write_atomically_bytes(file: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     // The text alone, so every host checks it.

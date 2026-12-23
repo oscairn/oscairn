@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine's Graph with the sequencer, the Basic Synth, the Delay and the kick fixture, as core/engine/tests' graph_test and
 //! param_target drove it: fan-out and summing, note merging, live editing from another thread, and a parameter-target lane.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Connection, GRAPH_INPUT, GRAPH_OUTPUT};

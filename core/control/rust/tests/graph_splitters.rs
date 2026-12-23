@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Split and Join in the engine's Graph, as core/engine/tests/splitters.cpp drove them: a Split followed by a Join in the same
 //! mode gives back the input; summed bands are flat; one band keeps its frequencies and rejects the others.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Connection, GRAPH_INPUT, GRAPH_OUTPUT};
@@ -43,6 +44,7 @@ impl Chain {
         let (mut difference, mut si, mut so, mut n) = (0f64, 0f64, 0f64, 0u64);
         for b in 0..blocks {
             let mut input = vec![vec![0f32; FRAMES]; 2];
+            #[allow(clippy::needless_range_loop)]
             for i in 0..FRAMES {
                 let (l, r) = signal(self.t as f64 / RATE);
                 (input[0][i], input[1][i]) = (l as f32, r as f32);

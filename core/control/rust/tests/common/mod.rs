@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! What the tests ported from core/control/tests share: the fixtures CMake's control-rust names, a data folder of the
 //! test's own, the three placements, rendering, and the worker processes. Not a test itself.
-#![allow(dead_code)] // each test binary uses its own part of it
+#![allow(dead_code, clippy::expect_used, clippy::indexing_slicing)] // each test binary uses its own part of it
 use oscairn_control::json::{self, Value};
 use oscairn_control::session::SessionAudio;
 use oscairn_control::{JsonRpc, Session};

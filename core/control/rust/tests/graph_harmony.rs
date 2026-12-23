@@ -3,6 +3,7 @@
 //! follower fixture (which writes the chord, the scale and the beat it is handed to its audio channels 0, 1 and 2, and saves the
 //! harmony it reads). In the engine and in a worker, at 256- and 37-sample blocks. The recognition of chords is a unit test beside
 //! the code (engine run.rs).
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixtures, place, placements, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Harmony, Zone};
@@ -24,7 +25,9 @@ fn part(key: u32, nodes: Vec<u32>, input: bool, zones: Vec<Zone>, root: u8, scal
 }
 /// The harmony the fixture saved, as the host extension gave it: its key root, scale and chord and the keys held; None when it
 /// read none.
-fn read_state(g: &GraphRig, node: u32, home: &Home) -> Res<Option<(u8, u16, [u8; 3], [u64; 2])>> {
+type Saved = (u8, u16, [u8; 3], [u64; 2]);
+
+fn read_state(g: &GraphRig, node: u32, home: &Home) -> Res<Option<Saved>> {
     let dir = home.path("harmony-state");
     let _ = std::fs::remove_dir_all(&dir);
     g.host(node).save_state(&dir).map_err(|f| f.message)?;
@@ -61,7 +64,7 @@ fn key_scale_and_chord_changes_reach_a_plugin_at_their_samples() -> Res {
                 for (c, into) in [(0, &mut chords), (1, &mut scales)] {
                     match g.audio.audio_output(f, c, block as u32) {
                         Some(seen) => into.extend_from_slice(seen),
-                        None => into.extend(std::iter::repeat(-2.0f32).take(block)),
+                        None => into.extend(std::iter::repeat_n(-2.0f32, block)),
                     }
                 }
             }

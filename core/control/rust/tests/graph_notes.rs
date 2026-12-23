@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! How the engine's Graph ends notes, and the free-running beat, with the fixture plugins: core/engine/tests' note_end_legato,
 //! note_end_watchdog and free_beat.
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
 use common::{fixture_env, fixtures, place, placements, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Listener, Zone};
@@ -112,7 +113,7 @@ fn the_free_running_beat_runs_while_stopped_the_same_for_plugins_added_at_differ
                 for (node, into) in [(Some(first), &mut a), (second, &mut b)] {
                     match node.and_then(|n| g.audio.audio_output(n, 2, block as u32)) {
                         Some(seen) => into.extend_from_slice(seen),
-                        None => into.extend(std::iter::repeat(-1.0f32).take(block)),
+                        None => into.extend(std::iter::repeat_n(-1.0f32, block)),
                     }
                 }
             }

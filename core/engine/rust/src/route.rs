@@ -160,8 +160,8 @@ impl Zone {
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Zones {
-    zones: [Zone; 8],
-    count: usize,
+    pub(crate) zones: [Zone; 8],
+    pub(crate) count: usize,
 }
 
 impl Zones {

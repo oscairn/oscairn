@@ -13,6 +13,10 @@ pub mod bench;
 pub mod device_thread;
 #[cfg(test)]
 mod digests;
+#[cfg(test)]
+mod core_diff;
+#[cfg(test)]
+mod vectors;
 mod edit;
 mod edit_nodes;
 mod edit_notes;

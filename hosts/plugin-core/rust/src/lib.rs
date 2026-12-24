@@ -11,6 +11,7 @@ use oscairn_control::local_transport::make_private_directory;
 use oscairn_control::session::{ControlGroup, ControlInput, ControlInputKind, SessionAudio};
 use oscairn_control::Session;
 pub use oscairn_control::transport::HostTransport;
+use oscairn_engine_core::graph::Port;
 use oscairn_engine_core::Event;
 use state::State;
 use std::cell::UnsafeCell;
@@ -25,6 +26,11 @@ use std::time::Duration;
 
 /// The most events a block plays (Session::maxInputEvents); the rest are dropped, so a shell with more cuts its block.
 pub const MAX_EVENTS: usize = 256;
+
+/// The stereo buses `process` writes, declared once and the same whatever plays (RFC 0047, #302): the main out, then 16 a
+/// part can be routed to (`set_part_output`).
+pub const OUTPUTS: usize = 17;
+const CHANNELS: usize = 2 * OUTPUTS;
 
 pub struct Config {
     pub sample_rate: f64,
@@ -61,6 +67,14 @@ pub struct Item {
     pub name: String,
     pub library: String,
     pub tags: Vec<String>,
+}
+
+/// A part of the Performance playing and the bus it plays to: 0 the main out, N the Nth other out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub id: u32,
+    pub name: String,
+    pub output: u32,
 }
 
 /// The Performance an instance plays: its library ID (empty for none picked) and name.
@@ -214,7 +228,8 @@ fn quietly<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
 
 impl Control {
     fn new(config: &Config, shared: Arc<Shared>) -> Result<(Control, SessionAudio), String> {
-        let mut session = Session::new(config.sample_rate, config.max_frames)?;
+        let outputs = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
+        let mut session = Session::with_layout(config.sample_rate, config.max_frames, Vec::new(), outputs)?;
         let mut policy = session.placement_policy();
         if !config.worker.is_empty() && policy.worker.is_empty() {
             policy.worker.clone_from(&config.worker);
@@ -330,12 +345,13 @@ impl Control {
 struct Audio {
     session: SessionAudio,
     events: [Event; MAX_EVENTS],
+    unheard: Vec<f32>, // a channel of `max_frames` for each of the buses, where the DAW gives none
 }
 
 /// A block of the Session's; a panic in it ends as silence.
-fn play(session: &mut SessionAudio, main: [*mut f32; 2], frames: u32, events: &[Event]) -> bool {
-    catch_unwind(AssertUnwindSafe(|| session.process_with(&[], &main, frames, events, &[], &[]))).unwrap_or_else(|_| {
-        session.fail_block(&main, frames);
+fn play(session: &mut SessionAudio, outputs: &[*mut f32; CHANNELS], frames: u32, events: &[Event]) -> bool {
+    catch_unwind(AssertUnwindSafe(|| session.process_with(&[], outputs, frames, events, &[], &[]))).unwrap_or_else(|_| {
+        session.fail_block(outputs, frames);
         false
     })
 }
@@ -382,7 +398,7 @@ impl Instance {
             })
             .map_err(|e| format!("cannot start the control thread: {e}"))?;
         let session = starting.recv().unwrap_or_else(|_| Err("the engine did not start".into()));
-        let audio = session.map(|session| Audio { session, events: [Event::default(); MAX_EVENTS] })?;
+        let audio = session.map(|session| Audio { session, events: [Event::default(); MAX_EVENTS], unheard: vec![0.0; CHANNELS * max_frames as usize] })?;
         Ok(Instance { shared, max_frames, tasks: Some(tasks), thread: Some(thread), audio: UnsafeCell::new(Some(audio)) })
     }
 
@@ -439,22 +455,23 @@ impl Instance {
         }
     }
 
-    /// Audio thread: no locks, no allocation. `events` sorted by frame, frames within the block; `main` the main stereo bus,
-    /// left and right, written whole. False for a block it could not play (no frames or more than `max_frames`, no main bus,
-    /// or not active), which then is silence where there is a bus to write.
+    /// Audio thread: no locks, no allocation. `events` sorted by frame, frames within the block; `buses` left and right of the
+    /// main out, then of each other out (`OUTPUTS`), written whole. The main one must be there; another that is not, or is null,
+    /// is one the DAW does not take: what plays to it is not heard. False for a block it could not play (no frames or more than
+    /// `max_frames`, no main bus, or not active), which then is silence where there is a bus to write.
     ///
     /// # Safety
-    /// One call at a time, `set_transport`'s too, and none during the drop; each of `main` is null or holds `frames` writable samples.
-    pub unsafe fn process(&self, main: [*mut f32; 2], frames: u32, events: &[MidiEvent]) -> bool {
-        let bus = main.iter().all(|p| !p.is_null());
+    /// One call at a time, `set_transport`'s too, and none during the drop; each channel is null or holds `frames` writable samples,
+    /// no other channel's.
+    pub unsafe fn process(&self, buses: &[[*mut f32; 2]], frames: u32, events: &[MidiEvent]) -> bool {
+        let main = buses.first().is_some_and(|b| b.iter().all(|c| !c.is_null()));
         // SAFETY: the caller's one call at a time.
         let audio = unsafe { &mut *self.audio.get() };
-        let (Some(Audio { session, events: played }), true, true) = (audio, self.shared.active.load(Acquire), bus && (1..=self.max_frames).contains(&frames)) else {
-            if bus {
-                for channel in main {
-                    // SAFETY: the caller's channel of `frames` samples.
-                    unsafe { std::slice::from_raw_parts_mut(channel, frames.min(self.max_frames) as usize) }.fill(0.0);
-                }
+        let playing = self.shared.active.load(Acquire) && main && (1..=self.max_frames).contains(&frames);
+        let (Some(Audio { session, events: played, unheard }), true) = (audio, playing) else {
+            for channel in buses.iter().flatten().filter(|c| !c.is_null()) {
+                // SAFETY: the caller's channel of `frames` samples.
+                unsafe { std::slice::from_raw_parts_mut(*channel, frames.min(self.max_frames) as usize) }.fill(0.0);
             }
             return false;
         };
@@ -464,7 +481,12 @@ impl Instance {
             *slot = event;
             n += 1;
         }
-        play(session, main, frames, played.get(..n).unwrap_or_default())
+        let mut outputs = [std::ptr::null_mut(); CHANNELS];
+        let channels = buses.iter().flatten().copied().chain(std::iter::repeat(std::ptr::null_mut()));
+        for ((to, channel), spare) in outputs.iter_mut().zip(channels).zip(unheard.chunks_exact_mut(self.max_frames as usize)) {
+            *to = if channel.is_null() { spare.as_mut_ptr() } else { channel };
+        }
+        play(session, &outputs, frames, played.get(..n).unwrap_or_default())
     }
 
     /// Audio thread: no locks, no allocation. Every voice and tail is cut and nothing is held any more, for a DAW's stop or
@@ -477,9 +499,19 @@ impl Instance {
         if let Some(audio) = unsafe { &mut *self.audio.get() } {
             audio.session.reset();
             // The block that resets drops the notes that come in it: one frame of its own, heard by no one.
-            let mut unheard = [0f32; 2];
-            play(&mut audio.session, unheard.each_mut().map(std::ptr::from_mut), 1, &[]);
+            let mut unheard = [0f32; CHANNELS];
+            play(&mut audio.session, &unheard.each_mut().map(std::ptr::from_mut), 1, &[]);
         }
+    }
+
+    /// The parts of the Performance playing, in its order. Waits for a load in progress.
+    pub fn parts(&self) -> Result<Vec<Part>, String> {
+        self.call(|c| Ok(c.session.parts().iter().map(|p| Part { id: p.id, name: p.name.clone(), output: p.output }).collect()))
+    }
+
+    /// Routes a part to a bus of `OUTPUTS`, where alone it is heard then; saved with the state. Waits for a load in progress.
+    pub fn set_part_output(&self, part: u32, output: u32) -> Result<(), String> {
+        self.call(move |c| c.session.set_part_output(part, 0, Some(output)).and_then(|()| c.session.commit()))
     }
 
     pub fn parameters() -> &'static [Parameter] {

@@ -10,9 +10,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use oscairn_control::files::library::LibraryQuery;
-use oscairn_control::session::{ChainPlace, PartInput};
+use oscairn_control::session::{ChainPlace, NoteZone, PartInput};
 use oscairn_control::Session;
-use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent};
+use oscairn_engine_core::graph::Port;
+use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, OUTPUTS};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
@@ -54,10 +55,28 @@ fn block(i: &Instance, frames: usize, events: &[MidiEvent]) -> f32 {
     let main = [left.as_mut_ptr(), right.as_mut_ptr()];
     FORBIDDEN.set(true);
     // SAFETY: this thread alone plays; two channels longer than any block here.
-    let ok = unsafe { i.process(main, frames as u32, events) };
+    let ok = unsafe { i.process(&[main], frames as u32, events) };
     FORBIDDEN.set(false);
     let written = left[..frames].iter().chain(&right[..frames]);
     if ok { written.fold(0.0, |peak, x| peak.max(x.abs())) } else { -1.0 }
+}
+/// 100 ms after these events, played to the first `count` of the DAW's buses: the loudest of each.
+fn buses(i: &Instance, count: usize, events: &[MidiEvent]) -> Vec<f32> {
+    let mut sound = vec![[[0f32; 480]; 2]; count];
+    let mut peaks = vec![0f32; count];
+    for n in 0..10 {
+        sound.iter_mut().flatten().for_each(|c| c.fill(9.0));
+        let to: Vec<_> = sound.iter_mut().map(|bus| bus.each_mut().map(|c| c.as_mut_ptr())).collect();
+        FORBIDDEN.set(true);
+        // SAFETY: this thread alone plays; channels of 480 frames each.
+        let ok = unsafe { i.process(&to, 480, if n == 0 { events } else { &[] }) };
+        FORBIDDEN.set(false);
+        assert!(ok, "a block with {count} buses plays");
+        for (peak, bus) in peaks.iter_mut().zip(&sound) {
+            *peak = bus.iter().flatten().fold(*peak, |peak, x| peak.max(x.abs()));
+        }
+    }
+    peaks
 }
 /// A reset under the guard.
 fn reset(i: &Instance) {
@@ -121,6 +140,7 @@ struct Library {
     assets: String,
     sequencer: String,
     latch: String,
+    two: String,
 }
 /// The Basic Synth alone, with the Delay after it, naming a plugin installed nowhere, as a project from another machine
 /// would, the synth heard once its asset resolves, the Step Sequencer playing the synth on each bar's first step alone, and
@@ -148,6 +168,7 @@ fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose]: [&str
         assets: performance(&[asset_synth], "DAW Assets"),
         sequencer: performance(&[sequencer, synth], "DAW Sequencer"),
         latch: performance(&[transpose, synth], "DAW Latch"),
+        two: two_parts(Session::new(RATE, MAX as u32).unwrap(), synth).save_performance_to_library("DAW Two Parts", true).unwrap(),
     };
     let mut s = Session::new(RATE, MAX as u32).unwrap();
     let found = s.library_query(&LibraryQuery { kind: "performance".into(), limit: u32::MAX, ..LibraryQuery::default() }).unwrap();
@@ -163,6 +184,18 @@ fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose]: [&str
     }
     std::fs::write(document, text).unwrap();
     all
+}
+
+/// The Basic Synth in two parts, one on each of the MIDI channels 1 and 2.
+fn two_parts(mut s: Session, synth: &str) -> Session {
+    for channel in 0..2 {
+        let zones = vec![NoteZone { channels: 1 << channel, ..NoteZone::default() }];
+        let part = s.add_part(&format!("Synth {channel}"), PartInput { zones, ..PartInput::default() }, None).unwrap();
+        let node = s.add(&format!("synth {channel}"), synth, "").unwrap();
+        s.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    }
+    s.commit().unwrap();
+    s
 }
 
 fn main() {
@@ -196,6 +229,8 @@ fn main() {
     transport(&new(), &lib);
     resets(&new(), &lib);
     queued(&new(), &lib);
+    outputs(&new(), &new(), &lib);
+    fewer_outputs(&home, synth);
 
     let i = new();
     let mine = scratch();
@@ -250,7 +285,7 @@ fn picks(i: &Instance, lib: &Library, in_workers: bool) -> Vec<u8> {
     assert_eq!(play(i, &[128, 128, 128], 60), 0.0, "with nothing picked it plays silence");
     assert!(block(i, 0, &[]) < 0.0 && block(i, MAX + 1, &[]) < 0.0, "a block of no frames, or past the maximum, is refused");
     // SAFETY: null channels, as a host without the bus gives.
-    assert!(!unsafe { i.process([std::ptr::null_mut(); 2], 128, &[]) }, "a block with no bus is refused");
+    assert!(!unsafe { i.process(&[[std::ptr::null_mut(); 2]], 128, &[]) || i.process(&[], 128, &[]) }, "a block with no bus is refused");
 
     i.pick(&lib.synth);
     assert_eq!(i.status().load, Load::Loading, "a pick returns at once, loading");
@@ -283,7 +318,7 @@ fn picks(i: &Instance, lib: &Library, in_workers: bool) -> Vec<u8> {
     i.deactivate();
     let (mut left, mut right) = ([9f32; 64], [9f32; 64]);
     // SAFETY: two channels of 64 frames.
-    assert!(!unsafe { i.process([left.as_mut_ptr(), right.as_mut_ptr()], 64, &[note(true, 60, 0)]) });
+    assert!(!unsafe { i.process(&[[left.as_mut_ptr(), right.as_mut_ptr()]], 64, &[note(true, 60, 0)]) });
     assert!(left.iter().chain(&right).all(|&x| x == 0.0), "a block while not active is silence");
     i.activate(44100.0).unwrap();
     assert!(play(i, &[480, 480], 60) > 0.01, "active again at another rate it plays");
@@ -352,7 +387,7 @@ impl Daw<'_> {
             // SAFETY: this thread alone plays; two channels of 128 frames.
             let ok = unsafe {
                 self.i.set_transport(Some(self.now));
-                self.i.process([left.as_mut_ptr(), right.as_mut_ptr()], 128, &[])
+                self.i.process(&[[left.as_mut_ptr(), right.as_mut_ptr()]], 128, &[])
             };
             FORBIDDEN.set(false);
             assert!(ok);
@@ -461,6 +496,63 @@ fn resets(i: &Instance, lib: &Library) {
     one(&daw.run(2.0), 0.0, "a jump to a beat with a reset before it plays the beat");
     // SAFETY: this thread alone plays.
     unsafe { i.set_transport(None) };
+}
+
+/// Each part by its MIDI channel, at the out it is routed to and no other, which a project keeps.
+fn outputs(i: &Instance, next: &Instance, lib: &Library) {
+    let on = |channel: u8| MidiEvent { frame: 0, size: 3, bytes: [0x90 | channel, 60, 100] };
+    // The outs one note on this channel is heard at.
+    let heard = |i: &Instance, channel: u8, count: usize| {
+        let peaks = buses(i, count, &[on(channel)]);
+        reset(i);
+        (0..count).filter(|&n| peaks[n] > 0.01).inspect(|&n| assert!(peaks.iter().enumerate().all(|(m, &p)| m == n || p == 0.0), "{peaks:?}")).collect::<Vec<_>>()
+    };
+    i.pick(&lib.two);
+    ready(i, "the Performance of two parts loads");
+    let parts = i.parts().unwrap();
+    assert!(matches!(&parts[..], [a, b] if a.name == "Synth 0" && b.name == "Synth 1" && a.output == 0 && b.output == 0), "{parts:?}");
+    assert_eq!((heard(i, 0, OUTPUTS), heard(i, 1, OUTPUTS), heard(i, 2, OUTPUTS)), (vec![0], vec![0], vec![]), "both at the main out, no part on channel 3");
+    for out in [5, OUTPUTS - 1, 1] {
+        i.set_part_output(parts[1].id, out as u32).unwrap();
+        assert_eq!((heard(i, 0, OUTPUTS), heard(i, 1, OUTPUTS)), (vec![0], vec![out]), "the second part at out {out} alone, by its channel");
+    }
+    assert!(i.set_part_output(parts[1].id, OUTPUTS as u32).is_err() && i.set_part_output(999, 1).is_err(), "no such out, no such part");
+    // A DAW that takes the main out alone, or some of the buses: what plays to another is not heard, and nothing breaks.
+    assert_eq!((heard(i, 0, 1), heard(i, 1, 1), heard(i, 1, 2)), (vec![0], vec![], vec![1]));
+    let (mut left, mut right) = ([9f32; 480], [9f32; 480]);
+    let to = [[left.as_mut_ptr(), right.as_mut_ptr()], [std::ptr::null_mut(); 2]];
+    // SAFETY: two channels of 480 frames, and a bus that is not there.
+    assert!(unsafe { i.process(&to, 480, &[on(1)]) } && left.iter().chain(&right).all(|&x| x == 0.0), "a null bus");
+    reset(i);
+
+    next.set_state(&i.state().unwrap()).unwrap();
+    ready(next, "the state restores");
+    assert!(next.status().missing.is_empty() && next.parts().unwrap()[1].output == 1, "{:?} {:?}", next.status().missing, next.parts());
+    assert_eq!((heard(next, 0, OUTPUTS), heard(next, 1, OUTPUTS)), (vec![0], vec![1]), "the project keeps the routing");
+    i.pick(&lib.two);
+    ready(i, "picked again");
+    assert_eq!(heard(i, 1, OUTPUTS), [0], "the library's own is as it was");
+}
+
+/// A Performance saved with the DAW's outs opens where there is one: what went to another plays to the first, and is said.
+fn fewer_outputs(home: &Path, synth: &str) {
+    let ports = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
+    let mut s = two_parts(Session::with_layout(RATE, MAX as u32, Vec::new(), ports).unwrap(), synth);
+    let part = s.parts()[1].id;
+    s.set_part_output(part, 0, Some(5)).unwrap();
+    s.commit().unwrap();
+    let folder = home.join("many outs");
+    s.save_performance(&folder.to_string_lossy()).unwrap();
+    let mut s = Session::new(RATE, MAX as u32).unwrap();
+    s.load_performance(&folder.to_string_lossy(), false).unwrap();
+    assert!(s.parts().iter().all(|p| p.output == 0));
+    let notices = s.session_status().notices;
+    assert!(notices.iter().any(|n| n.contains("Synth 1") && n.contains("no output 5")), "{notices:?}");
+    let mut audio = s.take_audio().unwrap();
+    let (mut left, mut right) = ([0f32; 480], [0f32; 480]);
+    let struck = [oscairn_engine_core::Event::midi_at(0x91, 60, 100, 0, 0)];
+    let loud = (0..20).any(|n| audio.process_with(&[], &[left.as_mut_ptr(), right.as_mut_ptr()], 480, if n == 0 { &struck } else { &[] }, &[], &[]) && left.iter().any(|x| x.abs() > 0.01));
+    assert!(loud, "the part routed to out 5 is heard at the only one");
 }
 
 /// Picks one on another: loading until the last is there, which is the one told of.

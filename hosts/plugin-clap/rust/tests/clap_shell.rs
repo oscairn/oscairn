@@ -345,7 +345,7 @@ fn main() {
     unsafe {
         let audio: &clap_plugin_audio_ports = a.extension(CLAP_EXT_AUDIO_PORTS).expect("audio ports");
         let notes: &clap_plugin_note_ports = a.extension(CLAP_EXT_NOTE_PORTS).expect("note ports");
-        check(audio.count.unwrap()(a.plugin, false) == 1 && audio.count.unwrap()(a.plugin, true) == 0, "one audio output, no input");
+        check(audio.count.unwrap()(a.plugin, false) == 17 && audio.count.unwrap()(a.plugin, true) == 0, "the main output and 16 more, no input");
         let mut port = std::mem::zeroed::<clap_audio_port_info>();
         check(
             audio.get.unwrap()(a.plugin, 0, false, &mut port)
@@ -354,7 +354,13 @@ fn main() {
                 && CStr::from_ptr(port.port_type) == CLAP_PORT_STEREO,
             "the output is the main stereo port",
         );
-        check(!audio.get.unwrap()(a.plugin, 1, false, &mut port), "no second audio output");
+        for i in 1..17 {
+            check(
+                audio.get.unwrap()(a.plugin, i, false, &mut port) && port.id == i && port.channel_count == 2 && port.flags & CLAP_AUDIO_PORT_IS_MAIN == 0 && text_of(&port.name) == format!("Out {i}"),
+                format!("optional stereo output {i}"),
+            );
+        }
+        check(!audio.get.unwrap()(a.plugin, 17, false, &mut port), "no more audio outputs");
         let mut note_port = std::mem::zeroed::<clap_note_port_info>();
         check(notes.count.unwrap()(a.plugin, true) == 1 && notes.count.unwrap()(a.plugin, false) == 0, "one note input, no note output");
         check(

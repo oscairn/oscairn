@@ -668,6 +668,24 @@ fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String>
     }
     Ok(())
 }
+/// The saved output ports this Session does not have, whose sound goes to the first port here: a Performance opens in the
+/// DAW plugin with its extra outputs (RFC 0047, #302) and one saved there anywhere else. The ports both have must be alike,
+/// and one moved as wide as the first.
+fn outputs_not_here(list: &Value, here: &[(u32, u32, u32)]) -> Result<BTreeSet<u32>, String> {
+    let mut gone = BTreeSet::new();
+    for e in array(list, MAX_AUDIO_CHANNELS)? {
+        fields(e, &["id", "channels", "flags"])?;
+        let (id, channels, flags) = (integer(field(e, "id")?, u32::MAX)?, integer(field(e, "channels")?, u32::MAX)?, integer(field(e, "flags")?, u32::MAX)?);
+        let same = here.iter().find(|p| p.0 == id).or(here.first());
+        if !same.is_some_and(|p| (p.1, p.2) == (channels, flags)) {
+            return Err(bad("audio port layout changed"));
+        }
+        if here.iter().all(|p| p.0 != id) {
+            gone.insert(id);
+        }
+    }
+    Ok(gone)
+}
 pub(super) fn check_host_ports(node: &Value, h: &Host) -> Result<(), String> {
     let list = |input| h.ports(input, |p| p.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
     check_ports(field(node, "inputs")?, &list(true))?;
@@ -1685,7 +1703,9 @@ impl Session {
         read_ports(field(d, "audioInputs")?)?;
         // The outputs have no flags (as the save writes them).
         let outputs: Vec<(u32, u32, u32)> = self.graph.output_ports().iter().map(|p| (p.id, p.channels, 0)).collect();
-        check_ports(field(d, "audioOutputs")?, &outputs)?;
+        let gone = outputs_not_here(field(d, "audioOutputs")?, &outputs)?;
+        let first_output = outputs.first().map_or(0, |p| p.0);
+        let output_here = |port: u32| if gone.contains(&port) { first_output } else { port };
         // Every required sound asset must resolve before any plugin loads; report all that do not. An optional one missing
         // is a notice: the plugin loads, its resolve failing.
         let mut notices = Vec::new();
@@ -2665,13 +2685,18 @@ impl Session {
                 }
                 sends.push(send);
             }
+            let saved_output = integer(field(p, "output")?, u32::MAX)?;
+            let output = output_here(saved_output);
+            if output != saved_output {
+                notices.push(format!("{} plays to the first output: there is no output {saved_output} here", text(p.member("name"))?));
+            }
             parts.push(Part {
                 id,
                 name: text(p.member("name"))?.to_owned(),
                 input,
                 chain,
                 splits,
-                output: integer(field(p, "output")?, u32::MAX)?,
+                output,
                 bus,
                 level,
                 pan,
@@ -2787,6 +2812,13 @@ impl Session {
             if w.send != 0 && (w.owner != WireOwner::Part || !parts.iter().any(|p| p.id == w.send)) {
                 return Err(bad("a send wire of an unknown bus"));
             }
+            if w.to == GRAPH_OUTPUT && gone.contains(&w.to_port) {
+                w.to_port = first_output;
+                let same = |x: &Wire| (x.kind, x.owner, x.from, x.from_port, x.to, x.to_port) == (w.kind, w.owner, w.from, w.from_port, w.to, w.to_port);
+                if w.owner == WireOwner::User && wires.iter().any(same) {
+                    continue; // to the first output already
+                }
+            }
             wires.push(w);
         }
         let mut next_wire = 1;
@@ -2794,7 +2826,12 @@ impl Session {
             w.id = next_wire;
             next_wire += 1;
         }
-        let sections = self.read_sections(d, &mut next, &node_of, &parts)?;
+        let mut sections = self.read_sections(d, &mut next, &node_of, &parts)?;
+        for r in sections.scenes.iter_mut().flat_map(|s| s.off_wires.iter_mut().chain(s.wires.iter_mut().map(|m| &mut m.wire))) {
+            if r.to == GRAPH_OUTPUT {
+                r.to_port = output_here(r.to_port);
+            }
+        }
         // Last, once the whole document has been read: the playing instances taken over get their state, so a document
         // refused gives none of them another. One that refuses it, or whose state file is gone, stands in its place
         // silent, in place: the node keeps its ID (#331).

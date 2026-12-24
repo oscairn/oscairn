@@ -8,6 +8,8 @@
 //!  - The main thread does not wait for a load: load_state and activate (while a load runs) return at once. State save
 //!    waits for the control thread, except while a load runs: it then writes the state that load came from. init waits for
 //!    the engine to start; destroy for a load in progress to end.
+//!  - Outputs: the main stereo port, then 16 a part can be routed to, declared up front (VST3 and AU mostly cannot change them);
+//!    a host may give buffers for the first ones alone.
 //!  - Notes are played as MIDI by channel, as on the device; note expressions are not used yet.
 //!  - Parameters: the core's fixed list (the universal controls), automatable, IDs stable. Only their values are rescanned,
 //!    after a state load. A value from process() or flush() is played by the core's control thread at its next tick (5 ms),
@@ -35,7 +37,7 @@ use clap_sys::{
     stream::{clap_istream, clap_ostream},
     version::CLAP_VERSION,
 };
-use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, Parameter, MAX_EVENTS};
+use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, Parameter, MAX_EVENTS, OUTPUTS};
 use std::cell::UnsafeCell;
 use std::ffi::{c_char, c_void, CStr};
 use std::iter::Peekable;
@@ -268,11 +270,19 @@ unsafe extern "C" fn reset(p: *const clap_plugin) {
 unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) -> clap_process_status {
     // SAFETY: the host's plugin and block, on its audio thread.
     let (s, Some(block)) = (unsafe { shell(p) }, unsafe { block.as_ref() }) else { return CLAP_PROCESS_ERROR };
-    // SAFETY: as many output ports as the block says.
-    let out = if block.audio_outputs_count < 1 { None } else { unsafe { block.audio_outputs.as_ref() } };
-    let (Some(ready), Some(out)) = (s.ready.get(), out.filter(|o| o.channel_count >= 2 && !o.data32.is_null())) else { return CLAP_PROCESS_ERROR };
-    // SAFETY: two channels or more (checked).
-    let main = unsafe { [*out.data32, *out.data32.add(1)] };
+    // Each port's two channels, null where the host has none.
+    let mut buses = [[null_mut::<f32>(); 2]; OUTPUTS];
+    if !block.audio_outputs.is_null() {
+        for (at, bus) in buses.iter_mut().enumerate().take(block.audio_outputs_count as usize) {
+            // SAFETY: as many output ports as the block says.
+            let port = unsafe { &*block.audio_outputs.add(at) };
+            if port.channel_count >= 2 && !port.data32.is_null() {
+                // SAFETY: two channels or more (checked).
+                *bus = unsafe { [*port.data32, *port.data32.add(1)] };
+            }
+        }
+    }
+    let (Some(ready), true) = (s.ready.get(), buses.first().is_some_and(|main| main.iter().all(|c| !c.is_null()))) else { return CLAP_PROCESS_ERROR };
     // SAFETY: the audio thread's alone, one block at a time.
     let Audio { slice, transports } = unsafe { &mut *s.audio.get() };
     // SAFETY: null, or the host's for the call; the audio thread's one call at a time.
@@ -314,17 +324,17 @@ unsafe extern "C" fn process(p: *const clap_plugin, block: *const clap_process) 
         if let Some(m) = left.peek().filter(|m| m.frame < start + n) {
             n = m.frame.saturating_sub(start).max(1); // those taken at its frame play one before it
         }
-        let at = main.map(|c| if c.is_null() { c } else { c.wrapping_add(start as usize) });
+        let at = buses.map(|bus| bus.map(|c| if c.is_null() { c } else { c.wrapping_add(start as usize) }));
         // False (silence written): not active yet, behind a load that began before activate.
         // SAFETY: the audio thread's one call at a time; the host's channels of `frames` samples.
-        unsafe { ready.instance.process(at, n, slice.get(..in_slice).unwrap_or_default()) };
+        unsafe { ready.instance.process(&at, n, slice.get(..in_slice).unwrap_or_default()) };
         start += n;
     }
     while left.peek().is_some() {
         let in_slice = take(&mut left, slice, 0, u32::MAX);
         let mut unheard = [0f32; 2];
         // SAFETY: as above; two channels of one frame.
-        unsafe { ready.instance.process(unheard.each_mut().map(std::ptr::from_mut), 1, slice.get(..in_slice).unwrap_or_default()) };
+        unsafe { ready.instance.process(&[unheard.each_mut().map(std::ptr::from_mut)], 1, slice.get(..in_slice).unwrap_or_default()) };
     }
     CLAP_PROCESS_CONTINUE
 }
@@ -347,14 +357,15 @@ fn put(out: &mut [c_char], text: &str) {
 }
 
 unsafe extern "C" fn audio_port_count(_: *const clap_plugin, input: bool) -> u32 {
-    u32::from(!input)
+    if input { 0 } else { OUTPUTS as u32 }
 }
 unsafe extern "C" fn audio_port_get(_: *const clap_plugin, index: u32, input: bool, info: *mut clap_audio_port_info) -> bool {
-    if input || index != 0 {
+    if input || index >= OUTPUTS as u32 {
         return false;
     }
-    let mut port = clap_audio_port_info { id: 0, name: [0; 256], flags: CLAP_AUDIO_PORT_IS_MAIN, channel_count: 2, port_type: CLAP_PORT_STEREO.as_ptr(), in_place_pair: CLAP_INVALID_ID };
-    put(&mut port.name, "Main");
+    let (flags, name) = if index == 0 { (CLAP_AUDIO_PORT_IS_MAIN, "Main".to_owned()) } else { (0, format!("Out {index}")) };
+    let mut port = clap_audio_port_info { id: index, name: [0; 256], flags, channel_count: 2, port_type: CLAP_PORT_STEREO.as_ptr(), in_place_pair: CLAP_INVALID_ID };
+    put(&mut port.name, &name);
     // SAFETY: the host's struct to fill.
     unsafe { info.write(port) };
     true

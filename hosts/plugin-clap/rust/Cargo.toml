@@ -21,6 +21,7 @@ lv2 = ["oscairn-plugin-core/lv2"] # LV2 plugins in a Performance, as in the engi
 
 [dev-dependencies]
 oscairn-control = { path = "../../../core/control/rust" } # the Performance the test host plays
+oscairn-engine-core = { path = "../../../core/engine/rust" }
 
 # Built as an example, as plugin-core's: at a path of its own, run by ctest without cargo on the built Oscairn.clap.
 [[example]]

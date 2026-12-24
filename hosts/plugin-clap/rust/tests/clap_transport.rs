@@ -2,7 +2,8 @@
 //! A DAW's transport given to the built Oscairn.clap as a DAW gives it (#305): the block's own and transport events inside
 //! it, at blocks longer than the core's. The Performance is the Step Sequencer playing the Basic Synth on each fourth
 //! beat, so where its note is heard says what beat the plugins were given at which frame. Then, on the Basic Synth into the
-//! Delay, what a DAW counts on to end notes: blocks with more events than the core takes at once, and a reset (#813).
+//! Delay, what a DAW counts on to end notes: blocks with more events than the core takes at once, and a reset (#813). Last, a part
+//! routed to one of the 16 optional outs (#302).
 //!
 //!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap
 //!   clap_transport Oscairn.clap's-binary test-fixture.lv2    LV2 plugins in a Performance (#23), in a build with them
@@ -12,6 +13,7 @@ use clap_sys::{entry::*, events::*, factory::plugin_factory::*, fixedpoint::*, h
 use clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_control::session::{ChainPlace, PartInput};
 use oscairn_control::Session;
+use oscairn_engine_core::graph::Port;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -22,6 +24,8 @@ extern "C" {
 }
 
 const FRAMES: usize = 4096;
+/// The out the last Performance's part plays to.
+const OUT: usize = 3;
 
 /// A transport playing at this beat and tempo; `at`: its frame, as an event.
 fn playing(at: u32, beats: f64, tempo: f64) -> clap_event_transport {
@@ -101,9 +105,14 @@ impl Plugin {
         (0..12).flat_map(|_| self.midi(FRAMES, &[])).fold(0.0, |peak, x| peak.max(x.abs()))
     }
     fn play(&self, frames: usize, transport: Option<clap_event_transport>, events: &Vec<*const clap_event_header>) -> Vec<f32> {
-        let (mut left, mut right) = (vec![9f32; frames], vec![9f32; frames]);
-        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
-        let mut out = clap_audio_buffer { data32: channels.as_mut_ptr(), data64: null_mut(), channel_count: 2, latency: 0, constant_mask: 0 };
+        let [left, _] = self.play_to(1, frames, transport, events).remove(0);
+        left
+    }
+    /// The same, as a host that gives buffers for the first `ports` outputs: the two channels of each.
+    fn play_to(&self, ports: usize, frames: usize, transport: Option<clap_event_transport>, events: &Vec<*const clap_event_header>) -> Vec<[Vec<f32>; 2]> {
+        let mut sound = vec![[vec![9f32; frames], vec![9f32; frames]]; ports];
+        let mut channels: Vec<_> = sound.iter_mut().map(|port| port.each_mut().map(|c| c.as_mut_ptr())).collect();
+        let mut out: Vec<_> = channels.iter_mut().map(|c| clap_audio_buffer { data32: c.as_mut_ptr(), data64: null_mut(), channel_count: 2, latency: 0, constant_mask: 0 }).collect();
         let input = clap_input_events { ctx: std::ptr::from_ref(events).cast_mut().cast(), size: Some(count), get: Some(event) };
         let output = clap_output_events { ctx: null_mut(), try_push: Some(refuse) };
         let block = clap_process {
@@ -111,17 +120,17 @@ impl Plugin {
             frames_count: frames as u32,
             transport: transport.as_ref().map_or(null(), std::ptr::from_ref),
             audio_inputs: null(),
-            audio_outputs: &mut out,
+            audio_outputs: out.as_mut_ptr(),
             audio_inputs_count: 0,
-            audio_outputs_count: 1,
+            audio_outputs_count: ports as u32,
             in_events: &input,
             out_events: &output,
         };
         // SAFETY: an activated plugin, on the one thread that plays it; the block's all outlive the call.
         let status = unsafe { (*self.0).process.unwrap()(self.0, &block) };
         assert_eq!(status, CLAP_PROCESS_CONTINUE);
-        assert!(left.iter().chain(&right).all(|x| x.abs() < 8.0), "every sample is written, and sound");
-        left
+        assert!(sound.iter().flatten().flatten().all(|x| x.abs() < 8.0), "every sample is written, and sound");
+        sound
     }
     /// Where the note in one block begins, played after a stop long enough for the last note to end.
     fn heard(&self, transport: clap_event_transport, events: Vec<clap_event_transport>) -> Option<usize> {
@@ -243,6 +252,14 @@ fn main() {
     s.commit().unwrap();
     let notes_performance = s.save_performance_to_library("Notes", true).unwrap();
     drop(s);
+    let ports = (0..17).map(|id| Port { id, channels: 2 }).collect();
+    let mut s = Session::with_layout(48000.0, 512, Vec::new(), ports).unwrap();
+    let part = s.add_part("Synth", PartInput::default(), Some(OUT as u32)).unwrap();
+    let node = s.add("synth", synth, "").unwrap();
+    s.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    let routed_performance = s.save_performance_to_library("Routed", true).unwrap();
+    drop(s);
 
     let (host, factory) = (host(), factory(clap));
     let p = Plugin::new(factory, &host);
@@ -301,8 +318,33 @@ fn main() {
     let p = Plugin::new(factory, &host);
     notes(&p);
     p.destroy();
+
+    std::env::set_var("OSCAIRN_CLAP_PERFORMANCE", routed_performance);
+    let p = Plugin::new(factory, &host);
+    outputs(&p);
+    p.destroy();
     std::fs::remove_dir_all(&home).unwrap();
-    println!("Oscairn.clap follows the DAW's transport, ends its notes and resets");
+    println!("Oscairn.clap follows the DAW's transport, ends its notes, resets and plays its outs");
+}
+
+/// A part routed to an optional out is heard there alone, through a block of several slices, and by no host that has no such port.
+fn outputs(p: &Plugin) {
+    let struck = [midi(0, [0x90, 60, 100])];
+    let until = Instant::now() + Duration::from_secs(60);
+    let sound = loop {
+        let sound = p.play_to(17, FRAMES, None, &headers(&struck));
+        if sound.iter().flatten().flatten().any(|&x| x != 0.0) {
+            break sound;
+        }
+        assert!(Instant::now() < until, "the Performance loads, and plays");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    for (port, channels) in sound.iter().enumerate() {
+        let quarters = channels.iter().all(|c| c.chunks(FRAMES / 4).all(|q| q.iter().any(|x| x.abs() > 0.01)));
+        let silent = channels.iter().flatten().all(|&x| x == 0.0);
+        assert!(if port == OUT { quarters } else { silent }, "out {port}: heard at out {OUT} alone, all through the block");
+    }
+    assert!(p.midi(FRAMES, &struck).iter().all(|&x| x == 0.0), "a host with the main output alone hears nothing of it");
 }
 
 /// Notes end whatever else their block brings, and at a reset.

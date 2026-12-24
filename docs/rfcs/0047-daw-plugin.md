@@ -21,7 +21,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 7. Performance switching with slot handling (#299)
 - [ ] 8. Project state save and collect (#300)
 - [ ] 9. Offline render without shedding (#301)
-- [ ] 10. Output buses and routing (#302)
+- [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303)
 - [ ] 12. Embedded UI (#304)
 - [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, which ship until RFC 0049's flip, do not follow the host; a run in a real host is left
@@ -90,6 +90,11 @@ sounds like playback on a machine that is not loaded.
 MIDI comes in by part channel. Audio: a main stereo out plus a fixed set of 16 optional stereo
 outs, declared up front because VST3 and AU mostly cannot change ports after load. Each part can
 be routed to one of them.
+
+The Rust plugin declares Main and Out 1 to Out 16. A part routed to an out is heard there alone, and the
+Performance in the project keeps the routing. An out the host gives no buffer for is played and not heard.
+A Performance opens whatever outs it was saved with: a part whose out is not there, as in a Performance
+saved in the plugin and opened on the device, plays to the first one, and the load says so.
 
 ### Inside the DAW's process
 

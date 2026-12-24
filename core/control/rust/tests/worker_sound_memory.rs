@@ -81,7 +81,8 @@ fn a_workers_limit_follows_its_sounds() -> Res {
     let stopped = until(&mut s, FRAMES, Duration::from_secs(5), |s| !failures(s).is_empty())?;
     std::env::remove_var("OSCAIRN_GROWING_SYNTH_EXTRA_MB");
     let why = failures(&s);
-    let by_the_kernel = std::env::var_os("OSCAIRN_CGROUP").is_some() && why.contains("Plugin worker crashed (signal 9)");
+    // In its own cgroup the kernel may stop it first, under the request: a lost connection until the supervisor has reaped it (#824).
+    let by_the_kernel = std::env::var_os("OSCAIRN_CGROUP").is_some() && ["Plugin worker crashed (signal 9)", "Plugin worker connection lost"].iter().any(|w| why.contains(w));
     assert!(stopped && (why.contains("Plugin used too much memory") || by_the_kernel), "a plugin holding more per sound than it declares is stopped: {why}");
     Ok(())
 }

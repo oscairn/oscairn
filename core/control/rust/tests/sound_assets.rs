@@ -12,7 +12,7 @@ use oscairn_control::session::{GRAPH_INPUT, GRAPH_OUTPUT};
 use std::path::Path;
 
 fn write_wav(path: &Path, level: f32, frames: usize) {
-    let data: Vec<u8> = std::iter::repeat_n(((level * 32767.0) as i16).to_le_bytes(), frames).flatten().collect();
+    let data: Vec<u8> = std::iter::repeat_n(((level * 32768.0) as i16).to_le_bytes(), frames).flatten().collect();
     let mut out = Vec::new();
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());

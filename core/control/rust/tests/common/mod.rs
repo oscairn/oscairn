@@ -48,12 +48,16 @@ pub fn fixture_env(name: &str, value: Option<&str>) {
 }
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+/// The worker allowance the binary was started with (CTest's), which each test gives back: one that changed or removed it
+/// left the next with the default 1.3 ms, which a busy machine misses.
+static ALLOWANCE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 /// The test's own data folder, OSCAIRN_DATA_HOME (never the user's), removed when it goes. One test of a binary has one at
 /// a time: the environment and the placement policy are the process's.
 pub struct Home(pub PathBuf, MutexGuard<'static, ()>);
 impl Home {
     pub fn new(name: &str) -> Res<Home> {
         let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        ALLOWANCE.get_or_init(|| std::env::var("OSCAIRN_WORKER_BUDGET_US").ok());
         let root = std::env::temp_dir().join(format!("oscairn-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home")).map_err(|e| e.to_string())?;
@@ -68,6 +72,7 @@ impl Home {
 }
 impl Drop for Home {
     fn drop(&mut self) {
+        fixture_env("OSCAIRN_WORKER_BUDGET_US", ALLOWANCE.get().and_then(|a| a.as_deref()));
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -355,6 +360,7 @@ impl GraphRig {
     /// `blocks` blocks of `frames` on a real-time thread paced at the period, as a device's callback plays them, the events
     /// `notes(graph, block)` gives each. `left`: the time the callback is given after the block (its deadline), as a host
     /// without one has none. `took` gets each block's wall time in microseconds. Nothing services the graph's plugins between blocks (a test that wants it does so in `notes`).
+    #[cfg(unix)] // realtime and steady_now
     pub fn play(&mut self, frames: usize, blocks: u32, left: Left, took: Option<&mut Vec<f64>>, mut notes: impl FnMut(&mut oscairn_engine_core::graph::Graph, u32) -> Vec<oscairn_engine_core::Event> + Send) {
         let period = Duration::from_nanos((frames as f64 / self.graph.rate() * 1e9) as u64);
         let whole = (period.as_nanos() as f64 * 0.85) as i64; // worker::mixingReserve
@@ -420,6 +426,7 @@ impl GraphRig {
     }
 }
 /// What `GraphRig::play` leaves a callback after each block.
+#[cfg(unix)]
 #[derive(Clone, Copy)]
 pub enum Left {
     None,

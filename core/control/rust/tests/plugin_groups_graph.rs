@@ -112,6 +112,8 @@ struct Take {
     audio: Vec<f32>,
     events: Vec<String>,
     grouped: Vec<bool>,
+    /// Each plugin's blocks that were not played, and why: a difference names its cause.
+    lost: String,
 }
 type Build = Box<dyn Fn(&mut Player) -> Vec<u32>>;
 type Change = Box<dyn Fn(&mut Player, u32, &[u32])>;
@@ -138,7 +140,12 @@ fn take(worker: &str, normal: &str, c: &Case, hosts: u32, groups: bool) -> Take 
         audio.extend_from_slice(&p.buffer);
     }
     fixture_env("OSCAIRN_WORKER_GROUPS", None);
-    Take { audio, events: std::mem::take(&mut p.log.0), grouped }
+    let lost = p.graph.nodes().map(|(id, n)| {
+        let s = n.host.worker_statistics();
+        format!("{id}: silent {} late {} gate {} errors {} dropped {} restarts {}; ", s.silentBlocks, s.lateBlocks, s.controlSilences, s.processErrors, s.droppedEvents, s.restarts)
+    });
+    let lost = lost.collect();
+    Take { audio, events: std::mem::take(&mut p.log.0), grouped, lost }
 }
 
 fn compare(worker: &str, normal: &str, c: &Case) {
@@ -147,7 +154,8 @@ fn compare(worker: &str, normal: &str, c: &Case) {
     assert!(!apart.grouped.iter().any(|g| *g) && !own.grouped.iter().any(|g| *g), "{}: none grouped with groups off or a worker each", c.name);
     for (other, what) in [(&apart, "with groups off"), (&own, "with a worker per plugin")] {
         let at = grouped.audio.iter().zip(&other.audio).position(|(a, b)| a.to_bits() != b.to_bits());
-        assert!(at.is_none() && grouped.audio.len() == other.audio.len(), "{}: sample for sample as {what} (first differs at block {:?})", c.name, at.map(|a| a / (4 * FRAMES)));
+        assert!(at.is_none() && grouped.audio.len() == other.audio.len(), "{}: sample for sample as {what} (first differs at block {:?}, {:?} against {:?}; grouped {}| other {})", c.name, at.map(|a| a / (4 * FRAMES)),
+            at.map(|a| grouped.audio[a]), at.map(|a| other.audio[a]), grouped.lost, other.lost);
         assert!(grouped.events == other.events, "{}: event for event as {what} ({} against {})", c.name, grouped.events.len(), other.events.len());
     }
     let loudest = grouped.audio.iter().filter(|x| x.is_finite()).fold(0f32, |m, x| m.max(x.abs()));

@@ -220,9 +220,10 @@ fn a_worker_writing_huge_sizes_into_the_shared_block_is_ignored() -> Res {
     let mut input = vec![vec![0f32; n]; 2];
     let (mut a, mut b) = (vec![vec![0f32; n]; 2], vec![vec![0f32; n]; 2]);
     for block in 0..20usize {
-        for i in 0..n {
-            input[0][i] = (0.05 * (block * n + i) as f64).sin() as f32;
-            input[1][i] = (0.03 * (block * n + i) as f64).cos() as f32;
+        let (left, right) = input.split_at_mut(1);
+        for (i, (l, r)) in left[0].iter_mut().zip(right[0].iter_mut()).enumerate() {
+            *l = (0.05 * (block * n + i) as f64).sin() as f32;
+            *r = (0.03 * (block * n + i) as f64).cos() as f32;
         }
         assert!(run(&local, &input, &mut a, FRAMES, &[], None) && run(&remote, &input, &mut b, FRAMES, &[], None), "block {block} through the size-hostile worker");
         assert!(a == b, "block {block}: the size-hostile worker's output matches the engine's");

@@ -98,7 +98,7 @@ impl Player {
 /// notes again.
 fn notes(block: u32) -> Vec<Event> {
     if !(120..560).contains(&block) {
-        if block % 40 == 0 {
+        if block.is_multiple_of(40) {
             return vec![Event::note(true, 60 + (block / 40 % 12) as i16, 0.8, 5, 0, 0)];
         }
         if block % 40 == 30 {
@@ -352,7 +352,7 @@ fn a_killed_host_brings_its_group_back_grouped() -> Res {
             std::thread::sleep(wait);
         }
         // A note struck again every 100 blocks: a restart replays controllers, not the notes held.
-        let events = if block % 100 == 0 {
+        let events = if block.is_multiple_of(100) {
             vec![Event::note(true, 60, 0.8, 5, 0, 0)]
         } else if block % 100 == 99 {
             vec![Event::note(false, 60, 0.0, 7, 0, 0)]
@@ -464,7 +464,7 @@ impl Wide {
             self.graph.connect_audio(&Connection { from: (f, fp, c), to: (t, tp, c), channels: 1, gain, live: [0; 4] }).map_err(|r| r.0).unwrap();
         }
     }
-    fn to_port(&mut self, from: &str, port: u32) {
+    fn feed_port(&mut self, from: &str, port: u32) {
         let f = self.nodes[from];
         let fp = self.port_of(f, false);
         self.graph.connect_audio(&Connection { from: (f, fp, 0), to: (GRAPH_OUTPUT, port, 0), channels: 2, gain: 1.0, live: [0; 4] }).map_err(|r| r.0).unwrap();
@@ -527,7 +527,7 @@ impl Tines {
         };
         let engine = Engine::new(host.clone(), SoundContext::bus_parameter(&host).expect("the Basic Synth has an output bus parameter"));
         host.set_active_outputs(0b11111);
-        self.instrument = host.workers().first().map_or(0, |x| i64::from(x.worker_pid()));
+        self.instrument = host.workers().first().map_or(0, |x| x.worker_pid());
         for p in 0..5usize {
             // Each part its own sound (its Output bus is the sound's), as a Session prepares them.
             let values = [SoundValue { id: 1, value: 0.3 + 0.1 * p as f64 }, SoundValue { id: 4, value: 1.0 }, SoundValue { id: 5, value: (3 + p) as f64 }];
@@ -552,14 +552,14 @@ impl Tines {
             let send = ((if p == 4 { 0.081 } else { 0.462 }) + 0.323) * level; // the sends at send x part level
             let (left, right) = if p == 0 { (level, level) } else if p % 2 == 1 { (level, 0.0) } else { (0.0, level) }; // pan 0, -1, +1
             w.wire(&c[3], "master", left + send, right + send);
-            w.to_port(&c[3], p as u32 + 1);
+            w.feed_port(&c[3], p as u32 + 1);
         }
-        w.to_port("master", 0);
+        w.feed_port("master", 0);
     }
 }
 fn keys(block: u32) -> Vec<Event> {
     let mut e = Vec::new();
-    if block % 60 == 0 {
+    if block.is_multiple_of(60) {
         e.extend((0..5).map(|p| Event::note(true, (p * 24 + 12) as i16, 0.8, 0, 0, 0)));
     }
     if block % 60 == 45 {
@@ -584,9 +584,9 @@ fn two_on_a_bus(w: &mut Wide, _: &str) {
     w.wire("b1", "bus1", 0.3, 0.3);
     w.wire("b2", "bus1", 0.5, 0.5);
     w.wire("bus1", "bus2", 1.0, 1.0);
-    w.to_port("b1", 1);
-    w.to_port("b2", 2);
-    w.to_port("bus2", 0);
+    w.feed_port("b1", 1);
+    w.feed_port("b2", 2);
+    w.feed_port("bus2", 0);
 }
 /// The bench's 22: an effect in the instrument's place fed by the input, five parts of three inserts, five sends every part feeds, a master.
 fn twenty_two(w: &mut Wide, _: &str) {
@@ -624,7 +624,7 @@ fn twenty_two(w: &mut Wide, _: &str) {
         let send = b.starts_with('s') && a.starts_with('p');
         w.wire(a, b, if send { 0.2 } else { 1.0 }, if send { 0.2 } else { 0.9 });
     }
-    w.to_port("master", 0);
+    w.feed_port("master", 0);
 }
 fn nothing(_: u32) -> Vec<Event> {
     Vec::new()
@@ -751,9 +751,9 @@ fn every_policy_renders_as_a_worker_for_each_plugin_and_places_by_its_rule() -> 
     }
     w3.wire("i", "a", 1.0, 1.0);
     w3.wire("a", "b", 1.0, 1.0);
-    w3.to_port("b", 1);
-    w3.to_port("bus1", 0);
-    w3.to_port("bus2", 2);
+    w3.feed_port("b", 1);
+    w3.feed_port("bus1", 0);
+    w3.feed_port("bus2", 2);
     w3.graph.commit(false).map_err(|r| r.0).unwrap();
     assert!(
         lane(&w3, "bus1") == lane(&w3, "a") && lane(&w3, "bus2") == lane(&w3, "a") && grouped(&w3, "b") && grouped(&w3, "bus1") && grouped(&w3, "bus2"),
@@ -787,7 +787,7 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
         w.host(c).set_parameter(7, 0.9 - 0.1 * k as f64);
     }
     w.graph.commit(false).map_err(|r| r.0).unwrap();
-    let pid = w.host("p2chorus").workers().first().map_or(0, |x| i64::from(x.worker_pid()));
+    let pid = w.host("p2chorus").workers().first().map_or(0, |x| x.worker_pid());
     let relaxed = stall || relaxed();
     let name = policy.name();
     let missed_by = |h: &Arc<Host>| h.worker_statistics().deadlineMisses;
@@ -823,7 +823,7 @@ fn kill_one_chain(worker: &str, normal: &str, synth: &str, policy: Policy, stall
             std::thread::sleep(wait);
         }
         let mut e = Vec::new(); // struck again every 100 blocks: a restart replays controllers, not notes
-        if b % 100 == 0 {
+        if b.is_multiple_of(100) {
             e.extend((0..5).map(|p| Event::note(true, (p * 24 + 12) as i16, 0.8, 0, 0, 0)));
         }
         if b % 100 == 98 {

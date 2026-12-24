@@ -200,7 +200,7 @@ fn pedalled_input(b: u32) -> (Vec<Event>, Vec<i16>) {
                 input.push(note(CLAP_EVENT_NOTE_ON, 48 + k, c, 0.8));
                 input.push(note(CLAP_EVENT_NOTE_OFF, 48 + k, c, 0.8));
             }
-        } else if (b + 125 * c as u32) % 375 == 0 {
+        } else if (b + 125 * c as u32).is_multiple_of(375) {
             let k = 48 + (b / 375 % 6) as i16;
             input.push(note(CLAP_EVENT_NOTE_OFF, k, c, 0.8));
             input.push(note(CLAP_EVENT_NOTE_ON, k, c, 0.8));
@@ -252,9 +252,9 @@ fn pool(blocks: u32, one_worker: bool, effect: f32) -> Pool {
             may_rest: false,
         };
         let mut steps = vec![step(ptr(0), sources.as_ptr(), CONTEXTS as u32, contexts.as_ptr(), CONTEXTS as u32, 0, &link, 1)];
-        for e in 0..EFFECTS as usize {
+        for (e, link) in links.iter().enumerate() {
             let more = e + 1 < EFFECTS as usize;
-            let next = if more { &links[e] as *const oscairn_link } else { std::ptr::null() };
+            let next = if more { link as *const oscairn_link } else { std::ptr::null() };
             steps.push(step(ptr(1 + e), std::ptr::null(), 0, std::ptr::null(), 0, if one_worker { 0 } else { 1 + e as u32 }, next, u32::from(more)));
         }
         let mut flags = [false; 64];

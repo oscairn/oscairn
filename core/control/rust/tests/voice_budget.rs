@@ -64,12 +64,10 @@ impl Listener for Recorder {
                     self.seen[self.seen_count] = (node, i32::from_le_bytes(at(e, 16)), i16::from_le_bytes(at(e, 24)), f64::from_le_bytes(at(e, 32)), kind == 1);
                     self.seen_count += 1;
                 }
-                4 if self.count < self.pending.len() => {
+                4 if self.count < self.pending.len() && i32::from_le_bytes(at(e, 16)) == 0 => {
                     // CLAP_EVENT_NOTE_EXPRESSION: expression_id at 16 (volume is 0), note_id at 20
-                    if i32::from_le_bytes(at(e, 16)) == 0 {
-                        self.pending[self.count] = Steal { node, id: i32::from_le_bytes(at(e, 20)), hard: false, block: 0 };
-                        self.count += 1;
-                    }
+                    self.pending[self.count] = Steal { node, id: i32::from_le_bytes(at(e, 20)), hard: false, block: 0 };
+                    self.count += 1;
                 }
                 2 if self.count < self.pending.len() => {
                     // CLAP_EVENT_NOTE_CHOKE
@@ -101,7 +99,7 @@ impl Recorder {
             let mut p = self.pending[i];
             p.block = block;
             let f = self.fading.entry((p.node, p.id)).or_default();
-            if (!p.hard && !*f) || (p.hard && !*f) {
+            if !*f {
                 self.steals.push(p);
             }
             *f = true;
@@ -179,9 +177,9 @@ fn play(plugin: &str, n: u32, budget: f64, run: &mut Run) -> Res {
         assert!(ok, "rendered");
         g.graph.service();
         run.recorder.drain(block);
-        for p in 0..3 {
-            let c = g.graph.note_cost(node[p]).unwrap_or_default();
-            run.decided[p].push(c.stolen + c.hard_chokes);
+        for (decided, &id) in run.decided.iter_mut().zip(&node) {
+            let c = g.graph.note_cost(id).unwrap_or_default();
+            decided.push(c.stolen + c.hard_chokes);
         }
         let total: f32 = hosts.iter().map(|h| h.statistics().last_microseconds as f32).sum();
         if block >= FIRST {

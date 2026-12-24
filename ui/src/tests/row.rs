@@ -644,7 +644,7 @@ fn a_ui_started_again_takes_the_part_and_page_the_engine_kept() {
     }
     sent.extend(rig.asked());
     rig.frame();
-    assert_eq!(views(&sent), [json!({}); 0], "nothing is published over what the engine kept");
+    assert!(views(&sent).is_empty(), "nothing is published over what the engine kept");
     let buttons = rig.buttons();
     assert!(buttons.contains(&("Keys".to_string(), true)), "the part's own controls: {buttons:?}");
     assert!(buttons.iter().any(|b| b.0.starts_with("Bank 2/")), "on its second page: {buttons:?}");

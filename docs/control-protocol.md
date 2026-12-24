@@ -1243,7 +1243,9 @@ are held as opportunistic data while the memory budget leaves room beside what i
 the entries held so far (with a budget, only with memory classes: `device` set). The list is the
 neighbor set: an entry it does not name is no longer a neighbor and is let go, and an open takes the
 entry that matches it, so a switch back is no slower than the next slot; every open lets the other
-entries go, so the UI sends the new neighbors after each switch. A folder named twice is held once.
+entries go, so the UI sends the new neighbors after each switch. The plugin instances those entries
+loaded stay kept warm, the nearest longest, so a neighbor named again is prepared without loading
+its plugins again. A folder named twice is held once.
 An entry that would not fit is not prepared, nor any after it; a further one that cannot be read is not
 prepared and loads (saying why) at the cue. When memory is needed, instances kept warm go first,
 then the farthest entry (the last), then the next entry.

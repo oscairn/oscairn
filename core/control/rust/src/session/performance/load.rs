@@ -1271,7 +1271,10 @@ impl Session {
             } else if fades && outgoing.iter().any(|&n| heard(self, n)) {
                 cut = Some(format!("the last Performance's notes could not ring out: with them ringing beside this Performance the device's CPU would not keep up, so they faded out in {ms} ms"));
             }
+            self.let_neighbors_go(&root, keep);
             self.make_room_for(&sharing.estimate, seamless, &sharing.steps.released);
+        } else {
+            self.let_neighbors_go(&root, keep);
         }
         let fresh = self.performance.fresh;
         let mut prepared = None;
@@ -3841,12 +3844,55 @@ impl Session {
         }
     }
 
+    /// The entries prepared ahead that an open of `root` does not take go (issue 475): they were read for the Performance that
+    /// was, and the UI names the new neighbors. The instances they alone hold stay kept warm, the nearest the newest, so a
+    /// neighbor named again, or a jump to one, takes them over instead of loading them; memory lets the farthest go first.
+    fn let_neighbors_go(&mut self, root: &Path, keep: bool) {
+        let (now, fresh) = (stamp(root), self.performance.fresh);
+        let takes = |p: &Prepared| !fresh && !keep && p.root == root && p.stamp == now;
+        let mut gone = std::mem::take(&mut self.performance.prepared_more);
+        if !self.performance.prepared.as_deref().is_some_and(takes) {
+            if let Some(next) = self.performance.prepared.take() {
+                gone.insert(0, *next);
+            }
+            self.performance.prepared_opportunistic = false;
+            if let Some(at) = gone.iter().position(takes) {
+                self.performance.prepared_more.push(gone.remove(at));
+            }
+        }
+        let mut unused = Vec::new();
+        for mut p in gone.into_iter().rev() {
+            let mut origins = std::mem::take(&mut p.origins);
+            let hosts: Vec<(Arc<Host>, Option<Loaded>)> = p.next.nodes().map(|(n, x)| (x.host.clone(), origins.remove(&n))).collect();
+            drop(p); // what else holds them: its graph, and the sounds it prepared on playing engines
+            for (host, loaded) in hosts {
+                match loaded {
+                    // As keep_warm keeps a node: one of its own, working, whose engine others cannot be contexts of.
+                    Some(loaded) if Arc::strong_count(&host) == 1 && host.failure().is_empty() && host.effect_resources().is_none() => {
+                        self.performance.warm.push(Free { node: 0, host: Some(host), loaded, keep: false, idle: Instant::now() });
+                    }
+                    _ => unused.push(host),
+                }
+            }
+        }
+        self.end_later(unused);
+        if !self.memory_classes() {
+            let mut over = self.performance.warm.len().saturating_sub(WARM_LIMIT);
+            self.let_go(|_| over > 0 && { over -= 1; true }); // the oldest
+        }
+    }
+
     /// Session::letGo: the instances kept warm that `which` names, oldest first. A worker takes a while to end, so those in
     /// one go on a thread of their own.
     pub(in crate::session) fn let_go(&mut self, mut which: impl FnMut(&Free) -> bool) {
         let (gone, kept): (Vec<Free>, Vec<Free>) = std::mem::take(&mut self.performance.warm).into_iter().partition(|w| which(w));
         self.performance.warm = kept;
-        let later: Vec<Arc<Host>> = gone.into_iter().filter_map(|w| w.host).filter(|h| h.in_worker()).collect();
+        self.end_later(gone.into_iter().filter_map(|w| w.host).collect());
+    }
+
+    /// Instances nothing uses any more ended: those in a worker on a thread of their own.
+    fn end_later(&mut self, hosts: Vec<Arc<Host>>) {
+        let later: Vec<Arc<Host>> = hosts.into_iter().filter(|h| h.in_worker()).collect();
         self.performance.releasing.retain(|t| !t.is_finished());
         if !later.is_empty() {
             // One that cannot start ends them here, as the closure is dropped.
@@ -3942,6 +3988,11 @@ impl Session {
         self.fade();
         self.ring_out();
         self.retire_sounds();
+        // The plugins of the entries prepared ahead do their main-thread work while they wait (issue 475).
+        let performance = &mut self.performance;
+        for p in performance.prepared.as_deref_mut().into_iter().chain(&mut performance.prepared_more) {
+            p.next.service();
+        }
     }
 
     /// parts.cpp's Session::fade: a change over the CPU budget (open's `fades`): the last Performance's ways to the outputs fade

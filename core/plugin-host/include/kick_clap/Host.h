@@ -247,9 +247,10 @@ struct Host {
     static void setHardware(HardwareAccess*) noexcept;
 };
 
-// For a process with no event loop of its own (a plugin worker) once a plugin window is open:
-// runs the platform's window events on the main thread for up to `milliseconds`, returning
-// early when `descriptor` becomes readable. False, at once, where there are none to run here.
+// For a process with no event loop of its own (a plugin worker, the engine) once a plugin window is
+// open: runs the platform's window events on the main thread for up to `milliseconds`, returning
+// early when `descriptor` (-1: none) becomes readable; 0 runs those waiting. False, at once, where
+// there are none to run here.
 bool runWindowEvents(int descriptor, int milliseconds);
 
 } // namespace kick::clap

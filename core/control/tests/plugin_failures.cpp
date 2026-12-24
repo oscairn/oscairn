@@ -101,6 +101,7 @@ int main(int argc, char** argv)
             // A hung provider is asked once: the helper's timeout, then the failure is kept for that binary.
             const auto directory = std::filesystem::temp_directory_path() / ("oscairn-presets-" + std::to_string(getpid()));
             std::filesystem::remove_all(directory); std::filesystem::create_directories(directory);
+            std::filesystem::permissions(directory, std::filesystem::perms::all); // a root engine's plugins are other users (#648)
             const auto copy = directory / std::filesystem::path(argv[3]).filename();
             std::filesystem::copy(argv[3], copy, std::filesystem::copy_options::recursive);
             const auto hung = s.add("hung", copy.string(), "org.kick.test.midi"); s.commit();

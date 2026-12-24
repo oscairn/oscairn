@@ -54,6 +54,8 @@ impl Home {
         let root = std::env::temp_dir().join(format!("oscairn-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home")).map_err(|e| e.to_string())?;
+        #[cfg(unix)] // a root engine's plugins are other users (#648)
+        std::fs::set_permissions(&root, std::os::unix::fs::PermissionsExt::from_mode(0o777)).map_err(|e| e.to_string())?;
         std::env::set_var("OSCAIRN_DATA_HOME", root.join("home"));
         Ok(Home(root, turn))
     }

@@ -87,6 +87,7 @@ fn answer(method: &str) -> Value {
         "graph.get" => play_graph(),
         "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
         "performance.reopen" => json!({"notice": ""}),
+        "memory.state" => json!({"recent": [{"app": "oscairn.library", "letGo": false}, {"app": "oscairn.performance", "letGo": false}]}),
         "library.query" => json!({"items": [], "total": 0}),
         "packages.installed" => json!({"packages": []}),
         "transport.get" => json!({"playing": false, "tempo": 120.0, "beat": 0, "clockSource": "internal", "clockOutputs": []}),
@@ -291,6 +292,37 @@ fn every_window_follows_the_engine_changing() {
     }
     shell::engine_changed();
     assert_eq!(all.iter().map(|ui| ui.get_engine().to_string()).collect::<Vec<_>>(), vec![String::new(); windows::COUNT]);
+}
+
+// The app switcher (#274) in an app's window: another app chosen comes forward in its own window, as it was; closed, its
+// window goes away; and closing the app of the window asked hides that one.
+#[test]
+fn the_switcher_opens_and_closes_apps_in_their_windows() {
+    let mut d = Desk::new("win-switcher");
+    d.tap("Performance");
+    shell::go_in(1, Screen::Mixer);
+    d.tap("Library");
+    let library = windows::window(2).unwrap();
+    let open = |d: &mut Desk| {
+        library.global::<crate::SwitcherState>().set_rows_view(20_000); // no frame is drawn here to say what fits
+        library.global::<Bar>().invoke_apps_tapped();
+        d.serve();
+        assert!(library.global::<crate::SwitcherState>().get_open());
+        assert!(!d.home().global::<crate::SwitcherState>().get_open(), "over the window that asked alone");
+    };
+    open(&mut d);
+    library.global::<crate::SwitcherState>().invoke_tapped(1, 0); // Performance
+    d.serve();
+    assert!(!library.global::<crate::SwitcherState>().get_open());
+    assert_eq!((shown(1), shown(2)), (Some(10), Some(13)), "on the screen it was on, the Library's window as it was");
+    open(&mut d);
+    library.global::<crate::SwitcherState>().invoke_tapped(1, 2);
+    d.serve();
+    assert_eq!((shown(1), shown(2)), (None, Some(13)), "closed: its window is hidden");
+    library.global::<crate::SwitcherState>().invoke_tapped(0, 2);
+    d.serve();
+    assert_eq!((shown(1), shown(2)), (None, None));
+    assert!(d.home().window().is_visible() && !shell::quit_done());
 }
 
 // A hidden app window stops following the engine's status (up to four a second) and follows it again when shown.

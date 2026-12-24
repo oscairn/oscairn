@@ -168,7 +168,8 @@ fn parse_map(text: &str) -> PanelMap {
                     "0" => Action::Move,
                     "1" => Action::Confirm,
                     "2" => Action::Cancel,
-                    _ => Action::Step,
+                    "3" => Action::Step,
+                    _ => Action::Apps,
                 };
                 let pane = nav.next().expect("a navigation's pane").parse().expect("a navigation's pane");
                 let steps = nav.next().expect("a navigation's steps").parse().expect("a navigation's steps");
@@ -210,6 +211,7 @@ fn event_line(e: &PanelEvent) -> String {
                 Action::Confirm => 1,
                 Action::Cancel => 2,
                 Action::Step => 3,
+                Action::Apps => 4,
             };
             line.push_str(&format!(" 1 {action} {} {}", nav.pane, nav.steps));
         }

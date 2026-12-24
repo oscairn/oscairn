@@ -25,6 +25,9 @@
 #include <vector>
 #ifndef _WIN32
 #include <dlfcn.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -132,6 +135,7 @@ int main(int argc, char** argv) {
         const auto directory = std::filesystem::temp_directory_path() / ("oscairn-helper-watch-" + std::to_string(getpid()));
         std::filesystem::remove_all(directory); std::filesystem::create_directories(directory);
         const auto log = (directory / "asked").string();
+        std::filesystem::permissions(directory, std::filesystem::perms::all); // a root host's scan helper is another user (#648)
         setenv("KICK_FIXTURE_PRESETS_HANG", "1", 1); setenv("KICK_FIXTURE_PRESETS_LOG", log.c_str(), 1);
 #ifdef __linux__
         // The orphaned helper comes to this process, which reaps it: an ended helper is a zombie until its new parent
@@ -475,6 +479,19 @@ int main(int argc, char** argv) {
         check(windowed && windowed->hasWindow() && state() == 0, "a plugin that floats its window has one");
         check(ok([&] { windowed->showWindow(true, "KICK effect · Lead"); }) && state() == 2 && std::string(title()) == "KICK effect · Lead", "shown, with the node and part as its title");
         check(ok([&] { windowed->showWindow(true, "KICK effect · Bass"); }) && state() == 2 && std::string(title()) == "KICK effect · Bass", "shown again: titled anew, not a second window");
+#ifdef __APPLE__
+        // The engine's own loop runs the events of a plugin placed in it, between its ticks: what waits on the main queue
+        // runs, and the call does not wait for more. No worker's descriptor.
+        bool ran = false;
+        dispatch_async_f(dispatch_get_main_queue(), &ran, [](void* flag) { *static_cast<bool*>(flag) = true; });
+        const auto before = std::chrono::steady_clock::now();
+        check(kick::clap::runWindowEvents(-1, 0) && ran, "with a window made, the window events waiting run");
+        check(std::chrono::steady_clock::now() - before < std::chrono::seconds(1), "and the caller goes on");
+#elif defined(_WIN32)
+        check(kick::clap::runWindowEvents(-1, 0), "with a window made, the window events waiting run");
+#else
+        check(!kick::clap::runWindowEvents(-1, 0), "no window of the host's own: no events to run");
+#endif
         check(!request(3), "a floating window asks no resize");
         check(request(0) && state() == 2, "a request to hide waits for the main loop");
         windowed->service(); check(state() == 1, "hidden in service");

@@ -23,7 +23,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 5. Measured against the reference: the most used settings, then every playback rule (#97)
 - [ ] 6. User phrases: files, MIDI import and recorded notes, as library items (#99)
 - [ ] 7. The phrase editor: a grid widget, operations that return data, and undo (#99)
-- [ ] 8. Motion-sequencer lanes on the same engine (a later RFC)
+- [x] 8. Motion-sequencer lanes: a plugin of their own, not this engine ([as built](#toward-the-motion-sequencer))
 
 ## Problem
 
@@ -332,8 +332,14 @@ The engine's clock, Unit Multiply, swing, key-on reset and loop logic are not sp
 notes. A motion-sequencer lane is a track of value events aimed at a parameter through an
 RFC 0002 lane: the plugin declares lanes (`oscairn.param-target-lanes`), and the user or the
 converter maps them. The phrase format gains a `value` event in a later version. This RFC only
-requires that nothing in steps 1–7 rules that out; the motion sequencer gets its own RFC
-(step 8).
+requires that nothing in steps 1–7 rules that out.
+
+As built (step 8, #564), a lane is not a track in this engine but an instance of a small plugin,
+the [Motion Sequencer](../../plugins/README.md#motion-sequencer): 16 steps of a value and a curve
+need no phrases, and RFC 0002's lanes, the control tree, scenes and the beat above already gave
+the rest (a sequence for several parameters, switches, other sequences to choose from, tempo
+without a transport). The phrase format gains no `value` event. `control-motion` plays such a set from a
+saved Performance, in process and in workers. Converting a MODX's is the converter's part.
 
 ## Build order and gates
 
@@ -346,7 +352,7 @@ requires that nothing in steps 1–7 rules that out; the motion sequencer gets i
 | 5 | Measured against the reference | The proposed gate on each probe, most used settings first, then R1–R25 |
 | 6 | User phrases | A hand-written phrase, a MIDI clip and a captured take each become a library item and play in a slot; a phrase deleted from the library leaves its Sounds playing |
 | 7 | The phrase editor | Every edit above made on the panel without a plugin window, each undone; the KICK sequencer's pattern editor drawn with the same widget |
-| 8 | Motion-sequencer lanes | Its own RFC |
+| 8 | Motion-sequencer lanes | A Performance with a sequence on a control with two targets, a part's lane and switches for one and all, saved and loaded, plays each step at its sample at two tempos with the transport stopped, in process and in workers |
 
 ## Open questions
 

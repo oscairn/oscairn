@@ -71,6 +71,24 @@ fn defaults_and_custom_are_marked_apart() {
 }
 
 #[test]
+fn the_info_names_a_functions_default_and_what_replaced_it() {
+    let mut s = Screen::sized(1280, 900);
+    let mut p = panel(&mut s);
+    let info = |ui: &Shell| ui.global::<PartState>().get_info().iter().map(|l| l.text.to_string()).collect::<Vec<_>>();
+    p.act(Action::Move { pane: None, by: 1 }); // the first move shows the cursor
+    p.act(Action::Move { pane: None, by: 4 });
+    assert!(info(&s.ui).contains(&"By default: modulation".to_string()), "{:?}", info(&s.ui));
+    let mut c = controls();
+    c["controls"][3]["status"] = json!("custom");
+    c["controls"][3]["label"] = json!("Synth: Drive");
+    c["controls"][3]["layer"] = json!("override");
+    p.reply(Request::Controls, Ok(c));
+    let r = rows(&s.ui);
+    assert_eq!(r[4], ("Wheel 2 (modulation)".into(), "Synth: Drive".into(), "Replaced: modulation · 1 Sound mapping".into(), true));
+    assert!(info(&s.ui).contains(&"By default: modulation".to_string()), "{:?}", info(&s.ui));
+}
+
+#[test]
 fn the_dial_steps_how_a_part_takes_a_control_assigned_to_it() {
     let mut s = Screen::sized(1280, 900);
     let mut p = panel(&mut s);

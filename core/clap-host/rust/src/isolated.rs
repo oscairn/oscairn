@@ -4,6 +4,8 @@
 //! or past a memory limit; and the helper's side, which ends it when the process that started it dies.
 use std::ffi::c_int;
 use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -278,6 +280,107 @@ pub fn watch_parent_pipe() {
     let _ = started.recv(); // a thread starts under the loader's lock, so before any plugin loads
 }
 
+/// The users plugin processes run as when their launcher is root (the devices): 60706 to 61183, which no distribution or
+/// systemd gives out (systemd's docs/UIDS-GIDS.md), so no account is needed. The last ones are the helpers'.
+pub const PLUGIN_USERS: std::ops::Range<u32> = 60706..61084;
+const HELPER_USERS: std::ops::Range<u32> = 61084..61184;
+
+/// The data folder's entries a plugin may read: its bundle, the asset libraries and the items the engine answers with.
+#[cfg(target_os = "linux")]
+const SHARED: [&str; 6] = ["Plugins", "AssetLibraries", "assets", "Assets", "Items", "Libraries"];
+
+/// Root's data folder as a plugin's user finds it: the way to it open (search only), what SHARED names as it is, the rest
+/// (Performances, Sounds, keys, settings) closed to all but root, in each of its Libraries too. Folders another user owns
+/// are left alone, and hidden entries (installs under way).
+/// shortcut: an entry first made while a plugin runs is closed when the next plugin process starts; close it where it is
+/// made if a plugin must never see one.
+#[cfg(target_os = "linux")]
+fn guard_data_home(home: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let change = |path: &Path, to: &dyn Fn(u32) -> u32| {
+        let Ok(m) = std::fs::metadata(path) else { return };
+        let (mode, wanted) = (m.mode() & 0o7777, to(m.mode() & 0o7777));
+        if m.uid() == 0 && mode != wanted {
+            if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(wanted)) {
+                eprintln!("oscairn: {} keeps its permissions: {e}", path.display());
+            }
+        }
+    };
+    let close = |folder: &Path| {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if !SHARED.iter().any(|s| name == *s) && !name.as_encoded_bytes().starts_with(b".") {
+                change(&entry.path(), &|mode| mode & !0o077);
+            }
+        }
+    };
+    let Ok(real) = home.canonicalize() else { return };
+    if !real.metadata().is_ok_and(|m| m.uid() == 0) {
+        return;
+    }
+    close(&real);
+    for library in std::fs::read_dir(real.join("Libraries")).into_iter().flatten().flatten() {
+        close(&library.path());
+    }
+    // Opened last, once what lies behind is closed.
+    for folder in home.ancestors().chain(real.ancestors()).filter(|f| !f.as_os_str().is_empty()) {
+        change(folder, &|mode| mode | 0o001);
+    }
+}
+/// The data folder's place on Linux (assets.cpp's defaultRoot, files.rs's data_home).
+#[cfg(target_os = "linux")]
+fn data_home() -> Option<PathBuf> {
+    let env = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
+    env("OSCAIRN_DATA_HOME").or_else(|| Some(env("XDG_DATA_HOME").or_else(|| Some(env("HOME")?.join(".local/share")))?.join("oscairn")))
+}
+
+/// Linux, as root: this process becomes `user` for good, its group alone, no capability left and none to gain, before it
+/// loads a plugin; it may still give its threads real-time priority up to `priority`. Not root (every desktop), nothing.
+/// Called with one thread running.
+#[cfg(target_os = "linux")]
+pub fn drop_root(user: u32, priority: u64) -> Result<(), String> {
+    extern "C" {
+        fn geteuid() -> u32;
+        fn setgroups(count: usize, groups: *const u32) -> c_int;
+        fn setresgid(real: u32, effective: u32, saved: u32) -> c_int;
+        fn setresuid(real: u32, effective: u32, saved: u32) -> c_int;
+        fn setrlimit(resource: c_int, limits: *const [u64; 2]) -> c_int;
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    // SAFETY: no arguments.
+    if unsafe { geteuid() } != 0 {
+        return Ok(());
+    }
+    if let Some(home) = data_home() {
+        guard_data_home(&home);
+    }
+    let failed = |what: &str| format!("cannot run plugins as user {user}: {what}: {}", std::io::Error::last_os_error());
+    // SAFETY: plain calls on this process: RLIMIT_RTPRIO (14), PR_SET_NO_NEW_PRIVS (38), then the groups while still root.
+    unsafe {
+        if priority != 0 && setrlimit(14, &[priority, priority]) != 0 {
+            eprintln!("oscairn: a plugin's audio thread gets no real-time priority: {}", std::io::Error::last_os_error());
+        }
+        if prctl(38, 1 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong, 0 as std::ffi::c_ulong) != 0 {
+            return Err(failed("no_new_privs"));
+        }
+        if setgroups(0, std::ptr::null()) != 0 || setresgid(user, user, user) != 0 {
+            return Err(failed("its group"));
+        }
+        if setresuid(user, user, user) != 0 {
+            return Err(failed("its user"));
+        }
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "linux"))]
+pub fn drop_root(_: u32, _: u64) -> Result<(), String> {
+    Ok(())
+}
+/// drop_root for a helper (the scan helper): a user of the helpers' own, never a running worker's.
+pub fn drop_root_as_helper() -> Result<(), String> {
+    drop_root(HELPER_USERS.start + std::process::id() % HELPER_USERS.len() as u32, 0)
+}
+
 /// The helper's side on Windows, before it loads anything: this process put in a Job Object of its own, at most `memory`
 /// bytes committed in each of its processes, and no error dialog for a crash or a missing DLL. Only this process holds the
 /// job, so whatever a plugin started ends with it, however it ends. False when it could not be.
@@ -306,6 +409,37 @@ pub fn confine(memory: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Only what a plugin needs of root's data folder stays readable. The files must be root's: elsewhere nothing changes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn data_home_guarded() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let top = std::env::temp_dir().join(format!("oscairn-guard-{}", std::process::id()));
+        let home = top.join("private/oscairn");
+        for d in ["Performances", "Keys", "Plugins/clap", "Libraries/one/Performances", "Libraries/one/Items", ".install-1"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::write(home.join("settings.json"), "{}").unwrap();
+        let mode = |p: &str| std::fs::metadata(top.join(p)).unwrap().mode() & 0o777;
+        let set = |p: &str, m: u32| std::fs::set_permissions(top.join(p), std::fs::Permissions::from_mode(m)).unwrap();
+        let paths = [
+            "private",
+            "private/oscairn",
+            "private/oscairn/Performances",
+            "private/oscairn/Keys",
+            "private/oscairn/settings.json",
+            "private/oscairn/Libraries/one/Performances",
+            "private/oscairn/Plugins",
+            "private/oscairn/Libraries/one/Items",
+            "private/oscairn/.install-1",
+        ];
+        let before = [0o700, 0o755, 0o755, 0o750, 0o644, 0o755, 0o755, 0o755, 0o755];
+        paths.iter().zip(before).for_each(|(p, m)| set(p, m));
+        guard_data_home(&home);
+        let after = if std::fs::metadata(&home).unwrap().uid() == 0 { [0o701, 0o755, 0o700, 0o700, 0o600, 0o700, 0o755, 0o755, 0o755] } else { before };
+        assert_eq!(paths.map(mode), after);
+        std::fs::remove_dir_all(&top).unwrap();
+    }
     #[cfg(windows)]
     fn cmd(script: &str, timeout_ms: u64, max_output: usize) -> Isolated {
         let arguments = ["cmd", "/c", script].map(String::from);

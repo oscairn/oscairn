@@ -180,8 +180,8 @@ to the source by the part's own assignment, with one target per box. The box law
 - A relative target on a parameter that takes CLAP modulation is modulation around the parameter's
   own value ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)), the same law;
   the effects' parameters do not take it, so they are set as values.
-- A control a plugin's lane drives (`source`) may not have a table curve below it: refused at load
-  and when edited, as the engine's flattened lane curves carry no points.
+- A control a plugin's lane drives (`source`) plays a table curve below it as a moved one does, at
+  every sample its lane sends.
 
 The organ case: part 3's mod wheel (`wheel:2`) moving its rotary insertion's Speed (parameter id 256 (Speed) of
 the effects' tremolo-rotary in mode Rotary A, stored Slow), one unipolar box of ratio +64 through

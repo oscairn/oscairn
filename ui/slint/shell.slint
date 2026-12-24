@@ -14,6 +14,7 @@ import { Parts, PartsState, PartRowData, ChipData, SendData, ToolData } from "pa
 import { Mixer, MixerState, MixStrip } from "mixer.slint";
 import { Controls, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData } from "controls.slint";
 import { Menu, MenuState, MenuRow } from "menu.slint";
+import { Switcher, SwitcherState, AppRow } from "switcher.slint";
 import { Routing, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData } from "routing.slint";
 import { Grid, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint } from "grid.slint";
 import { Keyboard, KeyboardState, KeyData } from "keyboard.slint";
@@ -24,7 +25,7 @@ import { Notice, NoticeState } from "notice.slint";
 import { ControlPopup, ControlPopupState } from "popup.slint";
 import { EditColumn, EditState, EditTile } from "partedit.slint";
 import { WidgetProbe, WidgetSlot, WidgetState } from "@oscairn-widgets/slot.slint";
-export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
+export { Theme, ButtonStyle, EdgeStyle, DepthStyle, SliderStyle, TabStyle, TabPlacement, TabLabel, MarkStyle, SectionStyle, RowStyle, Bar, BarAction, HomeState, TileData, SetlistState, SlotData, BarStop, PlayState, SceneData, StripData, KnobButton, PlayLayout, PartState, SettingData, InfoLine, PartsState, PartRowData, ChipData, SendData, ToolData, MixerState, MixStrip, ControlsState, ControlRowData, TableRowData, TableCellData, ControlToolData, MenuState, MenuRow, SwitcherState, AppRow, RoutingState, RoutingBox, RoutingWire, RoutingLink, PanelCellData, PanelRowData, KeyboardState, KeyData, StripState, StripKey, PianoState, PianoKey, PianoBand, PianoControl, GridState, GridTile, GridCard, GridHeading, GridPanel, GridPoint, LibraryState, SideGeo, NoticeState, SettingsState, KnobEdge, ScreenKnobs, ControlPopupState, EditState, EditTile, WidgetProbe, WidgetState }
 
 export component Shell inherits Window {
     // A computer's window: its title and least size (windows.rs); a device's screen is its size, with neither set.
@@ -255,6 +256,12 @@ export component Shell inherits Window {
         y: ScreenKnobs.edge == KnobEdge.bottom ? root.content-bottom : root.content-top;
         width: ScreenKnobs.edge == KnobEdge.right ? parent.width - root.content-right : parent.width;
         height: ScreenKnobs.edge == KnobEdge.bottom ? parent.height - root.content-bottom : parent.height - root.content-top;
+    }
+    // Under the other overlays: a question it asks shows over it.
+    if SwitcherState.open: Switcher {
+        y: root.content-top;
+        width: parent.width;
+        height: parent.height - root.content-top;
     }
     // The screen above the overlay takes no touch while the keyboard is open.
     if KeyboardState.open: TouchArea {

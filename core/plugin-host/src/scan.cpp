@@ -3,6 +3,7 @@
 #include "Extract.h"
 #include <iostream>
 #ifdef __linux__
+#include <fcntl.h>
 #include <sys/resource.h>
 #endif
 #ifdef _WIN32
@@ -22,6 +23,14 @@ int main(int argc,char** argv) {
         // --extract <extractor> <file>: an item's metadata (RFC 0023 step 4), from an untrusted file.
         const bool extract=argc==4 && std::string(argv[1])=="--extract";
         if(!extract && (argc!=3 || (std::string(argv[1])!="--worker" && std::string(argv[1])!="--presets")))return 2;
+#ifdef __linux__
+        // The file is opened while its folder can still be reached, then read by that descriptor as the helper's own user.
+        std::string file=extract?argv[3]:"";
+        if(const int fd=extract?::open(file.c_str(),O_PATH|O_CLOEXEC):-1;fd>=0)file="/proc/self/fd/"+std::to_string(fd);
+#else
+        const std::string file=extract?argv[3]:"";
+#endif
+        if(!kick::clap::dropRoot())return 3;
         kick::clap::watchParentPipe(); // end this helper if the launcher dies while a provider hangs
 #if defined(__linux__) && !defined(OSCAIRN_SCAN_SANITIZED)
         // Third-party code runs here, as in kick-clap-scan: cap its memory so a runaway scan or
@@ -35,7 +44,7 @@ int main(int argc,char** argv) {
         if(!kick::clap::confineHelper(1ull<<30)){std::cerr<<"cannot limit scanner memory\n";return 3;}
         _setmode(_fileno(stdout),_O_BINARY); // the answer's bytes as they are, no CR added
 #endif
-        if(extract){const auto out=oscairn::extract(argv[2],argv[3]);std::cout.write(out.data(),std::streamsize(out.size()));return 0;}
+        if(extract){const auto out=oscairn::extract(argv[2],file);std::cout.write(out.data(),std::streamsize(out.size()));return 0;}
         const auto result=kick::clap::encodeScan(oscairn::inspectPlugin(argv[2],std::string(argv[1])=="--presets"));
         std::cout.write(result.data(),result.size());return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -8,7 +8,7 @@
 //! pane: the panel), Cancel ends a change, then drops the cursor, then goes back.
 
 use crate::nav::{Action, Cursor};
-use crate::setlist::update;
+use crate::setlist::{update, update_held};
 use crate::{InfoLine, PartState, SettingData, Shell};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::rc::Rc;
@@ -119,7 +119,7 @@ impl Browser {
         self.cursor = cursor;
         let first = self.cursor.first;
         let whole = self.cursor.whole();
-        update(&self.rows, rows);
+        update_held(&self.rows, rows, state.get_held() && self.cursor.limit() > 0);
         let per = state.get_info_per_view().max(1) as usize;
         self.info_cursor = self.info_cursor.fitted(info.len(), per, 0);
         state.set_info_more(info.len() > per);

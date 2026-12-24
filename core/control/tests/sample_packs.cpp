@@ -97,6 +97,7 @@ int main(int argc, char** argv)
     try
     {
         state_files::TemporaryDirectory temp;
+        fs::permissions(temp.path, fs::perms::all); // a root engine's plugins are other users (#648)
         const auto in = temp.path / "in", report = temp.path / "report.txt";
         ::setenv("OSCAIRN_SAMPLE_FIXTURE_REPORT", report.c_str(), 1);
         std::vector<ss::Sample> s;

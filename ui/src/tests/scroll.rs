@@ -139,3 +139,130 @@ fn the_playback_menu_scrolled_to_the_end_shows_undo_in_part_and_capture_whole() 
     f.screen.frame();
     assert_eq!(ui.global::<MenuState>().get_shift(), 0);
 }
+
+/// Drags a finger up from `y` by more than the whole content, then down again as far, `offset` read after each.
+fn there_and_back(ui: &Shell, x: f32, y: f32, far: f32, offset: &dyn Fn() -> i32) -> (i32, i32) {
+    let steps = (far / 5.) as usize; // small moves, as a finger makes them: the rows change under it many times
+    super::owner::finger_on(ui, (x, y), (x, y - far), steps);
+    let up = offset();
+    super::owner::finger_on(ui, (x, y), (x, y + far), steps);
+    (up, offset())
+}
+
+// Every dialog scrolls under a finger wherever it is put down, to the very end and back: the menu and the
+// notice at the keyboard's size, dragged from the view's top row, its middle and the row cut at its foot (the row
+// under the finger leaves the view on the way, and the drag goes on). Nothing is chosen by it.
+#[test]
+fn a_finger_scrolls_the_menu_and_the_notice_from_any_row() {
+    let (mut f, graph) = super::part_edit::long_chain("scroll-dialogs", 0);
+    let ui = f.screen.ui.clone_strong();
+    let t = ui.global::<crate::Theme>();
+    let (margin, touch) = (t.get_margin(), t.get_touch());
+    let (x, top, bottom) = (1280. / 1.55 / 2., ui.get_content_top(), 690. / 1.55);
+    f.screen.resize(1280, 690); // a view of six and a half rows of the menu
+    super::part_edit::settle(&mut f, &graph);
+    // The menu: "+ Add", Effect, thirty of them.
+    let plugin = |i: usize| crate::scan::Plugin { id: format!("org.fx{i}"), name: format!("Effect {i}"), path: String::new(), vendor: String::new(), features: vec!["audio-effect".into()] };
+    shell::plugins_found((0..30).map(plugin).collect());
+    shell::act(Action::Move { pane: None, by: 100 });
+    super::part_edit::settle(&mut f, &graph);
+    shell::act(Action::Confirm(None));
+    let ms = ui.global::<MenuState>();
+    ms.invoke_tapped(0);
+    super::part_edit::settle(&mut f, &graph);
+    assert!(ms.get_open() && ms.get_total() == 30, "the effects are listed: {}", ms.get_total());
+    let end = 30_000 - ms.get_rows_view();
+    let foot = bottom - margin - t.get_small() - 2. * t.get_pad_tight() - 2. * t.get_gap();
+    let head = top + margin + touch + t.get_gap();
+    let mut stuck = Vec::new();
+    // Started 950 thousandths down: a row is cut at each edge, one row more than a view that starts on a whole row has.
+    for (at, y, from) in [("top", head + 10., 0), ("middle", (head + foot) / 2., 0), ("foot", foot - 3., 0), ("foot", foot - 3., 950)] {
+        ms.invoke_scrolled(from);
+        f.screen.frame();
+        let went = there_and_back(&ui, x, y, 30. * touch * 1.5, &|| ms.get_first() * 1000 + ms.get_shift());
+        if went != (end, 0) || !ms.get_open() {
+            stuck.push(format!("menu from its {at} at {from}: {went:?} of {end}"));
+        }
+    }
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Cancel(None));
+    assert!(!ms.get_open());
+
+    // The notice, its long message above its choices.
+    shell::ask("Open?", &"This plugin was made by a source the library does not know. ".repeat(16), &["Open", "Open once", "Not now", "Never", "Cancel"]);
+    f.screen.frame();
+    f.screen.frame();
+    let ns = ui.global::<crate::NoticeState>();
+    let end = (ns.get_lead() + ns.get_total()) * 1000 - ns.get_rows_view();
+    assert!(end > 1000, "taller than its view by {end}");
+    for (at, y) in [("message", top + margin + 2. * touch), ("foot", bottom - margin - t.get_pad() - 16.)] {
+        for from in [0, end] {
+            ns.invoke_scrolled(from);
+            f.screen.frame();
+            let went = there_and_back(&ui, x, y, 30. * touch, &|| ns.get_first() * 1000 + ns.get_shift());
+            if went != (end, 0) || !ns.get_open() {
+                stuck.push(format!("notice from its {at} at {from}: {went:?} of {end}"));
+            }
+        }
+    }
+    shell::act(Action::Cancel(None));
+    assert!(!ns.get_open());
+    assert!(stuck.is_empty(), "{stuck:#?}");
+}
+
+// The shared list (a part's Plays from and Outputs, the sound chooser, the Library, Settings) the same way: a drag from
+// the row cut at its foot goes to the end and back, though a view that starts on a whole row has one row fewer.
+#[test]
+fn a_finger_scrolls_the_shared_list_from_the_row_cut_at_its_foot() {
+    let n = 40;
+    let mut s = scene("scroll-foot", n);
+    let ui = s.ui();
+    s.f.screen.resize(1280, 690); // a view that ends well inside a row
+    s.f.screen.frame();
+    s.f.screen.frame();
+    let t = ui.global::<crate::Theme>();
+    let ps = ui.global::<PartState>();
+    let view = ps.get_rows_view();
+    let end = n as i32 * 1000 - view;
+    let made = |from: i32| {
+        ps.invoke_scrolled(from);
+        rows(&ui).len()
+    };
+    assert!((300..700).contains(&(view % 1000)), "a view of {view}");
+    assert_eq!(made(950), made(0) + 1, "one row more, in a view of {view}");
+    ps.invoke_scrolled(950);
+    s.f.screen.frame();
+    let x = ui.get_list_x() + ui.get_lane_x() - 200.;
+    let y = ui.get_list_y() + t.get_margin() + ui.get_track_h() - 3.;
+    let went = there_and_back(&ui, x, y, n as f32 * t.get_list_row() * 1.5, &|| offset(&ui));
+    assert_eq!(went, (end, 0), "to the end ({end}) and back");
+    assert!(rows(&ui).iter().all(|r| !r.cursor), "nothing chosen");
+}
+
+// A plugin's dropdown under a finger: the page's own drag drives the offset it asks for (the clamping and the cursor are
+// tests/grid.rs `the_dropdown_list_scrolls_when_longer_than_a_view`), to the end and back; a tap still chooses.
+#[test]
+fn a_finger_scrolls_a_dropdown() {
+    let mut s = Screen::new();
+    let ui = s.ui.clone_strong();
+    ui.set_screen(7);
+    let g = ui.global::<crate::GridState>();
+    let n = 40;
+    g.set_list(slint::ModelRc::new(slint::VecModel::from((0..n).map(|i| slint::SharedString::from(format!("Wave {i}"))).collect::<Vec<_>>())));
+    let weak = ui.as_weak();
+    g.on_list_scrolled(move |to| weak.unwrap().global::<crate::GridState>().set_list_offset(to));
+    let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
+    let c = chosen.clone();
+    g.on_choose(move |k| c.set(Some(k)));
+    g.set_list_open(true);
+    s.frame();
+    s.frame();
+    let end = n * 1000 - g.get_list_view();
+    assert!(end > 1000, "longer than its view by {end}");
+    let t = ui.global::<crate::Theme>();
+    let (w, h) = (ui.window().size().width as f32, ui.window().size().height as f32);
+    let went = there_and_back(&ui, w / 2., h / 2., n as f32 * t.get_touch() * 1.5, &|| g.get_list_offset());
+    assert_eq!((went, chosen.get()), ((end, 0), None), "to the end and back, nothing chosen");
+    super::owner::finger_on(&ui, (w / 2., h / 2.), (w / 2., h / 2.), 0);
+    assert!(chosen.get().is_some_and(|k| k > 0), "a tap chooses: {:?}", chosen.get());
+}

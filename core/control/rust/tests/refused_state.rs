@@ -24,6 +24,9 @@ fn part(s: &mut Session, name: &str, part: &str, fixture: &str, id: &str) -> Res
 }
 fn refuse(file: &str, how: Option<&str>) -> Res {
     match how {
+        #[cfg(unix)] // the fixture counts it down, as another user where the engine is root (#648)
+        Some(text) => std::fs::write(file, text).and_then(|()| std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o666))),
+        #[cfg(not(unix))]
         Some(text) => std::fs::write(file, text),
         None => std::fs::remove_file(file),
     }

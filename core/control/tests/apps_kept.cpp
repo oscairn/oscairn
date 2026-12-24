@@ -29,6 +29,8 @@ namespace
     const AudioLayout stereoIn{{{0, "In", 2, 0}}, {{0, "Main", 2, 0}}};
 
     bool running(Session& s, const std::string& app) { for(const auto& a : s.memoryState().running) if(a.app == app) return true; return false; }
+    // The recent apps, the most recent first, one let go marked: "keep free*".
+    std::string recent(Session& s) { std::string out; for(const auto& a : s.memoryState().recent) out += (out.empty() ? "" : " ") + a.app + (a.letGo ? "*" : ""); return out; }
     std::string refusal(const std::function<void()>& f) { try { f(); } catch(const std::exception& e) { return e.what(); } return {}; }
 
     void run(const char* fixture, const fs::path& root)
@@ -84,6 +86,13 @@ namespace
             check(told == std::vector<std::string>{"free"} && still, "the unreserved app is told before it is let go, and its memory counted until then: " + std::to_string(told.size()));
             check(!running(s, "free") && running(s, "keep"), how + " stays through a switch that lets an unreserved one go");
             check(s.graphState().names.size() == 4, "and the new Performance loads");
+            // The app switcher's list (issue 274): the app let go for room stays listed, marked, its process ended or not.
+            check(recent(s) == "keep free*", "the app let go stays in the recent apps, marked: " + recent(s));
+            s.appEnded("free"); s.appClosed("free");
+            check(recent(s) == "keep free*", "and still once its process has ended: " + recent(s));
+            check(refusal([&] { s.letGoApp("keep"); }).size() && recent(s) == "keep free*", "a refused close leaves the list alone");
+            s.letGoApp("free");
+            check(recent(s) == "keep", "the player's close takes it off: " + recent(s));
         }
 
         // Reserved and locked apps leave no room even with A gone: refused, naming them, A stays, nothing is let go.
@@ -185,6 +194,21 @@ namespace
             check(!refusal([&] { s.letGoApp("two"); }).empty() && running(s, "two"), "a reserved app is not let go but by the player's override");
             s.letGoApp("two", true);
             check(!running(s, "two") && told == std::vector<std::string>{"two"}, "which tells it first");
+        }
+
+        // The recent apps: the most recent first, the shell's own too (never running here), each once; closed is gone from it; at most 32.
+        {
+            Session s(48000, frames, {}, stereoIn); std::vector<std::string> told; bool still = false;
+            start(s, {{"one", 5}, {"two", 5}}, told, still);
+            s.appFront("shell.library"); s.appFront("one"); s.appFront("one");
+            check(recent(s) == "one shell.library two", "in the order they were last in front: " + recent(s));
+            s.letGoApp("shell.library");
+            check(recent(s) == "one two" && told.empty(), "the shell's own app is only taken off the list: " + recent(s));
+            check(!refusal([&] { s.letGoApp("shell.library"); }).empty(), "an app neither running nor listed is refused");
+            s.letGoApp("one"); s.appClosed("two");
+            check(recent(s).empty() && told == std::vector<std::string>{"one"}, "a closed app is not listed: " + recent(s));
+            for(int i = 0; i < 100; ++i) s.appFront("app" + std::to_string(i));
+            check(s.memoryState().recent.size() == 32 && s.memoryState().recent.front().app == "app99", "bounded, the oldest dropped");
         }
 
         // A reservation and a lock end with the app.

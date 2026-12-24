@@ -279,16 +279,20 @@ namespace oscairn
         // std::invalid_argument with why it is refused: not running, or past budget.appCap in all.
         virtual void reserveApp(const std::string& app, const std::string& reason) = 0;
         virtual void lockApp(const std::string& app, bool locked) = 0;
-        // The shell says which app the player has in front (its screen shown or switched to): its last-used time is now. A running app only; ignored otherwise.
+        // The shell says which app the player has in front (its screen shown or switched to): it is the first of the recent apps, and a running app's last-used time is now.
         virtual void appFront(const std::string& app) = 0;
         // The process of an app let go has ended (the transport saw it, or its host said so): what was held for it is free. Not appClosed, which would also close a same-named app started again.
         virtual void appEnded(const std::string& app) = 0;
         // Lets a running app go: it is told first and has a short bounded time to save, then its host is told to close it and its
         // memory is free. Refused (std::invalid_argument) for one reserved or locked unless `force`, the player's override.
+        // It leaves the recent apps; one that is only there (the shell's own, or let go before) just leaves them.
         virtual void letGoApp(const std::string& app, bool force = false) = 0;
         // Called, on the control thread, for an app a Performance switch lets go, before it is: the app is told and given
         // a short bounded time to save. The transport's; without one an app is let go at once.
         virtual void onAppLetGo(std::function<void(const std::string& app)> notify) = 0;
+        // An app the player had in front or that started, for the app switcher (issue 274). letGo: a Performance switch let it go
+        // from memory; it stays listed, and opening it starts it again.
+        struct RecentApp { std::string app; bool letGo = false; };
         // The memory classes now: reserved, the committed share, committed in use (open, ringing
         // and a committed next entry), opportunistic held (a next entry prepared to cut); the
         // budget's `available` floor and what the system has available now (0: not known here).
@@ -296,6 +300,7 @@ namespace oscairn
         {
             uint64_t device = 0, reserved = 0, share = 0, floor = 0, margin = 0, committed = 0, opportunistic = 0, available = 0, systemAvailable = 0, shell = 0;
             std::vector<AppMemory> running, alwaysAvailable;
+            std::vector<RecentApp> recent; // the most recent first, at most 32
             bool nextPrepared = false, nextCommitted = false;
         };
         virtual MemoryState memoryState() = 0;
@@ -1157,8 +1162,8 @@ namespace oscairn
         };
         virtual std::vector<ControlState> controlStates( uint32_t part = 0 ) { ( void )part; throw std::invalid_argument( "not supported here" ); }
         // A plugin's panel mapping taken up: what the controls play for this part's plugins' parameters by default (the plugin's roles and the Sound's own mapping; screen knobs and functions like the
-        // wheels are left) added as the Performance's assignments, so they go on working with the editor closed and stack with another part's. Returns how many it added.
-        virtual uint32_t takeUp( uint32_t part ) { ( void )part; throw std::invalid_argument( "not supported here" ); }
+        // wheels are left) added as the Performance's assignments, so they go on working with the editor closed and stack with another part's. With `node`, that plugin's parameters only. Returns how many it added.
+        virtual uint32_t takeUp( uint32_t part, NodeId node = 0 ) { ( void )part; ( void )node; throw std::invalid_argument( "not supported here" ); }
 
         // Physical controls played by the engine (RFC 0011's instant controls): the joined control
         // groups and which MIDI input (by name, as the session status lists it) is which

@@ -25,7 +25,7 @@ pub use more::FeedValues;
 pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, preset_uri, Instance, StandInPlugin, Statistics};
 /// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
 pub use bindings::{oscairn_clap_assets, oscairn_clap_statistics, OSCAIRN_CLAP_INVALID_ARGUMENT as INVALID_ARGUMENT};
-/// A plugin worker's window events, on its main thread (kick::clap::runWindowEvents).
+/// The window events of a process with no event loop of its own, on its main thread (kick::clap::runWindowEvents).
 pub use window::run_events as run_window_events;
 use host::*;
 use std::cell::RefCell;
@@ -466,7 +466,7 @@ exports! {
     }
 }
 
-/// kick::clap::runWindowEvents: a plugin worker's window events, on its main thread.
+/// kick::clap::runWindowEvents: the window events of a plugin worker or the engine, on its main thread.
 #[no_mangle]
 pub extern "C" fn rust_clap_run_window_events(descriptor: c_int, milliseconds: c_int) -> bool {
     window::run_events(descriptor, milliseconds)

@@ -71,9 +71,11 @@ fn undo_redo_and_save_on_the_top_bar() {
     assert_eq!(labels(&f), [("Undo".into(), false, false), ("Redo Volume of Keys".into(), true, false), ("Save".into(), true, false), ("Scene".into(), true, false), ("Learn".into(), true, false), ("Edit".into(), true, false), ("Record".into(), true, false), ("Capture".into(), false, false)]);
     // A disabled one does nothing.
     ui.global::<Bar>().invoke_action(0);
-    // The third pane enters the bar at Back; the cursor then goes to the name (Save As New) and along the actions.
+    // The third pane enters the bar at Back; the cursor then goes to the open apps, the name (Save As New) and along the actions.
     shell::act(Action::Move { pane: Some(2), by: 1 });
     assert!(ui.global::<Bar>().get_back_cursor() && !ui.global::<Bar>().get_pill_cursor());
+    shell::act(Action::Move { pane: None, by: 1 });
+    assert!(ui.global::<Bar>().get_apps_cursor(), "the open apps");
     shell::act(Action::Move { pane: None, by: 1 });
     assert!(ui.global::<Bar>().get_pill_cursor() && !ui.global::<Bar>().get_back_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
@@ -110,6 +112,8 @@ fn undo_redo_and_save_on_the_top_bar() {
     assert!(shell::key("\t") && labels(&f).iter().all(|l| !l.2));
     assert!(shell::key("\t") && ui.global::<Bar>().get_back_cursor(), "Tab enters at the first stop, Back");
     shell::act(Action::Move { pane: None, by: 1 });
+    assert!(ui.global::<Bar>().get_apps_cursor(), "the open apps");
+    shell::act(Action::Move { pane: None, by: 1 });
     assert!(ui.global::<Bar>().get_pill_cursor());
     // The name: Save As New asks for the name on the keyboard, which starts as the Performance's.
     shell::act(Action::Confirm(None));
@@ -124,7 +128,7 @@ fn undo_redo_and_save_on_the_top_bar() {
     f.screen.save("bar-notice");
     png(&f.screen, "bar-notice");
     // Cancel is Back in one step, with the cursor on the bar as anywhere: Play goes back to Home.
-    shell::act(Action::Move { pane: None, by: -1 }); // from the name to Back
+    shell::act(Action::Move { pane: None, by: -2 }); // from the name past the open apps to Back
     assert!(ui.global::<Bar>().get_back_cursor());
     shell::act(Action::Cancel(None));
     assert_eq!(ui.get_screen(), 0, "Cancel with the cursor on the bar left Play");
@@ -270,9 +274,11 @@ fn more_opens_a_menu_of_the_actions_by_the_dial_and_by_touch() {
     let ui = f.screen.ui.clone_strong();
     assert!(ui.global::<Bar>().get_more(), "folded at 640");
     f.screen.frame();
-    // The stops are Back, the name and More: the third pane enters at Back, the dial goes on to More.
+    // The stops are Back, the open apps, the name and More: the third pane enters at Back, the dial goes on to More.
     shell::act(Action::Move { pane: Some(2), by: 1 });
     assert!(ui.global::<Bar>().get_back_cursor());
+    shell::act(Action::Move { pane: None, by: 1 });
+    assert!(ui.global::<Bar>().get_apps_cursor(), "the open apps");
     shell::act(Action::Move { pane: None, by: 1 });
     assert!(ui.global::<Bar>().get_pill_cursor());
     shell::act(Action::Move { pane: None, by: 1 });
@@ -393,7 +399,7 @@ fn a_short_title_leaves_its_room_to_the_actions() {
         let ui = s.ui.clone_strong();
         let bar = ui.global::<Bar>();
         let action = |label: &str, icon: i32| BarAction { label: label.into(), enabled: true, cursor: false, icon, on: false };
-        let list = [action("Strips", 0), action("Sends", 0), action("Undo", 1), action("Redo", 2), action("Save", 0)];
+        let list = [action("Sends", 0), action("Undo", 1), action("Redo", 2), action("Save", 0)];
         bar.set_actions(slint::ModelRc::new(slint::VecModel::from(list.to_vec())));
         bar.set_tempo("120.0 BPM".into());
         bar.set_cpu(5);

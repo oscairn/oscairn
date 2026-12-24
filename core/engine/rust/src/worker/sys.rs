@@ -508,6 +508,9 @@ pub fn make_realtime(period_us: f64, _slot: i32) -> bool {
     // SAFETY: THREAD_TIME_CONSTRAINT_POLICY (2) for this thread, its four words.
     unsafe { thread_policy_set(mach_thread_self(), 2, policy.as_ptr(), 4) == 0 }
 }
+/// The worker's audio thread's SCHED_FIFO priority, and the most a plugin of an unprivileged worker may ask for.
+#[cfg(target_os = "linux")]
+pub const AUDIO_PRIORITY: c_int = 70;
 #[cfg(target_os = "linux")]
 pub fn make_realtime(_period_us: f64, slot: i32) -> bool {
     if let Some(mask) = audio_cores(slot) {
@@ -518,7 +521,7 @@ pub fn make_realtime(_period_us: f64, slot: i32) -> bool {
             eprintln!("oscairn: audio cores {cores} not applied to an audio thread: {}", error_text(e));
         }
     }
-    set_fifo(if slot > ENGINE_AUDIO { 70 } else { 80 }) == 0 // realtime.h's workerAudio and engineAudio
+    set_fifo(if slot > ENGINE_AUDIO { AUDIO_PRIORITY } else { 80 }) == 0 // realtime.h's workerAudio and engineAudio
 }
 #[cfg(target_os = "linux")]
 fn own_cores(slot: i32) -> &'static str {

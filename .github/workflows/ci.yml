@@ -232,6 +232,13 @@ jobs:
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
 
+      # A root engine's plugins as users of their own: skipped above, where the runner is not root.
+      - name: Test the plugin workers as root
+        if: runner.os == 'Linux' && matrix.shard == 0
+        run: |
+          sudo ctest --test-dir build -R '^worker-unprivileged$' --no-tests=error --output-on-failure
+          sudo chown -R "$(id -u):$(id -g)" build
+
       - name: Check core/clap-ext against its pinned oscairn-clap commit
         if: matrix.shard == 0
         env:
@@ -305,7 +312,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install the libraries the desktop backend builds against
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libfreetype-dev libfontconfig1-dev libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libinput-dev libudev-dev xkb-data
       - name: Install Rust 1.95.0 (ui/rust-toolchain.toml's release)
         run: tools/install-rust.sh
       - name: Restore cargo
@@ -327,6 +334,13 @@ jobs:
         if: matrix.shard == 0
         working-directory: ui
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: The device's compositor (ui/compositor), tests and clippy
+        if: matrix.shard == 0
+        working-directory: ui/compositor
+        # in ui/target, which the cache below keeps
+        run: |
+          cargo test --locked --target-dir ../target
+          cargo clippy --locked --no-deps --all-targets --target-dir ../target -- -D warnings
       - name: Save cargo
         if: ${{ !cancelled() && matrix.shard == 0 && steps.cargo.outputs.cache-hit != 'true' && github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
         uses: actions/cache/save@v4
@@ -714,7 +728,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libasound2-dev libcurl4-openssl-dev libsndfile1-dev libsamplerate0-dev python3-jsonschema
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build libasound2-dev libcurl4-openssl-dev libsndfile1-dev libsamplerate0-dev python3-jsonschema xvfb
       - name: Install Rust 1.95.0 (samplepack's pinned release)
         run: tools/install-rust.sh
       - name: Build

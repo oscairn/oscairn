@@ -2371,15 +2371,13 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
             }
             nextMacro=std::max(nextMacro,macro.id+1);macros.push_back(std::move(macro));
         }
-        // The controls must not loop, and a lane's control carries no table curve below it (Session::flattenControls): one
-        // depth-first walk over the controls each targets, each control and target once, so a hostile document's many
-        // paths through the same controls take no longer than its targets (a walk of every path is exponential).
+        // The controls must not loop: one depth-first walk over the controls each targets, each control and target
+        // once, so a hostile document's many paths through the same controls take no longer than its targets (a walk
+        // of every path is exponential).
         {
             std::map<uint32_t,size_t> at;for(size_t i=0;i<macros.size();++i)at[macros[i].id]=i;
-            std::vector<std::vector<size_t>> below(macros.size());std::vector<char> tabled(macros.size(),0);
-            for(size_t i=0;i<macros.size();++i)for(const auto& t:macros[i].targets){
-                if(t.curve==MacroTarget::Curve::Table)tabled[i]=1;
-                if(t.kind==MacroTarget::Kind::Macro)below[i].push_back(at.at(t.macro));}
+            std::vector<std::vector<size_t>> below(macros.size());
+            for(size_t i=0;i<macros.size();++i)for(const auto& t:macros[i].targets)if(t.kind==MacroTarget::Kind::Macro)below[i].push_back(at.at(t.macro));
             std::vector<char> state(macros.size(),0); // 0 not reached, 1 on the walk's path, 2 done
             std::vector<std::pair<size_t,size_t>> path;
             for(size_t r=0;r<macros.size();++r){
@@ -2392,9 +2390,8 @@ std::unique_ptr<Session::Prepared> Session::read(const fs::path& root,std::vecto
                         if(state[j]==1)bad("controls loop");
                         if(!state[j]){state[j]=1;path.push_back({j,0});}
                         continue;}
-                    for(const auto j:below[i])if(tabled[j])tabled[i]=1; // every control below is done: no loop
-                    state[i]=2;path.pop_back();}}
-            for(size_t i=0;i<macros.size();++i)if(macros[i].sourceNode && tabled[i])bad("a control a plugin's lane drives has a table curve below it");
+                    state[i]=2; // every control below is done: no loop
+                    path.pop_back();}}
             if(controlPaths(macros)>controlVisits)bad("a control reaches other controls by more than 4096 paths");
         }
         for(const auto& s:scenes)for(const auto& [m,v]:s.macros)if(!macroIds.count(m))bad("a scene value for an unknown control");

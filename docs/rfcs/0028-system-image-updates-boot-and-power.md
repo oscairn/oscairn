@@ -10,7 +10,7 @@ boots into Oscairn), device profiles ([RFC 0024](0024-device-profiles.md)) and r
 Checked when built and tested; the sections below say how.
 
 - [ ] 1. A read-only system partition, with the user's data on its own (#203)
-- [ ] 2. Signed A/B updates, falling back to the previous system if the new one does not start (#217 install methods and #220 user content: [the section below](#install-methods-and-user-content); #218, #264)
+- [ ] 2. Signed A/B updates, falling back to the previous system if the new one does not start (#217 install methods and #220 user content: [the section below](#install-methods-and-user-content); the format and who signs, decided and its reader and writer built, #264: [the update package](#the-update-package); installing one [on the FANTOM](#installing-one-on-the-fantom) built, not yet run on a unit, #218, #219; on an image's partitions, not built: it needs step 1)
 - [ ] 3. Factory reset that keeps or clears the user's data, as asked (#205)
 - [ ] 4. Boot time measured and reduced to each product's target (#207)
 - [ ] 5. Safe power loss: no corrupted data, checked by cutting power in tests (#209)
@@ -48,6 +48,100 @@ was being saved.
 - Plugins and content are not part of the system image: they are packages (RFC 0006), updated
   apart, so a system update does not change a sound.
 - From a USB stick, from a paired computer (RFC 0026), or downloaded when online.
+
+### The update package
+
+Decided by the owner on 2026-12-04 (#264). Built: the reader and the writer
+(`core/package/rust/src/update.rs`), `oscairn-sign update` and `verify-update`, and installing one
+on the FANTOM ([below](#installing-one-on-the-fantom)). Not built: installing one on an image.
+
+An update is one file, `.oupdate`, in the same container as a package
+([version 4](../library-archive.md#version-4)), with a manifest of its own:
+
+| Entry | What it is |
+| --- | --- |
+| `library.json` | The update's manifest, below: at most 64 KiB, no key twice |
+| `library.sig` | Required: one `{key, signature}`, Ed25519 over `oscairn-update-1\0` and the manifest's exact bytes. A package's signature is over another prefix, so neither is ever taken for the other |
+| `blobs/<ab>/<sha256>` | Each file of the system image, whole, named by its SHA-256 |
+
+```json
+{"format": "oscairn.update", "version": 1, "release": "1.2.0", "device": "fantom-07",
+ "files": [{"name": "system", "sha256": "<64 hex digits>", "size": 268435456}]}
+```
+
+- `release`: the system's version, 1 to 64 letters, digits, `.`, `-` and `_`.
+- `device`: the ID of the one device profile (RFC 0024) it is for.
+- `files`: 1 to 16, together at most 16 GiB, each with a `name` of its own (as plain as `release`),
+  its SHA-256 and its size in bytes, not 0. Together they are the whole system for the slot not
+  running; there are no deltas (they may come later). Which partition a name is written to is the
+  device's, settled with its update method (#218).
+
+A field the format does not name is refused, so a later version that adds one changes `version`.
+
+**Reading one.** In this order, refusing at the first that fails: the signature verifies; its key is
+one this device trusts for updates; the manifest is read; it is for this device; the archive holds
+exactly the files listed, at their sizes. Nothing in the manifest is read before its signer is
+trusted. Each file's SHA-256 is known only once its last byte is read, so an installer writes to the
+slot not running and makes it the next to start only when every file has checked.
+The reader reports the release; refusing an older one is the installer's (below).
+
+**Who signs:**
+
+- **Official images:** a project release key, held by the owner, which every device running official
+  Oscairn trusts. It is not made yet; #218 needs it.
+- **A third party's product:** its maker signs its images with the maker's key, which its devices
+  trust. Oscairn does not sign builds it did not make.
+- **The user:** may add a key of their own and install images they built. A device refuses an image
+  signed by no key it trusts, and never one because its signer is not Oscairn or the maker.
+
+Trust for updates is given apart from trust for packages (RFC 0006's scopes): trusting a plugin's
+author does not let them replace the system. The reader takes the keys trusted for updates from its
+caller; where the FANTOM keeps them is below.
+
+```sh
+oscairn-sign update release.key fantom-07 1.2.0 oscairn-1.2.0.oupdate system=rootfs.img
+oscairn-sign verify-update oscairn-1.2.0.oupdate fantom-07 <public key>
+```
+
+### Installing one on the FANTOM
+
+Built 2026-12-22 (#218, #219, #220), tested off the unit, **not yet run on one**: `oscairn-update`
+(`core/package/rust/src/bundle.rs`), run by the bundle's `oscairn-fantom-update`, and the trial in
+`oscairn-fantom-boot`. The steps for a user are in
+[docs/fantom-0.md](../fantom-0.md#installing-and-updating-oscairn).
+
+- **The package:** one file named `system`, the bundle's gzipped tar (`os/fantom-bundle.sh`), for
+  device `fantom-07`.
+- **Keys trusted for updates:** `*.pub` files, each one public key as `oscairn-sign key` prints it,
+  in two folders: `usr/share/oscairn/update-keys` in the bundle (the official key's place; the owner
+  has not made that key yet, so it is empty) and `update-keys` in the boot folder, outside every
+  bundle, where a user adds a key by putting a file there.
+- **Installing:** the package is checked whole; then the bundle neither running nor next is deleted
+  for room, the new one unpacked beside the running one, and its name written to `update-next` in the
+  boot folder. 256 MB stay free. A refusal, a full drive or a power cut leaves the running
+  bundle, the link to it and the user's content as they were. Nothing of the running system changes.
+- **The trial:** at the next power-on the running bundle's own boot script starts the new one in its
+  place. When the engine answers, runs 60 seconds more and its UI is up, the link is moved to it.
+  When not, it is stopped and the old one starts in the same boot. The link moves last, so a hang or a
+  power cut during the trial leaves the next power-on to the old bundle. One try each. The kernel is
+  Roland's and no update replaces it, so the old bundle's script always gets to run.
+- **What came of it:** `oscairn-fantom-update status`, from `update-result` in the boot folder; each
+  step is in `boot.log`. `previous` makes the bundle before the next to try.
+- **An older update** (#219): one not newer than the running release, in semantic version order, is
+  refused unless `--older` is given; a drive's or the network's never is. A running bundle that was
+  put there by hand has no release, and any update is taken over it.
+- **Where updates come from:** a USB drive (`usb`), or over HTTPS the assets of the latest release:
+  `oscairn-<device>.release`, one line with the release, and `oscairn-<device>.oupdate`. The first is
+  not signed and only decides whether to download; what is installed passes the checks above.
+- **The user's content** must be outside the bundle first ([below](#where-the-fantoms-data-folder-should-live)):
+  an update is refused while it is not. A bundle with anything mounted in it, or with content in its own
+  data folder, is never deleted.
+
+Left: the owner's release key; the release workflow making and signing the package (#219); a screen for
+it (it is a command today, and the engine's chroot sees neither the bundles nor the boot folder); the
+data folder's move and a first update on the unit. A new bundle that changed the content's format before it
+failed leaves the old one to read it: content formats must stay readable by the release before, from the
+first public release on.
 
 ## Factory reset
 
@@ -134,10 +228,10 @@ is there; a profile without it states nothing (`hosts/standalone/Profile.h`, `Pr
   `image`, `none`, 1, `with-system` when a step needs them to.
 - **`bundle-swap`:** a new system unpacked beside the running one, switched to, and the old one
   deleted once the new one is confirmed. It needs room for two, which is what `systems` states.
-  Not atomic and not signed: the link is switched after the new one ran under a timer, and the
-  steps are by hand.
-- **`ab`:** the signed A/B update above (Updates). Decided, not built (#218); it waits on the
-  package format and signing (#264), which are the owner's.
+  Signed, and tried at power-on before the link is switched ([above](#installing-one-on-the-fantom)),
+  once the unit's data folder is outside the bundle; until then by hand, unsigned, as it was.
+- **`ab`:** the signed A/B update above (Updates). Its package and who signs it are
+  decided (#264, [the update package](#the-update-package)); installing one on partitions is not built (#218).
 
 Open: a device installed through debug pins or another flashing path (the issue named it): no
 such device is in the lineup yet, so no value for it; it is added to `method` with the first
@@ -184,29 +278,29 @@ it is the existing `/home/root/oscairn-data`: it is empty on the unit today and 
 program of Oscairn reads or writes it, so it can be taken for this without moving anything.
 With that, an update is a new bundle and a switch of the link, and the profile says `separate`.
 
-How is open, and not built, because the chroot sees only the bundle: a link to
+The mount is built (2026-12-22); the move of a unit's data is not done. The chroot sees only the bundle: a link to
 `/home/root/oscairn-data` would point at nothing inside the chroot, and the engine's
 `OSCAIRN_DATA_HOME` is read there. The way that works is a bind mount of the outside folder on
 the bundle's `root/.local/share/oscairn`, made by `start-chroot.sh` (as it mounts `/proc` and
-the rest) when it is asked to, and unmounted first by `stop-chroot.sh`. It is not built in this
-step because a mistake in it loses content, and it cannot be tried on the unit without the
-owner: a bundle's deletion with the mount still up would delete the data folder through it, the
-mount would hide the bundle's own copy (an empty library on the next start if it were made
-before the copy was moved), and the move of 2.6 GB is once, by hand, with room for it. The next
-step, in this order: `start-chroot.sh` and `stop-chroot.sh` handle the mount, only when an
-outside folder is named (unset, today's layout is unchanged), refusing when both the outside
-and the bundle's folder hold content; a test of the pair with a stand-in `mount`; the one move
-of a unit's data to the outside folder, by hand, checked with `diff -rq`; the profile's
-`userData` becomes `separate`; the install steps in docs/fantom-0.md lose the copy.
+the rest) when the file `data-folder` in the boot folder names one, and unmounted first by
+`stop-chroot.sh`. Without the file the layout is as it was. The start is refused when the named folder
+is not there, or when the bundle's own folder holds content, which the mount would hide (an empty
+library on the next start). A bundle deleted by hand with the mount still up would take the
+content with it: `oscairn-update` refuses that, `rm` does not. What is left needs the owner: the one
+move of a unit's data, by hand, a rename within one file system
+([the steps](../fantom-0.md#the-data-folder-outside-the-bundle)); then the profile's `userData` becomes
+`separate` and the by-hand install steps lose the copy.
 
 What is built for #220 is the test (`devices/roland-fantom0/tests/fantom_start.sh`) that the
 start, stop and restart scripts leave the data folder as it was (names, contents, inodes and
 modification times), and that the copy-based install gives a new bundle's start the same content
-as the old one's, with the old bundle's data deleted afterward.
+as the old one's, with the old bundle's data deleted afterward. Since 2026-12-22 also: the mount's pair
+of scripts with a stand-in `mount`, and every way a trial can end, over a filled data folder
+(`devices/roland-fantom0/tests/fantom_update.sh`), and every install and refusal over one
+(`core/package/rust/tests/bundle.rs`).
 
 ## Open questions
 
-- The update package format and signing keys: who signs a third party's product's images.
 - Whether the UI process moves off X11 to a direct display path for faster boot (the OS README
   already keeps that open).
 

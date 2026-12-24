@@ -555,6 +555,9 @@ add_test(NAME worker-host COMMAND oscairn-worker-host-test $<TARGET_FILE:oscairn
     $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
     $<TARGET_FILE:oscairn-size-hostile-worker>)
 set_tests_properties(worker-host PROPERTIES TIMEOUT 60)
+# RFC 0019: a plugin's window opens, edits and closes while audio plays, also over a restart of its worker (#126).
+add_test(NAME worker-window-editing COMMAND oscairn-worker-host-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal> editing)
+set_tests_properties(worker-window-editing PROPERTIES TIMEOUT 60)
 add_executable(oscairn-worker-reader-test engine/tests/worker_reader.cpp)
 target_include_directories(oscairn-worker-reader-test PRIVATE plugin-host/src)
 target_link_libraries(oscairn-worker-reader-test PRIVATE oscairn_plugin_host)
@@ -833,8 +836,10 @@ add_test(NAME write-failure COMMAND oscairn-write-failure-test)
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME session-service-stop COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_stop.py")
+    add_test(NAME session-display-fallback COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_session_display.py")
     add_test(NAME image-profile-consistency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_image_profile.py")
     add_test(NAME session-headless-engine-args COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_engine_args.py")
+    add_test(NAME release-plan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/test_release_plan.py")
     # core/clap-ext is oscairn-clap at the commit upstream.json pins; skipped without the network.
     add_test(NAME clap-ext-upstream COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check-clap-ext.py")
     set_tests_properties(clap-ext-upstream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
@@ -950,6 +955,15 @@ foreach(way ${hostile_ways})
     add_test(NAME worker-hostile-${way} COMMAND oscairn-worker-hostile-test $<TARGET_FILE:oscairn-protocol-hostile-worker> $<TARGET_FILE:oscairn-sysex-fixture> ${way})
     set_tests_properties(worker-hostile-${way} PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_WORKER_REPLY_SECONDS=1;OSCAIRN_WORKER_BUDGET_US=50000")
 endforeach()
+# A root engine's workers and scan helper as users of their own (#648). Skipped unless root: CI runs it again with sudo.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(oscairn-worker-unprivileged-test engine/tests/worker_unprivileged.cpp)
+    target_link_libraries(oscairn-worker-unprivileged-test PRIVATE oscairn_plugin_host)
+    add_test(NAME worker-unprivileged COMMAND oscairn-worker-unprivileged-test $<TARGET_FILE:oscairn-plugin-worker>
+        $<TARGET_FILE:oscairn-protocol-hostile-worker> $<TARGET_FILE:oscairn-plugin-scan> $<TARGET_FILE:kick-clap-fixture-normal>
+        $<TARGET_FILE:oscairn-sysex-fixture> $<TARGET_FILE:kick-clap-fixture-hang>)
+    set_tests_properties(worker-unprivileged PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 ENVIRONMENT OSCAIRN_WORKER_BUDGET_US=50000)
+endif()
 
 # RFC 0032 step 3 and RFC 0033 step 5: the free-running beat and the harmony, as a plugin sees them.
 add_library(oscairn-follower-fixture MODULE engine/tests/follower_fixture.cpp)

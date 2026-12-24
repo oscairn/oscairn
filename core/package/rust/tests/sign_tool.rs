@@ -359,3 +359,23 @@ fn oscairns_own_plugins_load_only_the_systems_libraries_and_their_own() {
         assert!(outside.is_empty(), "{name} loads from outside: {outside:?}");
     }
 }
+
+#[test]
+fn update_makes_a_signed_update_and_verify_update_checks_it_as_a_device_does() {
+    let dir = Scratch(std::env::temp_dir().join(format!("oscairn-sign-update-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    let key = dir.0.join("maker.key");
+    let made = sign(&["key", path(&key)]).1;
+    let [_, id, public] = made.split_whitespace().collect::<Vec<_>>()[..] else { panic!("{made}") };
+    let image = dir.0.join("rootfs.img");
+    std::fs::write(&image, b"system").unwrap();
+    let (out, file) = (dir.0.join("one.oupdate"), format!("system={}", path(&image)));
+    let (code, said, err) = sign(&["update", path(&key), "fantom-07", "1.2.0", path(&out), &file]);
+    assert_eq!((code, said), (0, format!("packed update 1.2.0 for fantom-07 with 1 files, signed by {id}\n")), "{err}");
+    let (code, said, _) = sign(&["verify-update", path(&out), "fantom-07", public]);
+    assert_eq!((code, said), (0, format!("update 1.2.0 fantom-07 {id}\nfile system {} 6\n", oscairn_package::sha256(b"system"))));
+    assert!(sign(&["verify-update", path(&out), "fantom-06", public]).2.contains("another device"));
+    assert!(sign(&["verify-update", path(&out), "fantom-07", &"0".repeat(64)]).2.contains("does not trust"));
+    assert_eq!(sign(&["verify-update", path(&out), "fantom-07"]).0, 2, "no key is trusted unless named");
+    assert_eq!(sign(&["update", path(&key), "fantom-07", "1.2.0", path(&dir.0.join("two.oupdate")), "system"]).0, 2);
+}

@@ -347,7 +347,7 @@ fn the_whole_library_screen_by_panel_moves() {
     // Add to favorites, a press. The star is for the row under the cursor.
     shell::act(Action::Move { pane: Some(2), by: 1 }); // the third pane enters the bar at Back
     assert!(ui.global::<crate::Bar>().get_back_cursor());
-    shell::act(Action::Move { pane: None, by: 1 }); // More, the bar's one action stop folded
+    shell::act(Action::Move { pane: None, by: 2 }); // past the open apps to More, the bar's one action stop folded
     assert!(ui.global::<crate::Bar>().get_more_cursor(), "the bar folded its actions into More at this window");
     s.e.calls.clear();
     shell::act(Action::Confirm(None));

@@ -305,6 +305,10 @@ impl Instance {
     pub fn set_assets(&self, assets: Option<oscairn_clap_assets>) {
         self.0.assets.set(assets)
     }
+    /// An open window's work between services (host::service_window). The main thread's.
+    pub fn service_window(&self) {
+        service_window(self.h())
+    }
     pub fn show_window(&self, show: bool, title: &str) -> Result<(), Failure> {
         let h = self.h();
         let failed = || Failure::runtime(h.message.with(|m| m.clone()));

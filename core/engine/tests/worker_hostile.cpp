@@ -19,6 +19,7 @@
 #include <vector>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace
@@ -104,6 +105,20 @@ namespace
         check(restarts >= 1, way + ": the worker restarted (" + detail + ")");
     }
 
+    // Under a root engine the worker is a user of its own: the folder's files become its own, as if it had written them.
+    void give([[maybe_unused]] const std::filesystem::path& folder, [[maybe_unused]] long pid)
+    {
+#ifdef __linux__
+        if(geteuid() != 0) return;
+        std::ifstream status("/proc/" + std::to_string(pid) + "/status");
+        uid_t user = 0;
+        for(std::string word; status >> word;) if(word == "Uid:") { status >> user; break; }
+        check(user != 0, "the worker is not root");
+        check(::lchown(folder.c_str(), user, user) == 0, "the folder given");
+        for(const auto& f : std::filesystem::directory_iterator(folder)) check(::lchown(f.path().c_str(), user, user) == 0, "given: " + f.path().string());
+#endif
+    }
+
     // A worker's asset is made only of a file in the temporary folder and of a bounded size: a file elsewhere and a huge
     // (sparse) one are refused at once, nothing copied, and a small one is made.
     void asset(const std::string& worker, const std::string& fixture)
@@ -127,6 +142,7 @@ namespace
         oscairn::assets::Store store(temp / "store");
         auto p = oscairn::loadPluginInWorker(worker, fixture, echo, 48000, frames, oscairn::ProcessingMode::Offline);
         p->setAssets(&store);
+        give(temp, p->workerPid());
         const auto began = std::chrono::steady_clock::now();
         std::string text;
         try { text = p->parameterText(0, 0); } catch(const std::exception& e) { text = e.what(); }
@@ -176,6 +192,7 @@ namespace
         oscairn::assets::Store store(temp / "store");
         auto p = oscairn::loadPluginInWorker(worker, fixture, echo, 48000, frames, oscairn::ProcessingMode::Offline);
         p->setAssets(&store);
+        give(temp, p->workerPid());
         const auto began = std::chrono::steady_clock::now();
         std::string text;
         try { text = p->parameterText(0, 0); } catch(const std::exception& e) { text = e.what(); }

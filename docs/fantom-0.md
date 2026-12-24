@@ -839,6 +839,11 @@ the screen's `"ui"` option and `OSCAIRN_UI` are gone) makes
 - The panel moves the Rust UI's cursors as it does the JUCE app's ([the panel in lists](#the-panel-in-lists)):
   the engine counts the map's `navigate` controls and the shell reads the totals.
 
+With `OSCAIRN_COMPOSITOR=1` in `etc/default/oscairn-engine` the UI runs in
+[the device's compositor](rust-ui.md#the-devices-compositor) instead, which can show other programs'
+windows; off by default, not yet run on a unit. If it can show nothing the UI goes straight on the
+display at once.
+
 `oscairn-fantom-stop` ends the Rust UI and its keeper with the rest.
 
 ## Installing and updating Oscairn
@@ -851,10 +856,34 @@ owner adds to Roland's start script, ahead of Roland's own ([Starting at
 power-on](#starting-at-power-on)); it runs `oscairn-fantom-boot` through the link
 `/home/root/oscairn-current`, which names the bundle in use. Nothing of Roland's is replaced,
 flashed or removed, and the hook is the only change to a Roland file. There is no installer
-yet: every step below is done by hand, as root, with scripts that are not in this repository.
-How an update becomes an official, signed process is open ([#219](https://github.com/oscairn/oscairn/issues/219)).
+yet for the first bundle: that is done by hand, as root ([Bringing up a fresh unit](#bringing-up-a-fresh-unit)).
 
-**An update is a bundle swap, as it is done today:**
+**The signed update** (built, tested off the unit, not yet run on one;
+[RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#installing-one-on-the-fantom)) needs the
+[data folder outside the bundle](#the-data-folder-outside-the-bundle), and a key it trusts: no official
+key exists yet, so put yours in `/home/root/oscairn-boot/update-keys/<name>.pub` (the public key
+`oscairn-sign key` prints). Then, as root, outside the chroot:
+
+```sh
+cd /home/root/oscairn-current
+./oscairn-fantom-update usb                  # the newest update on a mounted USB drive
+./oscairn-fantom-update install FILE         # or this one; --older for one not newer than what runs
+./oscairn-fantom-update check                # is there a newer release? download installs it
+./oscairn-fantom-update status               # what runs, what is tried next, how the last one went
+./oscairn-fantom-update previous             # back to the bundle before, at the next power-on
+```
+
+Oscairn plays on meanwhile, and nothing changes until the next power-on, which tries the new bundle and
+goes back to the old one if it does not start or does not keep running for a minute. The old bundle
+stays until the next update needs its room. Installing again right after an update may be refused
+because the old bundle is still mounted: power-cycle first. Whether Roland's system mounts a drive on
+USB MEMORY while Oscairn runs is not known; mount it by hand and give its folder to `usb` if not. To make an update from a bundle:
+
+```sh
+oscairn-sign update my.key fantom-07 0.1.0 oscairn-fantom-07.oupdate system=build-os/oscairn-fantom-bundle.tar.gz
+```
+
+**An update by hand is a bundle swap, as it is done today,** with scripts that are not in this repository:
 
 1. The new bundle's tarball (`os/fantom-bundle.sh` builds it) is copied to the unit and its
    SHA-256 compared with the build's.
@@ -882,12 +911,31 @@ and `stock-next-boot` that choose how the next power-on starts) and Roland's own
 inside the bundle and not content, so replaced with it: the programs, the plugins and the
 profile built into them, `etc/default`, and `var/oscairn` (the logs and the running state).
 Removing the old bundle removes the data folder in it: the delete comes only after the copy was
-compared and the new bundle ran. The folder `/home/root/oscairn-data` on the unit is empty and
-no script or program of Oscairn uses it. The design of one data folder outside every bundle, and
-the step that makes the scripts honor it, is in [RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#install-methods-and-user-content).
+compared and the new bundle ran. The folder `/home/root/oscairn-data` on the unit is empty until
+[the data folder is moved there](#the-data-folder-outside-the-bundle); why it should be is in
+[RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#install-methods-and-user-content).
 `devices/roland-fantom0/tests/fantom_start.sh` checks that the start, stop and restart scripts
 leave the data folder as it was, and that the copy of step 3 gives a new bundle's start the same
 content as the old one's.
+
+### The data folder outside the bundle
+
+`start-chroot.sh` mounts the folder that `/home/root/oscairn-boot/data-folder` names as the bundle's
+data folder, and `stop-chroot.sh` unmounts it first; then every bundle uses the one folder and an update
+copies nothing. Not yet done on a unit. The move, once, with Oscairn stopped (`oscairn-fantom-stop --panel`,
+which unmounts everything), on a bundle whose `start-chroot.sh` knows the file:
+
+```sh
+cd /home/root && in=oscairn-current/root/.local/share/oscairn
+rmdir oscairn-data                      # fails, and stop there, if it is not empty
+mv $in oscairn-data && mkdir $in        # a rename in one file system: no copy, no room needed
+echo /home/root/oscairn-data > oscairn-boot/data-folder && sync
+```
+
+Power-cycle and check that the Performances and libraries are there. To go back: stop Oscairn the same way,
+remove `data-folder`, `rmdir $in` and move `oscairn-data` back to `$in`. With the mount in place never
+delete a bundle's folder by hand without `./stop-chroot.sh` first: the delete would go through the mount
+into the content. A bundle whose own data folder holds content does not start while `data-folder` is there.
 
 ### Bringing up a fresh unit
 
@@ -1097,6 +1145,31 @@ and logged; `--cold` when the last start was; the fallback after the restarts al
 window; the two settings; a deliberate stop; `oscairn-fantom-restart` four times with a slow
 start, not counted). None of the takeover has run on the unit, nor have the restarts.
 
+## Switch and Setlist load times
+
+Measured on December 22 for #565, on the test unit running main as of December 16 (`d4c2b380`), over
+the control socket, with a 49-slot Setlist played in order. A time is a request to its reply; no key was
+held. Every slot was opened once each way, from the slot before it.
+
+| What | Median | 9 in 10 under | Slowest |
+|---|---|---|---|
+| Switch, nothing prepared (`library.load`) | 0.28 s | 0.64 s | 0.91 s |
+| Switch to a slot prepared before (`performance.prepare`, then `library.load`) | 0.032 s | 0.045 s | 0.065 s |
+| Preparing the slot, while the last one plays | 0.25 s | | 0.66 s |
+| Opening a Setlist (`setlists.get`, 5 times) | 0.002 s | | 0.003 s |
+| What the Setlist screen reads once, when the app connects: Setlists, then Performances (`library.query`, 5 times) | 0.90 s | | 0.94 s |
+
+All 98 loads succeeded and every slot could be prepared. The Setlist screen prepares the next slot, so
+stepping forward is the prepared row; a jump is the first. Nearly all of the reading at connect
+(0.81 to 0.93 s) is the list of the device's 89 Performances; drawing is not in these times. On November
+14 the unit's median switch was 0.18 s and its slowest 2.45 s, with older engines.
+Making room for a switch while notes are held, and its times, are #330.
+
+Against the MODX: **not timed.** No MODX was at hand, and Yamaha publishes no figures in seconds that we
+found. What is described: the MODX keeps the last Performance's notes ringing over a switch only when
+[each has at most four Parts](https://yamahasynth.com/community/modx-series-synthesizers/no-sss-when-changing-scenes-on-the-modx/paged/2);
+Oscairn has no such limit but memory and CPU (#330).
+
 ## The panel reader
 
 ### The panel holder
@@ -1233,7 +1306,7 @@ an identity above, or a fixed control's function from the profile (`enter`, `pla
 value is divided by `max` (or the layout's `analogMax`) for 0 to 1; an encoder's delta is
 multiplied by `step` (or `encoderStep`). A control may also have a `navigate`: what it does in
 the app's lists, whatever the device ([The panel in lists](#the-panel-in-lists)): an `action`
-(`move`, `confirm` or `cancel`), optionally a `pane` (the list pane from the left, 0 first) and,
+(`move`, `confirm`, `cancel`, `step`, or `apps`, which opens the app switcher), optionally a `pane` (the list pane from the left, 0 first) and,
 on a switch that moves, `steps` a press moves by. An encoder's `navigate` is a move in its direction by
 1, or by 4 while its turns follow within 50 ms (`kTurnFastGap`, `TurnAcceleration` in the reader; the
 panel's own steps are not used) (a negative `step` turns it round); an analog control cannot navigate (an absolute
@@ -1386,9 +1459,11 @@ has no uinput); not yet run on the unit. MENU held at power-on is still read on 
   note effect of the Performance (its arpeggiators) MIDI CC 123, All Notes Off, straight to the
   plugin: it stops and its notes ring out through their release; Hold stays on. Before, the
   transport was never playing while an arpeggio ran free, so STOP changed nothing and only Panic
-  ended a latched arpeggio. The arpeggiator 0.1.7 still cuts on CC 123 (it chokes, as on its own
-  transport stop) until it treats CC 123 as a release ([plugin porting](plugin-porting.md)). Not
-  yet tried on the unit.
+  ended a latched arpeggio. On the unit (December 22, arpeggiator 0.2.0, ST Final's Arp with Hold on,
+  through `transport.set`; the button itself was not pressed): the arpeggio ran on after its key was
+  released (peak 0.147), was silent 8 s after the stop, and latched again on the next key (0.139). It
+  is what the MODX's STOP button does ([Yamaha's forum](https://yamahasynth.com/community/montage-series-synthesizers/how-to-stop-arppeggio-using-external-midi-command));
+  as there, a MIDI Stop from outside is not the button.
 - **The HOLD jack is confirmed as analog 2, range 0 to 127, pressed = high (November 15, on the
   unit: the raw dump showed analog id 2 ramping 0 to 127 in 10 to 18 steps when a sustain pedal
   was pressed, and back).** The map had given it no `max`, so it read on the layout's 1023 and a
@@ -1398,9 +1473,10 @@ has no uinput); not yet run on the unit. MENU held at power-on is still read on 
 - **The pedals:** the HOLD jack is `footswitch:1` in the map (analog 2), whose profile function is
   sustain: with nothing assigned to it, its position goes to the parts as CC 64 (0 to 127, so a
   half-damper pedal passes as one) from the built-in source, as the keys' notes, and reaches every part,
-  a part played only from another keyboard too, unless the part's `receive` says otherwise, once
-  the note router applies that (today a part whose devices leave out the built-in keys does not
-  get it). Not yet seen on the
+  a part played only from another keyboard too, unless the part's `receive` says otherwise. On the
+  unit (December 22, `notes.controller`, ST Final, one key of each pad released with the pedal down): the
+  Pad, which takes the pedal, held its level for 10 s (0.121), and Pad 2, whose `receive` is `none`,
+  faded as it does without the pedal (0.0002). Not yet seen on the
   unit: which way a pedal reads (some switch pedals are inverted; `"invert": true` on its map entry
   flips it), and whether the BMC also sends
   CC 64 with the keys (Roland's app takes one from that link), which would arrive twice. CTRL1 and

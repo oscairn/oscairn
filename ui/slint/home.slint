@@ -61,13 +61,14 @@ export component Home inherits Rectangle {
     changed rows-fit => { HomeState.per-view = root.rows-fit * root.columns; }
     changed view => { HomeState.rows-view = root.view; }
     init => { HomeState.per-view = root.rows-fit * root.columns; HomeState.rows-view = root.view; }
-    // As home.rs's APPS: Performance, Library, Setlist, Recordings, Settings.
+    // As home.rs's APPS: Performance, Library, Setlist, Recordings, Settings; then an open app's (home.rs OPEN_ICON).
     property <[image]> icons: [
         @image-url("../../hosts/standalone/icons/piano.svg"),
         @image-url("../../hosts/standalone/icons/library-big.svg"),
         @image-url("../../hosts/standalone/icons/list-music.svg"),
         @image-url("../../hosts/standalone/icons/audio-lines.svg"),
         @image-url("../../hosts/standalone/icons/settings.svg"),
+        @image-url("../../hosts/standalone/icons/app-window.svg"),
     ];
     // The tiles, scrolled continuously by the pixel offset through the view (the room inside the margins), cut at its edges.
     Rectangle {

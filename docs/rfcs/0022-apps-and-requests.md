@@ -149,7 +149,9 @@ timing still belongs in event plugins, and the UI is now several apps under one 
   Wayland compositor that gives each app its surface, and an app that needs X11 (JUCE's Linux
   windowing is X11 only, run on Wayland through Xwayland) gets an X server of its own. This is
   RFC 0028's open question about leaving X11, now with a reason; until it is settled, the
-  device runs only apps signed by the image's keys.
+  device runs only apps signed by the image's keys. Built so far
+  ([the device's compositor](../rust-ui.md#the-devices-compositor), #263): the surface below the top bar,
+  the way back and an open app's tile, on the images; not the sheets, nor X11 programs.
 - **The device's controls and MIDI come through the engine,** never from the devices directly.
   The engine already owns the MIDI inputs and maps the panel and connected controllers
   (`controllers.set`, RFC 0011's controller-mapping service). The app in front gets the

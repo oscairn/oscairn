@@ -59,6 +59,15 @@
 #      version error". A power cycle, TEMPO pressed at the FANTOM picture if Oscairn would start again, gives Roland's
 #      system. A start that failed before Roland's application was stopped leaves it running.
 #
+#   An update on trial (RFC 0028; oscairn-update puts it beside this bundle and names it in the boot
+#      folder's update-next): this bundle's script, which is known to run, starts the new one in
+#      place of its own in step 2 or 3. When its engine answers and still runs OSCAIRN_TRIAL_SECS
+#      seconds (60) later, with its UI, oscairn-current is pointed at it and its own script takes
+#      over from here. When it does not, it is stopped and this bundle is started in the same boot.
+#      The link is not touched before that, so a power cut or a hang at any moment leaves the next
+#      power-on to this bundle; update-trying, left by it, says the trial did not finish. One try
+#      each. What came of it is in update-result, the bundle no longer used in update-spare.
+#
 # Logged to stdout and boot.log in the boot folder, /home/root/oscairn-boot (outside the bundle,
 # so it outlives a bundle's replacement), each line synced (a power cut seconds later lost the
 # last lines of a boot).
@@ -94,6 +103,7 @@ restarts=${OSCAIRN_BOOT_RESTARTS:-3}
 window=${OSCAIRN_BOOT_RESTART_WINDOW:-60}
 wait_limit=${OSCAIRN_TAKEOVER_WAIT:-60}
 state=$root/var/oscairn
+me=$(basename "$root") current=$(dirname "$root")/oscairn-current
 log=$boot/boot.log
 mkdir -p "$boot" 2>/dev/null
 
@@ -173,6 +183,48 @@ restart() {
 		rm -f "$state/run/stopped" # the stop above was ours, not the owner's: the next check counts this as an end
 	fi
 }
+# What came of an update, for oscairn-update: the bundle left over is named before the trial's mark goes.
+trial_over() {
+	say "update: $1"
+	echo "$2" > "$boot/update-spare" && echo "$1" > "$boot/update-result" && rm -f "$boot/update-trying"
+	sync
+}
+# The new bundle runs: its engine, for $1 seconds, or until it is stopped on purpose; then its UI,
+# where its start began one (its keeper gives up on a UI that keeps ending well within a minute).
+holds() {
+	from=$(date +%s)
+	while [ $(($(date +%s) - from)) -lt "$1" ]; do
+		[ ! -e "$new/var/oscairn/run/stopped" ] || return 0
+		[ -n "$(named oscairn-engine)" ] || return 1
+		sleep "$poll"
+	done
+	[ ! -e "$new/var/oscairn/run/ui.keeper" ] || [ -n "$(named oscairn-ui)" ]
+}
+# Starts the bundle in update-next with a start's options, and becomes its script when it holds;
+# returns when there is none or it did not, for this bundle's own start.
+trial() {
+	[ -s "$boot/update-next" ] || return 0
+	next=$(head -n 1 "$boot/update-next") new=$(dirname "$root")/$next
+	mv -f "$boot/update-next" "$boot/update-trying" || { say "cannot write $boot; the update is not tried"; return 0; }
+	sync
+	case "$next" in
+	"$me" | */* | .* | "") say "update-next names no other bundle ($next)"; rm -f "$boot/update-trying"; return 0 ;;
+	esac
+	for s in boot start stop; do
+		[ -x "$new/oscairn-fantom-$s" ] || { trial_over "failed $next: it has no oscairn-fantom-$s" "$next"; return 0; }
+	done
+	say "update: trying $next"
+	if ! bounded "$limit" "$new/oscairn-fantom-start" "$@"; then why="it did not start"
+	elif ! holds "${OSCAIRN_TRIAL_SECS:-60}"; then why="it did not keep running"
+	elif ! { echo "$me" > "$boot/update-spare" && ln -sfn "$next" "$current.new" && mv -fT "$current.new" "$current"; }; then why="$current cannot be changed"
+	else
+		trial_over "ok $next" "$me"
+		rm -f "$boot/attempt"
+		exec "$new/oscairn-fantom-boot" --supervise ${takeover:+--takeover}
+	fi
+	bounded 60 "$new/oscairn-fantom-stop" || say "$next's oscairn-fantom-stop failed or ran out of its 60 seconds"
+	trial_over "failed $next: $why" "$next"
+}
 # 4. In the foreground for as long as Oscairn runs (above).
 watch() {
 	quiet="" lockfrom=""
@@ -226,6 +278,7 @@ if [ -n "$takeover" ]; then
 		say "would remove $boot/attempt, write $run/oscairn-boot-started and stay in the foreground while Oscairn runs"
 		exit 0
 	fi
+	trial
 	say "starting Oscairn (oscairn-fantom-start)"
 	bounded "$limit" "$root/oscairn-fantom-start" || fallback "oscairn-fantom-start failed or ran out of its $limit seconds"
 	rm -f "$boot/attempt"
@@ -275,6 +328,14 @@ for f in "$boot/stock-next-boot" "$state/stock-next-boot"; do
 	if [ -n "$dry" ]; then say "would remove $f"; else rm -f "$f"; fi
 done
 [ -z "$set_by" ] || roland "stock-next-boot was set ($(echo $set_by))"
+# A trial the last power-on did not finish: this bundle, not Roland's application, takes this one.
+if [ -e "$boot/update-trying" ]; then
+	tried=$(head -n 1 "$boot/update-trying")
+	if [ -n "$dry" ]; then say "would take the update $tried for one that did not finish its first start"
+	elif [ "$tried" = "$me" ]; then echo "ok $me" > "$boot/update-result"; rm -f "$boot/update-trying" "$boot/attempt"; say "update: ok $me (cut off just after the switch to it)"
+	else trial_over "failed $tried: the instrument went off or hung during its first start" "$tried"; rm -f "$boot/attempt"
+	fi
+fi
 if [ -e "$boot/attempt" ]; then
 	if [ -n "$dry" ]; then say "would remove $boot/attempt"; else rm -f "$boot/attempt"; fi
 	roland "the last power-on's takeover by Oscairn did not finish ($boot/attempt was left)"
@@ -288,12 +349,14 @@ fi
 if [ ! -e "$boot/roland-first" ]; then
 	say "starting Oscairn (oscairn-fantom-start --cold)"
 	if [ -n "$dry" ]; then
+		[ ! -s "$boot/update-next" ] || say "would try the update $(head -n 1 "$boot/update-next") first"
 		bounded "$limit" "$root/oscairn-fantom-start" --dry-run --cold || roland "oscairn-fantom-start --dry-run --cold failed"
 		say "would stay in the foreground while the engine runs, and fall back to Roland's application if it ends without oscairn-fantom-stop"
 		roland "a dry run"
 	fi
 	: > "$boot/attempt" || roland "cannot write $boot/attempt"
 	: > "$run/oscairn-boot-started" || roland "cannot write $run/oscairn-boot-started"
+	trial --cold
 	bounded "$limit" "$root/oscairn-fantom-start" --cold || fallback "oscairn-fantom-start --cold failed or ran out of its $limit seconds"
 	rm -f "$boot/attempt"
 	watch

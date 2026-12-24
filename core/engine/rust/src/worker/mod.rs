@@ -201,10 +201,15 @@ extern "C" fn mark(signal: c_int) {
 struct Engine {
     socket: Socket,
     node: Cell<u32>,
+    listening: Cell<bool>, // a request is being served, so the engine answers asks
 }
 impl Engine {
     /// A request to the engine and its answer, past its Done.
     fn ask(&self, kind: u8, w: &Writer) -> Result<Reader, String> {
+        // From a plugin's timer or window between requests: the engine would take it for the next request's answer.
+        if !self.listening.get() {
+            return Err("The engine answers a plugin only during its own requests".into());
+        }
         let mut m = vec![kind];
         m.extend_from_slice(&w.0);
         send(self.socket, &m)?;
@@ -1489,7 +1494,7 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
     });
     let mut worker = Worker::<H> {
         socket,
-        engine: Box::new(Engine { socket, node: Cell::new(NONE) }),
+        engine: Box::new(Engine { socket, node: Cell::new(NONE), listening: Cell::new(false) }),
         nodes: Vec::new(),
         audio,
         audio_thread,
@@ -1522,6 +1527,9 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
         }
         match ready {
             Ok(0) => {
+                if windows {
+                    worker.nodes.iter().flatten().for_each(|n| n.host.service_window());
+                }
                 if rendered != refreshed {
                     refreshed = rendered;
                     worker.nodes.iter().flatten().for_each(|n| n.publish());
@@ -1534,7 +1542,9 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
         }
         let Ok(message) = receive(socket) else { break };
         let mut r = Reader::new(message);
+        worker.engine.listening.set(true);
         let served = worker.serve(&mut r);
+        worker.engine.listening.set(false);
         worker.serving(NONE); // this request only
         match served {
             Ok(true) => {
@@ -1559,9 +1569,10 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
     0
 }
 
-/// oscairn-plugin-worker FD [MEMORY_LIMIT [SLOT]]: hosts plugins for an engine connected on socket FD (RFC 0010); on
-/// Windows (RFC 0041) FD is the path the engine listens at for this worker instead. worker_main.cpp's main. `sanitized`:
-/// the program runs under a sanitizer, which needs its address space unbounded.
+/// oscairn-plugin-worker FD [MEMORY_LIMIT [SLOT [USER FOLDER]]]: hosts plugins for an engine connected on socket FD (RFC
+/// 0010); on Windows (RFC 0041) FD is the path the engine listens at for this worker instead. worker_main.cpp's main. A root
+/// engine gives the ID of the USER to run as and that user's FOLDER, its home and temporary folder (#648). `sanitized`: the
+/// program runs under a sanitizer, which needs its address space unbounded.
 ///
 /// # Safety
 /// argv holds argc NUL-terminated strings.
@@ -1606,13 +1617,13 @@ pub unsafe extern "C" fn oscairn_protocol_hostile_worker_main(argc: c_int, argv:
 /// As oscairn_plugin_worker_main.
 unsafe fn main<const H: u8>(argc: c_int, argv: *const *const c_char, sanitized: bool) -> c_int {
     sys::ignore_tick_signal();
-    if !(2..=4).contains(&argc) {
+    if !(2..=4).contains(&argc) && argc != 6 {
         return 2;
     }
     // SAFETY: the caller's.
     let arg = |i: c_int| unsafe { CStr::from_ptr(*argv.add(i as usize)) }.to_string_lossy().into_owned();
     let number = |s: &str| s.trim().parse::<i64>().unwrap_or(0);
-    let slot = if argc == 4 { number(&arg(3)) as i32 } else { -1 }; // RFC 0045: its slot over the workers' audio cores
+    let slot = if argc >= 4 { number(&arg(3)) as i32 } else { -1 }; // RFC 0045: its slot over the workers' audio cores
     sys::prepare();
     #[cfg(target_os = "linux")]
     if argc >= 3 && !sanitized {
@@ -1629,6 +1640,24 @@ unsafe fn main<const H: u8>(argc: c_int, argv: *const *const c_char, sanitized: 
     let missed = sys::apply_memory_policy(300);
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
         eprintln!("oscairn-plugin-worker: {missed}");
+    }
+    // Last of what root may do, before a plugin is loaded or a thread started: from here on the worker's own user.
+    #[cfg(target_os = "linux")]
+    if argc == 6 {
+        let user = number(&arg(4)) as u32;
+        if !oscairn_clap_host::isolated::PLUGIN_USERS.contains(&user) {
+            return 2;
+        }
+        if let Err(e) = oscairn_clap_host::isolated::drop_root(user, sys::AUDIO_PRIORITY as u64) {
+            eprintln!("oscairn-plugin-worker: {e}");
+            return 2;
+        }
+        for name in ["HOME", "TMPDIR"] {
+            std::env::set_var(name, arg(5));
+        }
+        for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
+            std::env::remove_var(name); // root's
+        }
     }
     match sys::engine_socket(&arg(1)) {
         Ok(socket) => run::<H>(socket, slot, audio::<H>),

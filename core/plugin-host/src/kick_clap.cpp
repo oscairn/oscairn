@@ -132,6 +132,7 @@ void watchParentPipe() { rust_clap_watch_parent_pipe(); }
 #ifdef _WIN32
 bool confineHelper(uint64_t memory) { return rust_clap_confine_helper(memory); }
 #endif
+bool dropRoot() { return rust_clap_drop_root(); }
 
 std::string encodeScan(const ScanResult& result) {
     std::string out = magic;

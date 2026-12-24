@@ -1477,18 +1477,18 @@ impl Session {
     // shortcut: on the control thread (the C++ plays it on the host's panel thread, under the controller input's lock);
     // a host's panel thread hands its controls over as the MIDI threads do (MidiQueue) once a Rust host has a panel.
     pub fn controller_control(&mut self, control: &str, mut input: ControlInput) -> bool {
-        if control == "play" || control == "stop" {
+        if control == "record" {
+            // The press toggles a take (service() does it); a release does nothing.
+            let press = input.kind == InputKind::Switch && input.value >= 0.5;
+            self.recording.pressed |= press;
+            return press;
+        }
+        if matches!(control, "play" | "stop") {
             // On the press, as the app's Play and Stop; a release plays nothing.
             let press = input.kind == InputKind::Switch && input.value >= 0.5;
             if press {
                 self.set_playing(control == "play");
             }
-            return press;
-        }
-        if control == "record" {
-            // The press toggles a take (service() does it); a release does nothing.
-            let press = input.kind == InputKind::Switch && input.value >= 0.5;
-            self.recording.pressed |= press;
             return press;
         }
         let c = &mut self.controller;
@@ -1530,7 +1530,7 @@ impl Session {
     /// does not play and always records its navigation; outside list mode it plays first and records navigation only if
     /// nothing played it.
     pub fn controller_control_with_navigation(&mut self, control: &str, input: ControlInput, navigation: Navigation) -> bool {
-        if matches!(control, "play" | "stop" | "record") {
+        if matches!(control, "record" | "play" | "stop") {
             return self.controller_control(control, input);
         }
         let lists = self.controller.lists;
@@ -1538,7 +1538,7 @@ impl Session {
         if !played || lists {
             let delta = match navigation.action {
                 NavigationAction::Move | NavigationAction::Step => i64::from(navigation.steps),
-                NavigationAction::Confirm | NavigationAction::Cancel => 1,
+                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps => 1,
             };
             *self.controller.navigation.entry(navigation_key(navigation.action, navigation.pane)).or_insert(0) += delta;
         }
@@ -1910,6 +1910,8 @@ pub enum NavigationAction {
     Confirm,
     Cancel,
     Step,
+    /// Opens the app switcher.
+    Apps,
 }
 
 /// Physical panel navigation in list views (physical_controls.h's Navigation).
@@ -1933,6 +1935,7 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
         NavigationAction::Confirm => "confirm",
         NavigationAction::Cancel => "cancel",
         NavigationAction::Step => "step",
+        NavigationAction::Apps => "apps",
     };
     if pane < 0 {
         name.to_owned()
@@ -2182,9 +2185,18 @@ mod tests {
         assert_eq!(nav.get("confirm"), Some(&1));
         assert_eq!(nav.get("cancel:1"), Some(&1));
         assert_eq!(nav.get("step:0"), Some(&-2));
+        // The app switcher's button counts its presses.
+        assert!(!session.controller_control_with_navigation("menu", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
+        assert_eq!(session.controller_state().navigation.get("apps"), Some(&1));
         // In list mode, navigation is always recorded and the control does not play.
         session.set_control_view(ControlView { lists: Some(true), ..ControlView::default() })?;
         assert!(!session.controller_control_with_navigation("dial", turn, mv));
+        assert_eq!(session.controller_state().navigation.get("move:0"), Some(&6));
+        // The panel's PLAY and STOP drive the transport in list mode too, on the press, and move no list.
+        let press = |value| ControlInput { kind: InputKind::Switch, value };
+        assert!(session.controller_control_with_navigation("play", press(1.0), mv) && session.shared.playing.load(SeqCst));
+        assert!(!session.controller_control_with_navigation("stop", press(0.0), mv) && session.shared.playing.load(SeqCst), "a release plays nothing");
+        assert!(session.controller_control_with_navigation("stop", press(1.0), mv) && !session.shared.playing.load(SeqCst));
         assert_eq!(session.controller_state().navigation.get("move:0"), Some(&6));
         Ok(())
     }

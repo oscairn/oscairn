@@ -71,6 +71,7 @@ int main(int argc, char** argv)
     const bool workers = argc > 2;
     if(workers) ::setenv("OSCAIRN_PLUGIN_WORKER", argv[2], 1);
     state_files::TemporaryDirectory temp;
+    fs::permissions(temp.path, fs::perms::all); // a root engine's plugins are other users (#648)
     fs::create_directories(temp.path / "home");
     ::setenv("OSCAIRN_DATA_HOME", (temp.path / "home").c_str(), 1);
     const auto refuse = temp.path / "refuse";
@@ -284,7 +285,7 @@ int main(int argc, char** argv)
         check(failureOf(s).empty(), "opened with no refusal");
         // Two refusals, then the plugin takes the state: a worker is restarted at most three times in a minute, and the
         // supervisor retries at once, so a test removing the file on seeing the first refusal races the third try.
-        std::ofstream(refuse) << "2";
+        std::ofstream(refuse) << "2"; fs::permissions(refuse, fs::perms(0666)); // the fixture counts it down
         killChildren();
         std::string why;
         float l[frames]{}, r[frames]{}; float* out[]{l, r};

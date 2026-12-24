@@ -1,7 +1,7 @@
 # RFC 0010: Plugin worker isolation
 
 Status: in progress, 2026-11-01. Steps 1–5 implemented, measured and tested on macOS; step 6's
-limits built, its sandboxing and step 7 not started (see [Progress](#progress)). Moved ahead of Phase 4 hardware work and further
+limits built, its sandbox and step 7 not started (see [Progress](#progress)). Moved ahead of Phase 4 hardware work and further
 third-party plugin features ([roadmap](../roadmap.md#next-build-and-test-order)); it makes
 concrete the [engine recovery](../architecture.md#engine-recovery) and sandboxed-worker
 isolation the architecture already describes.
@@ -15,7 +15,7 @@ Checked when built and tested; the sections below say how.
 - [x] 3. Contain failure, on macOS ([status](#step-3-status))
 - [x] 4. Recover ([status](#step-4-status))
 - [x] 5. Policies: native engines in workers, placement and overrides ([status](#step-5-status))
-- [ ] 6. Memory and CPU limits, then sandboxing (limits built, sandboxing not started) ([status](#step-6-status)) (#60)
+- [ ] 6. Memory and CPU limits, then sandboxing (limits built; on Linux a root engine's workers run as users of their own; no sandbox yet) ([status](#step-6-status)) (#60, #648)
 - [ ] 7. LV2 in workers (#61)
 - [ ] Measurements on native Linux and the target; workers by default in the app (workers by
       default done, [status](#workers-in-the-desktop-app); Linux measured only in a VM, [results](#step-1-measurements); target not measured) (#62)
@@ -410,7 +410,8 @@ yet run on Linux or the device.
 
 ## Step 6 status
 
-Limits implemented 2026-11-01 in `WorkerHost.cpp` and `worker_main.cpp`; sandboxing not started:
+Limits implemented 2026-11-01 in `WorkerHost.cpp` and `worker_main.cpp`; users of their own for a
+root engine's workers added 2026-12-22 (#648); the sandbox itself not started:
 
 - **Memory limit:** `PlacementPolicy::memoryLimit`, 4 GiB per worker by default,
   `OSCAIRN_WORKER_MEMORY_MB` to change it (0: none). When every plugin in the worker declares its
@@ -444,6 +445,20 @@ Limits implemented 2026-11-01 in `WorkerHost.cpp` and `worker_main.cpp`; sandbox
   lists each plugin in a worker as `workers` (`node`, `name`, `cpu` seconds, `memory` bytes),
   next to `failures`. There is no CPU limit beyond step 3's deadline rule: a plugin's own
   background threads may use any amount of CPU.
+- **Not root (Linux, #648):** when the engine is root, a worker becomes a user of its own just
+  before it answers the engine, so before any plugin code runs: `no_new_privs`, no other group,
+  no capability, its audio thread's priority still allowed (`RLIMIT_RTPRIO`), and a temporary
+  folder of its own for `HOME` and `TMPDIR`. A worker that cannot does not start. The users,
+  60706 to 61183, are ones systemd leaves unused, so none needs an account. State does not
+  cross by opening root's folders: a load reads a copy in a folder lent to the worker, and a
+  save's known files are copied out as plain files of bounded size, no link followed. The data
+  folder's Performances, settings and keys are closed to every user but root, and an asset is
+  made only of a file the worker's own user owns. The scan helper does the same, as one of 100
+  users kept for helpers. When the engine is not root, nothing changes.
+
+  Not used: a mount namespace, since in the FANTOM-0's chroot the root is no mount point; and
+  Landlock, which its 4.19 kernel does not have. Left: an unprivileged engine, a system-call filter,
+  no network, a private view of the file system, desktops, and LV2 (step 7).
 
 Verification: `worker-failures` now also plays a plugin that leaks 1 MiB per block (the
 `leak` fixture) next to the normal instrument, with a 128 MB limit, and checks that the healthy

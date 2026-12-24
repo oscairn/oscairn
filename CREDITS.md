@@ -73,7 +73,16 @@ authoritative.
   `ellipsis-vertical.svg` `04875f5341ff6fb2ad54cb5a5efcb76f530521e4b800be42c20bcaf955fee8b6`,
   `history.svg` `bd6e284ca26e67a35dff106e519f74af7241bb38f0d60654c2f74be8fc2b1510`,
   `audio-lines.svg` `d4ff831aee48c9d1fb7ace29409aa67b4989ce3b71b3bc119391a90235369a8a`,
-  `settings.svg` `84c7db2736977ab865c2ca0b10684d8741551a734429c49c9495498837711fa2`.
+  `settings.svg` `84c7db2736977ab865c2ca0b10684d8741551a734429c49c9495498837711fa2`,
+  `app-window.svg` `18ae537ec0ee4339aac93cec5bf43bfc12f87bc867e1068931eda1361d2c3b8f`,
+  `layers.svg` `ac5db701628c809cb3176bfaff319e7ceac602be902c3e3d0a7693e3e9bf417b`,
+  `lock.svg` `b0001b252d0bd91163b15bb3c87815622d93a7c245b93eaacdca1ce780d82650`.
+
+## The device's compositor
+
+- **Smithay:** Victor Berger, Victoria Brekenfeld and contributors
+  ([Smithay/smithay](https://github.com/Smithay/smithay), MIT). `ui/compositor` is built on it, with
+  the drm and input crates of the same project; fetched by cargo as the Rust UI's crates are.
 
 ## Audio devices
 

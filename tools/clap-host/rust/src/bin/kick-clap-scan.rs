@@ -24,6 +24,10 @@ fn limit_memory() -> bool {
 }
 
 fn helper(binary: &Path, presets: bool) -> Result<ExitCode, String> {
+    if let Err(e) = isolated::drop_root_as_helper() {
+        let _ = writeln!(std::io::stderr(), "{e}");
+        return Ok(ExitCode::from(3));
+    }
     isolated::watch_parent_pipe(); // end this helper if the launcher dies while a provider hangs
     if !limit_memory() {
         let _ = writeln!(std::io::stderr(), "cannot limit scanner memory");

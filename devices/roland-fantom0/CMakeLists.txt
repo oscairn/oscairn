@@ -93,6 +93,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME devices-fantom-start-${part} COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_start.sh ${CMAKE_CURRENT_SOURCE_DIR}/bundle ${part})
     endforeach()
     set_tests_properties(devices-fantom-start devices-fantom-start-boot devices-fantom-start-supervisor devices-fantom-start-start PROPERTIES TIMEOUT 120)
+    # The data folder outside the bundle, and an update tried at power-on, kept or given up (#218, #220).
+    add_test(NAME devices-fantom-update COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/fantom_update.sh ${CMAKE_CURRENT_SOURCE_DIR}/bundle
+        ${PROJECT_SOURCE_DIR}/os/buildroot/board/fantom-bundle/overlay)
+    set_tests_properties(devices-fantom-update PROPERTIES TIMEOUT 120)
     # WRITE, MENU and TEMPO (gpio-keys, evdev): input_event records through a pipe.
     add_executable(oscairn-input-keys-test tests/input_keys_test.cpp src/InputKeys.cpp)
     target_include_directories(oscairn-input-keys-test PRIVATE src)
@@ -129,6 +133,18 @@ if(OSCAIRN_ROLAND_FANTOM0)
         target_sources(oscairn_roland_fantom0 PRIVATE src/InputKeys.cpp)
     endif()
     install(PROGRAMS ${panel_tools} DESTINATION bin)
+    # oscairn-update (core/package/rust, RFC 0028), which oscairn-fantom-update runs.
+    set(update_env RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} "CARGO_ENCODED_RUSTFLAGS=${panel_tools_flags}")
+    set(update_source "")
+    if(OSCAIRN_UI_VENDOR) # a device build: offline, as core/CMakeLists.txt's
+        set(update_source --offline --config "source.crates-io.replace-with='oscairn-vendor'" --config "source.oscairn-vendor.directory='${OSCAIRN_UI_VENDOR}'")
+    endif()
+    set(update_dir "${CMAKE_CURRENT_BINARY_DIR}/update-cargo")
+    set(update_tool "${update_dir}/${panel_tools_triple}/release/oscairn-update")
+    add_custom_target(oscairn_update ALL COMMAND ${CMAKE_COMMAND} -E env ${update_env} ${SAMPLEPACK_CARGO} build --release --locked ${update_source}
+        -p oscairn-package --bin oscairn-update --target ${panel_tools_triple} --target-dir "${update_dir}"
+        BYPRODUCTS "${update_tool}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/package/rust" COMMENT "cargo build oscairn-update" VERBATIM)
+    install(PROGRAMS "${update_tool}" DESTINATION bin)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         install(TARGETS oscairn-key-held oscairn-control-request oscairn-tickgen-reset RUNTIME DESTINATION bin)
     endif()

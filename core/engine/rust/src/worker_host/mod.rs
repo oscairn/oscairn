@@ -255,7 +255,14 @@ pub struct Calls {
     pub warm_up: Option<unsafe extern "C" fn(timing: *mut c_void)>,
     pub count: Option<unsafe extern "C" fn(timing: *mut c_void, which: u32, n: u64)>,
     pub answer: Option<
-        unsafe extern "C" fn(assets: *mut c_void, request: *const u8, size: usize, keep: unsafe extern "C" fn(*mut c_void, *const u8, usize), to: *mut c_void),
+        unsafe extern "C" fn(
+            assets: *mut c_void,
+            user: u32,
+            request: *const u8,
+            size: usize,
+            keep: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+            to: *mut c_void,
+        ),
     >,
 }
 pub(crate) static CALLS: Mutex<Option<Calls>> = Mutex::new(None);
@@ -389,7 +396,8 @@ pub(crate) struct Process {
     pub restarted: AtomicU64,
     pub gave_up: AtomicBool,
     pub restart_grace: AtomicBool, // the restart under way is the first within a minute: its start has the grace
-    records: PathBuf,              // recovery records of this worker's nodes
+    records: PathBuf,              // recovery records of this worker's nodes; an unprivileged worker's home
+    pub user: u32,                 // the user the worker runs as; 0: the engine's (os::worker_user)
     supervision: Mutex<Supervision>,
     wake_supervisor: Condvar,
     supervisor: Mutex<Option<std::thread::JoinHandle<()>>>, // off the audio path: a ServiceThread's 512 KiB stack
@@ -412,7 +420,7 @@ impl Process {
         // Read here, on the creating thread: OSCAIRN_WORKER_REPLY_SECONDS shortens it for tests; a day at most, so the
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));
-        let records = std::env::temp_dir().join(format!("oscairn-worker-{}-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)));
+        let (user, records) = os::worker_user(std::env::temp_dir().join(format!("oscairn-worker-{}-{}", os::pid(), COUNTER.fetch_add(1, SeqCst))))?;
         let (bell_fd, memory, bell_event) = os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>())?;
         crate::worker::dirty_pages(memory, size_of::<Doorbell>()); // no first write faults on the audio thread (Worker.h)
         let bell = memory.cast::<Doorbell>();
@@ -474,6 +482,7 @@ impl Process {
             gave_up: AtomicBool::new(false),
             restart_grace: AtomicBool::new(true),
             records,
+            user,
             supervision: Mutex::new(Supervision::default()),
             wake_supervisor: Condvar::new(),
             supervisor: Mutex::new(None),
@@ -552,7 +561,7 @@ impl Process {
     /// start's two halves: the process spawned and told to initialize, then its answer awaited, so several can start at
     /// once (prestartWorkers). Under control.
     pub fn spawn(&self) -> R<()> {
-        let (socket, pid) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string())?;
+        let (socket, pid) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string(), self.user, &self.records)?;
         self.ctl().socket = socket;
         self.ctl().owed = 0; // the worker before's
         self.pid.store(pid, SeqCst);
@@ -808,7 +817,7 @@ impl Process {
                         unsafe { (*to.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(bytes, n)) };
                     }
                     // SAFETY: the face's call, given the request and our vector to fill.
-                    unsafe { answer(resolver, reply.as_ptr(), reply.len(), keep, (&mut out as *mut Vec<u8>).cast()) };
+                    unsafe { answer(resolver, self.user, reply.as_ptr(), reply.len(), keep, (&mut out as *mut Vec<u8>).cast()) };
                     out
                 }
                 _ => [&[wire::FAILED][..], b"No sound asset store"].concat(),

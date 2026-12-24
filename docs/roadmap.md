@@ -235,9 +235,8 @@ Decided 2026-11-08, from what the milestone test found:
      so a touch target is at least 6.5 mm, and screen layouts reflow to fill each screen
      ([status](rfcs/0019-adaptive-ui.md#screens-of-any-size); the Mixer, Routing and Controls
      pages' touch sizes remain)
-   - [ ] plugin windows (built on macOS: a worker shows the plugin's own window beside the app's,
-     [RFC 0019 step 4](rfcs/0019-adaptive-ui.md#step-4-status); editing it while audio plays
-     not yet checked), then step 6's physical controls (default layers, banks as wide as
+   - [ ] plugin windows (built on macOS and Linux: the plugin's process shows its own window beside
+     the app's, [RFC 0019 step 4](rfcs/0019-adaptive-ui.md#step-4-status)), then step 6's physical controls (default layers, banks as wide as
      each control group of the device's profile, overrides saved in the Performance format
      (now version 9) and learn on a panel's knobs done; external MIDI controllers' groups,
      default targets per group and a Sound's own assignments, the mod wheel's among them, done;
@@ -252,6 +251,9 @@ Decided 2026-11-08, from what the milestone test found:
      - [x] the other images (kick, ignite, imx8mm-evk, qemu-aarch64, modx-m): imx8mm-evk's and
        qemu-aarch64's `oscairn-session` (board/common/session) starts the Rust UI on KMS, as the
        FANTOM bundle's does; kick, ignite and modx-m have no image yet
+     - [x] the device's Wayland compositor (#263): the images' UI runs in it and other programs show
+       windows beside it ([status](rust-ui.md#the-devices-compositor)); on the FANTOM behind a setting
+       until it is measured on a unit (#390)
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):
        separate windows where the JUCE app opens them, resizable and responsive; plugin editor
        windows; one app, not two processes; native scaling checked on Retina and non-Retina
@@ -274,7 +276,8 @@ Decided 2026-11-08, from what the milestone test found:
    - [x] plugins as control sources: a plugin's param-target lane drives a control, its tree
      flattened into the graph at commit so the lane's events reach every target at their sample
      ([RFC 0002](rfcs/0002-param-target.md#lanes-driving-controls)); a first-party LFO
-     ([plugins](../plugins/README.md#lfo)); control lines in the Routing view, in a color of
+     ([plugins](../plugins/README.md#lfo)) and motion sequencer
+     ([plugins](../plugins/README.md#motion-sequencer)); control lines in the Routing view, in a color of
      their own ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#step-4-status)); the LFO
      reaches 1,357 Hz, its points closer at high rates; every relative target is CLAP
      modulation however its control is driven, the summed value only on a parameter that takes

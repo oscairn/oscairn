@@ -214,6 +214,7 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize=thread")
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/off_modes.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scene_off.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/panic.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/stage.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/controller_channels.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/panel.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/record_button.txt"
@@ -802,6 +803,17 @@ set_tests_properties(control-source PROPERTIES TIMEOUT 120)
 if(OSCAIRN_POSIX_HOST) # RFC 0041 step 7: the plugin worker
 add_test(NAME control-source-workers COMMAND oscairn-control-source-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn_lfo> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(control-source-workers PROPERTIES TIMEOUT 120 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
+endif()
+
+# Motion sequences (#564) in a Performance: the motion sequencer's lanes through controls; again in workers.
+add_executable(oscairn-motion-test tests/motion.cpp)
+target_link_libraries(oscairn-motion-test PRIVATE oscairn_control)
+add_dependencies(oscairn-motion-test oscairn_motion_sequencer)
+add_test(NAME control-motion COMMAND oscairn-motion-test $<TARGET_FILE:oscairn_motion_sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(control-motion PROPERTIES TIMEOUT 120)
+if(OSCAIRN_POSIX_HOST)
+add_test(NAME control-motion-workers COMMAND oscairn-motion-test $<TARGET_FILE:oscairn_motion_sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(control-motion-workers PROPERTIES TIMEOUT 120 ENVIRONMENT "OSCAIRN_PLUGIN_WORKER=$<TARGET_FILE:oscairn-plugin-worker>;OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
 endif()
 
 if(OSCAIRN_POSIX_HOST) # RFC 0041: socketpair and mkdtemp; the plugin worker (step 7)

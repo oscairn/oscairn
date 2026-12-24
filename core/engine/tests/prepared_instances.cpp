@@ -111,7 +111,7 @@ void assetStates(const char* path,const std::filesystem::path& directory){
     check(t.sounds(t.nodeId("pooled")).contexts.size()==2,"both sounds restored");
     // RFC 0009 step 3: a file the plugin made, kept by oscairn.assets' create in the user library;
     // the plugin's state names the reference, so the Performance opens with the made file gone.
-    const auto made=directory/"made.wav";std::ofstream(made)<<"recorded take";
+    const auto made=directory/"made.wav";std::filesystem::permissions(directory,std::filesystem::perms::all); // the fixture makes it, another user than a root engine (#648)
     const auto madeState=directory/"made-state";std::filesystem::create_directories(madeState);
     {std::ofstream(madeState/"plugin.id")<<"org.kick.test.midi";const double gain=.5;std::ofstream bytes(madeState/"state.clap",std::ios::binary);
      bytes.write(reinterpret_cast<const char*>(&gain),sizeof gain);bytes<<'\x01'<<made.string();}

@@ -969,10 +969,11 @@ namespace oscairn
             }
             if(method=="memory.state") {
                 fields(p,{});const auto m=c.memoryState();
+                std::vector<std::string> recent;for(const auto& a:m.recent)recent.push_back("{\"app\":"+quote(a.app)+",\"letGo\":"+(a.letGo?"true":"false")+'}');
                 return "{\"device\":"+std::to_string(m.device)+",\"reserved\":"+std::to_string(m.reserved)+",\"share\":"+std::to_string(m.share)+",\"floor\":"+std::to_string(m.floor)+
                     ",\"margin\":"+std::to_string(m.margin)+",\"committed\":"+std::to_string(m.committed)+",\"opportunistic\":"+std::to_string(m.opportunistic)+
                     ",\"available\":"+std::to_string(m.available)+",\"systemAvailable\":"+std::to_string(m.systemAvailable)+",\"shell\":"+std::to_string(m.shell)+
-                    ",\"running\":"+appList(m.running,true)+",\"alwaysAvailable\":"+appList(m.alwaysAvailable)+",\"nextPrepared\":"+(m.nextPrepared?"true":"false")+",\"nextCommitted\":"+(m.nextCommitted?"true":"false")+'}';
+                    ",\"running\":"+appList(m.running,true)+",\"alwaysAvailable\":"+appList(m.alwaysAvailable)+",\"recent\":"+join(recent)+",\"nextPrepared\":"+(m.nextPrepared?"true":"false")+",\"nextCommitted\":"+(m.nextCommitted?"true":"false")+'}';
             }
             if(method=="memory.release") {fields(p,{});const auto r=c.releaseResidents();return "{\"instances\":"+std::to_string(r.instances)+",\"bytes\":"+std::to_string(r.bytes)+'}';}
             if(method=="budget.forget") {fields(p,{});c.forgetMeasurements();return R"({"forgotten":true})";}
@@ -2151,8 +2152,11 @@ namespace oscairn
             }
             if( method == "assignments.takeUp" )
             {
-                fields(p,{"part"});
-                try { return "{\"added\":" + std::to_string(c.takeUp(integer(member(p,"part")))) + '}'; }
+                fields(p,{"part","node"});
+                const auto part = integer(member(p,"part"));
+                const auto one = member(p,"node");
+                const NodeId only = one ? node(c,one) : 0;
+                try { return "{\"added\":" + std::to_string(c.takeUp(part,only)) + '}'; }
                 catch( const std::invalid_argument& e ) { throw Failure{-32003,e.what()}; }
             }
             if( method == "assignments.controls" )

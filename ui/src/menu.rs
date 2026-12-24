@@ -145,8 +145,8 @@ impl Menu {
                 cursor: first + i == level.at && it.selectable(),
             })
             .collect();
-        crate::setlist::update(&self.rows, rows);
         let state = ui.global::<MenuState>();
+        crate::setlist::update_held(&self.rows, rows, state.get_held() && level.scroll.limit() > 0);
         state.set_title(path.into());
         state.set_up(self.levels.len() > 1);
         let level = self.levels.last().unwrap();

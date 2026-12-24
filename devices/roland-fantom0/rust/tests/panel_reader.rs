@@ -115,6 +115,7 @@ fn action_int(a: Action) -> i32 {
         Action::Confirm => 1,
         Action::Cancel => 2,
         Action::Step => 3,
+        Action::Apps => 4,
     }
 }
 

@@ -71,6 +71,8 @@ struct Control {
     layer: String,
     default_label: String,
     default_layer: String,
+    /// The Performance's assignment plays beside the control's function.
+    passes: bool,
     also: usize,
     parts: Vec<u64>,
     unlinked: bool,
@@ -81,15 +83,31 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
 }
 
+/// A take-up's answer in words, here and on a plugin's page (params.rs).
+pub fn took_up(answer: &Value) -> String {
+    match answer["added"].as_u64().unwrap_or(0) {
+        0 => "Nothing new to take up".into(),
+        1 => "Took up 1 control".into(),
+        n => format!("Took up {n} controls"),
+    }
+}
+
 fn read(c: &Value) -> Control {
+    // A standard function (modulation, sustain) is what the control plays by default, so an assignment it does not
+    // pass by replaces it, though the engine, whose `default` names targets only, says `custom`.
+    let function = text(&c["function"]);
+    let passes = c["passes"].as_bool().unwrap_or(false);
+    let label = text(&c["default"]["label"]);
+    let replaced = c["status"] == "custom" && !function.is_empty() && !passes;
     Control {
         id: text(&c["control"]),
-        function: text(&c["function"]),
         follows: text(&c["follows"]),
-        status: text(&c["status"]),
+        status: if replaced { "replaced".into() } else { text(&c["status"]) },
         label: text(&c["label"]),
         layer: text(&c["layer"]),
-        default_label: text(&c["default"]["label"]),
+        default_label: if label.is_empty() { function.clone() } else { label },
+        passes,
+        function,
         default_layer: text(&c["default"]["layer"]),
         also: c["also"].as_array().map_or(0, Vec::len),
         parts: c["parts"].as_array().into_iter().flatten().filter_map(|p| p["part"].as_u64()).collect(),
@@ -156,6 +174,9 @@ impl Control {
             _ if self.layer == "system" => "Every Performance".to_string(),
             _ => "Default".to_string(),
         }];
+        if self.passes && !self.function.is_empty() {
+            out.push(format!("{} plays too", self.function));
+        }
         if self.also > 0 {
             out.push(format!("+{} more targets", self.also));
         }
@@ -305,7 +326,11 @@ impl Screen {
             if !layer.is_empty() {
                 out.push(line(format!("From {layer} mapping")));
             }
-            out.push(line(if c.default_label.is_empty() { "By default: nothing".into() } else { format!("By default: {} ({} mapping)", c.default_label, layer_text(&c.default_layer)) }));
+            out.push(line(match (c.default_label.as_str(), layer_text(&c.default_layer)) {
+                ("", _) => "By default: nothing".into(),
+                (label, "") => format!("By default: {label}"),
+                (label, layer) => format!("By default: {label} ({layer} mapping)"),
+            }));
             if c.also > 0 {
                 out.push(line(format!("The Performance gives it {} more targets, all played together", c.also)));
             }
@@ -359,8 +384,7 @@ impl Screen {
                 self.ask();
             }
             (Request::TakeUp, Ok(r)) => {
-                let n = r["added"].as_u64().unwrap_or(0);
-                self.b.say(&if n == 0 { "Nothing new to take up".to_string() } else { format!("Took up {n} controls") });
+                self.b.say(&took_up(&r));
                 self.ask();
             }
             (Request::Take, Ok(_)) => self.ask(),
@@ -510,10 +534,24 @@ mod tests {
         let c = read(&json!({"control": "wheel:2", "function": "modulation", "follows": "", "status": "replaced", "label": "Cutoff", "layer": "override",
             "default": {"label": "", "layer": ""}, "also": [{}, {}], "parts": [{"part": 4}], "unlinked": true, "momentary": false}));
         assert!(c.custom() && c.resettable());
-        assert_eq!(c.detail(), "Replaced:  · +2 more targets · 1 Sound mapping · not following Wheel 2".replace("Wheel 2", &name(&c.follows)));
+        assert_eq!(c.detail(), "Replaced: modulation · +2 more targets · 1 Sound mapping · not following Wheel 2".replace("Wheel 2", &name(&c.follows)));
         assert_eq!(read(&json!({"control": "knob:1", "status": "default"})).detail(), "Default");
         assert!(!read(&json!({"control": "knob:1", "status": "default"})).resettable());
         assert_eq!(read(&json!({"control": "knob:1", "status": "custom", "label": "Mute"})).detail(), "Custom");
+    }
+
+    #[test]
+    fn an_assignment_over_a_controls_function_shows_what_it_does_to_it() {
+        // The engine says `custom` for both: a function is no target of its own.
+        let wheel = |passes: bool| read(&json!({"control": "wheel:2", "function": "modulation", "status": "custom", "label": "Cutoff", "default": {"label": "", "layer": ""}, "passes": passes}));
+        assert_eq!(wheel(false).detail(), "Replaced: modulation");
+        assert_eq!(wheel(true).detail(), "Custom · modulation plays too");
+    }
+
+    #[test]
+    fn a_take_up_says_how_many() {
+        assert_eq!([0, 1, 9].map(|n| took_up(&json!({"added": n}))), ["Nothing new to take up", "Took up 1 control", "Took up 9 controls"]);
+        assert_eq!(took_up(&json!({"added": "x"})), "Nothing new to take up");
     }
 
     #[test]

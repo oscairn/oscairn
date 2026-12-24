@@ -193,6 +193,7 @@ int main(int argc, char** argv)
     synth = argv[1];
     const char* fixture = argc == 3 ? argv[2] : nullptr;
     state_files::TemporaryDirectory temp, home;
+    fs::permissions(temp.path, fs::perms::all); // a root engine's plugins are other users (#648)
     ::setenv("OSCAIRN_DATA_HOME", home.path.c_str(), 1); // a library of its own, for the Sounds
     // Performances are compared sample for sample, which tests rendering, not load; on a machine too slow for real time (a sanitizer build,
     // a shared runner) the load guard gives notes up unevenly.

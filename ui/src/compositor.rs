@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The UI's side of the device's compositor (ui/compositor, docs/rust-ui.md "The device's compositor"): which app's
+//! surface is in front, asked and told over a pair of datagram sockets the compositor made (OSCAIRN_COMPOSITOR_FD; the
+//! messages are in ui/compositor/src/control.rs). Without it (a desktop, or the UI straight on the display) no app is
+//! ever in front and nothing is sent.
+
+use crate::nav::Action;
+use serde_json::{json, Value};
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixDatagram;
+
+/// The socket the compositor handed this program, taken once, before any thread or child starts: no child gets it.
+pub fn inherited() -> Option<UnixDatagram> {
+    let fd: RawFd = std::env::var("OSCAIRN_COMPOSITOR_FD").ok()?.parse().ok().filter(|&fd| fd > 2)?;
+    std::env::remove_var("OSCAIRN_COMPOSITOR_FD");
+    // SAFETY: fcntl only marks the descriptor (an error when it is not open).
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+        return None;
+    }
+    // SAFETY: open (checked above), and this program's alone: the compositor names it to nobody else.
+    Some(unsafe { OwnedFd::from_raw_fd(fd) }.into())
+}
+
+#[derive(Default)]
+pub struct Compositor {
+    socket: Option<UnixDatagram>,
+    /// The app surface in front, 0: this UI.
+    pub front: u32,
+    /// The height of the top bar as last told, in the display's pixels.
+    bar: i32,
+}
+
+impl Compositor {
+    /// The compositor at the other end of `socket`; `heard` takes each of its messages, on a thread of its own.
+    pub fn attach(socket: UnixDatagram, heard: impl Fn(Value) + Send + 'static) -> std::io::Result<Compositor> {
+        let reader = socket.try_clone()?;
+        std::thread::Builder::new().name("compositor".into()).spawn(move || {
+            let mut message = vec![0; 1 << 16];
+            while let Ok(n) = reader.recv(&mut message) {
+                if n == 0 {
+                    return;
+                }
+                if let Ok(v) = serde_json::from_slice(&message[..n]) {
+                    heard(v);
+                }
+            }
+        })?;
+        socket.set_nonblocking(false)?;
+        Ok(Compositor { socket: Some(socket), ..Compositor::default() })
+    }
+
+    fn say(&self, message: Value) {
+        if let Some(s) = &self.socket {
+            if let Err(e) = s.send(message.to_string().as_bytes()) {
+                eprintln!("oscairn-ui: the compositor does not answer: {e}");
+            }
+        }
+    }
+
+    /// The most frames a second, the profile's.
+    pub fn frame_rate(&self, fps: u32) {
+        self.say(json!({ "fps": fps }));
+    }
+
+    /// Where an app's surface starts: below a bar of this many pixels.
+    pub fn bar(&mut self, pixels: i32) {
+        if self.bar != pixels {
+            self.bar = pixels;
+            self.say(json!({ "bar": pixels }));
+        }
+    }
+
+    /// Shows an app's surface (0: none, this UI whole).
+    pub fn show(&mut self, id: u32) {
+        self.front = id;
+        self.say(json!({ "front": id }));
+    }
+
+    /// The panel's navigation while an app is in front: Cancel comes back to this UI (the app stays open, a tile on
+    /// Home); the rest are the app's, as keys.
+    pub fn act(&mut self, action: Action) {
+        let (key, times) = match action {
+            Action::Cancel(_) => return self.show(0),
+            Action::Move { by, .. } => (if by < 0 { "up" } else { "down" }, by.unsigned_abs()),
+            Action::Arrow { dx, dy: 0 } => (if dx < 0 { "left" } else { "right" }, dx.unsigned_abs()),
+            Action::Arrow { dy, .. } => (if dy < 0 { "up" } else { "down" }, dy.unsigned_abs()),
+            Action::Page(by) => (if by < 0 { "page-prev" } else { "page-next" }, by.unsigned_abs()),
+            Action::End(by) => (if by < 0 { "first" } else { "last" }, 1),
+            Action::Confirm(_) => ("ok", 1),
+            Action::Reset => ("reset", 1),
+        };
+        // A fast turn of the dial at most; the app would only be behind.
+        for _ in 0..times.min(20) {
+            self.say(json!({ "key": key }));
+        }
+    }
+}
+
+/// The apps a message of the compositor's names: each surface's number and title.
+pub fn apps(message: &Value) -> Vec<(u32, String)> {
+    let list = message["apps"].as_array().into_iter().flatten();
+    list.filter_map(|a| Some((u32::try_from(a["id"].as_u64()?).ok().filter(|&id| id != 0)?, a["title"].as_str()?.to_string()))).collect()
+}

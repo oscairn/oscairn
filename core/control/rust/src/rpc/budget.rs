@@ -167,7 +167,7 @@ pub(super) fn call(session: &mut Session, client_app: &str, method: &str, p: &Va
             fields(p, &[])?;
             let m = session.memory_state();
             Ok(format!(
-                r#"{{"device":{},"reserved":{},"share":{},"floor":{},"margin":{},"committed":{},"opportunistic":{},"available":{},"systemAvailable":{},"shell":{},"running":{},"alwaysAvailable":{},"nextPrepared":{},"nextCommitted":{}}}"#,
+                r#"{{"device":{},"reserved":{},"share":{},"floor":{},"margin":{},"committed":{},"opportunistic":{},"available":{},"systemAvailable":{},"shell":{},"running":{},"alwaysAvailable":{},"recent":{},"nextPrepared":{},"nextCommitted":{}}}"#,
                 m.device,
                 m.reserved,
                 m.share,
@@ -180,6 +180,7 @@ pub(super) fn call(session: &mut Session, client_app: &str, method: &str, p: &Va
                 m.shell,
                 app_list(&m.running, true),
                 app_list(&m.always_available, false),
+                join(&m.recent.iter().map(|a| format!(r#"{{"app":{},"letGo":{}}}"#, quote(&a.app), a.let_go)).collect::<Vec<_>>()),
                 m.next_prepared,
                 m.next_committed
             ))

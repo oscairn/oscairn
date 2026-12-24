@@ -1451,12 +1451,12 @@ namespace oscairn
     // The graph's, so a lane through the controls (Graph::ControlCurve) follows the same curves.
     static Graph::ControlCurve curveOf(const MacroTarget& t, double shift)
     {
-        return {Graph::ControlCurve::Kind(t.curve), t.start, t.end, shift, t.low, t.high, t.exponent};
+        return {Graph::ControlCurve::Kind(t.curve), t.start, t.end, shift, t.low, t.high, t.exponent, t.points};
     }
     double MacroTarget::shape(double value) const
     {
         if(curve != Curve::Table) return curveOf(*this, 0).shape(value);
-        // The points evenly over 0..1, linear between: a 7-bit value v of 128 points is point v.
+        // The points evenly over 0..1, linear between: a 7-bit value v of 128 points is point v. Here, not the graph's: that one copies them.
         const double at = std::clamp(value, 0.0, 1.0) * double(points.size() - 1);
         const size_t i = std::min(size_t(at), points.size() - 2);
         return std::fma(points[i + 1] - points[i], at - double(i), points[i]);
@@ -1704,9 +1704,6 @@ namespace oscairn
                 if(depth > 64 || ++visits > controlVisits) return; // the tree has no loops (setMacroTargets); a bound all the same, and on its paths
                 for(const auto& t : m.targets)
                 {
-                    // shortcut: Graph::ControlCurve carries no points, so edits and Performances refuse a table below a lane's
-                    // control (checkControlLoops, the file) and one a Sound brings is left to its knob; carry them (engine_core.h, run.rs) when a lane needs one.
-                    if(t.curve == MacroTarget::Curve::Table) continue;
                     if(mappingScene && std::find(t.offIn.begin(), t.offIn.end(), mappingScene) != t.offIn.end()) continue; // off in this scene
                     if(t.kind == MacroTarget::Kind::Macro)
                     {
@@ -1839,18 +1836,6 @@ namespace oscairn
 
     void Session::checkControlLoops(const std::vector<Macro>& macros) const
     {
-        // Nor does it carry a table curve below it (flattenControls).
-        // Each control worked out once, so many paths through the same controls take no longer than their targets.
-        std::map<uint32_t, int> tabled; // 0 being worked out (a loop: none below), 1 none, 2 a table at or below it
-        std::function<bool(uint32_t)> table = [&](uint32_t id) {
-            if(const auto known = tabled.find(id); known != tabled.end()) return known->second == 2;
-            tabled[id] = 0;
-            bool any = false;
-            for(const auto& m : macros) if(m.id == id) for(const auto& t : m.targets) if(!any && (t.curve == MacroTarget::Curve::Table || (t.kind == MacroTarget::Kind::Macro && table(t.macro)))) any = true;
-            tabled[id] = any ? 2 : 1;
-            return any;
-        };
-        for(const auto& m : macros) if(m.sourceNode && table(m.id)) throw std::invalid_argument("a control a plugin's lane drives cannot have a table curve below it");
         const auto d = graph_.describe();
         std::map<NodeId, std::set<NodeId>> edges;
         for(const auto& r : d.audioRoutes) edges[r.from.node].insert(r.to.node);

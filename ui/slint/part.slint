@@ -59,6 +59,8 @@ export global PartState {
     in property <int> shift;
     // A drag or a tap on the bar, or a finger drag, asks for the view at an offset in thousandths of a row.
     callback scrolled(int);
+    // A finger is dragging the rows: none is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> held;
     // How many whole rows the screen holds, and the view's height in thousandths of a row (the gap after it counted): set by the screen.
     in-out property <int> rows-per-view: 1;
     in-out property <int> rows-view: 1000;
@@ -362,12 +364,13 @@ export component Part inherits Rectangle {
     property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = PartState.first * 1000 + PartState.shift; root.dz-y0 = dy; }
+        if (!root.dz-on) { root.dz-on = true; PartState.held = true; root.dz-off0 = PartState.first * 1000 + PartState.shift; root.dz-y0 = dy; }
         let target = max(0, min(PartState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
         if (target != PartState.first * 1000 + PartState.shift) { PartState.scrolled(target); }
     }
     function dz-end() {
         root.dz-on = false;
+        PartState.held = false;
     }
     // The scroll bar, when the list is longer than the view: its own lane at the list's right edge, the rows narrower by it.
     property <bool> long: PartState.total * 1000 > root.view;

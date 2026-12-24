@@ -222,13 +222,13 @@
 < {"jsonrpc":"2.0","id":106,"result":{"accepted":true}}
 ! render 2 512
 < {"silent":true,"hash":"1d00c08067be8383"}
-# A lane drives it: checked for a table curve below it, and flattened.
+# A lane drives it, with a table curve below it, flattened: played before and after a save.
 > {"jsonrpc":"2.0","id":107,"method":"controls.source","params":{"control":1,"node":"seq","lane":0}}
 < {"jsonrpc":"2.0","id":107,"result":{"accepted":true}}
 > {"jsonrpc":"2.0","id":108,"method":"graph.commit"}
 < {"jsonrpc":"2.0","id":108,"result":{"revision":2}}
-> {"jsonrpc":"2.0","id":109,"method":"controls.targets","params":{"control":48,"targets":[{"kind":"parameter","node":"synth","param":1,"curve":{"kind":"table","points":[0,1]}}]}}
-< {"jsonrpc":"2.0","id":109,"error":{"code":-32003,"message":"a control a plugin's lane drives cannot have a table curve below it","data":null}}
+> {"jsonrpc":"2.0","id":109,"method":"controls.targets","params":{"control":48,"targets":[{"kind":"parameter","node":"synth","param":1,"curve":{"kind":"table","points":[1,0.25,0]}}]}}
+< {"jsonrpc":"2.0","id":109,"result":{"accepted":true}}
 # Saved and loaded back: read's checks and open's flattening.
 > {"jsonrpc":"2.0","id":110,"method":"performance.save","params":{"directory":"<data>/paths"}}
 < {"jsonrpc":"2.0","id":110,"result":{"saved":true}}
@@ -237,7 +237,7 @@
 ! render 2 512
 < {"silent":true,"hash":"1d00c08067be8383"}
 > {"jsonrpc":"2.0","id":112,"method":"params.get","params":{"values":[{"node":"synth","param":1}]}}
-< {"jsonrpc":"2.0","id":112,"result":{"values":[{"node":3,"param":1,"value":0.5000253899891672}]}}
+< {"jsonrpc":"2.0","id":112,"result":{"values":[{"node":3,"param":1,"value":0.24998730500541638}]}}
 # A document whose first control also drives the third (5248 paths) is refused.
 ! replace <data>/paths/performance.json {"kind":"control","control":2,"start":0, {"kind":"control","control":3,"start":0,"end":1,"curve":"linear","relative":false,"base":0,"offIn":[]},{"kind":"control","control":2,"start":0,
 > {"jsonrpc":"2.0","id":113,"method":"performance.load","params":{"directory":"<data>/paths"}}

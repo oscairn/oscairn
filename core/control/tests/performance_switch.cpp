@@ -1056,6 +1056,7 @@ int main(int argc, char** argv)
         ::setenv("OSCAIRN_LOAD_GUARD", "off", 1);
         std::printf("plugins in %s\n", placementPolicy().worker.empty() ? "the engine" : "workers");
         state_files::TemporaryDirectory temp;
+        fs::permissions(temp.path, fs::perms::all); // a root engine's plugins are other users (#648)
         const auto samples = temp.path / "samples"; fs::create_directories(samples);
         { std::vector<float> wave(48000); for(size_t f = 0; f < wave.size(); ++f) wave[f] = float(.3 * ((f * 3) % 200) / 200.0 - .15); writeWavFile(samples / "sample.wav", wave, 1, 48000); }
         const auto a = temp.path / "a", b = temp.path / "b", c = temp.path / "c";

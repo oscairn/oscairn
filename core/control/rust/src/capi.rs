@@ -430,7 +430,7 @@ pub unsafe extern "C" fn oscairn_session_service_controllers(session: *mut Sessi
 }
 
 /// Session::controllerControl: a panel's control by identity (kind 0 absolute, 1 relative, 2 switch), with its navigation
-/// (action 0 move, 1 confirm, 2 cancel, 3 step) when `navigation`. Whether it played something. Control thread.
+/// (action 0 move, 1 confirm, 2 cancel, 3 step, 4 apps) when `navigation`. Whether it played something. Control thread.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_session_controller_control(
     session: *mut Session,
@@ -460,6 +460,7 @@ pub unsafe extern "C" fn oscairn_session_controller_control(
             1 => NavigationAction::Confirm,
             2 => NavigationAction::Cancel,
             3 => NavigationAction::Step,
+            4 => NavigationAction::Apps,
             _ => return false,
         };
         session.controller_control_with_navigation(control, input, Navigation { action, pane, steps })

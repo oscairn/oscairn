@@ -3,6 +3,7 @@
 // The chosen tile's editor is the pane beside it (the Part list or a plugin's page, placed by shell.slint).
 
 import { Theme, Cursor } from "theme.slint";
+import { ScrollBar } from "part.slint";
 
 export struct EditTile {
     name: string,
@@ -29,6 +30,11 @@ export global EditState {
     in property <string> off-note;
     in property <bool> off-red;
     callback tapped(int);
+    // The column's scroll (nav::Cursor): how far, and the view's height, in thousandths of a tile's pitch.
+    in property <int> offset;
+    in-out property <int> rows-view;
+    callback scrolled(int);
+    callback resized();
 }
 
 // One tile: a stripe in its kind's color (the Parts list's chip colors), the name, a level bar per channel of the
@@ -38,7 +44,6 @@ component Tile inherits Rectangle {
     in property <EditTile> data;
     in property <bool> chosen;
     in property <bool> cursor;
-    callback tapped();
     // Bypassed: the tile is dimmed; silent off: outlined in the danger color, its contents as they are.
     property <float> ink: data.look == 1 ? Theme.dim : 1;
     property <length> indent: data.branch != "" ? Theme.pad : 0px;
@@ -104,9 +109,6 @@ component Tile inherits Rectangle {
             background: root.stripe;
         }
     }
-    TouchArea {
-        clicked => { root.tapped(); }
-    }
     Cursor {
         shown: root.cursor;
         corner: Theme.corner;
@@ -116,24 +118,72 @@ component Tile inherits Rectangle {
 export component EditColumn inherits Rectangle {
     background: Theme.background;
     out property <length> tile-h: Theme.touch;
-    // shortcut: no touch scrolling; the dial keeps the chosen tile in view. A Flickable when chains outgrow a screen.
+    property <length> pitch: root.tile-h + Theme.pad-tight;
+    property <length> view-h: max(0px, root.height - 2 * Theme.margin);
+    property <int> view: round((root.view-h + Theme.pad-tight) / root.pitch * 1000);
+    // The scroll bar's lane at the tiles' right, when the chain is longer than the column; the tiles are narrower by it.
+    property <bool> long: EditState.tiles.length * 1000 > root.view;
+    property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
+    changed view => { EditState.rows-view = view; EditState.resized(); }
+    init => { EditState.rows-view = view; }
     Rectangle {
         x: Theme.margin;
         y: Theme.margin;
-        width: parent.width - 2 * Theme.margin;
-        height: parent.height - 2 * Theme.margin;
+        width: parent.width - 2 * Theme.margin - root.lane;
+        height: root.view-h;
         clip: true;
-        property <length> pitch: root.tile-h + Theme.pad-tight;
-        property <length> offset: min(0px, max(self.height - EditState.tiles.length * self.pitch, self.height / 2 - (EditState.chosen + 0.5) * self.pitch));
         for t[i] in EditState.tiles: Tile {
-            y: parent.offset + i * parent.pitch;
+            y: i * root.pitch - EditState.offset * root.pitch / 1000;
             width: parent.width;
             height: root.tile-h;
             data: t;
             chosen: i == EditState.chosen;
             cursor: i == EditState.chosen && EditState.column-focus;
-            tapped => { EditState.tapped(i); }
         }
+        // One touch area over all the tiles, which stays put while they scroll: a tap chooses the tile pressed, a drag
+        // scrolls as far as the finger goes past the threshold.
+        TouchArea {
+            property <bool> armed;
+            property <bool> dragging;
+            property <length> press-y;
+            property <length> from-y;
+            property <int> from-offset;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    self.armed = true;
+                    self.dragging = false;
+                    self.press-y = self.mouse-y;
+                    self.from-offset = EditState.offset;
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    let y = self.press-y + self.from-offset * root.pitch / 1000;
+                    // The gap between two tiles is no tile.
+                    if (self.armed && !self.dragging && e.kind == PointerEventKind.up && mod(y, root.pitch) < root.tile-h) {
+                        EditState.tapped(floor(y / root.pitch));
+                    }
+                    self.armed = false;
+                    self.dragging = false;
+                }
+            }
+            moved => {
+                if (self.armed && !self.dragging && abs(self.mouse-y - self.press-y) > Theme.scroll-drag-threshold) {
+                    self.dragging = true;
+                    self.from-y = self.mouse-y;
+                }
+                if (self.dragging) {
+                    EditState.scrolled(self.from-offset + round((self.from-y - self.mouse-y) / root.pitch * 1000));
+                }
+            }
+        }
+    }
+    bar := ScrollBar {
+        visible: root.long;
+        x: parent.width - Theme.margin - Theme.scroll-lane;
+        y: Theme.margin;
+        height: root.view-h;
+        total: EditState.tiles.length;
+        offset: EditState.offset;
+        view: root.view;
+        scrolled(to) => { EditState.scrolled(to); }
     }
     // The splitter: the pane begins on the next pixel.
     Rectangle {

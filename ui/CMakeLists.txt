@@ -1,7 +1,7 @@
 # The Rust UI (docs/rust-ui.md): built with cargo at the release rust-toolchain.toml pins, as
 # samplepack is, into the build folder; installed as bin/oscairn-ui. A device's build
-# (OSCAIRN_ROLAND_FANTOM0) or any other cross build (an OS image) draws straight to the display (the
-# cargo feature kms); a build for the computer it runs on, a window (desktop). Cargo downloads its crates on the first build,
+# (OSCAIRN_ROLAND_FANTOM0) or any other cross build (an OS image) is for the device's display (the
+# cargo feature kms: a client of the compositor below, or straight on the display); a build for the computer it runs on, a window (desktop). Cargo downloads its crates on the first build,
 # unless OSCAIRN_UI_VENDOR names a folder holding them (the device bundle's oscairn-ui-crates).
 set(OSCAIRN_UI_VENDOR "" CACHE PATH "A cargo directory source with every crate ui/Cargo.lock names; cargo then runs offline")
 set(ui_dir "${CMAKE_BINARY_DIR}/ui-cargo")
@@ -63,6 +63,17 @@ add_custom_target(oscairn_ui ALL
     COMMENT "cargo build oscairn-ui"
     VERBATIM COMMAND_EXPAND_LISTS)
 install(PROGRAMS "${ui_binary}" DESTINATION bin)
+# The device's Wayland compositor (compositor/), which starts the UI on an image: Linux's display and input only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (OSCAIRN_ROLAND_FANTOM0 OR CMAKE_CROSSCOMPILING))
+    get_filename_component(compositor_dir "${ui_binary}" DIRECTORY)
+    add_custom_target(oscairn_compositor ALL
+        COMMAND ${CMAKE_COMMAND} -E env ${ui_env} ${SAMPLEPACK_CARGO} build --release --locked ${ui_options} --target-dir "${ui_dir}"
+        BYPRODUCTS "${compositor_dir}/oscairn-compositor"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/compositor"
+        COMMENT "cargo build oscairn-compositor"
+        VERBATIM COMMAND_EXPAND_LISTS)
+    install(PROGRAMS "${compositor_dir}/oscairn-compositor" DESTINATION bin)
+endif()
 # Its tests: headless (the software renderer into a buffer, no window), a fake engine on a
 # socket, and the real engine with no audio device when this build has it.
 set(ui_test_env "")

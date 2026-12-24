@@ -61,10 +61,11 @@ pub fn from_key(text: &str) -> Option<Action> {
 }
 
 /// The panel's navigation as the engine counts it (`controllers.get`'s `navigation`): totals since
-/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`). The first read sets
-/// the baseline; each later one gives the actions since the last, and the steps (DEC and INC) apart, for `take_steps`.
+/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`). The first read sets
+/// the baseline; each later one gives the actions since the last, and the steps (DEC and INC) and the presses of a button
+/// that opens the app switcher apart, for `take_steps` and `take_apps`.
 #[derive(Default)]
-pub struct Totals(Option<HashMap<String, i64>>, i32);
+pub struct Totals(Option<HashMap<String, i64>>, i32, bool);
 
 impl Totals {
     pub fn read(&mut self, navigation: &Value) -> Vec<Action> {
@@ -81,6 +82,7 @@ impl Totals {
             match what {
                 "move" => actions.push(Action::Move { pane, by: delta.clamp(-1000, 1000) as i32 }),
                 "step" => self.1 = (i64::from(self.1) + delta).clamp(-1000, 1000) as i32,
+                "apps" if delta > 0 => self.2 ^= delta % 2 == 1, // each press opens it or puts it away
                 // A count gone back (an engine started again) is nothing to press.
                 "confirm" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Confirm(pane))),
                 "cancel" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Cancel(pane))),
@@ -100,6 +102,11 @@ impl Totals {
     /// The steps (DEC and INC, negative towards the start) read since the last time, taken.
     pub fn take_steps(&mut self) -> i32 {
         std::mem::take(&mut self.1)
+    }
+
+    /// The app switcher is to be opened, or put away, by the presses read since the last time, taken.
+    pub fn take_apps(&mut self) -> bool {
+        std::mem::take(&mut self.2)
     }
 
     /// A new connection's first read is a baseline again (the engine may have started again).
@@ -228,6 +235,12 @@ mod tests {
         t.forget();
         assert!(t.read(&json!({"move": 99})).is_empty());
         assert!(t.read(&json!(null)).is_empty());
+        // The app switcher's button: each press opens it or puts it away, and a count gone back is no press.
+        t.forget();
+        assert!(t.read(&json!({"apps": 5})).is_empty() && !t.take_apps(), "a baseline");
+        assert!(t.read(&json!({"apps": 6})).is_empty() && t.take_apps() && !t.take_apps(), "taken once");
+        assert!(t.read(&json!({"apps": 8})).is_empty() && !t.take_apps(), "opened and put away between two reads");
+        assert!(t.read(&json!({"apps": 1})).is_empty() && !t.take_apps());
         // DEC and INC: their own total, apart from the moves.
         t.forget();
         assert!(t.read(&json!({"move": 99, "step": 5})).is_empty() && t.take_steps() == 0, "a baseline");

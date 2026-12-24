@@ -11,7 +11,7 @@
 use super::super::assignments::{press_control, valid_physical_control};
 use super::super::{functions_from, pedals_from, DeviceRule, InputKind, Lane, NoteZone, PartInput, Send, Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS};
 use super::super::{
-    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, Curve, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
+    Assignment, AssignmentKind, AssignmentOverride, ChangeKind, LaneState, Launch, Macro, MacroTarget, MusicalKey, OffMode, Part, PartSource, PartState, Scene,
     SceneCurve, Session, TargetKind, Wire, WireKind, WireMix, WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES,
 };
 use super::super::budget::Sharing;
@@ -450,13 +450,11 @@ fn reach_splits(chain: &[u32], splits: &[Split], reached: &mut BTreeSet<u32>) ->
 fn bus_of(parts: &[Part], id: u32) -> Result<&Part, String> {
     parts.iter().find(|p| p.id == id && p.input.kind == InputKind::Bus).ok_or_else(|| bad("unknown bus"))
 }
-/// read's checks of the controls' targets, linear in them: a loop ("controls loop"), else a lane's control with a table
-/// curve at or below it.
+/// read's checks of the controls' targets, linear in them: a loop ("controls loop"), else too many paths.
 fn control_graph(macros: &[Macro]) -> Option<&'static str> {
     let at: BTreeMap<u32, usize> = macros.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
     let below: Vec<Vec<usize>> =
         macros.iter().map(|m| m.targets.iter().filter(|t| t.kind == TargetKind::Macro).filter_map(|t| at.get(&t.macro_id).copied()).collect()).collect();
-    let mut tabled: Vec<bool> = macros.iter().map(|m| m.targets.iter().any(|t| t.curve == Curve::Table)).collect();
     let mut state = vec![0u8; macros.len()]; // 0 not reached, 1 on the walk's path, 2 done
     let mut path: Vec<(usize, usize)> = Vec::new();
     for root in 0..macros.len() {
@@ -483,18 +481,11 @@ fn control_graph(macros: &[Macro]) -> Option<&'static str> {
                 continue;
             }
             // Every control below is done: no loop through it.
-            let any = below.get(i).is_some_and(|b| b.iter().any(|&j| tabled.get(j) == Some(&true)));
-            if let Some(t) = tabled.get_mut(i) {
-                *t |= any;
-            }
             if let Some(s) = state.get_mut(i) {
                 *s = 2;
             }
             path.pop();
         }
-    }
-    if macros.iter().zip(&tabled).any(|(m, &t)| m.source_node != 0 && t) {
-        return Some("a control a plugin's lane drives has a table curve below it");
     }
     (super::super::controls::control_paths(macros) > super::super::controls::CONTROL_VISITS).then_some("a control reaches other controls by more than 4096 paths")
 }
@@ -3132,9 +3123,9 @@ impl Session {
             out.next_macro = out.next_macro.max(mc.id + 1);
             out.macros.push(mc);
         }
-        // The controls must not loop, and a lane's control carries no table curve below it (Session::flattenControls): one
-        // depth-first walk over the controls each targets, each control and target once, so a hostile document's many
-        // paths through the same controls take no longer than its targets (a walk of every path is exponential).
+        // The controls must not loop: one depth-first walk over the controls each targets, each control and target
+        // once, so a hostile document's many paths through the same controls take no longer than its targets (a walk
+        // of every path is exponential).
         if let Some(refused) = control_graph(&out.macros) {
             return Err(bad(refused));
         }

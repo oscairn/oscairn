@@ -134,6 +134,8 @@ pub enum Request {
     /// A change; its refusal is said.
     Set,
     Gesture,
+    /// assignments.takeUp of this plugin (its node): what the panel plays of it by default becomes the Performance's (#287).
+    TakeUp(u64),
     /// params.text for this parameter and value.
     Text(u32, u64),
     /// controllers.view: the page shown, for the screen knobs.
@@ -237,6 +239,8 @@ pub fn after(module: &str, n: usize) -> String {
 }
 
 pub struct Screen {
+    /// The part the plugin is in (`set_part`); 0: none known.
+    part: u32,
     shared: bool,
     ui: slint::Weak<Shell>,
     node: u64,
@@ -439,6 +443,7 @@ impl Screen {
     fn new_detached() -> Screen {
         Screen {
             ui: slint::Weak::default(),
+            part: 0,
             shared: false,
             node: 0,
             name: String::new(),
@@ -1347,6 +1352,11 @@ impl Screen {
         self.shared = shared;
     }
 
+    /// The part the plugin is in, whose panel mapping the bar's Take up takes (0: none, no such action).
+    pub fn set_part(&mut self, part: u32) {
+        self.part = part;
+    }
+
     /// params.list's answer: the pages, and the values of the first.
     fn listed(&mut self, list: &Value) {
         self.chosen_generation = self.chosen_generation.wrapping_add(1);
@@ -1416,7 +1426,9 @@ impl Screen {
                 self.show();
                 return true;
             }
-            (Request::Set | Request::List, Err(e)) if e.code != 0 => {
+            (Request::TakeUp(node), _) if node != self.node => {} // another plugin's page by now
+            (Request::TakeUp(_), Ok(r)) => self.message = crate::panel::took_up(&r),
+            (Request::Set | Request::List | Request::TakeUp(_), Err(e)) if e.code != 0 => {
                 self.message = crate::client::refusal(&e);
                 self.show();
                 return true;
@@ -2504,6 +2516,10 @@ impl Screen {
         if !self.layouts.is_empty() && !self.local {
             tools.push(crate::topbar::Tool { on: self.generated, ..crate::topbar::Tool::new("Generated editor") });
         }
+        // The panel's mapping of this plugin, kept for the Performance with the page closed (#287).
+        if self.part != 0 && !self.local {
+            tools.push(crate::topbar::Tool::new("Take up"));
+        }
         tools
     }
 
@@ -2511,6 +2527,10 @@ impl Screen {
     pub fn tool(&mut self, i: usize) -> Outcome {
         if self.search_shown() && i == 0 {
             return self.search_tap();
+        }
+        if self.part != 0 && !self.local && i + 1 == self.bar_tools().len() {
+            self.out.push((Request::TakeUp(self.node), "assignments.takeUp", json!({"part": self.part, "node": self.node})));
+            return Outcome::Stay;
         }
         self.toggle_view();
         Outcome::Stay

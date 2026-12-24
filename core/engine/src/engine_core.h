@@ -199,7 +199,7 @@ typedef struct oscairn_audio oscairn_audio;
  * (parameter-target lanes, MIDI taps, listeners), the parts' harmonies. */
 typedef struct oscairn_run oscairn_run;
 /* Graph::ControlCurve and ControlTarget, field for field (the path's curves, from the control down). */
-typedef struct { uint8_t kind; double start, end, shift, low, high, exponent; } oscairn_curve;
+typedef struct { uint8_t kind; double start, end, shift, low, high, exponent; const double* points; uint32_t point_count; } oscairn_curve; /* points: a Table's, copied by run_new */
 typedef struct { const oscairn_curve* path; uint32_t count; double origin; bool modulate; } oscairn_control;
 /* A part's harmony (Graph::setHarmonies): its keys' ledger and zones, whether its input's notes
  * play into it, the key and scale, and the last harmony sent (the caller's, kept across plans). */

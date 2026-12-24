@@ -147,12 +147,17 @@ impl AudioEngine {
             work(engine);
             each(engine);
         };
-        control_loop.run(done, Duration::from_millis(5), || turn(Self::play_controls), || turn(Self::service));
+        control_loop.run(done, Duration::from_millis(5), || turn(Self::play_controls), || turn(Self::tick));
     }
 
     fn play_controls(&mut self) {
         self.moves.play(&mut self.session);
         self.session.take_controller_midi();
+    }
+
+    fn tick(&mut self) {
+        self.service();
+        oscairn_engine_core::run_window_events(-1, 0); // the window of a plugin placed in this process; a worker runs its own
     }
 
     /// `AudioEngine::service`, each tick: the device, the Session's own work, the MIDI ports, the status and the controllers.

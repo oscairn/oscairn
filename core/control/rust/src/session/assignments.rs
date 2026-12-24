@@ -979,9 +979,15 @@ impl Session {
     }
 
     /// Session::takeUp: what a part's plugins' parameters are by default, made the Performance's own (stacked)
-    /// assignments; the number added.
-    pub fn take_up(&mut self, part: u32) -> Result<u32, String> {
-        let own = self.nodes_of(part)?;
+    /// assignments; the number added. With `node`, that plugin's parameters only.
+    pub fn take_up(&mut self, part: u32, node: Option<u32>) -> Result<u32, String> {
+        let mut own = self.nodes_of(part)?;
+        if let Some(node) = node {
+            if !own.contains(&node) {
+                return Err("the node is not in this part".to_owned());
+            }
+            own = BTreeSet::from([node]);
+        }
         let mut added = 0;
         for r in self.resolved(part, true) {
             if r.control.starts_with("screen:") || !r.function.is_empty() || r.target.kind != AssignmentKind::Parameter || !own.contains(&r.target.node) {

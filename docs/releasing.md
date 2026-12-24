@@ -33,17 +33,20 @@ any other build says it is a development build.
    ```
 
    The tag must be `v` and the version, or the workflow stops.
-3. Run [the Release workflow](../.github/workflows/release.yml) with `publish` on and that tag
+3. The tag starts [the Release workflow](../.github/workflows/release.yml) for every target
    ([below](#run-the-release-workflow)). It builds the tag's own commit, and attaches the files and
    their sums to a **draft** release for the tag (marked a pre-release when the version has a label),
-   with notes generated from the commits since the last release; nothing publishes it.
+   with notes generated from the commits since the last release; nothing publishes it. If a job fails,
+   nothing is attached: run that job again (Re-run failed jobs), and the draft follows.
 4. Download the files from the draft, try them on machines that have never built Oscairn (below),
    edit the notes, and publish the draft by hand.
 
 ## Run the release workflow
 
-The workflow starts by hand only: Actions, Release, Run workflow, from the branch to take the workflow
-file from (or `gh workflow run release.yml --ref <branch> -f targets=... -f publish=false`). Its inputs:
+A pushed tag that starts with `v` and a digit builds everything and publishes to that tag's draft. For a
+test, or for some targets only, start it by hand: Actions, Release, Run workflow, from the branch to take
+the workflow file from (or `gh workflow run release.yml --ref <branch> -f targets=... -f publish=false`).
+Its inputs:
 
 | Input | Meaning |
 | --- | --- |
@@ -72,10 +75,16 @@ fails a job.
 | `macos-arm64` | `macos-15` | `Oscairn-<version>-macos-arm64.dmg` (`tools/release-macos.sh`) | 12.5 min without caches; 6.0 cold with them, 2.1 warm |
 | `linux-arm64` | `ubuntu-24.04-arm` | `oscairn-<version>-linux-arm64.tar.gz` (`tools/release-linux.sh`) | 17.4 min without caches; 15.0 cold, 6.8 warm |
 | `linux-x86_64` | `ubuntu-24.04` | `oscairn-<version>-linux-x86_64.tar.gz` | 16.7 min without caches; 14.0 cold, 5.5 warm |
-| `fantom-0` | `ubuntu-24.04-arm`, or the larger runner the repository variable `OSCAIRN_FANTOM_RUNNER` names | `oscairn-<version>-fantom-0-bundle.tar.gz`, the USB-install bundle ([below](#the-fantom-0-bundle)) | cold: unknown, hours |
+| `fantom-0` | `ubuntu-24.04-arm`, or the larger runner the repository variable `OSCAIRN_FANTOM_RUNNER` names | `oscairn-<version>-fantom-0-bundle.tar.gz`, the USB-install bundle ([below](#the-fantom-0-bundle)); with the update key, [the upgrade build](#a-devices-upgrade-build) | 67 min cold |
 
-Not built yet: Windows, and the OTA upgrade package of the FANTOM-0 (issue 219: its step in the job says
-so and makes no file). The times above are from before the desktop jobs built the DAW plugin.
+Not built yet: Windows. The times above are from before the desktop jobs built the DAW plugin.
+
+**Adding a target.** Its row goes in [`tools/release-plan.py`](../tools/release-plan.py), which makes the job
+matrix, and its name in the workflow's description of `targets`; `tools/test_release_plan.py` (ctest
+`release-plan`) checks the row against the tree. A desktop system also needs `tools/release-<kind>.sh`, which
+leaves its files in `build-release/`, and its file type in the tag check and the sums step (Windows: a row of
+kind `windows`, `tools/release-windows.sh`, `.exe`, and the build tools' step). A device also needs its bundle
+steps, and `device`, its profile's ID, for the upgrade build.
 
 ## The build caches
 
@@ -226,6 +235,10 @@ Buildroot 2026.08.1 in the builder container (`os/docker/Dockerfile`, built on t
 in a folder (`OSCAIRN_OS_VOLUME` as a path, in place of the Docker volume `os/build.sh` uses by default).
 The result is the root filesystem tarball, the one copied to the unit by USB memory and unpacked there.
 
+Not made yet (issue 219; it waits for the owner's release key): the signed update of it. A unit looks at the latest
+release for two assets, `oscairn-fantom-07.release`, one line with the release, and `oscairn-fantom-07.oupdate`
+([RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#installing-one-on-the-fantom)).
+
 What is realistic, and what is not known:
 
 - The maintainer's cold build is "an hour or more" on a many-core Mac; a GitHub runner has four cores, and the
@@ -241,6 +254,28 @@ What is realistic, and what is not known:
   `OSCAIRN_FANTOM_RUNNER` (repository Settings, Variables).
 - The job uses an arm64 runner because the builder container and the bundle have only been built on arm64.
 - Nothing in this job, or in its cache handling, has been run on GitHub yet. The first run is its test.
+
+## A device's upgrade build
+
+A device target makes two files from one build: the install bundle, and the same system as a signed update a
+running device can check and install (the update package of
+[RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md)). The update needs a key: there is no unsigned
+update. The job reads it from the repository secret `OSCAIRN_UPDATE_KEY`, the text of a file made by
+`oscairn-sign key`. Without that secret the job says so and makes the bundle only. With it, the artifact and
+the draft also hold, for the device profile `fantom-07`:
+
+- `oscairn-fantom-07.oupdate`: the update, holding the bundle's tarball as its one file, `system`;
+- `oscairn-fantom-07.release`: the version it holds, as text.
+
+Both are in `SHA256SUMS-fantom-0.txt`. The names have no version, so their address is the same for every
+release. A key that must not be in the repository's secrets signs by hand instead, from the bundle in the draft:
+
+```sh
+oscairn-sign update update.key fantom-07 0.1.0-alpha.1 oscairn-fantom-07.oupdate \
+    system=oscairn-0.1.0-alpha.1-fantom-0-bundle.tar.gz
+echo 0.1.0-alpha.1 > oscairn-fantom-07.release
+gh release upload v0.1.0-alpha.1 oscairn-fantom-07.oupdate oscairn-fantom-07.release
+```
 
 ## A prebuilt base for the bundle
 

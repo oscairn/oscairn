@@ -10,6 +10,10 @@ use super::*;
 pub(super) const ANSWERED: &str = "oscairn.app.answered";
 pub(super) const STOPPED: &str = "oscairn.app.stopped";
 
+/// What the device's compositor says of the apps' surfaces (compositor.rs).
+#[cfg(unix)]
+pub(super) const SURFACES: &str = "oscairn.app.surfaces";
+
 /// The shell's way to the UI thread, shared by the engine's client and the apps' host.
 pub(super) type Post = Arc<std::sync::Mutex<Box<dyn Fn(Event<Request>) + Send>>>;
 
@@ -50,6 +54,33 @@ impl App {
     fn ask_app(&mut self, app: crate::apps::Manifest, _action: &str, _argument: &str, token: u64) {
         let _ = app;
         self.on_library(|l| l.app_answered(token, Err("apps run as programs of their own only on macOS and Linux".into())));
+    }
+
+    /// Whether an app's surface covers this UI: the panel's navigation is the app's.
+    pub(super) fn app_in_front(&self) -> bool {
+        #[cfg(unix)]
+        return self.compositor.front != 0;
+        #[cfg(not(unix))]
+        false
+    }
+
+    /// The compositor's word on which surface is in front and what is open: Home has a tile for each.
+    #[cfg(unix)]
+    pub(super) fn surfaces(&mut self, params: &Value) {
+        self.compositor.front = params["front"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        self.home.set_open(crate::compositor::apps(params));
+        self.tell_bar();
+        self.show_home();
+    }
+
+    /// The top bar's height in the display's pixels: an app's surface starts below it. Told again as a surface comes, as
+    /// the window's scale may not be known before it is shown.
+    #[cfg(unix)]
+    pub(super) fn tell_bar(&mut self) {
+        if let Some(ui) = self.ui() {
+            let bar = ui.global::<crate::Theme>().get_bar_height() * ui.window().scale_factor();
+            self.compositor.bar(bar.ceil() as i32);
+        }
     }
 
     /// An app's answer, to the screen that asked.

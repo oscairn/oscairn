@@ -90,6 +90,10 @@ pub fn app_message(id: &str, version: &str, platform: &str, digest: &str) -> Vec
 pub fn archive_message(manifest: &[u8]) -> Vec<u8> {
     [b"oscairn-archive-1\0".as_slice(), manifest].concat()
 }
+/// A system update's manifest (RFC 0028): apart from a package's, so neither's signature is ever the other's.
+pub fn update_message(manifest: &[u8]) -> Vec<u8> {
+    [b"oscairn-update-1\0".as_slice(), manifest].concat()
+}
 pub fn item_message(content_hash: &str) -> Vec<u8> {
     [b"oscairn-item-1\0".as_slice(), content_hash.as_bytes()].concat()
 }

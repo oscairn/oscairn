@@ -272,7 +272,7 @@ fi
 # they read when an instance is created): refused, with a failure, when a value holds anything
 # but letters, digits and . , : / = @ % + _ - (no quoting is attempted). start-chroot.sh passes
 # no environment on, so they are handed over here.
-rotation=${OSCAIRN_UI_ROTATION:-}
+rotation=${OSCAIRN_UI_ROTATION:-} compositor=${OSCAIRN_COMPOSITOR:-}
 cores=${OSCAIRN_AUDIO_THREAD_CORES:-} budget=${OSCAIRN_WORKER_BUDGET_US:-} extra=${OSCAIRN_WORKER_EXTRA_BLOCK:-} thp=${OSCAIRN_THP:-} latency=${OSCAIRN_CPU_LATENCY:-} spin=${OSCAIRN_WORKER_SPIN_US:-} deadline=${OSCAIRN_WORKER_DEADLINE:-} sharing=${OSCAIRN_SHARING:-} hosts=${OSCAIRN_PLUGIN_HOSTS:-} own=${OSCAIRN_OWN_HOST:-} slack=${OSCAIRN_DEADLINE_SLACK_US:-} rest=${OSCAIRN_WORKER_REST:-} workers=${OSCAIRN_WORKERS:-} ecores=${OSCAIRN_ENGINE_AUDIO_CORES:-} wcores=${OSCAIRN_WORKER_AUDIO_CORES:-}
 # The plugin settings: the caller's, taken before the file is sourced (it would overwrite an
 # exported one), then the file's, the first of a name winning (a shortcut: a value holding a
@@ -288,7 +288,7 @@ if [ -n "$merged" ]; then
 	plug="$(printf '%s\n' "$merged" | tr '\n' ' ')" # unquoted below: no spaces in a value
 fi
 cores=${cores:-${OSCAIRN_AUDIO_THREAD_CORES:-}}
-rotation=${rotation:-${OSCAIRN_UI_ROTATION:-0}}
+rotation=${rotation:-${OSCAIRN_UI_ROTATION:-0}} compositor=${compositor:-${OSCAIRN_COMPOSITOR:-0}}
 # The Rust UI draws the screen: the engine starts alone below, the UI after it.
 rust=""
 [ -z "$alone" ] && [ "${OSCAIRN_HEADLESS:-1}" = 0 ] && [ -n "${OSCAIRN_PROFILE:-}" ] && rust=1
@@ -325,6 +325,19 @@ touch_rule() {
 	command -v udevadm > /dev/null 2>&1 && udevadm control --reload && udevadm trigger --subsystem-match=input --action=change ||
 		say "udevadm did not apply the touch rule: touch is turned once the input devices are added again"
 }
+# The command that runs the Rust UI: straight on the display (Slint's KMS backend), or, with
+# OSCAIRN_COMPOSITOR=1 (the environment, or etc/default/oscairn-engine), in the device's Wayland
+# compositor (docs/rust-ui.md, "The device's compositor"), whose status 69 says it could show
+# nothing: from then on straight on the display. Off by default until it has run on a unit.
+# Unquoted where it is used: no spaces in a value.
+ui_command() {
+	ui="/usr/bin/oscairn-ui --profile $OSCAIRN_PROFILE --socket /run/oscairn/engine.sock"
+	if [ "$compositor" = 1 ]; then
+		echo "env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation $rotation -- $ui"
+	else
+		echo "env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation $ui"
+	fi
+}
 # Runs the Rust UI on the display, and again whenever it ends: after a crash, 1, 2 then 4 seconds later,
 # left ended a fourth time within a minute.
 keep_ui() {
@@ -334,11 +347,14 @@ keep_ui() {
 	ours() { [ ! -e "$state/run/stopped" ] && read -r t < "$state/run/ui.keeper" && [ "$t" = "$token" ]; }
 	while ours; do
 		t0=$(date +%s)
-		"$root/start-chroot.sh" env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="$rotation" \
-			/usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock \
-			< /dev/null >> "$state/log/oscairn-ui.log" 2>&1
+		"$root/start-chroot.sh" $(ui_command) < /dev/null >> "$state/log/oscairn-ui.log" 2>&1
 		status=$?
 		ours || exit 0
+		if [ $status = 69 ] && [ "$compositor" = 1 ]; then
+			compositor=0
+			say "the compositor could show nothing (var/oscairn/log/oscairn-ui.log): the Rust UI straight on the display"
+			continue
+		fi
 		[ $(($(date +%s) - t0)) -lt 60 ] || fails=0
 		fails=$((fails + 1))
 		if [ $fails -gt 3 ]; then
@@ -370,7 +386,7 @@ rust_ui() {
 		splash "before Weston stops, and again once it has ended"
 		say "would run: systemctl stop weston.service (when it is active)"
 		[ -z "$matrix" ] || say "would write $rules/99-oscairn-touch.rules (LIBINPUT_CALIBRATION_MATRIX $matrix) and run udevadm trigger"
-		say "would run: $root/start-chroot.sh env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation /usr/bin/oscairn-ui --profile $OSCAIRN_PROFILE --socket /run/oscairn/engine.sock"
+		say "would run: $root/start-chroot.sh $(ui_command)"
 		return 0
 	fi
 	if command -v systemctl > /dev/null 2>&1 && systemctl is-active --quiet weston.service; then

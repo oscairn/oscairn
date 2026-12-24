@@ -10,6 +10,11 @@ kernel's dummy sound card. Passes when, within the time limit:
 - the session raised the locked-memory limit (RLIMIT_MEMLOCK) to unlimited, for the engine
   and its workers (RFC 0025);
 - the screen shows a picture (Home, RFC 0030; it starts there, so nothing has to move);
+- the UI runs in the device's compositor (docs/rust-ui.md) and hears the keyboard, and a second app can show a surface: another
+  oscairn-ui, started in the guest as a client of the compositor, takes the screen below the UI's top bar,
+  the Super key brings the UI back with the app a tile on Home, and when the app ends its tile goes and the
+  UI is still there (screen-app.png, screen-back.png, screen-ended.png); a second compositor, the display
+  taken, ends with status 69, which has the session run the UI straight on the display;
 - where the image's profile asks for audio cores (IMAGES_DIR/kernel-args has nohz_full=, RFC 0035):
   the kernel was booted with them, the session made an isolated cpuset partition of them, the
   engine and its plugin workers and nothing else are in it, every one of their threads may run
@@ -41,7 +46,7 @@ import subprocess
 import sys
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 import qemu_guest
 
@@ -74,6 +79,50 @@ def screenshot(sock_path, out_dir, name):
     return image
 
 
+def differs(a, b, box):
+    """The share of a box's pixels that two screenshots show differently."""
+    histogram = ImageChops.difference(a.crop(box), b.crop(box)).convert("L").histogram()
+    return sum(histogram[9:]) / sum(histogram)
+
+
+def second_app(guest, sock, out, home):
+    """An app beside the UI: shown below the top bar, left by the Super key, ended. True when all hold."""
+    width, height = home.size
+    # Home's first row of tiles, and the second, where the app's own tile comes.
+    bar, tiles, app_tile = (0, 0, width, height // 20), (0, height // 10, width, height * 29 // 100), (0, height * 30 // 100, width // 5, height // 2)
+
+    def until(name, wanted):
+        for _ in range(30):
+            image = screenshot(sock, out, name)
+            if wanted(differs(home, image, tiles), differs(home, image, app_tile)):
+                return image
+            time.sleep(1)
+        return None
+
+    # A keyboard's key reaches the UI before any app has run: Home's cursor shows, and stays in the pictures compared below.
+    monitor(sock, "sendkey right")
+    keyed = until("screen-key", lambda first, _: first > 0.003)
+    home = keyed or home
+    guest.run("(. /etc/default/oscairn-engine; . /etc/default/oscairn; WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/oscairn SLINT_BACKEND=winit-software "
+              "XKB_CONFIG_ROOT=/usr/share/X11/xkb exec oscairn-ui --profile \"$OSCAIRN_PROFILE\" --socket /run/oscairn/engine.sock) > /tmp/app.log 2>&1 &")
+    app = until("screen-app", lambda first, _: first > 0.02)
+    checks = {"a keyboard's key reaches the UI": keyed is not None, "a second app shows a surface": app is not None,
+              "below the UI's top bar": app is not None and differs(home, app, bar) < 0.1}
+    monitor(sock, "sendkey meta_l")
+    checks["the Super key brings the UI back, the app a tile"] = until("screen-back", lambda first, second: first < 0.02 < second) is not None
+    ended = guest.run("cat /tmp/app.log; kill $!; XDG_RUNTIME_DIR=/tmp oscairn-compositor -- true; echo second $?")
+    checks["the app ended, its tile gone"] = until("screen-ended", lambda first, second: first < 0.02 and second < 0.02) is not None
+    checks["a second compositor says it can show nothing"] = ["second", "69"] in [l.split() for l in ended.splitlines()]
+    facts = guest.run("echo ui $(pidof oscairn-ui | wc -w); echo compositor $(pidof oscairn-compositor | wc -w)")
+    lines = [l.split() for l in facts.splitlines()]
+    checks["the UI and the compositor run on"] = ["ui", "1"] in lines and ["compositor", "1"] in lines
+    for name, ok in checks.items():
+        print(("ok: " if ok else "FAIL: ") + name)
+    if not all(checks.values()):
+        print(ended, facts, sep="\n")
+    return all(checks.values())
+
+
 def cpu_list(text):
     """'0-2,3' as {0, 1, 2, 3}."""
     cpus = set()
@@ -92,7 +141,7 @@ echo "cmdline $(cat /proc/cmdline)"
 echo "partition $(cat $A/cpuset.cpus.partition) $(cat $A/cpuset.cpus.effective)"
 for p in $(cat $A/cgroup.procs); do echo "member $p $(cat /proc/$p/comm)"; done
 for p in $(pidof oscairn-engine oscairn-plugin-worker); do for t in /proc/$p/task/*; do echo "thread $(cat /proc/$p/comm) $(cat $t/comm | tr ' ' _) $(sed 's/.*) //' $t/stat | awk '{print $37, $38, $39}') $(awk '/^Cpus_allowed_list/ {print $2}' $t/status)"; done; done
-for p in $(pidof oscairn-ui); do echo "other $(cat /proc/$p/comm) $(awk '/^Cpus_allowed_list/ {print $2}' /proc/$p/status)"; done
+for p in $(pidof oscairn-ui oscairn-compositor); do echo "other $(cat /proc/$p/comm) $(awk '/^Cpus_allowed_list/ {print $2}' /proc/$p/status)"; done
 for i in /proc/irq/[0-9]*; do echo "irq ${i##*/} $(cat $i/effective_affinity_list 2>/dev/null) $(grep "^ *${i##*/}:" /proc/interrupts | tr -s ' ' | cut -d' ' -f7- | tr ' ' _)"; done
 """
 
@@ -120,7 +169,7 @@ def audio_cores(guest, images, out, headless=False):
     checks["workers' audio threads SCHED_FIFO 70"] = not any(t[0] == "oscairn-plugin-" for t in threads) or any(t[0] == "oscairn-plugin-" and t[3:5] == ["70", "1"] for t in threads)
     others = get("other")
     if not headless:
-        checks["the Rust UI off the audio cores"] = len(others) >= 1 and all(not cpu_list(o[1]) & want for o in others)
+        checks["the Rust UI and the compositor off the audio cores"] = len(others) >= 2 and all(not cpu_list(o[1]) & want for o in others)
     # Per-core interrupts (the timer, and the like) cannot move; every other one must be off.
     on_audio = [i for i in get("irq") if len(i) > 1 and cpu_list(i[1]) & want and "arch_timer" not in i[-1]]
     checks["no movable interrupt on the audio cores"] = not on_audio
@@ -223,17 +272,18 @@ def main():
             guest.login()
             # The Rust UI came up: its process runs, alone (no Oscairn app, no X server), and its log
             # says the display showed its first frame.
-            facts = guest.run("echo ui $(pidof oscairn-ui | wc -w); echo others $(pidof Oscairn Xorg); grep -c 'oscairn-timing: shell first frame' /var/log/oscairn-ui.log")
+            facts = guest.run("echo ui $(pidof oscairn-ui | wc -w); echo compositor $(pidof oscairn-compositor | wc -w); echo others $(pidof Oscairn Xorg); grep -c 'oscairn-timing: shell first frame' /var/log/oscairn-ui.log")
             text = guest.text
             flines = [l.split() for l in facts.splitlines()]
-            ui = ["ui", "1"] in flines and ["others"] in flines and any(len(l) == 1 and l[0].isdigit() and int(l[0]) > 0 for l in flines)
+            ui = ["ui", "1"] in flines and ["compositor", "1"] in flines and ["others"] in flines and any(len(l) == 1 and l[0].isdigit() and int(l[0]) > 0 for l in flines)
             lit = a.convert("L").getextrema()[1] > 64
             audio = "audio output" in text
             exited = "Rust UI exited" in text
             memlock = "oscairn-session: locked memory: unlimited" in text
             print(f"screen {a.size[0]}x{a.size[1]}, has content: {lit}, audio device opened: {audio}, Rust UI exited: {exited}, locked memory unlimited: {memlock}, Rust UI alone and drawn: {ui}")
             cores = audio_cores(guest, args.images, args.out) if "nohz_full=" in qemu_guest.cmdline(args.images) else True
-            result = 0 if lit and audio and memlock and ui and not exited and cores else 1
+            app = second_app(guest, sock, args.out, a)
+            result = 0 if lit and audio and memlock and ui and not exited and cores and app else 1
             print("PASS" if result == 0 else "FAIL")
             if args.record > 0:
                 time.sleep(args.record)

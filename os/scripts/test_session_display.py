@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Runs the session script's own display loop with stand-ins: the UI starts in the compositor, again in it
+after an ordinary end, and straight on the display after the compositor says it could show nothing (69)."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+script = (Path(__file__).resolve().parents[1] / "buildroot/board/common/session/usr/libexec/oscairn-session").read_text()
+loop = script[script.index("export XKB_CONFIG_ROOT="):]
+with tempfile.TemporaryDirectory(prefix="oscairn-session-test-") as temporary:
+    root = Path(temporary)
+    # The compositor ends as an ordinary crash (1), then as unable to show anything (69); the UI on
+    # the display ends once, and its second start stops the session.
+    (root / "oscairn-compositor").write_text(f"""#!/bin/sh
+echo "compositor $XDG_RUNTIME_DIR $*" >> {root}/ran
+[ "$(grep -c ^compositor {root}/ran)" = 1 ] && exit 1
+exit 69
+""")
+    (root / "oscairn-ui").write_text(f"""#!/bin/sh
+echo "direct $SLINT_BACKEND $SLINT_KMS_ROTATION $*" >> {root}/ran
+[ "$(grep -c ^direct {root}/ran)" = 1 ] || kill $PPID
+""")
+    for stand_in in ("oscairn-compositor", "oscairn-ui"):
+        (root / stand_in).chmod(0o755)
+    loop = loop.replace("/usr/bin/", f"{root}/").replace("/var/log/", f"{root}/").replace("> /dev/console", f">> {root}/console")
+    subprocess.run(["/bin/sh", "-c", f'say() {{ echo "$*" >> {root}/console; }}; sleep() {{ :; }}\n' + loop],
+                   env={"PATH": "/usr/bin:/bin", "OSCAIRN_PROFILE": "test", "OSCAIRN_UI_ROTATION": "90"}, timeout=20)
+    ui = "--profile test --socket /run/oscairn/engine.sock"
+    composed = f"compositor /run/oscairn --rotation 90 -- {root}/oscairn-ui {ui}"
+    direct = f"direct linuxkms-software 90 {ui}"
+    ran = (root / "ran").read_text().splitlines()
+    assert ran == [composed, composed, direct, direct], ran
+    assert (root / "console").read_text().count("the compositor could show nothing") == 1
+print("ok: the UI in the compositor, and straight on the display once the compositor can show nothing")

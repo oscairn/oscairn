@@ -287,6 +287,39 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     assert_eq!(at(&ui).2, "Send to Reverb", "the new send chosen");
 }
 
+// A plugin's page takes its panel mapping up to the Performance in one action of the bar (#287), reached by the dial and
+// a press alone; the PART page has none.
+#[test]
+fn part_edit_takes_a_plugins_mapping_up_by_the_dial() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-take-up", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    let place = |ui: &Shell| ui.global::<Bar>().get_actions().iter().position(|a| a.label == "Take up");
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(place(&ui), None, "the PART page is no plugin's");
+    shell::act(Action::Cancel(None));
+    shell::act(Action::Move { pane: None, by: 2 });
+    serve(&mut f, &graph, &mut saw);
+    assert_eq!(at(&ui), s(7, "Part 1 · Keys › Rhodes", "Rhodes", true));
+    assert!(place(&ui).is_some());
+    // The bar's cursor, stepped onto the action, then a press.
+    shell::act(Action::Move { pane: Some(2), by: 1 });
+    for _ in 0..20 {
+        if ui.global::<Bar>().get_actions().iter().any(|a| a.label == "Take up" && a.cursor) {
+            break;
+        }
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
+    shell::act(Action::Confirm(None));
+    serve(&mut f, &graph, &mut saw);
+    let sent: Vec<_> = saw.iter().filter(|(m, _)| m == "assignments.takeUp").map(|(_, p)| p.clone()).collect();
+    assert_eq!(sent, [json!({"part": 10, "node": 1})]);
+    assert_eq!(ui.global::<crate::GridState>().get_message(), "Nothing new to take up", "the answer is said on the page");
+}
+
 // The keyboard's bar (1280x720 at 1.55, 826 across) has no room for the part switcher, Routing, Undo, Redo, Save,
 // Record and Capture even as icons, so by the bar's rule they fold into "More": there the switcher says what it does,
 // and the dial and a touch reach the next part and Routing through it.
@@ -304,10 +337,10 @@ fn part_edit_folded_bar_by_the_dial_and_touch() {
     f.screen.frame();
     assert!(ui.global::<Bar>().get_more(), "folded at the keyboard's size");
     let rows = || -> Vec<(String, bool)> { ui.global::<crate::MenuState>().get_rows().iter().map(|r| (r.label.to_string(), r.cursor)).collect() };
-    // By the dial: Back, then More (the bar's one other stop); a press opens it, Routing is first.
+    // By the dial: Back, the open apps, then More; a press opens it, Routing is first.
     shell::act(Action::Move { pane: Some(2), by: 1 });
     assert!(ui.global::<Bar>().get_back_cursor());
-    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 2 }); // past the open apps
     assert!(ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Confirm(None));
     f.screen.frame();
@@ -352,23 +385,23 @@ fn part_edit_moves_a_plugin_by_the_dial_and_touch() {
     shell::act(Action::Move { pane: None, by: 1 });
     assert_eq!(at(&ui).2, "Chorus");
     assert_eq!(moves_shown(&ui), [("Move up".to_string(), false), ("Move down".into(), true)]);
-    // By the dial at the keyboard's size: the bar (Back, then More), More's Move down; sent, and Chorus kept chosen.
+    // By the dial at the keyboard's size: the bar (Back, the open apps, then More), More's Move down; sent, and Chorus kept chosen.
     f.screen.resize(1280, 720);
     f.screen.set_scale(1.55);
     f.screen.frame();
     f.screen.frame();
     assert!(ui.global::<Bar>().get_more(), "folded at the keyboard's size");
     shell::act(Action::Move { pane: Some(2), by: 1 });
-    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 2 }); // past the open apps
     assert!(ui.global::<Bar>().get_more_cursor());
     shell::act(Action::Confirm(None));
     f.screen.frame();
     let rows = menu_rows(&ui);
-    assert_eq!(rows[..3].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Routing", true), ("Move up", false), ("Move down", true)]);
+    assert_eq!(rows[..4].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Take up", true), ("Routing", true), ("Move up", false), ("Move down", true)]);
     f.screen.frame();
     png(&f.screen, "part-edit-move-fantom-more");
     saw.clear();
-    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 2 }); // past Routing; Move up is greyed
     shell::act(Action::Confirm(None));
     serve(&mut f, &graph, &mut saw);
     assert_eq!(sent(&saw), [("parts.move".to_string(), json!({"part": 10, "from": 0, "to": 1})), ("graph.commit".into(), json!({}))]);
@@ -559,4 +592,118 @@ fn the_probe_opens_part_edit_on_a_plugins_page() {
     shell::probe_edit("org.example.rhodes", None);
     quiet(&mut f, &graph);
     assert_eq!(at(&ui), s(7, "Part 1 · Keys › Rhodes", "Rhodes", false));
+}
+
+/// Part Edit at the keyboard's size on a part with `effects` effects before its instrument, the dial in the column.
+pub(super) fn long_chain(name: &str, effects: usize) -> (Fixture, serde_json::Value) {
+    let mut graph = super::part::part_graph();
+    let nodes = graph["nodes"].as_array_mut().unwrap();
+    nodes.extend((0..effects).map(|i| json!({"id": 100 + i, "name": format!("Effect {i}"), "audioInputs": [{"channels": 2}], "audioOutputs": [{"channels": 2}]})));
+    graph["parts"][0]["chain"] = (0..effects).map(|i| json!(100 + i)).chain([json!(1)]).collect();
+    let mut f = super::bar::play_on_the_shell(name, json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    f.screen.resize(1280, 720);
+    f.screen.set_scale(1.55);
+    quiet(&mut f, &graph);
+    f.screen.ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    quiet(&mut f, &graph);
+    f.screen.frame();
+    shell::act(Action::Cancel(None));
+    settle(&mut f, &graph);
+    (f, graph)
+}
+
+pub(super) fn settle(f: &mut Fixture, graph: &serde_json::Value) {
+    quiet(f, graph);
+    f.screen.frame();
+    quiet(f, graph);
+    f.screen.frame();
+}
+
+// The chain column (the sound block edit screen, #269) scrolls as the shared lists do: the bar shows only when the tiles
+// are taller than the column; the dial keeps the chosen tile whole by the least scroll; a finger drag and the bar scroll
+// by the pixel and choose nothing; a meter's tick leaves a scrolled view where it is; a tap chooses the tile under the
+// finger; the dial brings the chosen tile back.
+#[test]
+fn part_edit_column_scrolls_by_the_dial_a_finger_and_the_bar() {
+    let (mut f, graph) = long_chain("part-edit-scroll", 14);
+    let ui = f.screen.ui.clone_strong();
+    let e = ui.global::<EditState>();
+    let t = ui.global::<crate::Theme>();
+    let n = tiles(&ui).len() as i32;
+    let view = e.get_rows_view();
+    let end = n * 1000 - view;
+    assert!(end > 3000 && end % 1000 != 0, "{n} tiles, well past a view of {view}");
+    let (margin, touch, lane) = (t.get_margin(), t.get_touch(), t.get_scroll_lane());
+    let pitch = touch + t.get_pad_tight();
+    let top = ui.get_content_top() + margin;
+    // The bar's thumb as drawn: its color at the lane's middle, `y` below the column's top.
+    let bar_x = ui.get_edit_column_w() - margin - lane / 2.;
+    let muted = t.get_muted();
+    let thumb_at = |f: &Fixture, y: f32| {
+        let p = f.screen.pixels[((top + y) * 1.55) as usize * f.screen.w + (bar_x * 1.55) as usize];
+        (p.r, p.g, p.b) == (muted.red(), muted.green(), muted.blue())
+    };
+    let foot = view as f32 / 1000. * pitch - t.get_pad_tight() - 4.;
+    assert_eq!(e.get_offset(), 0);
+    assert!(thumb_at(&f, 4.) && !thumb_at(&f, foot), "the thumb is at the top of its track");
+    png(&f.screen, "part-edit-scroll-top");
+
+    // The dial: the least scroll that shows the tile whole, then the end, exactly.
+    let whole = view / 1000;
+    shell::act(Action::Move { pane: None, by: whole });
+    settle(&mut f, &graph);
+    assert_eq!((e.get_chosen(), e.get_offset()), (whole, (whole + 1) * 1000 - view), "scrolled by that tile's overflow");
+    shell::act(Action::Move { pane: None, by: 1000 });
+    settle(&mut f, &graph);
+    assert_eq!((at(&ui).2.as_str(), e.get_offset()), ("+ Add", end), "the last tile whole at the foot");
+    assert!(thumb_at(&f, foot) && !thumb_at(&f, 4.), "the thumb is at the foot");
+    png(&f.screen, "part-edit-scroll-end");
+
+    // A finger drag of three tiles down the column: the view follows it, less the threshold; nothing is chosen.
+    let x = margin + 20.;
+    let went = (3000. - t.get_scroll_drag_threshold() / pitch * 1000.) as i32;
+    super::owner::finger_on(&ui, (x, top + 10.), (x, top + 10. + 3. * pitch), 60);
+    assert!((e.get_offset() - (end - went)).abs() <= 60, "the finger took the view from {end} to {}, want -{went}", e.get_offset());
+    assert_eq!(at(&ui).2, "+ Add", "a drag chooses nothing");
+    // A meter's tick shows the column again, and the graph read again unchanged: the view stays.
+    let held = e.get_offset();
+    assert!(meters(&mut f, &graph, json!([0.5, 0.25])), "the meters run");
+    assert!(e.get_tiles().row_data(0).is_some_and(|t| t.peaks.row_count() == 2), "the tick was drawn");
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+    f.pump();
+    settle(&mut f, &graph);
+    assert_eq!(e.get_offset(), held, "neither moves a view the finger left");
+    // The dial, already on the last tile, brings it back into view.
+    shell::act(Action::Move { pane: None, by: 1 });
+    settle(&mut f, &graph);
+    assert_eq!(e.get_offset(), end);
+
+    // The bar: a tap on the track above the thumb is one view back; the thumb dragged to the top is the first tile.
+    super::owner::finger_on(&ui, (bar_x, top + 2.), (bar_x, top + 2.), 0);
+    assert_eq!(e.get_offset(), (end - view).max(0));
+    let reach = foot * 2.;
+    e.invoke_scrolled(end);
+    super::owner::finger_on(&ui, (bar_x, top + foot), (bar_x, top + foot - reach), 30);
+    assert_eq!((e.get_offset(), at(&ui).2.as_str()), (0, "+ Add"), "the thumb drags to the very top and chooses nothing");
+    // Offsets past either end are held.
+    e.invoke_scrolled(i32::MIN);
+    assert_eq!(e.get_offset(), 0);
+    e.invoke_scrolled(i32::MAX);
+    assert_eq!(e.get_offset(), end);
+
+    // A tap, on a view half a tile down: the tile under the finger; cut at the top, it comes whole into view.
+    e.invoke_scrolled(2500);
+    super::owner::finger_on(&ui, (x, top + 5.), (x, top + 5.), 0);
+    settle(&mut f, &graph);
+    assert_eq!((e.get_chosen(), at(&ui).2.as_str(), e.get_offset()), (2, "Effect 1", 2000));
+    // A tap in the gap between two tiles (the two after the chosen one) is on neither.
+    let gap = top + pitch + touch + t.get_pad_tight() / 2.;
+    super::owner::finger_on(&ui, (x, gap), (x, gap), 0);
+    assert_eq!(e.get_chosen(), 2);
+
+    // A window that grows holds the whole chain: the view is at the top and no bar is drawn.
+    f.screen.resize(1280, 2400);
+    settle(&mut f, &graph);
+    assert_eq!(e.get_offset(), 0);
+    assert!(e.get_rows_view() > n * 1000 && !thumb_at(&f, 4.), "it all fits: no bar");
 }

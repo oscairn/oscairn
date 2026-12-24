@@ -69,6 +69,9 @@ check "and the startup Performance, not the one last open" "echo \"\$out\" | gre
 # turned by the screen's rotation, touch with it.
 out=$(OSCAIRN_UI_ROTATION=90 OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1); status=$?
 check "the engine alone, then the Rust UI" "[ $status = 0 ] && echo \"\$out\" | grep -q 'setsid env oscairn-engine-run --output-device' && echo \"\$out\" | grep -q 'SLINT_KMS_ROTATION=90 /usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock' && ! echo \"\$out\" | grep -q -e /usr/bin/Oscairn -e /usr/bin/Xorg"
+out=$(OSCAIRN_COMPOSITOR=1 OSCAIRN_UI_ROTATION=90 "$bundle/oscairn-fantom-start" --dry-run 2>&1)
+check "OSCAIRN_COMPOSITOR=1: the Rust UI in the compositor" "echo \"\$out\" | grep -q 'XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation 90 -- /usr/bin/oscairn-ui --profile fantom-07 --socket /run/oscairn/engine.sock' && ! echo \"\$out\" | grep -q linuxkms"
+out=$(OSCAIRN_UI_ROTATION=90 OSCAIRN_UDEV_RULES="$bundle/rules" "$bundle/oscairn-fantom-start" --dry-run 2>&1)
 check "and the engine opens the Performance last open" "! echo \"\$out\" | grep -q -- --startup-performance"
 check "and touch turned with it, by a rule at run time" "echo \"\$out\" | grep -q 'would write $bundle/rules/99-oscairn-touch.rules (LIBINPUT_CALIBRATION_MATRIX 0 1 0 -1 0 1)' && [ ! -e \"$bundle/rules\" ]"
 # The splash on the console's frame buffer (stand-ins for fb0, its sysfs geometry and the file).
@@ -506,6 +509,9 @@ case "$*" in
 	mkdir -p "$root/run/oscairn"
 	[ -S "$root/run/oscairn/engine.sock" ] || python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/oscairn/engine.sock"
 	until [ -e "$root/engine-done" ]; do sleep 0.2; done ;;
+*/usr/bin/oscairn-compositor*)
+	echo compositor started >> "$root/ran"
+	exit 69 ;;
 */usr/bin/oscairn-ui*)
 	echo ui started >> "$root/ran"
 	until [ -e "$root/crash" ]; do sleep 0.1; done
@@ -544,6 +550,13 @@ check "the stop puts the kernel's console level back" "grep -q '^7.4.1.7$' '$liv
 out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
 check "a panel holder that cannot hand over is kept, with one warning, and the start goes on" "[ $status = 0 ] && [ \$(grep -c 'WARNING: the panel holder of an earlier build keeps the panel until the next power-on' '$log') = 1 ]"
 check "a failing tickgen reset is logged and the start goes on" "[ $status = 0 ] && grep -q 'oscairn-tickgen-reset failed (status 1); continuing' '$log' && echo \"\$out\" | grep -q 'the Rust UI runs on the display'"
+: > "$bundle/engine-done"; : > "$bundle/crash"
+OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" > /dev/null 2>&1
+rm -f "$bundle/crash" "$bundle/ran" "$bundle/engine-done" "$bundle/reset-fails"
+out=$(OSCAIRN_COMPOSITOR=1 OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
+wait_for 'the Rust UI straight on the display' 20
+i=0; until grep -q 'ui started' "$bundle/ran" || [ $i -ge 20 ]; do sleep 0.5; i=$((i + 1)); done
+check "a compositor that can show nothing: the Rust UI straight on the display, at once" "[ $status = 0 ] && [ \"\$(grep -e compositor -e 'ui started' '$bundle/ran' | tr '\\n' ' ')\" = 'compositor started ui started ' ]"
 : > "$bundle/engine-done"; : > "$bundle/crash"
 OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" > /dev/null 2>&1
 check "start, a UI crash loop, a stop and a start again left the bundle's data folder untouched" "[ \"\$(snap '$data')\" = \"\$before\" ]"

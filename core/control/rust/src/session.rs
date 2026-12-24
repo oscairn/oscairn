@@ -2074,6 +2074,7 @@ impl Session {
         s.ramp_curve.store(curve_number(curve), Relaxed);
         s.ramp_seq.store(seq.wrapping_add(2), Release);
     }
+    /// A stop also ends what note effects hold (stop_note_effects), whether or not the transport was playing.
     pub fn set_playing(&mut self, playing: bool) {
         self.shared.playing.store(playing, SeqCst);
         if !playing {

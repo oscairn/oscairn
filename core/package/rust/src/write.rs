@@ -392,7 +392,11 @@ pub fn write(out: &Path, m: &Manifest, folders: &[PathBuf], key: Option<&Key>) -
 
 /// The text of library.sig: `key`'s signature over the manifest's exact bytes.
 pub fn signature_json(key: &Key, manifest: &[u8]) -> String {
-    let sig = key.sign(&crate::signing::archive_message(manifest));
+    signature_over(key, &crate::signing::archive_message(manifest))
+}
+
+pub(crate) fn signature_over(key: &Key, message: &[u8]) -> String {
+    let sig = key.sign(message);
     Json::Obj(vec![("key", s(&sig.key)), ("signature", s(&sig.signature))]).text() + "\n"
 }
 

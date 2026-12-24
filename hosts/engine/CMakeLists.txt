@@ -165,9 +165,20 @@ if(Python3_Interpreter_FOUND)
         engine_shell_test(reopen-last reopen_last.py)
         engine_shell_test(session rust_session.py)
         engine_shell_test(managed managed.py)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            engine_shell_test(plugin-window plugin_window.py $<TARGET_FILE:kick-clap-fixture-normal>) # as engine-plugin-window below
+            set_tests_properties(engine-shell-plugin-window PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
     endif()
     add_test(NAME engine-managed COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/managed.py" $<TARGET_FILE:oscairn_engine_host>)
     set_tests_properties(engine-managed PROPERTIES TIMEOUT 120)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # A plugin's own window on X11 (RFC 0019 step 4), in a worker and in the engine: opened, clicked, resized and closed
+        # while it plays, on an Xvfb of the test's own; without Xvfb it is skipped, but on CI fails.
+        add_test(NAME engine-plugin-window COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_window.py"
+            $<TARGET_FILE:oscairn_engine_host> $<TARGET_FILE:kick-clap-fixture-normal>)
+        set_tests_properties(engine-plugin-window PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+    endif()
     if(OSCAIRN_CONTROL STREQUAL "rust")
         # The engine on the Rust Session: a Performance saved, loaded and played over its socket, the note heard in a take.
         add_test(NAME engine-rust-session COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/rust_session.py" $<TARGET_FILE:oscairn_engine_host>)

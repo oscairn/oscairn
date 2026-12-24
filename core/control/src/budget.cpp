@@ -569,6 +569,7 @@ namespace oscairn
             // Reserved already: it always opens; opportunistic data in its share goes.
             if(always) { running_.push_back(*std::find_if(alwaysAvailable_.begin(), alwaysAvailable_.end(), same)); running_.back().used = ++useClock_; }
             else { running_.push_back(app); running_.back().used = ++useClock_; }
+            usedNow(app.app);
             evictOpportunistic();
             result.admitted = true; return result;
         }
@@ -604,6 +605,7 @@ namespace oscairn
             }
         }
         running_.push_back(app); running_.back().used = ++useClock_;
+        usedNow(app.app);
         evictOpportunistic();
         result.admitted = true;
         return result;
@@ -612,6 +614,7 @@ namespace oscairn
     void Session::appClosed(const std::string& app)
     {
         std::erase_if(running_, [&](const AppMemory& a) { return a.app == app; }); // its reservation and lock go with it
+        std::erase_if(recent_, [&](const RecentApp& a) { return a.app == app && !a.letGo; }); // one let go stays listed when its process ends
         std::erase_if(ending_, [&](const AppMemory& a) { return a.app == app; }); // and its process has ended (the transport says so)
     }
 
@@ -639,8 +642,17 @@ namespace oscairn
         it->reason = reason; // ended by an empty reason, or with the app
     }
 
+    void Session::usedNow(const std::string& app)
+    {
+        constexpr size_t most = 32;
+        std::erase_if(recent_, [&](const RecentApp& a) { return a.app == app; });
+        recent_.insert(recent_.begin(), {app, false});
+        if(recent_.size() > most) recent_.resize(most);
+    }
+
     void Session::appFront(const std::string& app)
     {
+        usedNow(app);
         for(auto& a : running_) if(a.app == app) a.used = ++useClock_;
     }
 
@@ -660,11 +672,16 @@ namespace oscairn
     void Session::letGoApp(const std::string& app, bool force)
     {
         const auto it = std::find_if(running_.begin(), running_.end(), [&](const AppMemory& a) { return a.app == app; });
-        if(it == running_.end()) throw std::invalid_argument(app + " is not running");
+        if(it == running_.end())
+        {
+            if(std::erase_if(recent_, [&](const RecentApp& a) { return a.app == app; })) return; // the shell's own, or let go before: only listed
+            throw std::invalid_argument(app + " is not running");
+        }
         if(!force && (it->locked || !it->reason.empty())) throw std::invalid_argument(app + " is " + (it->locked ? std::string("locked") : "reserved for " + it->reason) + ": only the player's override lets it go");
         const auto held = *it;
         if(appLetGo_) { appLetGo_(app); ending_.push_back(held); } // told to save, closed and killed in the background: admission counts it gone
         std::erase_if(running_, [&](const AppMemory& a) { return a.app == app; });
+        std::erase_if(recent_, [&](const RecentApp& a) { return a.app == app; });
     }
 
     void Session::waitForAppExit(uint64_t need)
@@ -721,7 +738,10 @@ namespace oscairn
         running_ = before;
         if(go.empty() || !planned.estimate.fits) return; // refused all the same (the CPU): every app stays, the usual refusal says why
         std::string let;
+        auto recent = recent_; // let go for room, not closed by the player: they stay listed, marked
+        for(auto& r : recent) r.letGo = r.letGo || std::ranges::find(go, r.app) != go.end();
         for(const auto& app : go) { letGoApp(app); let += (let.empty() ? "" : ", ") + app; } // each ended before the next: its memory counted until then
+        recent_ = std::move(recent);
         shares = std::move(planned);
         appNotices_.push_back(let + " let go to make room for this Performance");
         waitForAppExit(shares.estimate.memory + recorder_.committedBytes());
@@ -736,7 +756,7 @@ namespace oscairn
         m.committed = committedMemory();
         m.opportunistic = (prepared_ && preparedOpportunistic_ ? preparedMemory() : 0) + preparedMoreMemory() + warmMemory();
         m.available = budget_.available; m.systemAvailable = systemAvailable();
-        m.running = running_; m.alwaysAvailable = alwaysAvailable_; m.shell = shell_;
+        m.running = running_; m.alwaysAvailable = alwaysAvailable_; m.recent = recent_; m.shell = shell_;
         m.nextPrepared = prepared_ != nullptr; m.nextCommitted = prepared_ && !preparedOpportunistic_;
         return m;
     }

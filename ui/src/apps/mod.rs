@@ -543,7 +543,7 @@ mod tests {
             ".spawn()", ".output()", ".status()", "Command::spawn", "Command::output", "Command::status", "Command>::spawn",
             "Command>::output", "Command>::status", "CommandExt::exec", ".exec()", "fork(", "libc::exec", "execv(", "execve(",
             "execvp(", "execl(", "execle(", "execlp(", "posix_spawn", "libc::system(", "UnixStream::connect",
-            "UnixStream::pair", "UnixListener::bind", "UnixDatagram", "io::pipe(", "libc::pipe", "libc::socket",
+            "UnixStream::pair", "UnixListener::bind", "UnixDatagram::pair", "UnixDatagram::bind", "UnixDatagram::unbound", "io::pipe(", "libc::pipe", "libc::socket",
         ];
         let code = line.split("//").next().unwrap_or_default();
         let tight: String = code.chars().filter(|c| !c.is_whitespace()).collect();
@@ -566,10 +566,14 @@ mod tests {
             "libc::posix_spawn(&mut pid, path, null(), null(), argv, envp)",
             "let s = UnixStream::connect(&path)?;",
             "let (r, w) = std::io::pipe()?;",
+            "let (a, b) = UnixDatagram::pair()?;",
+            "let s = UnixDatagram::unbound()?;",
+            "let s = std::os::unix::net::UnixDatagram::bind(&path)?;",
         ] {
             assert!(unguarded(planted), "missed: {planted}");
         }
-        for fine in ["thread::Builder::new().spawn(move || run())", "std::thread::spawn(f)", "self.status(&params)", "// c.spawn() in a comment"] {
+        for fine in ["thread::Builder::new().spawn(move || run())", "std::thread::spawn(f)", "self.status(&params)", "// c.spawn() in a comment",
+            "pub fn inherited() -> Option<UnixDatagram> {"] {
             assert!(!unguarded(fine), "not a start: {fine}");
         }
     }

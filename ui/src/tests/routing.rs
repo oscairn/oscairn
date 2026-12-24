@@ -1541,7 +1541,7 @@ fn icon_only_buttons_have_accessible_labels() {
     let found = buttons(&ui);
     named("collapsed", &found);
     let labels: Vec<String> = found.iter().map(|(_, l)| l.as_deref().unwrap().to_string()).collect();
-    assert!(labels.iter().all(|l| l == "Expand part"), "collapsed: the labels are {labels:?}");
+    assert!(labels.iter().filter(|l| *l != "Open apps").all(|l| l == "Expand part"), "collapsed: the labels are {labels:?}");
     // Expanded: the part's frame offers collapsing it.
     r.tap_chevron(1, at(&ui, "Bass"));
     s.frame();

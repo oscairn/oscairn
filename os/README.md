@@ -33,8 +33,9 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
 - The session (`board/common/session`): at boot, `/etc/init.d/S95oscairn` starts
   `/usr/libexec/oscairn-session`, which raises the locked-memory limit (`RLIMIT_MEMLOCK`) to
   unlimited for the engine and its workers, starts the engine (restarted if it exits) and the
-  Rust UI on the display through KMS, with no X server (restarted if it exits), as the FANTOM
-  bundle's start script does, but with no handover: a screen not yet ported to Rust (the
+  Rust UI in [the device's Wayland compositor](../docs/rust-ui.md#the-devices-compositor), with no X
+  server (restarted if it exits; straight on the display through KMS if the compositor can show nothing),
+  with no handover as the FANTOM bundle has: a screen not yet ported to Rust (the
   Groovebox, Recordings) says in its tile that it is not here. The profile is named in
   `/etc/default/oscairn` (`--profile qemu-aarch64`: the image's
   [device profile](../docs/rfcs/0024-device-profiles.md), which fills the screen with the KICK's
@@ -116,7 +117,8 @@ the working tree: committed files and new files git does not ignore.
 `os/build.sh test` boots the image (4 cores, 2 GB, a 1024 x 600 display) and passes when
 the session reports the Rust UI running, it is alone (no Oscairn app, no X server) and has
 drawn its first frame (`oscairn-timing: shell first frame` in `/var/log/oscairn-ui.log`), the
-engine reports the audio device it opened, and a screenshot shows a picture (Home). Whether sound actually plays is what `os/build.sh record`
+engine reports the audio device it opened, a screenshot shows a picture (Home), and a second app
+started in the guest shows its window below the top bar, with the UI back after it. Whether sound actually plays is what `os/build.sh record`
 checks.
 Results: `build-os/test` (console log and screenshots).
 
@@ -186,7 +188,7 @@ build, so a mismatch fails the build. For each feature, from the profile:
 
 | Feature | Declared by | Declared: the image must have | Not declared: the image must not have |
 | --- | --- | --- | --- |
-| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb` | those options, X.org; DRM, framebuffers; `Oscairn`, `Xorg`, `libX11`, the themes, `oscairn-ui`, any file naming `libX11.so` |
+| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb` | those options, X.org; DRM, framebuffers; `Oscairn`, `Xorg`, `libX11`, the themes, `oscairn-ui`, `oscairn-compositor`, any file naming `libX11.so` |
 | Touch | a screen's `touch` | `CONFIG_INPUT_TOUCHSCREEN` | the same |
 | Bluetooth | `bluetooth` (RFC 0036) | `BR2_PACKAGE_OSCAIRN_BLUETOOTH` (not built yet), `CONFIG_BT` | BlueZ, BlueALSA; `CONFIG_BT`; `bluetoothd`, BlueALSA's files, `libbluetooth`, Bluetooth firmware, any file naming `libbluetooth.so` |
 | Wi-Fi | `network.wifi` | `CONFIG_CFG80211` | `wpa_supplicant`, iwd, hostapd, iw, wireless tools, the regulatory database; `cfg80211`, `mac80211`; their files and Wi-Fi firmware |
@@ -194,7 +196,7 @@ build, so a mismatch fails the build. For each feature, from the profile:
 | Battery | `power.battery` | `CONFIG_POWER_SUPPLY` | any `CONFIG_BATTERY_*` or `CONFIG_CHARGER_*` |
 | USB device | `midi.usbDevice` | `BR2_PACKAGE_OSCAIRN_USB_GADGET`; the gadget with configfs MIDI and UAC2 | that option; `CONFIG_USB_GADGET` |
 | USB host | `midi.usbHost` | `CONFIG_USB`, USB audio and MIDI | `CONFIG_USB` |
-| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-key-held`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-fantom-start`, `-stop` and `-boot` (all from `devices/roland-fantom0/`) |
+| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-key-held`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
 | Camera | `camera` (none yet) | `CONFIG_MEDIA_SUPPORT` | the media subsystem, libcamera, libv4l |
 
 At build time it reads Buildroot's `.config`, the kernel's resolved `.config` and the target

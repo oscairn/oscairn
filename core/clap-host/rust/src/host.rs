@@ -1726,8 +1726,23 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
     Ok(())
 }
 
-/// Embedded where the host has windows of its own (macOS, Cocoa; Windows, Win32), else floating where the plugin floats one. The main
-/// thread's, a live plugin.
+/// The APIs a plugin may float its own window with here, the best first: on Linux X11, and Wayland in a Wayland session
+/// (first where it has no X server).
+fn floating_apis(x11: bool, wayland: bool) -> &'static [&'static CStr] {
+    if cfg!(target_os = "macos") {
+        &[CLAP_WINDOW_API_COCOA]
+    } else if cfg!(windows) {
+        &[CLAP_WINDOW_API_WIN32]
+    } else {
+        match (x11, wayland) {
+            (_, false) => &[CLAP_WINDOW_API_X11],
+            (true, true) => &[CLAP_WINDOW_API_X11, CLAP_WINDOW_API_WAYLAND],
+            (false, true) => &[CLAP_WINDOW_API_WAYLAND, CLAP_WINDOW_API_X11],
+        }
+    }
+}
+/// Embedded where the host has windows of its own (Cocoa on macOS, Win32 on Windows, X11 on Linux), else floating where the
+/// plugin floats one. The main thread's, a live plugin.
 fn find_gui(s: H) {
     s.gui.set(ext(&s, CLAP_EXT_GUI));
     s.gui_api.set(null());
@@ -1741,17 +1756,11 @@ fn find_gui(s: H) {
     let api = window::api();
     // SAFETY: the API name is static, NUL-terminated.
     let window: Option<&CStr> = (!api.is_null()).then(|| unsafe { CStr::from_ptr(api) });
-    let platform = if cfg!(target_os = "macos") {
-        CLAP_WINDOW_API_COCOA
-    } else if cfg!(windows) {
-        CLAP_WINDOW_API_WIN32
-    } else {
-        CLAP_WINDOW_API_X11
-    };
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     if let Some(api) = window.filter(|api| g.get_size.is_some() && g.set_parent.is_some() && p.call(g.is_api_supported, (api.as_ptr(), false))) {
         s.gui_api.set(api.as_ptr());
-    } else if p.call(g.is_api_supported, (platform.as_ptr(), true)) {
-        s.gui_api.set(platform.as_ptr());
+    } else if let Some(api) = floating_apis(set("DISPLAY"), set("WAYLAND_DISPLAY")).iter().find(|api| p.call(g.is_api_supported, (api.as_ptr(), true))) {
+        s.gui_api.set(api.as_ptr());
         s.gui_floating.set(true);
     }
 }
@@ -1798,9 +1807,11 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
         }
         s.gui_created.store(true, SeqCst);
         if !s.gui_floating.get() {
-            #[cfg(windows)] // physical pixels (gui.h): the plugin is told the scale before it says its size
-            if let Some(set) = g.set_scale {
-                p.call(set, (window::scale(),));
+            // Told before it says its size, which is in physical pixels on Windows and X11 (gui.h).
+            if let Some(scale) = window::scale() {
+                if let Some(set) = g.set_scale {
+                    p.call(set, (scale,)); // false: the plugin asks the system itself
+                }
             }
             let (mut width, mut height) = (0, 0);
             if !p.call(g.get_size, (&mut width, &mut height)) || width == 0 || height == 0 {
@@ -1818,7 +1829,8 @@ pub fn show_gui(s: H, title: &CStr) -> R<()> {
             let window = unsafe { window::create(title.as_ptr(), width, height, resizable, calls) };
             if window.is_null() {
                 destroy_gui(s);
-                return Err("Cannot create a window for the plugin".into());
+                let why = if cfg!(target_os = "linux") { "No display to open the plugin's window on" } else { "Cannot create a window for the plugin" };
+                return Err(why.into());
             }
             s.window.set(window);
             // SAFETY: the host's own window (each window call below says the same).
@@ -2536,11 +2548,15 @@ pub fn service(s: H) {
         fail(&s, e);
     }
 }
-fn service_inner(s: H) -> R<()> {
-    let p = s.live();
-    if s.callback.swap(false, SeqCst) {
-        p.on_main_thread();
+/// A plugin's timers and descriptors (on Linux its window's events arrive by them) and its window's requests: what an open
+/// window needs often. A plugin worker runs these by itself between the engine's requests. The main thread's.
+pub fn service_window(s: H) {
+    if main(&s) && !s.plugin.get().is_null() && s.gui_created.load(SeqCst) {
+        service_events(s);
     }
+}
+fn service_events(s: H) {
+    let p = s.live();
     let now = Instant::now();
     // Callbacks may register and unregister timers and fds, so iterate copies.
     let timers = s.timers.with(|t| t.clone());
@@ -2583,6 +2599,13 @@ fn service_inner(s: H) -> R<()> {
         }
     }
     service_gui(s);
+}
+fn service_inner(s: H) -> R<()> {
+    let p = s.live();
+    if s.callback.swap(false, SeqCst) {
+        p.on_main_thread();
+    }
+    service_events(s);
     let flags = s.rescan.swap(0, SeqCst);
     let restart = s.restart.swap(false, SeqCst);
     if restart || flags & CLAP_PARAM_RESCAN_ALL != 0 || (flags & CLAP_PARAM_RESCAN_INFO != 0 && !read_parameter_info(s)) {
@@ -3392,6 +3415,18 @@ pub fn refusal(s: &Host, bytes: u64) -> String {
     refuse(s, bytes)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod gui_tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_floats_its_window_where_the_session_can_show_it() {
+        assert_eq!(floating_apis(true, false), [CLAP_WINDOW_API_X11]);
+        assert_eq!(floating_apis(false, false), [CLAP_WINDOW_API_X11]);
+        assert_eq!(floating_apis(true, true), [CLAP_WINDOW_API_X11, CLAP_WINDOW_API_WAYLAND]);
+        assert_eq!(floating_apis(false, true), [CLAP_WINDOW_API_WAYLAND, CLAP_WINDOW_API_X11]);
+    }
+}
 #[cfg(test)]
 mod asset_reference_tests {
     use super::*;

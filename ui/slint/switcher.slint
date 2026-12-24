@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The app switcher (src/switcher.rs, #274): the apps opened, the one used last first, as a list over the screen. An app
+// in memory is a normal row; one let go for memory is dimmed and says so; a busy one shows its reason as a chip with a
+// dot, a locked one a padlock. A row's own press opens the app, its buttons lock it (an app the engine runs) and close
+// it, and the last row closes every app that is neither locked nor busy. The cursor is on a row, or on one of its buttons.
+
+import { Theme, Section, Button, Cursor } from "theme.slint";
+import { ScrollBar } from "part.slint";
+
+export struct AppRow {
+    name: string,
+    line: string, // what it is doing, in words
+    icon: int, // home.rs's APPS' icons; 5 an app of another maker, 6 none (Clear all)
+    chip: string, // why it is busy; empty: it is not
+    locked: bool,
+    dimmed: bool, // let go for memory
+    lock: bool, // it can be locked: the row has the button
+    close: bool, // the row has the Close button
+    can-close: bool, // not locked
+    enabled: bool,
+    cursor: int, // -1 none, 0 the row, 1 Lock, 2 Close
+}
+
+export global SwitcherState {
+    in property <bool> open;
+    in property <[AppRow]> rows; // those near the view, from `first`
+    in property <bool> empty; // the engine answered that no app is open
+    in property <int> total;
+    in property <int> first;
+    in property <int> shift; // thousandths of a row the view is past `first`
+    in-out property <int> rows-view: 1000; // the view's height in the same, set by the component
+    callback tapped(int, int); // a row of `rows`, and its stop: 0 the row, 1 Lock, 2 Close
+    callback scrolled(int); // the view's offset, in thousandths of a row
+    callback resized();
+    callback close();
+}
+
+component Entry inherits Section {
+    in property <AppRow> data;
+    callback tapped(int);
+    callback drag-move(length);
+    callback drag-end();
+    property <length> press-y: 0px;
+    property <bool> armed: false;
+    property <bool> dragging: false;
+    property <length> button-h: Theme.touch - Theme.pad-tight;
+    property <length> close-x: self.width - Theme.pad-tight - Theme.compact-width;
+    property <length> lock-x: root.close-x - Theme.pad-tight - Theme.compact-width;
+    // Where the words end: at the row's first button, or its edge.
+    property <length> end: (root.data.lock ? root.lock-x : root.data.close ? root.close-x : self.width) - Theme.pad;
+    property <length> chip-w: root.data.chip == "" ? 0px : min(chip-measure.preferred-width + Theme.small + 2 * Theme.pad-narrow, (root.end - text-x) / 2);
+    property <length> text-x: root.data.icon == 6 ? Theme.pad : Theme.icon + 2 * Theme.pad;
+    fill: Theme.surface;
+    opacity: root.data.enabled ? 1 : Theme.disabled;
+    // A finger's drag scrolls the list, a press and a release in place is a tap: as a menu's row.
+    TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.press-y = self.absolute-position.y + self.mouse-y;
+                root.armed = true;
+                root.dragging = false;
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                if (root.armed && !root.dragging && e.kind == PointerEventKind.up) {
+                    root.tapped(0);
+                }
+                root.armed = false;
+                root.dragging = false;
+                root.drag-end();
+            }
+        }
+        moved => {
+            let dy = self.absolute-position.y + self.mouse-y - root.press-y;
+            if (root.armed && !root.dragging && (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold)) {
+                root.dragging = true;
+            }
+            if (root.dragging) {
+                root.drag-move(dy);
+            }
+        }
+    }
+    property <[image]> icons: [
+        @image-url("../../hosts/standalone/icons/piano.svg"),
+        @image-url("../../hosts/standalone/icons/library-big.svg"),
+        @image-url("../../hosts/standalone/icons/list-music.svg"),
+        @image-url("../../hosts/standalone/icons/audio-lines.svg"),
+        @image-url("../../hosts/standalone/icons/settings.svg"),
+        @image-url("../../hosts/standalone/icons/layers.svg"),
+    ];
+    if root.data.icon < 6: Image {
+        x: Theme.pad;
+        width: Theme.icon;
+        height: Theme.icon;
+        source: root.icons[root.data.icon];
+        colorize: root.data.dimmed ? Theme.muted.with-alpha(Theme.disabled) : Theme.accent;
+    }
+    VerticalLayout {
+        x: root.text-x;
+        width: root.end - self.x - (root.chip-w > 0px ? root.chip-w + Theme.pad : 0px);
+        alignment: center;
+        Text {
+            text: root.data.name;
+            color: root.data.dimmed ? Theme.muted : Theme.text;
+            font-size: Theme.body;
+            font-weight: root.data.dimmed ? 400 : 700;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            spacing: Theme.pad-tight;
+            alignment: stretch;
+            if root.data.locked: Image {
+                width: Theme.small;
+                height: Theme.small;
+                source: @image-url("../../hosts/standalone/icons/lock.svg");
+                colorize: Theme.accent;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.data.line;
+                color: Theme.muted;
+                font-size: Theme.small;
+                overflow: elide;
+            }
+        }
+    }
+    chip-measure := Text {
+        visible: false;
+        text: root.data.chip;
+        font-size: Theme.small;
+    }
+    // Why it is busy: a steady dot and the reason.
+    if root.chip-w > 0px: Rectangle {
+        x: root.end - root.chip-w;
+        y: (parent.height - self.height) / 2;
+        width: root.chip-w;
+        height: Theme.small + 2 * Theme.pad-tight;
+        border-radius: Theme.scaled-radius(self.height);
+        background: Theme.wash-color;
+        Rectangle {
+            x: Theme.pad-narrow;
+            width: Theme.small / 2;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+        }
+        Text {
+            x: Theme.pad-narrow + Theme.small;
+            width: parent.width - self.x - Theme.pad-narrow;
+            text: root.data.chip;
+            color: Theme.text;
+            font-size: Theme.small;
+            overflow: elide;
+        }
+    }
+    if root.data.lock: Button {
+        x: root.lock-x;
+        y: (parent.height - self.height) / 2;
+        width: Theme.compact-width;
+        height: root.button-h;
+        text: root.data.locked ? "Unlock" : "Lock";
+        clicked => { root.tapped(1); }
+        Cursor {
+            shown: root.data.cursor == 1;
+            always: true;
+            corner: Theme.button-radius(parent.height);
+        }
+    }
+    if root.data.close: Button {
+        x: root.close-x;
+        y: (parent.height - self.height) / 2;
+        width: Theme.compact-width;
+        height: root.button-h;
+        text: "Close";
+        enabled: root.data.can-close;
+        clicked => { root.tapped(2); }
+        Cursor {
+            shown: root.data.cursor == 2;
+            always: true;
+            corner: Theme.button-radius(parent.height);
+        }
+    }
+    Cursor {
+        shown: root.data.cursor == 0;
+        always: true;
+    }
+}
+
+export component Switcher inherits Rectangle {
+    property <length> gap: Theme.gap-between(Theme.gap);
+    property <length> header: Theme.touch;
+    property <length> pitch: Theme.tall-row + gap;
+    property <length> panel-width: min(1.6 * Theme.overlay-width, self.width - 2 * Theme.margin);
+    property <length> available: self.height - 2 * Theme.margin - header - 2 * Theme.pad-tight;
+    // The view: the whole list while it fits, else all the room, the rows scrolled continuously through it.
+    property <length> view-h: max(Theme.tall-row, min(available, SwitcherState.total * pitch - gap));
+    property <int> view: round((view-h + gap) / pitch * 1000);
+    property <bool> long: SwitcherState.total * 1000 > view;
+    property <length> lane: long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
+    property <int> offset: SwitcherState.first * 1000 + SwitcherState.shift;
+    property <bool> dz-on: false;
+    property <int> dz-off0: 0;
+    property <length> dz-y0: 0px;
+    function dz-move(dy: length) {
+        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = root.offset; root.dz-y0 = dy; }
+        let target = max(0, min(SwitcherState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
+        if (target != root.offset) { SwitcherState.scrolled(target); }
+    }
+    changed view => { SwitcherState.rows-view = view; SwitcherState.resized(); }
+    init => { SwitcherState.rows-view = view; SwitcherState.resized(); }
+    background: Theme.scrim;
+    // A tap outside the panel closes it; one inside is the panel's own.
+    TouchArea {
+        clicked => { SwitcherState.close(); }
+    }
+    Section {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.panel-width;
+        height: root.header + root.view-h + 2 * Theme.pad-tight;
+        fill: Theme.raised;
+        TouchArea { }
+        Text {
+            x: Theme.pad;
+            y: 0;
+            width: parent.width - 2 * Theme.pad;
+            height: root.header;
+            text: "Open apps";
+            color: Theme.text;
+            font-size: Theme.body;
+            font-weight: 700;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        if SwitcherState.empty: Text {
+            y: root.header;
+            height: root.view-h;
+            text: "No apps are open";
+            color: Theme.muted;
+            font-size: Theme.body;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            x: Theme.pad-tight;
+            y: root.header;
+            width: parent.width - 2 * Theme.pad-tight - root.lane;
+            height: root.view-h;
+            clip: true;
+            for row[i] in SwitcherState.rows: Entry {
+                y: i * root.pitch - SwitcherState.shift * root.pitch / 1000;
+                width: parent.width;
+                height: Theme.tall-row;
+                data: row;
+                tapped(stop) => { SwitcherState.tapped(i, stop); }
+                drag-move(dy) => { root.dz-move(dy); }
+                drag-end() => { root.dz-on = false; }
+            }
+        }
+        ScrollBar {
+            visible: root.long;
+            x: parent.width - Theme.scroll-lane - Theme.pad-tight;
+            y: root.header;
+            width: Theme.scroll-lane;
+            height: root.view-h;
+            total: SwitcherState.total;
+            offset: root.offset;
+            view: root.view;
+            scrolled(to) => { SwitcherState.scrolled(to); }
+        }
+    }
+}

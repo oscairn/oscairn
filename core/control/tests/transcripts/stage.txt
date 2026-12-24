@@ -1,0 +1,131 @@
+# Stage behaviors (#565): STOP ends what a note effect holds, whether or not the transport was playing, and leaves a held
+# key of a part without one alone; a part's `receive` says whether the sustain pedal reaches it.
+# The Transpose stands in for an arpeggiator holding a latched chord: on CC 123 it releases what it sounds.
+# Recorded from the C++ Session.
+! fixture basic_synth <basic_synth>
+! fixture transpose <transpose>
+! session 48000 512
+> {"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"shift","path":"<transpose>"}}
+< {"jsonrpc":"2.0","id":1,"result":{"node":1}}
+> {"jsonrpc":"2.0","id":2,"method":"graph.add","params":{"name":"synth","path":"<basic_synth>"}}
+< {"jsonrpc":"2.0","id":2,"result":{"node":2}}
+> {"jsonrpc":"2.0","id":3,"method":"parts.add","params":{"name":"Arp"}}
+< {"jsonrpc":"2.0","id":3,"result":{"part":1}}
+> {"jsonrpc":"2.0","id":4,"method":"parts.insert","params":{"part":1,"index":0,"node":"shift"}}
+< {"jsonrpc":"2.0","id":4,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":5,"method":"parts.insert","params":{"part":1,"index":1,"node":"synth"}}
+< {"jsonrpc":"2.0","id":5,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":6,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":6,"result":{"revision":1}}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":60,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"3010a2c19dc77387"}
+# The transport is not playing: a stop still ends the note, which rings out through its release.
+> {"jsonrpc":"2.0","id":7,"method":"transport.set","params":{"playing":false}}
+< {"jsonrpc":"2.0","id":7,"result":{"accepted":true}}
+! render 1 512
+< {"silent":false,"hash":"a8eb595f7e5ec13b"}
+! render 200 512
+< {"silent":false,"hash":"ecd001375cfe3db3"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+# The next key plays through the note effect again; the panel's STOP is the same stop, on the press only.
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":62,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"501708a28f6ad91b"}
+! control stop switch 0
+< {"played":false}
+! render 200 512
+< {"silent":false,"hash":"e05a5d8925f97fcf"}
+! control stop switch 1
+< {"played":true}
+! render 200 512
+< {"silent":false,"hash":"bcace2d06caed24f"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+# A stop while playing does the same.
+> {"jsonrpc":"2.0","id":8,"method":"transport.set","params":{"playing":true}}
+< {"jsonrpc":"2.0","id":8,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":64,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"53fb01df6fc3675f"}
+> {"jsonrpc":"2.0","id":9,"method":"transport.set","params":{"playing":false}}
+< {"jsonrpc":"2.0","id":9,"result":{"accepted":true}}
+! render 200 512
+< {"silent":false,"hash":"5a723cefacc31aeb"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+# A part without a note effect keeps its held key through a stop.
+> {"jsonrpc":"2.0","id":10,"method":"graph.add","params":{"name":"pad","path":"<basic_synth>"}}
+< {"jsonrpc":"2.0","id":10,"result":{"node":3}}
+> {"jsonrpc":"2.0","id":11,"method":"parts.add","params":{"name":"Pad"}}
+< {"jsonrpc":"2.0","id":11,"result":{"part":2}}
+> {"jsonrpc":"2.0","id":12,"method":"parts.insert","params":{"part":2,"index":0,"node":"pad"}}
+< {"jsonrpc":"2.0","id":12,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":13,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":13,"result":{"revision":2}}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":65,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"6ecea8a0fd4d0f7b"}
+> {"jsonrpc":"2.0","id":14,"method":"transport.set","params":{"playing":false}}
+< {"jsonrpc":"2.0","id":14,"result":{"accepted":true}}
+! render 200 512
+< {"silent":false,"hash":"1fdd198730415b33"}
+! render 1 512
+< {"silent":false,"hash":"1d1e846b02c8c1ff"}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":false,"key":65,"velocity":0}}
+<
+! render 200 512
+< {"silent":false,"hash":"22bed02fafbe9b6f"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+# The sustain pedal per part: with both parts at none, a released key ends under the pedal.
+> {"jsonrpc":"2.0","id":15,"method":"parts.input","params":{"part":1,"input":{"kind":"notes","port":0,"receive":{"sustain":"none"}}}}
+< {"jsonrpc":"2.0","id":15,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":16,"method":"parts.input","params":{"part":2,"input":{"kind":"notes","port":0,"receive":{"sustain":"none"}}}}
+< {"jsonrpc":"2.0","id":16,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":17,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":17,"result":{"revision":3}}
+> {"jsonrpc":"2.0","id":18,"method":"notes.controller","params":{"controller":64,"value":127}}
+< {"jsonrpc":"2.0","id":18,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":67,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"4c7d11ba58d06247"}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":false,"key":67,"velocity":0}}
+<
+! render 200 512
+< {"silent":false,"hash":"f2f9c7518002c58f"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+> {"jsonrpc":"2.0","id":19,"method":"notes.controller","params":{"controller":64,"value":0}}
+< {"jsonrpc":"2.0","id":19,"result":{"accepted":true}}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+# With the Pad taking it again (the default), the Pad alone holds the key until the pedal lifts.
+> {"jsonrpc":"2.0","id":20,"method":"parts.input","params":{"part":2,"input":{"kind":"notes","port":0}}}
+< {"jsonrpc":"2.0","id":20,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":21,"method":"graph.commit"}
+< {"jsonrpc":"2.0","id":21,"result":{"revision":4}}
+> {"jsonrpc":"2.0","id":22,"method":"notes.controller","params":{"controller":64,"value":127}}
+< {"jsonrpc":"2.0","id":22,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":true,"key":69,"velocity":0.8}}
+<
+! render 8 512
+< {"silent":false,"hash":"e118980d63ae3a3f"}
+> {"jsonrpc":"2.0","method":"notes.send","params":{"on":false,"key":69,"velocity":0}}
+<
+! render 200 512
+< {"silent":false,"hash":"067b205388dc54ab"}
+! render 1 512
+< {"silent":false,"hash":"f371b5a6bcb7b45b"}
+> {"jsonrpc":"2.0","id":23,"method":"notes.controller","params":{"controller":64,"value":0}}
+< {"jsonrpc":"2.0","id":23,"result":{"accepted":true}}
+! render 200 512
+< {"silent":false,"hash":"c0b995a57630a38b"}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}

@@ -454,6 +454,8 @@ pub enum Action {
     Confirm,
     Cancel,
     Step,
+    /// Opens the app switcher.
+    Apps,
 }
 
 /// A navigation (physical_controls.h's `Navigation`).
@@ -1123,8 +1125,8 @@ impl PanelMap {
                 let mut nav = Navigation { action: Action::Move, pane: -1, steps: 1 };
                 let action = text(n.member("action"), "a navigate's action")?;
                 require(
-                    action == "move" || action == "confirm" || action == "cancel" || action == "step",
-                    "a navigate's action is move, confirm, cancel or step".into(),
+                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps",
+                    "a navigate's action is move, confirm, cancel, step or apps".into(),
                 )?;
                 nav.action = if action == "move" {
                     Action::Move
@@ -1132,6 +1134,8 @@ impl PanelMap {
                     Action::Confirm
                 } else if action == "step" {
                     Action::Step
+                } else if action == "apps" {
+                    Action::Apps
                 } else {
                     Action::Cancel
                 };

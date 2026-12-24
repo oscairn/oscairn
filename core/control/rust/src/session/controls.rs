@@ -10,7 +10,7 @@
 
 use super::{Part, Session, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
-use oscairn_engine_core::graph::{ControlCurve, ControlTarget, ControlTargets, Graph, Host, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Weak;
 
@@ -102,20 +102,20 @@ pub(super) type Destination = (TargetKind, u32, u32, u32, u32);
 impl MacroTarget {
     /// curveOf: the graph's curve, so a lane through the controls follows the same curves.
     fn curve_of(&self, shift: f64) -> ControlCurve {
-        ControlCurve { kind: self.curve as u8, start: self.start, end: self.end, shift, low: self.low, high: self.high, exponent: self.exponent }
+        ControlCurve {
+            kind: self.curve as u8,
+            start: self.start,
+            end: self.end,
+            shift,
+            low: self.low,
+            high: self.high,
+            exponent: self.exponent,
+            points: self.points.clone(),
+        }
     }
     /// MacroTarget::shape: the curve, 0..1 to 0..1 (a table's to -1..1).
     pub fn shape(&self, value: f64) -> f64 {
-        if self.curve != Curve::Table {
-            return self.curve_of(0.0).shape(value);
-        }
-        // The points evenly over 0..1, linear between: a 7-bit value v of 128 points is point v.
-        let at = value.clamp(0.0, 1.0) * (self.points.len() as f64 - 1.0);
-        let i = (at as usize).min(self.points.len().saturating_sub(2));
-        match (self.points.get(i), self.points.get(i + 1)) {
-            (Some(&a), Some(&b)) => (b - a).mul_add(at - i as f64, a),
-            _ => 0.0, // validCurve keeps two at least
-        }
+        curve_shape(self.curve as u8, self.low, self.high, self.exponent, &self.points, value)
     }
     /// MacroTarget::point: its point in the range, start at 0 and end at 1.
     pub fn point(&self, value: f64) -> f64 {
@@ -276,9 +276,7 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32) -> Cont
             return; // and one on its paths
         }
         for t in &m.targets {
-            // shortcut: Graph::ControlCurve carries no points, so edits refuse a table below a lane's control
-            // (check_control_loops) and one a Sound brings is left to its knob; carry them when a lane needs one.
-            if t.curve == Curve::Table || t.off_in_scene(scene) {
+            if t.off_in_scene(scene) {
                 continue;
             }
             if t.kind == TargetKind::Macro {
@@ -807,27 +805,8 @@ impl Session {
     }
 
     /// Session::checkControlLoops: a lane's events go to its parameters in the same block, after it; one that reaches
-    /// its own plugin, directly or through the graph's connections and other lanes, would loop. Nor does a lane's
-    /// control carry a table curve below it.
+    /// its own plugin, directly or through the graph's connections and other lanes, would loop.
     fn check_control_loops(&self, macros: &[Macro]) -> Result<(), String> {
-        // Each control worked out once, so many paths through the same controls take no longer than their targets.
-        fn table(macros: &[Macro], id: u32, tabled: &mut BTreeMap<u32, bool>) -> bool {
-            if let Some(&known) = tabled.get(&id) {
-                return known;
-            }
-            tabled.insert(id, false); // while being worked out: a loop has none below
-            let any = macros
-                .iter()
-                .filter(|m| m.id == id)
-                .flat_map(|m| &m.targets)
-                .any(|t| t.curve == Curve::Table || (t.kind == TargetKind::Macro && table(macros, t.macro_id, tabled)));
-            tabled.insert(id, any);
-            any
-        }
-        let mut tabled = BTreeMap::new();
-        if macros.iter().any(|m| m.source_node != 0 && table(macros, m.id, &mut tabled)) {
-            return Err("a control a plugin's lane drives cannot have a table curve below it".into());
-        }
         let mut edges: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
         for r in self.graph.audio_routes() {
             edges.entry(r.from.0).or_default().insert(r.to.0);

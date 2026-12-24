@@ -372,10 +372,8 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   whose pedals it takes (its input's `receive`: every device's, the default, none, or those of
   the devices it plays from), at its input, which is its first plugin's, a note effect such as an
   arpeggiator included: a pedal it does not take reaches neither it nor the instrument after it.
-  With several pedals the host is to send the largest value of those the part takes, so a part
-  is held while any of them is down (the note router does this once the engine core's port
-  does; until then each part gets the pedals of the devices its zones hear, the last one moved
-  winning).
+  With several pedals the host sends the largest value of those the part takes, so a part
+  is held while any of them is down.
 - **The transport's stop, for note effects:** a plugin whose notes feed another (an
   arpeggiator, a sequencer) gets, on every press of STOP or `transport.set` with
   `"playing":false`, whether or not the transport was playing, MIDI CC 123 (All Notes Off) on
@@ -554,7 +552,7 @@ every target it has, each with its own range and curve, absolute or relative, su
 other controls on the same parameter ([RFC 0011](rfcs/0011-performance-ui-and-editors.md#the-control-tree)).
 The plugin never knows which. Routing's **Connect lane to...** lists the lanes and draws each
 connection as a control line. A plugin whose only outputs are its lanes, with no audio or note
-port, loads and runs as any node; the Oscairn LFO is one. What the plugin sends, the modes, the
+port, loads and runs as any node; the Oscairn LFO and Motion Sequencer are two. What the plugin sends, the modes, the
 timing and the 512-event limits are on the
 [param-target](https://github.com/oscairn/oscairn-clap/blob/main/docs/param-target.md) page.
 
@@ -910,6 +908,12 @@ generated editor alike, a parameter a physical slider, knob or wheel plays but h
 shows a hollow handle at the control's position beside its value, until the control is moved to the
 value and takes it over: nothing for a plugin to do.
 
+The top bar's "Take up" gives the Performance what the assignable controls play of the plugin by default (its
+roles and the Sound's own mapping, at the panel's current page, row or slider mode), so it goes on working with
+the page closed and stacks with other instances (`assignments.takeUp` with the `node`). What a plugin does for
+it is what it does for the panel: declare the roles of its parameters. A plugin none of whose parameters the
+panel plays at that moment has nothing to take up, and the page says so.
+
 ### Tabs
 
 The pages of a layout are tabs. By default the host places them: along the bottom in Part Edit's pane, and according to the
@@ -1201,15 +1205,23 @@ On the desktop, a plugin with CLAP's GUI extension gets **Open plugin window** o
 selected box in the Part page and in Routing. The window is shown by the process hosting the
 plugin, its worker, not by the app ([RFC 0019](rfcs/0019-adaptive-ui.md#plugin-windows)), so:
 
-- **Embedded is what the host asks for first** (`is_api_supported("cocoa", false)` on macOS).
+- **Embedded is what the host asks for first** (`is_api_supported("cocoa", false)` on macOS,
+  `"x11"` on Linux with a `DISPLAY`, Xwayland's included).
   The host makes a plain window titled with the node and its part ("Odin2 · Lead"), sized from
-  `get_size`, and gives the plugin its content view with `set_parent`. It is resizable when
+  `get_size`, and gives the plugin its content view (on X11 the window) with `set_parent`. On X11
+  a plugin's window with `_XEMBED_INFO` gets XEMBED's messages (embedded, activated, focus). It is resizable when
   `can_resize` says so; a resize goes through `adjust_size` and `set_size`, and
   `request_resize` resizes the window. JUCE-based plugins work this way unchanged.
-- **Floating** is used when the plugin offers only that: the host calls `create(api, true)`,
+- **Floating** is used when the plugin offers only that (on Linux `"x11"`, or `"wayland"` in a
+  Wayland session): the host calls `create(api, true)`,
   `suggest_title` and `show`, and honors `request_show`, `request_hide` and `closed`. There is
   no `set_transient`: the app's window is in another process.
-- **`set_scale` is not called:** on macOS the view works in points and the system scales it.
+- **`set_scale`** is called on X11, before `get_size`, when the desktop gives a scale (`Xft.dpi` in
+  the X resources, 96 being 1); not on macOS, where the view works in points.
+- **Events on Linux come through the host:** the plugin registers its display connection
+  (`clap.posix-fd-support`) or a timer (`clap.timer-support`), which run every 10 ms while the
+  window is open, also between the engine's requests. There, `oscairn.assets` refuses: ask it
+  from `on_main_thread` (`request_callback`).
 - All calls are on the plugin's main thread (the worker's main thread). Requests made from
   another thread are carried out at the host's next main-thread service, within a few
   milliseconds.
@@ -1838,12 +1850,13 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 - **LFO** (`plugins/lfo/lfo.cpp`): a modulator with no audio or note output, a MODULATE lane
   sent every 32 samples or closer at high rates (to 1,357 Hz), a log-scaled rate with value texts
   in Hz, transport sync, and `oscairn.ui` hints.
+- **Motion Sequencer** (`plugins/motion-sequencer`): a modulator in Rust alone, on the [Rust SDK](#the-rust-sdk): a SET lane, the
+  host's beat, and measured curves in the state's body. Built for every target, the devices' too.
 
 ## Known limits
 
-- **The plugin's window** is a window of its own on macOS, beside the app's, never inside it.
-  On Linux and Windows the host makes no windows yet, so only a plugin that floats its own
-  shows one. A plugin placed in the engine's process rather than a worker is unverified.
+- **The plugin's window** is a window of its own beside the app's, never inside it. A plugin placed in the engine's process shows its window there: a menu or a drag that
+  runs its own event loop holds the engine's requests, not its audio, until it ends.
 - **Instant sound switching** for plugins without native sound contexts uses a whole extra
   instance per prepared sound (up to eight), and only for instruments: note input, audio
   output, no audio input, no note output.

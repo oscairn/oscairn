@@ -7,6 +7,8 @@ use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
 use oscairn_clap_host::event::{Event, SysexPool};
+#[cfg(target_os = "linux")]
+use oscairn_clap_host::state;
 use oscairn_clap_sys::{oscairn_effect_resources_t, oscairn_memory_t, oscairn_sound_context_info_t, oscairn_sound_parameter_t};
 use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -475,6 +477,46 @@ impl Node {
         self.ask(&w)
     }
 
+    /// A request that reads the state in `directory`, its last argument. A worker of another user than the engine's reads a
+    /// copy, its group's alone, in a folder it cannot change: what a Performance keeps is closed to it. Under control.
+    fn ask_loaded(&self, mut w: Writer, directory: &[u8]) -> R<Reader> {
+        #[cfg(target_os = "linux")]
+        if self.process().user != 0 {
+            use std::os::unix::fs::{chown, PermissionsExt};
+            struct Lent(std::path::PathBuf);
+            impl Drop for Lent {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
+            let lent = Lent(state::temporary_folder(&std::env::temp_dir()).ok_or("Cannot create state working directory")?);
+            state::copy_bundle(path_of(directory), &lent.0, None).map_err(state_error)?;
+            let shared =
+                chown(&lent.0, None, Some(self.process().user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
+            shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
+            w.str(path_bytes(&lent.0));
+            return self.ask(&w);
+        }
+        w.str(directory);
+        self.ask(&w)
+    }
+    /// A request that saves to `directory`, its last argument. A worker of another user than the engine's saves into its own
+    /// folder, and the engine publishes a copy of what it finds there. Under control.
+    fn ask_saved(&self, mut w: Writer, directory: &[u8]) -> R<()> {
+        #[cfg(target_os = "linux")]
+        if self.process().user != 0 {
+            let bundle = state::Bundle::new(&String::from_utf8_lossy(directory)).map_err(state_error)?;
+            let saved = self.process().records.join("saved");
+            w.str(path_bytes(&saved));
+            let copied = self.ask(&w).and_then(|_| state::copy_bundle(&saved, &bundle.temporary, Some(self.process().user)).map_err(state_error));
+            let _ = std::fs::remove_dir_all(&saved);
+            copied?;
+            return bundle.publish().map_err(state_error);
+        }
+        w.str(directory);
+        self.ask(&w).map(|_| ())
+    }
+
     /// Hands the worker this node's shared block, which it maps, then answers. Under control.
     fn connect(&self) -> R<()> {
         let socket = self.process().socket();
@@ -516,9 +558,7 @@ impl Node {
     pub(super) fn restore(&self) -> R<()> {
         let c = self.ctl();
         if !c.record.as_os_str().is_empty() {
-            let mut w = self.header(if c.snapshot_record { wire::LOAD_SNAPSHOT } else { wire::LOAD_STATE });
-            w.str(path_bytes(&c.record));
-            self.ask(&w)?;
+            self.ask_loaded(self.header(if c.snapshot_record { wire::LOAD_SNAPSHOT } else { wire::LOAD_STATE }), path_bytes(&c.record))?;
         }
         if self.contexts != 0 {
             let present = self.worker_contexts()?;
@@ -543,9 +583,7 @@ impl Node {
             // what their channels select, the instance plays.
             for b in &c.pending_beside {
                 let before: BTreeSet<u32> = self.worker_contexts()?.iter().map(|c| c.id).collect();
-                let mut w = self.header(wire::PREPARE_SNAPSHOT);
-                w.str(&b.directory);
-                if let Err(e) = self.ask(&w) {
+                if let Err(e) = self.ask_loaded(self.header(wire::PREPARE_SNAPSHOT), &b.directory) {
                     eprintln!(
                         "oscairn: {}: a restarted worker left out the sounds prepared beside from {}: {}",
                         String::from_utf8_lossy(&self.id),
@@ -731,22 +769,22 @@ impl Node {
         Ok(self.ctl().params_blob.clone())
     }
     pub fn save_state(&self, directory: &[u8]) -> R<()> {
-        self.request(wire::SAVE_STATE, &Writer(Vec::new()).str(directory).0).map(|_| ())
+        let _lock = self.control_for()?;
+        self.ask_saved(self.header(wire::SAVE_STATE), directory)
     }
     pub fn load_state(&self, directory: &[u8]) -> R<()> {
         let _lock = self.control_for()?;
         // Its declaration stays known: a re-activation's Reserve replaces it, and a load refused before one leaves the plugin
         // as it was (RFC 0025).
-        let mut w = self.header(wire::LOAD_STATE);
-        w.str(directory);
-        self.ask(&w)?;
+        self.ask_loaded(self.header(wire::LOAD_STATE), directory)?;
         self.selections[0].fetch_add(1, Release); // the state holds the values now
         self.value_revision.fetch_add(1, Relaxed);
         self.record(wire::SAVE_STATE);
         self.process().fit_limit(false)
     }
     pub fn save_snapshot(&self, directory: &[u8]) -> R<()> {
-        self.request(wire::SAVE_SNAPSHOT, &Writer(Vec::new()).str(directory).0).map(|_| ())
+        let _lock = self.control_for()?;
+        self.ask_saved(self.header(wire::SAVE_SNAPSHOT), directory)
     }
     /// A preset changes the plugin's state, so the recovery record is saved again.
     pub fn load_preset(&self, uri: &[u8]) -> R<()> {
@@ -762,9 +800,7 @@ impl Node {
     /// Only on a host nothing plays (not yet, or no longer: RFC 0021), so the record can be saved at once.
     pub fn load_snapshot(&self, directory: &[u8]) -> R<()> {
         let _lock = self.control_for()?;
-        let mut w = self.header(wire::LOAD_SNAPSHOT);
-        w.str(directory);
-        self.ask(&w)?;
+        self.ask_loaded(self.header(wire::LOAD_SNAPSHOT), directory)?;
         self.selections[0].fetch_add(1, Release);
         self.value_revision.fetch_add(1, Relaxed);
         if self.contexts != 0 {
@@ -974,8 +1010,8 @@ impl Node {
             return Err(self.process().failure().into());
         }
         let mut w = self.header(wire::SAVE_SOUND);
-        w.u32(worker).str(directory);
-        self.ask(&w).map(|_| ())
+        w.u32(worker);
+        self.ask_saved(w, directory)
     }
     pub fn sound_values(&self, id: u32) -> R<Vec<oscairn_sound_parameter_t>> {
         if !self.saves_sounds {
@@ -1006,11 +1042,7 @@ impl Node {
         let before: BTreeSet<u32> = self.worker_contexts()?.iter().map(|c| c.id).collect();
         // How many sounds the snapshot holds is the plugin's to read: room for every free context until it says.
         let free = self.contexts.wrapping_sub(before.len() as u32);
-        let mut r = self.growing(free, || {
-            let mut w = self.header(wire::PREPARE_SNAPSHOT);
-            w.str(directory);
-            self.ask(&w)
-        })?;
+        let mut r = self.growing(free, || self.ask_loaded(self.header(wire::PREPARE_SNAPSHOT), directory))?;
         self.value_revision.fetch_add(1, Relaxed); // the worker published values after it
         let mut worker = [0u32; 16];
         for id in &mut worker {
@@ -1328,6 +1360,18 @@ impl Node {
 /// The nodes on worker p, under its nodes lock: p read once, as move_to may point this node at another worker meanwhile.
 fn sharing(p: &Process) -> usize {
     lock(&p.nodes).len().max(1)
+}
+#[cfg(target_os = "linux")]
+fn path_of(bytes: &[u8]) -> &std::path::Path {
+    std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes))
+}
+#[cfg(target_os = "linux")]
+fn state_error(e: oscairn_clap_host::Failure) -> Error {
+    if e.kind == oscairn_clap_host::INVALID_ARGUMENT {
+        Error::Invalid(e.message)
+    } else {
+        Error::Runtime(e.message)
+    }
 }
 /// A path's bytes, as std::filesystem::path::string() gives them.
 pub(super) fn path_bytes(p: &std::path::Path) -> &[u8] {

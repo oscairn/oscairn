@@ -32,7 +32,7 @@
 
 use crate::nav::{Action, Cursor};
 use crate::play::{chain_nodes, devices_name, fraction, is_instrument, level_at, note_name};
-use crate::setlist::update;
+use crate::setlist::{update, update_held};
 use crate::{InfoLine, PartState, SettingData, Shell};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -673,7 +673,7 @@ impl Screen {
             .take(shown_rows.len())
             .map(|(i, r)| SettingData { cursor: cursor.at == Some(i), editing: self.editing && self.menu.is_none() && cursor.at == Some(i), ..r })
             .collect();
-        update(&self.rows, shown);
+        update_held(&self.rows, shown, state.get_held() && cursor.limit() > 0);
         let lines = self.info();
         let per = state.get_info_per_view().max(1) as usize;
         self.info_cursor = self.info_cursor.fitted(lines.len(), per, 0);

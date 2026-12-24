@@ -405,6 +405,35 @@ fn the_view_toggle_switches_to_the_generated_editor() {
     assert_eq!(pages(ui), ["Operators"]);
 }
 
+// The bar's Take up (#287): this plugin's panel mapping, by its part and node, and the answer or refusal on the page. A
+// page that knows no part (and the host's own PART page) has no such action.
+#[test]
+fn the_bar_takes_the_plugins_panel_mapping_up() {
+    let mut s = Screen::new();
+    let ui = &s.ui.clone_strong();
+    let mut p = open(&mut s, vec![detailed()]);
+    let message = || ui.global::<crate::GridState>().get_message().to_string();
+    p.set_part(10);
+    assert_eq!(p.bar_tools().iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Generated editor", "Take up"]);
+    p.out.clear();
+    p.tool(1);
+    assert_eq!(std::mem::take(&mut p.out), vec![(Request::TakeUp(2), "assignments.takeUp", json!({"part": 10, "node": 2}))]);
+    assert_eq!(pages(ui), ["Operators"], "the view is not toggled");
+    p.reply(Request::TakeUp(2), Ok(json!({"added": 9})));
+    assert_eq!(message(), "Took up 9 controls");
+    p.reply(Request::TakeUp(7), Ok(json!({"added": 1})));
+    assert_eq!(message(), "Took up 9 controls", "another plugin's answer, come late, says nothing here");
+    let refused = crate::client::Error { code: -32003, message: "the node is not in this part".into(), data: Default::default() };
+    p.reply(Request::TakeUp(2), Err(refused));
+    assert!(message().contains("not in this part"), "{}", message());
+    // The other actions keep their places.
+    p.tool(0);
+    assert!(p.bar_tools()[0].on);
+    p.open_local("PART", &detailed());
+    p.set_part(10);
+    assert!(p.bar_tools().iter().all(|t| t.label != "Take up"));
+}
+
 fn envelope_list() -> serde_json::Value {
     let mut l = list();
     for (k, f) in ["attack", "decay", "sustain", "release"].iter().enumerate() {

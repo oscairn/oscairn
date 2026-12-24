@@ -47,17 +47,32 @@ unsafe extern "C" fn warm_up(t: *mut c_void) {
     }
 }
 /// A worker's asset request answered from the resolver a node was given (Calls::answer's).
-pub type Answer = unsafe extern "C" fn(assets: *mut c_void, request: *const u8, size: usize, keep: unsafe extern "C" fn(*mut c_void, *const u8, usize), to: *mut c_void);
+/// `user`: the one the worker runs as, whose files alone it may make assets of; 0: the engine's own.
+pub type Answer = unsafe extern "C" fn(
+    assets: *mut c_void,
+    user: u32,
+    request: *const u8,
+    size: usize,
+    keep: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    to: *mut c_void,
+);
 static ANSWER: OnceLock<Answer> = OnceLock::new();
 /// The call that answers a worker's asset requests from the resolver given with set_assets (the host's store's: the
 /// C++ AssetResolver's, rust_worker_host.cpp's answer). The process's first holds.
 pub fn set_answer(answer: Answer) {
     let _ = ANSWER.set(answer);
 }
-unsafe extern "C" fn answer(assets: *mut c_void, request: *const u8, size: usize, keep: unsafe extern "C" fn(*mut c_void, *const u8, usize), to: *mut c_void) {
+unsafe extern "C" fn answer(
+    assets: *mut c_void,
+    user: u32,
+    request: *const u8,
+    size: usize,
+    keep: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    to: *mut c_void,
+) {
     match ANSWER.get() {
         // SAFETY: the host's call, given what the worker host gives this one.
-        Some(a) => unsafe { a(assets, request, size, keep, to) },
+        Some(a) => unsafe { a(assets, user, request, size, keep, to) },
         None => {
             let failed = [&[crate::worker::wire::FAILED][..], b"No sound asset store"].concat();
             // SAFETY: the worker host's keep and vector, alive for the call.

@@ -292,12 +292,14 @@ namespace oscairn
 
         /// RFC 0011's control tree, flattened for a lane that drives a control: one curve on the way
         /// from the control to a parameter. Kinds as MacroTarget::Curve (Db: evenly in decibels from
-        /// `low` to `high`; Power: to `exponent`). A value v in 0..1 goes on as clamp(shift + point(v)).
+        /// `low` to `high`; Power: to `exponent`; Table: through `points`, 2 or more spread evenly).
+        /// A value v in 0..1 goes on as clamp(shift + point(v)).
         struct ControlCurve
         {
-            enum class Kind : uint8_t { Linear, Exponential, Logarithmic, SCurve, Db, Power } kind = Kind::Linear;
+            enum class Kind : uint8_t { Linear, Exponential, Logarithmic, SCurve, Db, Power, Table } kind = Kind::Linear;
             double start = 0, end = 1, shift = 0, low = -96, high = 0, exponent = 2;
-            double shape( double x ) const noexcept; // the curve, 0..1 to 0..1
+            std::vector<double> points;
+            double shape( double x ) const noexcept; // the curve, 0..1 to 0..1 (a table's to -1..1)
             double point( double x ) const noexcept { return std::fma( end - start, shape( x ), start ); } // fused by name: the Rust run's mul_add, whatever the compiler does
             double next( double x ) const noexcept { return std::clamp( shift + point( x ), 0.0, 1.0 ); }
             bool operator==( const ControlCurve& ) const = default;

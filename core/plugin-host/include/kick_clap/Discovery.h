@@ -43,6 +43,9 @@ void watchParentPipe();
 // `memory` bytes committed per process, which ends what a plugin started with the helper. False: not done.
 bool confineHelper(uint64_t memory);
 #endif
+// That helper's too, first of all, before it starts a thread or loads a plugin: started as root (Linux, the devices) it
+// becomes a user of its own with no privileges. False, the reason on stderr: it could not, and must end.
+bool dropRoot();
 // Each binary is inspected by a fresh helper process with timeout/crash isolation; one whose
 // library offers preset discovery has its presets indexed by a second helper process with its
 // own timeout (presetTimeoutMilliseconds), so a failed index leaves its plugins listed.

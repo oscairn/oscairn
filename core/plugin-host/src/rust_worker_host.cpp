@@ -58,7 +58,7 @@ namespace oscairn
             Opened(Opened&& o) noexcept : fd(o.fd), name(std::move(o.name)) { o.fd = -1; }
             ~Opened() { if(fd >= 0) ::close(fd); }
         };
-        Opened madeByWorker(const std::string& file)
+        Opened madeByWorker(const std::string& file, [[maybe_unused]] uint32_t user)
         {
             namespace fs = std::filesystem;
             const auto refuse = [&](const char* why) { throw std::runtime_error(std::string(why) + file); };
@@ -109,13 +109,15 @@ namespace oscairn
                     struct stat info{};
                     if(at < 0 || ::fstat(at, &info) != 0 || !S_ISREG(info.st_mode))
                         refuse("a plugin worker may make assets only of plain files (no link, folder or FIFO) in the temporary folder: ");
+                    // Not another worker's, nor one of root's linked in.
+                    if(user && info.st_uid != user) refuse("a plugin worker may make assets only of its own files: ");
                     return opened;
                 }
             refuse("a plugin worker may make assets only of files in the temporary folder: ");
             return opened; // not reached
 #endif
         }
-        void answer(void* assets, const char* request, size_t size, oscairn_worker_keep give, void* to)
+        void answer(void* assets, uint32_t user, const char* request, size_t size, oscairn_worker_keep give, void* to)
         {
             auto* resolver = static_cast<kick::clap::AssetResolver*>(assets);
             const auto kind = request[0];
@@ -135,7 +137,7 @@ namespace oscairn
                 }
                 else if(kind == CreateAsset)
                 {
-                    const auto file = madeByWorker(r.str());
+                    const auto file = madeByWorker(r.str(), user);
                     const auto ref = resolver->createOpened(file.fd, file.name);
                     answer = std::string(1, Done) + Writer().str(ref.library).str(ref.path).str(ref.sha256).data;
                 }

@@ -314,7 +314,7 @@ fn accept_child(listener: Socket, process: Handle, pid: u32, timeout_ms: i64) ->
     }
 }
 /// A worker program started on a connection of its own: the engine's end, and its pid.
-pub fn spawn(program: &str, limit: &str, slot: &str) -> Result<(Socket, Pid), String> {
+pub fn spawn(program: &str, limit: &str, slot: &str, _user: u32, _folder: &std::path::Path) -> Result<(Socket, Pid), String> {
     let fail = |e: String| format!("Cannot start plugin worker {program}: {e}");
     let path = endpoint();
     let address = sys::address(&path).map_err(fail)?;
@@ -362,6 +362,10 @@ pub fn spawn(program: &str, limit: &str, slot: &str) -> Result<(Socket, Pid), St
     Ok((socket, pid))
 }
 
+/// POSIX's worker_user: every worker runs as the engine's user here.
+pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBuf), String> {
+    Ok((0, folder))
+}
 /// SO_RCVTIMEO: a DWORD of milliseconds.
 pub fn receive_timeout(socket: Socket, seconds: i64) {
     let ms = (seconds * 1000) as u32;

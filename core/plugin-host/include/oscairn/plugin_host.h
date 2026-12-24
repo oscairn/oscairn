@@ -460,7 +460,7 @@ namespace oscairn
     // the table a plugin's host in this process calls (clap_host.h's oscairn_clap_assets, whose context is `assets`),
     // handed to `use` for the call, and the call that answers a worker's asset requests from it as this library's worker
     // face does (worker_host.h's answer: a file made only from the temporary folder, read through one descriptor).
-    using AssetAnswer = void (*)(void* assets, const char* request, size_t size, void (*keep)(void* to, const char* bytes, size_t size), void* to);
+    using AssetAnswer = void (*)(void* assets, uint32_t user, const char* request, size_t size, void (*keep)(void* to, const char* bytes, size_t size), void* to);
     void lendAssets(kick::clap::AssetResolver* assets, void (*use)(void* context, const void* table, AssetAnswer answer), void* context);
     // RFC 0005: one plugin's presets, read by the isolated scan helper the placement policy names
     // (its `scan`). The plugin's preset-provider code runs in that helper process (timeout, crash

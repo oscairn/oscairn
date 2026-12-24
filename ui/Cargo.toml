@@ -10,8 +10,9 @@ publish = false
 default = ["desktop"]
 # A window on a computer (winit, with its window reached for the place, the displays and the focus: src/windows.rs).
 desktop = ["slint/backend-winit", "slint/unstable-winit-030"]
-# Straight to a device's display (DRM dumb buffers, else /dev/fb), touch and keys through libinput: no X server.
-kms = ["slint/backend-linuxkms-noseat"]
+# A device's: a client of its compositor (compositor/), and straight to the display (DRM dumb buffers, else /dev/fb),
+# touch and keys through libinput, where that cannot run. SLINT_BACKEND says which, winit-software or linuxkms-software.
+kms = ["slint/backend-winit-wayland", "slint/backend-linuxkms-noseat"]
 # Widgets a plugin ships as .slint files, compiled at run time and drawn in the shell's own tree (RFC 0051: the
 # runtime, src/widgets.rs). Off, a widget's place shows its fallback.
 widgets = ["dep:slint-interpreter", "dep:i-slint-core", "dep:i-slint-compiler"]

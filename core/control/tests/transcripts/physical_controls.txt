@@ -282,8 +282,22 @@
 ! render 4 512
 < {"silent":false,"hash":"70bdb7908b92bd03"}
 # Take-up: a part's default parameters become the Performance's own, once.
+# With a node, that plugin only: the instrument's one control, then the effect's beside it; a node of another part, none
+# at all and a wrong type are refused. The whole part then finds its mapping there already.
+> {"jsonrpc":"2.0","id":170,"method":"assignments.takeUp","params":{"part":1,"node":"room"}}
+< {"jsonrpc":"2.0","id":170,"error":{"code":-32003,"message":"the node is not in this part","data":null}}
+> {"jsonrpc":"2.0","id":171,"method":"assignments.takeUp","params":{"part":1,"node":999}}
+< {"jsonrpc":"2.0","id":171,"error":{"code":-32001,"message":"Unknown node","data":null}}
+> {"jsonrpc":"2.0","id":172,"method":"assignments.takeUp","params":{"part":1,"node":0}}
+< {"jsonrpc":"2.0","id":172,"error":{"code":-32001,"message":"Unknown node","data":null}}
+> {"jsonrpc":"2.0","id":173,"method":"assignments.takeUp","params":{"part":1,"node":null}}
+< {"jsonrpc":"2.0","id":173,"error":{"code":-32602,"message":"Expected a number","data":null}}
+> {"jsonrpc":"2.0","id":174,"method":"assignments.takeUp","params":{"part":1,"node":1}}
+< {"jsonrpc":"2.0","id":174,"result":{"added":1}}
+> {"jsonrpc":"2.0","id":175,"method":"assignments.takeUp","params":{"part":1,"node":"echo"}}
+< {"jsonrpc":"2.0","id":175,"result":{"added":1}}
 > {"jsonrpc":"2.0","id":130,"method":"assignments.takeUp","params":{"part":1}}
-< {"jsonrpc":"2.0","id":130,"result":{"added":2}}
+< {"jsonrpc":"2.0","id":130,"result":{"added":0}}
 > {"jsonrpc":"2.0","id":131,"method":"assignments.takeUp","params":{"part":1}}
 < {"jsonrpc":"2.0","id":131,"result":{"added":0}}
 > {"jsonrpc":"2.0","id":132,"method":"assignments.takeUp","params":{"part":2}}

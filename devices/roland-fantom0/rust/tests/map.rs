@@ -327,6 +327,8 @@ fn cases() -> Vec<Vec<u8>> {
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"move\", \"steps\": 65 } }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"move\", \"steps\": 64 } }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"confirm\", \"steps\": 1 } }"));
+    cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"apps\", \"steps\": 1 } }"));
+    cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"apps\" } }"));
     cases.push(changed(&text, "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023 }", "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023, \"lamp\": 1 }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"lamp\": 1024 }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"lamp\": 1023 }"));

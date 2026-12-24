@@ -51,6 +51,8 @@ pub use worker_host::face::{
     set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker,
 };
 pub use worker_host::{PlacementMode, PlacementPolicy};
+/// The window of a plugin placed in this process, for the engine's main loop each tick; a worker runs its own.
+pub use oscairn_clap_host::run_window_events;
 /// The messages between a worker and its host, for what answers a worker's asset requests (set_answer).
 pub use worker::wire;
 
@@ -254,9 +256,20 @@ pub unsafe extern "C" fn rust_core_route_live(route: *const NoteRoute) -> u32 {
 }
 
 /// Graph::ControlCurve::shape, the one shape the C++ and the Rust both use (math.rs: the same on every platform).
+///
+/// # Safety
+/// `curve` is readable, its `points` holding `point_count` values.
 #[no_mangle]
-pub extern "C" fn rust_core_curve_shape(kind: u8, low: f64, high: f64, exponent: f64, value: f64) -> f64 {
-    graph::ControlCurve { kind, low, high, exponent, ..Default::default() }.shape(value)
+pub unsafe extern "C" fn rust_core_curve_shape(curve: *const oscairn_curve, value: f64) -> f64 {
+    // SAFETY: the caller's contract.
+    let (c, points) = unsafe { (&*curve, slice((*curve).points, (*curve).point_count)) };
+    graph::curve_shape(c.kind, c.low, c.high, c.exponent, points, value)
+}
+/// An oscairn_curve with its points copied.
+fn control_curve(c: &oscairn_curve) -> graph::ControlCurve {
+    // SAFETY: engine_core.h's contract: `points` holds `point_count` values.
+    let points = unsafe { slice(c.points, c.point_count) }.to_vec();
+    graph::ControlCurve { kind: c.kind, start: c.start, end: c.end, shift: c.shift, low: c.low, high: c.high, exponent: c.exponent, points }
 }
 
 /// math.rs's pow and log for the C++ (note_zone.h's velocity curve, parts.cpp's zone intersection, transport.cpp's tempo ramp).
@@ -669,7 +682,10 @@ pub unsafe extern "C" fn rust_core_run_new(
         let taps =
             slice(taps, tap_count).iter().map(|t| Tap { step: t.step, route: route(t.route), zones: *t.zones, ports: t.ports, channel: t.channel }).collect();
         let controls =
-            slice(controls, control_count).iter().map(|c| Control { path: slice(c.path, c.count).to_vec(), origin: c.origin, modulate: c.modulate }).collect();
+            slice(controls, control_count)
+                .iter()
+                .map(|c| Control { path: slice(c.path, c.count).iter().map(control_curve).collect(), origin: c.origin, modulate: c.modulate })
+                .collect();
         let (notes, audio) = (NonNull::new(notes).expect("notes"), NonNull::new(audio).expect("audio"));
         let contexts = |s: usize| slice(steps, count)[s].context_count as usize;
         Box::into_raw(Box::new(Run::new(notes, audio, steps_in, slice(waves, wave_count), parts, taps, controls, contexts)))

@@ -22,9 +22,15 @@ pub const APPS: [App; 5] = [
     App { id: "oscairn.settings", name: "Settings", icon: 4, line: "Audio, controllers, keys" },
 ];
 
+/// The icon of an open app's tile (home.slint's icons).
+pub const OPEN_ICON: i32 = 5;
+
 pub struct Home {
     /// The apps shown, as indexes into APPS.
     pub tiles: Vec<usize>,
+    /// The programs of their own that have a surface open on the device's compositor, each a tile after them: its
+    /// number and title.
+    open: Vec<(u32, String)>,
     pub cursor: Cursor,
     pub columns: usize,
     /// The tiles a view holds (how many rows fit the window, times the columns): the shared scroll bar's
@@ -41,7 +47,33 @@ impl Home {
     /// The apps `offered` names (the profile's; none: a computer's, every one), `columns` across.
     pub fn new(offered: &[String], columns: usize) -> Home {
         let tiles: Vec<usize> = (0..APPS.len()).filter(|&i| offered.is_empty() || offered.iter().any(|o| o == APPS[i].id)).collect();
-        Home { cursor: Cursor::new(tiles.len(), tiles.len().max(1)), tiles, columns: columns.max(1), per_view: usize::MAX, scroll: Cursor::default(), view: 0 }
+        Home { cursor: Cursor::new(tiles.len(), tiles.len().max(1)), tiles, open: vec![], columns: columns.max(1), per_view: usize::MAX, scroll: Cursor::default(), view: 0 }
+    }
+
+    /// The apps open now. The cursor stays on its tile, or on the last when that one went.
+    pub fn set_open(&mut self, open: Vec<(u32, String)>) {
+        self.open = open;
+        self.cursor = self.cursor.fitted(self.count(), self.count(), 0);
+        self.clamp_view();
+    }
+
+    pub fn open(&self) -> &[(u32, String)] {
+        &self.open
+    }
+
+    /// How many tiles there are.
+    pub fn count(&self) -> usize {
+        self.tiles.len() + self.open.len()
+    }
+
+    /// The open app whose tile this is, by its surface's number.
+    pub fn surface(&self, tile: usize) -> Option<u32> {
+        self.open.get(tile.checked_sub(self.tiles.len())?).map(|(id, _)| *id)
+    }
+
+    /// The cursor is on the first app: moving up leaves for the top bar.
+    pub fn at_top(&self) -> bool {
+        self.cursor.at == Some(0)
     }
 
     /// Moves or drops the cursor; the app to open on a confirm.
@@ -63,7 +95,7 @@ impl Home {
     /// `HomeState.total > HomeState.per-view`.)
     #[cfg(test)]
     pub fn long(&self) -> bool {
-        self.tiles.len() > self.per_view.max(self.columns.max(1))
+        self.count() > self.per_view.max(self.columns.max(1))
     }
 
     /// The view's offset from the top, in thousandths of a row of tiles, for the shared scroll bar: 0 when nothing scrolls.
@@ -84,7 +116,7 @@ impl Home {
 
     fn fit(&mut self, follow: bool) {
         let cols = self.columns.max(1);
-        let rows = self.tiles.len().div_ceil(cols);
+        let rows = self.count().div_ceil(cols);
         let per = (self.per_view.max(cols) / cols).max(1);
         let view = if self.view == 0 { per.saturating_mul(crate::nav::UNIT) } else { self.view };
         self.scroll = Cursor { at: self.cursor.at.filter(|_| follow).map(|a| a / cols), ..self.scroll }.fitted(rows, per, view);
@@ -127,6 +159,24 @@ mod tests {
         assert!(h.act(Action::Cancel(None)).is_none() && h.cursor.at.is_none());
         assert_eq!(h.tap(2).unwrap().name, "Setlist");
         assert!(h.tap(9).is_none());
+    }
+
+    #[test]
+    fn open_apps_are_tiles_after_the_profiles() {
+        let mut h = Home::new(&[], 3);
+        h.set_open(vec![(7, "Stepper".into()), (9, "Deck".into())]);
+        assert_eq!((h.count(), h.surface(4), h.surface(5), h.surface(6), h.surface(7)), (7, None, Some(7), Some(9), None));
+        assert!(h.act(Action::End(1)).is_none() && h.act(Action::End(1)).is_none()); // shown, then moved
+        assert_eq!(h.cursor.at, Some(6));
+        assert!(h.act(Action::Confirm(None)).is_none(), "none of the profile's apps");
+        h.set_open(vec![(9, "Deck".into())]);
+        assert_eq!(h.cursor.at.and_then(|at| h.surface(at)), Some(9));
+        h.set_open(vec![]);
+        assert_eq!((h.count(), h.cursor.at), (5, Some(4)));
+        let mut none = Home::new(&["oscairn.unknown".into()], 3);
+        none.set_open(vec![(1, "Only".into())]);
+        assert!(none.act(Action::Move { pane: None, by: 1 }).is_none());
+        assert_eq!(none.cursor.at.and_then(|at| none.surface(at)), Some(1));
     }
 
     #[test]

@@ -132,6 +132,7 @@ namespace
     void lostReply(const char* plugin, const std::filesystem::path& directory)
     {
         const auto state = directory / "slow-state", marker = directory / "slow-once";
+        std::filesystem::permissions(directory, std::filesystem::perms::all); // a root engine's plugins are other users (#648)
         { auto raw = oscairn::loadPlugin(plugin, "org.kick.test.midi", rate, frames); raw->setParameter(gain, .6); raw->service(); raw->saveState(state.string()); }
         setenv("KICK_FIXTURE_SLOW_LOAD_ONCE", marker.c_str(), 1);
         setenv("OSCAIRN_WORKER_REPLY_SECONDS", "3", 1); // short of the 6 s load, with room for ordinary requests under sanitizers

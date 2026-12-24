@@ -571,6 +571,7 @@ namespace oscairn
             *to=uint64_t(integer(field(r,key)));
         auto apps=[](V v,bool state){std::vector<AppMemory> out;for(auto a:array(v))out.push_back({string(field(a,"app")),uint64_t(integer(field(a,"reserve"))),state?string(field(a,"reason")):std::string(),state && boolean(field(a,"locked"))});return out;};
         m.running=apps(field(r,"running"),true);m.alwaysAvailable=apps(field(r,"alwaysAvailable"),false);
+        for(auto a:array(field(r,"recent")))m.recent.push_back({string(field(a,"app")),boolean(field(a,"letGo"))});
         m.nextPrepared=boolean(field(r,"nextPrepared"));m.nextCommitted=boolean(field(r,"nextCommitted"));
         return m;
     }

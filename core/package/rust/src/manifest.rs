@@ -617,12 +617,16 @@ fn item(e: &Value) -> Result<Item> {
 
 /// `library.sig`: at most 4 KiB, one signature over the manifest's exact bytes.
 pub fn read_signature(sig: &[u8], manifest: &[u8]) -> Result<Signature> {
+    read_signature_over(sig, &signing::archive_message(manifest))
+}
+
+pub(crate) fn read_signature_over(sig: &[u8], message: &[u8]) -> Result<Signature> {
     if sig.len() as u64 > MAX_SIGNATURE {
         return Err(refused("its signature is over 4 KiB"));
     }
     let v = crate::json::parse(sig, 2).map_err(|_| refused("its signature is not valid JSON"))?;
     let s = signing::signature_from(&v)?;
-    if !signing::verify(&s, &signing::archive_message(manifest)) {
+    if !signing::verify(&s, message) {
         return Err(refused("its signature does not verify"));
     }
     Ok(s)

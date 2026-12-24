@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The host's own windows, each holding a plugin's embedded editor (CLAP gui, not floating): Cocoa on macOS, through the
-//! Objective-C runtime's C calls; Win32 on Windows; none elsewhere yet, where only a plugin that floats its own window shows
-//! one. All on the main thread.
+//! Objective-C runtime's C calls; Win32 on Windows; X11 on Linux, through libxcb (window/x11.rs); none elsewhere, where
+//! only a plugin that floats its own window shows one. All on the main thread.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::c_void;
+#[cfg(not(target_os = "linux"))]
+use std::ffi::{c_char, c_int};
 
 /// The person closed the window (it has hidden itself; the host destroys the plugin's view later).
 pub type Closing = unsafe extern "C" fn(context: *mut c_void);
@@ -13,7 +15,7 @@ pub type Resized = unsafe extern "C" fn(context: *mut c_void, width: *mut u32, h
 #[cfg(windows)]
 pub type Scaled = unsafe extern "C" fn(context: *mut c_void, scale: f64, width: *mut u32, height: *mut u32);
 /// What a window calls back, each with `context`.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // no windows there
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))] // no windows there
 pub struct Calls {
     pub context: *mut c_void,
     pub closing: Closing,
@@ -22,7 +24,11 @@ pub struct Calls {
     pub scaled: Scaled,
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+#[path = "window/x11.rs"]
+mod platform;
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod platform {
     use super::*;
     pub struct Window;
@@ -30,6 +36,9 @@ mod platform {
         std::ptr::null()
     }
     pub fn start() {}
+    pub fn scale() -> Option<f64> {
+        None
+    }
     pub unsafe fn create(_: *const c_char, _: u32, _: u32, _: bool, _: Calls) -> *mut Window {
         std::ptr::null_mut()
     }
@@ -51,6 +60,7 @@ mod platform {
     use super::*;
     use std::cell::Cell;
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
 
     type Id = *mut c_void;
     type Sel = *const c_void;
@@ -235,6 +245,10 @@ mod platform {
     pub fn api() -> *const c_char {
         c"cocoa".as_ptr()
     }
+    /// None: Cocoa's sizes are in points, whatever the display's scale.
+    pub fn scale() -> Option<f64> {
+        None
+    }
     /// The process's application object, made if it has none (a plugin worker), without a Dock icon.
     pub fn start() {
         if !app().is_null() {
@@ -347,9 +361,9 @@ mod platform {
             send!(app(), "postEvent:atStart:", event, NO; (), Id, Bool);
         }
     }
-    /// For a process with no event loop of its own (a plugin worker) once a plugin window is open: the window events run
-    /// on the main thread for up to `milliseconds`, ending early when `descriptor` can be read. False at once where no
-    /// window was ever made.
+    /// For a process with no event loop of its own (a plugin worker, the engine) once a plugin window is open: the window
+    /// events run on the main thread for up to `milliseconds`, ending early when `descriptor` (-1: none) can be read; 0 runs
+    /// those waiting. False at once where no window was ever made.
     pub fn run_events(descriptor: c_int, milliseconds: c_int) -> bool {
         if app().is_null() {
             return false;
@@ -375,7 +389,9 @@ mod platform {
                 CFFileDescriptorEnableCallBacks(watched, READ_CALLBACK);
             }
             let until = send!(class("NSDate\0"), "dateWithTimeIntervalSinceNow:", f64::from(milliseconds) / 1000.0; Id, f64);
-            while !READABLE.with(Cell::get) && send!(until, "timeIntervalSinceNow"; f64) > 0.0 {
+            // At least one look for an event, and with 0 all those waiting, but for 10 ms at most: the caller has other work.
+            let end = Instant::now() + Duration::from_millis(if milliseconds > 0 { milliseconds as u64 } else { 10 });
+            loop {
                 let event = send!(app(), "nextEventMatchingMask:untilDate:inMode:dequeue:", u64::MAX, until, NSDefaultRunLoopMode, YES;
                     Id, u64, Id, Id, Bool);
                 if event.is_null() {
@@ -383,6 +399,9 @@ mod platform {
                 }
                 if send!(event, "type"; usize) != EVENT_APPLICATION_DEFINED {
                     send!(app(), "sendEvent:", event; (), Id);
+                }
+                if READABLE.with(Cell::get) || Instant::now() >= end {
+                    break;
                 }
             }
             objc_autoreleasePoolPop(pool);
@@ -396,6 +415,7 @@ mod platform {
     use super::*;
     use std::cell::Cell;
     use std::ffi::CStr;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::sync::Once;
     use std::time::{Duration, Instant};
 
@@ -568,15 +588,18 @@ mod platform {
     pub fn api() -> *const c_char {
         c"win32".as_ptr()
     }
+    /// Whether a plugin window was ever asked for here.
+    static STARTED: AtomicBool = AtomicBool::new(false);
     /// This thread's windows, the plugin's within ours among them, drawn in real pixels at each monitor's scale.
     pub fn start() {
+        STARTED.store(true, Relaxed);
         // SAFETY: a plain call: DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2.
         unsafe { SetThreadDpiAwarenessContext(-4) };
     }
     /// The scale a new window opens at (the primary monitor's); WM_DPICHANGED tells of another.
-    pub fn scale() -> f64 {
+    pub fn scale() -> Option<f64> {
         // SAFETY: a plain call.
-        f64::from(unsafe { GetDpiForSystem() }.max(1)) / 96.0
+        Some(f64::from(unsafe { GetDpiForSystem() }.max(1)) / 96.0)
     }
     /// Null when Windows makes no window.
     pub unsafe fn create(title: *const c_char, width: u32, height: u32, resizable: bool, calls: Calls) -> *mut Window {
@@ -663,15 +686,19 @@ mod platform {
             DestroyWindow(w.window);
         }
     }
-    /// For a process with no event loop of its own (a plugin worker) once a plugin window is open: this thread's window
-    /// messages handled, waiting up to `milliseconds` for the first. shortcut: the socket does not end the wait, so with a
+    /// For a process with no event loop of its own (a plugin worker, the engine) once a plugin window is open: this thread's
+    /// window messages handled, waiting up to `milliseconds` for the first; 0 handles those waiting. False at once where no
+    /// window was ever made. shortcut: the socket does not end the wait, so with a
     /// window open a request waits up to `milliseconds`, and all of a drag of the window (Windows runs its own loop until
     /// the button is released); a window thread of its own when that shows.
     pub fn run_events(_: c_int, milliseconds: c_int) -> bool {
+        if !STARTED.load(Relaxed) {
+            return false;
+        }
         // SAFETY: plain calls with our own message. QS_ALLINPUT, MWMO_INPUTAVAILABLE, PM_REMOVE.
         unsafe {
             MsgWaitForMultipleObjectsEx(0, std::ptr::null(), milliseconds.max(0) as u32, 0x04FF, 0x0004);
-            let until = Instant::now() + Duration::from_millis(milliseconds.max(0) as u64); // a flood of messages ends here
+            let until = Instant::now() + Duration::from_millis(if milliseconds > 0 { milliseconds as u64 } else { 10 }); // a flood of messages ends here
             let mut m: Msg = std::mem::zeroed();
             while PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, 1) != 0 {
                 TranslateMessage(&m);

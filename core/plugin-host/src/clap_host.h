@@ -246,6 +246,7 @@ void rust_clap_find_binaries(const char* const* roots, uint32_t count, const cha
 void rust_clap_watch_parent_pipe(void);
 /* confineHelper, on Windows only: the calling helper in a Job Object of its own, `memory` bytes per process; false: not done. */
 bool rust_clap_confine_helper(uint64_t memory);
+bool rust_clap_drop_root(void); /* false: it must end, why on stderr */
 
 /* What the process gives every host (core/clap-host/rust/src/services.rs), each set once, before any plugin loads: its
  * accelerators (null: none; the table kept until after the last plugin is unloaded), and the observer told of each

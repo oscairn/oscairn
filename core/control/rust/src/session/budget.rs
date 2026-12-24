@@ -72,6 +72,14 @@ pub struct AppLaunch {
     pub reason: String,
 }
 
+/// An app the player had in front or that started (`Control::RecentApp`, control.h). `let_go`: a Performance switch let it go
+/// from memory; it stays listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentApp {
+    pub app: String,
+    pub let_go: bool,
+}
+
 /// The memory classes now (`Control::MemoryState`, control.h).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemoryState {
@@ -87,6 +95,8 @@ pub struct MemoryState {
     pub shell: u64,
     pub running: Vec<AppMemory>,
     pub always_available: Vec<AppMemory>,
+    /// The most recent first, at most 32.
+    pub recent: Vec<RecentApp>,
     pub next_prepared: bool,
     pub next_committed: bool,
 }
@@ -282,6 +292,7 @@ pub(super) struct State {
     learning: BTreeMap<u32, Learning>,
     running: Vec<AppMemory>,
     always_available: Vec<AppMemory>,
+    recent: Vec<RecentApp>,
     ending: Vec<AppMemory>,
     use_clock: u64,
     app_let_go: Option<AppLetGoCallback>,
@@ -932,6 +943,7 @@ impl Session {
             let mut entry = always.unwrap_or(app);
             self.budget.use_clock = self.budget.use_clock.saturating_add(1);
             entry.used = self.budget.use_clock;
+            self.used_now(&entry.app);
             self.budget.running.push(entry);
             self.evict_opportunistic();
             return Ok(AppLaunch { admitted: true, ..AppLaunch::default() });
@@ -993,6 +1005,7 @@ impl Session {
         let mut entry = app;
         self.budget.use_clock = self.budget.use_clock.saturating_add(1);
         entry.used = self.budget.use_clock;
+        self.used_now(&entry.app);
         self.budget.running.push(entry);
         self.evict_opportunistic();
         Ok(AppLaunch { admitted: true, ..AppLaunch::default() })
@@ -1002,6 +1015,8 @@ impl Session {
     pub fn app_closed(&mut self, app: &str) {
         self.budget.running.retain(|a| a.app != app);
         self.budget.ending.retain(|a| a.app != app);
+        // One let go stays listed when its process ends.
+        self.budget.recent.retain(|a| a.app != app || a.let_go);
     }
 
     /// `Session::evictable`: running apps not reserved, not locked, not always-available, LRU first.
@@ -1052,8 +1067,17 @@ impl Session {
         Ok(())
     }
 
+    /// `Session::usedNow`: the first of the recent apps.
+    fn used_now(&mut self, app: &str) {
+        const MOST: usize = 32;
+        self.budget.recent.retain(|a| a.app != app);
+        self.budget.recent.insert(0, RecentApp { app: app.to_owned(), let_go: false });
+        self.budget.recent.truncate(MOST);
+    }
+
     /// `Session::appFront`.
     pub fn app_front(&mut self, app: &str) {
+        self.used_now(app);
         for a in &mut self.budget.running {
             if a.app == app {
                 self.budget.use_clock = self.budget.use_clock.saturating_add(1);
@@ -1081,7 +1105,10 @@ impl Session {
     /// `Session::letGoApp`.
     pub fn let_go_app(&mut self, app: &str, force: bool) -> Result<(), String> {
         let Some(held) = self.budget.running.iter().find(|a| a.app == app).cloned() else {
-            return Err(format!("{app} is not running"));
+            // The shell's own, or let go before: only listed.
+            let listed = self.budget.recent.len();
+            self.budget.recent.retain(|a| a.app != app);
+            return if self.budget.recent.len() < listed { Ok(()) } else { Err(format!("{app} is not running")) };
         };
         if !force && (held.locked || !held.reason.is_empty()) {
             let state = if held.locked { "locked".to_owned() } else { format!("reserved for {}", held.reason) };
@@ -1092,6 +1119,7 @@ impl Session {
             self.budget.ending.push(held);
         }
         self.budget.running.retain(|a| a.app != app);
+        self.budget.recent.retain(|a| a.app != app);
         Ok(())
     }
 
@@ -1137,6 +1165,7 @@ impl Session {
             shell: self.budget.shell,
             running: self.budget.running.clone(),
             always_available: self.budget.always_available.clone(),
+            recent: self.budget.recent.clone(),
             next_prepared: self.performance.prepared.is_some(),
             next_committed: self.performance.prepared.is_some() && !self.performance.prepared_opportunistic,
         }
@@ -2495,6 +2524,14 @@ mod tests {
 
         // Bringing 'a' to front makes 'b' LRU in evictable().
         s.app_front("a");
+        let recent = |s: &Session| s.memory_state().recent.into_iter().map(|a| a.app).collect::<Vec<_>>();
+        assert_eq!(recent(&s), ["a", "b", "mixer"], "a refused launch is not listed");
+        // The shell's own app, never running here, is listed and only taken off.
+        s.app_front("shell.library");
+        assert_eq!(recent(&s), ["shell.library", "a", "b", "mixer"]);
+        s.let_go_app("shell.library", false)?;
+        assert!(s.let_go_app("shell.library", false).is_err());
+        assert_eq!(recent(&s), ["a", "b", "mixer"]);
         let ev: Vec<String> = s.evictable().into_iter().map(|x| x.app).collect();
         assert_eq!(ev, vec!["b", "a"]);
 
@@ -2516,10 +2553,20 @@ mod tests {
         s.let_go_app("b", true)?;
         assert_eq!(notified.lock().map(|g| g.clone()).unwrap_or_default(), vec!["b".to_owned()]);
         s.app_ended("b");
+        assert_eq!(recent(&s), ["a", "mixer"]);
         // Unreserve 'a' and close it.
         s.reserve_app("a", "")?;
         s.app_closed("a");
         assert_eq!(s.memory_state().running.len(), 1); // only mixer
+        assert_eq!(recent(&s), ["mixer"]);
+        // One a Performance switch let go stays listed when its process ends.
+        s.budget.recent.push(RecentApp { app: "gone".into(), let_go: true });
+        s.app_closed("gone");
+        assert_eq!(recent(&s), ["mixer", "gone"]);
+        for i in 0..100 {
+            s.app_front(&format!("app{i}"));
+        }
+        assert_eq!((recent(&s).len(), recent(&s).first().map(String::as_str)), (32, Some("app99")), "bounded");
         Ok(())
     }
 

@@ -53,9 +53,10 @@ pub(super) fn assignments(session: &mut Session, method: &str, p: &Value) -> Res
             Ok(ACCEPTED.to_owned())
         }
         "assignments.takeUp" => {
-            fields(p, &["part"])?;
+            fields(p, &["part", "node"])?;
             let part = integer(p.member("part"), u32::MAX)?;
-            Ok(format!(r#"{{"added":{}}}"#, session.take_up(part).map_err(refused)?))
+            let only = p.member("node").map(|v| node(session, Some(v))).transpose()?;
+            Ok(format!(r#"{{"added":{}}}"#, session.take_up(part, only).map_err(refused)?))
         }
         "assignments.controls" => {
             fields(p, &["part"])?;

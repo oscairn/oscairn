@@ -53,6 +53,7 @@ define OSCAIRN_INSTALL_FANTOM0_SCRIPTS
 	$(INSTALL) -D -m 0755 $(@D)/devices/roland-fantom0/bundle/oscairn-fantom-stop $(TARGET_DIR)/oscairn-fantom-stop
 	$(INSTALL) -D -m 0755 $(@D)/devices/roland-fantom0/bundle/oscairn-fantom-boot $(TARGET_DIR)/oscairn-fantom-boot
 	$(INSTALL) -D -m 0755 $(@D)/devices/roland-fantom0/bundle/oscairn-fantom-restart $(TARGET_DIR)/oscairn-fantom-restart
+	$(INSTALL) -D -m 0755 $(@D)/devices/roland-fantom0/bundle/oscairn-fantom-update $(TARGET_DIR)/oscairn-fantom-update
 	mkdir -p $(TARGET_DIR)/usr/share/oscairn
 	python3 $(@D)/devices/roland-fantom0/tools/splash_raw.py $(@D)/branding/splash.png $(TARGET_DIR)/usr/share/oscairn/splash-720x1280.bgrx.gz
 endef
@@ -81,9 +82,10 @@ endif
 
 # The Rust UI (ui/, docs/rust-ui.md), built by cargo at the release above from the crates the
 # oscairn-ui-crates package downloaded (above), offline; linked against the image's libudev, libinput,
-# libxkbcommon and fontconfig. Installed as /usr/bin/oscairn-ui.
+# libxkbcommon, libwayland-client and fontconfig. Installed as /usr/bin/oscairn-ui, with the device's
+# Wayland compositor (ui/compositor) as /usr/bin/oscairn-compositor.
 ifeq ($(BR2_PACKAGE_OSCAIRN_UI),y)
-OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon fontconfig
+OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon wayland fontconfig
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON
 # Widgets a plugin ships in its layout files (RFC 0051), drawn on the device too (+5.7 MB, the owner's gate).
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_WIDGETS=ON

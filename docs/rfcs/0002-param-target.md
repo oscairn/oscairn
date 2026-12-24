@@ -115,7 +115,8 @@ drives: the sequencer's locks use it.
   conversion to CLAP parameter events for the target in the same block.
 - `plugins/step-sequencer`: one lane per track, a lock value per step, sent at the step's sample before
   its note. `plugins/lfo`: one MODULATE (or SET) lane, a point every 32 samples, closer at high rates
-  (at least 16 a cycle, to 1,357 Hz).
+  (at least 16 a cycle, to 1,357 Hz). `plugins/motion-sequencer`: one SET lane, a point at each step and every 32
+  samples while it moves.
 - The host loads a plugin whose only outputs are its lanes (`oscairn.param-target-lanes` with a
   lane): a modulator needs no audio or note output. `plugins/basic-synth` has parameters to lock (Brightness, Level).
 - `oscairn-render --map SRC.LANE=DST.PARAM`.

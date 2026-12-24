@@ -17,6 +17,7 @@ global Columns {
     out property <length> row: round(Theme.small * 1.25 / 1px) * 1px;
     out property <length> meter: 6px; // a meter bar's thickness
     out property <length> icon: Theme.icon; // the Home glyph
+    out property <length> apps: Theme.icon + 2 * Theme.pad-tight; // the open apps' icon, close to Back: more would fold the Setlist's Play into More on the FANTOM's screen
     out property <length> pill: 36px; // the Performance field's height
     out property <length> rec-text: round(Theme.small * 5.4 / 1px) * 1px; // "REC 99:59", fixed so the seconds never move it
     out property <length> action: 36px; // an action button's height
@@ -269,6 +270,9 @@ export global Bar {
     in property <bool> back;
     in property <bool> back-cursor;
     callback back-tapped();
+    // The app switcher (switcher.slint): its icon, on every screen, and the cursor on it.
+    in property <bool> apps-cursor;
+    callback apps-tapped();
     in property <string> performance;
     in property <string> scene;
     in property <string> tempo;
@@ -335,11 +339,11 @@ export component TopBar inherits Rectangle {
     property <length> w-more: n-actions > 0 ? Columns.action : 0px; // the icon button
     property <length> back-w: Bar.back ? back-measure.preferred-width + 2 * Theme.pad-wide : 0px;
     property <length> tempo-width: round(Theme.small * 5.8 / 1px) * 1px;
-    // The items of the line: Home's button, Back, the title (the rest), the actions, the recording mark, the tempo, the meters.
-    property <int> items: (Bar.home-button ? 1 : 0) + (Bar.back ? 1 : 0) + 1 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + (any ? 1 : 0);
+    // The items of the line: Home's button, Back with the open apps, the title (the rest), the actions, the recording mark, the tempo, the meters.
+    property <int> items: (Bar.home-button ? 1 : 0) + 2 + (n-actions > 0 ? 1 : 0) + (Bar.recording ? 1 : 0) + 1 + (any ? 1 : 0);
     // What the name has of the line when the actions take `actions` and the meters `meters`.
     pure function room-for(actions: length, meters: length, rec: length) -> length {
-        return root.width - Theme.margin - Theme.pad - (Bar.home-button ? Theme.touch : 0px) - back-w - actions - rec - tempo-width - meters - (items - 1) * gap;
+        return root.width - Theme.margin - Theme.pad - (Bar.home-button ? Theme.touch : 0px) - back-w - Columns.apps - actions - rec - tempo-width - meters - (items - 1) * gap;
     }
     // The wait's chip: as wide as its words, never more than half the title's room; the title gives it that room.
     property <length> chip-width: Bar.loading == "" ? 0px : min(chip-measure.preferred-width + 2 * Theme.pad-wide, pill.width * 0.5);
@@ -422,9 +426,30 @@ export component TopBar inherits Rectangle {
                 colorize: Theme.text;
             }
         }
-        if Bar.back: ActionButton {
-            data: { label: "Back", enabled: true, cursor: Bar.back-cursor, icon: 0, on: false };
-            clicked => { Bar.back-tapped(); }
+        HorizontalLayout {
+            if Bar.back: ActionButton {
+                data: { label: "Back", enabled: true, cursor: Bar.back-cursor, icon: 0, on: false };
+                clicked => { Bar.back-tapped(); }
+            }
+            TouchArea {
+                width: Columns.apps;
+                accessible-role: button;
+                accessible-label: "Open apps";
+                clicked => { Bar.apps-tapped(); }
+                Image {
+                    width: Columns.icon;
+                    height: Columns.icon;
+                    source: @image-url("../../hosts/standalone/icons/layers.svg");
+                    colorize: Theme.text;
+                }
+                Cursor {
+                    y: (parent.height - self.height) / 2;
+                    height: Columns.action;
+                    corner: Theme.button-radius(self.height);
+                    shown: Bar.apps-cursor;
+                    always: true;
+                }
+            }
         }
         // The title: the path of what is open, as wide as what is left (at least `pill-min`); on Play the
         // Performance's name in a field, where a tap is Save As New.

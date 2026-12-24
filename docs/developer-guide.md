@@ -267,7 +267,7 @@ Programs in `tools/`, and the ones built beside the tests, for plugin work:
 | `oscairn-render` | `build-dev/hosts/oscairn-render` | Render a chain of plugins offline to a WAV |
 | `oscairn-plugin-worker` | `build-dev/core/oscairn-plugin-worker` | The worker process that runs a plugin outside the engine |
 | `oscairn-plugin-check` | `build-dev/core/control/oscairn-plugin-check` | Check a plugin through the library, an archive and the plugin store ([below](#test-before-publishing-a-plugin)) |
-| `oscairn-sign` (`core/package/rust`) | `build-dev/package-cargo/release/oscairn-sign` | Make a signing key, sign a plugin build or an archive, verify an archive, sign and verify a package repository's files ([below](#signing-keys-and-plugin-builds)) |
+| `oscairn-sign` (`core/package/rust`) | `build-dev/package-cargo/release/oscairn-sign` | Make a signing key, sign a plugin build or an archive, verify an archive, sign and verify a package repository's files, make and check a system update ([RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#the-update-package)) ([below](#signing-keys-and-plugin-builds)) |
 | `oscairn-midi-monitor` (`tools/midi-monitor`) | with `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE` | Print what a MIDI controller sends, for writing its profile |
 | `oscairn-engine-timing` (`tools/engine-timing`) | with `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE`; installed beside the engine | `oscairn-engine-timing SOCKET [--seconds N] [--no-reset]`: reset a running engine's timing window (`engine.timing`), wait N seconds (10), and print the device callback's duration and lateness and each worker's block round trips, with their parts (when the engine came for the block, the worker's wake-up, its run and the CPU time its audio thread used in it): p50, p99, p99.9 and the maximum, steady and startup apart, a table of the steady histograms, and the deadline misses and underruns over the interval, with each worker's blocks played late and silenced, the silenced ones not handed over because it was busy, the panics after a miss, its audio thread's page faults and involuntary context switches, and its worst block: the run beside the CPU time of that same block and when it was in the window. The app's engine listens on `engine-*.sock` in `OSCAIRN_RUNTIME_DIR` (by default `$XDG_RUNTIME_DIR/oscairn` on Linux, else `/tmp/oscairn-UID`); a device image's headless engine on `/run/oscairn/engine.sock` |
 | `oscairn-handoff-bench` (`core/engine/rust/src/bench/handoff.rs`) | `build-dev/engine-core-cargo/release/oscairn-handoff-bench`, on Unix | Measure handing audio blocks to worker processes and back |
@@ -647,7 +647,14 @@ where a crash, hang or overrun silences only that plugin, which is restarted. Th
 runs every CLAP plugin in a worker; `oscairn-render` runs
 them in the engine unless `OSCAIRN_PLUGIN_WORKER` names the worker. LV2 plugins always run in
 the engine.
-Workers are not a sandbox: a plugin keeps the user's file and network access. In the engine,
+On the devices, where the engine is root, a worker and the scan helper run as users of their
+own with no privileges. A plugin there can read its bundle and the files the host gives it, and
+has a temporary folder of its own to write to: `HOME` and `TMPDIR` both name it, the `XDG_*_HOME` variables
+are unset, it starts empty and it goes with the worker, so keep nothing there that must last;
+save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote. A
+plugin's bundle or an asset folder that is outside the data folder must be one every user may read.
+Workers are not a sandbox: a plugin keeps its user's file and network access, which on a
+desktop is the person's own. In the engine,
 a native plugin memory fault can kill it. Do not describe the scanner
 or render error checks as a security sandbox. Public APIs are still evolving; pin the
 Oscairn revision you build/test against and state your supported platforms and limits.

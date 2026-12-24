@@ -54,8 +54,9 @@ How (a) works:
   whole on a device), through `[patch.crates-io]`; its README says where it came from and what
   changed.
 - Backends: Slint's ordinary windowed backend (winit) on macOS and Linux desktops, so the same
-  screens run on a computer; `linuxkms` (no seat daemon: `backend-linuxkms-noseat`) for a device,
-  the cargo feature `kms`. (The panel needs no code of the device's in the UI: the engine reads
+  screens run on a computer; for a device, the cargo feature `kms`: winit on Wayland, as the client
+  of [the device's compositor](#the-devices-compositor), and `linuxkms` (no seat daemon:
+  `backend-linuxkms-noseat`) straight on the display. `SLINT_BACKEND` picks. (The panel needs no code of the device's in the UI: the engine reads
   it and counts what it does to lists, below.)
 - CMake: `-DOSCAIRN_UI=ON` builds it with cargo and installs `bin/oscairn-ui`; off by default,
   as the JUCE options are, because cargo downloads its crates on the first build. The device
@@ -64,10 +65,10 @@ How (a) works:
 - The device bundle: `/usr/bin/oscairn-ui`, built by the bundle's Buildroot
   `oscairn` package with `BR2_PACKAGE_OSCAIRN_UI` (on in `oscairn_fantom_bundle_defconfig`). It
   links the bundle's own `libxkbcommon` (Buildroot's package, MIT/X11, new to the bundle, which
-  the option selects), `libinput` (MIT), `libudev` (eudev, LGPL-2.1+) and `fontconfig` (the
+  the option selects), opens `libwayland-client` (MIT, selected too) in the compositor, and links `libinput` (MIT), `libudev` (eudev, LGPL-2.1+) and `fontconfig` (the
   fontconfig license), already in the bundle for X, and nothing of a GPU.
-  Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` names (531, about
-  90 MB to download, 700 MB unpacked), each a Buildroot extra download from crates.io checked
+  Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` and the other
+  locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 618), each a Buildroot extra download from crates.io checked
   against the lock's own checksum in the package's `.hash`, unpacked as a cargo directory source;
   cargo then runs `--offline` (`OSCAIRN_UI_VENDOR`). Buildroot's own cargo vendoring needs a
   downloaded source archive, which `ui/` in this tree is not. The list and hashes come from
@@ -87,7 +88,7 @@ How (a) works:
 - **Nothing is drawn at rest, and only what changed when something does.** Slint's software
   renderer repaints the bounding box of what changed; the models set a property only when its
   shown value changes (a percent, a bar's pixel width), and a list sets only the rows that
-  changed. Lists move by pages, never smooth scrolling.
+  changed. Lists scroll continuously, by the pixel (issue #269).
 - **A navigation layer of abstract actions**, the JUCE lists' (`ListCursor`, `ListAction`):
   move a pane's cursor (pane N from the left, or the pane last touched) by some steps, confirm,
   cancel; and from keys also a page and the first or last item. Three sources produce them: touch
@@ -152,7 +153,7 @@ used, with the built-in Inter font.
 ## The top bar carries the chrome
 
 Every screen but Home has Back on the bar, and no screen draws a Back button or a title row of its own (a test reads
-the screens' .slint for one). The bar's left side is Home, Back and the title: the path of what is open (the
+the screens' .slint for one). The bar's left side is Home, Back, the open apps (below) and the title: the path of what is open (the
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
@@ -160,7 +161,7 @@ strip and send pagers), then Undo, Redo, Save and the rest, then the recording m
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
-Without touch: Back is the bar's first cursor stop, and Cancel (Escape; a device's back button, `cancel` in its panel
+Without touch: Back is the bar's first cursor stop and the open apps the second, and Cancel (Escape; a device's back button, `cancel` in its panel
 map, which the engine counts in `controllers`' `navigation`) is Back in one step from anywhere on a screen, whatever the
 screen's cursor or a value being changed is doing; a menu, a keyboard or a dropdown over the screen takes the Cancel
 first. Back goes one step up the path: out of a screen to the one it was opened from, up a level of the chain or the
@@ -169,7 +170,7 @@ for its content.
 
 ## The top bar
 
-From the left: Home (not on Home itself), where the musician is, the open Performance and its
+From the left: Home (not on Home itself), Back (the same), the open apps' icon, where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), the tempo
 (`transport.get`) and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
@@ -239,6 +240,35 @@ The resource section shows two meters, CPU over RAM:
   shows changes (a whole percent, the tempo's text). The tests check that an update repaints a
   rectangle inside the section and that no pixel outside it changes, and that nothing is drawn at
   rest.
+
+## The app switcher
+
+`switcher.rs`, `slint/switcher.slint`, `shell/switcher_glue.rs` (#274): the open apps as a list over the screen, the one
+used last first, opened by the icon beside Back on every screen's bar, Home's included, and by a panel button whose map says
+`navigate` `apps` (a second press puts it away; no FANTOM button is mapped to it yet). The list is `memory.state`'s `recent`,
+with `running`'s `reason` and `locked`, read as it opens, after each thing done in it, and with every later `memory.state`.
+
+| Row | Drawn |
+|---|---|
+| In memory | the app's icon in the accent, its name, "In memory" or "On the screen" |
+| Busy (`reason`: the app reserved itself) | the reason as a chip with a steady dot ("Recording") |
+| Locked | a padlock and "Locked: stays in memory"; Unlock in place of Lock, Close off |
+| Let go by the engine for memory (`letGo`) | the icon without its color, the name in the muted ink, "Closed to free memory" |
+| Clear all, last | "Locked and busy apps stay"; off when nothing can be closed |
+
+Every color is the theme's. A row opens its app: on its own screen, or in its window on a computer; the Performance app on
+the screen it was left on while the same Performance is open, else on Play. Lock and Unlock (`memory.lock`, `memory.unlock`)
+are only on an app the engine runs as a program of its own: the shell's own apps are the shell's memory. Close is
+`memory.letGo`; a busy app is asked about first and then closed with `force`. The app on the screen closed, the shell
+goes Home (on a computer its window is hidden).
+
+Without touch: the dial, the first knob and up and down move over the rows; DEC and INC, the second knob and left and
+right move to the row's Lock and Close; a press does what the cursor is on; EXIT puts it away. The cursor starts on the first
+app that is not on the screen, so opening it and pressing goes back to the app before. The bar is reached as on every
+screen: the dial up out of the first item, Home's tiles included.
+
+An app that runs as a program of its own has no screen in the shell yet, so its row says so when opened; and such an app
+is in the list only once its host starts it through `memory.launch`, which `apps/host.rs` does not do yet.
 
 ## Waits
 
@@ -615,7 +645,10 @@ list. Back returns to the one it was opened from; Play's Cancel goes to where Pl
 A part opens (from Play, the Parts list, Routing) as Part Edit: a chain column at the left (`src/edit.rs`,
 `slint/partedit.slint`) and the chosen tile's editor in the pane beside it (`src/shell/edit_glue.rs`). The column
 lists PART, the chain's plugins in signal order (a split's lanes one after another, each tile named with its
-"Zone N" or "Lane N"; side-by-side branches and zone headers are still to come), the sends and "+ Add". A tile's
+"Zone N" or "Lane N"; side-by-side branches and zone headers are still to come), the sends and "+ Add". A column
+longer than the screen scrolls as the shared lists do (issue #269): the shared scroll bar in its lane beside the tiles, a finger drag
+by the pixel (it chooses nothing, and a graph read again or a meter's tick leaves the view there), and the dial keeping the
+chosen tile whole by the least scroll. A tile's
 stripe has the Parts list's chip colors; its dot is filled while it plays. A plugin that does not play is drawn from
 `graph.get`'s `offMode` (issue #477): bypassed (`bypassTrails` or `bypassNoTrails`) is a hollow ring with the signal
 line through it, the tile dimmed and "Bypassed · passes through" at the top of its pane; silent off (`silent`) is a
@@ -929,6 +962,43 @@ the todo list, including window structure"); none of this is built:
 12. **Screens still JUCE**: Recordings and the Plugins window (above), handed over. (The JUCE Groovebox was removed, #358.)
 13. **Quitting**: the Rust UI has no question about unsaved changes of its own; the JUCE window
     asks it when the Rust window closes.
+
+## The device's compositor
+
+`ui/compositor` is `oscairn-compositor` (#263), a small Wayland compositor on
+[Smithay](https://github.com/Smithay/smithay): on a device it has the display (DRM, in memory the
+processor paints, no GPU) and the touch screen, mouse and keyboard (libinput), and shows the UI and
+other programs' windows. It is a package of its own, Linux only, installed as `/usr/bin/oscairn-compositor`
+by the same option as the UI.
+
+- **How it starts.** The start script runs `oscairn-compositor --rotation DEGREES -- oscairn-ui ...`. It
+  opens the display, starts the UI as its client over a connection it made beforehand, and ends when
+  the UI ends, with the UI's status. Its status 69 says it could show nothing: no display it may use,
+  no picture from the UI within 8 seconds (`OSCAIRN_FIRST_FRAME_SECS`), or the display lost. The start
+  script then runs the UI straight on the display, as before there was a compositor.
+- **Where it runs.** On the images with the common session (`qemu-aarch64`, `imx8mm-evk`) always. On the
+  FANTOM only with `OSCAIRN_COMPOSITOR=1` in `etc/default/oscairn-engine` or the environment: neither its
+  cost to the audio nor its touch has been measured on a unit.
+- **An app** is any Wayland client of `$XDG_RUNTIME_DIR/wayland-0` (`/run/oscairn/wayland-0`, a folder only
+  root can open) with an xdg-shell window; the apps the UI starts (`ui/src/apps/host.rs`) inherit its name
+  as `WAYLAND_DISPLAY`. It gets the screen below the UI's top bar, and comes to the front with its first
+  picture. When it ends, the UI is there again.
+- **The way back, without touch too.** EXIT on the panel (the Super key on a computer's keyboard), or a
+  press on the top bar, brings the UI back; the app stays open as a tile at the end of Home, which
+  brings it to the front again. A panel button mapped to `apps` brings the UI back with the
+  [app switcher](#the-app-switcher) open. The panel's other navigation reaches the app in front as keys.
+- **What the UI and it say to each other** goes over a private socket the UI inherits
+  (`OSCAIRN_COMPOSITOR_FD`, JSON, `ui/compositor/src/control.rs`): the top bar's height, the frame rate,
+  which window is in front, a key; and back, the open windows. No app has it.
+- **Clients are not trusted.** At most 32 windows and 32 clients; a client that breaks the protocol or cuts
+  its shared memory short is ended, and the rest run on.
+- **Not there yet:** popups are dismissed as they open, subsurfaces and buffer scales are not drawn, a
+  sheet over the asker (RFC 0022) and X11 programs have no place, and no installed app draws a window yet:
+  #390 brings the first plugin interfaces and the measurements on the FANTOM.
+
+`cargo test` in `ui/compositor` runs real Wayland clients against it with memory as the display (on Linux;
+elsewhere only the painting and the messages are tested). `os/build.sh test` starts a second program on a
+QEMU image and checks that it shows below the top bar and that the UI comes back.
 
 ## On a device: the run recipe (not yet run on a unit)
 

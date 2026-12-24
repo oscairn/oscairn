@@ -316,9 +316,9 @@ fn the_menu_and_notice_read_in_the_light_theme() {
 // The overlays are the theme's: no length, color or time of their own in the .slint that draws them,
 // as the loading chip's own test holds for loading.slint.
 #[test]
-fn the_menu_and_notice_have_no_size_color_or_time_literals() {
+fn the_menu_notice_and_switcher_have_no_size_color_or_time_literals() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("slint");
-    for file in ["menu.slint", "notice.slint"] {
+    for file in ["menu.slint", "notice.slint", "switcher.slint"] {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or_default();

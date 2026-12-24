@@ -1,6 +1,7 @@
 #!/bin/sh
-# The Oscairn session: the engine, and the Rust UI (docs/rust-ui.md) on the display through
-# KMS, with no X server, as the FANTOM bundle's start script runs them. Each is restarted if it
+# The Oscairn session: the engine, and the device's Wayland compositor on the display with the
+# Rust UI in it (docs/rust-ui.md), with no X server; the UI straight on the display through KMS
+# where the compositor can show nothing. Each is restarted if it
 # exits. Progress goes to the console; the engine's output to /var/log/oscairn-engine.log, the
 # UI's to /var/log/oscairn-ui.log. The engine gets the options the profile asks for
 # (/etc/default/oscairn-engine, written from the profile when the image is built).
@@ -109,17 +110,31 @@ keep_engine &
 keeper=$!
 trap 'kill $keeper 2>/dev/null; exit 0' TERM
 
-# The Rust UI on the display (Slint's KMS backend; touch and keys through libinput), against the
-# engine's socket, which it waits for. XKB_CONFIG_ROOT is for the keymap; the rotation is the
-# profile's (OSCAIRN_UI_ROTATION).
+# The Rust UI on the display, against the engine's socket, which it waits for: started by the
+# compositor, which has the display, touch and keys, and whose socket for apps is
+# /run/oscairn/wayland-0; it ends with the UI. Its status 69 says it could show nothing: from then
+# on the UI runs straight on the display (Slint's KMS backend). XKB_CONFIG_ROOT is for the keymap;
+# the rotation is the profile's (OSCAIRN_UI_ROTATION).
+export XKB_CONFIG_ROOT=/usr/share/X11/xkb
+direct=""
 while true; do
-	env XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" \
-		/usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock >> /var/log/oscairn-ui.log 2>&1 &
+	set -- /usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock
+	if [ -z "$direct" ]; then
+		set -- env XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation "${OSCAIRN_UI_ROTATION:-0}" -- "$@"
+	else
+		set -- env SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" "$@"
+	fi
+	"$@" >> /var/log/oscairn-ui.log 2>&1 &
 	pid=$!
 	sleep 5
 	kill -0 "$pid" 2>/dev/null && say "Rust UI running (pid $pid)" && grep "oscairn" /var/log/oscairn-ui.log | tail -n 1 > /dev/console
 	wait "$pid"
-	say "Rust UI exited ($?), restarting"
+	status=$?
+	say "Rust UI exited ($status), restarting"
+	if [ $status = 69 ] && [ -z "$direct" ]; then
+		direct=1
+		say "the compositor could show nothing: the UI straight on the display"
+	fi
 	tail -n 5 /var/log/oscairn-ui.log > /dev/console
 	sleep 2
 done

@@ -244,6 +244,7 @@ namespace
                 {"kind": "switch", "id": 21, "control": "down", "navigate": {"action": "move", "steps": 4}},
                 {"kind": "switch", "id": 22, "control": "ok", "navigate": {"action": "confirm"}},
                 {"kind": "switch", "id": 23, "control": "back", "navigate": {"action": "cancel"}},
+                {"kind": "switch", "id": 26, "control": "apps", "navigate": {"action": "apps"}},
                 {"kind": "switch", "id": 24, "control": "pad:1"},
                 {"kind": "switch", "id": 25, "control": "record"})"));
             auto nav = [&](std::array<uint8_t, 4> m) { return decode(other, m).navigation; };
@@ -252,6 +253,8 @@ namespace
             check(nav({0x80, 11, 3, 0})->steps == -1, "a knob that turns the wrong way has a negative step, in the map");
             check(nav({0x82, 20, 0, 0})->steps == -1 && nav({0x82, 21, 0, 0})->steps == 4, "buttons that move by the steps the map gives");
             check(nav({0x82, 22, 0, 0})->action == Navigation::Action::Confirm && nav({0x82, 23, 0, 0})->action == Navigation::Action::Cancel && !nav({0x82, 24, 0, 0}), "OK confirms, BACK cancels");
+            check(nav({0x82, 26, 0, 0}) && nav({0x82, 26, 0, 0})->action == Navigation::Action::Apps, "a button opens the app switcher");
+            check(refused(mapJson(R"({"kind": "encoder", "id": 1, "control": "jog", "navigate": {"action": "apps"}})")), "an encoder does not open it");
             check(decode(other, {0x82, 25, 0, 0}).control == "record", "any button can be the record button: the map names it");
             check(refused(mapJson(R"({"kind": "analog", "id": 1, "control": "slider:1", "navigate": {"action": "move"}})")), "an absolute control cannot navigate");
             check(refused(mapJson(R"({"kind": "encoder", "id": 1, "control": "jog", "navigate": {"action": "confirm"}})")), "an encoder only moves");

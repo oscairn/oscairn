@@ -8,6 +8,7 @@ use crate::container::Container;
 use crate::manifest::{AssetNeed, Build, Item, Kind, Manifest, Part, Plugin};
 use crate::read::{read, read_manifest, PartState, Selection};
 use crate::signing::{app_message, build_message, Key};
+use crate::update::{self, Update};
 use crate::write::{bundle_digest, signature_json, write};
 use crate::zip::{Writer, Zip};
 use serde_json::{json, Value};
@@ -1382,4 +1383,203 @@ fn a_manifest_just_over_4_mib_is_read_and_one_over_16_mib_is_not() {
     assert!(big.len() > 4 << 20);
     assert_eq!(Manifest::parse(&big).unwrap().id, "org.example.test");
     assert!(Manifest::parse(&padded((16 << 20) + 1)).unwrap_err().to_string().contains("over 16 MiB"));
+}
+
+// System updates (RFC 0028, #264).
+
+const DEVICE: &str = "fantom-07";
+const IMAGE: &[u8] = b"a whole system image";
+
+fn trusted() -> Vec<String> {
+    vec![key().public_key()]
+}
+
+/// An update file as anyone could make one: these manifest bytes, this library.sig, these blobs under these names.
+fn forged(t: &Path, manifest: &[u8], sig: Option<&str>, blobs: &[(String, &[u8])]) -> PathBuf {
+    let out = t.join(format!("forged-{}.oupdate", N.fetch_add(1, Ordering::Relaxed)));
+    let mut z = Writer::create(&out).unwrap();
+    z.add("library.json", manifest.len() as u64, &mut &manifest[..]).unwrap();
+    if let Some(s) = sig {
+        z.add("library.sig", s.len() as u64, &mut s.as_bytes()).unwrap();
+    }
+    for (hash, bytes) in blobs {
+        z.add(&format!("blobs/{}/{hash}", &hash[..2]), bytes.len() as u64, &mut &bytes[..]).unwrap();
+    }
+    z.finish().unwrap();
+    out
+}
+
+fn update_sig(manifest: &[u8]) -> String {
+    crate::write::signature_over(&key(), &crate::signing::update_message(manifest))
+}
+
+fn update_manifest() -> Value {
+    json!({"format": "oscairn.update", "version": 1, "release": "1.2.0", "device": DEVICE,
+           "files": [{"name": "system", "sha256": crate::sha256(IMAGE), "size": IMAGE.len()}]})
+}
+
+fn image_blob() -> Vec<(String, &'static [u8])> {
+    vec![(crate::sha256(IMAGE), IMAGE)]
+}
+
+fn open_and_check(path: &Path) -> crate::Result<Update> {
+    let u = Update::open(path, DEVICE, &trusted())?;
+    u.check()?;
+    Ok(u)
+}
+
+fn why(r: crate::Result<Update>) -> String {
+    r.err().map_or("accepted".into(), |e| e.to_string())
+}
+
+#[test]
+fn an_update_is_read_back_as_written() {
+    let t = Temp::new();
+    put(&t.0, "system.img", IMAGE);
+    put(&t.0, "boot.img", b"a boot image");
+    let files: Vec<_> = [("system", "system.img"), ("boot", "boot.img"), ("recovery", "boot.img")].map(|(n, f)| (n.to_owned(), t.0.join(f))).into();
+    let (a, b) = (t.0.join("a.oupdate"), t.0.join("b.oupdate"));
+    let m = update::write(&a, "1.2.0", DEVICE, &files, &key()).unwrap();
+    update::write(&b, "1.2.0", DEVICE, &files, &key()).unwrap();
+    assert_eq!(fs::read(&a).unwrap(), fs::read(&b).unwrap(), "the same files give the same bytes");
+    let u = open_and_check(&a).unwrap();
+    assert_eq!((&u.manifest, &u.key), (&m, &key().public_key()));
+    assert_eq!((u.manifest.release.as_str(), u.manifest.files.len()), ("1.2.0", 3));
+    for (file, bytes) in u.manifest.files.iter().zip([IMAGE, b"a boot image", b"a boot image"]) {
+        let mut got = Vec::new();
+        u.read(file, |d| {
+            got.extend_from_slice(d);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(got, bytes, "{}", file.name);
+    }
+    assert!(update::write(&a, "1.2.0", DEVICE, &files, &key()).is_err(), "never over another file");
+    let bad = t.0.join("bad.oupdate");
+    assert!(update::write(&bad, "1.2.0", DEVICE, &[], &key()).is_err() && !bad.exists());
+    // An update is never a package, nor a package an update.
+    assert!(try_read(&a, &t.0, &everything()).is_err());
+    assert!(Update::open(&valid(&t.0, false, true), DEVICE, &trusted()).is_err());
+}
+
+#[test]
+fn an_update_is_refused_unless_a_trusted_key_signed_it_for_this_device() {
+    let t = Temp::new();
+    let m = update_manifest().to_string().into_bytes();
+    let good = forged(&t.0, &m, Some(&update_sig(&m)), &image_blob());
+    open_and_check(&good).unwrap();
+    let refuses = |r: crate::Result<Update>, wanted: &str| {
+        let got = why(r);
+        assert!(got.contains(wanted), "wanted {wanted:?}, got {got:?}");
+    };
+    refuses(open_and_check(&forged(&t.0, &m, None, &image_blob())), "not signed");
+    refuses(Update::open(&good, DEVICE, &[]), "does not trust");
+    refuses(Update::open(&good, DEVICE, &[Key::from_seed(&[9; 32]).public_key()]), "does not trust");
+    refuses(Update::open(&good, "fantom-06", &trusted()), "another device: fantom-07");
+    // The trusted key's signature over the same bytes as a package is not one over an update.
+    refuses(open_and_check(&forged(&t.0, &m, Some(&signature_json(&key(), &m)), &image_blob())), "does not verify");
+    // Another manifest under a good signature, and another's signature under the trusted key's name.
+    let other = String::from_utf8(m.clone()).unwrap().replace("1.2.0", "1.3.0").into_bytes();
+    refuses(open_and_check(&forged(&t.0, &other, Some(&update_sig(&m)), &image_blob())), "does not verify");
+    let theirs = crate::write::signature_over(&Key::from_seed(&[9; 32]), &crate::signing::update_message(&m));
+    let named = theirs.replace(&Key::from_seed(&[9; 32]).public_key(), &key().public_key());
+    refuses(open_and_check(&forged(&t.0, &m, Some(&named), &image_blob())), "does not verify");
+    // An untrusted manifest is not read: the signature is what refuses it.
+    refuses(open_and_check(&forged(&t.0, b"{{{", None, &[])), "not signed");
+    // The files: exactly those listed, each what the manifest says.
+    refuses(open_and_check(&forged(&t.0, &m, Some(&update_sig(&m)), &[])), "exactly the files");
+    let mut extra = image_blob();
+    extra.push((crate::sha256(b"x"), b"x"));
+    refuses(open_and_check(&forged(&t.0, &m, Some(&update_sig(&m)), &extra)), "exactly the files");
+    refuses(open_and_check(&forged(&t.0, &m, Some(&update_sig(&m)), &[(crate::sha256(IMAGE), b"short")])), "exactly the files");
+    let swapped = forged(&t.0, &m, Some(&update_sig(&m)), &[(crate::sha256(IMAGE), b"A whole system image")]);
+    refuses(open_and_check(&swapped), "not what its listing says");
+    // One archive, not a folder of the same tree; and not a file cut short, but for the last two bytes: the
+    // zip's comment length, which no reader needs, so an update without them still holds all that was signed.
+    refuses(open_and_check(&folder(&t.0, &good)), "exactly the files");
+    let bytes = fs::read(&good).unwrap();
+    for n in 0..bytes.len() - 2 {
+        fs::write(&good, &bytes[..n]).unwrap();
+        assert!(open_and_check(&good).is_err(), "cut to {n} of {} bytes", bytes.len());
+    }
+}
+
+#[test]
+fn every_update_manifest_rule_refuses() {
+    let t = Temp::new();
+    let file = |name: &str, size: u64| json!({"name": name, "sha256": crate::sha256(IMAGE), "size": size});
+    let cases: Vec<(&str, Value, &str)> = vec![
+        ("/format", json!("oscairn.package"), "not a system update"),
+        ("/version", json!(2), "version this Oscairn does not read"),
+        ("/release", json!("1.0 beta"), "release is wrong"),
+        ("/release", json!(1), "`release` is missing"),
+        ("/device", json!(""), "not a device profile's ID"),
+        ("/device", json!("a/b"), "not a device profile's ID"),
+        ("/device", json!("a".repeat(257)), "not a device profile's ID"),
+        ("/files", json!("system"), "`files` is missing or not a list"),
+        ("/files", json!([]), "no files or more than 16"),
+        ("/files", json!((0..17).map(|n| file(&format!("f{n}"), 1)).collect::<Vec<_>>()), "no files or more than 16"),
+        ("/files", json!([file("system", 20), file("system", 20)]), "file twice: system"),
+        ("/files", json!([file("system", (16 << 30) + 1)]), "over 16 GiB"),
+        ("/files", json!([file("a", 9 << 30), file("b", 9 << 30)]), "over 16 GiB"),
+        ("/files", json!([file("a", 1), file("b", u64::MAX)]), "over 16 GiB"),
+        ("/files/0/name", json!("../system"), "name, SHA-256 or size is wrong"),
+        ("/files/0/sha256", json!("AB"), "name, SHA-256 or size is wrong"),
+        ("/files/0/size", json!(0), "name, SHA-256 or size is wrong"),
+        ("/files/0/size", json!(-1), "`size` is missing"),
+        ("/files/0", json!({"name": "a", "sha256": crate::sha256(IMAGE), "size": 20, "path": "/"}), "a field the format does not have: path"),
+    ];
+    for (at, value, wanted) in cases {
+        let mut m = update_manifest();
+        *m.pointer_mut(at).unwrap() = value;
+        let m = m.to_string().into_bytes();
+        let got = why(open_and_check(&forged(&t.0, &m, Some(&update_sig(&m)), &image_blob())));
+        assert!(got.contains(wanted), "{at}: wanted {wanted:?}, got {got:?}");
+    }
+    let mut unknown = update_manifest();
+    unknown["mustRestart"] = json!(true);
+    let mut raw = vec![(unknown.to_string(), "a field the format does not have: mustRestart")];
+    raw.push((update_manifest().to_string().replace("{\"device\"", "{\"version\":1,\"device\""), "a key twice"));
+    raw.push((update_manifest().to_string() + &" ".repeat(update::MAX_MANIFEST), "over 64 KiB"));
+    raw.push(("[".repeat(60_000), "not valid JSON"));
+    for (m, wanted) in raw {
+        let got = why(open_and_check(&forged(&t.0, m.as_bytes(), Some(&update_sig(m.as_bytes())), &image_blob())));
+        assert!(got.contains(wanted), "wanted {wanted:?}, got {got:?}");
+    }
+}
+
+#[test]
+fn changed_update_bytes_never_panic_and_never_change_what_is_accepted() {
+    let t = Temp::new();
+    let m = update_manifest().to_string().into_bytes();
+    let bytes = fs::read(forged(&t.0, &m, Some(&update_sig(&m)), &image_blob())).unwrap();
+    let original = update::Manifest::parse(&m).unwrap();
+    let f = t.0.join("fuzz.oupdate");
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for _ in 0..2000 {
+        let mut b = bytes.clone();
+        for _ in 0..1 + rng.below(3) {
+            let at = rng.below(b.len());
+            b[at] ^= 1 << rng.below(8);
+        }
+        fs::write(&f, &b).unwrap();
+        if let Ok(u) = open_and_check(&f) {
+            assert_eq!(u.manifest, original, "a changed update was accepted as something else");
+        }
+    }
+    // The manifest, in a sound zip (whose CRC-32 catches the changes above first): refused under the original's
+    // signature, and never a panic or past the limits whoever signs it.
+    for n in 0..2000 {
+        let mut b = m.clone();
+        for _ in 0..1 + rng.below(4) {
+            let at = rng.below(b.len());
+            b[at] = FUZZ[rng.below(FUZZ.len())];
+        }
+        if n < 200 && b != m {
+            assert!(open_and_check(&forged(&t.0, &b, Some(&update_sig(&m)), &image_blob())).is_err(), "a changed manifest was accepted");
+        }
+        if let Ok(p) = update::Manifest::parse(&b) {
+            assert!(!p.files.is_empty() && p.files.iter().map(|f| f.size).sum::<u64>() <= update::MAX_SIZE);
+        }
+    }
 }

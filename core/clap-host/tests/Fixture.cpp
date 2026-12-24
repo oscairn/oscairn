@@ -6,6 +6,10 @@
 #include <clap/ext/state.h>
 #include <clap/ext/thread-check.h>
 #include <clap/ext/timer-support.h>
+#ifdef __linux__
+#include <clap/ext/posix-fd-support.h>
+#include "X11Editor.h"
+#endif
 #include <clap/ext/latency.h>
 #include <clap/ext/preset-load.h>
 #include <clap/ext/gui.h>
@@ -44,8 +48,9 @@ std::atomic<bool> blockProcess{false}, enteredProcess{false}, releaseProcess{fal
 std::atomic<bool> savingState{false}, releaseState{false};
 std::atomic<int> threadErrors{0}, entryUsers{0}, processCalls{0}, callbackCalls{0};
 std::atomic<double> activatedRate{0}; // the rate the last instance activated at
-// The effect's window (CLAP gui), floating only, so a host shows it without drawing anything:
-// the instance whose window exists, whether it shows, and its suggested title. Main thread.
+// The effect's window (CLAP gui), floating, so a host shows it without drawing anything (on Linux with KICK_FIXTURE_X11
+// embedded instead, X11Editor.h): the instance whose window exists, whether it shows, and its suggested title. Main thread.
+// KICK_FIXTURE_GUI_TURN: while it exists, someone turns the gain up in it, .001 every 5 ms.
 struct Plugin;
 #if defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud)
 #define FIXTURE_ADDED 1
@@ -66,6 +71,9 @@ bool guiEmbeds() { return std::getenv("KICK_FIXTURE_GUI_EMBEDDED") != nullptr; }
 HWND guiChild = nullptr;
 double guiScale = 1;
 uint32_t guiWidth = 0, guiHeight = 0;
+#elif defined(__linux__)
+X11Editor x11;
+bool embeds(const char* api) { return std::getenv("KICK_FIXTURE_X11") && api && !std::strcmp(api, CLAP_WINDOW_API_X11); }
 #endif
 // The memory fixture's engine bytes: one allocation per process (one engine per worker),
 // kept alive by every instance of it, as an engine outliving its first context must.
@@ -178,7 +186,7 @@ struct Plugin {
     double tail = 0;
     double modulation = 0; // audio thread: the gain's CLAP modulation, added to it in the output
     double shownMode = 0; // main thread: the mode the parameters' info last described
-    clap_id timerId = CLAP_INVALID_ID;
+    clap_id timerId = CLAP_INVALID_ID, turning = CLAP_INVALID_ID;
     uint32_t maxFrames = 0, tailFrames=0;
     int down=0; // kind 12 in legato mode (KICK_FIXTURE_LEGATO): keys it believes are down
     clap_event_note_t tailNote{};
@@ -718,11 +726,12 @@ struct Plugin {
                     if (cursor < asset.size() && asset[cursor] == '\x07') ++cursor;
                     asset = asset.substr(cursor);
                 }
-                // Or "\x01" and a file's absolute path: a file it made, kept through oscairn.assets
+                // Or "\x01" and a file's absolute path: a file it makes ("recorded take", if none is there), kept through oscairn.assets
                 // draft 3's create, its state naming the reference from then on.
                 if (asset.size() > 1 && asset[0] == '\x01') {
                     const auto* assets = static_cast<const oscairn_host_assets_t*>(s.host->get_extension(s.host, OSCAIRN_EXT_ASSETS));
                     oscairn_asset_ref_t ref{}; char message[256];
+                    if (!std::ifstream(asset.c_str() + 1)) std::ofstream(asset.c_str() + 1) << "recorded take";
                     if (!assets || !assets->create || !assets->create(s.host, asset.c_str() + 1, &ref, message, sizeof message)) return false;
                     asset = std::string(ref.library) + '\0' + ref.path;
                 }
@@ -774,6 +783,12 @@ struct Plugin {
         static const clap_plugin_timer_support_t timers{[](const clap_plugin_t* p, clap_id id) {
             auto& s = get(p); s.main();
             auto* hostTimers = static_cast<const clap_host_timer_support_t*>(s.host->get_extension(s.host, CLAP_EXT_TIMER_SUPPORT));
+            if (id == s.turning) {
+                // An ask of the engine from the window: refused in a worker between requests, whose socket it would break.
+                const auto* assets = static_cast<const oscairn_host_assets_t*>(s.host->get_extension(s.host, OSCAIRN_EXT_ASSETS));
+                char root[64]; if (assets && assets->library_root) assets->library_root(s.host, "org.kick.test.none", "", root, sizeof root);
+                s.gain = std::min(.9, s.gain + .001); return;
+            }
             if (!hostTimers->unregister_timer(s.host, id)) ++threadErrors;
             ++callbackCalls;
         }};
@@ -870,21 +885,72 @@ struct Plugin {
         if (!std::strcmp(id, OSCAIRN_EXT_EFFECT_CONTEXTS))
             return get(plugin).kind == 13 && std::getenv("KICK_FIXTURE_MEMORY_CONTEXTS") ? &contexts : nullptr;
         static const clap_plugin_gui_t gui{
-            [](const clap_plugin_t*, const char*, bool floating) { return floating; },
+            [](const clap_plugin_t*, const char* api, bool floating) {
+#ifdef __linux__
+                if (std::getenv("KICK_FIXTURE_X11")) return !floating && embeds(api);
+#endif
+                (void)api; return floating;
+            },
             [](const clap_plugin_t*, const char**, bool*) { return false; },
-            [](const clap_plugin_t* p, const char*, bool floating) { auto& s = get(p); s.main(); if (!floating || guiOwner) return false; guiOwner = &s; return true; },
-            [](const clap_plugin_t* p) { auto& s = get(p); s.main(); if (guiOwner != &s) ++threadErrors; guiOwner = nullptr; guiShown = false; },
+            [](const clap_plugin_t* p, const char* api, bool floating) {
+                auto& s = get(p); s.main(); if (guiOwner) return false;
+#ifdef __linux__
+                if (!floating) {
+                    const auto* fds = static_cast<const clap_host_posix_fd_support_t*>(s.host->get_extension(s.host, CLAP_EXT_POSIX_FD_SUPPORT));
+                    if (!embeds(api) || !x11.open()) return false;
+                    if (!fds->register_fd(s.host, x11.descriptor(), CLAP_POSIX_FD_READ)) { x11.close(); return false; }
+                }
+#else
+                if (!floating) return false;
+#endif
+                (void)api;
+                if (std::getenv("KICK_FIXTURE_GUI_TURN"))
+                    static_cast<const clap_host_timer_support_t*>(s.host->get_extension(s.host, CLAP_EXT_TIMER_SUPPORT))->register_timer(s.host, 5, &s.turning);
+                guiOwner = &s; return true;
+            },
+            [](const clap_plugin_t* p) {
+                auto& s = get(p); s.main(); if (guiOwner != &s) ++threadErrors; guiOwner = nullptr; guiShown = false;
+                if (s.turning != CLAP_INVALID_ID) static_cast<const clap_host_timer_support_t*>(s.host->get_extension(s.host, CLAP_EXT_TIMER_SUPPORT))->unregister_timer(s.host, s.turning);
+                s.turning = CLAP_INVALID_ID;
+#ifdef __linux__
+                if (x11.connection) {
+                    static_cast<const clap_host_posix_fd_support_t*>(s.host->get_extension(s.host, CLAP_EXT_POSIX_FD_SUPPORT))->unregister_fd(s.host, x11.descriptor());
+                    x11.close();
+                }
+#endif
+            },
             [](const clap_plugin_t*, double) { return false; },
+#ifdef __linux__
+            [](const clap_plugin_t*, uint32_t* w, uint32_t* h) { *w = x11.width; *h = x11.height; return x11.connection != nullptr; },
+            [](const clap_plugin_t*) { return x11.connection != nullptr; },
+            [](const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; },
+            [](const clap_plugin_t*, uint32_t* w, uint32_t*) { *w -= *w % 10; return true; }, // widths in tens
+            [](const clap_plugin_t*, uint32_t w, uint32_t h) { if (!x11.connection) return false; x11.size(w, h); return true; },
+            [](const clap_plugin_t*, const clap_window_t* w) { if (!x11.connection) return false; x11.embed(uint32_t(w->x11)); return true; },
+#else
             [](const clap_plugin_t*, uint32_t*, uint32_t*) { return false; },
             [](const clap_plugin_t*) { return false; },
             [](const clap_plugin_t*, clap_gui_resize_hints_t*) { return false; },
             [](const clap_plugin_t*, uint32_t*, uint32_t*) { return false; },
             [](const clap_plugin_t*, uint32_t, uint32_t) { return false; },
             [](const clap_plugin_t*, const clap_window_t*) { return false; },
+#endif
             [](const clap_plugin_t*, const clap_window_t*) { return false; },
             [](const clap_plugin_t* p, const char* title) { get(p).main(); guiTitle = title ? title : ""; },
-            [](const clap_plugin_t* p) { auto& s = get(p); s.main(); if (guiOwner != &s) return false; guiShown = true; return true; },
-            [](const clap_plugin_t* p) { auto& s = get(p); s.main(); if (guiOwner != &s) return false; guiShown = false; return true; }};
+            [](const clap_plugin_t* p) {
+                auto& s = get(p); s.main(); if (guiOwner != &s) return false;
+#ifdef __linux__
+                if (x11.connection) x11.show(true);
+#endif
+                guiShown = true; return true;
+            },
+            [](const clap_plugin_t* p) {
+                auto& s = get(p); s.main(); if (guiOwner != &s) return false;
+#ifdef __linux__
+                if (x11.connection) x11.show(false);
+#endif
+                guiShown = false; return true;
+            }};
 #ifdef _WIN32
         static const clap_plugin_gui_t embedded{
             [](const clap_plugin_t*, const char* api, bool floating) { return !floating && !std::strcmp(api, CLAP_WINDOW_API_WIN32); },
@@ -908,6 +974,12 @@ struct Plugin {
             },
             gui.set_transient, gui.suggest_title, gui.show, gui.hide};
         if (!std::strcmp(id, CLAP_EXT_GUI) && get(plugin).kind == 1 && guiEmbeds()) return &embedded;
+#elif defined(__linux__)
+        static const clap_plugin_posix_fd_support_t descriptors{[](const clap_plugin_t* p, int, clap_posix_fd_flags_t) {
+            auto& s = get(p); s.main(); if (guiOwner != &s || !x11.connection) return;
+            if (const double at = x11.clicked(); at >= 0) s.gain = std::min(.9, at);
+        }};
+        if (!std::strcmp(id, CLAP_EXT_POSIX_FD_SUPPORT)) return get(plugin).kind == 1 ? &descriptors : nullptr;
 #endif
         if (!std::strcmp(id, CLAP_EXT_GUI)) return get(plugin).kind == 1 ? &gui : nullptr;
         static const oscairn_plugin_item_choice_t itemChoice{

@@ -59,14 +59,16 @@ config BR2_PACKAGE_OSCAIRN_UI
 	select BR2_PACKAGE_OSCAIRN_UI_CRATES
 	select BR2_PACKAGE_LIBINPUT
 	select BR2_PACKAGE_LIBXKBCOMMON
+	select BR2_PACKAGE_WAYLAND # libwayland-client, for the UI as the compositor's client
 	select BR2_PACKAGE_FONTCONFIG
 	help
 	  oscairn-ui, the UI in Rust replacing the app's screens one
-	  by one (docs/rust-ui.md): draws on the display through
-	  KMS with Slint's software renderer, no X server and no GPU
-	  library; touch and keys through libinput. Its crates come
-	  from the oscairn-ui-crates package, so cargo runs offline.
-	  The default for a profile's screen.
+	  by one (docs/rust-ui.md), and oscairn-compositor, the
+	  Wayland compositor it and apps draw through on a device:
+	  the display through KMS with Slint's software renderer, no X
+	  server and no GPU library; touch and keys through libinput.
+	  Their crates come from the oscairn-ui-crates package, so
+	  cargo runs offline. The default for a profile's screen.
 
 comment "the Rust UI needs udev and a glibc toolchain"
 	depends on !BR2_PACKAGE_HAS_UDEV || !BR2_TOOLCHAIN_USES_GLIBC

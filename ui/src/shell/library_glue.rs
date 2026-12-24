@@ -113,6 +113,7 @@ impl App {
     /// A question over `screen`, which gets the answer.
     pub(super) fn open_notice(&mut self, screen: Screen, title: &str, message: &str, choices: &[&str]) {
         if let Some(ui) = self.ui() {
+            self.closing = None;
             self.question = Some((screen, notice::Notice::open(&ui, title, message, choices)));
         }
     }
@@ -170,6 +171,12 @@ impl App {
             }
             if self.quit == super::Quit::Asking {
                 return self.quit_answered(choice);
+            }
+            if let Some(app) = self.closing.take() {
+                if choice == Some(0) {
+                    self.close_app(app, true);
+                }
+                return;
             }
             if screen == Screen::Library {
                 self.library_act(|l| l.noticed(choice));

@@ -634,8 +634,8 @@ fn installed_and_available_reachable_from_home_by_panel_moves() {
     let bar_tool = |s: &mut Shelf, nav: &mut dyn FnMut(&mut Shelf, &str, i64), label: &str| {
         let at = ui.global::<crate::Bar>().get_actions().iter().position(|a| a.label == label).expect("the bar action the test wants") as i32;
         nav(s, "move:2", 1); // the bar, at its first stop (Back)
-        for _ in 0..=at {
-            nav(s, "move", 1);
+        for _ in 0..=at + 1 {
+            nav(s, "move", 1); // past the open apps
         }
         nav(s, "confirm", 1);
         s.serve();
@@ -1136,8 +1136,8 @@ fn appearance_and_top_bar_reachable_from_home_by_panel_moves() {
     let bar_tool = |s: &mut Shelf, nav: &mut dyn FnMut(&mut Shelf, &str, i64), label: &str| {
         let at = ui.global::<crate::Bar>().get_actions().iter().position(|a| a.label == label).expect("the bar action the test wants") as i32;
         nav(s, "move:2", 1); // the bar, at its first stop (Back)
-        for _ in 0..=at {
-            nav(s, "move", 1);
+        for _ in 0..=at + 1 {
+            nav(s, "move", 1); // past the open apps
         }
         nav(s, "confirm", 1);
         s.serve();

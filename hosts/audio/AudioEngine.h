@@ -91,6 +91,7 @@ namespace oscairn::host
 
         uint8_t push( const uint8_t* bytes, size_t size, int raw, uint8_t source ); // the input's source number
         uint8_t sourceNumber( const std::string& identifier, const std::vector<uint8_t>& taken ); // maxSources for none
+        void tick(); // the main loop's every 5 ms
         void handleWake() { contained( [this] { playPads(); session_->serviceControllers(); if( serviced_ ) serviced_(); } ); } // a control moved: its model, at once
         void playPads(); // the panel's pads pressed and released since, in order
         void openMidiInputs();

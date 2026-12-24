@@ -52,6 +52,7 @@ mod edit_glue;
 mod library_glue;
 mod recorder_glue;
 mod settings_glue;
+mod switcher_glue;
 mod wait_glue;
 
 pub use settings_glue::theme_followed;
@@ -74,6 +75,8 @@ pub enum Request {
     Graph,
     Transport,
     Memory,
+    /// memory.lock, memory.unlock or memory.letGo from the app switcher: the apps it closes.
+    Switcher(Vec<String>),
     /// record.get: whether a take is recording and for how long, and how many seconds Capture keeps.
     Record,
     /// record.start or record.stop from the top bar's Record and Capture: the answer says whether it was done.
@@ -228,6 +231,9 @@ pub struct App {
     /// What the player waits on, and what is wrong (wait_glue.rs).
     wait: wait_glue::Wait,
     screen: Screen,
+    /// The device's compositor, when this UI is its client.
+    #[cfg(unix)]
+    compositor: crate::compositor::Compositor,
     home: Home,
     tiles: Rc<VecModel<TileData>>,
     /// The panel's navigation totals as last read.
@@ -245,6 +251,11 @@ pub struct App {
     routing: routing::Screen,
     /// A menu over the screen that asked for it (menu.rs).
     menu: Option<(Screen, menu::Menu)>,
+    /// The app switcher, open over the screen (switcher.rs), and the busy app its question is about.
+    switcher: Option<crate::switcher::Switcher>,
+    closing: Option<String>,
+    /// The Performance app's screen as it was left for another app, while the same Performance is open: the switcher goes back to it.
+    left: Option<Screen>,
     chain: chain::Screen,
     sounds: sounds::Screen,
     params: params::Screen,
@@ -479,6 +490,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     ui.global::<Bar>().on_more_changed(move || with_app(id, |a| a.show_bar()));
     ui.global::<Bar>().on_pill_tapped(move || with_app(id, |a| a.bar_pill()));
     ui.global::<Bar>().on_back_tapped(move || with_app(id, |a| a.bar_back()));
+    ui.global::<Bar>().on_apps_tapped(move || with_app(id, |a| a.switch_apps()));
     ui.on_key(move |text| key_in(id, &text));
     ui.on_shortcut(move |text, shift| {
         let mut taken = false;
@@ -536,7 +548,10 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             }
         })
     });
-    ui.global::<crate::EditState>().on_tapped(move |i| with_app(id, |a| a.edit_tap(i as usize)));
+    let column = ui.global::<crate::EditState>();
+    column.on_tapped(move |i| with_app(id, |a| a.edit_tap(i as usize)));
+    column.on_scrolled(move |offset| with_app(id, |a| a.edit_scroll_to(offset)));
+    column.on_resized(move || with_app(id, |a| a.edit_shown()));
     let part = ui.global::<PartState>();
     part.on_tapped(move |i| with_app(id, |a| a.list_tap(i)));
     part.on_scrolled(move |first| with_app(id, |a| a.list_scroll_to(first)));
@@ -586,6 +601,23 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     menu.on_turn(move |by| with_app(id, |a| a.menu_turn(by)));
     menu.on_scrolled(move |first| with_app(id, |a| a.menu_scroll_to(first)));
     menu.on_resized(move || with_app(id, |a| a.menu_shown()));
+    let apps = ui.global::<crate::SwitcherState>();
+    apps.on_tapped(move |row, stop| with_app(id, |a| a.switcher_tap(row, stop)));
+    apps.on_close(move || with_app(id, |a| a.close_switcher()));
+    apps.on_scrolled(move |offset| {
+        with_app(id, |a| {
+            if let Some(s) = a.switcher.as_mut() {
+                s.scroll_to(offset);
+            }
+        })
+    });
+    apps.on_resized(move || {
+        with_app(id, |a| {
+            if let Some(s) = a.switcher.as_mut() {
+                s.show();
+            }
+        })
+    });
     ui.global::<crate::LibraryState>().on_show_page(move |i| with_app(id, |a| a.on_library(|l| l.tap_page(i.max(0) as usize))));
     ui.global::<crate::LibraryState>().on_search_tapped(move || with_app(id, |a| a.library_act(|l| l.ask_search())));
     ui.global::<crate::LibraryState>().on_info_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_info())));
@@ -668,6 +700,8 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             watchdog: slint::Timer::default(),
             wait: wait_glue::Wait::default(),
             screen: Screen::Home,
+            #[cfg(unix)]
+            compositor: Default::default(),
             knobs: Rc::new(slint::VecModel::default()),
             home,
             tiles,
@@ -681,6 +715,9 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             controls: controls::Screen::new(ui),
             routing: routing::Screen::new(ui),
             menu: None,
+            switcher: None,
+            closing: None,
+            left: None,
             chain: chain::Screen::new(ui),
             sounds: sounds::Screen::new(ui),
             params: params::Screen::new(ui).coalescing(),
@@ -760,6 +797,22 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
 }
 
 /// One of the client's events, on the UI thread.
+/// The device's compositor at the other end of `socket` (compositor.rs): told the frame rate and the top bar's height.
+#[cfg(unix)]
+pub fn attach_compositor(socket: std::os::unix::net::UnixDatagram, frame_rate: u32) -> std::io::Result<()> {
+    let mut done = Ok(());
+    with_app(0, |a| {
+        let post = a.post.clone();
+        let heard = move |params| apps_glue::post(&post, Event::Notification { method: apps_glue::SURFACES.into(), params });
+        done = crate::compositor::Compositor::attach(socket, heard).map(|c| {
+            a.compositor = c;
+            a.compositor.frame_rate(frame_rate);
+            a.tell_bar();
+        });
+    });
+    done
+}
+
 /// The window was closed, or the desktop app asked this UI to end: ask about unsaved changes first.
 pub fn quit_requested() {
     // The question is over Home's window, brought forward from behind the app windows.
@@ -847,6 +900,12 @@ pub fn goto(screen: Screen) {
 #[cfg(test)]
 pub fn wait_limits(long: Duration, no_answer: Duration) {
     with_app(0, |a| a.wait.limit(long, no_answer))
+}
+
+/// Tests: a question over the screen shown now, as a screen asks one.
+#[cfg(test)]
+pub fn ask(title: &str, message: &str, choices: &[&str]) {
+    with_app(0, |a| a.open_notice(a.screen, title, message, choices))
 }
 
 /// Tests: the memory the shell tells the engine it holds.
@@ -1002,6 +1061,8 @@ impl App {
             Event::Notification { method, params } => match method.as_str() {
                 "status" => self.status(&params),
                 apps_glue::ANSWERED => self.app_answered(&params),
+                #[cfg(unix)]
+                apps_glue::SURFACES => self.surfaces(&params),
                 apps_glue::STOPPED => self.say(params["text"].as_str().unwrap_or_default()),
                 "engine.busy" => self.busy_over(),
                 "record" => {
@@ -1072,10 +1133,18 @@ impl App {
                     let shown = self.screen == Screen::Params;
                     self.on_params(|p| p.controllers(&params, shown)); // the hollow handles of controls waiting to pick up (#545)
                     let actions = self.totals.read(&params["navigation"]);
+                    if self.totals.take_apps() {
+                        self.switch_apps();
+                    }
                     // DEC and INC: on the Setlist (nothing over it) the bank before or after; elsewhere the move they always were.
                     match self.totals.take_steps() {
                         0 => {}
-                        by if self.screen == Screen::Setlist && self.keyboard.is_none() && self.piano.is_none() && self.question.is_none() && self.menu.is_none() => {
+                        by if self.switcher.is_some() && !self.app_in_front() && self.question.is_none() && self.keyboard.is_none() && self.menu.is_none() => {
+                            if let Some(s) = self.switcher.as_mut() {
+                                s.sideways(by);
+                            }
+                        }
+                        by if self.screen == Screen::Setlist && !self.app_in_front() && self.keyboard.is_none() && self.piano.is_none() && self.question.is_none() && self.menu.is_none() => {
                             self.on_setlist(|s| s.turn_bank(by))
                         }
                         by => self.act(Action::Move { pane: None, by }),
@@ -1381,6 +1450,7 @@ impl App {
                         self.say(&format!("{}: {}", if what == "capture" { "Not captured" } else { "Not recorded" }, e.message));
                         self.ask(Request::Record, "record.get");
                     }
+                    Request::Switcher(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::History if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reload | Request::ReloadCheck if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
@@ -1427,8 +1497,12 @@ impl App {
                 }
             }
             Request::Info => {
+                let was = (std::mem::take(&mut self.performance_id), std::mem::take(&mut self.performance_name));
                 self.performance_id = r["id"].as_str().unwrap_or_default().to_string();
                 self.performance_name = r["name"].as_str().unwrap_or_default().to_string();
+                if was != (self.performance_id.clone(), self.performance_name.clone()) {
+                    self.left = None; // the part or plugin it was left on may not be in this one
+                }
                 self.setlist.open_performance(&self.performance_id);
                 let name = self.performance_name.clone();
                 self.on_parts(|p| p.performance(&name));
@@ -1475,8 +1549,10 @@ impl App {
             }
             Request::Memory => {
                 let ram = topbar::ram(&r, self.device_memory);
-                self.show(|s| s.ram = ram)
+                self.show(|s| s.ram = ram);
+                self.switcher_read(&r);
             }
+            Request::Switcher(apps) => apps.iter().for_each(|app| self.app_closed(app)),
             Request::Reopen => {
                 if let Some(notice) = r["notice"].as_str().filter(|n| !n.is_empty()) {
                     eprintln!("oscairn-ui: the last Performance did not open: {notice}");
@@ -1603,9 +1679,13 @@ impl App {
     /// numbers follow: how many tiles fit the window, where the view starts (the dial and cursor keep the cursor's
     /// row on a shown one), how many there are in all.
     fn show_home(&mut self) {
-        for (n, &i) in self.home.tiles.iter().enumerate() {
-            let app = &home::APPS[i];
-            let tile = TileData { name: app.name.into(), line: self.line(app).into(), icon: app.icon, cursor: self.home.cursor.at == Some(n) };
+        let apps = self.home.tiles.iter().map(|&i| &home::APPS[i]).map(|app| (app.name.into(), self.line(app).into(), app.icon));
+        let open = self.home.open().iter().map(|(_, title)| (title.into(), "Open".into(), home::OPEN_ICON));
+        while self.tiles.row_count() > self.home.count() {
+            self.tiles.remove(self.tiles.row_count() - 1);
+        }
+        for (n, (name, line, icon)) in apps.chain(open).enumerate() {
+            let tile = TileData { name, line, icon, cursor: self.home.cursor.at == Some(n) };
             match self.tiles.row_data(n) {
                 Some(was) if was == tile => {}
                 Some(_) => self.tiles.set_row_data(n, tile),
@@ -1620,7 +1700,7 @@ impl App {
             self.home.view = ui.global::<HomeState>().get_rows_view().max(1) as usize;
             self.home.clamp_view();
             ui.global::<HomeState>().set_offset(self.home.offset());
-            ui.global::<HomeState>().set_total(self.home.tiles.len() as i32);
+            ui.global::<HomeState>().set_total(self.home.count() as i32);
         }
     }
 
@@ -1633,7 +1713,7 @@ impl App {
             self.keyboard_outcome(outcome);
             return true;
         }
-        if text == "\t" && self.keyboard.is_none() && self.piano.is_none() {
+        if text == "\t" && self.keyboard.is_none() && self.piano.is_none() && self.switcher.is_none() {
             // Tab: the top bar's actions have the cursor, and Tab again gives it back.
             if self.bar_at.take().is_some() {
                 self.show_bar();
@@ -1663,6 +1743,10 @@ impl App {
     fn act(&mut self, action: Action) {
         #[cfg(feature = "widgets")]
         crate::widgets::input(); // the dial, a knob, a key: a widget is compiled only once the person pauses
+        #[cfg(unix)]
+        if self.app_in_front() {
+            return self.compositor.act(action);
+        }
         if self.keyboard.is_some() {
             return self.keyboard_act(action);
         }
@@ -1674,6 +1758,9 @@ impl App {
         }
         if self.menu.is_some() {
             return self.menu_act(action);
+        }
+        if self.switcher.is_some() {
+            return self.switcher_act(action);
         }
         // Cancel is Back, in one step from anywhere on a screen (the bar's cursor, a list's cursor, a value being changed).
         if matches!(action, Action::Cancel(_)) && self.screen != Screen::Home {
@@ -1692,6 +1779,10 @@ impl App {
             (Screen::Home, _) => {
                 if let Some(ui) = self.ui() {
                     self.home.columns = ui.get_home_columns().max(1) as usize;
+                }
+                #[cfg(unix)]
+                if let (Action::Confirm(_), Some(id)) = (action, self.home.cursor.at.and_then(|at| self.home.surface(at))) {
+                    return self.compositor.show(id);
                 }
                 let open = self.home.act(action);
                 self.show_home();
@@ -1827,12 +1918,12 @@ impl App {
         self.screen != Screen::Home
     }
 
-    /// The stops before the actions: Back, then the Performance's name.
+    /// The stops before the actions: Back, the open apps, then the Performance's name.
     fn bar_lead(&self) -> usize {
-        usize::from(self.back_shown()) + usize::from(self.pill_shown())
+        usize::from(self.back_shown()) + 1 + usize::from(self.pill_shown())
     }
 
-    /// The stops the top bar's cursor visits: Back, the Performance's name (Save As New) when it is the
+    /// The stops the top bar's cursor visits: Back, the open apps, the Performance's name (Save As New) when it is the
     /// title, then each action, or "More" alone when the bar folds them into it.
     fn bar_stops(&self) -> usize {
         self.bar_lead() + if self.bar_more { 1.min(self.bar_list.len()) } else { self.bar_visible() + usize::from(self.bar_extra()) }
@@ -1995,7 +2086,11 @@ impl App {
         if bar.get_back_cursor() != on_back {
             bar.set_back_cursor(on_back);
         }
-        let on_pill = self.pill_shown() && self.bar_at == Some(usize::from(back));
+        let on_apps = self.bar_at == Some(usize::from(back));
+        if bar.get_apps_cursor() != on_apps {
+            bar.set_apps_cursor(on_apps);
+        }
+        let on_pill = self.pill_shown() && self.bar_at == Some(usize::from(back) + 1);
         if bar.get_pill_cursor() != on_pill {
             bar.set_pill_cursor(on_pill);
         }
@@ -2007,7 +2102,10 @@ impl App {
         if stop < back {
             return self.go_back();
         }
-        if self.pill_shown() && stop == back {
+        if stop == back {
+            return self.switch_apps();
+        }
+        if self.pill_shown() && stop == back + 1 {
             return self.save(true);
         }
         let lead = self.bar_lead();
@@ -2184,9 +2282,6 @@ impl App {
     /// for it: the third list pane (`move:2`), the Tab key, or the dial moving up out of the top
     /// of the screen's list. True when it did.
     fn bar_enter(&mut self, action: Action) -> bool {
-        if self.bar_stops() == 0 {
-            return false;
-        }
         let first = match action {
             Action::Move { pane: Some(2..), by } => by >= 0,
             Action::Move { pane: None | Some(0), by } if by < 0 && self.at_top() => false,
@@ -2215,7 +2310,7 @@ impl App {
             Screen::Settings => self.settings.at_top(),
             Screen::Recorder => self.recorder.at_top(),
             Screen::Setlist => self.setlist.at_top(),
-            _ => false,
+            Screen::Home => self.home.at_top(),
         }
     }
 
@@ -2243,6 +2338,10 @@ impl App {
         }
         let open = self.home.tap(tile.max(0) as usize);
         self.show_home();
+        #[cfg(unix)]
+        if let Some(id) = self.home.surface(tile.max(0) as usize) {
+            return self.compositor.show(id);
+        }
         if let Some(app) = open {
             self.open(app);
         }
@@ -2696,6 +2795,7 @@ impl App {
         self.params.open(node, name);
         let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
         self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
+        self.params.set_part(self.edit.part);
         // Its layout files, beside its build on this machine (RFC 0048 tier 2), its id's own in a bundle of several; none:
         // the generated editor.
         let plugin = found.map(|n| &n["plugin"]);
@@ -3072,6 +3172,7 @@ impl App {
         self.close_piano();
         self.close_menu();
         self.close_notice();
+        self.close_switcher();
         if let Some((_, k)) = self.keyboard.take() {
             k.close();
             self.saving = None;
@@ -3149,6 +3250,9 @@ impl App {
             }
         }
         let was = self.screen;
+        if let (Some("oscairn.performance"), true) = (crate::windows::app_of(was), crate::windows::app_of(was) != crate::windows::app_of(screen)) {
+            self.left = Some(was);
+        }
         self.screen = screen;
         self.front(crate::windows::app_of(screen));
         if was != screen {

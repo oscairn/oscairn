@@ -6,7 +6,7 @@
 use crate::bindings::{oscairn_clap_assets, oscairn_clap_preset, oscairn_clap_text};
 use crate::host::Table;
 use crate::host::CLAP_VERSION;
-use crate::isolated::{run_isolated, watch_parent_pipe, Outcome};
+use crate::isolated::{drop_root_as_helper, run_isolated, watch_parent_pipe, Outcome};
 use crate::library;
 use clap_sys::entry::clap_plugin_entry;
 use clap_sys::factory::preset_discovery::*;
@@ -848,6 +848,11 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn rust_clap_confine_helper(memory: u64) -> bool {
         crate::isolated::confine(memory)
+    }
+    /// The helper as a user of its own where it started as root; false, said on stderr, where that failed: it must end.
+    #[no_mangle]
+    pub extern "C" fn rust_clap_drop_root() -> bool {
+        drop_root_as_helper().map_err(|e| eprintln!("{e}")).is_ok()
     }
 }
 

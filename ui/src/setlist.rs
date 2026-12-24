@@ -273,7 +273,14 @@ pub(crate) fn placeholder_ink(fill: Color, muted: Color) -> Color {
 /// Sets a model's rows to `want`, each row only if it changed (a cursor move sets two), rows added or dropped at the end:
 /// a row's element lives on while the list scrolls, so a finger holding one keeps its grab as the view moves.
 pub fn update<T: Clone + PartialEq + 'static>(model: &VecModel<T>, want: Vec<T>) {
-    let keep = want.len();
+    update_held(model, want, false);
+}
+
+/// `update` for a list that a finger may be `held` on while it scrolls: no row is dropped until it lets go, because the
+/// row dropped may be the one it holds, and the drag would end there. The rows kept lie past the view's foot, so only a
+/// list longer than its view may ask for it.
+pub fn update_held<T: Clone + PartialEq + 'static>(model: &VecModel<T>, want: Vec<T>, held: bool) {
+    let keep = if held { usize::MAX } else { want.len() };
     for (i, row) in want.into_iter().enumerate() {
         if i >= model.row_count() {
             model.push(row);

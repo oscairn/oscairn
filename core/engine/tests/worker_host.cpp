@@ -4,19 +4,27 @@
 // engine, with the same metadata, parameters, output events and state; a parameter info rescan
 // in the worker reaches the engine.
 //   oscairn-worker-host-test WORKER PLUGIN.clap [PLUGIN.clap...]
+//   oscairn-worker-host-test WORKER PLUGIN.clap editing
 #include <oscairn/plugin_host.h>
 #include <oscairn/assets.h>
 #include <oscairn-clap/ui.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 #include <unistd.h>
+#ifdef _WIN32
+#include "../../plugin-host/src/posix_win32.h" // kill
+#endif
 
 namespace
 {
@@ -239,6 +247,51 @@ void window(const std::string& worker, const std::string& fixture)
     effect.reset(); // the node goes, and its window with it
 }
 
+// RFC 0019 step 4's gate: a plugin's window opens, edits and closes without stopping audio, also when its worker restarts.
+// The fixture turns its gain up from its window's timer. Its worker runs that by itself: nothing here calls service()
+// while it plays, as an engine's slow services must not hold a window up. A block the window made late would be silent.
+void editing(const std::string& worker, const std::string& fixture)
+{
+    constexpr uint32_t frames = 128;
+    ::setenv("KICK_FIXTURE_GUI_TURN", "1", 1);
+    ::setenv("OSCAIRN_WORKER_BUDGET_US", "50000", 1); // for a busy machine, as worker-recovery's
+    auto effect = oscairn::loadPluginInWorker(worker, fixture, "org.kick.test.effect", 48000, frames);
+    ::unsetenv("OSCAIRN_WORKER_BUDGET_US");
+    std::atomic<bool> stop{false}, restarting{false}; std::atomic<float> level{0}; std::atomic<int> silent{0}, blocks{0};
+    std::thread audio([&] {
+        std::vector<float> in(frames, 1.f), l(frames), r(frames); const float* ins[]{in.data(), in.data()}; float* outs[]{l.data(), r.data()};
+        for(auto next = std::chrono::steady_clock::now(); !stop; std::this_thread::sleep_until(next += std::chrono::microseconds(2667)))
+        {
+            const bool ok = effect->process(ins, 2, outs, 2, frames, nullptr, 0, nullptr);
+            level = l[frames - 1]; ++blocks;
+            if(!restarting && (!ok || l[0] <= 0 || l[frames - 1] <= 0)) ++silent;
+        }
+    });
+    auto until = [](auto done) { for(int i = 0; i < 5000 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2)); return done(); };
+    check(until([&] { return level == .5f; }), "it plays at its own level before its window opens");
+    silent = 0; // the first blocks, before the worker's first answer
+    effect->showWindow(true, "KICK effect");
+    check(until([&] { return level > .55f; }), "turned up in its window, it plays louder: " + std::to_string(level));
+    check(until([&] { return effect->parameterValue(7) > .55; }), "and the engine reads the edited value");
+    effect->showWindow(false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const float closed = level; const int then = blocks;
+    check(until([&] { return blocks > then + 20; }) && level == closed, "closed, it plays on as it was left");
+    effect->service(); // the engine learns the value: a restart restores it
+    effect->showWindow(true, "KICK effect");
+    check(silent == 0, "no block was silent while its window opened, edited and closed: " + std::to_string(silent) + " of " + std::to_string(blocks));
+    restarting = true;
+    check(::kill(pid_t(effect->workerPid()), SIGKILL) == 0, "its worker killed");
+    check(until([&] { return effect->statistics().restarts == 1 && level > 0; }), "its worker restarted: " + effect->failure());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); // past the fade-in
+    restarting = false;
+    const float back = level;
+    check(until([&] { return level > back + .05f; }), "its window is back, still turning it up: " + std::to_string(back) + " to " + std::to_string(level));
+    check(silent == 0, "and no block silent since: " + std::to_string(silent));
+    stop = true; audio.join();
+    ::unsetenv("KICK_FIXTURE_GUI_TURN");
+}
+
 // CLAP render: an offline render tells the plugin CLAP_RENDER_OFFLINE, in the engine and through a
 // worker; a realtime one, or a plugin that must run in real time, CLAP_RENDER_REALTIME.
 void renderMode(const std::string& worker, const std::string& fixture)
@@ -324,7 +377,11 @@ void hostileSizes(const std::string& worker, const std::string& fixture)
 int main(int argc, char** argv)
 {
     if(argc < 4) { std::fprintf(stderr, "usage: %s WORKER PLUGIN... SIZE-HOSTILE-WORKER\n", argv[0]); return 2; }
-    try { libraryRoot(argv[1], argv[2]); renderMode(argv[1], argv[2]); sleeping(argv[1], argv[2]); roundTrips(argv[1], argv[2]); allowance(argv[1], argv[2]); rescan(argv[1], argv[2]); window(argv[1], argv[2]); for(int i = 2; i < argc - 1; ++i) compare(argv[1], argv[i]); hostileSizes(argv[argc - 1], argv[2]); }
+    try
+    {
+        if(std::string(argv[3]) == "editing") { editing(argv[1], argv[2]); return failures ? 1 : 0; } // apart: worker-host's transcripts are held to recorded ones
+        libraryRoot(argv[1], argv[2]); renderMode(argv[1], argv[2]); sleeping(argv[1], argv[2]); roundTrips(argv[1], argv[2]); allowance(argv[1], argv[2]); rescan(argv[1], argv[2]); window(argv[1], argv[2]); for(int i = 2; i < argc - 1; ++i) compare(argv[1], argv[i]); hostileSizes(argv[argc - 1], argv[2]);
+    }
     catch(const std::exception& e) { std::fprintf(stderr, "FAIL: %s\n", e.what()); return 1; }
     return failures ? 1 : 0;
 }

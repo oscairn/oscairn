@@ -10,6 +10,7 @@ use oscairn_clap_host::oscairn_clap_assets;
 use oscairn_clap_sys::{oscairn_asset_ref_t, oscairn_sample_location_t};
 use oscairn_engine_core::wire::{self, Reader, Writer};
 use std::ffi::{c_char, c_void};
+use std::os::unix::fs::MetadataExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 
@@ -122,15 +123,22 @@ unsafe extern "C" fn resolve_sample(
     report(done, message)
 }
 
-/// A worker's asset request answered (oscairn_engine_core::Answer).
-pub unsafe extern "C" fn answer(_: *mut c_void, request: *const u8, size: usize, keep: unsafe extern "C" fn(*mut c_void, *const u8, usize), to: *mut c_void) {
+/// A worker's asset request answered (oscairn_engine_core::Answer), `user` the one it runs as.
+pub unsafe extern "C" fn answer(
+    _: *mut c_void,
+    user: u32,
+    request: *const u8,
+    size: usize,
+    keep: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+    to: *mut c_void,
+) {
     // SAFETY: the worker host's request of `size` bytes.
     let request = unsafe { std::slice::from_raw_parts(request, size) }.to_vec();
-    let answer = guard(|| reply(request)).unwrap_or_else(|e| [&[wire::FAILED][..], e.as_bytes()].concat());
+    let answer = guard(|| reply(request, user)).unwrap_or_else(|e| [&[wire::FAILED][..], e.as_bytes()].concat());
     // SAFETY: the worker host's keep and its own argument.
     unsafe { keep(to, answer.as_ptr(), answer.len()) }
 }
-fn reply(request: Vec<u8>) -> Result<Vec<u8>, String> {
+fn reply(request: Vec<u8>, user: u32) -> Result<Vec<u8>, String> {
     let mut r = Reader::new(request);
     let mut w = Writer::default();
     w.u8(wire::DONE);
@@ -144,7 +152,7 @@ fn reply(request: Vec<u8>) -> Result<Vec<u8>, String> {
             w.str(at.pack.to_string_lossy().as_bytes()).u64(at.offset).u64(at.length).u64(at.preload);
         }
         wire::CREATE_ASSET => {
-            let (file, name) = made_by_worker(&r.str()?)?;
+            let (file, name) = made_by_worker(&r.str()?, user)?;
             let ImportedAsset { library, path, sha256 } = store::create_opened(&file, &name)?;
             w.str(library.as_bytes()).str(path.as_bytes()).str(sha256.as_bytes());
         }
@@ -171,8 +179,9 @@ fn normal(path: &Path) -> PathBuf {
     })
 }
 /// A file a worker made, opened: a plain one in the temporary folder, reached by no link, so that a worker, less trusted
-/// than this process, cannot have a file only this one may read copied into the library.
-fn made_by_worker(file: &str) -> Result<(std::fs::File, String), String> {
+/// than this process, cannot have a file only this one may read copied into the library. With a `user` it is that user's own:
+/// not another worker's, nor one of root's linked in.
+fn made_by_worker(file: &str, user: u32) -> Result<(std::fs::File, String), String> {
     let asked = normal(Path::new(file));
     let name = asked.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     for folder in [std::env::temp_dir(), "/tmp".into()] {
@@ -181,8 +190,9 @@ fn made_by_worker(file: &str) -> Result<(std::fs::File, String), String> {
             if relative.as_os_str().is_empty() {
                 continue;
             }
-            return match sys::open_beneath(&base, relative) {
-                Ok(opened) if opened.metadata().is_ok_and(|m| m.is_file()) => Ok((opened, name)),
+            return match sys::open_beneath(&base, relative).and_then(|f| f.metadata().map(|m| (f, m))) {
+                Ok((_, about)) if about.is_file() && user != 0 && about.uid() != user => Err(format!("a plugin worker may make assets only of its own files: {file}")),
+                Ok((opened, about)) if about.is_file() => Ok((opened, name)),
                 _ => Err(format!("a plugin worker may make assets only of plain files (no link, folder or FIFO) in the temporary folder: {file}")),
             };
         }
@@ -204,17 +214,22 @@ mod tests {
         std::fs::write(folder.join("in/made.wav"), "made").unwrap();
         std::os::unix::fs::symlink("/etc/hosts", folder.join("file-link")).unwrap();
         std::os::unix::fs::symlink("/etc", folder.join("folder-link")).unwrap();
-        let ask = |name: &str| made_by_worker(&folder.join(name).to_string_lossy()).map(|(_, name)| name);
+        let ask = |name: &str| made_by_worker(&folder.join(name).to_string_lossy(), 0).map(|(_, name)| name);
         assert_eq!(ask("in/made.wav").unwrap(), "made.wav");
         assert_eq!(ask("in/../in/./made.wav").unwrap(), "made.wav");
         for refused in ["in", "file-link", "folder-link/hosts", "missing", "../../../../../../../../etc/hosts"] {
             assert!(ask(refused).is_err(), "{refused}");
         }
-        assert!(made_by_worker("/etc/hosts").is_err() && made_by_worker("").is_err() && made_by_worker("/tmp").is_err());
+        assert!(made_by_worker("/etc/hosts", 0).is_err() && made_by_worker("", 0).is_err() && made_by_worker("/tmp", 0).is_err());
+        // A worker with a user of its own (#648): that user's files alone.
+        let made = folder.join("in/made.wav").to_string_lossy().into_owned();
+        let me = std::fs::metadata(&made).unwrap().uid();
+        assert!(made_by_worker(&made, me).is_ok());
+        assert!(made_by_worker(&made, me + 1).unwrap_err().contains("only of its own files"));
         std::fs::remove_dir_all(&folder).unwrap();
 
         for request in [vec![], vec![wire::RESOLVE_ASSET, 255, 255, 255, 255], vec![wire::CREATE_ASSET, 3, 0], vec![wire::DONE]] {
-            assert!(reply(request).is_err());
+            assert!(reply(request, 0).is_err());
         }
     }
 }

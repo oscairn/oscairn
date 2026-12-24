@@ -10,7 +10,7 @@
 // receive every one, and nothing is dropped; at high rates its square is band-limited. A target
 // fuller than its block holds thins the points, counted, without being reset. A knob's relative
 // targets, and those through a second control, are modulation too; a parameter that takes none
-// (the effect fixture's gain) gets the summed value instead.
+// (the effect fixture's gain) gets the summed value instead. Measured table curves work below a lane too.
 //   oscairn-control-source-test SEQUENCER.clap FIXTURE.clap LFO.clap BASIC_SYNTH.clap
 #include "oscairn/session.h"
 #include "../../plugin-host/src/StateFiles.h"
@@ -160,6 +160,31 @@ namespace
         size_t position = 0;
         const auto got = render(s, 256, position, .2);
         check(near(got.at(0, 0), .5) && near(got.at(1, 0), .5), "undone, the lane drives nothing: " + std::to_string(got.at(0, 0)));
+    }
+    // A measured table curve (a converted controller box's) under a lane: on the parameter, and on the way there
+    // through a second control. Saved and loaded alike.
+    void tableLane(const char* sequencer, const char* fixture, const std::filesystem::path& root)
+    {
+        const auto kinked = [](double x) { return .1 + .8 * (x < .5 ? .4 * x : .2 + 1.6 * (x - .5)); };
+        const auto falling = [](double x) { return .2 + .4 * (1 - x); };
+        Session s(rate, maxFrames, {}, twoOutputs);
+        const auto r = build(s, sequencer, fixture);
+        const auto second = s.addMacro("Second");
+        s.setMacroTargets(second, {MacroTarget{.node = r.b, .param = gain, .start = .2, .end = .6}});
+        MacroTarget box{.node = r.a, .param = gain, .start = .1, .end = .9}, on{.kind = MacroTarget::Kind::Macro, .macro = second};
+        box.curve = on.curve = MacroTarget::Curve::Table;
+        box.points = {0, .2, 1}; on.points = {1, 0};
+        s.setMacroTargets(r.control, {box, on});
+        s.setMacroSource(r.control, r.sequencer, 0); s.commit();
+        s.setPlaying(true);
+        size_t position = 0;
+        follows(render(s, 37, position), kinked, falling, "table curves under a lane");
+        s.savePerformance((root / "tables").string());
+        Session t(rate, maxFrames, {}, twoOutputs);
+        t.loadPerformance((root / "tables").string());
+        t.setPlaying(true);
+        position = 0;
+        follows(render(t, 256, position), kinked, falling, "table curves under a lane, loaded");
     }
     // The LFO's parameters (plugins/lfo/lfo.cpp). Rate is a position on its log scale, 0.01 Hz to
     // 1,357 Hz, as the LFO maps it; its points come every 32 samples of its own count, closer to
@@ -483,6 +508,7 @@ int main(int argc, char** argv)
     {
         state_files::TemporaryDirectory temp;
         setLane(argv[1], argv[2], temp.path);
+        tableLane(argv[1], argv[2], temp.path);
         lfoModulates(argv[3], argv[2]);
         lfoBandLimited(argv[3], argv[2]);
         lfoThinned(argv[3], argv[2]);

@@ -729,9 +729,11 @@ fn home_walked_with_panel_moves_only() {
     // pressed to the request it sends, the next stop after by one more move.
     let stops: Vec<String> = ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect();
     assert!(!stops.is_empty(), "Home's bar declares its own actions");
+    nav(&mut f, "move:2", 1); // enter the bar, at the open apps
+    assert!(ui.global::<Bar>().get_apps_cursor(), "the open apps are Home's bar's first stop");
     for label in &stops {
         assert_eq!(f.screen.ui.get_screen(), 0, "still on Home for {label}");
-        nav(&mut f, "move:2", 1); // enter the bar (0) then on to the next stop
+        nav(&mut f, "move:2", 1); // on to the next stop
         assert!(ui.global::<crate::Theme>().get_bar_cursor(), "move:2 shows the bar's cursor on Home for {label}");
         nav(&mut f, "confirm", 1);
         let started = ask(&mut f, label);
@@ -1163,7 +1165,7 @@ fn setlist_play_reached_by_the_bar_cursor() {
     shell::act(Action::Confirm(None));
     assert_eq!(s.ui.get_screen(), 1, "the Setlist");
     shell::act(Action::Move { pane: Some(2), by: 1 }); // the bar's first stop, Back
-    shell::act(Action::Move { pane: Some(2), by: 1 }); // on to the Setlist's Play
+    shell::act(Action::Move { pane: Some(2), by: 2 }); // past the open apps to the Setlist's Play
     assert_eq!(s.ui.get_screen(), 1, "moving in the bar switches nothing");
     shell::act(Action::Confirm(None));
     assert_eq!(s.ui.get_screen(), 3, "Play");
@@ -1333,7 +1335,7 @@ fn setlist_walked_with_panel_moves_only() {
     assert_eq!(opened, shown, "every slot of the view was opened");
     // Play, the screen's own action: the bar's cursor, Confirmed, shows Play.
     shell::act(Action::Move { pane: Some(2), by: 1 }); // the bar's first stop, Back
-    shell::act(Action::Move { pane: Some(2), by: 1 }); // on to the Setlist's Play
+    shell::act(Action::Move { pane: Some(2), by: 2 }); // past the open apps to the Setlist's Play
     assert_eq!(f.screen.ui.get_screen(), 1, "moving over Play switches nothing");
     shell::act(Action::Confirm(None));
     assert_eq!(f.screen.ui.get_screen(), 3, "Play");
@@ -1826,6 +1828,8 @@ fn play_draws_in_every_theme() {
 #[cfg(test)]
 #[cfg(unix)]
 mod apps_host;
+#[cfg(unix)]
+mod compositor;
 mod bar;
 mod play;
 mod row;
@@ -1913,6 +1917,7 @@ mod turned;
 mod knobbar;
 mod windows;
 mod popup;
+mod switcher;
 
 // `apply` puts every property of a theme in the window's `Theme` global: the nine colors and the
 // optional two, the metrics, the eight style choices, the wires, the splash's colors, and what is

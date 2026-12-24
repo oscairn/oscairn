@@ -801,8 +801,8 @@ falls between two points. A point below 0 takes the target below its start: a co
 controller box's falling curve. Such a box's ratio and polarity are the target's start and end,
 its summing the summing rule below ([the Performance format's controller
 boxes](../performance-format.md#controller-boxes)); a relative target's start and end may lie
-within −2..3 for a ratio past +64. A lane-driven control (`source`) may not have one below it: the
-flattened lane curves carry no points.
+within −2..3 for a ratio past +64. A lane-driven control (`source`) may have one below it (since
+2026-12-22, #564): the flattened lane curves carry the points.
 
 **The summing rule** (decided 2026-11-01). A parameter, a part's level and a part's mute each
 have a **base**: their value with no control moving them, one per destination, kept on each

@@ -7,10 +7,16 @@ use super::*;
 use crate::edit::Kind;
 
 impl App {
-    pub(super) fn edit_shown(&self) {
+    pub(super) fn edit_shown(&mut self) {
         if let Some(ui) = self.ui() {
             self.edit.show(&ui);
         }
+    }
+
+    /// The column scrolled by its bar or a finger.
+    pub(super) fn edit_scroll_to(&mut self, offset: i32) {
+        self.edit.scroll_to(offset);
+        self.edit_shown();
     }
 
     /// A part opened (Play, the Parts list, Routing): PART chosen, its page in the pane with the dial.
@@ -73,7 +79,7 @@ impl App {
     }
 
     pub(super) fn edit_focus_pane(&mut self, pane: bool) {
-        self.edit.pane = pane;
+        self.edit.focus(pane);
         self.edit_shown();
     }
 
@@ -146,6 +152,9 @@ impl App {
         };
         if self.edit.step(by) {
             self.edit_show_chosen();
+        } else {
+            // At an end already: the chosen tile, scrolled away by a finger, comes back into view.
+            self.edit_shown();
         }
     }
 

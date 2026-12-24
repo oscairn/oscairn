@@ -70,9 +70,9 @@ void oscairn_session_set_controller_wake( OscairnSession* session, void ( *wake 
 /// this process calls, `answer` what answers a worker's asset request from the table's context (plugin_host.h's
 /// lendAssets gives both). Null `table`: none. The store outlives the session.
 void oscairn_session_set_assets( OscairnSession* session, const void* table,
-                                 void ( *answer )( void* assets, const char* request, size_t size, void ( *keep )( void* to, const char* bytes, size_t size ), void* to ) );
+                                 void ( *answer )( void* assets, uint32_t user, const char* request, size_t size, void ( *keep )( void* to, const char* bytes, size_t size ), void* to ) );
 void oscairn_session_service_controllers( OscairnSession* session );
-/// Session::controllerControl: kind 0 absolute, 1 relative, 2 switch; with `navigation`, action 0 move, 1 confirm, 2 cancel, 3 step.
+/// Session::controllerControl: kind 0 absolute, 1 relative, 2 switch; with `navigation`, action 0 move, 1 confirm, 2 cancel, 3 step, 4 apps.
 bool oscairn_session_controller_control( OscairnSession* session, const char* control, uint32_t kind, double value, bool navigation, uint32_t action, int32_t pane, int32_t steps );
 bool oscairn_session_pad( OscairnSession* session, uint32_t index, bool on, double velocity );
 bool oscairn_session_set_sample_rate( OscairnSession* session, double rate, char* error, size_t size );

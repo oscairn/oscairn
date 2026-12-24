@@ -26,6 +26,8 @@ Checked when built and tested; the sections below say how.
       connected controller plays Panic ([RFC 0011](0011-performance-ui-and-editors.md#physical-controls),
       `panicOnHardware`). Apps on a panel keep running
       with their state; the switcher brings one forward or closes it. Back goes Home for now.
+      In the Rust shell the switcher is a list over the screen, with what the engine let go of for memory,
+      Lock and Clear all (2026-12-22, #274, [the app switcher](../rust-ui.md#the-app-switcher)).
       Not yet: apps putting their own actions in the bar, the clock, MIDI activity, quick
       settings, banners) (#68)
 - [ ] 2. The launcher as an app answering `oscairn.home`, with home cards, and a fallback the shell draws itself

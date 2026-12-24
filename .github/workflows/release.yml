@@ -1,11 +1,13 @@
 name: Release
 
-# Builds the release files of the targets chosen when it is started by hand (Actions, Release, Run
-# workflow), docs/releasing.md. Each target is one job of the matrix, in parallel; one not chosen is
-# not run. Every job keeps its files and their SHA-256 sums as a workflow artifact. With publish on, they
-# are then attached to a draft release of an existing tag, which a person publishes; nothing here
-# creates a tag or publishes a release.
+# Builds the release files, docs/releasing.md: every target when a version's tag is pushed, or the targets
+# chosen when it is started by hand (Actions, Release, Run workflow). Each target is one job of the matrix
+# (tools/release-plan.py), in parallel; one not chosen is not run. Every job keeps its files and their SHA-256
+# sums as a workflow artifact. For a pushed tag, or with publish on, they are then attached to a draft release
+# of that existing tag, which a person publishes; nothing here creates a tag or publishes a release.
 on:
+  push:
+    tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
       targets:
@@ -36,35 +38,22 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Choose the targets
         id: plan
         env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
           TARGETS: ${{ inputs.targets }}
           PUBLISH: ${{ inputs.publish }}
           TAG: ${{ inputs.tag }}
           # The device bundle's runner: a repository variable can name a larger one (disk and time).
-          FANTOM_RUNNER: ${{ vars.OSCAIRN_FANTOM_RUNNER || 'ubuntu-24.04-arm' }}
-        run: |
-          if [ "$PUBLISH" = true ]; then
-            case "$TAG" in (v[0-9]*) ;; (*) echo "::error::publish needs the tag, v and the version (v0.1.0-alpha.1)"; exit 1;; esac
-          fi
-          list=$(echo "$TARGETS" | tr ',' ' ')
-          [ "$list" = all ] && list="macos-arm64 linux-arm64 linux-x86_64 fantom-0"
-          [ -n "$list" ] || { echo "::error::no targets"; exit 1; }
-          rows=
-          for target in $list; do
-            case $target in
-              macos-arm64) row='{"target":"macos-arm64","kind":"macos","runner":"macos-15","minutes":60}' ;;
-              linux-arm64) row='{"target":"linux-arm64","kind":"linux","runner":"ubuntu-24.04-arm","minutes":120}' ;;
-              linux-x86_64) row='{"target":"linux-x86_64","kind":"linux","runner":"ubuntu-24.04","minutes":120}' ;;
-              fantom-0) row=$(jq -nc --arg r "$FANTOM_RUNNER" '{target:"fantom-0",kind:"fantom",runner:$r,minutes:360}') ;;
-              windows*) echo "::error::windows is not built yet (docs/releasing.md); the targets are macos-arm64, linux-arm64, linux-x86_64, fantom-0"; exit 1 ;;
-              *) echo "::error::unknown target $target; the targets are macos-arm64, linux-arm64, linux-x86_64, fantom-0, or all"; exit 1 ;;
-            esac
-            rows="$rows$row,"
-          done
-          echo "matrix={\"include\":[${rows%,}]}" >> "$GITHUB_OUTPUT"
+          FANTOM_RUNNER: ${{ vars.OSCAIRN_FANTOM_RUNNER }}
+        run: python3 tools/release-plan.py >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -80,7 +69,7 @@ jobs:
       # A publish builds the tag's own commit, so the files are what the tag names.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.publish && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          ref: ${{ needs.plan.outputs.publish == 'true' && format('refs/tags/{0}', needs.plan.outputs.tag) || github.sha }}
 
       # macOS ---------------------------------------------------------------------------------
       - name: Install Ninja
@@ -267,23 +256,62 @@ jobs:
           key: fantom-0-buildroot-${{ hashFiles('os/buildroot/**', 'os/docker/Dockerfile', 'os/scripts/container-build.sh') }}-${{ github.run_id }}
 
       - name: Collect the bundle
+        id: collect
         if: matrix.kind == 'fantom'
         run: |
           version=$(sed -n 's/^project(oscairn VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           label=$(sed -n 's/^set(OSCAIRN_PRERELEASE "\(.*\)")$/\1/p' CMakeLists.txt)
           mkdir -p build-release
-          mv build-os/oscairn-fantom-bundle.tar.gz "build-release/oscairn-$version${label:+-$label}-fantom-0-bundle.tar.gz"
+          version=$version${label:+-$label}
+          bundle=build-release/oscairn-$version-$TARGET-bundle.tar.gz
+          mv build-os/oscairn-fantom-bundle.tar.gz "$bundle"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
 
-      # Not built: the OTA upgrade package of the FANTOM-0 is issue 219's, and nothing stands in for it.
-      - name: OTA upgrade build (not built yet, issue 219)
-        if: matrix.kind == 'fantom'
+      # The upgrade build (RFC 0028, "The update package"): the same system as the bundle, as one signed file a
+      # running device checks and installs. There is no unsigned one, so without the key none is made.
+      - name: Is there a key to sign the upgrade with
+        id: upgrade
+        if: matrix.device
+        env:
+          SIGN: ${{ secrets.OSCAIRN_UPDATE_KEY != '' }}
         run: |
-          echo "::notice::fantom-0: the OTA upgrade build is not built yet (issue 219); only the USB-install bundle is made"
-          echo "fantom-0: **OTA upgrade build: not built yet (issue 219).** Only the USB-install bundle is in the artifact." >> "$GITHUB_STEP_SUMMARY"
+          echo "sign=$SIGN" >> "$GITHUB_OUTPUT"
+          if [ "$SIGN" != true ]; then
+            echo "::notice::$TARGET: no upgrade build (no OSCAIRN_UPDATE_KEY secret); only the install bundle is made"
+            echo "$TARGET: **no upgrade build** (no OSCAIRN_UPDATE_KEY secret). Only the install bundle is in the artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Built before the step that has the key, so that no crate's build script runs with it.
+      - name: Build oscairn-sign
+        if: steps.upgrade.outputs.sign == 'true'
+        run: |
+          tools/install-rust.sh
+          PATH=${CARGO_HOME:-$HOME/.cargo}/bin:$PATH
+          rust=$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' CMakeLists.txt)
+          cd core
+          cargo "+$rust" build --release --locked -p oscairn-package --bin oscairn-sign --target-dir "$RUNNER_TEMP/sign"
+
+      # The names have no version: a device looks for them at the release's address.
+      - name: Upgrade build
+        if: steps.upgrade.outputs.sign == 'true'
+        env:
+          KEY: ${{ secrets.OSCAIRN_UPDATE_KEY }}
+          DEVICE: ${{ matrix.device }}
+          VERSION: ${{ steps.collect.outputs.version }}
+          BUNDLE: ${{ steps.collect.outputs.bundle }}
+        run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/update.key"' EXIT
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key"
+          mkdir build-release/upgrade
+          "$RUNNER_TEMP/sign/release/oscairn-sign" update "$RUNNER_TEMP/update.key" "$DEVICE" "$VERSION" \
+            "build-release/upgrade/oscairn-$DEVICE.oupdate" "system=$BUNDLE"
+          echo "$VERSION" > "build-release/upgrade/oscairn-$DEVICE.release"
 
       # All ---------------------------------------------------------------------------------------
       - name: Check the tag names this version
-        if: inputs.publish
+        if: needs.plan.outputs.publish == 'true'
         run: |
           set -e
           files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' ')')
@@ -291,13 +319,14 @@ jobs:
             case $f in (*"${TAG#v}"*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
           done
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
 
       - name: SHA-256 sums
         run: |
           mkdir dist
           cp build-release/*.dmg build-release/*.pkg build-release/*.tar.gz dist/ 2>/dev/null || true
           cd dist
+          [ ! -d ../build-release/upgrade ] || cp ../build-release/upgrade/* .
           [ -n "$(ls)" ] || { echo "::error::no files were built"; exit 1; }
           for f in *; do
             if command -v sha256sum > /dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi
@@ -314,8 +343,8 @@ jobs:
   draft:
     # One job makes the draft, after every build, so that they do not race to create it. The
     # tag must exist: this never creates one.
-    if: inputs.publish
-    needs: build
+    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -327,7 +356,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
           set --
           case "$TAG" in (*-*) set -- --prerelease;; esac

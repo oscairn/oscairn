@@ -9,6 +9,7 @@ use oscairn_package::read::{read, PartState, Selection};
 use oscairn_package::rules::{known_platform, safe_path, PLATFORMS};
 use oscairn_package::signing::{app_message, build_message, key_id, verify, Key, Signature};
 use oscairn_package::space;
+use oscairn_package::update;
 use oscairn_package::write::{bundle_digest, files, sign_again, write};
 use oscairn_package::{Error, Result};
 use std::fs;
@@ -75,6 +76,12 @@ const USAGE: &str = "usage:
       platform's builds must be there. Blobs the package leaves out are looked for in each --blobs
       folder of <sha256> files. <folder>, which must not exist, is where it is staged (default: in
       the OS temp folder)
+  oscairn-sign update <key-file> <device> <release> <update.oupdate> <name>=<file>...
+      make a system update (RFC 0028) for the device profile <device>, holding each file of its
+      system image under its name, signed; it is read back whole before it is kept
+  oscairn-sign verify-update <update.oupdate> <device> <public-key>...
+      check a system update whole, as <device> trusting those keys does: \"update <release> <device>
+      <signer>\", then \"file <name> <sha256> <size>\" for each file
 ";
 
 fn usage() -> ExitCode {
@@ -833,6 +840,29 @@ fn run(args: &[String]) -> Result<Option<()>> {
             Ok(Some(()))
         }
         "verify" => verify_command(args),
+        "update" => {
+            let [key, device, release, out, files @ ..] = args else { return Ok(None) };
+            let Some(files) = files.iter().map(|f| f.split_once('=').map(|(n, p)| (n.to_owned(), PathBuf::from(p)))).collect::<Option<Vec<_>>>() else {
+                return Ok(None);
+            };
+            let k = load_key(Path::new(key))?;
+            let m = update::write(Path::new(out), release, device, &files, &k)?;
+            println!("packed update {release} for {device} with {} files, signed by {}", m.files.len(), key_id(&k.public_key()));
+            Ok(Some(()))
+        }
+        "verify-update" => {
+            let [file, device, keys @ ..] = args else { return Ok(None) };
+            if keys.is_empty() {
+                return Ok(None);
+            }
+            let u = update::Update::open(Path::new(file), device, keys)?;
+            u.check()?;
+            println!("update {} {} {}", u.manifest.release, u.manifest.device, key_id(&u.key));
+            for f in &u.manifest.files {
+                println!("file {} {} {}", f.name, f.sha256, f.size);
+            }
+            Ok(Some(()))
+        }
         "package" => {
             let extra: Vec<&str> = claims.iter().copied().chain(["--id", "--name", "--release", "--build", "--app", "--assets", "--library", "--optional", "--part-license", "--part-source"]).collect();
             let Some(rest) = options(args, &mut spec, &extra)? else { return Ok(None) };

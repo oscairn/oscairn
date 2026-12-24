@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::time::Duration;
 
+use crate::nav::{Cursor, UNIT};
 use crate::{EditState, EditTile, Shell};
 
 /// How often the meters are asked while Part Edit is shown: the Mixer's rate, the same `parts.meters`.
@@ -138,6 +139,11 @@ pub struct Column {
     /// The part's recent peaks per channel as `parts.meters` gave them, on the Mixer's -60..+6 dB scale: the
     /// tiles that carry audio show them, a bar each (the first channel and the loudest of the rest, as Play's strips).
     pub peaks: Vec<f32>,
+    /// The column's view over its tiles. Its own cursor stays none (`at` is the tile chosen), so a finger may scroll
+    /// the chosen tile out of view.
+    scroll: Cursor,
+    /// The next `show` brings the chosen tile whole into view.
+    follow: bool,
 }
 
 /// What a choice of the "+ Add" menu adds.
@@ -162,12 +168,13 @@ impl Column {
 
     pub fn choose_node(&mut self, node: Option<u64>) {
         self.at = node.and_then(|n| self.tiles.iter().position(|t| t.node == n && n != 0)).unwrap_or(0);
+        self.follow = true;
     }
 
     /// The graph read again: the tiles anew, the same plugin kept chosen when it is still there.
     /// Whether what "+ Add" added is there now and chosen.
     pub fn graph(&mut self, graph: &Value) -> bool {
-        let was = self.chosen().cloned();
+        let (was, was_at) = (self.chosen().cloned(), self.at);
         self.tiles = tiles(graph, self.part);
         self.at = was.and_then(|w| self.tiles.iter().position(|t| (t.node != 0 && t.node == w.node) || (t.node == 0 && t.kind == w.kind && t.name == w.name))).unwrap_or(0);
         let wanted = self.want.as_ref().and_then(|(n, name)| self.tiles.iter().position(|t| if *n != 0 { t.node == *n } else { t.name == *name }));
@@ -175,6 +182,8 @@ impl Column {
             self.at = i;
             self.want = None;
         }
+        // A graph read again leaves a scrolled view alone, unless the chosen tile moved.
+        self.follow |= self.at != was_at;
         wanted.is_some()
     }
 
@@ -236,6 +245,7 @@ impl Column {
         if let Some(t) = self.chosen().filter(|t| !matches!(t.kind, Kind::Add | Kind::Send)) {
             self.last = t.node;
         }
+        self.follow = true;
         std::mem::replace(&mut self.at, to) != to
     }
 
@@ -334,8 +344,26 @@ impl Column {
         if t.audio { self.peaks.clone() } else { Vec::new() }
     }
 
-    pub fn show(&self, ui: &Shell) {
+    /// The dial goes to the pane, or comes back to the column with the chosen tile in view.
+    pub fn focus(&mut self, pane: bool) {
+        self.pane = pane;
+        self.follow |= !pane;
+    }
+
+    /// The view at `offset` (thousandths of a tile), held between the ends: the bar or a finger; nothing is chosen.
+    pub fn scroll_to(&mut self, offset: i32) {
+        self.scroll = self.scroll.scrolled(offset.max(0) as usize);
+    }
+
+    pub fn show(&mut self, ui: &Shell) {
         let state = ui.global::<EditState>();
+        let view = state.get_rows_view().max(0) as usize;
+        self.follow |= view != self.scroll.view;
+        self.scroll = self.scroll.fitted(self.tiles.len(), view / UNIT, view);
+        if std::mem::take(&mut self.follow) {
+            self.scroll = self.scroll.to(self.at).clear();
+        }
+        state.set_offset(self.scroll.offset() as i32);
         let rows: Vec<EditTile> = self.tiles.iter().map(|t| EditTile {
             name: t.name.as_str().into(),
             kind: t.kind as i32,

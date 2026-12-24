@@ -1,0 +1,32 @@
+#!/bin/sh
+# Installs a system update on the unit (docs/fantom-0.md, "Installing and updating Oscairn"): a signed
+# update from a USB drive or from Oscairn's releases, checked, unpacked beside this bundle and tried at
+# the next power-on, where oscairn-fantom-boot goes back to this one if it does not start. Run as root,
+# outside the chroot: it runs the bundle's oscairn-update (and curl) with the bundle's own libraries,
+# since the chroot sees neither the other bundles nor the boot folder.
+#
+#   ./oscairn-fantom-update status | usb [DIR...] | install FILE [--older] | check | download | previous
+#
+# usb looks at the drives mounted now, or at DIR. check and download take OSCAIRN_UPDATE_URL in place of
+# the latest release's address.
+set -u
+root=$(cd -P "$(dirname "$0")" && pwd -P) # the real folder: /proc/mounts names it so, never the oscairn-current link
+base=$(dirname "$root")
+url=${OSCAIRN_UPDATE_URL:-https://github.com/oscairn/oscairn/releases/latest/download}
+profile=$(sed -n "s/^OSCAIRN_PROFILE=[\"']\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p" "$root/etc/default/oscairn-engine" | tail -n 1)
+[ -n "$profile" ] || { echo "oscairn-fantom-update: no OSCAIRN_PROFILE in $root/etc/default/oscairn-engine" >&2; exit 1; }
+with="$root/lib/ld-linux-aarch64.so.1 --library-path $root/lib:$root/usr/lib"
+export OSCAIRN_CURL="$with $root/usr/bin/curl --cacert $root/etc/ssl/certs/ca-certificates.crt"
+case "${1:-}" in
+usb)
+	if [ $# -eq 1 ]; then
+		# A mount's path as /proc/mounts writes it: a space there is \040.
+		drives=$(awk '$1 ~ "^/dev/sd" { print $2 }' "${OSCAIRN_PROC:-/proc}/mounts")
+		[ -n "$drives" ] || { echo "oscairn-fantom-update: no USB drive is mounted" >&2; exit 1; }
+		while read -r d; do set -- "$@" "$(printf '%b' "$d")"; done <<DRIVES
+$drives
+DRIVES
+	fi ;;
+check | download) [ $# -gt 1 ] || set -- "$1" "$url" ;;
+esac
+exec $with "$root/usr/bin/oscairn-update" --device "$profile" --base "$base" --boot "${OSCAIRN_BOOT_DIR:-$base/oscairn-boot}" "$@"

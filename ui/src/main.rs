@@ -20,6 +20,8 @@ mod apps;
 mod browser;
 mod chain;
 mod client;
+#[cfg(unix)]
+mod compositor;
 mod controls;
 mod desktop;
 mod edit;
@@ -53,6 +55,7 @@ mod scan;
 mod panel;
 mod scene;
 mod sounds;
+mod switcher;
 mod setlist;
 mod settings;
 mod settings_app;
@@ -83,6 +86,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // The wall clock in milliseconds, for a device run to lay beside the keeper's timing lines
     // (the backend prints "shell first frame" the same way, vendor/README.md).
     eprintln!("oscairn-timing: shell started ms={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
+    // The device's compositor, when it started this program.
+    #[cfg(unix)]
+    let compositor = compositor::inherited();
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--version") {
@@ -207,6 +213,10 @@ fn main() -> Result<(), slint::PlatformError> {
         windows::set_up(socket.clone(), &profile, &ui);
     }
     shell::start(0, &ui, socket, &profile, post).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    #[cfg(unix)]
+    if let Some(socket) = compositor {
+        shell::attach_compositor(socket, profile.frame_rate()).map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    }
     #[cfg(feature = "widget-probe")]
     let _probe = probe.map(|set| widgets::probe(&ui, &set));
     let result = ui.run();

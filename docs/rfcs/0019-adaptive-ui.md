@@ -1,6 +1,6 @@
 # RFC 0019: One UI across desktop, touch panel and small screens
 
-Status: in progress, 2026-11-09. Step 1 done; steps 2, 3, 4 and 5 started (see [Progress](#progress)); Panel screens of any size and density built ([Screens of any size](#screens-of-any-size)). Builds on the views and plugin editors of
+Status: in progress, 2026-11-09. Steps 1 and 4 done; steps 2, 3 and 5 started (see [Progress](#progress)); Panel screens of any size and density built ([Screens of any size](#screens-of-any-size)). Builds on the views and plugin editors of
 [RFC 0011](0011-performance-ui-and-editors.md), the control API
 ([RFC 0003](0003-control-api.md)) and the layouts and themes of the
 [design language](../design-language.md).
@@ -20,9 +20,10 @@ Checked when built and tested; the sections below say how.
       row knobs, the Compact test layout and the gate's checks done (Odin 2 on Desktop, Panel
       and Compact); the editors for the engine plugins (Oscairn FM, Analog and Sampler) remain,
       once their engines are done (#124)
-- [ ] 4. Plugin windows: built on macOS, from workers, reopened after a restart
-      ([status](#step-4-status)); the gate's editing while audio plays, Linux and an engine-placed
-      plugin remain (#126)
+- [x] 4. Plugin windows on the desktop: on macOS and on Linux (X11, Xwayland), from workers and from
+      the engine for a plugin placed there, edited while audio plays, reopened after a restart
+      ([status](#step-4-status), with what was not checked on a real screen; #126). Windows is
+      RFC 0041's step 5 (#169), a device's own display the Wayland shell's (#263)
 - [ ] 5. Rich widgets: envelopes, key and velocity maps and FM operator views that plugins
       describe (`oscairn.ui` draft 4), drawn and edited on Desktop and Panel, done, with LFO
       previews and filter responses by name ([status](#step-5-status)); waveform, step lane, the
@@ -368,11 +369,15 @@ third-party GUI), in a process that runs headless. So:
   it before the plugin, so whatever removes the host (removing the node, replacing its plugin,
   loading another Performance) closes it; the person closing it destroys the plugin's editor;
   a worker restarted after a crash opens it again, as its engine last asked.
-- **Linux: the device's Wayland shell** ([RFC 0022](0022-apps-and-requests.md#what-an-app-is),
+- **Linux's desktop: X11,** Xwayland's under Wayland. CLAP embeds an editor through X11 only (its
+  Wayland windows float), so the host makes an X11 window wherever there is a `DISPLAY` and a
+  libxcb, opened at run time; a plugin that only floats is asked for X11 or, in a Wayland session,
+  Wayland.
+- **A device's display: the Wayland shell** ([RFC 0022](0022-apps-and-requests.md#what-an-app-is),
   decided 2026-11-07) gives a worker showing a plugin's own window a surface of its own, as it
   gives apps: natively for plugins that speak Wayland (`CLAP_WINDOW_API_WAYLAND`), and through an
-  X server of the worker's own for X11 plugins. Until it is built, on Linux and Windows only
-  plugins that float their own window show one. A plugin's own window adds to its generated
+  X server of the worker's own for X11 plugins. That part comes with the shell (#263). On Windows
+  an editor opens in a window of the host's own too, at the monitor's scale (#169). A plugin's own window adds to its generated
   pages and declared widgets, never replacing them: the device's knobs and encoders always reach
   its parameters.
 
@@ -619,16 +624,22 @@ a pitch envelope's levels around a center; Compact draws no views (it lists thei
 ## Step 4 status
 
 Started 2026-11-01, as decided in [Plugin windows](#plugin-windows):
-- **The CLAP host implements the GUI extension** (`core/clap-host/src/Host.cpp`): it picks
-  embedded in a window of its own on macOS (`src/Window.mm`, Cocoa) or else floating; creates,
+- **The CLAP host implements the GUI extension** (`core/clap-host/rust/src/host.rs`): it picks
+  embedded in a window of its own on macOS and Linux (`window.rs`, Cocoa; `window/x11.rs`, X11 and
+  XEMBED) or else floating; creates,
   titles, shows and destroys on the main thread; sizes the window from `get_size`, makes it
   resizable when `can_resize` says so and passes resizes through `adjust_size` and `set_size`;
   and carries out `request_resize`, `request_show`, `request_hide`, `closed` and
   `resize_hints_changed`, those made off the main thread at its next service. Unloading
   destroys the editor before the plugin.
 - **Workers show it:** a request (`Op::Window`) opens or closes it; from the first window the
-  worker runs Cocoa's events between the engine's requests, woken by the engine's socket; a
-  restarted worker opens the window again with the same title.
+  worker runs the platform's window events between the engine's requests, woken by the engine's
+  socket, and the plugin's timers and descriptors every 10 ms (a Linux editor's events come by
+  them; the engine asks a quiet worker only every 100 ms); a restarted worker opens the window
+  again with the same title.
+- **The engine shows it for a plugin placed there:** its main loop runs the window events waiting
+  after each 5 ms tick (`AudioEngine::tick`).
+- **The scale on X11** is the desktop's `Xft.dpi`, given to the plugin with `set_scale`.
 - **The control API** has `window.info` and `window.show`
   ([control protocol](../control-protocol.md)); the desktop offers **Open plugin window** on a
   selected plugin in the Part page and in Routing, titled with the plugin and its part, only
@@ -643,9 +654,24 @@ window opens and closes through a worker. By hand, Odin 2 and Airwindows Consoli
 their own editors in a worker's window, titled as asked, and Odin 2's came back after its
 worker was killed and restarted.
 
-Not yet: the gate's editing in the window while audio plays (no audio was played); a plugin
-placed in the engine's process (the headless engine has no window events of its own); X11
-embedding on Linux; `set_scale` (not needed on macOS).
+Verified 2026-12-22 (#126):
+- `worker-window-editing` edits a plugin from its window (floating, nothing drawn) while an audio thread
+  plays it: the edit is heard and read, no block is silent while the window opens, edits and
+  closes, and it goes on editing after its worker is killed and restarted. macOS and Linux.
+- `engine-plugin-window` (Linux, on an Xvfb of its own) does it through the engine's socket with an
+  X11 editor embedded, once in a worker and once placed in the engine: title, XEMBED, a click
+  changing the sound in a take with no silent sample, resizing both ways, the window manager's
+  close, opening again, and after a killed worker.
+- `kick-clap-host` (macOS) runs what waits on the main queue as the engine's loop does.
+- By hand, in a Linux container (Xvfb and Openbox): the LSP stereo compressor opened its own editor
+  in a worker and in the engine, its Output gain knob dragged while a take recorded, the change
+  heard, and the window came back after its worker was killed. The take in the engine and four of
+  the five in a worker had no silent sample. In the fifth, on a heavily loaded machine, 18 of its
+  blocks were silent, and 16 of the other plugin's, whose worker had no window.
+
+Not checked: a real Linux desktop (a monitor, a window manager's own scaling, a Wayland session with
+Xwayland, a plugin floating a Wayland window), and on macOS a third-party editor in the engine's
+process or edited by hand while audio plays.
 
 ## Open questions
 

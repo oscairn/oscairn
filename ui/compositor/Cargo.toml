@@ -1,0 +1,30 @@
+# The device shell's Wayland compositor (docs/rust-ui.md, "The device's compositor"): owns the display and touch, shows
+# oscairn-ui full screen and an app's surface below its top bar. Linux only; elsewhere the program says so and the pure
+# parts are tested.
+[package]
+name = "oscairn-compositor"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Smithay's protocol handling only: the display and input are opened here, with the crates and versions the UI's KMS
+# backend uses.
+smithay = { version = "=0.7.1", default-features = false, features = ["wayland_frontend"] }
+drm = "0.14.1"
+input = { version = "0.10", default-features = false, features = ["udev", "libinput_1_21"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

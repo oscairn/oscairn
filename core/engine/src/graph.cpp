@@ -599,10 +599,15 @@ namespace oscairn
         paramTargets_.erase( { source, lane } );
     }
 
-    extern "C" double rust_core_curve_shape( uint8_t kind, double low, double high, double exponent, double value ); // lib.rs
+    extern "C" double rust_core_curve_shape( const oscairn_curve* curve, double value ); // lib.rs
+    // The curve as the core takes it: `points` stays the curve's.
+    static oscairn_curve coreCurve( const Graph::ControlCurve& c ) noexcept
+    {
+        return { uint8_t( c.kind ), c.start, c.end, c.shift, c.low, c.high, c.exponent, c.points.data(), uint32_t( c.points.size() ) };
+    }
 
     // The Rust core's: its exp, log1p and pow are its own, not the platform libm's, whose last bit differs (glibc's log1p and macOS's).
-    double Graph::ControlCurve::shape( double value ) const noexcept { return rust_core_curve_shape( uint8_t( kind ), low, high, exponent, value ); }
+    double Graph::ControlCurve::shape( double value ) const noexcept { const auto c = coreCurve( *this ); return rust_core_curve_shape( &c, value ); }
 
     void Graph::setControlTargets( ControlTargets targets )
     {
@@ -892,8 +897,12 @@ namespace oscairn
         std::vector<oscairn_tap> taps;
         for(auto& t:plan->taps)taps.push_back({t.step,t.route,reinterpret_cast<const oscairn_zones*>(&t.zones),t.ports,t.channel});
         std::vector<oscairn_control> controls;
-        static_assert(sizeof(ControlCurve)==sizeof(oscairn_curve) && offsetof(ControlCurve,start)==offsetof(oscairn_curve,start) && offsetof(ControlCurve,exponent)==offsetof(oscairn_curve,exponent));
-        for(auto& c:plan->controls)controls.push_back({reinterpret_cast<const oscairn_curve*>(c.path.data()),uint32_t(c.path.size()),c.origin,c.modulate});
+        std::vector<std::vector<oscairn_curve>> paths; // run_new copies them
+        for(auto& c:plan->controls)
+        {
+            auto& path=paths.emplace_back();for(auto& k:c.path)path.push_back(coreCurve(k));
+            controls.push_back({path.data(),uint32_t(path.size()),c.origin,c.modulate});
+        }
         plan->run.reset(rust_core_run_new(plan->notes.get(),plan->audio.get(),steps.data(),budgeted.get(),uint32_t(steps.size()),plan->waves.data(),uint32_t(plan->waves.size()),
                                               harmonies.data(),uint32_t(harmonies.size()),taps.data(),uint32_t(taps.size()),controls.data(),uint32_t(controls.size())));
         return plan.release();

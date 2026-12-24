@@ -34,6 +34,8 @@ export global MenuState {
     // How far the view is past `first` in thousandths of a row (scrolling is continuous), and the view's height in the same.
     in property <int> shift;
     in-out property <int> rows-view: 1000;
+    // A finger is dragging the rows: none is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> held;
     callback scrolled(int); // the view's offset, in thousandths of a row
     callback resized();
     callback tapped(int); // a row of the view
@@ -130,16 +132,17 @@ export component Menu inherits Rectangle {
     property <int> dz-off0: 0;
     property <length> dz-y0: 0px;
     function dz-move(dy: length) {
-        if (!root.dz-on) { root.dz-on = true; root.dz-off0 = MenuState.first * 1000 + MenuState.shift; root.dz-y0 = dy; }
+        if (!root.dz-on) { root.dz-on = true; MenuState.held = true; root.dz-off0 = MenuState.first * 1000 + MenuState.shift; root.dz-y0 = dy; }
         let target = max(0, min(MenuState.total * 1000 - root.view, root.dz-off0 + round((root.dz-y0 - dy) / root.pitch * 1000)));
         if (target != MenuState.first * 1000 + MenuState.shift) { MenuState.scrolled(target); }
     }
-    function dz-end() { root.dz-on = false; }
+    function dz-end() { root.dz-on = false; MenuState.held = false; }
     changed per-view => { MenuState.rows-per-view = per-view; MenuState.resized(); }
     changed view => { MenuState.rows-view = view; MenuState.resized(); }
     init => {
         MenuState.rows-per-view = per-view;
         MenuState.rows-view = view;
+        MenuState.held = false; // a menu closed under a finger
         MenuState.resized();
     }
     background: Theme.scrim;

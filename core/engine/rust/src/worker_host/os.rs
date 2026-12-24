@@ -86,12 +86,16 @@ fn descriptors() -> super::Held<'static, ()> {
 /// A worker program started on a socket pair: the engine's end, and its pid. The worker's end reaches it as descriptor 3,
 /// and nothing else does: a descriptor another part of the process left inheritable (a popen's pipe) kept open in a worker
 /// for its life would hold that pipe or socket open after its owner closed it. Its arguments: "3", the policy's memory
-/// limit (an address-space backstop on Linux) and its slot.
-pub fn spawn(program: &str, limit: &str, slot: &str) -> Result<(Socket, Pid), String> {
+/// limit (an address-space backstop on Linux) and its slot; then, unless `user` is 0, the user it becomes and its folder.
+pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::path::Path) -> Result<(Socket, Pid), String> {
     let fail = || format!("Cannot start plugin worker {program}");
     let path = CString::new(program).map_err(|_| fail())?;
     let args = [CString::new("3").unwrap_or_default(), CString::new(limit).unwrap_or_default(), CString::new(slot).unwrap_or_default()];
-    let argv = [path.as_ptr(), args[0].as_ptr(), args[1].as_ptr(), args[2].as_ptr(), std::ptr::null()];
+    let own = [CString::new(user.to_string()).unwrap_or_default(), CString::new(folder.as_os_str().as_encoded_bytes()).map_err(|_| fail())?];
+    let mut argv = [path.as_ptr(), args[0].as_ptr(), args[1].as_ptr(), args[2].as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null()];
+    if user != 0 {
+        (argv[4], argv[5]) = (own[0].as_ptr(), own[1].as_ptr());
+    }
     let _held = descriptors();
     let mut pair = [-1; 2];
     // SAFETY: AF_UNIX, SOCK_STREAM, our pair; then F_SETFD FD_CLOEXEC on each, and on macOS SO_NOSIGPIPE.
@@ -145,6 +149,34 @@ pub fn spawn(program: &str, limit: &str, slot: &str) -> Result<(Socket, Pid), St
         return Err(fail());
     }
     Ok((pair[0], pid))
+}
+/// The user the next worker runs as and the folder that is its own: a root engine's (Linux) a user apart from the engine's
+/// and from the other workers', its folder made here, no one else's to open; else 0, the engine's own, and `folder` as
+/// named, which the first record makes.
+/// shortcut: a user is given again after 378 workers, so two alive that far apart share one; count those in use if a device
+/// ever runs that many.
+pub fn worker_user(folder: std::path::PathBuf) -> Result<(u32, std::path::PathBuf), String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::hash::{BuildHasher, Hasher};
+        use std::os::unix::fs::{chown, DirBuilderExt};
+        extern "C" {
+            fn geteuid() -> u32;
+        }
+        static WORKERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        // SAFETY: no arguments.
+        if unsafe { geteuid() } == 0 {
+            let users = oscairn_clap_host::isolated::PLUGIN_USERS;
+            let user = users.start + WORKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % users.len() as u32;
+            // A name no plugin can guess and take first; one taken is refused, never used.
+            let mut folder = folder.into_os_string();
+            folder.push(format!("-{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish()));
+            let folder = std::path::PathBuf::from(folder);
+            let made = std::fs::DirBuilder::new().mode(0o700).create(&folder).and_then(|()| chown(&folder, Some(user), Some(user)));
+            return made.map(|()| (user, folder)).map_err(|e| format!("Cannot make a plugin worker's folder: {e}"));
+        }
+    }
+    Ok((0, folder))
 }
 /// SO_RCVTIMEO and SO_SNDTIMEO in seconds.
 pub fn receive_timeout(socket: Socket, seconds: i64) {

@@ -529,15 +529,21 @@ namespace oscairn::host
         if( serviced_ ) serviced_();
     }
 
+    void AudioEngine::tick()
+    {
+        contained( [this] { service(); } );
+        kick::clap::runWindowEvents( -1, 0 ); // the window of a plugin placed in this process; a worker runs its own
+    }
+
     void AudioEngine::run( const volatile std::sig_atomic_t& stopping )
     {
-        loop_.run( [&] { return stopping != 0; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { contained( [this] { service(); } ); } ); // control ticks are independent of the panel's repaint rate
+        loop_.run( [&] { return stopping != 0; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { tick(); } ); // control ticks are independent of the panel's repaint rate
     }
 
     void AudioEngine::pump( std::chrono::milliseconds duration )
     {
         const auto until = ControlLoop::Clock::now() + duration;
-        loop_.run( [&] { return ControlLoop::Clock::now() >= until; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { contained( [this] { service(); } ); } );
+        loop_.run( [&] { return ControlLoop::Clock::now() >= until; }, std::chrono::milliseconds( 5 ), [this] { handleWake(); }, [this] { tick(); } );
     }
 
     void AudioEngine::bindSurfaces()

@@ -10,6 +10,7 @@ for build commands and the contracts for a new plugin.
 | Step Sequencer | [step_sequencer.cpp](step-sequencer/step_sequencer.cpp) | Note-only source, transport timing, editable steps and parameter-lock lanes |
 | Delay | [delay.cpp](delay/delay.cpp) | Independent native effect contexts, parameter/state APIs, tails and tempo glide, a `mix` role |
 | LFO | [lfo.cpp](lfo/lfo.cpp) | A modulator with no sound: a MODULATE param-target lane to parameters and controls, free or transport-synced rate, `oscairn.ui` hints |
+| Motion Sequencer | [lib.rs](motion-sequencer/src/lib.rs) | One lane of a motion sequence, in Rust on the [SDK](../sdk/rust/README.md): a SET param-target lane to parameters and controls, at the tempo or free, starting with the notes |
 | Test Sampler | [test_sampler.cpp](../core/engine/tests/test_sampler.cpp), built for the tests, not installed or bundled | A stand-in for the Oscairn Sampler (its own repository): one WAV per sound named by an SFZ-shaped patch, resolved through the asset store, held in memory and played from its start, with the library, folder and file saved in its state |
 | Modular | [modular.cpp](modular/src/modular.cpp), [README](modular/README.md) | chillbeast's patchable grid synth (imported engine) wrapped as a CLAP instrument; links JUCE, built with `OSCAIRN_MODULAR` or the desktop |
 | Split / Join | [splitters.cpp](splitters/splitters.cpp) | The nodes at either end of a part's left/right, mid/side and band lanes (RFC 0011 step 3): two plugins in one bundle, fixed ports, the mode a parameter; Linkwitz-Riley crossovers whose bands sum flat |
@@ -181,3 +182,55 @@ Its limits at high rates:
   each newest point replacing the last one waiting for the same parameter, and counts each point
   lost in its dropped events. `control-source` reaches that with three controls on one gain in
   512-sample blocks: the points are thinned and counted, and the target is not reset.
+
+## Motion Sequencer
+
+`org.oscairn.motion-sequencer` (`oscairn-motion-sequencer.clap`, 0.1.0) has no audio output and no
+sound. One instance is one lane of a motion sequence: 1 to 16 steps, each a value and a curve
+through it, sent on one param-target lane, **Motion** (lane 0, [RFC 0002](../docs/rfcs/0002-param-target.md)),
+which the user maps to a parameter or makes a control's source
+([RFC 0011](../docs/rfcs/0011-performance-ui-and-editors.md#the-control-tree)). A control may carry
+it to several parameters, each with its own range and curve.
+
+- **A Part's lanes** are instances in that Part.
+- **A Super Knob sequence** is an instance whose lane is the Super Knob control's source.
+- **A switch per Part, and one for all of them**, is a control on the lanes' Switch.
+- **Other sequences to choose from** are scenes: a scene keeps the lanes' parameters.
+
+A lane says its value where a step starts and every 32 samples while it moves, whatever the host's
+block size, and nothing while it stands still. It runs from when it is loaded or switched on, and
+starts again with the first note it is sent.
+
+| Parameter ID | Control | Values | Default | |
+| --- | --- | --- | --- | --- |
+| 1 | Switch | Off, On | On | Off, the lane says 0; turned on, it starts from step 1 |
+| 2 | Loop | Off, On | On | Off, it plays once and holds the end of the last step |
+| 3 | Sync | Off, Tempo, Beat | Tempo | Off: Speed. Tempo: Grid and Unit Multiply at the host's tempo, from the note. Beat: as Tempo, starting on the next whole beat; until then a lane at rest rests and a playing one goes on |
+| 4 | Speed | 0 to 20 | 4.00 steps/s | With Sync off, whatever Grid and Unit Multiply say |
+| 5 | Grid | 1/32, 1/16 triplet, 1/16, 1/8 triplet, 1/8, 1/4 triplet, 1/4 | 1/16 | A step's length |
+| 6 | Unit Multiply | 50%, 66%, 75%, 100%, 133%, 150%, 200%, 266%, 300%, 400%, 600%, 800%, 1600%, 3200%, 6400% | 100% | Times that length: 200% is half as fast. 66%, 133% and 266% are 2/3, 4/3 and 8/3 |
+| 7 | Key On Reset | Off, First, Each | First | Which later notes start it again from step 1: none, one played with no other held, or every one |
+| 8 | Polarity | Unipolar, Bipolar | Unipolar | Bipolar steps move from the middle, 0.5, up or down to their value |
+| 9 | Amplitude | 0 to 1 | 1.00 | Scales the steps toward the rest (0, or 0.5 when bipolar) |
+| 10 | Smoothing | 0 to 1 | 0.00 s | The time constant of a one-pole filter on the value; a start is not smoothed |
+| 11 | Length | 1 to 16 | 16 | The steps played |
+| 12 | Loop Start | 1 to 16 | 1 | The step it loops to after the last; the first pass starts at step 1 |
+| 13 | Delay | 0 to 32 | 0 steps | It rests this many steps after each start |
+| 14 | Fade In | 0 to 32 | 0 steps | Then grows from the rest over this many |
+| 15 | Velocity Low | 1 to 127 | 1 | A note that would start it, softer than this |
+| 16 | Velocity High | 1 to 127 | 127 | or louder than this, puts it to rest instead, until one within them |
+| 17 | Curve A | Ramp, Hold, Custom | Ramp | From the rest to the step's value: evenly, at once, or along saved points |
+| 18 | Curve B | Ramp, Hold, Custom | Hold | The other curve a step may use |
+| 19 to 34 | Step 1 to Step 16 | 0 to 1 | 1.00 | Each step's value |
+| 35 to 50 | Step 1 Curve to Step 16 Curve | A, B, A reversed, B reversed | A | Each step's curve; reversed, from the value to the rest |
+
+The saved state is the Rust SDK's ([state.rs](../sdk/rust/oscairn-plugin/src/state.rs)). Its body,
+version 1, is the **Custom** points, which no parameter shows: for Curve A, then Curve B, a count
+(one byte: 0, or 2 to 128) and that many little-endian 64-bit floats within 0 to 1, spread evenly
+over the step and linear between. A converter writes measured curves there. Custom with no points
+is the ramp. A state with any other body is refused. A scene keeps the choice of curve, not the
+points.
+
+The rules follow a MODX's as measured; its Speed `s` is `8 s / 127` steps a second here. Not here:
+its Random, its Swing, Sync to the arpeggio and the trigger button. A lane with Sync off delays
+and fades by steps here, not by time.

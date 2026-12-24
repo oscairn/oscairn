@@ -147,6 +147,7 @@ int main(int argc, char** argv)
     if(argc > 6) ::setenv("OSCAIRN_PLUGIN_WORKER", argv[6], 1);
     state_files::TemporaryDirectory scratch;
     temp = scratch.path;
+    fs::permissions(temp, fs::perms::all); // a root engine's plugins are other users (#648)
     check(!signing::makeKey(temp / "author.key").publicKey.empty(), "a key is made");
 
     // Version 2, claiming version 1's state.
@@ -281,7 +282,7 @@ int main(int argc, char** argv)
         // the replacements) puts the first back too, and leaves no step of its own.
         {
             const auto nth = temp / "refuse-nth";
-            std::ofstream(nth) << "6";
+            std::ofstream(nth) << "6"; fs::permissions(nth, fs::perms(0666)); // the fixture counts it down
             ::setenv("KICK_FIXTURE_REFUSE_NTH", nth.c_str(), 1);
             const auto history = s.history().undo;
             const auto why = refusal([&] { s.useVersion(v1, "2"); });

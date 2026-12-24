@@ -13,14 +13,15 @@ typedef struct oscairn_worker_node oscairn_worker_node;
 typedef void (*oscairn_worker_keep)(void* to, const char* bytes, size_t size);
 /* What the face lends the Rust host: a node's WorkerTiming (which: 0 roundTrip, 1 collect, 2 wake, 3 run, 4 cpu), its
  * counters (0 handed, 1 copied, 2 wakes, 3 sleeps; null outside OSCAIRN_COST_COUNTERS), and a worker's asset request
- * answered whole by the AssetResolver set (the request's bytes, its first its kind). */
+ * answered whole by the AssetResolver set (the request's bytes, its first its kind; user: the one the worker runs as,
+ * whose files alone it may make assets of, 0 the engine's own). */
 typedef struct oscairn_worker_host_calls
 {
     void (*record)(void* timing, uint32_t which, int64_t ns, int64_t at, int64_t cpu);
     uint32_t (*starts)(void* timing);
     void (*warm_up)(void* timing);
     void (*count)(void* timing, uint32_t which, uint64_t n);
-    void (*answer)(void* assets, const char* request, size_t size, oscairn_worker_keep keep, void* to);
+    void (*answer)(void* assets, uint32_t user, const char* request, size_t size, oscairn_worker_keep keep, void* to);
 } oscairn_worker_host_calls;
 /* PluginHost::GroupRoute, its source the node of the face it names. */
 typedef struct oscairn_worker_group_route

@@ -89,8 +89,9 @@ pub struct Connection {
     pub live: [u8; 4],
 }
 
-/// Graph::ControlCurve: one curve on a control's path, its kind as MacroTarget::Curve numbers them (Table excepted).
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+/// Graph::ControlCurve: one curve on a control's path, its kind as MacroTarget::Curve numbers them. `points` are a
+/// Table's (2 or more), empty for the others.
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct ControlCurve {
     pub kind: u8,
     pub start: f64,
@@ -99,20 +100,39 @@ pub struct ControlCurve {
     pub low: f64,
     pub high: f64,
     pub exponent: f64,
+    pub points: Vec<f64>,
 }
 impl ControlCurve {
-    /// Graph::ControlCurve::shape: 0..1 to 0..1; std::fma where the C++ has it.
+    /// The curve, 0..1 to 0..1 (a table's to -1..1), for the plan's run and both Sessions.
     pub fn shape(&self, value: f64) -> f64 {
-        let x = value.clamp(0.0, 1.0);
-        match self.kind {
-            1 => (math::exp(4.0 * x) - 1.0) / (math::exp(4.0) - 1.0),
-            2 => math::log1p((math::exp(4.0) - 1.0) * x) / 4.0,
-            3 => x * x * (3.0 - 2.0 * x),
-            4 if x > 0.0 => math::exp((self.high - self.low).mul_add(x, self.low) / 20.0 * std::f64::consts::LN_10),
-            4 => 0.0,
-            5 => math::pow(x, self.exponent),
-            _ => x,
+        curve_shape(self.kind, self.low, self.high, self.exponent, &self.points, value)
+    }
+    /// Graph::ControlCurve::point: its point in the range, start at 0 and end at 1.
+    pub fn point(&self, x: f64) -> f64 {
+        (self.end - self.start).mul_add(self.shape(x), self.start)
+    }
+}
+/// ControlCurve::shape, the points borrowed (a C++ caller's); mul_add, so the values are the same at every optimization
+/// level.
+pub fn curve_shape(kind: u8, low: f64, high: f64, exponent: f64, points: &[f64], value: f64) -> f64 {
+    let x = value.clamp(0.0, 1.0);
+    match kind {
+        1 => (math::exp(4.0 * x) - 1.0) / (math::exp(4.0) - 1.0),
+        2 => math::log1p((math::exp(4.0) - 1.0) * x) / 4.0,
+        3 => x * x * (3.0 - 2.0 * x),
+        4 if x > 0.0 => math::exp((high - low).mul_add(x, low) / 20.0 * std::f64::consts::LN_10),
+        4 => 0.0,
+        5 => math::pow(x, exponent),
+        6 => {
+            // The points evenly over 0..1, linear between: a 7-bit value v of 128 points is point v.
+            let at = x * (points.len() as f64 - 1.0);
+            let i = (at as usize).min(points.len().saturating_sub(2));
+            match (points.get(i), points.get(i + 1)) {
+                (Some(&a), Some(&b)) => (b - a).mul_add(at - i as f64, a),
+                _ => 0.0, // validCurve keeps two at least
+            }
         }
+        _ => x,
     }
 }
 /// Graph::ControlTarget: a parameter a lane's control reaches, the curves on the way, the control's value when the
@@ -1767,7 +1787,17 @@ impl Graph {
             .map(|c| {
                 c.path
                     .iter()
-                    .map(|k| oscairn_curve { kind: k.kind, start: k.start, end: k.end, shift: k.shift, low: k.low, high: k.high, exponent: k.exponent })
+                    .map(|k| oscairn_curve {
+                        kind: k.kind,
+                        start: k.start,
+                        end: k.end,
+                        shift: k.shift,
+                        low: k.low,
+                        high: k.high,
+                        exponent: k.exponent,
+                        points: k.points.as_ptr(),
+                        point_count: k.points.len() as u32,
+                    })
                     .collect()
             })
             .collect();

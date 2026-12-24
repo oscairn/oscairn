@@ -509,9 +509,14 @@ namespace oscairn
         return out;
     }
 
-    uint32_t Session::takeUp(uint32_t part)
+    uint32_t Session::takeUp(uint32_t part, NodeId node)
     {
-        const auto in = nodesOf(findPart(part));
+        auto in = nodesOf(findPart(part));
+        if(node)
+        {
+            if(!in.count(node)) throw std::invalid_argument("the node is not in this part");
+            in = {node};
+        }
         uint32_t added = 0;
         for(const auto& r : controllers_->resolved(part, true))
         {

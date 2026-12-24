@@ -732,7 +732,7 @@ fn listings_too_large_together_are_refused_before_any_is_read() {
 }
 
 /// A listing of 150,000 packs is read, and what it needs listed, in time that grows with its length: comparing each pack
-/// with every one before it took minutes.
+/// with every one before it took 15 seconds and more.
 #[test]
 fn many_packs_are_read_in_linear_time() {
     const PACKS: usize = 150_000;
@@ -748,7 +748,7 @@ fn many_packs_are_read_in_linear_time() {
     let began = std::time::Instant::now();
     let missing = crate::read::missing(&Container::open(&base).unwrap(), &Selection::default()).unwrap();
     assert_eq!(missing.len(), PACKS);
-    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+    assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
 }
 
 /// A pack blob rewritten: `entries` are (name, bytes) in order.

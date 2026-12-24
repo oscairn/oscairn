@@ -92,7 +92,7 @@ if(OSCAIRN_DAW_FORMATS)
         target_link_libraries(oscairn-daw-formats-test PRIVATE "-framework Cocoa" "-framework AudioToolbox")
     endif()
     set_source_files_properties(tests/daw_formats.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
-    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth)
+    add_dependencies(oscairn-daw-formats-test oscairn_basic_synth oscairn_control_rust) # which builds oscairn-json-rpc
 
     # Each format's module carries the shell itself, linked from the Rust library; only the format's entry points and
     # clap_entry (the wrapper finds the plugin through it) are exported.

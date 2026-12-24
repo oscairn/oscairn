@@ -3,6 +3,7 @@
 //! storage, export job lifecycle, `record.start`/`record.stop`/`record.play`, and the `record`
 //! subscription topic).
 
+#![allow(clippy::indexing_slicing)] // the tests index what they have just checked the size of
 mod common;
 use common::{fixtures, session, Home, Res, Rig};
 use oscairn_control::session::{ChainPlace, PartInput, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
@@ -750,7 +751,7 @@ fn the_record_protocol_start_status_notifications_takes_and_export() -> Res {
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow))).contains(r#""reason":"busy""#), "a second export of the take is refused while one runs");
     assert!(call(&mut rpc, &mut r.s, "record.exportCancel", &format!(r#"{{"job":{job}}}"#)).contains(r#""accepted":true"#), "record.exportCancel");
     assert!(wait_for(&mut r, &mut rpc, job, "cancelled").contains(r#""state":"cancelled""#), "the job ends cancelled");
-    assert!(fs::read_dir(&slow).map_or(false, |mut d| d.next().is_none()), "a cancelled export leaves nothing on the drive");
+    assert!(fs::read_dir(&slow).is_ok_and(|mut d| d.next().is_none()), "a cancelled export leaves nothing on the drive");
     Ok(())
 }
 

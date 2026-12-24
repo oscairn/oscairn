@@ -434,7 +434,7 @@ fn a_configured_performance_restores_its_sequencer_sounds_and_effect_contexts() 
     a.note(false, 100, 0.0, 0)?;
     assert!(a.transport_state().beat == 0.0 && !a.transport_state().playing, "load stopped at beat zero");
     let sounds = a.sounds(node(&a, "synth")?)?;
-    assert!(sounds.contexts.len() == 3 && sounds.contexts[1].selected_channels == 1 && sounds.contexts[2].selected_channels == 2, "all contexts and channel assignments: {sounds:?}");
+    assert!(matches!(sounds.contexts.as_slice(), [_, b, c] if b.selected_channels == 1 && c.selected_channels == 2), "all contexts and channel assignments: {sounds:?}");
     let (qa, qb) = (node(&a, "sequencer")?, node(&b, "sequencer")?);
     for i in 0..SEQ_PARAMETERS {
         assert_eq!(a.parameter(qa, seq_id(i))?, b.parameter(qb, seq_id(i))?, "all track and pattern parameters restored: {}", seq_id(i));

@@ -6,6 +6,7 @@
 //! a switch, and workers given up. Every run is bounded to a few seconds; the random one prints its seed
 //! (OSCAIRN_STRESS_SEED names one to repeat, OSCAIRN_STRESS=N switches N times as often, OSCAIRN_RINGOUT_RUNS the race's runs).
 //! The three plugins are the C++'s Basic Synth, Delay and kick fixture (plain instrument, and its effect for the unit's chains).
+#![allow(clippy::indexing_slicing)] // the tests index what they have just checked the size of
 mod common;
 use common::*;
 use oscairn_control::session::{Budget, ChainPlace, InputKind, NoteZone, PartInput};

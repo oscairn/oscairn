@@ -5,6 +5,7 @@
 //! of the fixture stands in for plugins (1 MiB shared and its gain times 16 MiB): A two at .5 (18 MiB), C four at .9 (61.6 MiB).
 //! The callback that tells an app has no way back into the Session, so that the app still runs and its memory still counts at
 //! the moment it is told (the C++ test's check from inside the callback) is not checked here.
+#![allow(clippy::indexing_slicing)] // the tests index what they have just checked the size of
 mod common;
 use common::*;
 use oscairn_control::json::{self, Value};

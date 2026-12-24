@@ -64,7 +64,7 @@ fn measure(home: &Path, voices: &str, what: &str, extra_block: bool, busy_cores:
             play(&mut s, 1500, &off)?; // their release tails (1 s), then at rest again
             s.save_measurements_now();
             let e = s.estimate("")?;
-            assert!(e.plugins.len() == 1 && !e.plugins[0].certain, "{what}: a few seconds of blocks is not yet a certain figure");
+            assert!(e.plugins.len() == 1 && e.plugins.first().is_some_and(|p| !p.certain), "{what}: a few seconds of blocks is not yet a certain figure");
             Ok(())
         })();
         stop.store(true, Ordering::Relaxed);

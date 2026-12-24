@@ -287,7 +287,7 @@ fn instances_kept_warm_go_least_recently_used_first_when_the_device_is_short() -
     let (idle, used) = (instances(&mut s, false), instances(&mut s, true));
     assert!(idle.len() == 2 && !used.is_empty(), "two plugins idle, the third's in use: {idle:?}");
     let mut b = Budget { cpu: 64.0, device: 1 << 40, ..Budget::default() };
-    s.set_budget(b.clone())?;
+    s.set_budget(b)?;
     blocks(&mut s, &mut audio, 2)?;
     let m = s.memory_state();
     assert!(m.opportunistic > 0 && m.committed > 0, "the warm instances' memory and the playing one's measured: {} and {}", m.opportunistic, m.committed);
@@ -295,7 +295,7 @@ fn instances_kept_warm_go_least_recently_used_first_when_the_device_is_short() -
     // Short by half the least recently used one's memory: it goes, and only it (what the session holds reserved counts too).
     let oldest = s.engine_timing(false).instances.iter().find(|i| !i.in_use && i.plugin == ONE).map_or(0, |i| i.memory);
     b.device = m.reserved + m.committed + m.opportunistic - (oldest / 2).max(1);
-    s.set_budget(b.clone())?;
+    s.set_budget(b)?;
     let after = instances(&mut s, false);
     assert!(after == BTreeMap::from([(FOUR.to_owned(), 4)]) && instances(&mut s, true) == used, "the least recently used goes, the one in use stays: {after:?}");
     let end = Instant::now() + Duration::from_secs(1);
@@ -324,7 +324,7 @@ fn instances_kept_warm_go_least_recently_used_first_when_the_device_is_short() -
         *(if i.plugin == ONE { &mut instrument_bytes } else { &mut other_bytes }) += i.memory;
     }
     let mut room = Budget { cpu: 64.0, device: 1 << 40, ..Budget::default() };
-    u.set_budget(room.clone())?;
+    u.set_budget(room)?;
     blocks(&mut u, &mut audio, 2)?;
     let n = u.memory_state();
     let estimate = u.estimate(&saved.four)?.memory;

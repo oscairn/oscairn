@@ -4,6 +4,7 @@
 //! file fresh. Rendering here is the test's own, block by block (no audio thread), so no block is ever lost.
 //! The Performances are those of the C++ test: four parts (two Basic Synths on one instance, two plain instruments), each
 //! through a Delay of its own, and a second one of the same plugins.
+#![allow(clippy::indexing_slicing)] // the tests index what they have just checked the size of
 mod common;
 use common::*;
 use oscairn_control::session::{Budget, ChainPlace, InputKind, NoteZone, PartInput};
@@ -344,7 +345,7 @@ fn a_failed_load_changes_nothing_that_plays() -> Res {
         // (a)
         let broken = edit(&b, "\"scene\":0", "\"scene\":9", None)?;
         let (before, revision, held) = (values(&s)?, s.revision(), sounds(&s));
-        s.set_budget(cut.clone())?;
+        s.set_budget(cut)?;
         assert!(s.load_performance(&broken, false).is_err(), "{name}: a scene that is not there is refused");
         assert!(s.revision() == revision && values(&s)? == before, "{name}: a failed load changes nothing that plays");
         assert_eq!(sounds(&s), held, "{name}: a failed load leaves no sound prepared beside");
@@ -1082,7 +1083,7 @@ fn master_and_part_faders_are_live_gains_whatever_the_wiring() -> Res {
                 blocks(s, FRAMES, 40)?;
             }
             assert!(!t.staged(), "{what}: nothing staged as it opens");
-            let mut ratio = |t: &mut Rig, u: &mut Rig| -> Res<f64> {
+            let ratio = |t: &mut Rig, u: &mut Rig| -> Res<f64> {
                 let (mut mine, mut still) = (0.0, 0.0);
                 for i in 0..4 {
                     let (a, c) = (energy(&block(t, FRAMES)?.0), energy(&block(u, FRAMES)?.0));

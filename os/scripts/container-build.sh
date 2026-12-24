@@ -4,7 +4,7 @@
 set -eu
 defconfig=$1
 shift
-BUILDROOT_VERSION=2026.08.3
+BUILDROOT_VERSION=2026.11
 
 cd /work
 if [ ! -d buildroot ]; then

@@ -115,7 +115,7 @@ From `os/buildroot/` and `os/scripts/`, 2026-11-07:
 
 | Part | Today |
 | --- | --- |
-| Buildroot | 2026.08.3 (`os/scripts/container-build.sh`), as an external tree; downloads hash-checked (`BR2_DOWNLOAD_FORCE_CHECK_HASHES`) |
+| Buildroot | 2026.11 (`os/scripts/container-build.sh`), as an external tree; downloads hash-checked (`BR2_DOWNLOAD_FORCE_CHECK_HASHES`) |
 | Toolchain | Buildroot's own: GCC, glibc, C++; tuned for Cortex-A76/A55 (`BR2_cortex_a76_a55`), so ARMv8.2. The i.MX8M Mini EVK image (`oscairn_imx8mm_evk_defconfig`, 2026-11-08) is tuned for the Cortex-A53 (`BR2_cortex_a53`), so ARMv8.0 |
 | Kernel | Linux 6.18.71, one config per board with only its hardware's drivers (`board/<board>/linux.config`) plus `board/common/linux.fragment` (ALSA and the sequencer, cpusets, `NO_HZ_FULL`, `CONFIG_PREEMPT`); QEMU's has the `virt` machine's virtio devices, the dummy and virtio sound cards. Since 2026-11-08: before, QEMU used Buildroot's `aarch64-virt` config and the EVK the arm64 `defconfig` (os/README.md, "Kernels") |
 | Init | BusyBox init (no `BR2_INIT_*` set, so Buildroot's default), eudev for device nodes |
@@ -304,7 +304,7 @@ target that writes them was not checked).
   ([releases](https://www.kernel.org/category/releases.html)). Each security image takes the
   newest 6.18 point release. The image moves to the next LTS within a year of its release, once
   the real-time gates pass on it again; never to a non-LTS kernel.
-- **Buildroot:** 2026.08.3 today, a quarterly release (the manual: "every 3 months, in February,
+- **Buildroot:** 2026.11 today, a quarterly release (the manual: "every 3 months, in February,
   May, August and November"). The download page lists 2025.02.x as Buildroot's long-term support
   series, end of life March 2028 ([downloads](https://buildroot.org/download.html)). Products
   in the field are better on an LTS series, which takes security fixes without new package

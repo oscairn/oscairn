@@ -1726,10 +1726,11 @@ load only what every image carries and need no newer glibc or libstdc++ than the
   | QEMU ARM64 (`oscairn_qemu_aarch64_defconfig`) | 2.44 | `GLIBC_2.44` | GCC 15.3.0's, `libstdc++.so.6.0.34` | `GLIBCXX_3.4.34` |
   | i.MX8M Mini EVK (`oscairn_imx8mm_evk_defconfig`) | 2.44 | `GLIBC_2.44` | GCC 15.3.0's, `libstdc++.so.6.0.34` | `GLIBCXX_3.4.34` |
 
-  Both are Buildroot 2026.08.3 (`os/scripts/container-build.sh`) with its own toolchain: its
+  Both are Buildroot 2026.11 (`os/scripts/container-build.sh`) with its own toolchain: its
   `package/glibc/glibc.mk` has glibc 2.44 (`2.44-92-gc7f65355`), its default GCC is 15.3.0, and
-  `readelf -V` of each built image's `/lib/libc.so.6` and `/usr/lib/libstdc++.so.6` gives the
-  newest versions above. `oscairn_qemu_aarch64_rt_defconfig` has the same toolchain lines and
+  `readelf -V` of each image's `/lib/libc.so.6` and `/usr/lib/libstdc++.so.6`, built with Buildroot
+  2026.08.1 (the same glibc and GCC releases), gave the newest versions above.
+  `oscairn_qemu_aarch64_rt_defconfig` has the same toolchain lines and
   was not read built. A build made on GitHub's `ubuntu-24.04-arm` runner (glibc 2.39, GCC 13)
   fits: Oscairn Arpeggiator and Oscairn Effects built as their CI builds them need only
   `libc.so.6`, `libm.so.6`, `libstdc++.so.6`, `libgcc_s.so.1` and the loader, up to `GLIBC_2.38`

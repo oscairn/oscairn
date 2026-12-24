@@ -1,7 +1,7 @@
 # Oscairn OS images
 
 Linux images that boot straight into Oscairn, built with
-[Buildroot](https://buildroot.org) 2026.08.3 as an external tree (`os/buildroot`), so
+[Buildroot](https://buildroot.org) 2026.11 as an external tree (`os/buildroot`), so
 Buildroot itself stays unmodified and easy to upgrade.
 
 | Image | Defconfig | Status |

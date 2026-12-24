@@ -181,7 +181,9 @@ os/build.sh cve oscairn_fantom_bundle_defconfig        # build-os/cve/<defconfig
 It matches the image's packages, by version, with the NVD's database (4 GB, cloned on the first run)
 through Buildroot's `cve-check`, and lists what affects them, the worst first. The Image CVEs workflow
 runs it for the images every Monday. It cannot see inside the `oscairn` package: the vendored libraries
-(each `upstream.json` names its version) and the crates are not checked.
+(each `upstream.json` names its version) are not checked. The crates are, by a job of their own in that
+workflow: `cargo audit` holds each `Cargo.lock` against the RustSec database and fails on an advisory. One
+that cannot reach us goes in `.cargo/audit.toml` with the reason. By hand: `cargo audit --file core/Cargo.lock`.
 
 A CVE that a patch fixes, or that cannot apply, goes in the package's `<PKG>_IGNORE_CVES` with the
 reason in a comment. What counts is what is reachable: the kernel's USB, the TLS library, and whatever

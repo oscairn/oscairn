@@ -3,6 +3,7 @@ name: Image CVEs
 # The known vulnerabilities of the packages in each device image (os/build.sh cve; os/README.md "Known vulnerabilities"),
 # every week and by hand: a table per image in the run's summary, and the CycloneDX files as an artifact. It builds
 # nothing: Buildroot names the packages from the configuration, and the NVD's database (4 GB) is cloned each time.
+# And the Rust crates of every lock file against the RustSec database: a locked crate with an advisory fails the job.
 on:
   schedule:
     - cron: '17 5 * * 1'
@@ -31,3 +32,25 @@ jobs:
           name: image-cves
           path: build-os/cve/*
           if-no-files-found: error
+
+  crates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Every Cargo.lock
+        # Unmaintained and yanked crates are said and do not fail it. .cargo/audit.toml has the advisories that cannot reach us.
+        # Not a vendored crate's own lock, which no build reads. `shell: bash` is what sets pipefail: without it tee hides a failure.
+        shell: bash
+        run: |
+          failed=0
+          for lock in $(git ls-files '*Cargo.lock' ':!ui/vendor'); do
+            printf '\n## %s\n\n```\n' "$lock" >> "$GITHUB_STEP_SUMMARY"
+            cargo audit --color never --file "$lock" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+            printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $failed

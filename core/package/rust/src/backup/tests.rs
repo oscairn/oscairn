@@ -623,3 +623,19 @@ fn a_backup_never_writes_through_a_link() {
     assert!(put_file(&folder, &from, &Progress::default(), &mut 0).is_err() && put_bytes(&folder, b"small").is_err());
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1, "nothing written past the link");
 }
+
+/// RUSTSEC-2026-0650: serde_json before 1.0.157, with its `raw_value` feature on (any crate in the build can turn it on),
+/// read documents nested as text in one another past the end of the stack.
+#[test]
+fn a_manifest_nested_past_the_stack_is_refused_not_a_crash() {
+    let w = World::new();
+    let folder = w.made(None);
+    let deep = (0..200).fold("1".to_owned(), |inner, _| {
+        let text = format!("{}{inner}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#)
+    });
+    assert!(deep.len() < MAX_MANIFEST, "{}", deep.len());
+    fs::write(folder.join("library.json"), deep).unwrap();
+    assert!(w.stage(&folder, "desktop", true, None).is_err());
+    assert!(tree(&w.at("b")).is_empty());
+}

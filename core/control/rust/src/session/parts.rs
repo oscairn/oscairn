@@ -16,6 +16,29 @@ pub(super) const RETIRING_SLOT: u8 = 255; // Session::retiringSlot: the last Per
 pub(super) const ZONE_CAPACITY: usize = 8; // NoteZones::capacity
 const RING_OUT_PORT: u32 = 0xFFFF_FFFE; // Graph::ringOutPort
 const MAX_SOURCES: u8 = 64; // note_zone.h's maxSources
+const MAX_PARTS: usize = 256; // as a Performance's document holds, and its controls
+const MAX_CONTROLS: usize = 4096;
+/// The most bytes of a part's or control's name: a library item's (files/info.rs), whose name a part may take.
+const MAX_NAME: usize = 256;
+
+/// Whether a Performance may have this many parts and controls.
+pub(super) fn check_room(parts: usize, controls: usize) -> Result<(), String> {
+    if parts > MAX_PARTS {
+        return Err(format!("a Performance has at most {MAX_PARTS} parts"));
+    }
+    if controls > MAX_CONTROLS {
+        return Err(format!("a Performance has at most {MAX_CONTROLS} controls"));
+    }
+    Ok(())
+}
+
+/// `what` begins the refusal: "a part".
+pub(super) fn check_name(what: &str, name: &str) -> Result<(), String> {
+    if name.len() > MAX_NAME {
+        return Err(format!("{what}'s name is at most {MAX_NAME} bytes"));
+    }
+    Ok(())
+}
 const BUILT_IN_SOURCE: u8 = 0; // note_zone.h's builtInSource
 /// A chain entry with this bit stands for one of the part's splits (parts.h's splitMark).
 pub const SPLIT_MARK: u32 = 0x8000_0000;
@@ -819,6 +842,7 @@ impl Session {
     /// Session::setPartName: the name shown by the part and its clients.
     pub fn set_part_name(&mut self, id: u32, name: &str) -> Result<(), String> {
         self.find_part(id)?;
+        check_name("a part", name)?;
         self.edit_wires(|s| {
             if let Some(p) = s.parts.iter_mut().find(|p| p.id == id) {
                 p.name = name.to_owned();
@@ -967,6 +991,8 @@ impl Session {
     pub fn add_part(&mut self, name: &str, input: PartInput, output: Option<u32>) -> Result<u32, String> {
         let first = self.graph.output_ports().first().map(|p| p.id).ok_or("the graph has no audio outputs")?;
         check_input(&input)?;
+        check_name("a part", name)?;
+        check_room(self.parts.len() + 1, 0)?;
         let part = Part {
             id: self.next_part,
             name: name.to_owned(),

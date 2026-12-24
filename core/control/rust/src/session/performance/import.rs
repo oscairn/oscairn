@@ -8,7 +8,7 @@ use super::load::{
     stand_in, text, wire_ref, zones_from, Fault, MAX_AUDIO_CHANNELS, MAX_AUDIO_CONNECTIONS,
 };
 use super::super::controls::control_paths;
-use super::super::parts::{bus_ways, split_paths, BUS_VISITS, SPLIT_VISITS};
+use super::super::parts::{bus_ways, check_room, split_paths, BUS_VISITS, SPLIT_VISITS};
 use super::super::{
     InputKind, Lane, LaneState, Macro, MacroTarget, OffMode, Part, PartState, Scene, Send, Session, Split, SplitKind, TargetKind, Wire, WireKind, WireMix,
     WireOwner, WireRef, GRAPH_INPUT, GRAPH_OUTPUT, SPLIT_MARK,
@@ -254,6 +254,7 @@ impl Session {
         let wires_before = self.wires.clone();
         let next_wire_before = self.next_wire;
         let applied = (|| -> Result<(), String> {
+            check_room(self.parts.len() + parts.len(), self.controls.list.len() + macros.len())?;
             self.parts.extend(parts.iter().cloned());
             for mut w in users {
                 w.id = self.next_wire;

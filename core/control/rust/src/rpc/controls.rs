@@ -4,6 +4,7 @@
 
 use super::{encode, fields, integer, invalid, join, node, number, parameter, string, Failure, Result};
 use crate::json::{self, Value};
+use crate::local_transport::MAX_QUEUED_BYTES;
 use crate::session::{Curve, Macro, MacroTarget, Session, TargetKind, CURVE_KINDS};
 
 const ACCEPTED: &str = r#"{"accepted":true}"#;
@@ -148,6 +149,17 @@ fn targets_from(session: &Session, list: Option<&Value>) -> Result<Vec<MacroTarg
     Ok(targets)
 }
 
+/// The most bytes of graph.get's controls that still take an edit: with what one more request can add, a graph's reply stays
+/// within the 1 MiB a client's queue holds, past which its connection ends.
+const MAX_CONTROLS_JSON: usize = MAX_QUEUED_BYTES / 2;
+
+fn room(session: &Session) -> Result<()> {
+    if macros_json(session.macros()).len() > MAX_CONTROLS_JSON {
+        return Err(Failure::new(-32003, "the Performance's controls and their targets take as much room as they may; remove some first"));
+    }
+    Ok(())
+}
+
 /// controls.*: the Session's refusals answer -32003.
 pub(super) fn controls(session: &mut Session, method: &str, p: &Value) -> Result<String> {
     let refused = |e: String| Failure::new(-32003, e);
@@ -157,6 +169,7 @@ pub(super) fn controls(session: &mut Session, method: &str, p: &Value) -> Result
             fields(p, &["name", "part"])?;
             let name = if p.member("name").is_some() { string(p.member("name"))? } else { "" };
             let part = if p.member("part").is_some() { integer(p.member("part"), u32::MAX)? } else { 0 };
+            room(session)?;
             let id = session.add_macro(name, part).map_err(refused)?;
             return Ok(format!(r#"{{"control":{id}}}"#));
         }
@@ -167,12 +180,16 @@ pub(super) fn controls(session: &mut Session, method: &str, p: &Value) -> Result
         "controls.name" => {
             fields(p, &["control", "name"])?;
             let id = control(p)?;
+            room(session)?;
             session.set_macro_name(id, string(p.member("name"))?).map_err(refused)?;
         }
         "controls.targets" => {
             fields(p, &["control", "targets"])?;
             let id = control(p)?;
             let targets = targets_from(session, p.member("targets"))?;
+            if !targets.is_empty() {
+                room(session)?;
+            }
             session.set_macro_targets(id, &targets).map_err(refused)?;
         }
         "controls.source" => {

@@ -874,7 +874,6 @@ impl Session {
         }
         if existing_path.is_none() {
             info = self.write_document(&folder.to_string_lossy(), info)?.0;
-            crate::files::versions::sync_tree(&folder);
         } else {
             // Saving refuses an existing folder, so save beside it and swap; the old one goes only once the new is in place.
             let parent = folder.parent().ok_or_else(|| bad("invalid library folder"))?;

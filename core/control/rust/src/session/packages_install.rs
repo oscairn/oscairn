@@ -431,6 +431,7 @@ fn copy_recursive(from: &Path, to: &Path) -> Result<(), String> {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        crate::files::versions::sync_path(to);
     } else if meta.file_type().is_symlink() {
         #[cfg(unix)]
         {
@@ -632,6 +633,7 @@ pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
     let target = folder.join(b.for_platform);
     let _ = fs::remove_dir_all(&target);
     fs::rename(&partial, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    crate::files::versions::sync_path(&folder);
     Ok(())
 }
 
@@ -1157,6 +1159,7 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool, known_types:
             Kind::Build | Kind::Licenses | Kind::App => {}
         }
     }
+    crate::files::versions::sync_tree(into); // on the drive before any of it is moved to where it is installed
     Ok(out)
 }
 
@@ -1214,6 +1217,7 @@ fn install_asset_library(id: &str, version: &str, files: &[(String, String)], sr
         }
         if fs::hard_link(&kept, &to).is_err() {
             fs::copy(&kept, &to).map_err(|e| format!("{}: {e}", to.display()))?; // another file system: a copy, as read-only
+            crate::files::versions::sync_path(&to);
         }
     }
     let mut old = Vec::new();
@@ -4131,6 +4135,32 @@ mod tests {
         fs::write(&file, bytes).unwrap();
         let damaged = pkg_read::read(&Container::open(&file).unwrap(), &home.join("into"), &Selection::default()).err().unwrap();
         assert!(spoils_downloads(&damaged), "{damaged}");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    // What a package brings is on the drive before any of it is moved to where it is installed: a power cut then leaves no
+    // file cut short in an installed library (#862).
+    #[test]
+    fn a_package_is_on_the_drive_before_it_is_installed() {
+        let home = std::env::temp_dir().join(format!("oscairn-stage-flushed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("src")).unwrap();
+        fs::write(home.join("src/a.wav"), b"sound").unwrap();
+        let manifest = format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"org.example.a","name":"A","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"plugins":[],"#,
+                r#""parts":[{{"kind":"assets","role":"required","id":"org.example.a.wav","version":"1.0.0","name":"A","license":"MIT","listing":{{"sha256":"{}","size":1}},"installed":1}}]}}"#,
+            ),
+            "a".repeat(64)
+        );
+        let manifest = oscairn_package::manifest::Manifest::parse(manifest.as_bytes()).unwrap();
+        let file = home.join("a.olib");
+        oscairn_package::write::write(&file, &manifest, &[home.join("src")], None).unwrap();
+        let into = home.join("into");
+        let package = pkg_read::read(&Container::open(&file).unwrap(), &into, &Selection::default()).unwrap();
+        let staged = stage_parts(&package, &into, false, &[]).unwrap();
+        let sound = staged.assets[0].root.join("Assets/a.wav");
+        assert!(sound.is_file() && crate::files::versions::flushed(&into).contains(&sound), "{}", sound.display());
         let _ = fs::remove_dir_all(&home);
     }
 }

@@ -348,7 +348,19 @@ pub(crate) fn rename_error(from: &Path, to: &Path, e: &std::io::Error) -> String
     }
 }
 
+/// What `sync_path` flushed, by the name it had then: the tests' only sight of it, as nothing else shows a flush.
+#[cfg(test)]
+static SYNCED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// What was flushed of `at` and all in it, in order.
+#[cfg(test)]
+pub(crate) fn flushed(at: &Path) -> Vec<PathBuf> {
+    SYNCED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|p| p.starts_with(at)).cloned().collect()
+}
+
 pub(crate) fn sync_path(p: &Path) {
+    #[cfg(test)]
+    SYNCED.lock().unwrap_or_else(|e| e.into_inner()).push(p.to_owned());
     let _ = std::fs::File::open(p).and_then(|f| f.sync_all());
 }
 

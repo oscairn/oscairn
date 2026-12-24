@@ -917,13 +917,8 @@ pub fn open(source: &mut dyn Source, trusted: &[String], revoked: &[String], see
     }
     read_packages(&mut index, &parse(&text_, "the index")?)?;
     // Kept for the next refresh once it has all been read; never over a newer one.
-    if let (Some(cached), Some(folder)) = (&cached, &folder) {
-        if kept_serial <= index.serial {
-            let _ = std::fs::create_dir_all(folder);
-            let partial = folder.join(format!(".{}.partial", index.repository));
-            let _ = std::fs::write(&partial, &text_);
-            let _ = std::fs::rename(&partial, cached);
-        }
+    if let Some(cached) = cached.filter(|_| kept_serial <= index.serial) {
+        let _ = super::write_atomically_bytes(&cached, &text_);
     }
     Ok(index)
 }

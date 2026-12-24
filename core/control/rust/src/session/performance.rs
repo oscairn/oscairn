@@ -1294,7 +1294,10 @@ impl Session {
         let document = if sound.is_some() { "sound.json" } else { "performance.json" };
         oscairn_clap_host::state::write(&bundle.temporary.join(document), out.as_bytes()).map_err(|f| f.message)?;
         validate_tree(&bundle.temporary)?;
+        // On the drive before it has its name, so a power cut leaves all of it or none.
+        crate::files::versions::sync_tree(&bundle.temporary);
         bundle.publish().map_err(|f| f.message)?;
+        crate::files::versions::sync_path(Path::new(directory).parent().unwrap_or(Path::new("")));
         Ok((info, assets, left))
     }
 }
@@ -1681,6 +1684,23 @@ mod tests {
             assert_eq!(numeric(value).ok().as_deref(), Some(text), "{value}");
         }
         assert!(numeric(f64::NAN).is_err());
+    }
+
+    // A power cut leaves all of a saved Performance or none of it: it is flushed under the name it is made with (#862).
+    #[test]
+    fn a_performance_is_on_the_drive_before_it_has_its_name() -> Result<(), String> {
+        let folder = std::env::temp_dir().join(format!("oscairn-save-flushed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let folder = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+        let saved = folder.join("Song");
+        Session::new(48000.0, 256)?.write_document(&saved.to_string_lossy(), PerformanceInfo::default())?;
+        let flushed = crate::files::versions::flushed(&folder);
+        let _ = std::fs::remove_dir_all(&folder);
+        let made = |p: &Path| p.parent().and_then(Path::file_name).is_some_and(|n| n.to_string_lossy().starts_with(".oscairn-state-"));
+        assert!(flushed.iter().any(|p| p.ends_with("performance.json") && made(p)), "{flushed:?}");
+        assert_eq!(flushed.last(), Some(&folder), "and its name after");
+        Ok(())
     }
 
     #[test]

@@ -1226,7 +1226,9 @@ impl Session {
             return Err(oscairn_clap_host::Failure::runtime("Parameter edits are still pending; retry state export after processing"));
         }
         let host = self.graph.node(node).ok_or_else(|| oscairn_clap_host::Failure::invalid(format!("no node {node}")))?.host.clone();
-        host.save_state(directory)
+        host.save_state(directory)?;
+        crate::files::versions::sync_tree(std::path::Path::new(directory)); // before the client hears it is saved
+        Ok(())
     }
 
     /// Session::hasPluginWindow: whether a node exposes a native plugin window.

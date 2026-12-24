@@ -228,9 +228,11 @@ fn store_build(
         sig_name.push(".sig");
         signing::write_signatures(&partial.join(sig_name), signatures)?;
     }
+    crate::files::versions::sync_tree(&partial);
     let target = folder.join(for_platform);
     let _ = fs::remove_dir_all(&target);
     fs::rename(&partial, &target).map_err(|e| e.to_string())?;
+    crate::files::versions::sync_path(&folder);
     Ok(())
 }
 
@@ -575,6 +577,8 @@ mod tests {
             .host
             .descriptor(|d| (d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned()));
         store_build("clap", &id, &version, "Synth", &platform(), Path::new(&synth), &[]).unwrap();
+        let partial = store_folder("clap", &id, &version).unwrap().join(format!(".{}.partial", platform()));
+        assert!(!crate::files::versions::flushed(&partial).is_empty(), "on the drive before it is put in place (#862)");
         assert!(!session.installed_plugins().unwrap()[0].open, "played from elsewhere, the store's build is not open");
 
         let stored = stored_builds("clap", &id, &version).unwrap()[&platform()].clone();

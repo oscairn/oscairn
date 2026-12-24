@@ -724,6 +724,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
                         .join(format!(".{}.moved", dir.file_name().unwrap_or_default().to_string_lossy()));
                     fv::remove_all(&written);
                     fresh.save_snapshot(written.to_string_lossy().as_ref()).map_err(|e| e.message)?;
+                    // In the staged copy, which nothing reads after a cut: the item itself stays until the swap.
                     fv::remove_all(&dir);
                     std::fs::rename(&written, &dir).map_err(|e| e.to_string())?;
                 }
@@ -785,14 +786,7 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
             write_with(&mut rewritten, &doc, &with);
         }
         rewritten.push('\n');
-        let file = copy.join(&ty.document);
-        write_atomically(&file, &rewritten)?;
-        let mut info = read_info_file(&file, &ty.format, &t.types)?;
-        info.parent = info.revision;
-        info.revision = random_id();
-        info.hash = content_hash_file(&file)?;
-        write_info(&file, &info)?;
-        out.wrote = info.revision;
+        out.wrote = finish_copy(copy, ty, &rewritten, &t.types)?;
         out.copy = copy.to_path_buf();
         out.item.status = "moved".into();
         Ok(())
@@ -808,6 +802,20 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Res
         out.copy.clear();
     }
     Ok(Some(out))
+}
+
+/// The moved item's document into its staged copy, as its next revision (the answer), and the whole copy onto the drive: the
+/// swap journals its renames, not what they name.
+fn finish_copy(copy: &Path, ty: &ItemType, document: &str, types: &[ItemType]) -> Result<String, String> {
+    let file = copy.join(&ty.document);
+    write_atomically(&file, document)?;
+    let mut info = read_info_file(&file, &ty.format, types)?;
+    info.parent = info.revision;
+    info.revision = random_id();
+    info.hash = content_hash_file(&file)?;
+    write_info(&file, &info)?;
+    fv::sync_tree(copy);
+    Ok(info.revision)
 }
 
 fn find_item_mut<'a>(items: &'a mut [VersionItem], id: &str) -> Option<&'a mut VersionItem> {
@@ -1572,6 +1580,24 @@ mod tests {
         assert_eq!(number("-1"), u32::MAX);
         assert_eq!(number("18446744073709551616"), u32::MAX);
         assert_eq!(whole(None), 0);
+    }
+
+    // A move swaps its staged copy in by renames, which survive a power cut: what they name must too (#862).
+    #[test]
+    fn a_moved_copy_is_on_the_drive_before_the_swap() -> Result<(), String> {
+        let types = item_types::built_in();
+        let ty = item_types::item_type(&types, "performance").ok_or("the Performance type")?;
+        let home = std::env::temp_dir().join(format!("oscairn-staged-copy-{}", std::process::id()));
+        let copy = home.join("staged");
+        let state = copy.join("nodes/node-1/state.clap");
+        std::fs::create_dir_all(copy.join("nodes/node-1")).and_then(|()| std::fs::write(&state, b"state")).map_err(|e| e.to_string())?;
+        let document = format!(r#"{{"format":"{}","version":{},"info":{{"id":"a","name":"A","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null}},"dependencies":{{"items":[]}},"nodes":[]}}"#, ty.format, ty.version);
+        let revision = finish_copy(&copy, ty, &document, &types)?;
+        let info = read_info_file(&copy.join(&ty.document), &ty.format, &types)?;
+        assert_eq!((info.parent.as_str(), &info.revision), ("r1", &revision));
+        assert!(fv::flushed(&copy).contains(&state));
+        fv::remove_all(&home);
+        Ok(())
     }
 
     #[test]

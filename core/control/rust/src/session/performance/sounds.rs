@@ -613,7 +613,6 @@ impl Session {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let (written, _, left) = self.write_document_inner(&folder.to_string_lossy(), info, Some(&part))?;
-            crate::files::versions::sync_tree(&folder);
             (written, left)
         };
         self.library()?.rescan();

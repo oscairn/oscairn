@@ -630,7 +630,8 @@ more before pulling a drive out.
 
 `oscairn-fantom-start` ([source](../devices/roland-fantom0/bundle/oscairn-fantom-start)) is the
 one way in: run as root from the bundle's folder, outside the chroot, by hand or at power-on by
-the boot hook ([Starting at power-on](#starting-at-power-on)). In order, each step printed and logged to
+the boot hook ([Starting at power-on](#starting-at-power-on)). Its log and the boot hook's `boot.log` are on the
+flash: past 256 KiB each is cut to its newest 128 KiB at the next start. In order, each step printed and logged to
 `var/oscairn/log/oscairn-fantom.log` in the bundle (the bundle's `var/log` is Buildroot's link to
 its `/tmp`, which `stop-chroot.sh` unmounts):
 

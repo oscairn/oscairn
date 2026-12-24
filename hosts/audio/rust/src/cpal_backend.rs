@@ -48,6 +48,11 @@ impl CpalBackend {
         device::midi::generation()
     }
 
+    /// Whether a port opened is still connected (Linux; elsewhere the system does not tell: true).
+    pub fn midi_connected(&self, identifier: &str, input: bool) -> bool {
+        device::midi::connected(identifier, input)
+    }
+
     /// `receive` is called on the system's MIDI thread, one message at a time.
     pub fn open_midi_input(&self, identifier: &str, receive: MidiReceive) -> Result<CpalMidiInput, String> {
         device::midi::open_input(identifier, move |_, bytes| receive(bytes))

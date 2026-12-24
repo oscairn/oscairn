@@ -239,12 +239,16 @@ impl AudioEngine {
     }
 
     fn open_midi(&mut self) {
-        let (inputs, outputs) = {
+        let ((inputs, again), outputs) = {
             let devices = lock(&self.devices);
             let backend = self.midi_ports.then_some(&devices.backend);
             (self.midi.open_inputs(backend), self.midi.open_outputs(backend))
         };
         self.controllers.set_inputs(inputs.iter().map(|input| input.name.clone()).collect());
+        if !again.is_empty() {
+            // Gone and back: what the device held when it was pulled out is let go, as for one that stays away.
+            self.session.set_midi_inputs(inputs.iter().filter(|input| !again.contains(&input.source)).cloned().collect());
+        }
         self.session.set_midi_inputs(inputs);
         self.session.set_midi_outputs(outputs);
     }

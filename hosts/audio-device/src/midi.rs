@@ -51,14 +51,32 @@ pub fn open_output(identifier: &str) -> Result<Output, String> {
     midi.connect(&port, "oscairn output").map(Output).map_err(|e| e.to_string())
 }
 
+/// Whether a port this program opened is still connected to it. A device pulled out and put back within a second is listed as it
+/// was, its connection gone with the old one.
+// shortcut: another program that calls itself oscairn counts as this one; ask for the client's process once the alsa crate can.
+#[cfg(target_os = "linux")]
+pub fn connected(identifier: &str, input: bool) -> bool {
+    use alsa::seq::{Addr, PortSubscribeIter, QuerySubsType, Seq};
+    let (Ok(address), Ok(seq)) = (identifier.parse::<Addr>(), Seq::open(None, None, true)) else { return true };
+    let ours = |client| seq.get_any_client_info(client).is_ok_and(|info| info.get_name().is_ok_and(|name| name == "oscairn"));
+    let mut connections = PortSubscribeIter::new(&seq, address, if input { QuerySubsType::READ } else { QuerySubsType::WRITE });
+    connections.any(|c| ours(if input { c.get_dest().client } else { c.get_sender().client }))
+}
+/// CoreMIDI and Windows do not tell.
+#[cfg(not(target_os = "linux"))]
+pub fn connected(_identifier: &str, _input: bool) -> bool {
+    true
+}
+
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Changes whenever the ports come or go: looked at once a second from a thread of the library's own, which starts with the first ask.
+/// Changes whenever the ports come or go, or a connection to one does: looked at once a second from a thread of the library's own, which starts with the first ask.
 pub fn generation() -> u64 {
     static POLL: OnceLock<()> = OnceLock::new();
     POLL.get_or_init(|| {
         let _ = std::thread::Builder::new().name("oscairn midi ports".into()).spawn(|| {
-            let signature = || (ports(true), ports(false));
+            let connections = |input| ports(input).into_iter().map(move |(identifier, name)| (connected(&identifier, input), identifier, name)).collect::<Vec<_>>();
+            let signature = || (connections(true), connections(false));
             let mut last = signature();
             loop {
                 std::thread::sleep(Duration::from_secs(1));

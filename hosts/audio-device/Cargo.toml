@@ -14,6 +14,9 @@ crate-type = ["rlib"]
 cpal = "0.18"
 midir = "0.11"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.11" # midir's and cpal's own: whether a MIDI port is still connected
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 

@@ -7,7 +7,7 @@
 //! handoff uses a mutex; the paced callback loop does not take that mutex.
 
 use crate::channel_map::MAX_AUDIO_CHANNELS;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread::{self, JoinHandle};
@@ -125,6 +125,8 @@ struct BackendState {
     midi_outputs: Vec<MidiPortInfo>,
     receivers: HashMap<String, MidiReceive>,
     captures: HashMap<String, AudioReceive>,
+    senders: HashSet<String>, // the outputs connected
+    opened: Vec<String>,
     sent: Vec<Sent>,
 }
 
@@ -162,6 +164,8 @@ impl NullBackend {
                     midi_outputs: Vec::new(),
                     receivers: HashMap::new(),
                     captures: HashMap::new(),
+                    senders: HashSet::new(),
+                    opened: Vec::new(),
                     sent: Vec::new(),
                 }),
                 playing: Mutex::new(None),
@@ -227,6 +231,31 @@ impl NullBackend {
         state.midi_inputs = inputs;
         state.midi_outputs = outputs;
         self.inner.midi_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Tests: the device whose ports these are unplugged and plugged in again between two looks: listed as before, what was
+    /// connected to it no longer.
+    pub fn replug_midi(&self, identifiers: &[&str]) {
+        let mut state = lock_unpoison(&self.inner.state);
+        for &identifier in identifiers {
+            state.receivers.remove(identifier);
+            state.senders.remove(identifier);
+        }
+        self.inner.midi_generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn midi_connected(&self, identifier: &str, input: bool) -> bool {
+        let state = lock_unpoison(&self.inner.state);
+        if input {
+            state.receivers.contains_key(identifier)
+        } else {
+            state.senders.contains(identifier)
+        }
+    }
+
+    /// Tests: every MIDI port opened so far, by its identifier.
+    pub fn midi_opened(&self) -> Vec<String> {
+        lock_unpoison(&self.inner.state).opened.clone()
     }
 
     pub fn list(&self, input: bool) -> Vec<String> {
@@ -317,11 +346,16 @@ impl NullBackend {
     }
 
     pub fn open_midi_input(&self, identifier: &str, receive: MidiReceive) -> MidiInputPort {
-        lock_unpoison(&self.inner.state).receivers.insert(identifier.to_string(), receive);
+        let mut state = lock_unpoison(&self.inner.state);
+        state.receivers.insert(identifier.to_string(), receive);
+        state.opened.push(identifier.to_string());
         MidiInputPort { backend: self.clone(), identifier: identifier.to_string() }
     }
 
     pub fn open_midi_output(&self, identifier: &str) -> MidiOutputPort {
+        let mut state = lock_unpoison(&self.inner.state);
+        state.senders.insert(identifier.to_string());
+        state.opened.push(identifier.to_string());
         MidiOutputPort { backend: self.clone(), identifier: identifier.to_string() }
     }
 
@@ -627,7 +661,16 @@ pub struct MidiOutputPort {
 
 impl MidiOutputPort {
     pub fn send(&self, bytes: &[u8]) {
-        lock_unpoison(&self.backend.inner.state).sent.push(Sent { identifier: self.identifier.clone(), bytes: bytes.to_vec(), at: Instant::now() });
+        let mut state = lock_unpoison(&self.backend.inner.state);
+        if state.senders.contains(&self.identifier) {
+            state.sent.push(Sent { identifier: self.identifier.clone(), bytes: bytes.to_vec(), at: Instant::now() });
+        }
+    }
+}
+
+impl Drop for MidiOutputPort {
+    fn drop(&mut self) {
+        lock_unpoison(&self.backend.inner.state).senders.remove(&self.identifier);
     }
 }
 

@@ -13,7 +13,7 @@ pub type RawMidiSource = Box<dyn AsRawFd + Send>;
 /// Reads raw MIDI sources on a thread of its own, so the audio and control threads never wait on a device, and cuts each
 /// one's bytes into messages (`MidiStream`). A source that ends or fails (a device unplugged) is closed and read no more.
 /// Devices coming and going: every `rescan` it lists the inputs with `scan` and calls `changed`, once ever, when the list
-/// differs from `seen` (the inputs when it started) or a source ended, so the engine opens them all again; a device that
+/// differs from `seen` (the inputs when it started) or a source ended, so the engine looks at them again; a device that
 /// keeps failing cannot spin. ALSA's raw MIDI has no notification of devices, and opening the cards' control devices once a
 /// second is cheap. Dropping it stops the thread and closes the sources still open.
 pub struct RawMidiReader {

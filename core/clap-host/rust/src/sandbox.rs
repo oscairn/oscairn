@@ -29,7 +29,7 @@ pub struct Files {
 impl Files {
     /// What the user may read, less what is not a plugin's: hidden entries of the home folder (keys, browsers, other
     /// programs' settings), Oscairn's data folder but for SHARED, other workers' folders, devices. `also` stays readable
-    /// wherever it is, and `own`, a worker's folder, may be written; nothing else may. None: the kernel has no Landlock.
+    /// wherever it is, and `own`, a worker's folder, may be written, as may the folders OSCAIRN_PLUGIN_WRITES lists; nothing else may. None: the kernel has no Landlock.
     /// shortcut: the folders are read once, so an entry made later at the top of the home, temporary or root folder, or a
     /// library installed later, is closed to a plugin already running; start its worker again if one must see it.
     pub fn new(also: &[&Path], own: Option<&Path>) -> std::io::Result<Option<Files>> {
@@ -82,6 +82,9 @@ impl Files {
         }
         for device in ["null", "zero", "full", "random", "urandom", "dri"] {
             files.allow(&Path::new("/dev").join(device), !MAKE_DEVICES, true)?;
+        }
+        for folder in std::env::var_os("OSCAIRN_PLUGIN_WRITES").iter().flat_map(std::env::split_paths) {
+            files.allow(&folder, !MAKE_DEVICES, true)?; // a plugin developer's, or a test's
         }
         if let Some(own) = own {
             files.allow(own.parent().unwrap_or(own), READ, true)?; // the states the engine lends it lie beside it

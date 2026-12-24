@@ -515,6 +515,7 @@ impl Node {
                 shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
             }
             w.str(path_bytes(&lent.0));
+            record!(asked(self.process().socket(), path_bytes(&lent.0), directory));
             return self.ask(&w);
         }
         w.str(directory);
@@ -528,6 +529,7 @@ impl Node {
             let bundle = state::Bundle::new(&String::from_utf8_lossy(directory)).map_err(state_error)?;
             let saved = self.process().records.join("saved");
             w.str(path_bytes(&saved));
+            record!(asked(self.process().socket(), path_bytes(&saved), directory));
             let copied = self.ask(&w).and_then(|_| state::copy_bundle(&saved, &bundle.temporary, Some(self.process().user)).map_err(state_error));
             let _ = std::fs::remove_dir_all(&saved);
             copied?;

@@ -22,8 +22,9 @@ const MAX_FUSED: u32 = crate::bindings::OSCAIRN_WORKER_MAX_FUSED;
 struct Files {
     files: BTreeMap<Socket, File>, // by socket: a restarted worker's begins a new file
     paths: BTreeMap<Socket, PathBuf>,
+    asked: BTreeMap<Socket, (Vec<u8>, Vec<u8>)>, // for the next request: the folder it names, and the one asked for
 }
-static FILES: Mutex<Files> = Mutex::new(Files { files: BTreeMap::new(), paths: BTreeMap::new() });
+static FILES: Mutex<Files> = Mutex::new(Files { files: BTreeMap::new(), paths: BTreeMap::new(), asked: BTreeMap::new() });
 static MADE: AtomicU32 = AtomicU32::new(0);
 
 fn held() -> std::sync::MutexGuard<'static, Files> {
@@ -57,6 +58,12 @@ pub fn begin(socket: Socket, rate: f64, frames: u32, offline: u8) {
 fn relative(p: &Path) -> PathBuf {
     p.components().filter(|c| matches!(c, Component::Normal(_) | Component::CurDir | Component::ParentDir)).collect()
 }
+/// The next request's last argument is `sent`, a sandboxed worker's stand-in for the folder `asked`, which is recorded: the
+/// stand-in is random and gone by the replay.
+#[cfg(target_os = "linux")]
+pub fn asked(socket: Socket, sent: &[u8], asked: &[u8]) {
+    held().asked.insert(socket, (sent.to_vec(), asked.to_vec()));
+}
 /// A message the engine sent: a request ('S'), or ('A') an answer to the worker's request or an attach's byte. A folder a
 /// request loads state from is copied beside the transcript (its path under FILE.d), as it was then, for the replay.
 pub fn message(socket: Socket, m: &[u8], answer: bool) {
@@ -64,6 +71,14 @@ pub fn message(socket: Socket, m: &[u8], answer: bool) {
     let Some(path) = f.paths.get(&socket).cloned() else { return };
     if !f.files.contains_key(&socket) {
         return;
+    }
+    let mut m = std::borrow::Cow::Borrowed(m);
+    if !answer {
+        if let Some((sent, asked)) = f.asked.remove(&socket).filter(|(sent, _)| m.ends_with(sent)) {
+            let mut w = wire::Writer(m[..m.len() - sent.len() - 4].to_vec()); // its length before it
+            w.str(&asked);
+            m = w.0.into();
+        }
     }
     if !answer && m.len() > 9 && (m[0] == wire::LOAD_STATE || m[0] == wire::LOAD_SNAPSHOT || m[0] == wire::PREPARE_SNAPSHOT) {
         let mut r = wire::Reader { data: m.to_vec(), at: 5 };
@@ -83,7 +98,7 @@ pub fn message(socket: Socket, m: &[u8], answer: bool) {
     }
     let mut out = vec![if answer { b'A' } else { b'S' }];
     put(&mut out, &(m.len() as u32).to_ne_bytes());
-    put(&mut out, m);
+    put(&mut out, &m);
     if let Some(file) = f.files.get_mut(&socket) {
         let _ = file.write_all(&out);
     }

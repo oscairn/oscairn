@@ -512,6 +512,7 @@ mod tests {
         say("write lent", std::fs::write(top.join("tmp/oscairn-worker-mine/x"), "a").is_ok());
         say("write home", std::fs::write(top.join("home/new"), "a").is_ok());
         say("write tmp", std::fs::write(top.join("tmp/new"), "a").is_ok());
+        say("write logs", std::fs::write(top.join("logs/new"), "a").is_ok());
         say("write items", std::fs::write(top.join("data/Items/new"), "a").is_ok());
         say("write null", std::fs::write("/dev/null", "a").is_ok());
         say("run", Command::new("/bin/true").status().is_ok_and(|s| s.success()));
@@ -565,11 +566,14 @@ mod tests {
         let own = top.join("tmp/oscairn-worker-mine/own");
         std::fs::create_dir(&own).unwrap();
         std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o777)).unwrap(); // as root, another user's
+        std::fs::create_dir(top.join("logs")).unwrap();
+        std::fs::set_permissions(top.join("logs"), std::fs::Permissions::from_mode(0o777)).unwrap();
         std::os::unix::fs::symlink(top.join("home/.ssh"), top.join("home/link")).unwrap();
         let run = |display: bool| {
             let mut c = Command::new(std::env::current_exe().unwrap());
             c.args(["isolated::tests::sandboxed_plugin", "--exact", "--ignored", "--nocapture"]).env_remove("DISPLAY").env_remove("CLAP_PATH");
             c.env("HOME", top.join("home")).env("OSCAIRN_DATA_HOME", top.join("data")).env("TMPDIR", top.join("tmp"));
+            c.env("OSCAIRN_PLUGIN_WRITES", top.join("logs"));
             if display {
                 c.env("DISPLAY", ":0");
             }
@@ -588,6 +592,7 @@ mod tests {
             ("write lent", false),
             ("write home", false),
             ("write tmp", false),
+            ("write logs", true),
             ("write items", false),
             ("write null", true),
             ("run", true),

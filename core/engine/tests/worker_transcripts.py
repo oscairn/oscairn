@@ -52,6 +52,8 @@ def processes(folder):
 # name one '#', the length set again.
 PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|(?:/T/|<tmp>/)[^/\0]*?)\d[\d-]*')
 ROOTS = []
+# On Linux a worker's folder has a random name and is the worker's part of it (#648); the vectors were recorded before.
+OWN = re.compile(rb'(oscairn-worker-\d+-\d+)-[0-9a-f]{16}/own(?![^/])')
 
 # The tests' delay was Oscairn's own plugin when the vectors were recorded, and is a fixture since (#441).
 MOVED = {
@@ -64,7 +66,7 @@ def blank_path(path):
         if path.startswith(root):
             path = word + path[len(root):]
             break
-    path = MOVED.get(path, path)
+    path = OWN.sub(rb'\1', MOVED.get(path, path))
     return PATHS.sub(lambda m: m.group(1) + b'#', path)
 
 

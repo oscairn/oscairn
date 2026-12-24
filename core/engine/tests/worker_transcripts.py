@@ -19,8 +19,10 @@ The vectors were recorded from the C++ tests, which are deleted; the Rust ports 
 transcripts now, in another order and with more of their own, so a check holds when each recorded one is among the run's, and
 says how many more the run has. The recorded transcripts that no port drives went with the C++ tests: 8 of each plugin-
 groups', 11 of worker-recovery's (7 were unstable on macOS), 1 of worker-host's and of voice-extension-workers', and all of
-midi-effects-hosts, shared-engine-hosts, voice-budget-workers and Windows (whose ports are for POSIX so far). check exits 1
-on any difference."""
+midi-effects-hosts, shared-engine-hosts, voice-budget-workers and Windows (whose ports are for POSIX so far). In the plugin-
+groups', a shared host's nodes are destroyed in load order, as Rust does: the C++ graph kept them in a std::map, whose
+teardown order is the standard library's (GNU's the reverse, one libc++'s a walk of the tree), so those lines' request hashes
+are restated for that order and held as paced. check exits 1 on any difference."""
 import hashlib
 import os
 import re

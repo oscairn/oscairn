@@ -211,8 +211,5 @@ fn kept_capture_seconds(file: &Path) -> Option<f64> {
 }
 
 pub fn write_capture_seconds(configuration: &Path, seconds: f64) -> std::io::Result<()> {
-    std::fs::create_dir_all(configuration)?;
-    let temporary = configuration.join("capture.tmp");
-    std::fs::write(&temporary, format!("{seconds:.0}\n"))?;
-    std::fs::rename(temporary, configuration.join("capture"))
+    oscairn_control::files::write_atomically(&configuration.join("capture"), &format!("{seconds:.0}\n")).map_err(std::io::Error::other)
 }

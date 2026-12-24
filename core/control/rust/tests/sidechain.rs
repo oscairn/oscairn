@@ -9,35 +9,6 @@ use common::*;
 use oscairn_control::session::{InputKind, PartInput, SessionAudio, GRAPH_INPUT};
 use oscairn_control::{json, JsonRpc, Session};
 use oscairn_engine_core::graph::Port;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-
-/// Counts what a thread allocates and frees while COUNTING is set.
-struct Counting;
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-thread_local!(static COUNTING: Cell<bool> = const { Cell::new(false) });
-fn count() {
-    if COUNTING.with(Cell::get) {
-        ALLOCATIONS.fetch_add(1, SeqCst);
-    }
-}
-#[allow(unsafe_code)] // an allocator is unsafe to write; the crate denies it elsewhere
-// SAFETY: System's allocator, unchanged; only counted.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
-        // SAFETY: the caller's layout, passed on.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
-        count();
-        // SAFETY: memory System.alloc gave, with its layout.
-        unsafe { System.dealloc(p, layout) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
 
 /// A Session with the device's audio inputs, `channels` of them in one port (0: no input).
 fn rig(channels: u32) -> Res<Rig> {
@@ -53,9 +24,7 @@ fn play(audio: &mut SessionAudio, input: &[f32]) -> (f32, f32) {
     let inputs: Vec<*const f32> = given.iter().map(|c| c.as_ptr()).collect();
     let (mut l, mut r) = ([0f32; FRAMES], [0f32; FRAMES]);
     let outputs = [l.as_mut_ptr(), r.as_mut_ptr()];
-    COUNTING.with(|c| c.set(true));
-    let ok = audio.process_with(&inputs, &outputs, FRAMES as u32, &[], &[], &[]);
-    COUNTING.with(|c| c.set(false));
+    let ok = forbid_allocation(|| audio.process_with(&inputs, &outputs, FRAMES as u32, &[], &[], &[]));
     assert!(ok, "the block is played");
     (l[FRAMES - 1], r[FRAMES - 1])
 }
@@ -91,7 +60,12 @@ fn done(rpc: &mut JsonRpc, s: &mut Session, method: &str, params: &str) -> Res<j
 
 /// The requests Part Edit's Sidechain sends: a wire into the vocoder's side input, then the commit.
 fn wire(rpc: &mut JsonRpc, s: &mut Session, from: u32, to: u32, more: &str) -> Res<f64> {
-    let made = done(rpc, s, "wires.connect", &format!(r#"{{"kind":"audio","from":{from},"to":{to},"fromPort":{},"toPort":20{more}}}"#, if from == GRAPH_INPUT { 0 } else { 30 }))?;
+    let made = done(
+        rpc,
+        s,
+        "wires.connect",
+        &format!(r#"{{"kind":"audio","from":{from},"to":{to},"fromPort":{},"toPort":20{more}}}"#, if from == GRAPH_INPUT { 0 } else { 30 }),
+    )?;
     done(rpc, s, "graph.commit", "{}")?;
     number(&made, "wire")
 }
@@ -107,7 +81,6 @@ fn a_side_input_plays_the_device_input_or_another_part_without_allocating() -> R
         let mut rpc = JsonRpc::new();
         let say = |what: &str| format!("{name}: {what}");
         sounds(&mut s, &[0.2, 0.5], (0.0, 0.0), &say("nothing on the side input"))?;
-        ALLOCATIONS.store(0, SeqCst);
         let from_device = wire(&mut rpc, &mut s, GRAPH_INPUT, effect, "")?;
         sounds(&mut s, &[0.2, 0.5], (1.4, 3.5), &say("the device's inputs"))?;
         sounds(&mut s, &[], (0.0, 0.0), &say("the device gives no input: silence, not a fault"))?;
@@ -130,7 +103,6 @@ fn a_side_input_plays_the_device_input_or_another_part_without_allocating() -> R
         assert_eq!((number(end, "from")?, number(end, "fromPort")?), (f64::from(key), 30.0), "{name}");
         wire(&mut rpc, &mut s, key, effect, "")?;
         sounds(&mut s, &[0.2, 0.5], (1.4, 3.5), &say("another part, muted"))?;
-        assert_eq!(ALLOCATIONS.load(SeqCst), 0, "{name}: the audio thread allocates and frees nothing");
         // A loop is refused.
         let back = ask(&mut rpc, &mut s, "wires.connect", &format!(r#"{{"kind":"audio","from":{effect},"to":{key},"fromPort":30,"toPort":10}}"#));
         let commit = ask(&mut rpc, &mut s, "graph.commit", "{}");
@@ -153,7 +125,11 @@ fn a_sidechain_is_saved_and_kept_where_its_input_is_missing() -> Res {
         wire(&mut rpc, &mut s, GRAPH_INPUT, effect, "")?;
         s.save_performance(&saved)?;
     }
-    let connected = |rpc: &mut JsonRpc, s: &mut Session| ask(rpc, s, "graph.get", "{}").contains(r#""toPort":20,"channels":[],"level":1,"pan":0,"mute":false,"solo":false,"zones":[],"send":0,"split":0,"lane":0,"fader":false,"connected":true"#);
+    let connected = |rpc: &mut JsonRpc, s: &mut Session| {
+        ask(rpc, s, "graph.get", "{}").contains(
+            r#""toPort":20,"channels":[],"level":1,"pan":0,"mute":false,"solo":false,"zones":[],"send":0,"split":0,"lane":0,"fader":false,"connected":true"#,
+        )
+    };
     {
         let mut s = rig(2)?;
         s.load_performance(&saved, true)?;
@@ -179,7 +155,12 @@ fn a_sidechain_is_saved_and_kept_where_its_input_is_missing() -> Res {
     let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
     let at = text.find("\"audioInputs\"").ok_or("audioInputs")?;
     let end = at + text[at..].find(']').ok_or("its end")? + 1;
-    for bad in ["7".to_owned(), "[{\"id\":-1,\"channels\":2,\"flags\":0}]".into(), "[{\"id\":0}]".into(), format!("[{}]", vec!["{\"id\":0,\"channels\":2,\"flags\":0}"; 1000].join(","))] {
+    for bad in [
+        "7".to_owned(),
+        "[{\"id\":-1,\"channels\":2,\"flags\":0}]".into(),
+        "[{\"id\":0}]".into(),
+        format!("[{}]", vec!["{\"id\":0,\"channels\":2,\"flags\":0}"; 1000].join(",")),
+    ] {
         std::fs::write(&file, format!("{}\"audioInputs\":{bad}{}", &text[..at], &text[end..])).map_err(|e| e.to_string())?;
         assert!(s.load_performance(&saved, true).is_err(), "{:.60}", bad);
     }

@@ -324,9 +324,14 @@ fn a_trusted_certificate_is_accepted_for_its_name_and_dates_alone() {
         std::fs::copy(ca.join(file), folder.join(file)).expect("the test authority");
     }
     std::fs::write(folder.join("ext"), "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n").expect("writes");
-    for (name, days) in [("good", 2), ("expired", -1)] {
+    // openssl ca, which takes dates past: x509 -days -1 is refused by LibreSSL (macOS) and newer OpenSSL.
+    let config = "[ca]\ndefault_ca=test\n[test]\ndatabase=db\nserial=serial\nnew_certs_dir=.\ndefault_md=sha256\nunique_subject=no\npolicy=any\n[any]\ncommonName=supplied\n";
+    for (file, text) in [("cnf", config), ("db", ""), ("serial", "11\n")] {
+        std::fs::write(folder.join(file), text).expect("writes");
+    }
+    for (name, dates) in [("good", "-days 2"), ("expired", "-startdate 200101000000Z -enddate 200102000000Z")] {
         openssl(&folder, &format!("req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout {name}.key -out {name}.csr"));
-        openssl(&folder, &format!("x509 -req -days {days} -set_serial {} -in {name}.csr -CA ca.pem -CAkey ca.key -extfile ext -out {name}.pem", days + 9));
+        openssl(&folder, &format!("ca -batch -notext -config cnf -cert ca.pem -keyfile ca.key {dates} -extfile ext -in {name}.csr -out {name}.pem"));
     }
     let good = secure(&folder, "good", &folder.join("ca.pem"));
     let got = limited(&format!("https://localhost:{}/", good.port), 0, &LIMITS);

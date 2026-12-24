@@ -35,7 +35,8 @@ Checked when built and tested; the sections below say how.
       clock; the image build fails when libcurl's CA bundle is missing; CI runs
       `control-repository-web` and the Rust transport's tests over HTTPS on Linux. Not yet: the saved
       time floor, which waits for RFC 0035 step 6 ([below](#https-fetching-and-the-clock)); the
-      trusted case on macOS, which needs the test authority in the keychain; Mbed TLS 4.1, an open
+      trusted case on macOS, which CI's `https-macos` job is to run on a hosted runner, whose
+      keychain takes the test authority (2026-12-24, no run seen yet, #842); Mbed TLS 4.1, an open
       question) (#151)
 - [ ] 2. The firewall: default deny, rules generated from the enabled services (#153)
 - [ ] 3. The network gateway: a process apart from the engine, WebSocket over TLS, limits (#155)

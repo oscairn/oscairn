@@ -7,45 +7,10 @@ mod common;
 use common::*;
 use oscairn_control::session::{Assignment, AssignmentKind, PartInput, WireKind, GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_engine_core::graph::Connection;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BLOCK: usize = 127;
-
-/// What AllocationGuard.h is to the C++ tests: an allocation on a thread that has set `FORBID` is counted.
-struct Guard;
-static FORBIDDEN_ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
-thread_local! {
-    static FORBID: Cell<bool> = const { Cell::new(false) };
-}
-fn counted() {
-    if FORBID.try_with(Cell::get).unwrap_or(false) {
-        FORBIDDEN_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
-    }
-}
-#[allow(unsafe_code)] // a counting allocator wraps the system's, which it calls as given
-// SAFETY: every method calls System with the layout and pointer it was given.
-unsafe impl GlobalAlloc for Guard {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        counted();
-        System.alloc(layout)
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        counted();
-        System.alloc_zeroed(layout)
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        counted();
-        System.realloc(ptr, layout, size)
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        System.dealloc(ptr, layout);
-    }
-}
-#[global_allocator]
-static GUARD: Guard = Guard;
 
 fn instrument(s: &mut Rig, synth: &str) -> Res<u32> {
     let id = s.add("synth", synth, "")?;
@@ -326,12 +291,7 @@ const SEQ_PARAMETERS: u32 = 2 + 4 * 2 + 2 * 2 * 49;
 /// One block of the Session's own, the allocator watching, nothing allocated in it.
 fn run(s: &mut Rig) -> Res<([f32; BLOCK], [f32; BLOCK])> {
     let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
-    let before = FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed);
-    FORBID.with(|f| f.set(true));
-    let ok = s.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32);
-    FORBID.with(|f| f.set(false));
-    assert!(ok, "render");
-    assert_eq!(FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed), before, "a block allocated");
+    assert!(forbid_allocation(|| s.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32)), "render");
     Ok((l, r))
 }
 fn configure(s: &mut Rig, synth: &str, delay: &str, seq: &str) -> Res {
@@ -486,15 +446,11 @@ fn a_configured_performance_restores_its_sequencer_sounds_and_effect_contexts() 
     // Concurrent preparation, publication and saves never allocate in the render.
     let Rig { mut audio, mut s } = a;
     let (stop, rendered) = (std::sync::atomic::AtomicBool::new(false), AtomicUsize::new(0));
-    let before = FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed);
     let done = std::thread::scope(|scope| {
         scope.spawn(|| {
             let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
             while !stop.load(Ordering::Relaxed) {
-                FORBID.with(|f| f.set(true));
-                let ok = audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32);
-                FORBID.with(|f| f.set(false));
-                if ok {
+                if forbid_allocation(|| audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32)) {
                     rendered.fetch_add(1, Ordering::Relaxed);
                 }
             }
@@ -512,7 +468,6 @@ fn a_configured_performance_restores_its_sequencer_sounds_and_effect_contexts() 
     });
     done?;
     assert!(rendered.load(Ordering::Relaxed) > 0, "concurrent render");
-    assert_eq!(FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed), before, "a load or a save allocated in the render");
     Ok(())
 }
 

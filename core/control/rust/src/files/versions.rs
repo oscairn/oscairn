@@ -206,6 +206,14 @@ fn join(elements: &[String]) -> PathBuf {
 /// there (or under a file) skipped; none when a part's status cannot be known (a folder that cannot
 /// be searched, a loop of links) or the existing part cannot be made canonical.
 fn weakly_canonical(p: &Path) -> Option<PathBuf> {
+    // On Windows without the extended-length prefix, which does not survive being taken apart and joined with "/".
+    let plain;
+    let p = if cfg!(windows) {
+        plain = PathBuf::from(super::plain_path(&p.to_string_lossy()));
+        &plain
+    } else {
+        p
+    };
     let all = elements_of(p);
     let mut existing = all.len();
     loop {
@@ -601,6 +609,24 @@ mod tests {
         for p in ["C:abs", r"C:\abs", r"\abs", r"\\server\share\abs"] {
             assert_eq!(rooted(Path::new(p)), cfg!(windows), "{p}");
         }
+    }
+
+    // On Windows the real path has the extended-length prefix, as oscairn-plugin-check's data folder has.
+    #[test]
+    fn a_folder_named_by_its_real_path_is_inside_the_data_folder() {
+        let home = std::env::temp_dir().join(format!("oscairn-inside-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Library").join("A")).unwrap();
+        let real = std::fs::canonicalize(&home).unwrap();
+        for data in [&home, &real] {
+            crate::files::TEST_DATA_HOME.with_borrow_mut(|h| *h = Some(data.clone()));
+            for folder in [&home, &real] {
+                assert_eq!(inside_data(&folder.join("Library").join("A")), "Library/A", "{} in {}", folder.display(), data.display());
+                assert_eq!(inside_data(&folder.join("Library").join("gone")), "Library/gone");
+            }
+        }
+        assert_eq!(inside_data(&std::env::temp_dir()), "");
+        crate::files::TEST_DATA_HOME.with_borrow_mut(|h| *h = None);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

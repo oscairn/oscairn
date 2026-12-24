@@ -267,7 +267,8 @@ fn resolve_ref(root: &Path, library: &str, path: &str, sha256: &str) -> Result<(
             }
             let hash = hash_of(root, library, &base, path)?;
             if sha256.is_empty() || sha256 == hash {
-                return Ok((file.to_string_lossy().into_owned(), hash));
+                // Plain on Windows, as the C++ gave it: a plugin joins names to it with "/", which an extended-length path does not take.
+                return Ok((crate::files::written(&file).to_string_lossy().into_owned(), hash));
             }
         }
     }
@@ -1275,7 +1276,7 @@ mod tests {
         assert_eq!(locate(&root, &dir), None, "directories outside libraries are not located");
 
         let (file, hash) = resolve_ref(&root, &id, "samples/C4.wav", "").unwrap();
-        assert_eq!((Path::new(&file), hash.as_str()), (std::fs::canonicalize(piano.join("samples/C4.wav")).unwrap().as_path(), sha256_hex(b"C4 audio").as_str()), "resolve fills in the content hash");
+        assert_eq!((Path::new(&file), hash.as_str()), (crate::files::written(&std::fs::canonicalize(piano.join("samples/C4.wav")).unwrap()).as_path(), sha256_hex(b"C4 audio").as_str()), "resolve fills in the content hash");
         #[cfg(unix)] // Windows allows no colon in a file name
         {
             write(&piano.join("samples/folder.name/file:part"), "colon");
@@ -1294,7 +1295,7 @@ mod tests {
         write(&other.join("C4 copy.wav"), "C4 audio");
         register(&root, &other, None, &[]).unwrap();
         std::fs::remove_file(piano.join("samples/C4.wav")).unwrap();
-        assert_eq!(Path::new(&resolve_ref(&root, &id, "samples/C4.wav", &saved).unwrap().0), std::fs::canonicalize(other.join("C4 copy.wav")).unwrap(), "content hash finds the same file in another library");
+        assert_eq!(Path::new(&resolve_ref(&root, &id, "samples/C4.wav", &saved).unwrap().0), crate::files::written(&std::fs::canonicalize(other.join("C4 copy.wav")).unwrap()), "content hash finds the same file in another library");
         write(&piano.join("samples/C4.wav"), "edited audio");
         std::fs::remove_file(other.join("C4 copy.wav")).unwrap();
         assert!(failure(&root, &id, "samples/C4.wav", &saved).contains("changed since it was saved"), "an edited file does not satisfy the saved hash");

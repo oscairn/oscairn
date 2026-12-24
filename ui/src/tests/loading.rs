@@ -185,8 +185,8 @@ fn a_request_nothing_explains_gets_the_slow_to_answer_banner() {
     assert_eq!(banner(&f), "");
 }
 
-// Another client's load, named by the engine's busy answers and ended by `engine.busy`: "Loading a Performance", whose
-// name the engine does not tell; any other long request is "Working".
+// Another client's load, named by the engine's busy answers and ended by `engine.busy`: "Loading a Performance" while
+// no `performance.loading` names it (the C++ Session tells none); any other long request is "Working".
 #[test]
 fn another_clients_load_is_a_wait_too() {
     let mut f = on_setlist("loading-other");
@@ -200,6 +200,91 @@ fn another_clients_load_is_a_wait_too() {
     assert_eq!((loading(&f), banner(&f)), (String::new(), String::new()));
     f.screen.frame();
     assert_eq!(tick(&mut f), None, "and the bar rests");
+}
+
+/// The engine's `performance.loading`, sent as it sends it, and heard.
+fn tell(f: &mut Fixture, name: &str, step: &str, loaded: u32, total: u32) {
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "performance.loading", "params": {"name": name, "step": step, "loaded": loaded, "total": total}})));
+    f.pump();
+}
+
+fn progress(f: &Fixture) -> f32 {
+    f.screen.ui.global::<Bar>().get_loading_progress()
+}
+
+// Issue #20: the engine counts the plugins of the load the player asked for, and the chip's bar fills with them: still
+// between two, sweeping only until the first is in, full until the chip goes. The next load starts with nothing counted.
+#[test]
+fn the_engines_progress_fills_the_chip() {
+    let mut f = on_setlist("loading-counted");
+    f.screen.ui.global::<SetlistState>().invoke_tapped_slot(1);
+    let load = f.engine.request();
+    tell(&mut f, "Dusk Choir", "preparing", 0, 4);
+    tell(&mut f, "Dusk Choir", "plugins", 0, 4);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Dusk Choir", -1.), "nothing counted yet: it sweeps");
+    assert!(tick(&mut f).is_some());
+    for (loaded, shown) in [(1, 0.25), (3, 0.75)] {
+        tell(&mut f, "Dusk Choir", "plugins", loaded, 4);
+        assert_eq!((loading(&f).as_str(), progress(&f), banner(&f).as_str()), ("Loading Dusk Choir", shown, ""));
+        assert!(f.screen.frame().is_some(), "it moved");
+        f.screen.frame();
+        assert!(tick(&mut f).is_none_or(|r| r.1 > 56), "and is still until the next plugin; only the slot's own bar sweeps");
+    }
+    shots(&mut f, "loading-counted", (700, 0, 580, 56));
+    tell(&mut f, "Dusk Choir", "opening", 4, 4);
+    tell(&mut f, "Dusk Choir", "done", 4, 4);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Dusk Choir", 1.), "full until the answer");
+    f.reply(&load, ok());
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("", -1.));
+}
+
+// A load the player did not ask for here (another client's, or the last one at the start) has its own name and count.
+// The player's own choice waiting behind it keeps its name, and a bar that does not claim the other's count.
+#[test]
+fn a_load_of_another_client_is_named_and_not_mistaken_for_the_players() {
+    let mut f = on_setlist("loading-named");
+    tell(&mut f, "Salt Marsh", "plugins", 1, 2);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Salt Marsh", 0.5));
+    f.screen.ui.global::<SetlistState>().invoke_tapped_slot(1);
+    let load = f.engine.request();
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Dusk Choir", -1.));
+    f.reply(&load, ok());
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Salt Marsh", 0.5));
+    // Done, and the busy answer it gave not yet over: the same words until it is.
+    shell::dispatch(Event::Busy { method: "library.load".into() });
+    tell(&mut f, "Salt Marsh", "done", 2, 2);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Salt Marsh", 1.));
+    shell::dispatch(Event::Notification { method: "engine.busy".into(), params: json!({"busy": false, "method": "library.load", "ms": 3000}) });
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("", -1.));
+    // Refused before a plugin loaded, with no busy answer given: over with its `done`.
+    tell(&mut f, "Salt Marsh", "preparing", 0, 2);
+    assert_eq!(loading(&f), "Loading Salt Marsh");
+    tell(&mut f, "Salt Marsh", "done", 0, 2);
+    assert_eq!(loading(&f), "");
+    f.screen.frame();
+    f.screen.frame();
+    assert_eq!(tick(&mut f), None, "and the bar rests");
+    // A lost connection: nothing is known to load any more.
+    tell(&mut f, "Salt Marsh", "plugins", 1, 2);
+    shell::dispatch(Event::Lost("closed".into()));
+    shell::dispatch(Event::Connected);
+    assert!(!loading(&f).contains("Salt Marsh"), "{}", loading(&f));
+    assert_eq!(progress(&f), -1.);
+}
+
+// What does not come from a sound engine is drawn as well as it can be: no name is no Performance's, a count over its
+// total is full, and one without a total sweeps.
+#[test]
+fn an_odd_progress_does_no_harm() {
+    let mut f = on_setlist("loading-odd");
+    tell(&mut f, "", "plugins", 1, 2);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("", -1.));
+    tell(&mut f, "Salt Marsh", "plugins", 9, 2);
+    assert_eq!(progress(&f), 1.);
+    tell(&mut f, "Salt Marsh", "plugins", 9, 0);
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("Loading Salt Marsh", -1.));
+    shell::dispatch(Event::Notification { method: "performance.loading".into(), params: json!([]) });
+    assert_eq!((loading(&f).as_str(), progress(&f)), ("", -1.));
 }
 
 // The Library: a press asks the engine through its chain; the chip names the row from the first answer to the last, the
@@ -284,9 +369,10 @@ fn play_keeps_the_open_performance_and_shows_the_chip() {
 // does not sweep.
 #[test]
 fn a_progress_fills_the_bar_and_stops_the_sweep() {
-    let mut f = Fixture::new("loading-progress");
-    f.engine.answer();
-    f.pump();
+    // Quiet and settled first: the shell sets the bar for its own waits.
+    let mut f = on_setlist("loading-progress");
+    f.screen.frame();
+    f.screen.frame();
     let ui = f.screen.ui.clone_strong();
     let bar = ui.global::<Bar>();
     bar.set_loading("Installing Dawn Pads".into());

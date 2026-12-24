@@ -153,6 +153,8 @@ pub struct Settings {
     pub release: String,
     /// `system.rolandNextBoot`: none, the engine does not offer it (a desktop's); else whether the file is there.
     pub roland: Option<bool>,
+    /// `system.reset`: the factory reset waiting for the next start; none, an engine before it.
+    pub reset: Option<String>,
     /// The next this many requests that are not session ones are refused as busy.
     pub busy: u32,
     pub calls: Vec<(String, Value)>,
@@ -166,6 +168,12 @@ pub struct Settings {
     pub midi_outputs: Vec<Value>,
     /// What `transport.get` answers for `clockOutputs`: the device rules the clock goes to.
     pub clock_outputs: Vec<Value>,
+    /// Backup jobs (json_rpc.cpp `system.backup*`): the passphrase that opens the backup's keys, what `system.restoreRead`
+    /// answers, what a job in place of its result fails with, and the ones asked for with how far each is.
+    pub backup_passphrase: String,
+    pub backup_holds: Value,
+    pub backup_fails: String,
+    backup_jobs: Vec<(String, Value, u32, bool)>,
     next_key: u32,
     /// `graph.get` and `performance.info`, for the support file.
     pub graph: Value,
@@ -212,6 +220,7 @@ impl Settings {
             trust: vec![],
             release: "0.1.0-alpha.1".into(),
             roland: None,
+            reset: None,
             busy: 0,
             calls: vec![],
             notifications: vec![],
@@ -220,6 +229,10 @@ impl Settings {
             midi_list: 1,
             midi_outputs: vec![],
             clock_outputs: vec![],
+            backup_passphrase: String::new(),
+            backup_holds: json!({}),
+            backup_fails: String::new(),
+            backup_jobs: vec![],
             next_key: 1,
             graph: json!({"nodes": []}),
             performance: json!({"id": "", "name": "", "unsaved": false}),
@@ -696,6 +709,51 @@ impl Settings {
                     *set = to.as_bool().ok_or_else(|| refused(-32602, "Expected a boolean"))?;
                 }
                 Ok(json!({"supported": true, "set": *set}))
+            }
+            "system.reset" if self.reset.is_some() => {
+                self.fields(p, &["set"])?;
+                if let Some(to) = p.get("set") {
+                    let to = to.as_str().ok_or_else(|| refused(-32602, "Expected a string"))?;
+                    if !["none", "settings", "everything"].contains(&to) {
+                        return Err(refused(-32602, "set is none, settings or everything"));
+                    }
+                    self.reset = Some(to.into());
+                }
+                Ok(json!({"pending": self.reset}))
+            }
+            "system.backup" | "system.restoreRead" | "system.restore" => {
+                self.fields(p, match method {
+                    "system.backup" => &["folder", "profile", "passphrase"],
+                    "system.restore" => &["folder", "profile", "settings", "passphrase"],
+                    _ => &["folder", "profile"],
+                })?;
+                if p["folder"].as_str().is_none() || p["profile"].as_str().is_none() || (method == "system.restore") != p["settings"].is_boolean() {
+                    return Err(refused(-32602, "Expected a string"));
+                }
+                self.backup_jobs.push((method.into(), p.clone(), 0, false));
+                Ok(json!({"job": self.backup_jobs.len()}))
+            }
+            "system.backupCancel" => {
+                self.fields(p, &["job"])?;
+                self.backup_jobs[p["job"].as_u64().unwrap() as usize - 1].3 = true;
+                Ok(json!({"accepted": true}))
+            }
+            // Running when first asked about, half done; then ended.
+            "system.backupJob" => {
+                self.fields(p, &["job"])?;
+                let (method, asked, polls, cancelled) = &mut self.backup_jobs[p["job"].as_u64().unwrap() as usize - 1];
+                *polls += 1;
+                let wrong = method == "system.restore" && asked.get("passphrase").is_some_and(|w| *w != self.backup_passphrase.as_str());
+                let (state, error, reason, result) = match method.as_str() {
+                    _ if *cancelled => ("cancelled", "", "", Value::Null),
+                    _ if *polls == 1 => ("running", "", "", Value::Null),
+                    _ if !self.backup_fails.is_empty() => ("failed", self.backup_fails.as_str(), "", Value::Null),
+                    _ if wrong => ("failed", "the passphrase does not open this backup's signing keys", "passphrase", Value::Null),
+                    "system.backup" => ("done", "", "", json!({"folder": format!("{}/Oscairn Backup", asked["folder"].as_str().unwrap()), "files": 12, "bytes": 3_000_000, "written": 3_000_000, "keys": if asked.get("passphrase").is_some() { 2 } else { 0 }, "leftOut": ["new-file.json"]})),
+                    "system.restoreRead" => ("done", "", "", self.backup_holds.clone()),
+                    _ => ("done", "", "", json!({"files": 12, "keys": 2, "restart": true})),
+                };
+                Ok(json!({"job": p["job"], "state": state, "error": error, "reason": reason, "done": 50, "total": 100, "result": result}))
             }
             "library.libraries" => {
                 self.fields(p, &[])?;

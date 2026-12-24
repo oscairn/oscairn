@@ -29,7 +29,7 @@ Checked when built and tested; the sections below say how.
       doorbell per worker in both modes; a crash takes down one host, whose instances come back,
       and the plugin it is put down to gets a worker of its own (`plugin-hosts`, the `-hosts` test runs);
       since review, a crash is put down by the thread that crashed, a load that never answered to the
-      plugin loaded, blocks too slow to the costliest plugin, and a host failing three times in a minute
+      plugin loaded, and a host failing three times in a minute
       for no plugin known splits into workers of their own instead of being given up
 
 ## Problem
@@ -269,9 +269,9 @@ Implemented 2026-10-30 in `WorkerHost.cpp`:
   rendering waits up to 10 s instead. Shares smaller than half a block for long chains are
   part of step 5's policies.
 - **Supervisor:** a thread per worker checks every 10 ms and marks the plugin failed, kills
-  its worker and silences the node, until step 4 restarts it, when the worker exits or crashes, leaves a block
-  unanswered for 250 ms (hung), or misses the budget, by the clock, in every block for a
-  quarter second (too slow). `PluginHost::failure()` names the reason; the pooled instrument
+  its worker and silences the node, until step 4 restarts it, when the worker exits or crashes, or leaves a block
+  unanswered for 250 ms (hung). One only missing the budget goes on, silenced
+  ([RFC 0045](0045-audio-scheduling-on-small-devices.md#when-a-restart-is-right), step 5). `PluginHost::failure()` names the reason; the pooled instrument
   wrapper passes it through. Control calls to a failed worker fail at once.
 - A crashing worker's signal handler marks its shared blocks, so a crash whose exit outlasts
   the hang limit (under sanitizers) is still named a crash.

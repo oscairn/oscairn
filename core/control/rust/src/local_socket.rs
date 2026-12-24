@@ -49,7 +49,7 @@ const CHEAP_METHODS: &[&str] = &[
     "session.hello", "session.status", "subscribe", "unsubscribe", "hardware.capabilities",
     "apps.connect", "apps.request", "apps.answer", "apps.pong", "apps.front", "memory.reserve", "memory.unreserve",
     "notes.send", "notes.controller", "notes.panic", "transport.set", "transport.get", "scenes.select", "controls.set", "pads.play", "pads.pressure",
-    "graph.get", "params.list", "params.get", "params.text", "widgets.data", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set",
+    "graph.get", "params.list", "params.get", "params.text", "widgets.data", "params.set", "params.gesture", "pads.get", "pads.set", "input.get", "input.set", "play.get", "play.set",
     "assignments.get", "assignments.controls", "assignments.set", "assignments.link", "assignments.latch", "assignments.reset", "assignments.takeUp",
     "harmony.get", "harmony.set", "parts.meters", "wires.meters", "sounds.get", "sounds.discard", "effects.resources", "state.info", "window.info",
     "properties.list", "properties.get", "properties.request", "edit.history", "settings.keepTempo",
@@ -201,6 +201,7 @@ struct ServerState {
     ever_attached: bool,
     abandoned: bool,
     runner_id: Option<u64>,
+    runner_follows: bool, // `status`: its rpc is away while it runs
     run_line: Vec<u8>,
     run_since: Instant,
     run_method: String,
@@ -235,6 +236,7 @@ impl Default for ServerState {
             ever_attached: false,
             abandoned: false,
             runner_id: None,
+            runner_follows: false,
             run_line: Vec::new(),
             run_since: now,
             run_method: String::new(),
@@ -1107,6 +1109,24 @@ pub fn load_window<R>(session: &mut Session, work: impl FnOnce() -> R) -> R {
     })
 }
 
+/// Sends a notification now, from within the request running on this (control) thread, to every connection following
+/// `status`: the one that asked as well, before its reply. It never waits: what a socket does not take goes out as ever.
+pub(crate) fn notify_status_followers(method: &str, params: &str) {
+    let Some(shared) = ACTIVE_SERVER.with(|cell| cell.borrow().clone()) else { return };
+    let mut s = lock_state(&shared.state);
+    let (runner, runner_follows) = (s.runner_id, s.runner_follows);
+    for p in &mut s.peers {
+        let follows = if Some(p.id) == runner { runner_follows } else { p.rpc.as_ref().is_some_and(JsonRpc::follows_status) };
+        if !follows || !p.stream.is_open() {
+            continue;
+        }
+        p.notice(method, params, "");
+        if p.queue_notices().and_then(|()| p.stream.flush()).is_err() {
+            p.stream.close();
+        }
+    }
+}
+
 /// What the watcher looks at next, and whether `poll` ran since its last wake.
 struct Watched {
     fds: Vec<PollFd>,
@@ -1304,6 +1324,7 @@ impl LocalServer {
             let mut s = lock_state(&self.shared.state);
             let rpc = s.peer_by_id_mut(peer_id).and_then(|p| p.rpc.take())?;
             s.runner_id = Some(peer_id);
+            s.runner_follows = rpc.follows_status();
             s.run_line.clear();
             s.run_line.extend_from_slice(line);
             s.run_since = Instant::now();

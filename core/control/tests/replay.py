@@ -57,7 +57,8 @@ a request may hold any byte but LF (the transports' framing).
   # messages            (a comment the replay reads) compare error.message with the recorded transcript
   # notices             (a comment the replay reads) compare only notices in session.status results
   # within SECONDS      (a comment the replay reads) each driver's run of the transcript must end within SECONDS
-  # mask FIELD   ignore that JSON field only in this transcript (for example, a wall-clock `ms`)
+  # mask FIELD   ignore that JSON field only in this transcript (for example, a wall-clock `ms`);
+                 ?FIELD: one that may also be missing (session.status's `loading`, which only the Rust says)
   # ignore METHOD  ignore notifications with this method only in this transcript
 
 The C++ JsonRpc writes the client lines when OSCAIRN_TRANSCRIPT names a file; the host lines come from
@@ -234,6 +235,8 @@ def canonical(value, audio, names, render=False, messages=False, masked=None):
                        for k, v in members]
         out = []
         for k, v in members:
+            if '?' + k in masked:
+                continue
             if (k == 'sha256' and volatile_hash) or k in MASKED or k in masked or (k == 'platform' and not audio) or (render and k in MACHINE and not audio):
                 out.append((k, ('masked',)))
             elif k in RENAMED and not isinstance(v, (Pairs, list)):
@@ -718,6 +721,11 @@ def self_test():
         failures.append('a transcript-local ms mask: should compare equal')
     if not compare(timed[1:], [timed[1], b'< {"ms":2}']):
         failures.append('ms without its mask: should differ, compared equal')
+    one_sided = [b'> {}', b'< {"a":1}'], [b'> {}', b'< {"a":1,"loading":{}}']
+    if compare(*([b'# mask ?loading', *lines] for lines in one_sided)):
+        failures.append('a field that may be missing: should compare equal')
+    if not compare(*([b'# mask loading', *lines] for lines in one_sided)):
+        failures.append('a masked field only one side has: should differ, compared equal')
     ping = [b'< {"jsonrpc":"2.0","method":"apps.ping","params":{"ping":1}}', b'< {"jsonrpc":"2.0","method":"apps.ping","params":{"ping":2}}']
     if compare([b'# ignore apps.ping', ping[0]], [b'# ignore apps.ping', ping[1]]):
         failures.append('an ignored app heartbeat: should compare equal')

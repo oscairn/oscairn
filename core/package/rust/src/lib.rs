@@ -4,6 +4,7 @@
 //! as packs, whole blobs or 16 MiB chunks, all in one container (a zip, a folder, or a repository's
 //! blob store). Packages are untrusted: every field is checked, every refusal says why, nothing
 //! panics, and nothing is repaired.
+pub mod backup;
 #[cfg(unix)]
 pub mod bundle;
 pub mod container;

@@ -1,6 +1,7 @@
 # A fresh Performance load keeps safe JSON-RPC requests answering and refuses a second load/edit/control
 # while the fixture's state load is in its LoadWindow (local_socket.cpp:1293-1297; Fixture.cpp:641-642).
 # mask ms
+# mask ?loading
 ! fixture synth_v1 <synth_v1>
 ! session 48000 64
 > {"jsonrpc":"2.0","id":1,"method":"graph.add","params":{"name":"memory","path":"<synth_v1>","pluginId":"org.kick.test.memory"}}

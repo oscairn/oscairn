@@ -434,6 +434,30 @@
       },
       "additionalProperties": false
     },
+    "play": {
+      "type": "object",
+      "description": "What the Play screen shows for the Performance, each member stored only when set (absent: all defaults)",
+      "properties": {
+        "view": {
+          "enum": ["mixer", "controls", "both"],
+          "description": "The part strips, a cell for each control the Performance assigns, or both; absent: both when the Performance assigns a fader, else mixer"
+        },
+        "labels": {
+          "type": "object",
+          "description": "Names shown in place of what a control plays, by its logical identity",
+          "maxProperties": 256,
+          "propertyNames": {
+            "pattern": "^(knob|fader|button|wheel|strip|jog|pedal|footswitch|aftertouch|breath|lever|joystick|ribbon):[1-9][0-9]{0,2}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "lock": {
       "type": "object",
       "description": "The plugin builds it was saved with (RFC 0006): for each plugin and platform, the build's digest, so an archive or a device can tell it has exactly that build",

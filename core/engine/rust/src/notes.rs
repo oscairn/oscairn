@@ -44,6 +44,10 @@ pub struct Step {
     recent_n: usize,
     limit_before: u32, // the voice limit in force a block earlier, which it has had a block and a fade to keep to
     live_before: u32,  // the notes live a block earlier: those of the block a late lane's plugin renders now
+    starts: [f32; 3],  // what a note started in it cost past sounding, in its last blocks with any (start_cost)
+    starts_at: usize,
+    started: u32,        // the notes started in this block, and in the block before, for a late lane as live_before
+    started_before: u32,
     cost: f32,         // its last block's usual time; an effect asleep, its cost awake
     awake: f32,        // an effect's usual time when it last ran awake
     took: f32,         // this block's time as its host measured it, and whether it rendered: time_lanes' (budgeting)
@@ -75,11 +79,22 @@ impl Step {
             recent_n: 0,
             limit_before: 0,
             live_before: 0,
+            starts: [0.0; 3],
+            starts_at: 0,
+            started: 0,
+            started_before: 0,
             cost: 0.0,
             took: 0.0,
             rendered: false,
             awake: 0.0,
         }
+    }
+    /// What one of its notes costs to start, past what it costs to sound: the median of the last three blocks notes started
+    /// in, so one held up from outside, or a sound's cold first use, moves nothing, and two blocks teach it.
+    /// shortcut: a new plan learns it again; carry it in Activity, as per_note is, if edits while playing lose blocks to it.
+    fn start_cost(&self) -> f32 {
+        let [a, b, c] = self.starts;
+        a.min(b).max(a.max(b).min(c))
     }
     /// Its usual block, the median of its last five: a block held up from outside moves nothing, two in
     /// a row neither, while three of a real overload do.
@@ -257,6 +272,7 @@ impl Notes {
         for lane in &mut self.budget.lanes {
             (lane.limit, lane.miss, lane.took, lane.others_took) = (if t.budget > 0.0 { t.budget } else { f32::INFINITY }, f32::INFINITY, 0.0, 0.0);
             (lane.run, lane.cpu, lane.timed, lane.wait, lane.lost_own) = (0.0, 0.0, false, 0.0, false);
+            lane.starting = 0.0;
         }
         for s in (0..self.steps.len()).rev() {
             let Some(step) = self.steps.get(s) else { continue };
@@ -300,6 +316,13 @@ impl Notes {
             budget.block_us = timing.period;
         }
         let Some(step) = steps.get(s) else { return (0, overflow) };
+        (budget.start, budget.started, budget.ahead) = (step.start_cost(), 0, 0);
+        if budget.start > 0.0 && !overflow {
+            for k in keys.iter().filter(|k| !k.after_notes && k.time < frames) {
+                let source = usize::try_from(k.source).ok().and_then(|i| step.sources.get(i)).filter(|s| !s.draining);
+                budget.ahead += source.map_or(0, |s| s.zones.starts(&k.event, k.tag));
+            }
+        }
         let mut m = Merged { out, heard, n: 0, channel: -1 };
         keys.sort_unstable_by_key(|k| (k.time, k.after_notes, k.order));
         // Stolen notes' fade steps go in among the events, at their times.
@@ -350,7 +373,11 @@ impl Notes {
             }
             return (0, true);
         }
-        (m.n, false)
+        let n = m.n;
+        if let Some(step) = steps.get_mut(s) {
+            step.started = budget.started;
+        }
+        (n, false)
     }
 
     /// After a step's plugin rendered (Graph::process's finish): routes emptied if its notes are gone,
@@ -407,6 +434,8 @@ impl Notes {
                 // RFC 0045: a plugin a block late took this block's time on the block handed a call earlier, so its cost
                 // per note is measured against the notes live then; counted with this block's, a first note costs nothing.
                 let rendered = if step.late_lane { std::mem::replace(&mut step.live_before, live) } else { live };
+                let started = std::mem::take(&mut step.started);
+                let started = if step.late_lane { std::mem::replace(&mut step.started_before, started) } else { started };
                 // A plugin that reports no voices while notes live, or whose block was not rendered, is counted by
                 // its notes; one giving up its own voices is judged against its limit so even when its blocks are lost.
                 let voices = if r.voices == 0 || !r.processed { live } else { r.voices };
@@ -420,8 +449,15 @@ impl Notes {
                     a.honors_volume.store(r.honors_volume, Relaxed);
                     // A block past twice both the usual and what its notes are estimated to cost now is held
                     // up from outside (new notes raise the estimate with them): the larger is taken.
-                    let expected = usual.max(a.rest_now() + a.note_now() / a.per_note_scale.get() * (if r.own_voices { voices } else { rendered }) as f32);
-                    let took = if a.per_note.get() >= 0.0 && r.took > 2.0 * expected { expected } else { r.took };
+                    let sounding = a.rest_now() + a.note_now() / a.per_note_scale.get() * (if r.own_voices { voices } else { rendered }) as f32;
+                    // 12f: the notes started in it took what is past that, so their cost sounding is measured without it.
+                    let starting = started as f32 * step.start_cost();
+                    if started != 0 && a.note_now() > 0.0 {
+                        step.starts[step.starts_at % 3] = 0f32.max(r.took - sounding) / started as f32;
+                        step.starts_at = (step.starts_at + 1) % 3;
+                    }
+                    let expected = usual.max(sounding + starting);
+                    let took = if a.per_note.get() >= 0.0 && r.took > 2.0 * expected { expected } else { r.took } - starting;
                     if !r.own_voices {
                         a.observe(took, rendered);
                     } else {
@@ -668,5 +704,289 @@ fn hear(budget: &mut Budget, s: usize, step: &Step, r: &Rendered) {
                 h.checked = 0;
             }
         }
+    }
+}
+
+/// 12f: a burst of note-ons, each plugin modeled so its block is a function of its notes (no clock): 20 us at rest, 40 us a
+/// note sounding and 100 us more for each note struck in it, its lane's block lost past 1,333 us.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::route::{NoteRoute, Zone};
+    use crate::tests::{ALLOCATIONS, COUNTING};
+    use std::ptr::NonNull;
+
+    const REST: f32 = 20.0;
+    const NOTE: f32 = 40.0;
+    const START: f32 = 100.0;
+    const ALLOWANCE: f32 = 1333.0;
+
+    /// Instruments on one lane, one route each.
+    struct Rig {
+        notes: Notes,
+        activity: Box<[Activity]>,
+        routes: Vec<NonNull<NoteRoute>>,
+        sounding: Vec<u32>, // what each plugin plays, by the events it was sent
+        before: Vec<f32>,   // what the block before cost each, which a late lane's takes now
+        next_id: u32,
+        late: bool,
+        own_voices: bool,
+        stall: f32, // more time in the next block, from outside
+    }
+    impl Rig {
+        fn new(steps: usize, reserve: u16, late: bool) -> Rig {
+            Rig::taking(1, steps, reserve, late)
+        }
+        /// `clap`: its ports that take CLAP notes, a bit each.
+        fn taking(clap: u16, steps: usize, reserve: u16, late: bool) -> Rig {
+            let activity: Box<[Activity]> = (0..steps).map(|_| Activity::default()).collect();
+            let routes: Vec<_> = (0..steps).map(|_| NonNull::from(Box::leak(Box::new(NoteRoute::new(1, clap, 240))))).collect();
+            let plan = (0..steps)
+                .map(|s| {
+                    let mut zone = Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0);
+                    (zone.part, zone.reserve, zone.max_notes, zone.priority) = (s as u32 + 1, reserve, 128, 5);
+                    let zones = Zones::of(&[zone]);
+                    let source = Source { route: Route(routes[s]), zones, peers: Vec::new(), channel: -1, draining: false, from: -1 };
+                    Step::new(Some(Shared::new(&activity[s])), vec![source], Vec::new(), 0, false, late, Vec::new())
+                })
+                .collect();
+            let mut rig =
+                Rig { notes: Notes::new(plan, 1), activity, routes, sounding: vec![0; steps], before: vec![REST; steps], next_id: 0, late, own_voices: false, stall: 0.0 };
+            rig.idle(20);
+            rig
+        }
+        /// A block with `keys` struck in it (step, key), or let go for !key, their sounds ringing on; whether it was lost.
+        fn block(&mut self, keys: &[(usize, i16)]) -> bool {
+            let rs = &mut Routes(());
+            self.notes.begin(Timing { budget: -1.0, period: 2666.0, deadline: 2266.0, allowance: ALLOWANCE, cores: 3.0, quiet_after: 1 << 40, low_slack: 0.0 });
+            let mut total = 0.0;
+            let mut took = [0.0; 4];
+            let mut ends = [[Event::default(); 32]; 4];
+            let mut ended = [0; 4];
+            for s in 0..self.sounding.len() {
+                let mut events = [Event::default(); 32];
+                let mut n = 0;
+                for &(_, key) in keys.iter().filter(|k| k.0 == s) {
+                    events[n] = Event::note(key >= 0, key.max(!key), 0.8, 0, 0, 0);
+                    n += 1;
+                }
+                let mut sorted: [Key; 32] =
+                    std::array::from_fn(|i| Key { time: 0, order: i as u32, event: Shared::new(&events[i]), source: 0, tag: UNTAGGED, after_notes: false });
+                let mut out = [Event::default(); 256];
+                let (sent, overflow) = self.notes.route(rs, s, &mut sorted[..n], 128, &mut self.next_id, &mut out, None, false);
+                assert!(!overflow);
+                for e in out[..sent].iter().filter(|e| e.space() == CORE_SPACE && e.kind() == NOTE_CHOKE) {
+                    ends[s][ended[s]] = *e;
+                    ends[s][ended[s]].set_kind(NOTE_END);
+                    ended[s] += 1;
+                }
+                let struck = keys.iter().filter(|k| k.0 == s && k.1 >= 0).count();
+                self.sounding[s] = self.sounding[s] + struck as u32 - ended[s] as u32;
+                let cost = REST + NOTE * self.sounding[s] as f32 + START * struck as f32 + std::mem::take(&mut self.stall);
+                took[s] = if self.late { std::mem::replace(&mut self.before[s], cost) } else { cost };
+                total += took[s];
+            }
+            let lost = total > if self.late { 2666.0 } else { ALLOWANCE };
+            for s in 0..self.sounding.len() {
+                let r = Rendered {
+                    took: took[s],
+                    processed: true,
+                    reset: false,
+                    missed: lost,
+                    own_voices: self.own_voices,
+                    honors_volume: false,
+                    voices: if self.own_voices { self.sounding[s] } else { 0 },
+                    voice_cost: 0.0,
+                    notes: &[],
+                    sent: &ends[s][..ended[s]],
+                    importance: &[],
+                    contexts: &[],
+                    cpu: 0.0,
+                    wait: 0.0,
+                };
+                self.notes.finish(rs, s, &r);
+            }
+            self.notes.end(rs, 1000.0);
+            lost
+        }
+        fn idle(&mut self, blocks: u32) {
+            for _ in 0..blocks {
+                assert!(!self.block(&[]));
+            }
+        }
+        /// `n` keys of step `s` struck 20 blocks apart and held, from `key` up.
+        fn hold(&mut self, s: usize, key: i16, n: i16) {
+            for k in 0..n {
+                assert!(!self.block(&[(s, key + k)]));
+                self.idle(20);
+            }
+        }
+        fn gave(&self) -> [u64; 2] {
+            let sum = |f: fn(&Activity) -> u64| self.activity.iter().map(f).sum();
+            [sum(|a| a.hard_chokes.load(Relaxed)), sum(|a| a.stolen.load(Relaxed) + a.stolen_for_device.load(Relaxed) + a.faded_for_loss.load(Relaxed) + a.faded_for_deadline.load(Relaxed))]
+        }
+    }
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            for r in &self.routes {
+                // SAFETY: leaked by new, freed once, the notes naming it not used again.
+                drop(unsafe { Box::from_raw(r.as_ptr()) });
+            }
+        }
+    }
+    fn chord<const N: usize>(s: usize) -> [(usize, i16); N] {
+        std::array::from_fn(|k| (s, 80 + k as i16))
+    }
+
+    /// Ten notes held, eight struck at once: 740 us once they sound, within the lane's 906, but 1,540 as they start. Just
+    /// the notes that bring the block in go, none of them struck in it, and it is not lost.
+    #[test]
+    fn a_burst_loses_no_block() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 40, 10);
+        assert_eq!(rig.gave(), [0, 0]);
+        let burst = chord::<8>(0);
+        COUNTING.with(|c| c.set(true));
+        let lost = rig.block(&burst);
+        COUNTING.with(|c| c.set(false));
+        assert!(!lost, "the burst's block is not lost");
+        assert_eq!(rig.gave(), [6, 0], "207 us short at 40 a note");
+        assert_eq!(rig.sounding[0], 12);
+        // SAFETY: the rig's route.
+        let r = unsafe { rig.routes[0].as_ref() };
+        assert_eq!(r.voiced().iter().filter(|&i| r.slot(i).key >= 80).count(), 8, "every note struck sounds");
+        rig.idle(50);
+        assert_eq!(rig.gave(), [6, 0], "and nothing more goes for it");
+        assert_eq!(ALLOCATIONS.load(Relaxed), 0);
+    }
+
+    /// Four struck fit as they start (980 us): nothing goes, though it is past the soft limit for that block.
+    #[test]
+    fn a_burst_that_fits_costs_no_note() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 40, 10);
+        assert!(!rig.block(&chord::<4>(0)));
+        rig.idle(50);
+        assert_eq!((rig.gave(), rig.sounding[0]), ([0, 0], 14));
+    }
+
+    /// Fourteen struck cost 1,400 us to start alone: no note given up would bring the block in, so none is.
+    #[test]
+    fn a_burst_past_saving_takes_no_note() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 40, 5);
+        assert!(rig.block(&chord::<14>(0)));
+        assert_eq!(rig.gave()[0], 0);
+        assert!(rig.sounding[0] == 19, "{} of 19", rig.sounding[0]);
+        // Five notes short with two to take: the ones struck are not taken to make it up.
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 40, 2);
+        assert!(rig.block(&chord::<10>(0)));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (0, 12));
+    }
+
+    /// A part's reserve is not given up for another's burst, and only as many notes go as are past it.
+    #[test]
+    fn a_burst_leaves_a_reserve() {
+        let mut rig = Rig::new(1, 5, false);
+        rig.hold(0, 40, 10);
+        // Eight new notes held raise the part's count past its reserve, so the six short are still there to take.
+        assert!(!rig.block(&chord::<8>(0)));
+        assert_eq!(rig.sounding[0], 12);
+        let mut rig = Rig::new(2, 10, false);
+        rig.hold(1, 40, 10);
+        rig.hold(0, 40, 5);
+        rig.block(&chord::<8>(0));
+        assert_eq!((rig.gave()[0], &rig.sounding[..]), (0, &[13, 10][..]), "another part's reserve stays, nor is it counted on");
+        let mut rig = Rig::new(2, 6, false);
+        rig.hold(1, 40, 6);
+        rig.hold(0, 40, 10);
+        assert!(!rig.block(&chord::<6>(0)));
+        assert_eq!((rig.gave()[0], rig.sounding[1]), (5, 6), "nor is it taken where others will do");
+    }
+
+    /// A plugin giving up its own voices would give them up a block too late: its notes go too.
+    #[test]
+    fn a_burst_takes_from_plugins_with_their_own_voices() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.own_voices = true;
+        rig.activity[0].voice_limit.store(64, Relaxed);
+        rig.hold(0, 40, 10);
+        assert!(!rig.block(&chord::<8>(0)));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (6, 12));
+        // Past the block's time once they sound too (33 notes, 1,340 us): its own limit's to answer, as without the starts.
+        let mut rig = Rig::new(1, 0, false);
+        rig.own_voices = true;
+        rig.activity[0].voice_limit.store(64, Relaxed);
+        rig.hold(0, 40, 25);
+        rig.block(&chord::<8>(0));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (0, 33));
+    }
+
+    /// A note fading out already goes before one that sounds, though that one is let go and older.
+    #[test]
+    fn a_burst_ends_a_fading_note_first() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 40, 12);
+        rig.block(&[(0, !40)]);
+        // SAFETY: the rig's route, borrowed by nothing else here.
+        let r = unsafe { rig.routes[0].as_mut() };
+        let newest = r.voiced().iter().find(|&i| r.slot(i).key == 51).unwrap();
+        r.steal(newest, 0);
+        assert!(!rig.block(&chord::<6>(0)));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (0, 17), "no other is taken for the 7 us short");
+    }
+
+    /// A MIDI note given up is let go, not ended: it frees nothing in time, so none goes.
+    #[test]
+    fn a_burst_takes_no_midi_note() {
+        let mut rig = Rig::taking(0, 1, 0, false);
+        rig.hold(0, 40, 10);
+        assert!(rig.block(&chord::<8>(0)));
+        assert_eq!(rig.gave()[0], 0);
+    }
+
+    /// A plugin of the lane whose block was handed over before the burst cannot give anything back for it.
+    #[test]
+    fn a_burst_takes_nothing_from_a_step_already_rendered() {
+        let mut rig = Rig::new(2, 0, false);
+        rig.hold(0, 40, 10);
+        rig.hold(1, 40, 3);
+        rig.block(&chord::<8>(1));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (0, 10), "not counted on");
+        let mut rig = Rig::new(2, 0, false);
+        rig.hold(0, 40, 5);
+        rig.hold(1, 40, 10);
+        assert!(!rig.block(&chord::<6>(1)));
+        assert_eq!((rig.gave()[0], rig.sounding[0]), (4, 5), "nor taken, older though its notes are");
+    }
+
+    /// The start cost is learned apart from the cost of sounding, from notes struck in every other block too; one block held up
+    /// from outside, a sound's first use, does not count.
+    #[test]
+    fn a_start_is_costed_apart() {
+        let mut rig = Rig::new(1, 0, false);
+        rig.hold(0, 30, 1);
+        rig.stall = 900.0;
+        rig.block(&[(0, 31)]);
+        rig.idle(20);
+        assert_eq!(rig.notes.steps[0].start_cost(), 0.0, "one block teaches nothing");
+        rig.hold(0, 40, 2);
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 0.1 * want, "{got}, not {want}");
+        near(rig.notes.steps[0].start_cost(), START);
+        for k in 0..8 {
+            rig.block(&[(0, 60 + k)]);
+            rig.block(&[]);
+        }
+        near(rig.notes.steps[0].start_cost(), START);
+        near(rig.activity[0].note_now(), NOTE);
+    }
+
+    /// A plugin a block late: the time it took is the block before's, and so are the notes started in it.
+    #[test]
+    fn a_start_on_a_late_lane_is_the_block_befores() {
+        let mut rig = Rig::new(1, 0, true);
+        rig.hold(0, 40, 6);
+        assert!((rig.notes.steps[0].start_cost() - START).abs() < 0.1 * START, "{}", rig.notes.steps[0].start_cost());
     }
 }

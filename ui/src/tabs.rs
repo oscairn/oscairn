@@ -60,9 +60,7 @@ pub struct Placed {
 }
 
 /// One entry of the page or tab list a plugin declares, and which entry each parameter is on.
-/// PROVISIONAL: the engine's `params.list` carries none of this yet, so the names of the fields it is read
-/// from (`uiTabs` {id, parent, name} at the top, `uiTab` on a parameter) are this UI's own until the engine's
-/// protocol names them; see `declared_in`.
+/// From `params.list`'s `uiTabs` {id, parent, name} and a parameter's `uiTab`; see `declared_in`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Declared {
     /// (id, parent: 0 a page, else a page's id, name), in the order the plugin lists them.
@@ -70,7 +68,6 @@ pub struct Declared {
 }
 
 /// What a plugin declares in a `params.list` answer, or None when it declares nothing.
-/// PROVISIONAL, see `Declared`.
 pub fn declared_in(list: &Value) -> Option<Declared> {
     let entries: Vec<(u32, u32, String)> = list["uiTabs"]
         .as_array()?

@@ -986,6 +986,57 @@ fn scene(r: &mut Real) {
     r.edit("Scene: Curve", true, |r| dial(r, "Curve", 1));
     r.edit("Scene: While playing", true, |r| dial(r, "While playing", 1));
     r.undo_ui("Scene: the glide kept");
+    left_alone(r);
+}
+
+/// The Lead's synth left alone by scenes from the Scene screen (#317): a recall keeps its values; taken back, each scene
+/// has its value of then, and a recall returns it.
+fn left_alone(r: &mut Real) {
+    let g = r.engine.graph();
+    let node = part_of(&g, "Lead")["chain"][0].as_u64().unwrap();
+    let name = g["nodes"].as_array().unwrap().iter().find(|n| n["id"] == node).unwrap()["name"].as_str().unwrap().to_string();
+    let list = r.engine.call("params.list", json!({"node": node}));
+    let recalled = |p: &&Value| p["flags"].as_u64().unwrap() & (1 << 5 | 1 << 3) == 1 << 5;
+    let p = list["parameters"].as_array().unwrap().iter().filter(recalled).find(|p| p["stepped"] == false && p["id"] != 1).unwrap().clone(); // 1 is the Knob's, which a recall moves
+    let count = list["parameters"].as_array().unwrap().iter().filter(recalled).count();
+    let (low, high) = (p["minimum"].as_f64().unwrap(), p["maximum"].as_f64().unwrap());
+    let (a, b) = (low + 0.25 * (high - low), low + 0.75 * (high - low));
+    // `was` in the scene, then `now` set and the scene recalled: the parameter's value after.
+    let recall = |r: &mut Real, was: Option<f64>, now: f64| {
+        if let Some(was) = was {
+            r.engine.call("params.set", json!({"values": [{"node": node, "param": p["id"], "value": was}]}));
+            r.run(200);
+            r.engine.call("scenes.store", json!({"scene": 1}));
+        }
+        r.engine.call("params.set", json!({"values": [{"node": node, "param": p["id"], "value": now}]}));
+        r.run(200);
+        r.engine.call("scenes.select", json!({"scene": 1}));
+        r.run(400);
+        values(r, node).into_iter().find(|v| Some(v.0) == p["id"].as_u64()).unwrap().1
+    };
+    let near = |x: f64, y: f64| (x - y).abs() < 1e-3 * (high - low);
+    let v = recall(r, Some(a), b);
+    r.check(near(v, a), || format!("Left alone: before, a recall gives {v}, not the scene's {a}"));
+    let row = format!("Lead › {name}");
+    r.edit("Scene: a plugin left alone", true, |r| {
+        r.press("Parameters left alone");
+        eprintln!("   rows {:?}", r.rows());
+        r.png("61-scene-left-alone");
+        r.press(&row);
+        r.png("62-scene-left-alone-plugin");
+        r.press("All parameters");
+    });
+    r.press("All parameters"); // again, the edit above being undone
+    r.sent("Scene: a plugin left alone");
+    let got = r.engine.graph()["sceneUntouched"].as_array().map_or(0, Vec::len);
+    r.check(got == count, || format!("Left alone: the engine has {got} parameters set aside of {count}"));
+    let v = recall(r, None, b);
+    r.check(near(v, b), || format!("Left alone: a recall moved the parameter to {v} from {b}"));
+    r.press("All parameters");
+    let rows = r.rows();
+    r.check(rows.first().is_some_and(|x| x.1 == "Recalled"), || format!("Left alone: taken back, the rows show {rows:?}"));
+    let v = recall(r, None, a);
+    r.check(near(v, b), || format!("Left alone: taken back, a recall gives {v}, not the value of then {b}"));
 }
 
 fn parts_list(r: &mut Real) {

@@ -351,11 +351,13 @@ fn the_chain_walked_from_home_by_panel_moves_only() {
         mover("confirm", 1);
         super::part_page::choose(&ui, "Insert effects…", "", &mut mover);
     }
-    // "Scene controls...": the node's control map is asked (params.list) and a menu opens; Cancel
-    // closes the menu, then back to the List.
+    // "Scene controls...": the Scene screen at the node's parameters that scenes leave alone, which asks
+    // params.list; its Cancel returns.
     chain_press(&ui, 1, "Scene controls...", &mut mover);
     assert!(saw.borrow().iter().any(|(m, p)| m == "params.list" && p["node"] == 2), "Scene controls asked params.list for node 2: {saw:?}");
-    mover("cancel", 1); // the scene-controls menu closes
+    assert_eq!(ui.get_screen(), 8, "Scene controls opens the Scene screen");
+    mover("cancel", 1);
+    assert_eq!(ui.get_screen(), 5, "its Cancel returns to the chain");
     chain_to_list(&ui, &mut mover, 8);
     handled.insert("Scene controls...".into());
     // "Open plugin window": window.info said this node has a window, so the menu offers the row; it

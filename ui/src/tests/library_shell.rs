@@ -40,8 +40,8 @@ impl Shelf {
                 quiet += 1;
                 continue;
             };
-            quiet = 0;
             let method = request["method"].as_str().unwrap_or_default().to_string();
+            quiet = if method == "parts.meters" { quiet + 1 } else { 0 }; // the Parts list asks on and on
             let result = match method.as_str() {
                 "graph.get" => json!({"scene": 0, "scenes": [], "parts": [], "nodes": []}),
                 "edit.history" => json!({"undo": "", "redo": ""}),
@@ -330,4 +330,64 @@ fn a_package_is_chosen_installed_and_canceled_by_the_dial() {
     assert_eq!(s.e.called("packages.cancel").len(), 1);
     assert_eq!(footer(&ui).0, "Canceled. Nothing was installed.");
     assert!(bar().iter().all(|a| a.0 != "Cancel install"), "gone with the install: {:?}", bar());
+}
+
+// The Setlist app's Manage imports through the Library's one flow (RFC 0006), by the dial and buttons alone: the file, then
+// what to bring in. Closed with nothing installed, at either page, it is the Setlist app again; after an install the
+// Library says what came of it and Back is the Setlist app.
+#[test]
+fn a_setlist_is_imported_through_the_librarys_flow() {
+    use super::setlist_manage::{bar_press, choose};
+    let dir = super::library_install::folder("setlist-import");
+    std::fs::write(dir.join("gig.olib"), b"x").unwrap();
+    let mut s = Shelf::new("setlist-import");
+    let ui = s.ui();
+    shell::library_files_dir(dir.clone());
+    s.e.archives = vec![(dir.join("gig.olib").display().to_string(), json!({"id": "gig", "name": "Gig", "kind": "package",
+        "items": [{"kind": "setlist", "id": "l9", "name": "Gig"}, {"kind": "performance", "id": "p9", "name": "Dawn Pad"}], "programs": [],
+        "code": [], "signer": {"status": "unsigned"}, "license": "", "source": null}))];
+    let press = |s: &mut Shelf, label: &str| {
+        let ui = s.ui();
+        for _ in 0..20 {
+            if rows(&ui).iter().any(|r| r.cursor && r.label.as_str() == label) {
+                shell::act(Action::Confirm(None));
+                return s.serve();
+            }
+            shell::act(Action::Move { pane: None, by: 1 });
+        }
+        panic!("{label} not reached in {:?}", labels(&ui));
+    };
+    let import = |s: &mut Shelf| {
+        shell::goto(shell::Screen::Setlist);
+        s.serve();
+        bar_press(&mut s.f, "Manage");
+        choose(&mut s.f, "Setlist");
+        choose(&mut s.f, "Import...");
+        s.serve();
+        assert_eq!(s.ui().get_screen(), shell::Screen::Library as i32);
+        assert_eq!(labels(&s.ui()), ["\u{2039} Up", "gig.olib"]);
+    };
+    import(&mut s);
+    assert!(ui.invoke_key(slint::SharedString::from(slint::platform::Key::Escape)));
+    assert_eq!(ui.get_screen(), shell::Screen::Setlist as i32, "the chooser closed");
+    import(&mut s);
+    press(&mut s, "gig.olib");
+    s.e.calls.clear();
+    press(&mut s, "Cancel");
+    assert_eq!(ui.get_screen(), shell::Screen::Setlist as i32, "the choices closed");
+    assert!(s.e.called("library.install").is_empty());
+    import(&mut s);
+    press(&mut s, "gig.olib");
+    press(&mut s, "Dawn Pad"); // the setlist brings it anyway
+    press(&mut s, "Install");
+    assert_eq!(s.e.called("library.install")[0]["items"], json!(["l9"]));
+    assert_eq!(ui.get_screen(), shell::Screen::Library as i32);
+    assert!(footer(&ui).0.starts_with("Installed 1"), "{}", footer(&ui).0);
+    assert!(ui.invoke_key(slint::SharedString::from(slint::platform::Key::Escape)));
+    assert_eq!(ui.get_screen(), shell::Screen::Setlist as i32);
+    // The Library opened from Home afterwards goes back Home.
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    assert!(ui.invoke_key(slint::SharedString::from(slint::platform::Key::Escape)));
+    assert_eq!(ui.get_screen(), 0);
 }

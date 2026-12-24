@@ -53,6 +53,27 @@ pub fn verify(s: &Signature, message: &[u8]) -> bool {
     key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(&sig)).is_ok()
 }
 
+/// Random bytes from the system.
+#[cfg(unix)]
+pub fn random(bytes: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")?.read_exact(bytes)
+}
+#[cfg(windows)]
+pub use oscairn_private_file::random;
+
+/// A new file only its owner can read or write, with `bytes` in it: None when it cannot be made (it may exist), else
+/// whether everything was written.
+#[cfg(unix)]
+pub fn write_private_file(file: &std::path::Path, bytes: &[u8]) -> Option<bool> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).ok()?;
+    Some(f.write_all(bytes).is_ok())
+}
+#[cfg(windows)]
+pub use oscairn_private_file::write_private_file;
+
 /// A private key, from its 32-byte seed as an Oscairn key file holds it.
 pub struct Key(SigningKey);
 

@@ -142,6 +142,8 @@ const GRANTS: &[(&str, u32)] = &[
     ("assignments.controls", PLAY | EDIT),
     ("input.get", PLAY | EDIT),
     ("input.set", EDIT),
+    ("play.get", PLAY | EDIT),
+    ("play.set", EDIT),
     ("harmony.get", PLAY | EDIT),
     ("parts.meters", PLAY | EDIT),
     ("wires.meters", PLAY | EDIT),
@@ -290,6 +292,7 @@ const GRANTS: &[(&str, u32)] = &[
     ("record", LIBRARY),
     ("packages.list", SYSTEM),
     ("packages.findItem", SYSTEM),
+    ("packages.lookup", SYSTEM),
     ("packages.install", SYSTEM),
     ("packages.addPart", SYSTEM),
     ("packages.removePart", SYSTEM),
@@ -454,13 +457,19 @@ fn permitted(session: &Session, granted: u32, method: &str, p: &Value) -> Result
     Ok(())
 }
 
-const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","system.rolandNextBoot"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
+const HELLO: &str = r#"{"protocolVersion":1,"server":"oscairn","capabilities":["performance.save","performance.load","performance.reload","performance.prepare","performance.warmth","performance.reopen","performance.export","budget.set","budget.forget","budget.estimate","performance.info","performance.setInfo","library.query","library.favorite","library.tag","library.edit","library.copy","library.export","library.exportLibrary","setlists.get","setlists.save","library.types","library.folders","library.addFolder","library.removeFolder","audition.start","audition.stop","audition.switch","audition.get","record.start","record.stop","record.get","record.takes","library.rescan","library.contents","library.install","library.libraries","library.uninstall","library.delete","library.save","library.load","parts.saveSound","parts.loadSound","parts.fromSound","performance.contents","performance.import","state.info","state.save","window.info","window.show","presets.list","properties.list","properties.get","properties.set","properties.request","sounds.get","sounds.prepare","sounds.select","sounds.discard","sounds.presets","assets.register","assets.import","assets.libraries","assets.uninstall","assets.collect","session.status","engine.attach","engine.release","engine.timing","params.list","params.get","params.set","params.text","params.gesture","graph.audio-routing","graph.get","graph.add","effects.create","effects.resources","instruments.share","graph.remove","graph.replace","graph.connect","graph.disconnect","graph.map","graph.unmap","graph.commit","graph.offMode","parts.add","parts.remove","parts.insert","parts.removeNode","parts.move","parts.addSplit","parts.removeSplit","parts.addLane","parts.removeLane","parts.lane","parts.input","parts.output","parts.send","parts.level","parts.name","parts.solo","parts.pan","master.set","graph.role","parts.meters","wires.meters","edit.undo","edit.redo","edit.history","wires.connect","wires.disconnect","wires.enable","graph.enable","wires.mix","wires.zones","scenes.add","scenes.store","scenes.select","scenes.remove","scenes.name","scenes.scope","scenes.transition","scenes.tempo","scenes.untouched","controls.add","controls.remove","controls.name","controls.targets","controls.source","controls.set","subscribe","unsubscribe","transport.get","transport.set","notes.send","notes.controller","notes.panic","midi.ignore","controllers.set","controllers.view","controllers.get","controllers.inputs","controllers.choose","controllers.ignore","controllers.sceneSelect","pads.get","pads.set","pads.play","pads.pressure","assignments.get","assignments.set","assignments.link","assignments.latch","assignments.reset","assignments.takeUp","assignments.controls","input.get","input.set","play.get","play.set","parts.midiOut","trust.list","trust.set","trust.remove","packages.list","packages.findItem","packages.install","packages.addPart","packages.removePart","packages.job","packages.cancel","packages.installed","packages.removal","packages.uninstall","packages.preinstalled","packages.repositories","packages.addRepository","packages.removeRepository","packages.enableRepository","packages.setDeviceRepositories","keys.list","keys.make","memory.release","record.retro","record.delete","record.rename","record.play","record.storage","record.export","record.exportJob","record.exportCancel","harmony.get","harmony.set","hardware.capabilities","audio.devices","audio.set","panel.lamps","settings.keepTempo","system.rolandNextBoot","system.reset"],"limits":{"messageBytes":65536,"depth":32,"batch":64,"parameterChanges":128}}"#;
 
 fn host_failure(e: HostError) -> Failure {
     match e {
         HostError::Invalid(m) => Failure::new(-32602, m),
         HostError::Failed(m) => Failure::new(-32005, m),
     }
+}
+
+fn backup(method: &str, params: String) -> Result<String> {
+    let home = crate::files::data_home().map_err(|e| Failure::new(-32005, e))?;
+    oscairn_package::backup::jobs::answer(&home, method.strip_prefix("system.").unwrap_or(method), &format!("{{{params}}}"))
+        .map_err(|(code, message, reason)| Failure::with_data(code, message, if reason.is_empty() { "null".into() } else { format!(r#"{{"reason":{}}}"#, json::quote(&reason)) }))
 }
 
 fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn AppRelay + '_)>, method: &str, p: &Value) -> Result<String> {
@@ -589,6 +598,45 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
                 }
             }
             Ok(format!(r#"{{"supported":true,"set":{}}}"#, path.try_exists().unwrap_or(false)))
+        }
+        // Factory reset, done by the engine at its next start (core/factory-reset). Not in GRANTS: only the person resets.
+        "system.reset" => {
+            fields(p, &["set"])?;
+            let data = crate::files::data_home().map_err(|e| Failure::new(-32005, e))?;
+            if p.member("set").is_some() {
+                let mode = match string(p.member("set"))? {
+                    "none" => None,
+                    word => Some(oscairn_factory_reset::Mode::parse(word).ok_or_else(|| invalid("set is none, settings or everything"))?),
+                };
+                oscairn_factory_reset::request(&data, mode).map_err(|e| Failure::new(-32005, e))?;
+            }
+            Ok(format!(r#"{{"pending":"{}"}}"#, oscairn_factory_reset::pending(&data).map_or("none", oscairn_factory_reset::Mode::word)))
+        }
+        // Backup and restore (RFC 0038): the work is a job on a thread of its own (core/package/rust/src/backup/jobs.rs).
+        "system.backupJob" | "system.backupCancel" => {
+            fields(p, &["job"])?;
+            backup(method, format!(r#""job":{}"#, integer(p.member("job"), u32::MAX)?))
+        }
+        "system.backup" | "system.restoreRead" | "system.restore" => {
+            fields(
+                p,
+                match method {
+                    "system.backup" => &["folder", "profile", "passphrase"],
+                    "system.restore" => &["folder", "profile", "settings", "passphrase"],
+                    _ => &["folder", "profile"],
+                },
+            )?;
+            let mut params = format!(r#""folder":{},"profile":{}"#, json::quote(string(p.member("folder"))?), json::quote(string(p.member("profile"))?));
+            if method == "system.restore" {
+                params += &format!(r#","settings":{}"#, boolean(p.member("settings"))?);
+            }
+            if p.member("passphrase").is_some() {
+                params += &format!(r#","passphrase":{}"#, json::quote(string(p.member("passphrase"))?));
+            }
+            if method != "system.restoreRead" && session.transport_state().playing {
+                return Err(Failure::with_data(-32005, "Stop the transport first", r#"{"reason":"playing"}"#));
+            }
+            backup(method, params)
         }
         "graph.get" => {
             fields(p, &[])?;
@@ -794,6 +842,36 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
             }
             Ok(r#"{"accepted":true}"#.to_owned())
         }
+        "play.get" => {
+            fields(p, &[])?;
+            let play = session.play_view();
+            let view = if play.view.is_empty() { "null".to_owned() } else { json::quote(&play.view) };
+            let labels: Vec<String> = play.labels.iter().map(|(control, label)| format!("{}:{}", json::quote(control), json::quote(label))).collect();
+            Ok(format!(r#"{{"view":{view},"labels":{{{}}}}}"#, labels.join(",")))
+        }
+        "play.set" => {
+            fields(p, &["view", "control", "label"])?;
+            if p.member("control").is_some() != p.member("label").is_some() {
+                return Err(invalid("control and label go together"));
+            }
+            // The view is checked before the label is set: a refused request changes nothing.
+            let view = match p.member("view") {
+                None => None,
+                Some(Value::Null) => Some(""),
+                view => match string(view)? {
+                    view @ ("mixer" | "controls" | "both") => Some(view),
+                    _ => return Err(invalid("a Play view is mixer, controls or both")),
+                },
+            };
+            if p.member("control").is_some() {
+                let (control, label) = (string(p.member("control"))?, string(p.member("label"))?);
+                session.set_play_label(control, label).map_err(|e| invalid(&e))?;
+            }
+            if let Some(view) = view {
+                session.set_play_view(view).map_err(|e| invalid(&e))?;
+            }
+            Ok(r#"{"accepted":true}"#.to_owned())
+        }
         "graph.commit" => {
             fields(p, &[])?;
             session.commit().map_err(|e| Failure::new(-32003, &e))?;
@@ -867,8 +945,18 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "params.list" => {
             fields(p, &["node"])?;
             let n = node(session, p.member("node"))?;
-            let values: Vec<String> = session.parameters(n).map_err(|e| invalid(&e))?.iter().map(param_json).collect();
-            Ok(format!(r#"{{"node":{n},"parameters":{}}}"#, join(&values)))
+            let parameters = session.parameters(n).map_err(|e| invalid(&e))?;
+            // The pages, tabs and value icons the plugin declares, each only where it does.
+            let editor = session.graph().node(n).map(|x| x.host.descriptor(|d| d.editor.clone())).unwrap_or_default();
+            let placed: BTreeMap<u32, String> = editor.params.iter().map(|(id, tab, icons)| (*id, placed_json(*tab, icons))).collect();
+            let values: Vec<String> = parameters.iter().map(|v| param_json(v, placed.get(&v.id).map_or("", String::as_str))).collect();
+            let tabs: Vec<String> = editor
+                .tabs
+                .iter()
+                .map(|(id, parent, name)| format!(r#"{{"id":{id},"parent":{parent},"name":{}}}"#, json::quote(&name.to_string_lossy())))
+                .collect();
+            let tabs = if tabs.is_empty() { String::new() } else { format!(r#","uiTabs":{}"#, join(&tabs)) };
+            Ok(format!(r#"{{"node":{n},"parameters":{}{tabs}}}"#, join(&values)))
         }
         "params.get" | "params.set" => params_values(session, p, method == "params.set"),
         "params.text" => {
@@ -966,6 +1054,7 @@ fn invoke(session: &mut Session, client: &mut JsonRpc, relay: Option<&mut (dyn A
         "library.uninstall" => packages_uninstall::library_uninstall(session, p),
         "packages.list" => packages_install::packages_list(session, p),
         "packages.findItem" => packages_install::packages_find_item(session, p),
+        "packages.lookup" => packages_install::packages_lookup(session, p),
         "packages.install" => packages_install::packages_install(session, p),
         "packages.addPart" => packages_install::packages_add_part(session, p),
         "packages.job" => packages_install::packages_job(session, p),
@@ -1285,14 +1374,22 @@ pub fn field_name(field: u32) -> String {
         32..=39 => format!("time{}", field - 31),
         40..=47 => format!("rate{}", field - 39),
         64..=74 => at(&MAPS, 64),
-        80..=86 => at(&FM, 80),
+        96..=102 => at(&FM, 96),
         _ => String::new(),
     }
 }
 const WIDGET_RANGE: u32 = 6;
 
-/// A parameter as params.list writes it: its rich view's fields, a time field's seconds and an algorithm's routings too.
-fn param_json(v: &crate::session::ParamInfo) -> String {
+/// The declared page or tab a parameter is on and its values' icons, as params.list ends the parameter with them.
+fn placed_json(tab: u32, icons: &[u8]) -> String {
+    let on = if tab == 0 { String::new() } else { format!(r#","uiTab":{tab}"#) };
+    let icons: Vec<String> = icons.iter().map(u8::to_string).collect();
+    if icons.is_empty() { on } else { format!(r#"{on},"valueIcons":{}"#, join(&icons)) }
+}
+
+/// A parameter as params.list writes it: its rich view's fields, a time field's seconds and an algorithm's routings too,
+/// then what its plugin declares of its place and icons (`placed_json`).
+fn param_json(v: &crate::session::ParamInfo, placed: &str) -> String {
     let mut view = String::new();
     if v.view != 0 {
         view = format!(r#","view":{},"field":{},"index":{}"#, v.view, json::quote(&field_name(v.field)), v.index);
@@ -1313,7 +1410,7 @@ fn param_json(v: &crate::session::ParamInfo) -> String {
         }
     }
     format!(
-        r#"{{"id":{},"name":{},"minimum":{},"maximum":{},"defaultValue":{},"stepped":{},"flags":{},"module":{},"widget":{},"priority":{},"group":{}{}{}{view}}}"#,
+        r#"{{"id":{},"name":{},"minimum":{},"maximum":{},"defaultValue":{},"stepped":{},"flags":{},"module":{},"widget":{},"priority":{},"group":{}{}{}{view}{placed}}}"#,
         v.id,
         json::quote(&v.name.to_string_lossy()),
         encode(v.minimum),
@@ -2508,6 +2605,11 @@ impl JsonRpc {
         }
     }
 
+    /// Whether the client follows the `status` topic.
+    pub(crate) fn follows_status(&self) -> bool {
+        self.status
+    }
+
     /// A topic subscribed to or left (JsonRpc::subscription).
     fn subscription(&mut self, session: &Session, topic: &str, enabled: bool, all_changes: bool) {
         match topic {
@@ -2772,8 +2874,10 @@ fn session_status_json(session: &Session) -> String {
         .iter()
         .map(|(source, keys)| format!(r#"{{"source":{source},"keys":[{}]}}"#, keys.iter().map(u8::to_string).collect::<Vec<_>>().join(",")))
         .collect();
+    // Only while one opens: absent at rest, as in the C++ Session, which does not tell it.
+    let loading = s.loading.as_ref().map(|l| format!(r#","loading":{}"#, l.json())).unwrap_or_default();
     format!(
-        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[{}],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}]}}"#,
+        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[{}],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}]{loading}}}"#,
         s.audio_ready,
         channels(&s.audio_inputs),
         channels(&s.audio_outputs),

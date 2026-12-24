@@ -1,35 +1,66 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Home (RFC 0030): a tile for each app the profile offers, in the JUCE Launcher's order, each
-//! with its icon, name and a line about its state; tiles in reading order under a border cursor
-//! that the navigation actions move, nothing opened until it is confirmed (or tapped).
+//! Home (RFC 0030, issue #359): a tile for each app, the shell's own that the profile offers and those installed from
+//! packages, one list in the order the person put them in (new ones at the end); tiles under a border cursor that the
+//! navigation actions move, nothing opened until it is confirmed (or tapped). The tiles are large, small, or rows of a
+//! list. While arranging, Confirm picks the tile under the cursor up, the same moves carry it, and Confirm puts it down.
 
 use crate::nav::{Action, Cursor};
+use serde_json::{json, Value};
 
-/// An app Home offers: its id (the profile's `apps`), its name, its icon (an index into
+/// An app of the shell's own: its id (the profile's `apps`), its name, its icon (an index into
 /// home.slint's icons) and its line when nothing better is known. As Main.cpp's launcherApps.
-pub struct App {
+pub struct BuiltIn {
     pub id: &'static str,
     pub name: &'static str,
     pub icon: i32,
     pub line: &'static str,
 }
 
-pub const APPS: [App; 5] = [
-    App { id: "oscairn.performance", name: "Performance", icon: 0, line: "Play or edit it" },
-    App { id: "oscairn.library", name: "Library", icon: 1, line: "Performances and Sounds" },
-    App { id: "oscairn.setlist", name: "Setlist", icon: 2, line: "Songs in order, for the stage" },
-    App { id: "oscairn.recordings", name: "Recordings", icon: 3, line: "Takes and captures" },
-    App { id: "oscairn.settings", name: "Settings", icon: 4, line: "Audio, controllers, keys" },
+pub const APPS: [BuiltIn; 5] = [
+    BuiltIn { id: "oscairn.performance", name: "Performance", icon: 0, line: "Play or edit it" },
+    BuiltIn { id: "oscairn.library", name: "Library", icon: 1, line: "Performances and Sounds" },
+    BuiltIn { id: "oscairn.setlist", name: "Setlist", icon: 2, line: "Songs in order, for the stage" },
+    BuiltIn { id: "oscairn.recordings", name: "Recordings", icon: 3, line: "Takes and captures" },
+    BuiltIn { id: "oscairn.settings", name: "Settings", icon: 4, line: "Audio, controllers, keys" },
 ];
 
-/// The icon of an open app's tile (home.slint's icons).
-pub const OPEN_ICON: i32 = 5;
+/// home.slint's icon for an app that has none of its own, and for one open on the device's compositor.
+pub const NO_ICON: i32 = 5;
+
+/// An app Home shows.
+#[derive(Clone, Debug, Default)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    /// An index into home.slint's icons, unless it has an `image`.
+    pub icon: i32,
+    pub image: Option<slint::Image>,
+    pub line: String,
+    /// Why it cannot be opened (its package is damaged); empty: nothing is known to be wrong.
+    pub fault: String,
+}
+
+/// How Home shows the apps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Large,
+    Small,
+    List,
+}
+
+impl Mode {
+    pub const ALL: [(Mode, &'static str, &'static str); 3] = [(Mode::Large, "large", "Large tiles"), (Mode::Small, "small", "Small tiles"), (Mode::List, "list", "List")];
+}
+
+/// The most apps the order remembers: past it, those not installed now are forgotten.
+const MAX_ORDER: usize = 1024;
 
 pub struct Home {
-    /// The apps shown, as indexes into APPS.
-    pub tiles: Vec<usize>,
-    /// The programs of their own that have a surface open on the device's compositor, each a tile after them: its
-    /// number and title.
+    /// The apps shown, in the person's order.
+    pub tiles: Vec<App>,
+    /// The programs of their own that have a surface open on the device's compositor, each a tile after them, which is not
+    /// moved: its number and title.
     open: Vec<(u32, String)>,
     pub cursor: Cursor,
     pub columns: usize,
@@ -41,13 +72,71 @@ pub struct Home {
     scroll: Cursor,
     /// The view's height in thousandths of a row, as the screen measures it (0: all of it).
     pub view: usize,
+    pub mode: Mode,
+    /// The shell's own apps the profile offers.
+    built_in: Vec<App>,
+    /// Every app's place, by ID: also those hidden or not installed now, which come back where they were.
+    order: Vec<String>,
+    /// Tiles are being moved, and the place the one held was picked up from.
+    pub arranging: bool,
+    held: Option<usize>,
+    /// The order or the mode changed by hand since `take_unsaved`.
+    unsaved: bool,
 }
 
 impl Home {
     /// The apps `offered` names (the profile's; none: a computer's, every one), `columns` across.
     pub fn new(offered: &[String], columns: usize) -> Home {
-        let tiles: Vec<usize> = (0..APPS.len()).filter(|&i| offered.is_empty() || offered.iter().any(|o| o == APPS[i].id)).collect();
-        Home { cursor: Cursor::new(tiles.len(), tiles.len().max(1)), tiles, open: vec![], columns: columns.max(1), per_view: usize::MAX, scroll: Cursor::default(), view: 0 }
+        let built_in: Vec<App> = APPS
+            .iter()
+            .filter(|a| offered.is_empty() || offered.iter().any(|o| o == a.id))
+            .map(|a| App { id: a.id.into(), name: a.name.into(), icon: a.icon, line: a.line.into(), ..App::default() })
+            .collect();
+        let mut home = Home {
+            tiles: vec![],
+            open: vec![],
+            cursor: Cursor::default(),
+            columns: columns.max(1),
+            per_view: usize::MAX,
+            scroll: Cursor::default(),
+            view: 0,
+            mode: Mode::default(),
+            built_in,
+            order: vec![],
+            arranging: false,
+            held: None,
+            unsaved: false,
+        };
+        home.set_apps(vec![]);
+        home
+    }
+
+    /// The installed apps, beside the shell's own (whose IDs none of them takes); the cursor stays on its app. True when
+    /// one was not in the order before, which now has it at the end.
+    pub fn set_apps(&mut self, installed: Vec<App>) -> bool {
+        let on = self.cursor.at.and_then(|at| self.tiles.get(at)).map(|t| t.id.clone());
+        let on_open = self.cursor.at.and_then(|at| at.checked_sub(self.tiles.len()));
+        let mut tiles = self.built_in.clone();
+        tiles.extend(installed.into_iter().filter(|a| !APPS.iter().any(|b| b.id.eq_ignore_ascii_case(&a.id))));
+        let known = self.order.len();
+        for t in &tiles {
+            if !self.order.contains(&t.id) {
+                self.order.push(t.id.clone());
+            }
+        }
+        let new = self.order.len() > known;
+        if self.order.len() > MAX_ORDER {
+            self.order.retain(|o| tiles.iter().any(|t| t.id == *o));
+        }
+        tiles.sort_by_key(|t| self.order.iter().position(|o| *o == t.id));
+        // Its app gone: the cursor is on the one that took its place, or the last.
+        let count = tiles.len() + self.open.len();
+        let place = on_open.map(|n| tiles.len() + n).or_else(|| tiles.iter().position(|t| Some(&t.id) == on.as_ref()));
+        let at = self.cursor.at.map(|was| place.unwrap_or(was).min(count.saturating_sub(1)));
+        self.cursor = Cursor { at: at.filter(|_| count > 0), ..Cursor::new(count, count.max(1)) };
+        self.tiles = tiles;
+        self.keep_in_view();
+        new
     }
 
     /// The apps open now. The cursor stays on its tile, or on the last when that one went.
@@ -71,22 +160,108 @@ impl Home {
         self.open.get(tile.checked_sub(self.tiles.len())?).map(|(id, _)| *id)
     }
 
-    /// The cursor is on the first app: moving up leaves for the top bar.
+    /// The cursor is on the first app and carries none: moving up leaves for the top bar.
     pub fn at_top(&self) -> bool {
-        self.cursor.at == Some(0)
+        self.cursor.at == Some(0) && self.held.is_none()
     }
 
-    /// Moves or drops the cursor; the app to open on a confirm.
-    pub fn act(&mut self, action: Action) -> Option<&'static App> {
+    /// What home.json keeps.
+    pub fn kept(&self) -> Value {
+        json!({"view": Mode::ALL.iter().find(|m| m.0 == self.mode).map(|m| m.1), "order": self.order})
+    }
+
+    /// The order and mode of a home.json, whatever of it can be read (none of it is trusted).
+    pub fn restore(&mut self, text: &str) {
+        let doc: Value = serde_json::from_str(text).unwrap_or_default();
+        self.mode = Mode::ALL.iter().find(|m| doc["view"] == m.1).map_or(Mode::default(), |m| m.0);
+        let mut order: Vec<String> = Vec::new();
+        for id in doc["order"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|i| crate::apps::app_id(i)).take(MAX_ORDER) {
+            if !order.iter().any(|o| o == id) {
+                order.push(id.into());
+            }
+        }
+        self.order = order;
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.unsaved |= self.mode != mode;
+        self.mode = mode;
+    }
+
+    /// Whether the person changed the order or the mode since the last time this was asked.
+    pub fn take_unsaved(&mut self) -> bool {
+        std::mem::take(&mut self.unsaved)
+    }
+
+    /// The place of the tile picked up, which moves with the cursor.
+    pub fn held(&self) -> Option<usize> {
+        self.held.and(self.cursor.at)
+    }
+
+    /// Arranging begins, on the tile under the cursor or the first; or ends, a tile still held put back.
+    pub fn arrange(&mut self, on: bool) {
+        if on && self.cursor.at.is_none() {
+            self.cursor = self.cursor.to(0);
+        }
+        if !on {
+            self.put_back();
+        }
+        self.arranging = on;
+        self.keep_in_view();
+    }
+
+    fn put_back(&mut self) {
+        if let (Some(from), Some(at)) = (self.held.take(), self.cursor.at) {
+            self.carry(at, from);
+        }
+    }
+
+    /// The tile at `from` moved to `to`, the cursor with it.
+    fn carry(&mut self, from: usize, to: usize) {
+        let tile = self.tiles.remove(from);
+        self.tiles.insert(to, tile);
+        self.cursor = self.cursor.to(to);
+        // The places the shown apps have in the order, filled in their new sequence: a hidden one keeps its own.
+        let mut ids = self.tiles.iter().map(|t| t.id.clone());
+        for place in self.order.iter_mut().filter(|o| self.tiles.iter().any(|t| t.id == **o)) {
+            *place = ids.next().unwrap_or_default();
+        }
+    }
+
+    /// Moves or drops the cursor; the app to open on a confirm. While arranging, moves carry the tile held, Confirm picks
+    /// one up or puts it down, and Cancel puts it back where it was, then ends arranging.
+    pub fn act(&mut self, action: Action) -> Option<App> {
         let c = self.cursor;
-        self.cursor = match action {
-            Action::Move { by, .. } => c.moved(by as i64),
-            Action::Arrow { dx, dy } => c.moved(dx as i64 + dy as i64 * self.columns as i64),
-            Action::Page(by) | Action::End(by) => c.moved(by as i64 * c.count as i64),
-            Action::Cancel(_) => c.clear(),
-            Action::Reset => c,
-            Action::Confirm(_) => return c.at.and_then(|at| self.tiles.get(at)).map(|&i| &APPS[i]),
-        };
+        match action {
+            Action::Confirm(_) if self.arranging => match self.held.take() {
+                Some(from) => self.unsaved |= c.at != Some(from),
+                None => self.held = c.at.filter(|at| *at < self.tiles.len()),
+            },
+            Action::Cancel(_) if self.arranging => {
+                let stay = self.held.is_some();
+                self.put_back();
+                self.arranging = stay;
+            }
+            Action::Confirm(_) => return c.at.and_then(|at| self.tiles.get(at)).cloned(),
+            _ => {
+                let to = match action {
+                    Action::Move { by, .. } => c.moved(by as i64),
+                    Action::Arrow { dx, dy } => c.moved(dx as i64 + dy as i64 * self.columns as i64),
+                    Action::Page(by) | Action::End(by) => c.moved(by as i64 * c.count as i64),
+                    Action::Cancel(_) => c.clear(),
+                    _ => c,
+                };
+                match (self.held, c.at, to.at) {
+                    (Some(_), Some(from), Some(to)) => {
+                        let to = to.min(self.tiles.len().saturating_sub(1)); // not among the open apps
+                        if from != to {
+                            self.carry(from, to);
+                        }
+                    }
+                    _ => self.cursor = to,
+                }
+            }
+        }
         self.keep_in_view();
         None
     }
@@ -129,10 +304,26 @@ impl Home {
         self.scroll = self.scroll.scrolled(offset.max(0) as usize);
     }
 
-    /// A tap opens that app; the cursor goes, as a tap drops it in the JUCE lists.
-    pub fn tap(&mut self, tile: usize) -> Option<&'static App> {
-        self.cursor = self.cursor.clear();
-        self.tiles.get(tile).map(|&i| &APPS[i])
+    /// A tap opens that app; the cursor goes, as a tap drops it in the JUCE lists. While arranging it picks the tile up,
+    /// and the next tap puts it down there.
+    pub fn tap(&mut self, tile: usize) -> Option<App> {
+        if !self.arranging {
+            self.cursor = self.cursor.clear();
+            return self.tiles.get(tile).cloned();
+        }
+        if tile < self.tiles.len() {
+            match (self.held.take(), self.cursor.at) {
+                (Some(from), Some(at)) => {
+                    self.carry(at, tile);
+                    self.unsaved |= from != tile;
+                }
+                _ => {
+                    self.cursor = self.cursor.to(tile);
+                    self.held = Some(tile);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -140,10 +331,126 @@ impl Home {
 mod tests {
     use super::*;
 
+    fn names(h: &Home) -> Vec<&str> {
+        h.tiles.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    fn app(id: &str) -> App {
+        App { id: id.into(), name: id.into(), icon: NO_ICON, ..App::default() }
+    }
+
+    const STEP: Action = Action::Move { pane: None, by: 1 };
+    const BACK: Action = Action::Move { pane: None, by: -1 };
+
+    #[test]
+    fn installed_apps_join_the_list_at_its_end_and_leave_it() {
+        let mut h = Home::new(&["oscairn.performance".into(), "oscairn.settings".into()], 3);
+        assert!(h.set_apps(vec![app("com.b")]), "new to the order");
+        assert_eq!(names(&h), ["Performance", "Settings", "com.b"]);
+        assert!(h.set_apps(vec![app("com.a"), app("com.b")]));
+        assert_eq!(names(&h), ["Performance", "Settings", "com.b", "com.a"], "the newer one is last, whatever its name");
+        // The cursor stays on its app when another goes, and on the list when its own does.
+        h.act(Action::End(1));
+        h.act(Action::End(1));
+        assert_eq!(h.cursor.at, Some(3));
+        assert!(!h.set_apps(vec![app("com.a")]));
+        assert_eq!((names(&h), h.cursor.at), (vec!["Performance", "Settings", "com.a"], Some(2)));
+        assert!(!h.set_apps(vec![]));
+        assert_eq!((names(&h), h.cursor.at), (vec!["Performance", "Settings"], Some(1)));
+        // An update (gone and back) keeps its place; one that takes a built-in's ID does not take its tile.
+        assert!(!h.set_apps(vec![app("com.a"), app("com.b"), app("Oscairn.Settings"), app("oscairn.library")]));
+        assert_eq!(names(&h), ["Performance", "Settings", "com.b", "com.a"]);
+        let mut none = Home::new(&["oscairn.unknown".into()], 3);
+        none.set_apps(vec![app("com.a")]);
+        none.act(STEP);
+        none.set_apps(vec![]);
+        assert_eq!(none.cursor.at, None, "no tile, no cursor");
+    }
+
+    #[test]
+    fn arranging_carries_a_tile_and_keeps_it_or_puts_it_back() {
+        let mut h = Home::new(&[], 3);
+        h.arrange(true);
+        assert_eq!((h.cursor.at, h.held()), (Some(0), None), "on the first tile, nothing held");
+        h.act(STEP);
+        assert_eq!(names(&h)[..3], ["Performance", "Library", "Setlist"], "nothing held: the cursor moves alone");
+        assert!(h.act(Action::Confirm(None)).is_none(), "picks up, opens nothing");
+        assert_eq!(h.held(), Some(1));
+        h.act(STEP);
+        h.act(Action::Arrow { dx: 0, dy: 1 }); // past the end: the last place
+        assert_eq!((names(&h), h.held()), (vec!["Performance", "Setlist", "Recordings", "Settings", "Library"], Some(4)));
+        assert!(!h.take_unsaved(), "not put down yet");
+        h.act(Action::Cancel(None));
+        assert_eq!((names(&h)[1], h.cursor.at, h.held(), h.arranging), ("Library", Some(1), None, true), "put back, still arranging");
+        assert!(!h.take_unsaved());
+        h.act(Action::Confirm(None));
+        h.act(BACK);
+        h.act(Action::Confirm(None));
+        assert_eq!((names(&h)[..2].to_vec(), h.held()), (vec!["Library", "Performance"], None));
+        assert!(h.take_unsaved() && !h.take_unsaved());
+        h.act(Action::Cancel(None));
+        assert!(!h.arranging);
+        assert_eq!(h.act(Action::Confirm(None)).unwrap().name, "Library", "a confirm opens again");
+        // By touch: a tap picks up, the next puts down there. Ending with one held puts it back.
+        h.arrange(true);
+        assert!(h.tap(0).is_none() && h.tap(4).is_none());
+        assert_eq!(names(&h), ["Performance", "Setlist", "Recordings", "Settings", "Library"]);
+        assert!(h.take_unsaved());
+        h.tap(1);
+        h.act(STEP);
+        assert!(h.tap(99).is_none() && h.held() == Some(2), "a tap on nothing keeps hold");
+        h.arrange(false);
+        assert_eq!((names(&h)[1], h.arranging), ("Setlist", false));
+        assert!(!h.take_unsaved());
+    }
+
+    #[test]
+    fn a_moved_tile_leaves_a_hidden_apps_place_alone() {
+        let mut h = Home::new(&["oscairn.performance".into(), "oscairn.settings".into()], 3);
+        h.restore(r#"{"order": ["oscairn.performance", "com.gone", "oscairn.settings"]}"#);
+        h.set_apps(vec![]);
+        h.arrange(true);
+        h.tap(0);
+        h.tap(1);
+        assert_eq!(h.kept()["order"], json!(["oscairn.settings", "com.gone", "oscairn.performance"]));
+        h.set_apps(vec![app("com.gone")]);
+        assert_eq!(names(&h), ["Settings", "com.gone", "Performance"], "back where it was");
+    }
+
+    #[test]
+    fn the_order_and_mode_come_back_and_a_hostile_file_is_the_default() {
+        let mut h = Home::new(&[], 3);
+        h.set_mode(Mode::List);
+        assert!(h.take_unsaved());
+        h.set_mode(Mode::List);
+        assert!(!h.take_unsaved(), "the same again changes nothing");
+        h.arrange(true);
+        h.tap(4);
+        h.tap(0);
+        let mut again = Home::new(&[], 3);
+        again.restore(&h.kept().to_string());
+        again.set_apps(vec![]);
+        assert_eq!((names(&again), again.mode), (names(&h), Mode::List));
+        assert_eq!(names(&again)[0], "Settings");
+        for bad in ["", "[]", "{", r#"{"view": 7, "order": "x"}"#, r#"{"view": "huge", "order": [1, null, "../up", "", {}]}"#] {
+            let mut h = Home::new(&[], 3);
+            h.restore(bad);
+            h.set_apps(vec![]);
+            assert_eq!((names(&h), h.mode), (vec!["Performance", "Library", "Setlist", "Recordings", "Settings"], Mode::Large), "{bad}");
+        }
+        // The same app twice has one place, and the order does not grow without end.
+        let many: Vec<String> = (0..5000).map(|i| format!("a{i}")).chain(["a0".into()]).collect();
+        let mut h = Home::new(&[], 3);
+        h.restore(&json!({"order": many}).to_string());
+        assert_eq!(h.order.len(), MAX_ORDER);
+        h.set_apps(vec![]);
+        assert_eq!(h.order.len(), 5, "those not installed are forgotten past the most kept");
+    }
+
     #[test]
     fn the_profiles_apps_in_the_launchers_order() {
         let h = Home::new(&["oscairn.settings".into(), "oscairn.setlist".into(), "oscairn.unknown".into()], 6);
-        assert_eq!(h.tiles.iter().map(|&i| APPS[i].name).collect::<Vec<_>>(), ["Setlist", "Settings"]);
+        assert_eq!(names(&h), ["Setlist", "Settings"]);
         assert_eq!(Home::new(&[], 6).tiles.len(), 5);
     }
 
@@ -177,6 +484,24 @@ mod tests {
         none.set_open(vec![(1, "Only".into())]);
         assert!(none.act(Action::Move { pane: None, by: 1 }).is_none());
         assert_eq!(none.cursor.at.and_then(|at| none.surface(at)), Some(1));
+    }
+
+    #[test]
+    fn an_open_app_is_not_moved_and_keeps_the_cursor() {
+        let mut h = Home::new(&["oscairn.performance".into(), "oscairn.settings".into()], 3);
+        h.set_open(vec![(7, "Stepper".into())]);
+        h.act(Action::End(1));
+        h.act(Action::End(1));
+        assert_eq!(h.cursor.at.and_then(|at| h.surface(at)), Some(7));
+        h.set_apps(vec![app("com.a")]);
+        assert_eq!((h.cursor.at, h.cursor.at.and_then(|at| h.surface(at))), (Some(3), Some(7)), "an app installed: still on the open one");
+        h.arrange(true);
+        h.act(Action::Confirm(None));
+        assert_eq!(h.held(), None, "an open app is not picked up");
+        h.act(BACK);
+        h.act(Action::Confirm(None));
+        h.act(STEP);
+        assert_eq!((names(&h), h.held()), (vec!["Performance", "Settings", "com.a"], Some(2)), "nor passed by a tile carried");
     }
 
     #[test]

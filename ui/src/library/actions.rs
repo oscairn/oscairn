@@ -204,6 +204,12 @@ impl Screen {
         let outcome = match self.notice_for.take() {
             Some(NoticeFor::SaveFirst) => self.save_first(choice),
             Some(NoticeFor::Alert) => Outcome::Stay,
+            Some(NoticeFor::Yanked) => {
+                if choice == Some(0) {
+                    self.missing_install();
+                }
+                Outcome::Stay
+            }
             Some(NoticeFor::Replace(o)) => {
                 self.replace_answer(*o, choice);
                 Outcome::Stay

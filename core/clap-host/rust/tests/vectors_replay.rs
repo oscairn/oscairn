@@ -281,6 +281,8 @@ unsafe extern "C" fn ignore_feature(_: *mut c_void, _: *const c_char) {}
 unsafe extern "C" fn ignore_preset(_: *mut c_void, _: *const oscairn_clap_preset) {}
 unsafe extern "C" fn ignore_lane(_: *mut c_void, _: u32, _: *const c_char) {}
 unsafe extern "C" fn ignore_parameter(_: *mut c_void, _: *const oscairn_clap_parameter) {}
+unsafe extern "C" fn ignore_tab(_: *mut c_void, _: u32, _: u32, _: *const c_char) {}
+unsafe extern "C" fn ignore_editor(_: *mut c_void, _: u32, _: u32, _: *const u8, _: u32) {}
 
 /// The audio channels of its input and output ports.
 fn channels(h: *mut Host) -> (u32, u32) {
@@ -299,6 +301,8 @@ fn channels(h: *mut Host) -> (u32, u32) {
         lane: Some(ignore_lane),
         port: Some(port),
         parameter: Some(ignore_parameter),
+        tab: Some(ignore_tab),
+        editor: Some(ignore_editor),
     };
     // SAFETY: a live host on this thread; callbacks that tolerate absent members are the host's to skip.
     unsafe { rust_clap_describe(h, &ports) };
@@ -646,6 +650,21 @@ unsafe extern "C" fn describe_port(c: *mut c_void, input: bool, p: *const oscair
     x.t.put(&format!("{q}port channels"), p.channels);
     x.t.put(&format!("{q}port flags"), p.flags);
 }
+unsafe extern "C" fn describe_tab(c: *mut c_void, id: u32, parent: u32, name: *const c_char) {
+    // SAFETY: our description.
+    let x = unsafe { &mut *c.cast::<Described>() };
+    x.t.put(&format!("{}tab", x.prefix), id);
+    x.t.put(&format!("{}tab parent", x.prefix), parent);
+    x.t.text(&format!("{}tab name", x.prefix), name);
+}
+unsafe extern "C" fn describe_editor(c: *mut c_void, id: u32, tab: u32, icons: *const u8, count: u32) {
+    // SAFETY: our description.
+    let x = unsafe { &mut *c.cast::<Described>() };
+    let q = format!("{}parameter {id}", x.prefix);
+    x.t.put(&format!("{q} tab"), tab);
+    // SAFETY: the host's icons, of the count it gave.
+    unsafe { x.t.block(&format!("{q} icons"), icons, count as usize) };
+}
 unsafe extern "C" fn describe_parameter(c: *mut c_void, p: *const oscairn_clap_parameter) {
     // SAFETY: our description, and the host's record with its C strings and arrays.
     let (k, p) = unsafe { (&mut *c.cast::<Described>(), &*p) };
@@ -691,6 +710,8 @@ fn play(t: &mut Transcript, scratch: &str, path: &str, id: &str, allocated: &mut
             lane: Some(describe_lane),
             port: Some(describe_port),
             parameter: Some(describe_parameter),
+            tab: Some(describe_tab),
+            editor: Some(describe_editor),
         };
         rust_clap_describe(h, &to);
         let Described { ids, minimum, maximum, defaults, flags, .. } = d;

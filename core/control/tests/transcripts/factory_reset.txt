@@ -1,0 +1,25 @@
+# system.reset (RFC 0038, #205): the factory reset the engine does at its next start (core/factory-reset): read, asked
+# for and taken back, each answer the one waiting; a word it does not know, a non-string or an unknown field is -32602
+# and changes nothing. Never open to an app, whatever it was granted (client 2 has every permission).
+! session 48000 256
+> {"jsonrpc":"2.0","id":1,"method":"system.reset"}
+< {"jsonrpc":"2.0","id":1,"result":{"pending":"none"}}
+> {"jsonrpc":"2.0","id":2,"method":"system.reset","params":{"set":"everything"}}
+< {"jsonrpc":"2.0","id":2,"result":{"pending":"everything"}}
+> {"jsonrpc":"2.0","id":3,"method":"system.reset","params":{"set":"settings"}}
+< {"jsonrpc":"2.0","id":3,"result":{"pending":"settings"}}
+> {"jsonrpc":"2.0","id":4,"method":"system.reset","params":{"set":"all"}}
+< {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"set is none, settings or everything","data":null}}
+> {"jsonrpc":"2.0","id":5,"method":"system.reset","params":{"set":true}}
+< {"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Expected a string","data":null}}
+> {"jsonrpc":"2.0","id":6,"method":"system.reset","params":{"set":"everything","folder":"/"}}
+< {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+2! restrict 15
+2> {"jsonrpc":"2.0","id":7,"method":"system.reset","params":{"set":"everything"}}
+2< {"jsonrpc":"2.0","id":7,"error":{"code":-32008,"message":"system.reset is not open to apps","data":{"permissions":[]}}}
+> {"jsonrpc":"2.0","id":8,"method":"system.reset","params":{}}
+< {"jsonrpc":"2.0","id":8,"result":{"pending":"settings"}}
+> {"jsonrpc":"2.0","id":9,"method":"system.reset","params":{"set":"none"}}
+< {"jsonrpc":"2.0","id":9,"result":{"pending":"none"}}
+> {"jsonrpc":"2.0","id":10,"method":"system.reset","params":{"set":"none"}}
+< {"jsonrpc":"2.0","id":10,"result":{"pending":"none"}}

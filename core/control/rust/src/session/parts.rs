@@ -1996,7 +1996,7 @@ impl Session {
         for p in &self.parts {
             let ramp = |slot: &u8| !self.fresh_slots.contains(slot);
             if let Some(s) = self.fader_slots.get(&p.id) {
-                self.graph.set_live_gain(u32::from(*s), if p.mute { 0.0 } else { p.level as f32 }, ramp(s));
+                self.graph.set_live_gain(u32::from(*s), if p.mute { -p.level as f32 } else { p.level as f32 }, ramp(s)); // muted: its level negative
             }
             if let Some([l, r]) = self.pan_slots.get(&p.id) {
                 self.graph.set_live_gain(u32::from(*l), (1.0 - p.pan).min(1.0) as f32, ramp(l));
@@ -2029,6 +2029,7 @@ impl Session {
         let (mut pass_all, mut live_notes) = (BTreeSet::new(), BTreeSet::new());
         let (mut static_faders, mut static_pans, mut static_sends, mut passed) =
             (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let lanes = if live { super::controls::lane_faders(&self.controls.list) } else { BTreeSet::new() };
         let (off, rung_out) = (&self.disabled, &self.rung_out);
         // Whether a wire from this node is cut: it has rung out, or it is off with no trails.
         let cut = |n: u32| rung_out.contains(&n) || (off.contains(&n) && self.off_modes.get(&n) == Some(&OffMode::BypassNoTrails));
@@ -2100,8 +2101,9 @@ impl Session {
                 }
             }
             let structural = (soloed.contains(&(w.to, w.to_port)) && !w.solo) || !w.enabled || off.contains(&w.to) || cut(w.from);
-            // A part's send at level 0 carries nothing: it is left out, and raising it compiles it back.
-            let unsent_send = own && w.send != 0 && w.level == 0.0;
+            // A part's send at level 0 carries nothing: it is left out, and raising it compiles it back. One a lane may raise stays.
+            let lane = live_wire && (lanes.contains(&(w.part, w.send)) || w.faders.iter().any(|&f| lanes.contains(&(f, 0))));
+            let unsent_send = own && w.send != 0 && w.level == 0.0 && !lane;
             if live && unsent_send {
                 static_sends.insert((w.part, w.send));
             }
@@ -2205,6 +2207,7 @@ impl Session {
                 }
             }
         }
+        self.lane_faders = lanes;
         self.static_faders = static_faders;
         self.static_pans = static_pans;
         self.static_sends = static_sends;

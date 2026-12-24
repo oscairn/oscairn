@@ -147,7 +147,7 @@ cores as host threads.
 **The audio cores.** An Oscairn image keeps core 3 for audio (RFC 0035 step 3; os/README.md,
 "Audio cores"): the session's console line `oscairn-session: audio cores 3: partition isolated; ...`
 says what it set. To measure that core beside the engine, put the shell in its partition before
-`cyclictest` (`echo $$ > /sys/fs/cgroup/oscairn-audio/cgroup.procs`); `-S` then runs one thread,
+`cyclictest` (`echo $$ > /sys/fs/cgroup/oscairn-audio/engine/cgroup.procs`); `-S` then runs one thread,
 on core 3. Checked in QEMU; on the board, check and report too:
 
 ```sh

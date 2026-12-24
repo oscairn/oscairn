@@ -7,7 +7,7 @@ use oscairn_package::libraries::outside_libraries;
 use oscairn_package::manifest::{AssetNeed, Build, Dependency, Item, Kind, Manifest, ModelsFor, Part, Plugin};
 use oscairn_package::read::{read, PartState, Selection};
 use oscairn_package::rules::{known_platform, safe_path, PLATFORMS};
-use oscairn_package::signing::{app_message, build_message, key_id, verify, Key, Signature};
+use oscairn_package::signing::{app_message, build_message, key_id, random, verify, write_private_file, Key, Signature};
 use oscairn_package::space;
 use oscairn_package::update;
 use oscairn_package::write::{bundle_digest, files, sign_again, write};
@@ -114,27 +114,6 @@ fn load_key(file: &Path) -> Result<Key> {
     let seed = text.strip_prefix("oscairn-key-1\n").and_then(|rest| rest.get(..64)).and_then(oscairn_package::signing::unhex::<32>);
     seed.map(|s| Key::from_seed(&s)).ok_or_else(|| fail(format!("not an Oscairn key: {}", file.display())))
 }
-
-/// Random bytes from the system.
-#[cfg(unix)]
-fn random(bytes: &mut [u8]) -> std::io::Result<()> {
-    use std::io::Read;
-    fs::File::open("/dev/urandom")?.read_exact(bytes)
-}
-#[cfg(windows)]
-use oscairn_private_file::random;
-
-/// A new file only its owner can read or write, with `bytes` in it: None when it cannot be made (it may exist), else
-/// whether everything was written.
-#[cfg(unix)]
-fn write_private_file(file: &Path, bytes: &[u8]) -> Option<bool> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).ok()?;
-    Some(f.write_all(bytes).is_ok())
-}
-#[cfg(windows)]
-use oscairn_private_file::write_private_file;
 
 /// A new key in `file`, which must not exist, readable and writable only by its owner (signing.cpp's makeKey).
 fn make_key(file: &Path) -> Result<Key> {

@@ -21,6 +21,8 @@ kernel's dummy sound card. Passes when, within the time limit:
   only there, the engine's audio thread is SCHED_FIFO 80, the Rust UI is kept off the audio
   cores, no interrupt that can move is on them, and session.status, read in the guest with
   control-request.c, reports audioUnderruns.
+- the engine, each of its workers and the UI are in the memory cgroups the session made for them, with what those promise
+  them, and nothing was killed for memory (RFC 0025 step 10).
 Whether sound actually plays is what --record checks.
 Writes the console log, the screenshots and audio-cores.txt (what was read in the guest) to the
 output folder.
@@ -139,11 +141,49 @@ AUDIO_CORES_SCRIPT = r"""
 A=/sys/fs/cgroup/oscairn-audio
 echo "cmdline $(cat /proc/cmdline)"
 echo "partition $(cat $A/cpuset.cpus.partition) $(cat $A/cpuset.cpus.effective)"
-for p in $(cat $A/cgroup.procs); do echo "member $p $(cat /proc/$p/comm)"; done
+for p in $(cat $A/cgroup.procs $A/engine/cgroup.procs $A/workers/*/cgroup.procs 2>/dev/null); do echo "member $p $(cat /proc/$p/comm)"; done
 for p in $(pidof oscairn-engine oscairn-plugin-worker); do for t in /proc/$p/task/*; do echo "thread $(cat /proc/$p/comm) $(cat $t/comm | tr ' ' _) $(sed 's/.*) //' $t/stat | awk '{print $37, $38, $39}') $(awk '/^Cpus_allowed_list/ {print $2}' $t/status)"; done; done
 for p in $(pidof oscairn-ui oscairn-compositor); do echo "other $(cat /proc/$p/comm) $(awk '/^Cpus_allowed_list/ {print $2}' /proc/$p/status)"; done
 for i in /proc/irq/[0-9]*; do echo "irq ${i##*/} $(cat $i/effective_affinity_list 2>/dev/null) $(grep "^ *${i##*/}:" /proc/interrupts | tr -s ' ' | cut -d' ' -f7- | tr ' ' _)"; done
 """
+
+
+# RFC 0025 step 10, as AUDIO_CORES_SCRIPT, read by memory_cgroups().
+MEMORY_SCRIPT = r"""
+C=/sys/fs/cgroup
+for f in oscairn-audio oscairn-audio/engine oscairn; do echo "min $f $(cat $C/$f/memory.min)"; done
+echo "low $(cat $C/oscairn/shell/memory.low)"
+for p in $(pidof oscairn-engine oscairn-plugin-worker oscairn-ui); do echo "in $(cat /proc/$p/comm) $(cut -d: -f3 /proc/$p/cgroup) $(cat /proc/$p/oom_score_adj)"; done
+[ -e /proc/pressure/memory ] && echo "pressure read"
+grep -h '^oom_kill ' $C/oscairn-audio/memory.events $C/oscairn/memory.events
+"""
+
+
+def memory_cgroups(guest, headless=False):
+    """The session's memory cgroups in the guest; True when every check passes."""
+    lines = [l.split() for l in (re.sub(r"^(# )+", "", l) for l in guest.run(MEMORY_SCRIPT, 60).splitlines()) if l.strip()]
+    get = lambda kind: [l[1:] for l in lines if l[0] == kind]
+    least = dict(m for m in get("min") if len(m) == 2)
+    where = {}
+    for name, group, score in get("in"):
+        where.setdefault(name, []).append((group, score))
+    engine, workers, ui = where.get("oscairn-engine", []), where.get("oscairn-plugin-", []), where.get("oscairn-ui", [])
+    checks = {
+        "the engine in its memory cgroup, last in the out-of-memory order": engine == [("/oscairn-audio/engine", "-999")],
+        "each worker in a memory cgroup of its own": bool(workers) and all(g.startswith("/oscairn-audio/workers/") and s in ("300", "1000") for g, s in workers)
+                                                     and len({g for g, _ in workers}) == len(workers),
+        "the engine's memory promised, by its parent too": least.get("oscairn-audio") == "max" and int(least.get("oscairn-audio/engine", 0)) > 1 << 20,
+        "the apps' subtree promised": least.get("oscairn") == "max",
+        "memory pressure readable": ["read"] in get("pressure"),
+        "nothing killed for memory": get("oom_kill") == [["0"], ["0"]],
+    }
+    if not headless:
+        checks["the UI in the shell's memory cgroup, its share protected"] = [g for g, _ in ui] == ["/oscairn/shell"] and any(int(l[0]) > 1 << 20 for l in get("low") if l)
+    for name, ok in checks.items():
+        print(("ok: " if ok else "FAIL: ") + name)
+    if not all(checks.values()):
+        print("memory cgroups:", lines)
+    return all(checks.values())
 
 
 def audio_cores(guest, images, out, headless=False):
@@ -263,7 +303,8 @@ def main():
                 print(("ok: " if ok else "FAIL: ") + name)
             print("engine locked memory:", " ".join(locked[0][1:]) if locked else "unknown")
             cores = audio_cores(guest, args.images, args.out, headless=True) if "nohz_full=" in qemu_guest.cmdline(args.images) else True
-            result = 0 if all(checks.values()) and cores else 1
+            memory = memory_cgroups(guest, headless=True)
+            result = 0 if all(checks.values()) and cores and memory else 1
             print("PASS" if result == 0 else "FAIL")
         else:
             print(f"Rust UI running {elapsed:.0f} s after power-on")
@@ -282,8 +323,9 @@ def main():
             memlock = "oscairn-session: locked memory: unlimited" in text
             print(f"screen {a.size[0]}x{a.size[1]}, has content: {lit}, audio device opened: {audio}, Rust UI exited: {exited}, locked memory unlimited: {memlock}, Rust UI alone and drawn: {ui}")
             cores = audio_cores(guest, args.images, args.out) if "nohz_full=" in qemu_guest.cmdline(args.images) else True
+            memory = memory_cgroups(guest)
             app = second_app(guest, sock, args.out, a)
-            result = 0 if lit and audio and memlock and ui and not exited and cores and app else 1
+            result = 0 if lit and audio and memlock and ui and not exited and cores and memory and app else 1
             print("PASS" if result == 0 else "FAIL")
             if args.record > 0:
                 time.sleep(args.record)

@@ -49,6 +49,18 @@ std::atomic<bool> blockProcess{false}, enteredProcess{false}, releaseProcess{fal
 std::atomic<bool> savingState{false}, releaseState{false};
 std::atomic<int> threadErrors{0}, entryUsers{0}, processCalls{0}, callbackCalls{0};
 std::atomic<double> activatedRate{0}; // the rate the last instance activated at
+// A variable a Rust host may set while this is loaded: on Windows std::env::set_var changes the process's environment, not
+// the C runtime's copy, which getenv reads. Valid until the thread's next call.
+const char* variable(const char* name)
+{
+#ifdef _WIN32
+    thread_local char value[4096];
+    const DWORD length = GetEnvironmentVariableA(name, value, sizeof value);
+    return length && length < sizeof value ? value : nullptr;
+#else
+    return std::getenv(name);
+#endif
+}
 // The effect's window (CLAP gui), floating, so a host shows it without drawing anything (on Linux with KICK_FIXTURE_X11
 // embedded instead, X11Editor.h): the instance whose window exists, whether it shows, and its suggested title. Main thread.
 // KICK_FIXTURE_GUI_TURN: while it exists, someone turns the gain up in it, .001 every 5 ms.
@@ -391,7 +403,7 @@ struct Plugin {
                 if (!engineShared) engineShared = std::make_shared<std::vector<char>>();
                 const size_t bytes = sharedBytes(s.gain) + (extra ? size_t(std::atoi(extra)) << 20 : 0);
                 // KICK_FIXTURE_MEMORY_SLOW_MS: the shared bytes allocated over that long, in 8 MiB steps, as a sampler loading.
-                if (const char* slow = std::getenv("KICK_FIXTURE_MEMORY_SLOW_MS")) {
+                if (const char* slow = variable("KICK_FIXTURE_MEMORY_SLOW_MS")) {
                     engineShared->clear(); engineShared->reserve(bytes);
                     const size_t step = size_t(8) << 20, steps = (bytes + step - 1) / step;
                     while (engineShared->size() < bytes) {
@@ -614,6 +626,7 @@ struct Plugin {
                     out->flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_AUTOMATABLE;
                     if (index == 2 && get(p).shownMode >= 2) out->flags |= CLAP_PARAM_IS_HIDDEN; // modes 2 and up have no toggle
                     if (index == 3) out->flags |= CLAP_PARAM_IS_ENUM;
+                    if (index == 2 && get(p).shownMode == 3 && variable("KICK_FIXTURE_UI_TABS")) out->default_value = 1; // mode 3's own default, as a loaded model's
                     out->min_value = 0; out->max_value = index == 2 ? 1 : 4; return true;
                 }
 #if defined(FIXTURE_v2_added) || defined(FIXTURE_v2_added_loud)
@@ -677,7 +690,7 @@ struct Plugin {
             [](const clap_plugin_t* p, const clap_istream_t* in) {
                 auto& s = get(p); s.main(); if (s.active) ++threadErrors;
                 // One slow load, for hosts' reply timeouts: when the file named here exists, it is removed and the load takes 6 s.
-                if (const char* once = std::getenv("KICK_FIXTURE_SLOW_LOAD_ONCE")) if (std::remove(once) == 0) std::this_thread::sleep_for(std::chrono::seconds(6));
+                if (const char* once = variable("KICK_FIXTURE_SLOW_LOAD_ONCE")) if (std::remove(once) == 0) std::this_thread::sleep_for(std::chrono::seconds(6));
                 // Refuses every load while the file named here exists, for tests of what a host does with a refused state. A file
                 // holding a number refuses that many loads, then removes itself: a test that must not race a restarting worker's
                 // retries (a host gives up after a few within a minute) lets it take the state on its own.
@@ -836,10 +849,28 @@ struct Plugin {
             if (id != 8) return false;
             *seconds = value > .5 ? 2 : .25;
             return true;
-        }, [](const clap_plugin_t*) -> uint32_t { return 0; }, [](const clap_plugin_t*, uint32_t, oscairn_ui_tab_t*) { return false; },
-        [](const clap_plugin_t*, clap_id, uint32_t*) { return false; }, [](const clap_plugin_t*, clap_id, double, uint32_t*) { return false; }};
+        }, [](const clap_plugin_t*) -> uint32_t { return variable("KICK_FIXTURE_UI_TABS") ? 5 : 0; },
+        // KICK_FIXTURE_UI_TABS: two pages, the first with two tabs (the second's name mode 3's own), and an entry it has none for;
+        // Gain on the page itself, Toggle and Mode on the tabs; icons for Mode's values, one the host does not know, and
+        // for Gain, which is not stepped.
+        [](const clap_plugin_t* p, uint32_t index, oscairn_ui_tab_t* tab) {
+            static const struct { uint32_t id, parent; const char* name; } entries[]{{1, 0, "Tone"}, {11, 1, "Switch"}, {2, 0, "Drive"}, {12, 1, "Modes"}};
+            if (index >= 4) return false;
+            *tab = {entries[index].id, entries[index].parent, {}};
+            std::strcpy(tab->name, index == 3 && get(p).shownMode == 3 ? "Mode 3" : entries[index].name);
+            return true;
+        }, [](const clap_plugin_t*, clap_id id, uint32_t* tab) {
+            if (id != 7 && id != 8 && id != 9) return false;
+            *tab = id == 7 ? 1 : id == 8 ? 11 : 12;
+            return true;
+        }, [](const clap_plugin_t*, clap_id id, double value, uint32_t* icon) {
+            static const uint32_t icons[]{OSCAIRN_ICON_SINE, OSCAIRN_ICON_SAW, 4242, OSCAIRN_ICON_NOISE};
+            if (!variable("KICK_FIXTURE_UI_TABS") || (id != 7 && id != 9) || value > 3) return false;
+            *icon = icons[int(value)];
+            return true;
+        }};
         // KICK_FIXTURE_UI_DRAFT_3, _4 and _5: offered as draft 3, 4 or 5, as a plugin built before views,
-        // before seconds() or before tabs and icons (draft 6's members, not read yet); its prefix is the same.
+        // before seconds() or before tabs and icons (draft 6's members); its prefix is the same.
         const char* draft = std::getenv("KICK_FIXTURE_UI_DRAFT_3") ? OSCAIRN_EXT_UI_DRAFT_3 : std::getenv("KICK_FIXTURE_UI_DRAFT_4") ? OSCAIRN_EXT_UI_DRAFT_4
                           : std::getenv("KICK_FIXTURE_UI_DRAFT_5") ? OSCAIRN_EXT_UI_DRAFT_5 : OSCAIRN_EXT_UI;
         if (!std::strcmp(id, draft)) return get(plugin).kind == 8 ? &ui : nullptr;

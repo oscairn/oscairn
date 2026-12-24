@@ -549,6 +549,17 @@ pub struct Version {
     pub signature_size: u64,
     pub signature_sha256: String,
     pub parts: Vec<Part>,
+    /// The plugin versions it brings (RFC 0031, "Finding missing plugins").
+    pub plugins: Vec<PluginOffer>,
+}
+
+/// A plugin version a release brings, and the platforms it has a build for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginOffer {
+    pub format: String,
+    pub id: String,
+    pub version: String,
+    pub platforms: Vec<String>,
 }
 
 /// One RFC 0052 catalog entry: a type, a plain item ID and the content SHA-256.
@@ -902,8 +913,66 @@ pub fn open(source: &mut dyn Source, trusted: &[String], revoked: &[String], see
     if text_.is_empty() {
         text_ = named(source, member(r, "index"), ".json.gz")?;
     }
-    let doc = parse(&text_, "the index")?;
-    let d = Some(&doc);
+    read_packages(&mut index, &parse(&text_, "the index")?)?;
+    // Kept for the next refresh once it has all been read; never over a newer one.
+    if let (Some(cached), Some(folder)) = (&cached, &folder) {
+        if kept_serial <= index.serial {
+            let _ = std::fs::create_dir_all(folder);
+            let partial = folder.join(format!(".{}.partial", index.repository));
+            let _ = std::fs::write(&partial, &text_);
+            let _ = std::fs::rename(&partial, cached);
+        }
+    }
+    Ok(index)
+}
+
+/// The index last read from the repository with this root key, with no network: none when there is none, when it is
+/// older than the serial `seen` of it, or when the key keeps more than one and which is this address's is not known.
+pub fn open_kept(cache: &Path, root_key: &str, seen: &BTreeMap<String, u64>) -> Result<Option<Index>, String> {
+    if !hex(root_key, 64) {
+        return Ok(None); // a path from a key: 64 hex digits only
+    }
+    let Ok(dir) = std::fs::read_dir(cache.join(root_key)) else { return Ok(None) };
+    let mut files = dir.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".index.json")));
+    let (Some(file), None) = (files.next(), files.next()) else { return Ok(None) };
+    if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_INDEX) {
+        return Ok(None);
+    }
+    let doc = parse(&std::fs::read(&file).map_err(|e| e.to_string())?, "the kept index")?;
+    let mut index = Index { format: 1, root_key: root_key.to_owned(), ..Index::default() };
+    index.repository = required(doc.member("repository"), "repository")?;
+    index.serial = number(doc.member("serial"), "serial")?;
+    if seen.get(&index.repository).is_some_and(|&had| index.serial < had) {
+        return Ok(None);
+    }
+    read_packages(&mut index, &doc)?;
+    Ok(Some(index))
+}
+
+/// The plugins a release lists. Only a lookup reads them, so an entry that is not {format,id,version,platforms} is left
+/// out: it hides that plugin from lookups, never the repository from the Catalog.
+fn plugin_offers(v: Option<&Value>) -> Vec<PluginOffer> {
+    let one = |x: &Value| -> Option<PluginOffer> {
+        let text = |k: &str| required(x.member(k), k).ok().filter(|s| plain_id(s));
+        let platforms = each(x.member("platforms")).iter().take(64).filter_map(|p| required(Some(p), "platforms").ok()).collect();
+        Some(PluginOffer { format: text("format").filter(|f| f == "clap" || f == "lv2")?, id: plugin_text(x.member("id"))?, version: plugin_text(x.member("version"))?, platforms })
+    };
+    each(v).iter().take(4096).filter_map(one).collect()
+}
+
+/// A plugin's ID or version as a manifest may hold it (an LV2 one is a URI).
+fn plugin_text(v: Option<&Value>) -> Option<String> {
+    required(v, "plugins").ok().filter(|s| plugin_token(s))
+}
+
+/// Whether text can be a plugin's ID or version: 1 to 256 bytes, no space or control character.
+pub fn plugin_token(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 256 && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// The packages of an index document, which must be the one `index` names.
+fn read_packages(index: &mut Index, doc: &Value) -> Result<(), String> {
+    let d = Some(doc);
     if required(member(d, "format"), "format")? != "oscairn.repository-index" {
         return Err(bad("the index is not format oscairn.repository-index"));
     }
@@ -1048,20 +1117,12 @@ pub fn open(source: &mut dyn Source, trusted: &[String], revoked: &[String], see
                 Some(Value::Bool(true)) => {}
                 Some(_) => return Err(bad(&format!("a version's noExport is not true or a list of platforms: {} {}", package.id, version.version))),
             }
+            version.plugins = plugin_offers(member(v, "plugins"));
             package.versions.push(version);
         }
         index.packages.push(package);
     }
-    // Kept for the next refresh once it has all been read; never over a newer one.
-    if let (Some(cached), Some(folder)) = (&cached, &folder) {
-        if kept_serial <= index.serial {
-            let _ = std::fs::create_dir_all(folder);
-            let partial = folder.join(format!(".{}.partial", index.repository));
-            let _ = std::fs::write(&partial, &text_);
-            let _ = std::fs::rename(&partial, cached);
-        }
-    }
-    Ok(index)
+    Ok(())
 }
 
 type Named<'a> = dyn Fn(&mut dyn Source, Option<&Value>, &str) -> Result<Vec<u8>, String> + 'a;

@@ -80,6 +80,11 @@ Checked when built and tested; the sections below say how.
       requiring signatures, pairing) (#54)
 - [ ] Choosing what to import: chosen items with their dependencies, content as a locked
       library or into user storage ([design](#choosing-what-to-import)) (#55)
+      (built in the Rust control layer and the Rust UI, 2026-12-22, `packages_install.rs`,
+      `library_shell.rs`: `library.install`'s `items` bring what they need, `programs` chooses
+      plugins and apps, one flow for the Library and the Setlist app. Not yet: the C++ control
+      layer, which ships until the Rust one replaces it (#23), the same choice in
+      `packages.install` from a repository, and repair)
 
 ## Outcome
 

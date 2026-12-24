@@ -6,6 +6,7 @@
 
 use crate::bindings::{oscairn_audio_route as Connection, oscairn_audio_step as StepIn};
 use crate::budget::Activity;
+use crate::gain_lanes::GainLanes;
 use crate::{Buffers, Channels, Shared};
 use std::ops::Range;
 use std::ptr::NonNull;
@@ -63,6 +64,8 @@ pub struct Audio {
     silent: Vec<u32>,   // each step's inputs no connection reaches, then the outputs'
     buses: Vec<Bus>,
     outputs: (Range<u32>, Range<u32>), // the outputs' connections and silent channels
+    max_frames: usize,
+    pub lanes: GainLanes, // the live gains lanes move
     reached: (Vec<(u8, f32)>, bool),   // the live slots the routes read, at their values when `reach` last worked (if it has)
 }
 
@@ -133,8 +136,15 @@ impl Audio {
             silent,
             buses,
             outputs,
+            max_frames: max_frames as usize,
+            lanes: GainLanes::default(),
             reached: (slots, false),
         }
+    }
+
+    /// A lane of this plan moves live gain `slot`'s level, or its mute.
+    pub fn add_lane(&mut self, slot: u8, mute: bool) {
+        self.lanes.add(slot, mute, self.max_frames);
     }
 
     pub fn output_channels(&self) -> u32 {
@@ -210,7 +220,8 @@ impl Audio {
     /// steps they feed, so one pass back from the outputs.
     /// Worked out again only when a live gain the routes read moved (`out` is the same each call): unmoved, no pass.
     pub fn reach(&mut self, live: &[f32], out: &mut [f32]) {
-        let now = |s: u8| live.get(usize::from(s)).copied().unwrap_or(1.0);
+        let lanes = &self.lanes;
+        let now = |s: u8| lanes.now(s).or_else(|| live.get(usize::from(s)).copied()).unwrap_or(1.0);
         let (slots, done) = &mut self.reached;
         if *done && slots.iter().all(|&(s, v)| now(s) == v) {
             return;
@@ -220,7 +231,7 @@ impl Audio {
         }
         *done = true;
         out.fill(0.0);
-        let gain = |c: &Connection| c.live.iter().filter(|&&s| s != 0).fold(c.gain.abs(), |g, &s| g * live.get(usize::from(s)).map_or(1.0, |v| v.abs()));
+        let gain = |c: &Connection| c.live.iter().filter(|&&s| s != 0).fold(c.gain.abs(), |g, &s| g * now(s).abs());
         let through = |r: &Route, from: f32, out: &mut [f32]| {
             if let Some(o) = usize::try_from(r.c.source).ok().and_then(|s| out.get_mut(s)) {
                 *o = o.max(gain(&r.c) * from);
@@ -242,7 +253,8 @@ impl Audio {
         let Some(s) = self.steps.get(step) else {
             for r in &mut self.routes[self.outputs.0.start as usize..self.outputs.0.end as usize] {
                 if let Some(dest) = outputs.get_mut(r.c.to as usize, frames) {
-                    mix(r, self.buffers.get(r.at as usize, frames), dest, live_from, live_to);
+                    self.lanes.ready(&r.c.live);
+                    mix(r, self.buffers.get(r.at as usize, frames), dest, live_from, live_to, &self.lanes);
                 }
             }
             return;
@@ -252,7 +264,8 @@ impl Audio {
         }
         for r in &mut self.routes[s.routes.start as usize..s.routes.end as usize] {
             let (from, dest) = self.buffers.pair(r.at as usize, (s.input + r.c.to) as usize, frames);
-            mix(r, from, dest, live_from, live_to);
+            self.lanes.ready(&r.c.live);
+            mix(r, from, dest, live_from, live_to, &self.lanes);
         }
     }
 
@@ -356,8 +369,8 @@ fn magnitude(x: &[f32]) -> u32 {
 }
 
 /// `from` into `dest` through `r`: scaled by its live gains, ramped across the block from the last
-/// block's product, and by its gain, ramped from the last plan's; the first into its channel sets it.
-fn mix(r: &mut Route, from: &[f32], dest: &mut [f32], live_from: &[f32], live_to: &[f32]) {
+/// block's product (one a lane moves, along its curve), and by its gain, ramped from the last plan's; the first into its channel sets it.
+fn mix(r: &mut Route, from: &[f32], dest: &mut [f32], live_from: &[f32], live_to: &[f32], lanes: &GainLanes) {
     let frames = dest.len();
     let (first, gain) = (r.first, r.c.gain);
     let ramp = |r: &mut Route| {
@@ -371,10 +384,16 @@ fn mix(r: &mut Route, from: &[f32], dest: &mut [f32], live_from: &[f32], live_to
         r.now
     };
     if r.c.live[0] != 0 {
-        let (mut start, mut end) = (1f32, 1f32);
-        for slot in r.c.live.iter().filter(|&&s| s != 0) {
-            start *= live_from[*slot as usize];
-            end *= live_to[*slot as usize];
+        let f = lanes.factors(&r.c.live, live_from, live_to);
+        let (start, end) = (f.start, f.end);
+        if f.count != 0 {
+            // A lane moving one: each sample at its curve.
+            let step = (end - start) / frames as f32;
+            for i in 0..frames {
+                let g = f.curves[..f.count].iter().fold(ramp(r) * (start + step * (i + 1) as f32), |g, c| g * c[i]);
+                dest[i] = if first { from[i] * g } else { dest[i] + from[i] * g };
+            }
+            return;
         }
         if start != end || r.left != 0 {
             let step = (end - start) / frames as f32;

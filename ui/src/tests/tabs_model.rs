@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The pages and tabs model (src/tabs.rs): filled from the module paths it is today's pages and tabs, filled from
-//! what a plugin declares (PROVISIONAL fields of `params.list`: `uiTabs`, `uiTab`, `valueIcons`; a fake engine
+//! what a plugin declares (`params.list`'s `uiTabs`, `uiTab`, `valueIcons`; a fake engine
 //! gives them here) it is what the plugin said, and the widgets read the same thing either way; the declared icons
 //! of a stepped parameter's values.
 
@@ -97,7 +97,7 @@ fn the_model_inferred_from_module_paths_is_the_pages_and_tabs_of_today() {
     assert_eq!(model.entries().len(), 8 + 4);
 }
 
-/// A made-up plugin that declares its pages and tabs (PROVISIONAL fields, see src/tabs.rs `Declared`): the
+/// A made-up plugin that declares its pages and tabs (src/tabs.rs `Declared`): the
 /// declaration says what the module paths do not (the order, the names), a parameter on a page itself, ones it
 /// leaves out, and entries a host must drop.
 fn declared_plugin() -> serde_json::Value {
@@ -190,7 +190,7 @@ fn the_screen_shows_declared_pages_and_tabs() {
     assert_eq!((strings(g.get_tabs()), names(&ui)), (vec![], vec!["Rate".to_string(), "Depth".to_string()]));
 }
 
-// A value's icon is the plugin's where it declared one (PROVISIONAL `valueIcons`: enum oscairn_icon from the
+// A value's icon is the plugin's where it declared one (`valueIcons`: enum oscairn_icon from the
 // value's minimum), else the name rule; where any value has a declared icon, no icon is guessed for the others.
 #[test]
 fn a_declared_icon_comes_before_the_name_rule() {

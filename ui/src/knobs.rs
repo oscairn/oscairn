@@ -69,7 +69,7 @@ impl Group {
         }
     }
 
-    fn is_knobs(&self) -> bool {
+    pub fn is_knobs(&self) -> bool {
         self.kind == "knobs" || self.kind == "encoders"
     }
 }

@@ -36,6 +36,8 @@ pub enum Ask {
     SlotTitle,
     /// A file's name, in the file chooser.
     FileName,
+    /// The number of the slot to open (recall.rs).
+    Number,
 }
 
 /// What a question is about.
@@ -55,12 +57,14 @@ mod entry {
     pub const DESCRIPTION: usize = 6;
     pub const DUPLICATE: usize = 4;
     pub const EXPORT: usize = 7;
+    pub const IMPORT: usize = 8;
     pub const DELETE: usize = 5;
     pub const BANK_NEW: usize = 10;
     pub const BANK_RENAME: usize = 11;
     pub const BANK_EARLIER: usize = 12;
     pub const BANK_LATER: usize = 13;
     pub const BANK_DELETE: usize = 14;
+    pub const GO_TO: usize = 19;
     pub const ADD: usize = 20;
     pub const GAP: usize = 21;
     pub const UP: usize = 22;
@@ -101,6 +105,7 @@ impl Screen {
             on(Item::choice("Description...", entry::DESCRIPTION), open),
             on(Item::sub("Color", colors), open),
             on(Item::choice("Duplicate", entry::DUPLICATE), open),
+            Item::choice("Import...", entry::IMPORT),
             on(Item::choice("Export...", entry::EXPORT), open),
             on(Item::choice("Delete...", entry::DELETE), open),
         ];
@@ -112,6 +117,7 @@ impl Screen {
             on(Item::choice("Delete...", entry::BANK_DELETE), banks > 1),
         ];
         let mut slot = vec![
+            on(Item::choice("Go to...", entry::GO_TO), count > 0 && !self.editing),
             on(Item::choice("Add a Performance...", entry::ADD), open && count < MAX_SLOTS && !self.performances.is_empty()),
             on(Item::choice("Add an empty slot", entry::GAP), open && count < MAX_SLOTS),
             on(Item::choice("Move up", entry::UP), target.is_some() && at > 0),
@@ -181,6 +187,10 @@ impl Screen {
 
     /// A choice in the management menu.
     pub(super) fn manage(&mut self, choice: usize) {
+        if choice == entry::IMPORT {
+            self.import = true;
+            return;
+        }
         let Some(s) = self.setlist.clone() else {
             if choice == entry::NEW {
                 self.ask(Ask::NewSetlist, "New setlist", "");
@@ -191,6 +201,7 @@ impl Screen {
         let bank = s.pages[page].name.clone();
         let target = self.target();
         match choice {
+            entry::GO_TO => self.ask_number(""),
             entry::NEW => self.ask(Ask::NewSetlist, "New setlist", ""),
             entry::RENAME => {
                 let name = s.name.clone();
@@ -335,6 +346,7 @@ impl Screen {
     pub fn entered(&mut self, text: &str) {
         let text = text.trim();
         match self.asked.take() {
+            Some(Ask::Number) => self.number_entered(text),
             Some(Ask::NewSetlist) if text.is_empty() => self.say("A setlist needs a name."),
             Some(Ask::NewSetlist) => {
                 let doc = new_document(text);

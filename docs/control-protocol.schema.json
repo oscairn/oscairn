@@ -208,7 +208,7 @@
         },
         "navigation": {
           "type": "object",
-          "description": "Totals since the engine started, by key: move, move:N (steps summed), confirm, confirm:N, cancel, cancel:N (presses); N a list pane from the left",
+          "description": "Totals since the engine started, by key: move, move:N (steps summed), confirm, confirm:N, cancel, cancel:N, bank, number:N (presses); N a list pane from the left, number:N's the number of the button, from 1",
           "additionalProperties": {
             "type": "integer"
           }
@@ -478,6 +478,14 @@
           "items": {"type": "number", "minimum": 0},
           "description": "A time or rate field's stage length in seconds at evenly spaced values from its minimum to its maximum (each value of a stepped parameter of at most 128 values, else 33), from oscairn.ui draft 5's seconds() or the value texts' units; missing when unknown"
         },
+        "uiTab": {"type": "integer", "minimum": 1, "maximum": 4294967295, "description": "The page or tab of uiTabs the plugin puts it on (oscairn.ui draft 6); missing when it says none"},
+        "valueIcons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {"type": "integer", "minimum": 0, "maximum": 255},
+          "description": "The icon of each value of a stepped parameter, from its minimum (enum oscairn_icon; 0 none); missing when the plugin declares none"
+        },
         "algorithms": {
           "type": "array",
           "maxItems": 128,
@@ -593,6 +601,22 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ParameterInfo"
+          }
+        },
+        "uiTabs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1024,
+          "description": "The pages and tabs the plugin declares (oscairn.ui draft 6), in its order and as it gives them; missing when it declares none",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+              "parent": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "0: a page; else the page's id"},
+              "name": {"type": "string"}
+            },
+            "required": ["id", "parent", "name"],
+            "additionalProperties": false
           }
         }
       },
@@ -7217,6 +7241,80 @@
                 "control",
                 "latch"
               ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "play.get"
+            },
+            "params": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
+              "const": "play.set"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "view": {
+                  "enum": [
+                    "mixer",
+                    "controls",
+                    "both",
+                    null
+                  ]
+                },
+                "control": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "dependentRequired": {
+                "control": [
+                  "label"
+                ],
+                "label": [
+                  "control"
+                ]
+              },
               "additionalProperties": false
             }
           },

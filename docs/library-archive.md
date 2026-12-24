@@ -667,6 +667,57 @@ Installed into the user's own storage (the default for an export) it is a new co
 
 Not yet: a Sound from a locked library exported as that library's item, and grouped cleanup of plugins nothing uses (RFC 0006).
 
+## Backups
+
+A backup ([RFC 0038](rfcs/0038-diagnostics-backup-and-reset.md#backup-and-restore), `core/package/rust/src/backup/`) is a
+folder in version 4's container form, `library.json` and `blobs/<first two digits>/<sha256>`, but no package: its manifest's
+format is `oscairn.backup`, and no installer takes it.
+
+```json
+{"format": "oscairn.backup", "version": 1, "profile": "fantom-07", "platform": "linux-aarch64",
+ "files": {"sha256": "...", "size": 1234},
+ "packages": [{"id": "...", "name": "...", "version": "...", "repository": "..."}],
+ "leftOut": ["..."], "secrets": {"sha256": "...", "size": 210}}
+```
+
+`files` names a blob of text, a line for each file in path order: its SHA-256, a space, its size, a space and its path. The
+paths are those of the data folder, and no others are read:
+
+| Path | What |
+| --- | --- |
+| `Performances/`, `Sounds/`, `Setlists/`, `Items/<type>/`, `recordings/` | The user's own items and takes, a folder each |
+| `assets/user/`, `assets/samples/`, `assets/waveforms/` | The user's sample library, sample packs and waveforms |
+| `AppData/<id>/`, `AppOwners/<id>` | Apps' data, and whose app it is |
+| `themes/<id>/`, `Settings/<file>` | Themes, and the settings files by name, `trust.json` (the user's entries), `repositories.json` and `user.json` (favorites, recent, tags) among them |
+
+**Not in it:** installed packages (listed under `packages`; code comes back only through an install, which checks who signed
+it), caches, logs, links and hidden files. What was found and not taken is named in `leftOut`: folders used in place, and
+files this version does not know.
+
+**Secrets.** `secrets` is there only when a passphrase was given: a blob of `oscairn-secrets-1` and a NUL, Argon2id's memory
+(KiB), passes and lanes (three little-endian 32-bit numbers: 65536, 3 and 4), a 16-byte salt and a 24-byte nonce, then the
+signing keys sealed with XChaCha20-Poly1305, all before them authenticated too. A reader refuses costs over 262144, 10 and 16.
+Everything else in a backup is readable by anyone who has it.
+
+**Written** with the manifest last, replaced whole, so an earlier backup brought up to date stays whole until the new one is.
+Only blobs it lacks are written, and those no longer named are removed.
+
+**Read as untrusted:** the manifest is at most 1 MiB, the listing 64 MiB and 500,000 files, a settings file 4 MiB; a path not
+in the table, one twice, a sample not in the folder its hash names, or any byte that differs from its hash refuses the whole
+backup before anything changes.
+
+**Restored** in two steps. `system.restore` checks everything and copies what is not here into `<data>/.restore`, whose
+`ready.json`, written last, is what makes it a restore. The engine's next start moves it into place before it reads
+anything, by renames that each take their file out of `.restore`, so a start cut short is finished by the next; the UI takes
+its own settings and themes the same way before it draws. Nothing the user made is overwritten:
+
+- An item, take or sample that is here the same is not copied. An item changed since comes back beside it as "NAME
+  (restored)" with an ID of its own, and a take or a signing key beside the one of its name with a number.
+- Settings, themes and app data that are here are replaced only when asked; those that fit one model (`audio.json`,
+  `controllers.json`, `controller-profiles.json`, `measurements.json`, `top-bar.json`) only from the same device profile.
+- Trusted keys, repositories, favorites and tags are added to the ones here; a key either side revoked stays revoked.
+- Sample packs pass the sample store's full verification first; a damaged one is left out and logged.
+
 ## Version 4
 
 The format of [RFC 0050](rfcs/0050-packages-with-multiple-part-types.md), read and written by

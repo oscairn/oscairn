@@ -177,6 +177,14 @@ pub(in crate::session) struct Prepared {
     stats: super::super::timing::Open, // engine.timing's open: its counts and the read's times
 }
 
+impl Prepared {
+    /// The workers its plugins play in (Host::lane; null for the engine's process).
+    pub(in crate::session) fn lanes(&self) -> impl Iterator<Item = *const std::ffi::c_void> + '_ {
+        self.next.nodes().map(|(_, n)| n.host.lane())
+    }
+}
+
+
 /// What read reads after the wires: scenes, controls, the physical controls' overrides and settings (Session::Prepared's).
 #[derive(Default)]
 pub(super) struct Sections {
@@ -192,6 +200,7 @@ pub(super) struct Sections {
     pub(super) momentary: Vec<String>,
     pub(super) poly_aftertouch: bool,
     pub(super) controls: bool,
+    pub(super) play: super::super::assignments::PlayView,
 }
 
 /// state_files::TemporaryDirectory: a folder of its own, removed with everything in it when dropped.
@@ -1187,7 +1196,7 @@ impl Session {
     /// plugin afresh, keeping and taking over none.
     pub fn load_performance(&mut self, directory: &str, fresh: bool) -> Result<(), String> {
         self.performance.fresh = fresh;
-        let result = self.open_performance(directory);
+        let result = self.while_loading(directory, |s| s.open_performance(directory));
         self.performance.fresh = false;
         if let Err(e) = &result {
             self.performance.app_notices.clear();
@@ -1299,6 +1308,7 @@ impl Session {
             let stats = std::mem::take(&mut prepared.stats);
             let publish_began = Instant::now();
             self.shared.timing.open_publishing();
+            self.load_step("opening", usize::MAX);
             self.open(&mut prepared, seamless, fades, &sharing.steps.released)?;
             Ok((stats, publish_began, kept_sounding))
         })();
@@ -1646,6 +1656,7 @@ impl Session {
                 "unlinked",
                 "physicalControls",
                 "input",
+                "play",
                 "lock",
             ],
         )?;
@@ -1897,6 +1908,8 @@ impl Session {
                 source: String::new(),
             }
         };
+        self.load_step("plugins", 0);
+        let mut done = 0; // of nodes, in either pass
         let result = (|| -> Result<(), String> {
             for siblings in [false, true] {
                 for node in nodes {
@@ -1905,6 +1918,8 @@ impl Session {
                     if (key != engine) != siblings {
                         continue;
                     }
+                    self.load_step("plugins", done - later.len()); // those taken over get their state last
+                    done += 1;
                     let _placement = oscairn_engine_core::PlacementScope::new(placed.get(&key).cloned().unwrap_or_default());
                 let plugin = field(node, "plugin")?;
                 fields(plugin, &["format", "id", "version", "pathHint"])?;
@@ -2781,7 +2796,9 @@ impl Session {
         // refused gives none of them another. One that refuses it, or whose state file is gone, stands in its place
         // silent, in place: the node keeps its ID (#331).
         let given = (|| -> Result<(), String> {
-            for (runtime, key, f) in later {
+            let first = nodes.len() - later.len();
+            for (done, (runtime, key, f)) in later.into_iter().enumerate() {
+                self.load_step("plugins", first + done);
                 let node = definitions.get(&key).copied().ok_or("map::at:  key not found")?;
                 let plugin = field(node, "plugin")?;
                 let from = source(&key);
@@ -3237,6 +3254,21 @@ impl Session {
                 out.controls = boolean(c)?;
             }
         }
+        if let Some(play) = d.member("play") {
+            fields(play, &["view", "labels"])?;
+            if play.member("view").is_some() {
+                out.play.set_view(Some(text(play.member("view"))?).filter(|v| !v.is_empty()).ok_or_else(|| bad("play.view is mixer, controls or both"))?).map_err(|_| bad("play.view is mixer, controls or both"))?;
+            }
+            if let Some(labels) = play.member("labels") {
+                let Value::Object(members) = labels else { return Err(bad("play.labels is an object of controls")) };
+                for (control, v) in members {
+                    let label = text(Some(v))?;
+                    if label.is_empty() || out.play.labels.contains_key(control) || out.play.set_label(control, label).is_err() {
+                        return Err(bad("play.labels names up to 256 controls once each, in up to 64 bytes"));
+                    }
+                }
+            }
+        }
         let mut mappings = BTreeSet::new();
         for m in array(field(d, "mappings")?, 4096)? {
             fields(m, &["from", "lane", "to", "param"])?;
@@ -3544,7 +3576,7 @@ impl Session {
             }
         }
         // The lanes' controls (RFC 0011).
-        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene));
+        p.next.set_control_targets(super::super::controls::deliver(&p.next, &mut p.sections.macros, p.sections.mapping_scene, &Default::default()));
         let claimed_engines: BTreeSet<usize> = p.claimed.contexts.iter().map(|context| Arc::as_ptr(&context.engine) as usize).collect();
         let outgoing_shared: Vec<Arc<SharedSoundContext>> = self
             .outgoing()
@@ -3603,7 +3635,7 @@ impl Session {
         self.roles = std::mem::take(&mut p.roles);
         self.item_choices = std::mem::take(&mut p.item_choices);
         (self.pickers, self.choice_states, self.modes) = Default::default();
-        self.physical = super::super::assignments::Physical { assignments: x.assignments, unlinked: x.unlinked, momentary: x.momentary };
+        self.physical = super::super::assignments::Physical { assignments: x.assignments, unlinked: x.unlinked, momentary: x.momentary, play: x.play };
         self.controller.set_unlinked(&self.physical.unlinked);
         self.controller.invalidate();
         self.controller.opened();
@@ -3613,6 +3645,7 @@ impl Session {
         self.parts = std::mem::take(&mut p.parts);
         self.wires = std::mem::take(&mut p.wires);
         self.performance.leaving = leaving;
+        self.budget.memory_ordered = None;
         (self.next_part, self.next_wire, self.pads) = (p.next_part, p.next_wire, p.pads);
         self.held_pads = [super::super::HeldPad::default(); super::super::PADS];
         self.performance.edited.clear();
@@ -3698,6 +3731,10 @@ impl Session {
         self.note_bases();
         let arriving = self.controls.list.clone();
         self.settle_lanes(&arriving);
+        // The faders lanes move, which have their live gains only now.
+        if rebuilt.is_ok() && self.stage_controls() {
+            self.graph.commit(false).map_err(|r| r.0.to_owned())?;
+        }
         self.performance.notices = std::mem::take(&mut p.notices); // this Performance's notices in place of the last one's
         // engine.timing: the change's first blocks count as startup, the callback's and each worker's.
         self.warm_up_timing();

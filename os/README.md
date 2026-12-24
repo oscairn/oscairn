@@ -306,7 +306,7 @@ cpuset partition of the audio cores, moves every interrupt it can to the houseke
 the audio cores' frequency governor to `performance` and turns off their idle states slower to
 leave than a tenth of the profile's block, and says on the console what it did. These hold for as
 long as the session runs, not only while something sounds (there is no battery product yet). The
-engine moves itself into the partition (`OSCAIRN_AUDIO_CGROUP`) before it starts a thread or a
+engine moves itself into the partition's `engine/` (`OSCAIRN_AUDIO_CGROUP`) before it starts a thread or a
 worker, so all of its threads and its workers run only there and nothing else does; the app, X
 and the rest run on the housekeeping cores. The priorities follow RFC 0035's table
 (`core/plugin-host/include/oscairn/realtime.h`): the engine's audio thread (cpal's ALSA thread),
@@ -324,6 +324,13 @@ audio thread `SCHED_FIFO` 80, one thread per worker at 70; the app and X on 0-2;
 with an effective affinity on core 0 (the per-core timer has none to set); `audioUnderruns` 0. QEMU has no
 frequency scaling or idle states, so the session reported nothing to hold. What the results look
 like is in `build-os/test/audio-cores.txt`.
+
+**Memory cgroups** ([RFC 0025](../docs/rfcs/0025-resource-budgets.md#linux)): on every image, with audio
+cores or not, the session enables the memory controller and makes two subtrees: `oscairn-audio`
+(the partition above, where there is one) for `engine/` and `workers/<pid>`, and `oscairn` for `shell/`
+(the UI) and `apps/<app>`. `os/build.sh test` checks who is in them and what they are promised;
+`os/scripts/memory-floor-qemu.py` runs `hosts/engine/tests/memory_floor.py` in the image at 4 GiB:
+memory filled, apps launched up to the floor, no process killed.
 
 Only a device can check the rest: that `nohz_full=` stops the tick on the audio core (the
 `LOC` column of `/proc/interrupts` stays still there while it plays), the EVK's governor and idle

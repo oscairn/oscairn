@@ -56,10 +56,9 @@ pub struct Param {
     /// An algorithm's routing at each value from its minimum: eight operators' input masks, the
     /// carriers' mask, and the feedback's operator from and to (1 to 8; 0 none).
     pub algorithms: Vec<[u8; 11]>,
-    /// PROVISIONAL (draft 6's `param_tab`, not yet in the engine's `params.list`; docs/control-protocol.md and
-    /// ui/PERFORMANCE-APP.md "Items without a request"): the id of the page or tab the plugin puts this on.
+    /// The id of the page or tab the plugin puts this on (`params.list` `uiTab`, draft 6's `param_tab`).
     pub declared_tab: Option<u32>,
-    /// PROVISIONAL (draft 6's `value_icon`): the `enum oscairn_icon` of each value from the minimum, 0 none.
+    /// `params.list` `valueIcons` (draft 6's `value_icon`): the `enum oscairn_icon` of each value from the minimum, 0 none.
     pub icons: Vec<u32>,
     /// PROVISIONAL (draft 7, notes/ui-fm-fields-proposal.md): a mute that is not the player's edit, not saved with the
     /// sound and not an undo step (`transient` in `params.list`); the host may then derive a solo from it.

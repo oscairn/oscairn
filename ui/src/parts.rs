@@ -117,6 +117,8 @@ pub enum Page {
     Controls,
     Routing,
     Panel,
+    /// The missing plugins looked for (library/missing.rs): there only while a plugin is not on this device.
+    Missing,
 }
 
 impl Page {
@@ -126,6 +128,7 @@ impl Page {
             Page::Controls => "Controls",
             Page::Routing => "Routing",
             Page::Panel => "Panel",
+            Page::Missing => "Find missing",
         }
     }
 
@@ -138,7 +141,9 @@ enum Tool {
     AddBus,
 }
 
-const TOOLS: [Tool; 6] = [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus, Tool::Page(Page::Panel)];
+/// The last one only while a plugin is missing (`Screen::tools`).
+const TOOLS: [Tool; 7] =
+    [Tool::Page(Page::Mixer), Tool::Page(Page::Controls), Tool::Page(Page::Routing), Tool::AddPart, Tool::AddBus, Tool::Page(Page::Panel), Tool::Page(Page::Missing)];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
@@ -217,18 +222,10 @@ pub(crate) fn boxes(chain: &Value, part: &Value, nodes: &HashMap<u64, &Value>, d
 }
 
 /// Whether a part's devices find an input that is connected, as `resolveDevices` does for a part
-/// with devices (the built-in keys are always there). A regular expression cannot be tried here, so
-/// a part named by one is taken as found.
+/// with devices (the built-in keys are always there).
 fn devices_found(rules: &Value, inputs: &[Value]) -> bool {
     let Some(rules) = rules.as_array().filter(|r| !r.is_empty()) else { return true };
-    let named = |rule: &Value, name: &str| {
-        let (pattern, name) = (rule["pattern"].as_str().unwrap_or_default().to_lowercase(), name.to_lowercase());
-        match rule["match"].as_str() {
-            Some("contains") => name.contains(&pattern),
-            Some("regex") => true,
-            _ => name == pattern,
-        }
-    };
+    let named = crate::piano::rule_names;
     rules.iter().any(|r| match r["kind"].as_str() {
         Some("all" | "builtIn") => true,
         Some("external") => inputs.iter().any(|e| e["kind"] != "builtIn"),
@@ -501,6 +498,10 @@ impl Screen {
             let failures: Vec<(u64, String, String)> = list.iter().map(|f| (f["node"].as_u64().unwrap_or(0), f["name"].as_str().unwrap_or_default().into(), f["reason"].as_str().unwrap_or_default().into())).collect();
             if failures != self.failures {
                 self.failures = failures;
+                // The cursor on a button that went is on the last one left.
+                if let Some(Stop::Tool(t)) = self.stop {
+                    self.stop = Some(Stop::Tool(t.min(self.tools().len() - 1)));
+                }
                 changed = true;
             }
         }
@@ -569,6 +570,17 @@ impl Screen {
             Some(Entry::Row(_)) => 3 + self.buses.len(),
             _ => 1,
         }
+    }
+
+    /// The plugins that are not on this device: each one's name and reason.
+    pub fn missing(&self) -> Vec<(String, String)> {
+        self.failures.iter().filter(|f| crate::library::missing::absent(&f.2)).map(|f| (f.1.clone(), f.2.clone())).collect()
+    }
+
+    /// The buttons under the list.
+    fn tools(&self) -> &'static [Tool] {
+        let missing = self.failures.iter().any(|f| crate::library::missing::absent(&f.2));
+        TOOLS.get(..TOOLS.len() - usize::from(!missing)).unwrap_or(&TOOLS)
     }
 
     /// The failure that is shown, as the JUCE view's message line says it.
@@ -715,7 +727,7 @@ impl Screen {
         };
         update(
             &self.tools,
-            TOOLS
+            self.tools()
                 .iter()
                 .enumerate()
                 .map(|(i, t)| ToolData {
@@ -751,7 +763,7 @@ impl Screen {
         for i in 0..self.entries.len() {
             stops.extend((0..self.cells(i)).map(|c| Stop::Cell(i, c)));
         }
-        stops.extend((0..TOOLS.len()).map(Stop::Tool));
+        stops.extend((0..self.tools().len()).map(Stop::Tool));
         let at = match self.stop {
             Some(s) => stops.iter().position(|x| *x == s)? as i64,
             None => return stops.get(self.first_row_stop(&stops)).copied(),
@@ -771,7 +783,7 @@ impl Screen {
         match self.stop {
             None => self.stop = self.dial(0),
             Some(Stop::Cell(r, c)) => self.stop = Some(Stop::Cell(r, (c as i64 + by).clamp(0, self.cells(r) as i64 - 1) as usize)),
-            Some(Stop::Tool(t)) => self.stop = Some(Stop::Tool((t as i64 + by).clamp(0, TOOLS.len() as i64 - 1) as usize)),
+            Some(Stop::Tool(t)) => self.stop = Some(Stop::Tool((t as i64 + by).clamp(0, self.tools().len() as i64 - 1) as usize)),
         }
     }
 
@@ -793,7 +805,7 @@ impl Screen {
                 if by < 0 && rows > 0 {
                     self.stop = Some(Stop::Cell(rows as usize - 1, 0));
                 } else {
-                    self.stop = Some(Stop::Tool((t as i64 + by).clamp(0, TOOLS.len() as i64 - 1) as usize));
+                    self.stop = Some(Stop::Tool((t as i64 + by).clamp(0, self.tools().len() as i64 - 1) as usize));
                 }
             }
         }
@@ -801,7 +813,7 @@ impl Screen {
 
     /// The first cell of the first (-1) or last (1) row, or the last button.
     fn end(&mut self, by: i64) {
-        self.stop = if by < 0 { (!self.entries.is_empty()).then_some(Stop::Cell(0, 0)) } else { Some(Stop::Tool(TOOLS.len() - 1)) };
+        self.stop = if by < 0 { (!self.entries.is_empty()).then_some(Stop::Cell(0, 0)) } else { Some(Stop::Tool(self.tools().len() - 1)) };
     }
 
     /// The cursor is on the first cell of the first row: moving up leaves for the top bar's actions.
@@ -853,7 +865,7 @@ impl Screen {
     }
 
     fn press_tool(&mut self, t: usize) -> Outcome {
-        match TOOLS.get(t) {
+        match self.tools().get(t) {
             Some(Tool::AddPart) => self.add(false),
             Some(Tool::AddBus) => self.add(true),
             Some(Tool::Page(p)) => return Outcome::Page(*p),
@@ -1198,6 +1210,23 @@ mod tests {
         assert!(devices_found(&rule(json!({"kind": "network", "pattern": "lan"})), &[json!({"kind": "network", "name": "LAN"})]));
         assert!(!devices_found(&rule(json!({"kind": "network", "pattern": "x"})), &[json!({"kind": "network", "name": "LAN"})]));
         assert!(!devices_found(&rule(json!({"kind": "unknown"})), &usb));
+    }
+
+    // The name rules are the engine's (piano.rs `rule_names`): contains by default, a regex tried, ASCII case only.
+    #[test]
+    fn devices_found_names_a_device_as_the_engine_does() {
+        let usb = [json!({"kind": "usb", "name": "Clavier ÉTÉ", "port": 0})];
+        let found = |pattern: &str, matching: Option<&str>| {
+            let mut rule = json!({"kind": "usbNamed", "pattern": pattern});
+            if let Some(m) = matching {
+                rule["match"] = json!(m);
+            }
+            devices_found(&json!([rule]), &usb)
+        };
+        assert!(found("clavier", None), "no match given: a part of the name");
+        assert!(!found("clavier", Some("equals")));
+        assert!(found("^clav", Some("regex")) && !found("^nano", Some("regex")), "a regex is tried");
+        assert!(!found("été", Some("contains")), "é is not É");
     }
 
     #[test]

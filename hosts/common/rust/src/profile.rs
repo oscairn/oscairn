@@ -367,15 +367,10 @@ impl Profile {
             p.always_available = ["oscairn.performance", "oscairn.library"].into_iter().filter(|app| p.offers(app)).map(String::from).collect();
         }
         if p.memory_classes() {
-            // RFC 0024: the OS, the floor and the always-available apps' reservations must fit its memory.
-            let need = i64::from(p.compute.os_memory)
-                + i64::from(p.compute.performance_memory)
-                + p.always_available.iter().map(|app| i64::from(app_memory(app))).sum::<i64>();
+            // RFC 0024: the OS and the floor must fit its memory (set_up_session adds what the apps' manifests reserve).
+            let need = i64::from(p.compute.os_memory) + i64::from(p.compute.performance_memory);
             if need > i64::from(p.compute.memory) {
-                return Err(format!(
-                    "profile: osMemory, performanceMemory and the always-available apps' reservations ({need} MiB) exceed memory ({} MiB)",
-                    p.compute.memory
-                ));
+                return Err(format!("profile: osMemory and performanceMemory ({need} MiB) exceed memory ({} MiB)", p.compute.memory));
             }
         }
         if let Some(v) = present(&root, "repositories") {
@@ -458,18 +453,6 @@ impl Profile {
 /// Numbers as a list separated by commas.
 pub(crate) fn join<'a>(list: impl IntoIterator<Item = &'a i32>) -> String {
     list.into_iter().map(i32::to_string).collect::<Vec<_>>().join(",")
-}
-
-/// The memory Oscairn's own apps reserve, in MiB; 0 for any other.
-// shortcut: RFC 0025's illustrative figures, not measured; measure each app on each profile and read them from manifests (step 8).
-pub fn app_memory(app: &str) -> i32 {
-    match app {
-        "oscairn.performance" => 150,
-        "oscairn.library" => 120,
-        "oscairn.setlist" => 60,
-        "oscairn.recordings" => 100,
-        _ => 0,
-    }
 }
 
 fn compute(v: &Value) -> Result<Compute, String> {

@@ -2,7 +2,7 @@
 //! A plugin node in a worker (WorkerHost.cpp's WorkerHost): its shared block, its description, and its control requests;
 //! the recovery record a restart gives back. Its audio path is audio.rs's.
 use super::audio::Audio;
-use super::{expect, lock, os, read_pod, record, Engine, Error, Held, Process, R};
+use super::{expect, lock, os, pool, read_pod, record, Engine, Error, Held, Process, R};
 use crate::bindings::oscairn_worker_shared as Shared;
 use crate::worker::sys;
 use crate::worker::wire::{self, Reader, Writer};
@@ -56,7 +56,7 @@ pub(super) struct NodeCtl {
     declared: Option<Option<oscairn_memory_t>>, // what it declared at its last activation, as far as known
     grown: u32,                                 // sound contexts prepared since then, each costing its declared context bytes (RFC 0025)
     params: Vec<Param>,
-    params_blob: Vec<u8>,        // the parameters as the worker last described them, for the face
+    params_blob: Vec<u8>,        // the parameters as the worker last described them (after a rescan the declared editor too), for the face
     window_title: Vec<u8>,       // the window the engine last opened, for a restarted worker
     active_outputs: Option<u64>, // the output ports the engine last said it takes sound from, for a restarted worker
     record: PathBuf,             // recovery record: state or snapshot
@@ -86,6 +86,7 @@ pub(crate) struct Node {
     proc_: AtomicPtr<Process>,
     engine: Arc<Engine>,
     root: bool,
+    member: pool::Member,       // its placement group, there while a plugin of it is
     pub(super) node: AtomicU32, // the worker's index for this node; written under control
     pub(super) description: Vec<u8>,
     id: Vec<u8>,
@@ -123,7 +124,6 @@ pub(crate) struct Node {
     unreported: AtomicBool,               // the worker's host cannot tell (an LV2 plugin's)
     pub(super) requested: AtomicU32,
     pub(super) requested_at: AtomicI64,
-    pub(super) too_slow: AtomicBool,
     pub(super) busy: AtomicBool,
     // Blocks past the allowance: played late, or silenced (also those silenced at once while the worker was still busy,
     // which busy_blocks counts apart); panics sent right after a block not rendered (missed).
@@ -209,7 +209,7 @@ fn sum_channels(ports: &[u32]) -> R<u32> {
 impl Node {
     /// Attaches a node the worker just described (index, description), of the engine a plugin loaded (root) or one an effect
     /// context was made from. Under process control.
-    pub(super) fn attach(worker: Arc<Process>, mut r: Reader, engine: Arc<Engine>, root: bool) -> R<Box<Node>> {
+    pub(super) fn attach(worker: Arc<Process>, mut r: Reader, engine: Arc<Engine>, root: bool, member: pool::Member) -> R<Box<Node>> {
         let node = r.u32()?;
         let at = r.at;
         let _path = r.raw()?;
@@ -245,7 +245,7 @@ impl Node {
         let sysex_in = r.u8()? != 0;
         let sysex_out = r.u8()? != 0;
         let wants = r.u8()?;
-        let description = r.data[at..r.at].to_vec();
+        let description = r.data[at..].to_vec(); // with the editor it declares, for the face
 
         // Shared block, sized for the ports and maximum block, handed over as a descriptor. Room for large blocks, a multiple
         // of the plugin's maximum, so the worker's host splits them exactly as an in-engine host would.
@@ -296,6 +296,7 @@ impl Node {
             owner: UnsafeCell::new(worker),
             engine,
             root,
+            member,
             node: AtomicU32::new(node),
             description,
             id,
@@ -347,7 +348,6 @@ impl Node {
             unreported: AtomicBool::new(false),
             requested: AtomicU32::new(0),
             requested_at: AtomicI64::new(0),
-            too_slow: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             late: AtomicU64::new(0),
             silent: AtomicU64::new(0),
@@ -446,9 +446,6 @@ impl Node {
     }
     pub(super) fn busy(&self) -> bool {
         self.busy.load(SeqCst)
-    }
-    pub(super) fn last_block_microseconds(&self) -> f64 {
-        f64::from_bits(self.shared().lastMicroseconds.load(Relaxed)) // the worker's word, for blame only
     }
 
     /// The control lock of the worker this node is in. A node may move to a worker of its own while its worker restarts
@@ -679,25 +676,26 @@ impl Node {
         self.proc_.store(Arc::as_ptr(to).cast_mut(), Release);
         to.adopt(self);
     }
-    /// The supervisor's per-node checks: a worker marked as crashing, a block left unanswered past the hang limit, or too
-    /// many late ones in a row.
-    pub(super) fn trouble(&self, now: i64, p: &Process) -> String {
+    /// When it was last handed a block (steady ns; 0 none yet), each one handed only once the one before it was done.
+    pub(super) fn handed_at(&self) -> i64 {
+        self.requested_at.load(Acquire)
+    }
+    /// The supervisor's per-node checks: a worker marked as crashing, or a block left unanswered past the hang limit with
+    /// the worker making no progress: `progress`, when a node of it was last handed a block. Blocks finished late are
+    /// load, for the guard to shed, never a restart (RFC 0045 step 5).
+    pub(super) fn trouble(&self, now: i64, progress: i64, p: &Process) -> String {
         let signal = self.shared().crashed.load(SeqCst);
         if signal != 0 {
             return format!("Plugin worker crashed (signal {signal})");
         }
-        let since = self.requested_at.load(Acquire);
+        let since = self.handed_at();
         let waiting = self.shared().done.load(Acquire) != self.requested.load(Acquire);
-        if waiting && since != 0 && now - since > p.hang_limit_ns {
+        if waiting && since != 0 && now - progress.max(since) > p.hang_limit_ns {
             return format!("Plugin hung: a block was not finished within {} ms", p.hang_limit_ns / 1_000_000);
-        }
-        if self.too_slow.load(Acquire) {
-            return format!("Plugin too slow: {} blocks in a row missed their deadline", p.miss_limit.load(SeqCst));
         }
         String::new()
     }
     pub(super) fn recovered(&self) {
-        self.too_slow.store(false, SeqCst);
         self.requested_at.store(0, SeqCst);
     }
 
@@ -759,7 +757,8 @@ impl Node {
         // An info rescan (names, flags, hints) keeps the parameters and their order, which the shared block's values and the
         // index rely on. Under control: a restart reads the flags. shortcut: other changes are ignored until the plugin is
         // loaded again; a restarted worker's own info shows only after its next rescan.
-        let Ok((fresh, blob)) = read_parameters(&mut r) else { return };
+        let Ok((fresh, mut blob)) = read_parameters(&mut r) else { return };
+        blob.extend_from_slice(&r.data[r.at..]); // the editor it declares, for the face
         let Ok(_lock) = self.control_for() else { return };
         let c = self.ctl();
         if fresh.len() != c.params.len() || fresh.iter().zip(&c.params).any(|(a, b)| a.id != b.id) {
@@ -846,7 +845,7 @@ impl Node {
         p.ctl().making = Arc::as_ptr(&self.engine);
         let made = (|| {
             let r = self.ask(&self.header(wire::CREATE_EFFECT_CONTEXT))?;
-            let context = Node::attach(self.owner().clone(), r, self.engine.clone(), false)?;
+            let context = Node::attach(self.owner().clone(), r, self.engine.clone(), false, self.member.clone())?;
             p.fit_limit(false)?;
             Ok(context)
         })();

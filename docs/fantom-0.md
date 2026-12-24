@@ -423,22 +423,17 @@ stay off the repository.
   [RFC 0024](rfcs/0024-device-profiles.md)). It declares the i.MX8M Mini (four cores, one for
   audio, 992 MiB, what the kernel sees), a 1280 × 720 touch screen, 48 kHz at 128-frame blocks, instrument
   reliability, the Performance, Groovebox, Library and Setlist apps, and its panel (below).
-  Memory classes ([RFC 0025](rfcs/0025-resource-budgets.md)): `osMemory` 250 MiB and
+  Memory classes ([RFC 0025](rfcs/0025-resource-budgets.md)): `osMemory` 410 MiB and
   `performanceMemory` 300 MiB, so plugin instances kept loaded for the next change are let go by
-  memory, not only past 32 (RFC 0045's resident instances). The arithmetic, from the unit: of the
-  992 MiB the kernel sees, `free -m` gives 952, so 40 are never ours; the engine's own resident
-  memory, about 133 MB with ST Final open, is counted nowhere else (the budget counts the app's own
-  process and each plugin instance), so it goes in `osMemory`; of it 45 MB were the capture
-  buffer's two minutes (RFC 0020), locked, which the budget also counts as committed: the profile's
-  `captureSeconds` makes it 30 seconds, what Capture saves, 11.5 MB (2026-11-14, not yet measured on
-  the unit); the remaining 77 MiB are for the
-  kernel's caches, Weston, Xwayland and the other daemons beyond the headroom the app's reservations
-  already hold (the Performance and Library apps, always available, reserve 150 and 120 MiB at
-  their placeholders while the whole app measured 38 MB). With the margin (5 %, 50 MiB) and the
-  app's own memory at start (about 40 MB), plugin instances, in use and kept warm, get about
-  380 MiB. ST Final's workers held about 347 MB (480 MB with the engine) when swap filled to 240
-  of 256 MB, so it fits with about 35 MiB to keep anything warm, and a change between it and
-  another Performance of more than about 35 MiB is a cut (both cannot ring together). Since 2026-11-14 the
+  memory, not only past 32 (RFC 0045's resident instances). The UI's own apps reserve nothing: they
+  run inside its process, whose memory it says itself (`memory.shell`, 19 MB). Until 2026-12-22
+  Performance and Library held 270 MiB of placeholders here, which also covered for an `osMemory`
+  (250) under what the system holds. `osMemory` is now worked out from the unit's figures of
+  2026-11-16: with an empty Performance the kernel had 532 MiB available and three workers held 20,
+  so plugins can have 552 of the 992 MiB. The other 440 are the system, the engine, the shell
+  (18), the workers' code (1) and the 30-second capture buffer (11), and the last three are counted
+  apart: 410. With the margin (5 %, 50 MiB), plugin instances, in use and kept warm, get about
+  500 MiB, where they had about 390. Not yet run on the unit with this figure. Since 2026-11-14 the
   profile also names `availableMemory` 200 MiB: whatever the books say, instances kept warm are let
   go, oldest and largest first, while MemAvailable is below it, and before a Performance loads
   (RFC 0045); an idle one's worker uses next to no CPU. The 200 is a guess above the 172 MB at which
@@ -446,7 +441,7 @@ stay off the repository.
   last played (`oscairn.memory`), its package's estimate, or 8 MiB and its binary, no longer at 32 MiB
   (RFC 0025's memory guess): the 13-plugin Performance estimated at 370 MB and refused would count
   each such plugin at about 8 MiB plus its code. The UI's
-  room is the app's reservations' headroom and those 77 MiB: estimated, not measured on the unit,
+  room to grow past what it said when it connected is the margin: not measured on the unit,
   and only in effect when the app sets the budget (an engine started with `--engine-only` has none,
   so it keeps instances warm by count). To check on the unit: `free -m` and swap use with ST Final
   open and after switching to and from it, and `oscairn-engine-timing`'s instances.
@@ -1384,6 +1379,8 @@ controls' names are as sure as the rest of the map; what each does on the unit i
 | EXIT | `exit` | drops the cursors; with none, goes back as the shell's Back does |
 | DEC and INC | `dec`, `inc` | step one back and forward (`step`): on the Setlist the bank before or after; elsewhere they move the cursor one back and forward |
 | CURSOR UP and DOWN | `cursorUp`, `cursorDown` | move it one back and forward |
+| The numbered buttons 1 to 16 | `tone1` to `tone16` | on any screen, open that slot of the bank shown in the open setlist ([quick access](rust-ui.md#quick-access)) |
+| BANK | `bank` | the next numbered button is a bank's, and shows it |
 
 E2 to E5 have no `navigate`: on Play and the editors they play the page's parameters as before.
 With one list on screen both E1 and E6 move it. The VALUE dial has no push of its own on the

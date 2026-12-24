@@ -41,6 +41,7 @@ pub const GRAPH_INPUT: u32 = 0xFFFF_FFFE;
 pub const GRAPH_OUTPUT: u32 = 0xFFFF_FFFF;
 pub const MAX_AUDIO_CHANNELS: u32 = 256; // Graph::maxAudioChannels
 pub const LIVE_GAINS: usize = 256; // Graph::liveGains
+pub const GAIN_MUTE: u32 = 0x100; // Graph::gainMute
 const RING_OUT_CHANNELS: u32 = 4;
 const NOTE_END_QUIET: f64 = 2.0; // Graph::noteEndQuiet, seconds
 const MIXING_RESERVE: f32 = 0.15; // worker::mixingReserve
@@ -136,7 +137,8 @@ pub fn curve_shape(kind: u8, low: f64, high: f64, exponent: f64, points: &[f64],
     }
 }
 /// Graph::ControlTarget: a parameter a lane's control reaches, the curves on the way, the control's value when the
-/// path was made (a modulating event's origin), and whether it reaches the parameter as modulation.
+/// path was made (a modulating event's origin), and whether it reaches the parameter as modulation. With GRAPH_OUTPUT as
+/// its target it reaches a live gain: `param` is the slot, with GAIN_MUTE its mute (from a half up).
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct ControlTarget {
     pub target: u32,
@@ -296,6 +298,7 @@ struct Exchange {
     // one-block ramp; LIVE_JUMP; else a ramp over that many frames from live_ramp_from).
     live: [AtomicU64; LIVE_GAINS],
     live_ramp_from: [AtomicU32; LIVE_GAINS], // see Graph::ramp_live_gain
+    live_playing: [AtomicU32; LIVE_GAINS], // where the lanes that move a gain have it, written by the audio thread
     // Graph::queued_: parameter values and modulation for the next block, one producer (the control thread), one consumer.
     queued: [[AtomicU64; 3]; QUEUED_PARAMETERS], // node, param (bit 32: a modulation), the value's or amount's bits
     queue_head: AtomicUsize,
@@ -398,6 +401,7 @@ pub struct GraphAudio {
     live_from: [f32; LIVE_GAINS],
     live_to: [f32; LIVE_GAINS],
     live_remaining: [u32; LIVE_GAINS], // frames left in a ramp over several blocks
+    live_set: [f32; LIVE_GAINS], // as set_live_gain gave them, a muted one negative
     free_beats: f64,
     watch: TransportWatch,
     next_note_id: u32,
@@ -461,6 +465,7 @@ impl Graph {
             tail: AtomicUsize::new(0),
             live: std::array::from_fn(|_| AtomicU64::new(live_word(1.0, LIVE_TAKEN))),
             live_ramp_from: std::array::from_fn(|_| AtomicU32::new(1f32.to_bits())),
+            live_playing: std::array::from_fn(|_| AtomicU32::new(1f32.to_bits())),
             queued: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
             queue_head: AtomicUsize::new(0),
             queue_tail: AtomicUsize::new(0),
@@ -484,6 +489,7 @@ impl Graph {
             live_from: [1.0; LIVE_GAINS],
             live_to: [1.0; LIVE_GAINS],
             live_remaining: [0; LIVE_GAINS],
+            live_set: [1.0; LIVE_GAINS],
             free_beats: 0.0,
             watch: TransportWatch::default(),
             next_note_id: 0,
@@ -1125,10 +1131,21 @@ impl Graph {
     /// own node; staged.
     pub fn set_control_targets(&mut self, mut targets: ControlTargets) {
         targets.retain(|from, list| {
-            list.retain(|t| self.hosts.contains_key(&t.target) && t.target != from.0 && !t.path.is_empty());
+            list.retain(|t| (self.hosts.contains_key(&t.target) || t.target == GRAPH_OUTPUT) && t.target != from.0 && !t.path.is_empty());
             self.hosts.contains_key(&from.0) && !list.is_empty()
         });
+        let (was, live) = (self.lane_slots(), self.live_gains());
         self.control_targets = targets;
+        // A gain a lane starts to move is where it is until its first block.
+        for slot in self.lane_slots().difference(&was) {
+            if let (Some(p), Some(v)) = (self.exchange.live_playing.get(*slot), live.get(*slot)) {
+                p.store(v.to_bits(), Relaxed);
+            }
+        }
+    }
+    /// The live gains the staged control targets move.
+    fn lane_slots(&self) -> std::collections::BTreeSet<usize> {
+        self.control_targets.values().flatten().filter(|t| t.target == GRAPH_OUTPUT).map(|t| (t.param & 0xff) as usize).collect()
     }
     pub fn control_targets(&self) -> &ControlTargets {
         &self.control_targets
@@ -1170,7 +1187,8 @@ impl Graph {
         self.removed.len()
     }
 
-    /// Graph::setLiveGain: slot 1 to 255's gain, from the next block; `ramp` false starts it there.
+    /// Graph::setLiveGain: slot 1 to 255's gain, from the next block; `ramp` false starts it there. A muted fader's is its
+    /// level negative (silent), so a lane that lifts the mute knows the level.
     pub fn set_live_gain(&self, slot: u32, gain: f32, ramp: bool) {
         if slot == 0 || slot as usize >= LIVE_GAINS {
             return;
@@ -1197,6 +1215,11 @@ impl Graph {
             let next = |was: u64| Some(live_word(target, if keep_jump && (was >> 32) as u32 == LIVE_JUMP { LIVE_JUMP } else { code }));
             let _ = w.fetch_update(Release, Relaxed, next); // always Some: never refused
         }
+    }
+
+    /// Graph::liveGainPlaying: a live gain as set, or one a lane moves where the lane has it.
+    pub fn live_gain_playing(&self, slot: u8) -> f32 {
+        self.live_gains().get(usize::from(slot)).copied().unwrap_or(1.0)
     }
 
     /// Graph::service: the plans let go freed, each plugin's main-thread work, those taken out but still playing too.
@@ -1243,9 +1266,13 @@ impl Graph {
         self.next_id = self.next_id.max(next.next_id);
     }
 
-    /// The live gains' targets (Graph::liveGain for each slot), as the route edits freeze them.
+    /// The live gains as the route edits freeze them: their targets, and one a lane moves where the lane has it.
     fn live_gains(&self) -> [f32; LIVE_GAINS] {
-        std::array::from_fn(|i| self.exchange.live.get(i).map_or(1.0, |w| live_target(w.load(Relaxed))))
+        let (x, lanes) = (&*self.exchange, self.lane_slots());
+        std::array::from_fn(|i| {
+            let playing = x.live_playing.get(i).filter(|_| lanes.contains(&i)).map(|p| f32::from_bits(p.load(Relaxed)));
+            playing.or_else(|| x.live.get(i).map(|w| live_target(w.load(Relaxed)))).unwrap_or(1.0).max(0.0)
+        })
     }
 
     /// Graph::carryOver: each of `ids` taken from `current` as it is (its plugin, counters and meters), retiring, with
@@ -2229,6 +2256,16 @@ impl GraphAudio {
         self.live_from[slot as usize]
     }
 
+    /// Graph::liveGainCurve: a slot a lane moves, sample by sample over the last block; None: linear from live_gain_from to
+    /// live_gain_to.
+    pub fn live_gain_curve(&self, slot: u8) -> Option<&[f32]> {
+        if self.current.is_null() {
+            return None;
+        }
+        // SAFETY: the plan playing, this thread's, its block done.
+        unsafe { &*(*self.current).audio }.lanes.curve(slot)
+    }
+
     /// Graph::liveGainTo: the live gain slot's value at the end of the current block.
     pub fn live_gain_to(&self, slot: u8) -> f32 {
         self.live_to[slot as usize]
@@ -2328,6 +2365,10 @@ impl GraphAudio {
                 }
             }
             let (ramp, to) = ((w >> 32) as u32, live_target(w));
+            if let Some(set) = self.live_set.get_mut(i) {
+                *set = to;
+            }
+            let to = if to.is_sign_negative() { 0.0 } else { to };
             if ramp == LIVE_JUMP {
                 (*from, *at, *left) = (to, to, 0);
                 continue;
@@ -2429,13 +2470,25 @@ impl GraphAudio {
             worth: 30.0,
             live_from: self.live_from.as_ptr(),
             live_to: self.live_to.as_ptr(),
+            live_set: self.live_set.as_ptr(),
             next_id: &mut self.next_note_id,
             drops: self.exchange.drops.as_ptr(),
             midi: self.midi.as_mut_ptr(),
             midi_count: &mut self.midi_count,
         };
         // SAFETY: the plan playing, this thread's; the block's arrays and the calls' context alive for the call.
-        unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) }
+        let ok = unsafe { crate::rust_core_run_block((*self.current).run, &block, &plugins) };
+        // Each gain a lane moves, where it left it: the next block starts there, and a route edit freezes it.
+        let (mut index, mut gain) = (0, 0f32);
+        loop {
+            // SAFETY: the plan playing, its block done; a local to write.
+            let slot = unsafe { crate::rust_core_audio_lane_gain((*self.current).audio, index, &mut gain) } as usize;
+            let (true, Some(to), Some(playing)) = (slot != 0, self.live_to.get_mut(slot), self.exchange.live_playing.get(slot)) else { break };
+            *to = gain;
+            playing.store(gain.to_bits(), Relaxed);
+            index += 1;
+        }
+        ok
     }
 }
 

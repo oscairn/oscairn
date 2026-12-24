@@ -6,11 +6,12 @@ use super::packages_read::{parts_json, withdrawn_json};
 use super::packages_uninstall::signer_json;
 use super::{array, boolean, fields, integer, invalid, join, string, Failure, Result, PERMISSION_NAMES};
 use crate::json::{quote, Value};
-use crate::session::{AppConsent, FindItemError, InstallError, ItemDependency, ModelsFor, PackageJobError, Session, Signer};
+use crate::files::repository::plugin_token;
+use crate::session::{AppConsent, FindItemError, InstallError, ItemDependency, Lookup, ModelsFor, PackageJobError, Session, Signer, WantedPlugin, MAX_WANTED};
 use std::collections::BTreeMap;
 
-fn optional_of(v: &Value) -> Result<Option<Vec<String>>> {
-    let Some(o) = v.member("optional") else { return Ok(None) };
+fn strings_of(v: &Value, name: &str) -> Result<Option<Vec<String>>> {
+    let Some(o) = v.member(name) else { return Ok(None) };
     let mut out = Vec::new();
     for t in array(Some(o), 4096, 0)? {
         out.push(string(Some(t))?.to_owned());
@@ -76,7 +77,7 @@ pub(super) fn item_refs_json(list: &[ItemDependency]) -> String {
 }
 
 pub(super) fn library_install(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "optional", "grant"])?;
+    fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "optional", "grant", "programs"])?;
     let file = string(p.member("file"))?;
     let mut chosen = Vec::new();
     if let Some(items) = p.member("items") {
@@ -87,9 +88,10 @@ pub(super) fn library_install(session: &mut Session, p: &Value) -> Result<String
     let grant = grant_of(p)?;
     let as_library = p.member("asLibrary").is_some() && boolean(p.member("asLibrary"))?;
     let accept_unsigned = p.member("acceptUnsignedCode").is_some() && boolean(p.member("acceptUnsignedCode"))?;
-    let optional = optional_of(p)?;
+    let optional = strings_of(p, "optional")?;
+    let programs = strings_of(p, "programs")?;
     session.confirm_apps(grant);
-    let result = session.install_archive(file, as_library, &chosen, accept_unsigned, optional.as_deref());
+    let result = session.install_archive_choice(file, as_library, &chosen, programs.as_deref(), accept_unsigned, optional.as_deref());
     session.confirm_apps(BTreeMap::new());
     match result {
         Ok(r) => {
@@ -162,8 +164,77 @@ pub(super) fn packages_find_item(session: &mut Session, p: &Value) -> Result<Str
     Ok(format!("{{\"matches\":{}}}", join(&out)))
 }
 
+/// A list of plugin versions `{format, id, version, sha256}`, the digest optional unless `digests`.
+fn plugins_of(v: &Value, digests: bool) -> Result<Vec<WantedPlugin>> {
+    let mut out = Vec::new();
+    for x in array(Some(v), MAX_WANTED, 0)? {
+        fields(x, &["format", "id", "version", "sha256"])?;
+        let one = |name: &str| string(x.member(name)).map(str::to_owned);
+        let sha256 = if digests || x.member("sha256").is_some() { one("sha256")? } else { String::new() };
+        let w = WantedPlugin { format: one("format")?, id: one("id")?, version: one("version")?, sha256 };
+        let digest = w.sha256.len() == 64 && w.sha256.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+        if !matches!(w.format.as_str(), "clap" | "lv2") || !plugin_token(&w.id) || !plugin_token(&w.version) || !(digest || (w.sha256.is_empty() && !digests)) {
+            return Err(invalid("a plugin is {format: clap or lv2, id, version, sha256}, its sha256 64 lowercase hex digits"));
+        }
+        out.push(w);
+    }
+    Ok(out)
+}
+
+pub(super) fn packages_lookup(session: &mut Session, p: &Value) -> Result<String> {
+    fields(p, &["plugins", "refresh"])?;
+    let plugins = p.member("plugins").map(|v| plugins_of(v, false)).transpose()?;
+    let refresh = p.member("refresh").is_some() && boolean(p.member("refresh"))?;
+    map_job_result(session.lookup_plugins(plugins, refresh))
+}
+
+fn lookup_json(l: &Lookup) -> String {
+    let plugins: Vec<String> = l
+        .plugins
+        .iter()
+        .map(|f| {
+            let candidates: Vec<String> = f
+                .candidates
+                .iter()
+                .map(|c| {
+                    format!(
+                        r#"{{"repository":{},"repositoryName":{},"package":{},"version":{},"yanked":{},"publisher":{},"publisherKey":{},"size":{},"installed":{},"checked":{}}}"#,
+                        quote(&c.repository),
+                        quote(&c.repository_name),
+                        quote(&c.package),
+                        quote(&c.version),
+                        quote(&c.yanked),
+                        quote(&c.publisher),
+                        quote(&c.publisher_key),
+                        c.size,
+                        c.installed,
+                        quote(c.checked)
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"format":{},"id":{},"version":{},"sha256":{},"status":{},"reason":{},"detail":{},"candidates":{}}}"#,
+                quote(&f.plugin.format),
+                quote(&f.plugin.id),
+                quote(&f.plugin.version),
+                quote(&f.plugin.sha256),
+                quote(f.status),
+                quote(f.reason),
+                quote(&f.detail),
+                join(&candidates)
+            )
+        })
+        .collect();
+    let repositories: Vec<String> = l
+        .repositories
+        .iter()
+        .map(|r| format!(r#"{{"address":{},"name":{},"read":{},"serial":{},"error":{}}}"#, quote(&r.address), quote(&r.name), r.read, r.serial, quote(&r.error)))
+        .collect();
+    format!(r#","lookup":{{"plugins":{},"repositories":{}}}"#, join(&plugins), join(&repositories))
+}
+
 pub(super) fn packages_install(session: &mut Session, p: &Value) -> Result<String> {
-    fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "optional", "grant"])?;
+    fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "optional", "grant", "locked"])?;
     let source = string(p.member("source"))?;
     let grant = grant_of(p)?;
     let id = string(p.member("id"))?;
@@ -173,9 +244,13 @@ pub(super) fn packages_install(session: &mut Session, p: &Value) -> Result<Strin
     };
     let accept_unsigned = p.member("acceptUnsignedCode").is_some() && boolean(p.member("acceptUnsignedCode"))?;
     let replace = p.member("replace").is_some() && boolean(p.member("replace"))?;
-    let optional = optional_of(p)?;
+    let optional = strings_of(p, "optional")?;
+    let locked = match p.member("locked") {
+        Some(v) => plugins_of(v, true)?,
+        None => Vec::new(),
+    };
     session.confirm_apps(grant);
-    let result = session.install_from_repository(source, id, version, accept_unsigned, replace, optional.as_deref());
+    let result = session.install_from_repository(source, id, version, accept_unsigned, replace, optional.as_deref(), &locked);
     session.confirm_apps(BTreeMap::new());
     map_job_result(result)
 }
@@ -256,7 +331,7 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
     let mf = models_for_json(j.installed.models_for.as_ref());
     let progress = j.progress.map_or_else(String::new, |(here, total)| format!(r#","progress":{{"downloaded":{here},"total":{total}}}"#));
     Ok(format!(
-        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{mf}}}{progress}}}"#,
+        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{mf}}}{progress}{}}}"#,
         j.id,
         quote(&j.state),
         quote(&j.error),
@@ -274,6 +349,7 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
         join(&notes),
         code_json(&j.installed.code),
         join(&dependencies),
+        j.lookup.as_ref().map(lookup_json).unwrap_or_default(),
     ))
 }
 

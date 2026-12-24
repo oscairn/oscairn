@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Home (RFC 0030): a tile per app, as the JUCE Launcher lays them out on a device's screen
-// (Launcher.cpp: columns of about 200 pixels, 120 tall, the least gap), the cursor a border.
+// (Launcher.cpp: columns of about 200 pixels, 120 tall, the least gap), the cursor a border. Small tiles and a list are
+// the other two ways to show them (issue #359).
 
 import { Theme, Section, Cursor } from "theme.slint";
 import { ScrollBar } from "part.slint";
@@ -8,43 +9,53 @@ import { ScrollBar } from "part.slint";
 export struct TileData {
     name: string,
     line: string,
+    // An index into the icons below; -1: `image`, an installed app's own.
     icon: int,
+    image: image,
     cursor: bool,
+    // Picked up: it moves with the cursor.
+    held: bool,
+    // It cannot be opened, or did not start the last time: marked, never in alarm; choosing it says why.
+    fault: bool,
 }
 
 // What Home shows, set by shell.rs.
 export global HomeState {
     in property <[TileData]> tiles;
-    // How many tiles there are, and where the view starts (the shared scroll bar; 0: no bar), how many fit (set
-    // by Home's height, this screen's `rows-fit`). A tap or a finger drag on the bar asks for the view at `first`.
+    // 0: large tiles, 1: small tiles, 2: a list.
+    in property <int> mode;
+    // How many tiles there are, for the shared scroll bar.
     in property <int> total;
-    // The view's offset in thousandths of a row of tiles (scrolling is continuous), and its height in the same: set by this screen.
+    // The view's offset in thousandths of a row of tiles (scrolling is continuous).
     in property <int> offset;
-    in-out property <int> rows-view: 1000;
-    in-out property <int> per-view: 65536;
     callback scrolled(int); // the view's offset, in thousandths of a row
     callback tapped(int);
 }
 
 export component Home inherits Rectangle {
     clip: true;
-    out property <int> columns: clamp(floor((self.width - 2 * Theme.margin) / 200px), 1, max(1, HomeState.tiles.length));
+    property <bool> small: HomeState.mode == 1;
+    property <bool> list: HomeState.mode == 2;
+    out property <int> columns: root.list ? 1 : clamp(floor((self.width - 2 * Theme.margin) / (root.small ? 130px : 200px)), 1, max(1, HomeState.tiles.length));
     // The grid is taller than the view when more tiles fit than the window: the shared scroll bar shows, and the
     // tiles leave its lane clear (a touch only; the dial and cursor keep the cursor's row on a shown one).
     property <int> rows-fit: max(1, floor((self.height - 2 * Theme.margin + root.gap) / (root.tile-height + root.gap)));
     property <int> total-rows: ceil(HomeState.total / root.columns);
     property <length> view-h: max(0px, self.height - 2 * Theme.margin);
-    property <int> view: round((root.view-h + root.gap) / (root.tile-height + root.gap) * 1000);
+    // The view's height in thousandths of a row, and the tiles it holds: what shell.rs scrolls by.
+    out property <int> view: round((root.view-h + root.gap) / (root.tile-height + root.gap) * 1000);
     property <bool> long: root.total-rows * 1000 > root.view;
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
-    // The tiles a view holds (rows that fit, times the columns), for the shared scroll bar, set by this height.
+    out property <int> per-view: root.rows-fit * root.columns;
     property <length> tile-width: (self.width - 2 * Theme.margin - root.lane - (columns - 1) * gap) / columns;
     // Launcher.cpp's tile: about 200 wide, 120 tall, an icon chip 48 square with its 24 glyph, a 18 line under the name.
     // The paddings grow the tile with the theme's spacing, so the chip, the name and the line keep their room.
-    property <length> tile-height: 120px + 24px * (Theme.spacing - 1);
-    property <length> icon-chip: 48px;
+    // A small tile has the chip over the name; a row of the list the chip beside the name and its line.
+    property <length> tile-height: (root.list ? 52px : root.small ? 88px : 120px) + 24px * (Theme.spacing - 1);
+    property <length> icon-chip: root.list || root.small ? 36px : 48px;
     property <length> icon: Theme.icon;
     property <length> line: 18px;
+    property <length> mark: 20px;
     property <length> gap: Theme.gap-between(Theme.gap);
     // A finger drag on a tile scrolls the grid: the anchor (the first tile the drag began at) and the row pitch it follows.
     property <bool> dz-on: false;
@@ -57,11 +68,7 @@ export component Home inherits Rectangle {
         if (target != HomeState.offset) { HomeState.scrolled(target); }
     }
     function dz-end() { root.dz-on = false; }
-    // The view's size, for the shared scroll bar: how many tiles fit, from how this screen fits the window.
-    changed rows-fit => { HomeState.per-view = root.rows-fit * root.columns; }
-    changed view => { HomeState.rows-view = root.view; }
-    init => { HomeState.per-view = root.rows-fit * root.columns; HomeState.rows-view = root.view; }
-    // As home.rs's APPS: Performance, Library, Setlist, Recordings, Settings; then an open app's (home.rs OPEN_ICON).
+    // As home.rs's APPS: Performance, Library, Setlist, Recordings, Settings; then an app with no icon of its own (home.rs NO_ICON).
     property <[image]> icons: [
         @image-url("../../hosts/standalone/icons/piano.svg"),
         @image-url("../../hosts/standalone/icons/library-big.svg"),
@@ -76,7 +83,7 @@ export component Home inherits Rectangle {
         width: root.width;
         height: root.view-h;
         clip: true;
-        for tile[i] in HomeState.tiles: Section {
+        for tile[i] in HomeState.tiles: box := Section {
                 x: Theme.margin + mod(i, root.columns) * (root.tile-width + gap);
             y: floor(i / root.columns) * (root.tile-height + gap) - HomeState.offset * (root.tile-height + gap) / 1000;
             width: root.tile-width;
@@ -84,9 +91,17 @@ export component Home inherits Rectangle {
             property <length> press-y: 0px;
             property <bool> armed: false;
             property <bool> dragging: false;
+            // Picked up: filled, as the border alone is the plain cursor's in most themes.
+            if tile.held: Rectangle {
+                border-radius: Theme.section-radius;
+                background: Theme.wash-color;
+            }
+            property <length> text-x: root.list ? 2 * Theme.pad-wide + root.icon-chip : Theme.pad-wide;
+            property <length> text-w: self.width - self.text-x - Theme.pad-wide - (tile.fault && root.list ? root.mark + Theme.pad : 0px);
+            property <bool> lined: !root.small && tile.line != "";
             Rectangle {
                 x: Theme.pad-wide;
-                y: Theme.pad-wide;
+                y: root.list ? (parent.height - self.height) / 2 : root.small ? Theme.pad : Theme.pad-wide;
                 width: root.icon-chip;
                 height: root.icon-chip;
                 background: Theme.raised;
@@ -94,28 +109,45 @@ export component Home inherits Rectangle {
                 Image {
                     width: root.icon;
                     height: root.icon;
-                    source: root.icons[tile.icon];
-                    colorize: Theme.text;
+                    source: tile.icon < 0 ? tile.image : root.icons[tile.icon];
+                    colorize: tile.fault ? Theme.muted : Theme.text;
                 }
             }
             Text {
-                x: Theme.pad-wide;
-                y: parent.height - Theme.pad-wide - root.line - self.height;
-                width: parent.width - 2 * Theme.pad-wide;
+                x: box.text-x;
+                y: root.list ? (box.lined ? parent.height / 2 - self.height : (parent.height - self.height) / 2)
+                    : root.small ? parent.height - Theme.pad-narrow - self.height
+                    : parent.height - Theme.pad-wide - root.line - self.height;
+                width: box.text-w;
                 overflow: elide;
-                font-size: Theme.title;
+                font-size: root.list || root.small ? Theme.body : Theme.title;
                 font-weight: 700;
-                color: Theme.text;
+                color: tile.fault ? Theme.muted : Theme.text;
                 text: tile.name;
             }
-            Text {
-                x: Theme.pad-wide;
-                y: parent.height - Theme.pad-wide - self.height;
-                width: parent.width - 2 * Theme.pad-wide;
+            if box.lined: Text {
+                x: box.text-x;
+                y: root.list ? parent.height / 2 : parent.height - Theme.pad-wide - self.height;
+                width: box.text-w;
                 overflow: elide;
                 font-size: Theme.small;
                 color: Theme.muted;
                 text: tile.line;
+            }
+            if tile.fault: Rectangle {
+                x: parent.width - Theme.pad-wide - self.width;
+                y: root.list ? (parent.height - self.height) / 2 : Theme.pad-wide;
+                width: root.mark;
+                height: root.mark;
+                border-radius: self.height / 2;
+                border-width: 1px;
+                border-color: Theme.muted;
+                Text {
+                    font-size: Theme.small;
+                    font-weight: 700;
+                    color: Theme.muted;
+                    text: "!";
+                }
             }
             TouchArea {
                 pointer-event(e) => {
@@ -146,6 +178,7 @@ export component Home inherits Rectangle {
             }
             Cursor {
                 shown: tile.cursor;
+                editing: tile.held;
             }
         }
     }

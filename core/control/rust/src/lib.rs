@@ -15,6 +15,7 @@ pub mod local_socket;
 pub mod local_transport;
 pub mod rpc;
 pub mod session;
+pub mod start;
 mod sys;
 /// A process's resident memory (the plugin check watches its widget checker with it).
 pub use sys::resident_bytes;

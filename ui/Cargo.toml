@@ -32,6 +32,8 @@ regex = "1.13.1"
 oscairn-layout = { path = "../core/layout/rust" }
 # The logs: the reader of the engine's and this program's output, and what Diagnostics shows (RFC 0038).
 oscairn-log = { path = "../core/log/rust" }
+# Factory reset (RFC 0038): the settings of one asked for are gone before this program reads them (main.rs).
+oscairn-factory-reset = { path = "../core/factory-reset/rust" }
 # The `widgets` feature: Slint's run-time compiler, at the UI's Slint version. `internal` for create_embedded, which a
 # ComponentContainer's factory needs (hidden API in 1.18.1; tested by src/widgets.rs's tests at every upgrade).
 slint-interpreter = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "internal"], optional = true }

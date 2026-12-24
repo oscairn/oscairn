@@ -42,6 +42,14 @@ if(Python3_Interpreter_FOUND)
         engine_shell_test(plugin-window plugin_window.py $<TARGET_FILE:kick-clap-fixture-normal>)
         set_tests_properties(engine-shell-plugin-window PROPERTIES SKIP_RETURN_CODE 77)
     endif()
+    engine_shell_test(factory-reset factory_reset.py)
+    if(TARGET oscairn-growing-synth)
+        # RFC 0025 step 11. OSCAIRN_CGROUP, a delegated cgroup v2 subtree, adds the kernel's side (docs/developer-guide.md).
+        engine_shell_test(memory-floor memory_floor.py $<TARGET_FILE:oscairn-growing-synth>)
+        set_tests_properties(engine-shell-memory-floor PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+    endif()
+    # RFC 0038: a backup made by one engine restored by another's next start.
+    engine_shell_test(backup-restore backup_restore.py)
     # Repositories over HTTP and preinstalled packages, by the engine's web transport.
     if(web_rpc_rust)
         set(package_tools "${CMAKE_BINARY_DIR}/package-cargo/release/oscairn-sign${CMAKE_EXECUTABLE_SUFFIX}" $<TARGET_FILE:kick-clap-fixture-normal>

@@ -43,7 +43,10 @@ pub(super) fn library_contents(session: &Session, p: &Value) -> Result<String> {
     let items: Vec<String> = a
         .items
         .iter()
-        .map(|i| format!(r#"{{"kind":{},"id":{},"name":{}}}"#, quote(&i.kind), quote(&i.id), quote(&i.name)))
+        .map(|i| {
+            let part = if i.part.is_empty() { String::new() } else { format!(r#","part":{}"#, quote(&i.part)) };
+            format!(r#"{{"kind":{},"id":{},"name":{}{part}}}"#, quote(&i.kind), quote(&i.id), quote(&i.name))
+        })
         .collect();
     let code: Vec<String> = a.code.iter().map(signer_json).collect();
     let source = if a.source_url.is_empty() {
@@ -52,8 +55,19 @@ pub(super) fn library_contents(session: &Session, p: &Value) -> Result<String> {
         format!(r#"{{"url":{},"revision":{}}}"#, quote(&a.source_url), quote(&a.source_revision))
     };
     let mf = models_for_json(a.models_for.as_ref());
+    // Only where there is a choice; its presence says library.install takes programs.
+    let programs = if a.items.len() + a.programs.len() < 2 {
+        String::new()
+    } else {
+        let list: Vec<String> = a
+            .programs
+            .iter()
+            .map(|x| format!(r#"{{"kind":{},"id":{},"version":{},"name":{}}}"#, quote(x.kind), quote(&x.id), quote(&x.version), quote(&x.name)))
+            .collect();
+        format!(r#","programs":{}"#, join(&list))
+    };
     Ok(format!(
-        r#"{{"id":{},"name":{},"kind":{},"items":{},"code":{},"signer":{},"license":{},"source":{source},"format":{},"release":{},"parts":{}{mf}}}"#,
+        r#"{{"id":{},"name":{},"kind":{},"items":{},"code":{},"signer":{},"license":{},"source":{source},"format":{},"release":{},"parts":{}{mf}{programs}}}"#,
         quote(&a.id),
         quote(&a.name),
         quote(&a.kind),

@@ -1,0 +1,46 @@
+# system.backup, restoreRead, restore, backupJob and backupCancel (RFC 0038): what they refuse, and that each is a job. What the
+# jobs do is in core/package/rust/src/backup/tests.rs and hosts/engine/tests/backup_restore.py, as they end when they end.
+! fixture basic_synth <basic_synth>
+! session 48000 512
+! startup synth <basic_synth>
+> {"jsonrpc":"2.0","id":1,"method":"system.backupJob","params":{"job":1}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"no such backup job","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backupCancel","params":{"job":1}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"no such backup job","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backupJob","params":{"job":"1"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a number","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backupJob","params":{}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a number","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a string","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>/absent","profile":"desktop"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"folder is not a folder that is there","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"relative","profile":"desktop"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"folder is not a folder that is there","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop","passphrase":"short"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"a passphrase has at least 8 characters","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop","passphrase":null}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a string","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop","settings":true}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restore","params":{"folder":"<data>","profile":"desktop"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Expected a boolean","data":null}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restoreRead","params":{"folder":"<data>","profile":"desktop","passphrase":"long enough"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+# Not while the transport plays: a take or the sequencer must not wait for the drive. A backup may be read then.
+> {"jsonrpc":"2.0","id":1,"method":"transport.set","params":{"playing":true}}
+< {"jsonrpc":"2.0","id":1,"result":{"accepted":true}}
+! render 1 512
+< {"silent":true,"hash":"b43a063055adc383"}
+> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop"}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"Stop the transport first","data":{"reason":"playing"}}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restore","params":{"folder":"<data>","profile":"desktop","settings":false}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32005,"message":"Stop the transport first","data":{"reason":"playing"}}}
+> {"jsonrpc":"2.0","id":1,"method":"system.restoreRead","params":{"folder":"<data>","profile":"desktop"}}
+< {"jsonrpc":"2.0","id":1,"result":{"job":1}}
+# An app has none of them, whatever it was granted.
+2! restrict 15
+2> {"jsonrpc":"2.0","id":1,"method":"system.backup","params":{"folder":"<data>","profile":"desktop"}}
+2< {"jsonrpc":"2.0","id":1,"error":{"code":-32008,"message":"system.backup is not open to apps","data":{"permissions":[]}}}
+2> {"jsonrpc":"2.0","id":1,"method":"system.backupJob","params":{"job":1}}
+2< {"jsonrpc":"2.0","id":1,"error":{"code":-32008,"message":"system.backupJob is not open to apps","data":{"permissions":[]}}}

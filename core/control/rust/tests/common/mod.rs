@@ -8,7 +8,10 @@ use oscairn_control::{JsonRpc, Session};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{
+    AtomicI64, AtomicU64,
+    Ordering::{Relaxed, SeqCst},
+};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -100,6 +103,8 @@ pub fn placements() -> Vec<(&'static str, String, u32)> {
 /// the audio half, and a block that allocates fails the test.
 pub struct Counting;
 pub static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+/// The bytes this process's Rust holds now. A plugin's own C++ heap is not in it.
+pub static LIVE: AtomicI64 = AtomicI64::new(0);
 thread_local! {
     pub static COUNTING: Cell<bool> = const { Cell::new(false) };
     static THIS_THREAD: Cell<u64> = const { Cell::new(0) };
@@ -115,11 +120,13 @@ fn count() {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
+        LIVE.fetch_add(layout.size() as i64, Relaxed);
         // SAFETY: the caller's layout, passed on.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         count();
+        LIVE.fetch_sub(layout.size() as i64, Relaxed);
         // SAFETY: memory System.alloc gave, with its layout.
         unsafe { System.dealloc(p, layout) }
     }

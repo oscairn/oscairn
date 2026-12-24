@@ -143,7 +143,7 @@ impl Session {
                 remember_preinstalled(&p.id, &p.version, &s.release)?;
                 continue;
             }
-            match self.install_from_repository(&folder, &p.id, &p.version, false, false, None) {
+            match self.install_from_repository(&folder, &p.id, &p.version, false, false, None, &[]) {
                 Ok(job) => {
                     s.job = job;
                     p.state = "installing".into();

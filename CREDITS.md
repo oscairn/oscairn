@@ -146,6 +146,7 @@ authoritative.
   oscairn-ui-crates package with the UI's: **ed25519-dalek**, **curve25519-dalek** and **ed25519** (the dalek
   cryptography contributors, BSD-3-Clause), **sha2**, **digest** and the RustCrypto crates they use
   (the RustCrypto developers, MIT or Apache-2.0), **serde** and **serde_json** (MIT or Apache-2.0),
+  **argon2** and **chacha20poly1305** (the RustCrypto developers, MIT or Apache-2.0; a backup's sealed keys, RFC 0038),
   **miniz_oxide** (Frommi, oyvindln and Rich Geldreich, MIT, Zlib or Apache-2.0), for the Rust control
   layer (`core/control/rust`) **rusqlite** and **libsqlite3-sys** (the rusqlite developers, MIT;
   libsqlite3-sys bundles SQLite, public domain, above), **hashlink** and **hashbrown** (MIT or

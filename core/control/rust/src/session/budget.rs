@@ -298,6 +298,8 @@ pub(super) struct State {
     app_let_go: Option<AppLetGoCallback>,
     pub(super) app_running: Option<AppRunningCallback>,
     residents_tended: Option<Instant>,
+    /// When the kernel was last told what is held (order_memory); None: at the next service tick.
+    pub(super) memory_ordered: Option<Instant>,
     #[cfg(test)]
     measurements_path: Option<PathBuf>,
     /// The OS pressure trigger, present exactly while memory classes have one armed.
@@ -740,6 +742,27 @@ impl Session {
                 break;
             }
         }
+    }
+
+    /// `Session::orderMemory`.
+    pub(super) fn order_memory(&mut self) {
+        let now = Instant::now();
+        if self.budget.memory_ordered.is_some_and(|t| now < t + Duration::from_secs(1)) {
+            return;
+        }
+        self.budget.memory_ordered = Some(now);
+        let p = &self.performance;
+        let next = p.prepared.as_deref();
+        let (cut, committed) = if p.prepared_opportunistic { (next, None) } else { (None, next) };
+        let mut lanes: BTreeSet<_> = p.warm.iter().filter_map(|w| w.host.as_ref()).map(|h| h.lane()).collect();
+        for e in p.prepared_more.iter().chain(cut) {
+            lanes.extend(e.lanes());
+        }
+        for lane in self.graph.nodes().map(|(_, n)| n.host.lane()).chain(committed.into_iter().flat_map(|e| e.lanes())) {
+            lanes.remove(&lane);
+        }
+        lanes.remove(&std::ptr::null()); // in the engine's process
+        oscairn_engine_core::order_memory(&lanes.into_iter().collect::<Vec<_>>());
     }
 
     /// `Session::setShellMemory`.
@@ -1197,6 +1220,10 @@ impl Session {
         let bytes = self.warm_memory();
         self.let_go(|_| true);
         Released { instances, bytes }
+    }
+    /// Whether the workers let go have ended (they do so on a thread of their own, let_go).
+    pub fn releases_ended(&self) -> bool {
+        self.performance.releasing.iter().all(|t| t.is_finished())
     }
 
     /// `Session::tendResidents`: once a second, the instances kept warm are serviced, one whose build was replaced on disk
@@ -2308,6 +2335,13 @@ impl Session {
                         cost.memory = x;
                     }
                 }
+            } else if !share && engine != key && !sound_null {
+                // Split as it opens: the engine's first instance holds this sound too until this node's own has it.
+                if let Some(ref s) = seen {
+                    let entry = further.entry(engine.to_owned()).or_insert(0);
+                    *entry = entry.saturating_add(1);
+                    cost.memory = cost.memory.saturating_add(further_part(Some(s), *entry, s.declared).unwrap_or(0));
+                }
             }
             coming.push(cost);
             if let Some(n) = root.as_ref().filter(|_| alone(e)).and_then(|root| self.holding(root, key, id, version, &kept)) {
@@ -2460,6 +2494,36 @@ mod tests {
         assert_eq!(digest.len(), 64);
         assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
         let _ = std::fs::remove_file(path);
+        Ok(())
+    }
+
+    /// A Performance saved with parts sharing an instance is split as it opens, its engine's sounds held twice meanwhile.
+    #[test]
+    fn a_saved_shared_engine_counts_its_sounds_twice_where_it_is_split() -> Result<(), String> {
+        let mut s = test_session()?;
+        s.set_budget(Budget { cpu: 0.9, ..Budget::default() })?;
+        let m = Measurement { cpu: 0.01, samples: CERTAIN_BLOCKS, memory: 100 * MIB, sounds: 1, per_context: 30 * MIB, declared: 20 * MIB, ..Measurement::default() };
+        s.budget.measured.insert("org.test.sampler@1.0.0".into(), m);
+        let dir = std::env::temp_dir().join(format!("oscairn-split-estimate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut memory = |engines: [&str; 3], sound: &str, share: bool| -> Result<u64, String> {
+            let nodes: Vec<String> = (1..=3)
+                .zip(engines)
+                .map(|(i, engine)| {
+                    format!(
+                        r#"{{"key":"node-{i}","name":"s{i}","engine":"{engine}","sound":{sound},"plugin":{{"format":"clap","id":"org.test.sampler","version":"1.0.0","pathHint":""}}}}"#
+                    )
+                })
+                .collect();
+            std::fs::write(dir.join("performance.json"), format!(r#"{{"nodes":[{}],"parts":[]}}"#, nodes.join(","))).map_err(|e| e.to_string())?;
+            Ok(s.estimate_with(&dir.to_string_lossy(), share, false)?.0.memory)
+        };
+        let (apart, shared, sound) = (["node-1", "node-2", "node-3"], ["node-1"; 3], r#"{"channel":0,"bus":0}"#);
+        assert_eq!(memory(apart, "null", false)?, 300 * MIB, "an instance each");
+        assert_eq!(memory(shared, sound, true)?, 160 * MIB, "one instance and two further sounds");
+        assert_eq!(memory(shared, sound, false)?, 360 * MIB, "split: an instance each, and the two sounds in the first until they have theirs");
+        assert_eq!(memory(shared, "null", false)?, 300 * MIB, "effect contexts are not split");
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
 
@@ -2837,25 +2901,15 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn pressure_trigger_follows_memory_classes() -> Result<(), String> {
-        let root = std::env::temp_dir().join(format!("oscairn-pressure-trigger-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        fs::write(root.join("memory.pressure"), b"").map_err(|e| e.to_string())?;
-        let old = std::env::var_os("OSCAIRN_CGROUP");
-        std::env::set_var("OSCAIRN_CGROUP", &root);
-        let result: Result<(bool, bool), String> = (|| {
-            let mut s = test_session()?;
-            s.set_budget(Budget { cpu: 0.8, device: 4 * GIB, system: GIB, floor: GIB, margin: 512 * MIB, ..Budget::default() })?;
-            let armed = s.budget.pressure.is_some();
-            s.set_budget(Budget::default())?;
-            Ok((armed, s.budget.pressure.is_none()))
-        })();
-        match old {
-            Some(value) => std::env::set_var("OSCAIRN_CGROUP", value),
-            None => std::env::remove_var("OSCAIRN_CGROUP"),
+        if crate::sys::MemoryPressure::arm(true).is_none() {
+            eprintln!("skipped: no PSI trigger here (/proc/pressure/memory)");
+            return Ok(());
         }
-        let _ = fs::remove_dir_all(&root);
-        let (armed, disarmed) = result?;
+        let mut s = test_session()?;
+        s.set_budget(Budget { cpu: 0.8, device: 4 * GIB, system: GIB, floor: GIB, margin: 512 * MIB, ..Budget::default() })?;
+        let armed = s.budget.pressure.is_some();
+        s.set_budget(Budget::default())?;
+        let disarmed = s.budget.pressure.is_none();
         assert!(armed, "memory classes did not arm the PSI trigger");
         assert!(disarmed, "disabling memory classes left the PSI trigger armed");
         Ok(())

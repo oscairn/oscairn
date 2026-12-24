@@ -114,6 +114,12 @@ impl Keyboard {
         k
     }
 
+    /// The digits shown first, for a number; the cursor is on 1.
+    pub fn digits(&mut self) {
+        self.symbols = true;
+        self.show();
+    }
+
     pub fn close(&self) {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<KeyboardState>().set_open(false);

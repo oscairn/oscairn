@@ -71,7 +71,11 @@ fn open(s: &mut Screen, folder: &Path, version: &str, text: String, part_edit: b
 /// `open` with the plugin's parameters `parameters`.
 fn open_with(s: &mut Screen, folder: &Path, version: &str, text: String, part_edit: bool, parameters: serde_json::Value) -> Page {
     #[cfg(feature = "widgets")]
-    widgets::reset();
+    {
+        widgets::reset();
+        // The trial's frame limit is for the devices' speed, not a slow test runner's.
+        widgets::FRAME_CAP.with(|c| c.set(std::time::Duration::from_secs(5)));
+    }
     open_beside(s, folder, version, text, part_edit, parameters)
 }
 
@@ -371,6 +375,7 @@ fn a_widget_that_cannot_be_drawn_keeps_its_fallback() {
     for (folder, file, component, api, why) in cases {
         let mut s = Screen::sized(1280, 720);
         open(&mut s, folder, "1.0", layout(file, component, api), true);
+        widgets::FRAME_CAP.with(|c| c.set(widgets::MOST_FRAME));
         idle(&mut s);
         assert!(stops(&s.ui).is_empty(), "{file} api {api}: not drawn");
         assert!(tiles(&s.ui).iter().any(|t| t.kind == 1 && t.name == "Attack"), "{file} api {api}: its fallback is");
@@ -528,6 +533,7 @@ fn more_widgets_than_the_cache_holds_compile_once() {
 fn a_widget_that_breaks_a_limit_while_drawn_shows_its_fallback() {
     let mut s = Screen::sized(1280, 720);
     let p = open(&mut s, &layouts(), "1.0", layout("slowlater.slint", "SlowLater", 1), false);
+    widgets::FRAME_CAP.with(|c| c.set(widgets::MOST_FRAME));
     idle(&mut s);
     assert_eq!(stops(&s.ui).len(), 1, "it passed its trial and is drawn");
     p.borrow_mut().changed(&json!({"changes": [{"node": 3, "kind": "value", "param": 1, "value": 1.0}]}));

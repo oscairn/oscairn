@@ -455,6 +455,8 @@ pub enum Action {
     Step,
     /// Opens the app switcher.
     Apps,
+    Number,
+    Bank,
 }
 
 /// A navigation (physical_controls.h's `Navigation`).
@@ -1119,13 +1121,13 @@ impl PanelMap {
             if let Some(n) = v.member("navigate") {
                 require(!c.invert, "an inverted control does not navigate".into())?;
                 require(c.kind != Kind::Analog, "an analog control cannot navigate: an absolute position has no steps".into())?;
-                fields(Some(n), &["action", "pane", "steps"], "a control's navigate")?;
+                fields(Some(n), &["action", "pane", "steps", "number"], "a control's navigate")?;
                 // physical_controls.h's `Navigation`: a move or step steps one, a pane is unset.
                 let mut nav = Navigation { action: Action::Move, pane: -1, steps: 1 };
                 let action = text(n.member("action"), "a navigate's action")?;
                 require(
-                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps",
-                    "a navigate's action is move, confirm, cancel, step or apps".into(),
+                    action == "move" || action == "confirm" || action == "cancel" || action == "step" || action == "apps" || action == "number" || action == "bank",
+                    "a navigate's action is move, confirm, cancel, step, apps, number or bank".into(),
                 )?;
                 nav.action = if action == "move" {
                     Action::Move
@@ -1135,11 +1137,21 @@ impl PanelMap {
                     Action::Step
                 } else if action == "apps" {
                     Action::Apps
+                } else if action == "number" {
+                    Action::Number
+                } else if action == "bank" {
+                    Action::Bank
                 } else {
                     Action::Cancel
                 };
                 require(c.kind != Kind::Encoder || nav.action == Action::Move, "an encoder's navigate is move".into())?;
+                if nav.action == Action::Number {
+                    nav.pane = whole(n.member("number"), "a navigate's number", 1.0, 16.0)? as i32;
+                } else {
+                    require(n.member("number").is_none(), "only a navigate that is number has a number".into())?;
+                }
                 if let Some(pane) = n.member("pane") {
+                    require(nav.action != Action::Number && nav.action != Action::Bank, "a number or bank has no pane".into())?;
                     nav.pane = whole(Some(pane), "a navigate's pane", 0.0, 15.0)? as i32;
                 }
                 if let Some(s) = n.member("steps") {

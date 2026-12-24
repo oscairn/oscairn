@@ -101,7 +101,8 @@ event at every one of them in the audio thread, in the same block and at the sam
 with no allocation; the targets come after the source in the processing order. The flattening
 is redone at every commit and when a control is played (its value, or another control's on the
 same parameter, changes the rest), handed over with the plan as everything else is. Part levels,
-mutes and morphs under such a control follow only its knob.
+mutes and sends under such a control move too, as live gains ramped from the lane's sample (RFC 0011, #812); morphs
+follow only its knob.
 
 A direct mapping of a lane (`mapParamTarget`) is kept as it was, beside any control the lane
 drives: the sequencer's locks use it.

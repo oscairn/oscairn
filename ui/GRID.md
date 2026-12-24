@@ -220,8 +220,8 @@ yet meet the rule; not refactored now, to be scheduled:
   `view`... and nothing for icons), and the JUCE grid draws none. `grid::wave_icon` recognizes well-known waveform
   names (Saw, Sawtooth, Square, Sqr, Pulse, Sine, Sin, Triangle, Tri, Noise) on split buttons and dropdowns and
   `grid.slint`'s `WaveIcon` draws them as paths. Draft 6 of the layout extension has the proper source (`value_icon`,
-  `enum oscairn_icon`): `grid::icon` takes a declared icon first (provisional `valueIcons` of `params.list`, ui/TABS.md)
-  and falls back to the name rule, which goes when the engine forwards the declaration.
+  `enum oscairn_icon`): `grid::icon` takes a declared icon first (`valueIcons` of `params.list`, ui/TABS.md)
+  and falls back to the name rule for a parameter that declares none.
 - The switch tile: the JUCE grid draws a toggle `TextButton` at most 110 wide, left in the control row
   (ParameterGrid.cpp:1544). The Rust grid fills the control row's width instead, on the owner's remark that a pill
   floating in the tile looked wrong; a divergence from the reference to settle in both UIs.

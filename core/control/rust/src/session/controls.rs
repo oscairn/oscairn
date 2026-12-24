@@ -3,14 +3,14 @@
 //! Super Knob) is a value from 0 to 1 that drives its targets, each with its own range and curve; a target may be
 //! another control, or a morph between two scenes. Several controls on one destination sum around its base (the
 //! summing rule); a relative target on a parameter that takes CLAP modulation is modulation instead. A plugin's lane
-//! may drive a control: the tree under it is flattened into the graph, so the lane's events reach every parameter at
-//! their sample.
+//! may drive a control: the tree under it is flattened into the graph, so the lane's events reach every parameter, part
+//! level, mute and send at their sample.
 //!
 //! noteBases and settleLanes come with the Performance section that loads controls.
 
 use super::{Part, Session, SPLIT_MARK};
 use clap_sys::ext::params::{CLAP_PARAM_IS_MODULATABLE, CLAP_PARAM_IS_READONLY, CLAP_PARAM_IS_STEPPED};
-use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_engine_core::graph::{curve_shape, ControlCurve, ControlTarget, ControlTargets, Graph, Host, GAIN_MUTE, GRAPH_INPUT, GRAPH_OUTPUT};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Weak;
 
@@ -252,15 +252,40 @@ fn modulation(macros: &[Macro], mapping_scene: u32, t: &MacroTarget) -> f64 {
     sum
 }
 
-/// Session::flattenControls (RFC 0011's flattening): a lane's control reaches each parameter under it through a path
-/// of curves, the parameter's own last. A control target on the way maps as drive moves it; at the parameter, the
-/// summing rule with every other control where it is is folded into the last curve's shift.
-fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32) -> ControlTargets {
+/// Session::LaneGains: each part level, mute and send a lane can move in the audio thread (its live gain, as a
+/// ControlTarget's param), by destination, with its base: what it is now, less the controls' offsets.
+pub(super) type LaneGains = BTreeMap<Destination, (u32, f64)>;
+
+/// The part levels (their bus 0) and sends under the controls lanes drive, by part and bus.
+pub(super) fn lane_faders(macros: &[Macro]) -> BTreeSet<(u32, u32)> {
+    let mut pending: Vec<u32> = macros.iter().filter(|m| m.source_node != 0).map(|m| m.id).collect();
+    let (mut seen, mut out) = (BTreeSet::new(), BTreeSet::new());
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        for t in macros.iter().filter(|m| m.id == id).flat_map(|m| &m.targets) {
+            match t.kind {
+                TargetKind::Macro => pending.push(t.macro_id),
+                TargetKind::PartLevel | TargetKind::PartMute => _ = out.insert((t.part, 0)),
+                TargetKind::SendLevel => _ = out.insert((t.part, t.bus)),
+                TargetKind::Parameter | TargetKind::Morph => {}
+            }
+        }
+    }
+    out
+}
+
+/// Session::flattenControls (RFC 0011's flattening): a lane's control reaches each parameter, and each part level, mute and
+/// send of `gains`, under it through a path of curves, the destination's own last. A control target on the way maps as drive
+/// moves it; at the destination, the summing rule with every other control where it is is folded into the last curve's shift.
+fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32, gains: &LaneGains) -> ControlTargets {
     #[allow(clippy::too_many_arguments)]
     fn walk(
         graph: &Graph,
         macros: &[Macro],
         scene: u32,
+        gains: &LaneGains,
         m: &Macro,
         path: &mut Vec<ControlCurve>,
         depth: u32,
@@ -282,7 +307,7 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32) -> Cont
             if t.kind == TargetKind::Macro {
                 let Some(next) = macros.iter().find(|x| x.id == t.macro_id) else { continue };
                 path.push(t.curve_of(if t.relative { t.base - 0.5 } else { 0.0 }));
-                walk(graph, macros, scene, next, path, depth + 1, origin, out, visits);
+                walk(graph, macros, scene, gains, next, path, depth + 1, origin, out, visits);
                 path.pop();
             } else if t.kind == TargetKind::Parameter && graph.contains(t.node) {
                 if parameter_info(graph, t.node, t.param).is_none() {
@@ -302,15 +327,21 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32) -> Cont
                     full.push(t.curve_of(rest - if t.relative { 0.5 } else { 0.0 }));
                 }
                 out.push(ControlTarget { target: t.node, param: t.param, path: full, origin, modulate: modulates });
+            } else if let Some(&(gain, base)) = gains.get(&t.destination()) {
+                let own = if t.relative { t.offset(m.value) } else { t.point(m.value) };
+                let rest = contributions(macros, scene, t, 0, 0.0).at(base) - own;
+                let mut full = path.clone();
+                full.push(t.curve_of(rest - if t.relative { 0.5 } else { 0.0 }));
+                out.push(ControlTarget { target: GRAPH_OUTPUT, param: gain, path: full, origin, modulate: false });
             }
-            // shortcut: part levels, mutes and morphs under a lane's control follow only its knob; reach them once part
-            // faders take sample-timed events.
+            // shortcut: morphs under a lane's control follow only its knob; reach them once a scene's values can move by
+            // sample-timed events.
         }
     }
     let mut out = ControlTargets::new();
     for source in macros.iter().filter(|m| m.source_node != 0 && graph.contains(m.source_node)) {
         let targets = out.entry((source.source_node, source.source_lane)).or_default();
-        walk(graph, macros, mapping_scene, source, &mut Vec::new(), 0, source.value, targets, &mut 0);
+        walk(graph, macros, mapping_scene, gains, source, &mut Vec::new(), 0, source.value, targets, &mut 0);
         if targets.is_empty() {
             out.remove(&(source.source_node, source.source_lane));
         }
@@ -319,7 +350,7 @@ fn flatten_controls(graph: &Graph, macros: &[Macro], mapping_scene: u32) -> Cont
 }
 
 /// Session::deliver: each target's delivery marked from the graph, and the controls flattened for it.
-pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32) -> ControlTargets {
+pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32, gains: &LaneGains) -> ControlTargets {
     let modulatable = |t: &MacroTarget| {
         t.relative
             && t.kind == TargetKind::Parameter
@@ -329,7 +360,7 @@ pub(super) fn deliver(graph: &Graph, macros: &mut [Macro], mapping_scene: u32) -
     for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()) {
         t.delivery = if modulatable(t) { Delivery::Modulation } else { Delivery::Value };
     }
-    let flat = flatten_controls(graph, macros, mapping_scene);
+    let flat = flatten_controls(graph, macros, mapping_scene, gains);
     for c in flat.values().flatten().filter(|c| c.modulate) {
         for t in macros.iter_mut().flat_map(|m| m.targets.iter_mut()) {
             if modulated(t) && t.node == c.target && t.param == c.param {
@@ -682,7 +713,7 @@ impl Session {
         for t in &sums {
             set_base(&mut self.controls.list, t, t.base);
         }
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping);
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
         self.sync_modulation();
         Ok(())
     }
@@ -708,7 +739,7 @@ impl Session {
         if was {
             self.settle(id)?; // the lane no longer drives them
         }
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping);
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
         self.sync_modulation();
         self.staged = true;
         Ok(())
@@ -732,7 +763,7 @@ impl Session {
     /// lane had them, load where the controls' own values put them, and the lane drives them again; the controls'
     /// relative targets modulate again from their saved values.
     pub(super) fn settle_lanes(&mut self, arriving: &[Macro]) {
-        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping);
+        deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &LaneGains::new());
         for m in arriving.iter().filter(|m| m.source_node != 0) {
             let _ = self.quietly(|s| s.settle(m.id));
         }
@@ -750,9 +781,44 @@ impl Session {
         Ok(())
     }
 
+    /// Session::laneGains: what of the faders under the lanes' controls plays through a live gain. One that does not (a
+    /// fader past the table's end or baked into another's gain) follows only the controls' knobs.
+    fn lane_gains(&self) -> LaneGains {
+        let mut out = LaneGains::new();
+        for (part, bus) in lane_faders(&self.controls.list) {
+            let slot = if bus != 0 {
+                self.send_slots.get(&(part, bus)).filter(|_| self.live_send(part, bus))
+            } else {
+                self.fader_slots.get(&part).filter(|_| self.live_fader(part))
+            };
+            let Some(&slot) = slot else { continue };
+            let kinds: &[_] = if bus != 0 { &[(TargetKind::SendLevel, 0)] } else { &[(TargetKind::PartLevel, 0), (TargetKind::PartMute, GAIN_MUTE)] };
+            for &(kind, flag) in kinds {
+                let t = MacroTarget { kind, part, bus, ..MacroTarget::default() };
+                let Ok(now) = self.current_fraction(&t) else { continue };
+                let shared = self.controls.list.iter().flat_map(|m| &m.targets).find(|o| o.same_destination(&t)).map_or(now, |o| o.base);
+                let moved = self.controls.written.get(&t.destination()).is_some_and(|w| (w - now).abs() > 1e-6);
+                let base = if moved { contributions(&self.controls.list, self.scenes.mapping, &t, 0, 0.0).base_for(now, shared) } else { shared };
+                out.insert(t.destination(), (u32::from(slot) | flag, base));
+            }
+        }
+        out
+    }
+
+    /// The wires compiled again when a lane starts or stops moving a fader: one at 0 has a route only while a lane may
+    /// raise it (compile).
+    pub(super) fn compile_lane_faders(&mut self) -> Result<(), String> {
+        if lane_faders(&self.controls.list) != self.lane_faders {
+            self.compile_wires()?;
+            self.staged = true;
+        }
+        Ok(())
+    }
+
     /// Session::stageControls: the lanes' controls into the graph when they changed (at the next commit); true then.
     pub(super) fn stage_controls(&mut self) -> bool {
-        let next = deliver(&self.graph, &mut self.controls.list, self.scenes.mapping);
+        let gains = self.lane_gains();
+        let next = deliver(&self.graph, &mut self.controls.list, self.scenes.mapping, &gains);
         if &next == self.graph.control_targets() {
             return false;
         }
@@ -817,7 +883,7 @@ impl Session {
         for m in self.graph.mappings() {
             edges.entry(m.source).or_default().insert(m.target);
         }
-        let flat = flatten_controls(&self.graph, macros, self.scenes.mapping);
+        let flat = flatten_controls(&self.graph, macros, self.scenes.mapping, &LaneGains::new()); // a gain's loop: the planner leaves it out
         for (lane, targets) in &flat {
             edges.entry(lane.0).or_default().extend(targets.iter().map(|t| t.target));
         }

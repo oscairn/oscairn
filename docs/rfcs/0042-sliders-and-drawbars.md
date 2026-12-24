@@ -32,10 +32,9 @@ Checked when built and tested; the sections below say how.
       puts them back (#173)
 - [ ] 5. A Performance and a scene can pin the sliders to one part; a nine-fader controller
       profile maps all nine; the slider row meets the design language's keyboard and touch rules (#173)
-- [ ] 6. `oscairn.ui` draft 6, a plugin's own pages and tabs and its values' icons: the header,
-      both CLAP hosts asking for draft 6 first and reading its table through the draft 5
-      members, and the vendored copies are in; the host does not yet call `tab_count`, `tab`,
-      `param_tab` or `value_icon`, nor draw declared tabs or icons (#175)
+- [x] 6. `oscairn.ui` draft 6, a plugin's own pages and tabs and its values' icons: the header,
+      the hosts reading `tab_count`, `tab`, `param_tab` and `value_icon`, `params.list` giving
+      them (`uiTabs`, `uiTab`, `valueIcons`), and the generated editor drawing them (#175)
 
 ## Problem
 
@@ -557,13 +556,13 @@ members to `oscairn_plugin_ui_t`, after `seconds`, and changes nothing in the hi
   draft 5 behaves as a draft 5 plugin.
 
 **What is built.** The header (oscairn-clap's `ui-tabs-icons` work, vendored under
-`core/clap-ext`) and the Rust bindings; the C++ and the Rust CLAP host ask for draft 6 first and
-fall back to 5, 4 and 3, and read a draft 6 table through its older members exactly as before
-(the host's tests offer a draft 6 table and a draft 5 one). **What is not:** the host does not call
-`tab_count`, `tab`, `param_tab` or `value_icon`, and draws no declared tabs or icons, so a plugin
-that declares them is drawn from its module paths and the host's guessed icons until that work
-lands. The porting guide ([plugin-porting.md](../plugin-porting.md#pages-tabs-and-value-icons))
-says so to plugin authors.
+`core/clap-ext`) and the Rust bindings; the CLAP host asks for draft 6 first and falls back to 5,
+4 and 3, reads the pages, tabs and icons of a plugin that answers draft 6 (again after an info
+rescan), in the engine's process or in a worker, and `params.list` gives them. The generated editor
+draws the declared pages and tabs and the declared icons, and falls back to the module paths and
+the name rule for what a plugin leaves out. It is a compact list without rich views, so the rule
+that a view is drawn once has nothing to act on there. The porting guide
+([plugin-porting.md](../plugin-porting.md#pages-tabs-and-value-icons)) has the rules for plugin authors.
 
 ## Build order and gates
 

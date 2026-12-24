@@ -1071,7 +1071,7 @@ impl ControllerInput {
         if let Some(&slot) = self.slots.get(&part) {
             let muted = *self.values.entry(m).or_insert(0.0) >= 0.5;
             let level = *self.values.entry(l).or_insert(0.0);
-            self.write(graph, slot, if muted { 0.0 } else { level });
+            self.write(graph, slot, if muted { -level } else { level }); // as write_live_gains
         }
     }
     fn write(&mut self, graph: &Graph, slot: u8, gain: f64) {
@@ -1538,7 +1538,7 @@ impl Session {
         if !played || lists {
             let delta = match navigation.action {
                 NavigationAction::Move | NavigationAction::Step => i64::from(navigation.steps),
-                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps => 1,
+                NavigationAction::Confirm | NavigationAction::Cancel | NavigationAction::Apps | NavigationAction::Number | NavigationAction::Bank => 1,
             };
             *self.controller.navigation.entry(navigation_key(navigation.action, navigation.pane)).or_insert(0) += delta;
         }
@@ -1912,6 +1912,10 @@ pub enum NavigationAction {
     Step,
     /// Opens the app switcher.
     Apps,
+    /// A numbered button, its number from 1 in `pane` (#21).
+    Number,
+    /// The button that makes the next number a bank's (#21).
+    Bank,
 }
 
 /// Physical panel navigation in list views (physical_controls.h's Navigation).
@@ -1936,6 +1940,8 @@ pub fn navigation_key(action: NavigationAction, pane: i32) -> String {
         NavigationAction::Cancel => "cancel",
         NavigationAction::Step => "step",
         NavigationAction::Apps => "apps",
+        NavigationAction::Number => "number",
+        NavigationAction::Bank => "bank",
     };
     if pane < 0 {
         name.to_owned()
@@ -2170,6 +2176,8 @@ mod tests {
         assert_eq!(navigation_key(NavigationAction::Confirm, 1), "confirm:1");
         assert_eq!(navigation_key(NavigationAction::Cancel, -1), "cancel");
         assert_eq!(navigation_key(NavigationAction::Step, 2), "step:2");
+        assert_eq!(navigation_key(NavigationAction::Number, 5), "number:5");
+        assert_eq!(navigation_key(NavigationAction::Bank, -1), "bank");
 
         let mut session = Session::new(48_000.0, 128)?;
         let turn = ControlInput { kind: InputKind::Relative, value: 0.1 };
@@ -2188,6 +2196,13 @@ mod tests {
         // The app switcher's button counts its presses.
         assert!(!session.controller_control_with_navigation("menu", turn, Navigation { action: NavigationAction::Apps, pane: -1, steps: 5 }));
         assert_eq!(session.controller_state().navigation.get("apps"), Some(&1));
+        // A numbered button and BANK count presses, each number its own total (#21).
+        let press = ControlInput { kind: InputKind::Switch, value: 1.0 };
+        for (control, action, pane) in [("bank", NavigationAction::Bank, -1), ("tone2", NavigationAction::Number, 2), ("tone2", NavigationAction::Number, 2)] {
+            assert!(!session.controller_control_with_navigation(control, press, Navigation { action, pane, steps: 1 }));
+        }
+        let nav = session.controller_state().navigation;
+        assert_eq!((nav.get("bank"), nav.get("number:2"), nav.get("number:1")), (Some(&1), Some(&2), None));
         // In list mode, navigation is always recorded and the control does not play.
         session.set_control_view(ControlView { lists: Some(true), ..ControlView::default() })?;
         assert!(!session.controller_control_with_navigation("dial", turn, mv));

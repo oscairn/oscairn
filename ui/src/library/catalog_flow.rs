@@ -40,6 +40,8 @@ pub struct Ctx {
     pub replace: bool,
     /// Whether this attempt says yes to code from an unknown source.
     pub accept: bool,
+    /// The builds it must hold (`packages.install`'s `locked`), sent unless null: a missing plugin's, from the Performance.
+    pub locked: Value,
     /// The person's yes to what its apps may do, from the install prompt (apps/prompt.rs): sent as `grant` unless null.
     pub grant: Value,
     /// The optional parts chosen (RFC 0050): the engine's own choice when none is said.
@@ -70,6 +72,10 @@ pub enum Req {
     Install(Ctx),
     /// packages.job of the install.
     InstallPoll(Ctx, u64),
+    /// packages.lookup, by number: the job (missing.rs).
+    Lookup(u64),
+    /// packages.job of that lookup.
+    LookupPoll(u64, u64),
     /// packages.addPart: the job (#718).
     AddPart(AddPartCtx),
     /// packages.job of adding an optional part (#718).
@@ -306,8 +312,10 @@ impl Screen {
                     let job = r["job"].as_u64().unwrap_or(0);
                     self.push_after(Duration::from_millis(100), Request::Pkg(Req::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
                 }
-                Err(e) => self.say(e.message),
+                Err(e) => self.not_installed(e.message),
             },
+            Req::Lookup(n) => self.lookup_job(n, result),
+            Req::LookupPoll(n, job) => self.lookup_poll(n, job, result),
             Req::InstallPoll(ctx, job) => return self.install_poll(ctx, job, result),
             Req::AddPart(ctx) => match result {
                 Ok(r) => {
@@ -439,7 +447,7 @@ impl Screen {
                     self.notice = Some(("Install the repository's build?".into(), catalog::replace_question(&o), vec!["Install the repository's build".into(), "Cancel".into()]));
                     self.notice_for = Some(NoticeFor::Replace(Box::new(o)));
                 } else {
-                    let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: false, accept: false, grant: Value::Null, optional: o.optional() };
+                    let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: o.optional() };
                     self.install_package(ctx);
                 }
             }
@@ -471,7 +479,7 @@ impl Screen {
     /// The question about replacing a different build, answered.
     pub(super) fn replace_answer(&mut self, o: Offer, choice: Option<usize>) {
         if choice == Some(0) {
-            let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: true, accept: false, grant: Value::Null, optional: o.optional() };
+            let ctx = Ctx { source: o.source.clone(), id: o.package.id.clone(), version: o.version.version.clone(), publisher: o.package.publisher.clone(), publisher_key: o.package.publisher_key.clone(), replace: true, accept: false, locked: Value::Null, grant: Value::Null, optional: o.optional() };
             self.install_package(ctx);
         }
     }
@@ -492,7 +500,7 @@ impl Screen {
                 return false;
             }
         };
-        let empty = Ctx { source: String::new(), id: ctx.id.clone(), version: String::new(), publisher: String::new(), publisher_key: String::new(), replace: false, accept: false, grant: ctx.grant.clone(), optional: None };
+        let empty = Ctx { source: String::new(), id: ctx.id.clone(), version: String::new(), publisher: String::new(), publisher_key: String::new(), replace: false, accept: false, locked: Value::Null, grant: ctx.grant.clone(), optional: None };
         match install_ended(&state, &empty) {
             Ended::Running => {
                 self.progress(&ctx.part, job, &state);
@@ -546,7 +554,7 @@ impl Screen {
         let state = match &result {
             Ok(r) => r.clone(),
             Err(e) => {
-                self.say(e.message.clone());
+                self.not_installed(e.message.clone());
                 return false;
             }
         };
@@ -555,7 +563,10 @@ impl Screen {
                 self.progress(&format!("{} {}", ctx.id, ctx.version), job, &state);
                 self.push_after(Duration::from_millis(100), Request::Pkg(Req::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
             }
-            Ended::Canceled => self.say(CANCELED),
+            Ended::Canceled => {
+                self.missing_next(false);
+                self.say(CANCELED);
+            }
             Ended::Code(q) => {
                 self.say("");
                 self.notice = Some((q.title.clone(), q.message.clone(), q.buttons.clone()));
@@ -568,12 +579,14 @@ impl Screen {
             Ended::Failed(error) => {
                 self.say("");
                 self.alert("Not installed", &error);
+                self.missing_next(false);
             }
             Ended::Done(said) => {
                 #[cfg(feature = "widgets")]
                 crate::widgets::installed(); // its widgets are checked (RFC 0051)
                 self.say(said);
                 self.refresh_after_job(); // its items, listed again
+                self.missing_next(true);
             }
         }
         false
@@ -581,21 +594,27 @@ impl Screen {
 
     /// The answer to the question for code this device does not trust.
     pub(super) fn code_answer(&mut self, ctx: Ctx, q: CodeQuestion, choice: Option<usize>) {
-        let Some(chosen) = choice else { return };
+        let Some(chosen) = choice else { return self.missing_next(false) };
         if Some(chosen) == q.anyway {
             return self.install_package(Ctx { accept: true, ..ctx });
         }
         if Some(chosen) != q.trust {
-            return;
+            return self.missing_next(false);
         }
         // Trust the key for plugins, beside whatever else it is trusted for, then try again.
         self.push(Request::Pkg(Req::TrustList(ctx, q.keys.clone())), "trust.list", json!({}));
     }
 
+    /// An install that ended before its job did: said, and nothing after it installed.
+    fn not_installed(&mut self, why: String) {
+        self.say(why);
+        self.missing_next(false);
+    }
+
     fn trust_list(&mut self, ctx: Ctx, keys: Vec<(String, String)>, result: Result<Value, Error>) {
         let had: Vec<Value> = result.as_ref().map(|r| r["keys"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
         if let Err(e) = result {
-            return self.say(e.message);
+            return self.not_installed(e.message);
         }
         self.trusting_left = keys.len();
         for params in trust_params(&ctx, &keys, &had) {
@@ -605,7 +624,7 @@ impl Screen {
 
     fn trust_set(&mut self, ctx: Ctx, result: Result<Value, Error>) {
         if let Err(e) = result {
-            return self.say(e.message);
+            return self.not_installed(e.message);
         }
         // The last key trusted: the install is tried again, not asking for code.
         self.trusting_left = self.trusting_left.saturating_sub(1);
@@ -638,6 +657,9 @@ pub fn install_params(ctx: &Ctx) -> Value {
     }
     if let Some(optional) = &ctx.optional {
         params["optional"] = json!(optional);
+    }
+    if !ctx.locked.is_null() {
+        params["locked"] = ctx.locked.clone();
     }
     params
 }
@@ -822,7 +844,7 @@ mod tests {
 
     #[test]
     fn install_params_carry_the_id_the_source_and_the_choices() {
-        let ctx = Ctx { source: "https://repo.example".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "https://repo.example".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         assert_eq!(install_params(&ctx), json!({"source": "https://repo.example", "id": "a", "version": "1.0", "acceptUnsignedCode": false, "replace": false}));
         // An install over a build, trusting code, with no version learnable: replace on, accept on, no version.
         let ctx = Ctx { version: String::new(), replace: true, accept: true, ..ctx };
@@ -833,7 +855,7 @@ mod tests {
 
     #[test]
     fn ended_tells_running_a_question_a_failure_or_done() {
-        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         assert_eq!(install_ended(&json!({"state": "running"}), &ctx), Ended::Running);
         // Not run but not failed either: done, even when a field is missing or wrong-typed. (The blank
         // phrase "  installed." it shows there is pinned as a decision, not intent.)
@@ -846,7 +868,7 @@ mod tests {
 
     #[test]
     fn an_app_waiting_for_the_persons_yes_brings_the_install_prompt_and_its_yes_goes_as_grant() {
-        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         let app = json!({"kind": "app", "id": "com.example.gig", "name": "Gig", "version": "1.0", "status": "trusted", "permissions": ["play"], "granted": null});
         let state = json!({"state": "failed", "reason": "permissions", "error": "the app Gig 1.0 waits for you to confirm what it may do; install it from the install prompt", "installed": {"code": [app]}});
         assert!(matches!(install_ended(&state, &ctx), Ended::Apps(p) if p.page().title == "Install Gig?"));
@@ -866,7 +888,7 @@ mod tests {
 
     #[test]
     fn code_the_device_does_not_trust_asks() {
-        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         let state = json!({"state": "failed", "reason": "unknown-source", "error": "it runs code from an unknown source: confirm what it may do 1.0 (macos-arm64) unsigned; install it accepting unsigned code to go ahead", "name": "a", "installed": {"code": [{"publicKey": "", "key": "", "status": "unsigned", "name": "confirm what it may do", "version": "1.0", "kind": "app", "platform": "macos-arm64", "permissions": ["play"]}]}});
         match install_ended(&state, &ctx) {
             Ended::Code(q) => assert_eq!(q.title, "Install unsigned code?", "a question about the unknown code, not {}", q.title),
@@ -881,7 +903,7 @@ mod tests {
 
     #[test]
     fn trust_params_name_the_publishers_key_and_keep_what_was_trusted() {
-        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: "Quill".into(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         assert_eq!(trust_params(&ctx, &[("pub1".into(), "0123456789abcdef".into()), ("pub2".into(), "ffee".into())], &[]), vec![
             json!({"key": "pub1", "name": "Quill", "scope": ["plugins"], "revoked": false}),
             json!({"key": "pub2", "name": "Key ffee", "scope": ["plugins"], "revoked": false}),
@@ -890,7 +912,7 @@ mod tests {
         let had = vec![json!({"key": "pub1", "name": "Q the publisher", "scope": ["clap"]})];
         assert_eq!(trust_params(&ctx, &[("pub1".into(), "0123456789abcdef".into())], &had)[0], json!({"key": "pub1", "name": "Q the publisher", "scope": ["clap", "plugins"], "revoked": false}));
         // The publisher's name is used only where the repository vouches for the key.
-        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: String::new(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, grant: Value::Null, optional: None };
+        let ctx = Ctx { source: "s".into(), id: "a".into(), version: "1.0".into(), publisher: String::new(), publisher_key: "0123456789abcdef".into(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
         assert_eq!(trust_params(&ctx, &[("pub1".into(), "0123456789abcdef".into())], &[])[0]["name"], "Key 0123456789abcdef");
     }
 

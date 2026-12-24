@@ -1,0 +1,10 @@
+[package]
+name = "oscairn-factory-reset"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Factory reset (RFC 0038): asked for while Oscairn runs, done before the next start opens anything; the engine, the control layer and the UI share it"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

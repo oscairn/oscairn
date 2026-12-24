@@ -382,6 +382,50 @@ fn a_row_shows_one_marker_while_its_value_differs_from_its_default_and_it_clears
     }
 }
 
+// A model loaded while its page is open (the plugin's parameter info at a new revision): the list is asked again, once, the
+// marker follows the new defaults, and the page, the cursor and the edit stay on their parameter though its row moved.
+#[test]
+fn a_new_revision_lists_again_and_the_marker_follows_the_new_defaults() {
+    let graph = |revision: u64| json!({"nodes": [{"id": 1, "parameterRevision": 90 + revision}, {"id": 2, "parameterRevision": revision}]});
+    let lists = |p: &mut crate::params::Screen| std::mem::take(&mut p.out).iter().filter(|o| o.1 == "params.list").count();
+    for (size, scale) in SIZES {
+        let (mut s, mut p) = open(&grouped(), scale);
+        p.graph(&graph(1));
+        p.graph(&graph(1));
+        assert_eq!(lists(&mut p), 0, "{size}: the revision the page opened at");
+        // The page Effects, its Mix being changed.
+        act(&mut s, &mut p, Action::Page(1));
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        act(&mut s, &mut p, Action::Confirm(None));
+        act(&mut s, &mut p, Action::Move { pane: None, by: 50 });
+        let mix = sets(&mut p).last().unwrap().1;
+        let marked = |s: &Screen| rows(s).iter().filter(|t| t.default).map(|t| t.name.to_string()).collect::<Vec<_>>();
+        assert_eq!((cursor(&s).as_deref(), marked(&s)), (Some("Mix"), vec!["Mix".to_string()]), "{size}: away from its default");
+        // The loaded model's: Mix as it is now is the default, Chorus on is, and a parameter comes before both.
+        let mut list = grouped();
+        let ps = list["parameters"].as_array_mut().unwrap();
+        ps[10]["defaultValue"] = json!(1.);
+        ps[11]["defaultValue"] = json!(mix);
+        let mut width = ps[11].clone();
+        (width["id"], width["name"], width["defaultValue"]) = (json!(13), json!("Width"), json!(0.));
+        ps.insert(10, width);
+        p.graph(&graph(2));
+        p.graph(&graph(2));
+        assert_eq!(lists(&mut p), 1, "{size}: listed again once");
+        p.reply(Request::List, Ok(list.clone()));
+        p.reply(Request::Values, Ok(json!({"values": [{"node": 2, "param": 11, "value": 0.}, {"node": 2, "param": 12, "value": mix}, {"node": 2, "param": 13, "value": 0.}]})));
+        answer(&mut p);
+        s.frame();
+        assert_eq!(rows(&s).iter().map(|t| t.name.to_string()).collect::<Vec<_>>(), ["Width", "Chorus", "Mix"], "{size}: the same page");
+        assert_eq!(marked(&s), ["Chorus"], "{size}: Mix is at its new default, Chorus no longer");
+        assert_eq!(cursor(&s).as_deref(), Some("Mix"), "{size}: the cursor on its parameter");
+        std::mem::take(&mut p.out);
+        act(&mut s, &mut p, Action::Move { pane: None, by: 1 });
+        assert_eq!(sets(&mut p).iter().map(|v| v.0).collect::<Vec<_>>(), [12], "{size}: still changing it");
+    }
+}
+
 // The real FM `params.list` answer (tests/fixtures/fm-0.6.7-params.json), every parameter stepped: a row at its
 // default is not marked (random_pan, 0 to 127, default 0, the minimum the page opened at), a row whose default is
 // not its minimum is marked at the minimum (alternate_pan, -64 to 63, default 0) and clears when Reset sends 0, and

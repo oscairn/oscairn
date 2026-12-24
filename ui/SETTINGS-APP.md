@@ -51,6 +51,7 @@ hardware target (only a given instrument has it). A page shows only where the de
 | MIDI controllers | U | every profile |
 | Package repositories | U | every profile |
 | Signing keys | U | every profile |
+| Backup | U | every profile (RFC 0038; not in the reference) |
 | Apps | U | every profile: which app answers an action two or more offer (RFC 0022 step 3) |
 | Start | U | every profile |
 | Diagnostics | U | every profile |
@@ -77,7 +78,7 @@ difference is recorded in the row.
 | # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
 |---|---|---|---|---|---|---|---|
 | S1 | 1 | U | Home's Settings tile opens the app (the line "Audio, controllers, keys"); its bar says `Settings`, then the page; Back goes Home; the tile hands over as before until the switch | `SettingsApp.cpp`; Home `Main.cpp` | none | press the tile; Cancel on the first level goes Home | [x] src/shell/settings_glue.rs `PORTED`, `OSCAIRN_UI_SETTINGS`; tests/settings_shell.rs `the_tile_opens_the_rust_app_only_when_it_is_switched_on` |
-| S2 | 1 | U | The pages as the shared tabs (a strip or a rail by the theme's `tabPlacement`), in the order Appearance, Top bar, MIDI controllers, Audio, Package repositories, Signing keys, Apps, Start, Diagnostics, About (the reference's order with Appearance, Apps, Start and Diagnostics new, the player's most used first) | `Pages.cpp:25-44`, `Frame.cpp:131-218` | none | the dial or the left knob walks the tabs then the rows, a press on a tab shows it | [x] src/settings_app.rs, slint/settings.slint; tests/settings.rs `the_pages_are_the_profiles_tabs`, `a_tab_shows_its_page_by_touch_and_by_the_dial` |
+| S2 | 1 | U | The pages as the shared tabs (a strip or a rail by the theme's `tabPlacement`), in the order Appearance, Top bar, MIDI controllers, Audio, Package repositories, Signing keys, Backup, Apps, Start, Diagnostics, About (the reference's order with Appearance, Backup, Apps, Start and Diagnostics new, the player's most used first) | `Pages.cpp:25-44`, `Frame.cpp:131-218` | none | the dial or the left knob walks the tabs then the rows, a press on a tab shows it | [x] src/settings_app.rs, slint/settings.slint; tests/settings.rs `the_pages_are_the_profiles_tabs`, `a_tab_shows_its_page_by_touch_and_by_the_dial` |
 | S3 | 1 | U | Which pages show for the profile (the table above); a page for hardware the profile lacks is not there | `Pages.cpp:19-24`, `Frame.cpp:117-121` (`shownPages`) | profile | - | [x] `Id::applies`, `Profile::audio_fixed`; tests/settings.rs `the_pages_are_the_profiles_tabs` (every built-in device profile has Audio, the keyboard's too: the capture length applies to all; tests/settings.rs `the_capture_buffer_is_reached_on_a_device_that_fixes_the_audio`) |
 | S4 | 1 | U | Every page's reads and writes are asked without waiting: the screen answers the dial while a request is out, a request the engine refuses as busy (`-32009`) is asked again, a listing that fails is said under the page ("could not be read: why") | `Engine::job` (`README.md` "Adding a page" 2) | all | - | [x] `Screen::reply` (busy: again after 300 ms), every page's listing error; tests/settings.rs `a_busy_engine_is_asked_again`, `a_fixed_device_is_shown_so_and_cannot_be_changed`, `a_refused_choice_is_said_under_its_port` |
 | S5 | 1 | U | Nothing at rest costs a request or a frame: a page lists again only when the status says its list changed (`audioDeviceList`, `midiPortList`), never on a timer | `AudioPage.cpp:104-108`, `MidiControllersPage.cpp:145-148` (a 250 ms timer there) | `status` notification | - | [x] tests/settings.rs `a_page_asks_when_shown_and_nothing_at_rest`, tests/settings_shell.rs `at_rest_it_costs_no_request_and_no_frame` |
@@ -186,6 +187,16 @@ whole app). A refusal or a lost connection is the app's usual failed row.
 | K3 | 2 | U | A name the engine refuses is shown ("No key made" and why) | `SigningKeys.h:32-35` | `keys.make` errors `-32602`, `-32005` | - | [x] tests/settings_second.rs `a_key_is_made_from_a_name`; tests/settings_shell.rs `a_name_is_typed_and_a_refusal_is_a_question` |
 | K4 | 2 | U | The listing fails: "The keys could not be read: why" | `SigningKeysPage.cpp:54` | `keys.list` error | - | [x] tests/settings_second.rs `the_keys_are_listed_by_fingerprint` |
 
+## Bk. Backup (kind U; new in the Rust app, RFC 0038 steps 6 and 7)
+
+| # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
+|---|---|---|---|---|---|---|---|
+| Bk1 | 2 | U | Back up: a folder chosen in the shell's own chooser (an earlier backup's to bring it up to date), then how far it is in percent, a Cancel row, and what was written and left out | RFC 0038 | `system.backup {folder,profile}`; `system.backupJob` every 300 ms; `system.backupCancel` | rows | [x] src/settings_backup.rs; tests/settings_backup.rs `a_backup_is_a_folder_chosen_and_a_wait`, `jobs_are_canceled_and_failures_said` |
+| Bk2 | 2 | U | Include signing keys: a switch, off; the passphrase is typed (shown as typed: the keyboard hides no text), at least 8 characters | RFC 0038, "Secrets" | `system.backup {passphrase}` | the on-screen keyboard | [x] tests/settings_backup.rs `signing_keys_go_with_a_passphrase` |
+| Bk3 | 2 | U | Restore: a backup chosen, then its review (what it holds, the packages not here, the keys it trusts, the repositories it adds, another model's settings), switches for replacing settings and for the signing keys, asked before it starts, and "Restart Oscairn to finish" | RFC 0038, "Restoring" | `system.restoreRead`; `system.restore {folder,profile,settings,passphrase}` | rows, the question | [x] tests/settings_backup.rs `a_restore_is_reviewed_then_confirmed`, `a_backup_without_keys_asks_no_passphrase` |
+| Bk4 | 2 | U | A wrong passphrase: Try again, Restore without the keys or Cancel | RFC 0038, "Secrets" | `system.backupJob` reason `passphrase` | the question | [x] tests/settings_backup.rs `a_wrong_passphrase_can_be_typed_again_or_left` |
+| Bk5 | 2 | U | At the start, the shell's own settings and themes of a restore are taken before the first frame; the engine takes the rest | `core/package/rust/src/backup/apply.rs` | `<data>/.restore` | - | [x] src/settings.rs `take_restored`; tests/settings_backup.rs `a_waiting_restores_settings_are_taken_at_the_start` |
+
 ## B. About (kind U)
 
 | # | Cut | Kind | Item | Ref | Request or file | No touch | Status |
@@ -196,6 +207,7 @@ whole app). A refusal or a lost connection is the app's usual failed row.
 | B4 | 2 | U | The license, AGPL-3.0-or-later, in its words, and where the texts are | `AboutPage.cpp:12`, `:19-21` | none | the right knob scrolls the panel | [x] tests/settings_second.rs `about_says_what_this_is` |
 | B5 | 2 | H | Roland's system: on a device whose profile says `rolandNextBoot` (the FANTOM-07's is the only one) and whose engine answers `system.rolandNextBoot {}` as supported (its start names the file its boot script honors), the last row "Roland's system", Off or Next power-on. Off: asked first, "Start Roland's system next time?" "Roland's system will start at the next power-on. Turn the power off and on to start it." (Start Roland next time, Cancel), and only then `{set:true}`; Next power-on: a press takes it back (`{set:false}`). No restart is offered: no request reaches a reboot from the engine's chroot (docs/fantom-0.md, "Starting at power-on"). A refusal: "Not changed: why" | none (owner, 2026-11-26) | `system.rolandNextBoot {set?}` -> `{supported,set}` | press, then the question's choices | [x] src/settings_keys.rs `About`; tests/settings_second.rs `rolands_system_next_time_is_asked_first` |
 | B6 | 2 | H | Licenses: on a device image (its build made `/usr/share/oscairn/licenses`), the row after License opens the list of every package on it, "Source code" (the written offer) first, each with its version and license; a press shows its license texts whole. An index that cannot be read: "The licenses could not be read: why" | none (RFC 0035, "License compliance") | `index.json`, `texts/` | the dial and Confirm; Cancel goes back a level, to the row it came from | [x] src/settings_licenses.rs; tests/settings_second.rs `the_licenses_are_read_without_touch`, `licenses_that_cannot_be_read_are_said` |
+| B7 | 2 | U | Factory reset (RFC 0038, #205): the last row, Off or Next start, when the engine answers `system.reset {}`. Off: "Factory reset?" (Reset settings, Erase everything, Cancel); Erase everything asks again, "Erase everything?" (Cancel, Erase everything). Next start: a press takes it back (`{set:"none"}`). A refusal: "Not changed: why" | none | `system.reset {set?}` -> `{pending}` | press, then the questions' choices | [x] src/settings_keys.rs `About`; tests/settings_second.rs `a_factory_reset_is_asked_first_and_everything_twice`, tests/settings_shell.rs `a_factory_reset_by_the_dial_alone` |
 
 ## Dg. Diagnostics (new in the Rust app: RFC 0038, #147)
 
@@ -315,7 +327,7 @@ What the real engine did that the doc or the handler's reading does not say, or 
 ## Where it stands
 
 55 rows: S 7, A 7, T 4, D 11, C 8, R 9, K 4, B 4, St 1, plus the new page P's 5 rows (P1 to P5); first cut 36 (S, A except A6, T, D, C), second cut 19 (A6, R, K, B, St);
-by kind 44 universal, 11 desktop-OS (the Audio page) and none hardware-specific; plus 8 rows of N, all n/a. Later: B5 (2026-11-26), hardware-specific (the FANTOM's Roland's system next time).
+by kind 44 universal, 11 desktop-OS (the Audio page) and none hardware-specific; plus 8 rows of N, all n/a. Later: B5 (2026-11-26), hardware-specific (the FANTOM's Roland's system next time); B6 (2026-12-22), universal (factory reset).
 
 2026-11-16: all 54 are built and ticked, against a fake engine that answers as the real handlers do, and the real-engine harness
 (`real_engine/settings.rs`, ignored by default, run only against an engine built in the worktree with its own folders and

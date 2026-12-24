@@ -10,6 +10,7 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 set(control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/protocol_envelope.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/hardware_audio.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/capture_recording.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/factory_reset.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/trust_keys_setlists.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/library_browse.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/items.txt"
@@ -23,6 +24,7 @@ set(control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/prot
 list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/protocol_basics.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/pads.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/roland_next_boot.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/backup.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/graph_edits.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/sharing.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/wires_edit.txt"
@@ -41,6 +43,7 @@ list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcri
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/physical_controls.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/scene_select.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/input.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/play.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/controllers.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/node_roles.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/key.txt"
@@ -79,6 +82,7 @@ list(APPEND control_rust_transcripts "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcri
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/item-picker.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/version_move_choices.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/widget-data.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/ui_tabs.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/apps_kept.txt"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transcripts/import_parts.txt")
 # POSIX only: on Windows the fixture's slow load (KICK_FIXTURE_SLOW_LOAD_ONCE) does not take hold in this replay,

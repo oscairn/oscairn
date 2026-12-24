@@ -7,8 +7,9 @@
 //!
 //! What the UI knows of a load: it asked for it and for which name (the Setlist's slot, the Library's row), the engine
 //! answered another request as busy and said what it is busy with (`Event::Busy`, then `engine.busy` when it is over: a
-//! load another client asked for, whose name is not told), or a `performance.reopen` is out. The engine reports no name
-//! and no progress of its own, so the chip's bar sweeps.
+//! load another client asked for), or a `performance.reopen` is out. The engine's `performance.loading` (issue #20) names
+//! the Performance being opened, whoever asked, and counts its plugins as they load: the chip's bar fills with them. An
+//! engine that does not tell it (the C++ Session), or a load with nothing counted yet, has a bar that sweeps.
 
 use super::*;
 
@@ -29,10 +30,21 @@ pub(super) struct Wait {
     since: Option<Instant>,
     /// What another client's long request is, as the last busy answer named it, and when.
     busy: Option<(String, Instant)>,
+    /// The Performance the engine says it is opening.
+    loading: Option<Loading>,
     /// Why the connection is lost, until it is made again.
     lost: Option<String>,
     /// Tests: the two limits, shortened so a test need not wait 30 s.
     limits: Option<(Duration, Duration)>,
+}
+
+/// The engine's last `performance.loading`.
+struct Loading {
+    name: String,
+    /// Of its plugins, those loaded: 0 to 1, negative while none is, so a load of one plugin does not look stuck.
+    progress: f32,
+    done: bool,
+    at: Instant,
 }
 
 impl Request {
@@ -55,6 +67,13 @@ impl Wait {
         self.busy = None;
     }
 
+    /// The name of the Performance the engine is opening. Once it is done, only while what loaded it is still
+    /// `waited` on, so the chip does not change its words for that moment.
+    fn loading_name(&self, waited: bool) -> Option<&str> {
+        let l = self.loading.as_ref().filter(|l| !l.name.is_empty() && l.at.elapsed() < BUSY_STALE)?;
+        (!l.done || waited).then_some(l.name.as_str())
+    }
+
     #[cfg(test)]
     pub(super) fn limit(&mut self, long: Duration, no_answer: Duration) {
         self.limits = Some((long, no_answer));
@@ -67,13 +86,27 @@ impl App {
         self.refresh_wait();
     }
 
+    /// `performance.loading`: how far the load under way is.
+    pub(super) fn loading(&mut self, p: &Value) {
+        let (loaded, total) = (p["loaded"].as_u64().unwrap_or(0), p["total"].as_u64().unwrap_or(0));
+        self.wait.loading = Some(Loading {
+            name: p["name"].as_str().unwrap_or_default().to_owned(),
+            progress: if loaded == 0 || total == 0 { -1. } else { (loaded as f32 / total as f32).min(1.) },
+            done: p["step"] == "done",
+            at: Instant::now(),
+        });
+        self.refresh_wait();
+    }
+
     pub(super) fn busy_over(&mut self) {
         self.wait.busy = None;
+        self.wait.loading = None;
         self.refresh_wait();
     }
 
     pub(super) fn connection(&mut self, lost: Option<String>) {
         self.wait.busy = None;
+        self.wait.loading = None;
         self.wait.lost = lost;
         self.refresh_wait();
     }
@@ -87,14 +120,19 @@ impl App {
         if let Some(n) = self.library.opening_name() {
             return named(n);
         }
-        if self.client.waiting(|r| matches!(r, Request::Reopen)).is_some() {
-            return Some(("Loading the last Performance".into(), "Opening the last Performance".into()));
-        }
         if self.client.waiting(|r| matches!(r, Request::Reload)).is_some() {
             let n = if self.performance_name.is_empty() { "the Performance".to_string() } else { self.performance_name.clone() };
             return Some((format!("Reloading {n}"), format!("Reloading {n}")));
         }
-        if let Some((method, _)) = self.wait.busy.as_ref().filter(|(_, at)| at.elapsed() < BUSY_STALE) {
+        let busy = self.wait.busy.as_ref().filter(|(_, at)| at.elapsed() < BUSY_STALE).map(|(method, _)| method.as_str());
+        let reopening = self.client.waiting(|r| matches!(r, Request::Reopen)).is_some();
+        if let Some(n) = self.wait.loading_name(reopening || busy.is_some_and(crate::client::is_load)) {
+            return named(n.to_owned());
+        }
+        if reopening {
+            return Some(("Loading the last Performance".into(), "Opening the last Performance".into()));
+        }
+        if let Some(method) = busy {
             return Some(if crate::client::is_load(method) { ("Loading a Performance".into(), "Opening a Performance".into()) } else { ("Working".into(), "What the engine is doing".into()) });
         }
         self.client.waiting(Request::expected).map(|_| ("Working".into(), "What the engine is doing".into()))
@@ -128,13 +166,22 @@ impl App {
             (None, Some(_)) => self.wait.since = None,
             _ => {}
         }
+        if expected.is_none() {
+            self.wait.loading = None; // over: the next wait starts with nothing counted
+        }
         let banner = self.banner(&expected);
         // One message at a time: the banner says it all, the chip steps aside.
         let chip = expected.as_ref().filter(|_| banner.is_empty()).map(|e| e.0.clone()).unwrap_or_default();
+        // Counted only for the Performance the chip names: one waiting behind another client's load sweeps.
+        let counted = self.wait.loading.as_ref().filter(|l| chip == format!("Loading {}", l.name) || chip == format!("Reloading {}", l.name));
+        let progress = counted.map_or(-1., |l| l.progress);
         // The window's own properties are what is compared, so a change reaches it once and nothing is set at rest.
         if let Some(ui) = self.ui() {
             if ui.global::<Bar>().get_loading() != chip.as_str() {
                 ui.global::<Bar>().set_loading(chip.as_str().into());
+            }
+            if ui.global::<Bar>().get_loading_progress() != progress {
+                ui.global::<Bar>().set_loading_progress(progress);
             }
             if ui.get_engine() != banner.as_str() {
                 ui.set_engine(banner.as_str().into());

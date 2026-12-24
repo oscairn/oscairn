@@ -17,9 +17,10 @@ use oscairn_audio_host::channel_map::{AudioLayout, AudioPort};
 use oscairn_audio_host::{preinstalled_folder::preinstalled_folder, web_transport};
 use oscairn_control::local_transport::{socket_pair, UnixStream};
 use oscairn_control::session::RecordError;
+use oscairn_control::start::finish_reset_and_restore;
 use oscairn_control::{repository, LocalServer, Session};
 use oscairn_engine_core::graph::Port;
-use oscairn_engine_core::{placement_policy, process, set_placement_policy};
+use oscairn_engine_core::{join_engine_cgroup, placement_policy, process, set_placement_policy};
 use oscairn_hosts_common::executable::executable_file;
 use oscairn_hosts_common::profile::{read_profile, Profile};
 use oscairn_hosts_common::session_setup::{apply_device_profile, configuration_folder, read_capture_seconds, set_up_session};
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
     if !missed.is_empty() {
         eprintln!("oscairn-engine: {missed}");
     }
+    join_engine_cgroup();
     // RFC 0025: at instrument and above, locked and last in the out-of-memory order (not -1000: it may be the leak).
     let missed = process::apply_memory_policy(-999);
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
@@ -194,6 +196,9 @@ fn run(options: Options, profile: Option<&Profile>) -> Result<(), String> {
     let endpoint = Path::new(&socket);
     #[cfg(unix)]
     let _lease = managed.then(|| EngineLease::new(endpoint)).transpose()?;
+    for said in finish_reset_and_restore(&configuration_folder()?)? {
+        eprintln!("oscairn-engine: {said}");
+    }
     repository::set_transport(web_transport::transport());
     let plugins = plugin_folder(&plugins);
     let mut engine = AudioEngine::new(audio, profile.map(|p| &p.base), None, |rate, frames, layout| session(rate, frames, layout, &plugins, profile))?;

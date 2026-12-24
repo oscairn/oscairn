@@ -159,11 +159,15 @@ impl Packs {
         Ok(())
     }
 
+    /// The next pack's file.
+    fn next(&self) -> PathBuf {
+        let number = |p: &Held| p.path.file_name()?.to_str()?.get(5..11)?.parse::<u32>().ok();
+        self.folder.join(format!("pack-{:06}.osp", self.held.iter().filter_map(number).max().unwrap_or(0).saturating_add(1)))
+    }
+
     /// `SamplePacks::create`: a new empty pack, its header alone, made whole under another name and renamed into place.
     fn create(&mut self) -> Result<(), String> {
-        let number = |p: &Held| p.path.file_name()?.to_str()?.get(5..11)?.parse::<u32>().ok();
-        let name = format!("pack-{:06}.osp", self.held.iter().filter_map(number).max().unwrap_or(0).saturating_add(1));
-        let (path, mut header) = (self.folder.join(&name), [0; PAGE]);
+        let (path, mut header) = (self.next(), [0; PAGE]);
         pack::write_pack_header(&mut header).map_err(|e| status(e.code()))?;
         write_atomically_bytes(&path, &header)?; // beside it as .pack-000001.osp.tmp, which refresh clears
         self.held.push(Held { path, length: PAGE as u64, index: Arc::default() });
@@ -245,6 +249,13 @@ pub fn locate(root: &Path, id: &str) -> Result<Option<Location>, String> {
     Ok(packs.find(&key))
 }
 
+/// Full verification of a pack that opens: every record's checksums and ID.
+fn verify_all(pack: &Pack, scratch: &mut VerifyScratch) -> Result<(), pack::Error> {
+    // Its records and tombstones, for the table it needs; at most one a page.
+    let entries = pack.rebuild_index(&mut []).unwrap_or_else(|(_, n)| n);
+    pack::verify_pack(pack, scratch, &mut vec![IndexEntry::default(); entries.max(1)]).map(|_| ())
+}
+
 /// The one record of an archive's sample, verified: `file` opens as it is (never recovered), holds one live record, which
 /// passes full verification, and is named by its id.
 fn verified(file: &Path, scratch: &mut VerifyScratch) -> Result<IndexEntry, String> {
@@ -256,10 +267,8 @@ fn verified(file: &Path, scratch: &mut VerifyScratch) -> Result<IndexEntry, Stri
     if pack.records() != 1 {
         return Err(refused(format!("it holds {} samples, not one", pack.records())));
     }
-    // Its records and tombstones, for the table full verification needs; at most one a page.
-    let entries = pack.rebuild_index(&mut []).unwrap_or_else(|(_, n)| n);
     let failed = |e: pack::Error| refused(format!("it does not pass verification: {}", status(e.code())));
-    pack::verify_pack(&pack, scratch, &mut vec![IndexEntry::default(); entries.max(1)]).map_err(failed)?;
+    verify_all(&pack, scratch).map_err(failed)?;
     index_of(&pack).map_err(failed)?.first().copied().filter(|e| e.id == id).ok_or_else(|| refused("its record's id is not its name".into()))
 }
 
@@ -292,6 +301,33 @@ pub fn install_samples(root: &Path, files: &[PathBuf]) -> Result<usize, String> 
         end += e.length;
     }
     Ok(added + packs.append(&pending)?)
+}
+
+/// A whole pack of another folder like this one, of any number of samples (a backup's), moved in as the next pack once every
+/// record passes full verification; one that does not is refused, naming it. Whether it held a sample that was not here;
+/// when not, it stays where it is.
+pub fn adopt_pack(root: &Path, file: &Path) -> Result<bool, String> {
+    let refused = |why: String| format!("the sample pack {} is refused: {why}", file.file_name().unwrap_or_default().to_string_lossy());
+    let (length, index) = {
+        let bytes = map(file)?;
+        let pack = Pack::open(&bytes).map_err(|e| refused(format!("it is not a whole sample pack: {}", status(e.code()))))?;
+        let failed = |e: pack::Error| refused(format!("it does not pass verification: {}", status(e.code())));
+        verify_all(&pack, &mut Box::new(VerifyScratch::new())).map_err(failed)?;
+        (bytes.len() as u64, index_of(&pack).map_err(failed)?)
+    }; // the mapping goes before the move: Windows moves no mapped file
+    let folder = root.join("samples");
+    let mut packs = PACKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = take_turn(&folder)?;
+    packs.refresh(&folder)?;
+    if index.iter().all(|e| packs.find(&e.id).is_some()) {
+        return Ok(false);
+    }
+    let path = packs.next();
+    fs::rename(file, &path).map_err(|e| format!("cannot move {} to {}: {e}", file.display(), path.display()))?;
+    #[cfg(unix)]
+    let _ = File::open(&folder).and_then(|f| f.sync_all());
+    packs.held.push(Held { path, length, index: Arc::new(index) });
+    Ok(true)
 }
 
 /// `SamplePacks::exportSample`: a pack of one record, byte for byte the device's, as the new file `to`.

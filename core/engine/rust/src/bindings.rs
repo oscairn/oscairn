@@ -617,6 +617,7 @@ pub struct oscairn_run_block {
     pub worth: f32,
     pub live_from: *const f32,
     pub live_to: *const f32,
+    pub live_set: *const f32,
     pub next_id: *mut u32,
     pub drops: *mut u64,
     pub midi: *mut oscairn_midi,
@@ -624,7 +625,7 @@ pub struct oscairn_run_block {
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of oscairn_run_block"][::core::mem::size_of::<oscairn_run_block>() - 200usize];
+    ["Size of oscairn_run_block"][::core::mem::size_of::<oscairn_run_block>() - 208usize];
     ["Alignment of oscairn_run_block"][::core::mem::align_of::<oscairn_run_block>() - 8usize];
     ["Offset of field: oscairn_run_block::inputs"][::core::mem::offset_of!(oscairn_run_block, inputs) - 0usize];
     ["Offset of field: oscairn_run_block::ni"][::core::mem::offset_of!(oscairn_run_block, ni) - 8usize];
@@ -649,10 +650,11 @@ const _: () = {
     ["Offset of field: oscairn_run_block::worth"][::core::mem::offset_of!(oscairn_run_block, worth) - 144usize];
     ["Offset of field: oscairn_run_block::live_from"][::core::mem::offset_of!(oscairn_run_block, live_from) - 152usize];
     ["Offset of field: oscairn_run_block::live_to"][::core::mem::offset_of!(oscairn_run_block, live_to) - 160usize];
-    ["Offset of field: oscairn_run_block::next_id"][::core::mem::offset_of!(oscairn_run_block, next_id) - 168usize];
-    ["Offset of field: oscairn_run_block::drops"][::core::mem::offset_of!(oscairn_run_block, drops) - 176usize];
-    ["Offset of field: oscairn_run_block::midi"][::core::mem::offset_of!(oscairn_run_block, midi) - 184usize];
-    ["Offset of field: oscairn_run_block::midi_count"][::core::mem::offset_of!(oscairn_run_block, midi_count) - 192usize];
+    ["Offset of field: oscairn_run_block::live_set"][::core::mem::offset_of!(oscairn_run_block, live_set) - 168usize];
+    ["Offset of field: oscairn_run_block::next_id"][::core::mem::offset_of!(oscairn_run_block, next_id) - 176usize];
+    ["Offset of field: oscairn_run_block::drops"][::core::mem::offset_of!(oscairn_run_block, drops) - 184usize];
+    ["Offset of field: oscairn_run_block::midi"][::core::mem::offset_of!(oscairn_run_block, midi) - 192usize];
+    ["Offset of field: oscairn_run_block::midi_count"][::core::mem::offset_of!(oscairn_run_block, midi_count) - 200usize];
 };
 pub const OSCAIRN_WORKER_MAX_EVENTS: _bindgen_ty_23 = 1057;
 pub const OSCAIRN_WORKER_MAX_OUTPUT_EVENTS: _bindgen_ty_23 = 1024;

@@ -28,7 +28,7 @@ Checked when built and tested; the sections below say how.
 - [x] 4. A missed block no longer ends the plugin's notes: no panic for a block the worker was
       handed; the events of a block not handed carried to the next; a short fade instead of a
       cut ([miss policy](#the-miss-policy), [status](#step-4-status))
-- [ ] 5. "Too slow" no longer restarts a worker that is making progress
+- [x] 5. "Too slow" no longer restarts a worker that is making progress
       ([when a restart is right](#when-a-restart-is-right)) (#195)
 - [x] 6. The allowance from the block's deadline and the graph's waves, behind its setting
       (`compute.workerDeadline`); no wait on a worker past the callback's deadline, always
@@ -56,8 +56,8 @@ Checked when built and tested; the sections below say how.
   - [x] 12c. An instrument's lane limit leaves room for the chain after it
   - [x] 12d. The callback reaching its deadline a trigger, across every lane (a margin by profile)
   - [x] 12e. Effects at their cost awake, and a part's buses on its chain at admission
-  - [ ] 12f. Bursts at note-on: a note's start cost counted when it starts (not done) (#204)
-  - [ ] 12g. Step 5 above: "too slow" never restarts a worker making progress (not done) (#195)
+  - [ ] 12f. Bursts at note-on: a note's start cost counted when it starts (built in the core; not tested on a device yet) (#204)
+  - [x] 12g. Step 5 above: "too slow" never restarts a worker making progress (#195)
   - [x] 12h. A chord from silence sounds whole: a voice-budget limit never below the voices admitted on the estimate alone
   - [x] 12i. Limit first: lost blocks and the deadline lower a voice-budget plugin's limit, a fade only as the backstop
   - [x] 12j. Each sound context of a shared instance its own limit
@@ -141,12 +141,12 @@ same arithmetic sat in `Process::setRate`, `core/plugin-host/src/WorkerHost.cpp`
   guarantee the block, it relies on most workers being fast.
 - **The override.** `OSCAIRN_WORKER_BUDGET_US` (whole microseconds above 0, up to 60 s), or the
   profile's `compute.workerAllowance`, replaces it. The tests use 50 ms. Nothing else changes it.
-- **Too slow.** `missLimit` is a quarter second of blocks in a row, at least 8: 94 at 128 frames.
-  A block counts toward it when it is late or silent (below), except in the first two seconds after
-  the worker's timing is warmed up (a load, a Performance opened, the first restart within a minute): those blocks are its start's (samples read, pages touched),
-  silenced as any but never "too slow", and a measure tick with misses then is not recorded as the plugin's cost (`Session::measure`). The supervisor (every 10 ms) then
-  fails the worker and restarts it, at most 3 times a minute. A block left unanswered for 250 ms
-  is a hang. Both verified in `WorkerHost.cpp` (`setRate`, `missed`, `trouble`, `supervise`).
+- **Too slow** is no failure since step 5 ([when a restart is right](#when-a-restart-is-right)): blocks late or silent
+  (below) are counted, however many in a row, and the worker is left to go on. In the first two seconds after the
+  worker's timing is warmed up (a load, a Performance opened, the first restart within a minute) they are its start's
+  (samples read, pages touched), and a measure tick with misses then is not recorded as the plugin's cost
+  (`Session::measure`). A block left unanswered for 250 ms, no other plugin of the worker handed one meanwhile, is a hang:
+  the supervisor (every 10 ms) fails the worker and restarts it, at most 3 times a minute.
 
 ### What a miss does today
 
@@ -163,8 +163,8 @@ Until step 4 (below: [step 4 status](#step-4-status) says what a miss does now).
    cut. This is likely a large share of what the owner heard as glitches with the Sampler; it is
    unverified on the device (step 2's counts and step 11's report would show it).
 4. A block found finished only after the allowance (the engine's own thread woke late, as when
-   the display stalled everything for 3–6 ms) is played, and counted toward "too slow" all the
-   same.
+   the display stalled everything for 3–6 ms) is played, and was counted toward "too slow" all
+   the same, until step 5.
 
 ### Late and silent, counted apart (step 2)
 
@@ -224,13 +224,23 @@ In order of what to build (step 4):
 ### When a restart is right
 
 A restart loses the plugin's voices and costs 100 ms to seconds of silence; it fixes a plugin that
-is stuck, not one that is slow. Proposed (step 5):
+is stuck, not one that is slow. Step 5, built 2026-12-22 (#195):
 
 - **Restart on a crash, a hang (a block unanswered for 250 ms), or memory over its limit,** as now.
-- **"Too slow" restarts only when the worker is not making progress:** its blocks-done counter
-  (`Shared::blocks`) has not moved for the quarter second. A worker that finishes every block but
-  late is overloaded: the host sheds load instead (the voice budget's limit lowered for that
-  instance, RFC 0018; then the extra block, step 8), reports it, and never restarts it in a loop.
+- **Slow is not a reason.** The count of missed blocks in a row that failed a worker is gone. A worker that finishes
+  every block but late is overloaded: the guard sheds load instead (12b, 12i; then the extra block, step 8, not built),
+  its late and silent blocks are reported, and it is never restarted for them.
+- **Progress is the worker's, not one plugin's.** The engine hands a plugin a block only once its last one is done, so a
+  block handed to any plugin of a worker shows it moving. Several plugins, each long but under 250 ms, can keep a block
+  of one waiting past 250 ms: that is no hang while the others are still handed blocks. A worker that stopped is seen
+  250 ms after the last block handed to it: a plugin idle until then and first handed one during the hang puts that off
+  once, by up to 250 ms more.
+- **What it costs.** A plugin too slow for a shared host stays in it, where the count used to move it to a worker of its
+  own after a restart: the plugins rendered after it in that host may be silenced with it, until the guard has shed enough.
+
+Tested by `worker-failures` (every block past its allowance for 4 s: silenced, never restarted, blocks still finishing; a
+hang restarted) and `plugin-hosts` (the same in a shared host; three plugins of 110 ms a block in one host, never
+restarted; one stopped for 2 s in a shared host restarted, its neighbor back).
 
 ## Latency that adapts per part
 
@@ -525,7 +535,8 @@ The rule now (`Session::sharing` in `core/control/src/budget.cpp`, `Session::rea
   implements: the same as a part saved as a Sound), and last the first node's instance keeps its
   own sound alone. Each part's sound and values are the ones it played (`control-shared-parts`:
   sample for sample the same as shared). While it opens the first instance holds every sound of
-  the engine, so the open briefly needs the engine's samples twice; not counted by the estimate.
+  the engine, so the open briefly needs the engine's samples twice, which the estimate counts
+  (#12, [RFC 0025](0025-resource-budgets.md)).
 - Memory first: when the Performance apart would not fit the memory allowance and shared it would,
   it opens shared as before (saved sharing kept, nodes formed into instances) with the notice
   "Opened with its parts of one plugin share an instance: each in an instance of its own it needs
@@ -855,9 +866,9 @@ Built 2026-11-13, the owner's first decision. What a missed block does now:
   the policy says ("panic only where events were really lost"). Found only when a late block's
   result comes in (it was a control silence there), the reset goes to the plugin before the next
   block handed.
-- **"Too slow" is unchanged** (step 5 is a separate decision): it still counts blocks silenced
+- **"Too slow" was unchanged** (step 5, built since, removed it): it still counted blocks silenced
   after waiting and played late, a worker that hangs is still failed at 250 ms, and carrying events
-  does not touch either count. `worker-failures` still restarts the 2 ms fixture as too slow.
+  does not touch either count.
 
 Tests: `worker-miss` (new): the fixture stalling 150 ms in one block against a 30 ms allowance,
 in a graph: a note held through it sounds afterwards at its level, with no panic (`missPanics` 0);
@@ -944,6 +955,20 @@ tests' streams kept as recorded vectors in `core/engine/tests/vectors`). Its rul
   before, the instrument's limit 1,811 us; after, 773 us; and by `control-admission`: a part of one
   effect at 40 % sending at 40 % to a bus of one at 40 %: before, longest 40 % and it fits; after,
   80 % and refused (single runs).
+- 12f. Bursts at note-on (2026-12-22, #204). A note costs more in the block it starts in than once it sounds, so a chord
+  the estimate said fit could still lose its block. Each plugin's start cost, per note, is what a block with notes struck
+  in it took past its estimate, the median of the last three such blocks: two teach it, and one held up from outside
+  moves nothing. Its cost per note sounding is measured without it. A lane counts the starts of the block it is in,
+  apart from its estimate: they are over with the block, so the soft limit does not see them and nothing fades for them.
+  Where they alone take the lane past the time before its block is missed, sounding notes are choked, those fading
+  already first, then the least important by the budget's order, just as many as bring it in: from plugins giving up their own
+  voices too, whose new limit would act a block late. Never taken are a note struck in the same block, one of a plugin
+  handed its block already, a MIDI-dialect note (let go, it frees nothing at once), or a part's reserve. And none at all
+  where what may go would not bring the block in with the notes still to start in it: a burst whose starts alone take
+  longer than the block is lost, as before, but takes no held note with it. Limits: a new plan learns the start cost
+  again, and the chain after an instrument's lane (12c) is not counted against a burst. Tested in the core with a modeled
+  plugin (`notes.rs`, a_burst_ and a_start_): ten notes held and eight struck at once, 100 us each to start, lost the
+  block before and now choke six. Not measured on a device yet.
 - 12h. A chord from silence sounds whole (2026-11-15). A plugin giving up its own voices
   (`oscairn.voice-budget`) was held to at most `max(1, ¾ of its voices, voices + room)`, its voices
   those it sounded a block before: eight notes in one block on an idle lane got a limit of 2. Its limit
@@ -1168,7 +1193,7 @@ CPU, plugins with few parameters and no voices); it is the next thing to profile
   last; `set_limits` for a plugin that gives up its own voices; chokes after two blocks past the
   limit. No change to the extension. Test: `load-guard` (two voice fixtures in workers of their
   own, 100 us a voice against a 1 ms allowance, paced in real time: without the guard the one
-  holding 20 notes is restarted as too slow and its notes are lost; with it its notes give way,
+  holding 20 notes loses its blocks (and until step 5 was restarted as too slow); with it its notes give way,
   it is not restarted, its last block fits the allowance, and the other part, a lane of its own,
   loses none). `voice-budget-workers` now runs its three parts in one plugin host, one lane, as
   its total budget takes them. On the unit (168c6bfd with this change and UI experiments since
@@ -1355,7 +1380,7 @@ The engine at rest, outside its audio thread (2026-11-14; the Linux container, o
 seven workers, no notes, each thread's CPU over 10 s): the main thread 5.3 to 5.9 % of a core, each
 worker's supervisor 0.6 to 0.7 %, the MIDI-out thread 0.3 to 1.1 % and JUCE's timer thread 1.0 to
 1.5 %. A supervisor read its worker's memory and CPU time (`/proc` on Linux) every 10 ms: now every
-100 ms, crashes, hangs and blocks too slow still seen at the 10 ms tick (0.2 to 0.4 % each). The
+100 ms, crashes and hangs still seen at the 10 ms tick (0.2 to 0.4 % each). The
 MIDI-out thread woke every millisecond with no MIDI output open: now every 100 ms then (0.0 %).
 The engine's main loop, `runDispatchLoopUntil`, woke every millisecond to look for messages: on
 Linux it now sleeps in JUCE's message loop until one comes, a timer ending it on a signal (4.5 %,
@@ -1432,7 +1457,8 @@ since three hosts measured worse there: [fantom-0.md](../fantom-0.md)). What was
   from its recovery record (each plugin loaded again in the order its node came, then its effect
   contexts; one whose own node is gone loaded only to make its contexts from). The host's memory
   limit counts each plugin's shared bytes once (they were the largest of all nodes' when a worker
-  held one plugin). "Too slow" and the hang limit still act per node, so on the host.
+  held one plugin). A hang is the host's: a block past the limit with no
+  plugin of the host handed another meanwhile (step 5).
 - **The plugin a failure is put down to gets a worker of its own.** On a crash by a crash signal
   (not SIGKILL, which is the engine's own or the system's) or a hang, the doorbell says which node
   the audio thread was rendering, else which node's request the main thread was serving; that
@@ -1832,7 +1858,8 @@ is set separately.
    following the running block length rather than the most a block can be, to go in after it
    (built: [the allowance today](#the-allowance-today)).
 2. **"Too slow" (step 5): restart only a worker that has stopped making progress;** shed voices,
-   then use the extra block, for one that is merely slow. Recommended: yes. **Decided: yes.**
+   then use the extra block, for one that is merely slow. Recommended: yes. **Decided: yes** (built:
+   [when a restart is right](#when-a-restart-is-right); the extra block on its own is step 8).
 3. **The allowance from the block's deadline and the graph's waves (step 6),** behind a setting
    until measured, then the default. Recommended: yes. **Decided: yes.**
 4. **Adaptive latency: the per-instance extra block, entered and left under measured load
@@ -1862,9 +1889,9 @@ is set separately.
 
 - Steps 1–4: as their status sections say (built). Step 4's block is chosen through the
   environment (`KICK_FIXTURE_STALL`, or the stalling worker build for a plugin without one), not a
-  parameter; `worker-failures` still names a crash, a hang, too slow and memory.
-- Step 5: a worker that renders every block in 1.5 allowances is never restarted and has its
-  voice limit lowered; one that stops is restarted after a quarter second.
+  parameter; `worker-failures` still names a crash, a hang and memory.
+- Step 5: a worker that renders every block past its allowance is never restarted; one that stops is, after a quarter
+  second (`worker-failures`, `plugin-hosts`). That its voices give way is the guard's (`load-guard`).
 - Step 6: with an injected callback start and step costs, each worker's wait in a chain and in
   parallel parts; on the device, `engine.timing` before and after with the Sampler at 32 and 48
   notes: fewer silent blocks and no new `audioUnderruns`.

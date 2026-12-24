@@ -1227,7 +1227,7 @@ fn setlist_walked_with_panel_moves_only() {
     fn menu(f: &Fixture) -> crate::MenuState<'_> {
         f.screen.ui.global::<crate::MenuState>()
     }
-    let first_number = |f: &Fixture| f.screen.ui.global::<SetlistState>().get_slots().row_data(0).unwrap().number;
+    let bank_shown = |f: &Fixture| setlist_bar::shown(f).0;
     let silent = |f: &mut Fixture, what: &str| assert!(f.engine.try_request(std::time::Duration::from_millis(60)).is_none(), "{what} asked the engine for something");
     let n_stops = stops(&f).len();
     assert!(n_stops >= 4, "the screen declares its bar: {n_stops}");
@@ -1272,7 +1272,7 @@ fn setlist_walked_with_panel_moves_only() {
                 shell::act(Action::End(-1));
                 shell::act(Action::Move { pane: None, by: bank as i32 });
                 shell::act(Action::Confirm(None));
-                assert_eq!((first_number(&f), menu(&f).get_open()), (if bank == 0 { 1 } else { friday_slots.len() as i32 + 1 }, false), "row {bank} of the dropdown shows that bank");
+                assert_eq!((bank_shown(&f), menu(&f).get_open()), (bank as i32 + 1, false), "row {bank} of the dropdown shows that bank");
                 assert!(stops(&f)[i].text.ends_with(&format!("{}/{n_banks}", bank + 1)), "the dropdown says the bank: {}", stops(&f)[i].text);
             }
             silent(&mut f, "choosing a bank");
@@ -1280,14 +1280,14 @@ fn setlist_walked_with_panel_moves_only() {
             // Previous and Next: the bank before or after, when there is one. From the first bank Previous is off and
             // does nothing; Next shows the second, where Next is off and Previous comes back.
             let next = stop.text == "Next";
-            assert_eq!((stop.enabled, first_number(&f)), (next, 1), "{}: on the first bank", stop.text);
+            assert_eq!((stop.enabled, bank_shown(&f)), (next, 1), "{}: on the first bank", stop.text);
             shell::act(Action::Confirm(None));
-            assert_eq!(first_number(&f) > 1, next, "{} pressed on the first bank", stop.text);
+            assert_eq!(bank_shown(&f) > 1, next, "{} pressed on the first bank", stop.text);
             if next {
                 assert!(!stops(&f)[i].enabled, "Next is off on the last bank");
                 shell::act(Action::Move { pane: Some(0), by: -1 });
                 shell::act(Action::Confirm(None)); // Previous, now on: back to the first bank
-                assert_eq!(first_number(&f), 1, "Previous comes back");
+                assert_eq!(bank_shown(&f), 1, "Previous comes back");
                 shell::act(Action::Move { pane: Some(0), by: 1 });
             }
             silent(&mut f, "a bank turned");
@@ -1505,7 +1505,7 @@ fn session_setup_is_the_fantom_07s() {
     let r = session_setup(&rust);
     const MIB: u64 = 1 << 20;
     let m = &r["memory"];
-    let always = json!([{"app": "oscairn.performance", "reserve": 150 * MIB}, {"app": "oscairn.library", "reserve": 120 * MIB}]);
+    let always = json!([{"app": "oscairn.performance", "reserve": 0}, {"app": "oscairn.library", "reserve": 0}]); // in the shell's own memory
     assert_eq!(
         (&r["budget"]["cpu"], &m["device"], &m["floor"], &m["margin"], &m["available"], &m["alwaysAvailable"], &r["capture"]),
         (&json!(0.75), &json!(992 * MIB), &json!(300 * MIB), &json!(992 * MIB / 20), &json!(200 * MIB), &always, &json!(30)),
@@ -1619,6 +1619,7 @@ fn next_edit(f: &mut Fixture) -> serde_json::Value {
             Some("parts.meters") => f.reply(&r, json!({"result": {"meters": []}})),
             Some("edit.history") => f.reply(&r, json!({"result": {"undo": "", "redo": ""}})),
             Some("controllers.view") => f.reply(&r, json!({"result": {"accepted": true}})), // what the knob row tells the engine
+            Some("assignments.get" | "play.get" | "controllers.sceneSelect") => f.reply(&r, json!({"result": {}})), // what the controls panel and the scene row show
             // The JUCE strip commits after a level, solo or master edit; counted, answered.
             Some("graph.commit") => {
                 COMMITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1832,10 +1833,13 @@ fn play_draws_in_every_theme() {
 mod apps_host;
 #[cfg(unix)]
 mod compositor;
+mod home_apps;
+mod play_controls;
 mod bar;
 mod play;
 mod row;
 mod scene;
+mod scene_aside;
 mod part;
 mod part_edit;
 mod widget_runtime;
@@ -1859,10 +1863,12 @@ mod library_setlist;
 mod setlist_bar;
 mod setlist_manage;
 mod setlist_edit;
+mod setlist_recall;
 mod library_install;
 mod library_manage;
 mod library_catalog;
 mod library_import;
+mod library_missing;
 mod library_shots;
 mod library_shell;
 #[cfg(unix)]
@@ -1870,6 +1876,7 @@ mod logs;
 mod settings_diagnostics;
 mod settings_fake;
 mod settings;
+mod settings_backup;
 mod settings_second;
 mod settings_shell;
 mod settings_shots;

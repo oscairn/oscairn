@@ -5,10 +5,6 @@ refused hardware: accelerator a's abi is <family>/<version>
 > 015bb04ff3243e7d 48
 refused hardware: the profile is not valid JSON
 
-> 0359aa32c3315663 24
-clocks 0
-accelerators 0
-
 > 05f7ade968b5f91d 109
 refused hardware: a clock's id holds letters, digits, dots and hyphens, and is not audio (the audio clock's)
 
@@ -634,6 +630,10 @@ refused hardware: clock a's evidence is documented or measured
 
 > a7bc692b9581a138 44
 refused hardware: clock a's rate is above 0
+
+> a8b2fe7f6c7742a9 24
+clocks 0
+accelerators 0
 
 > af63a84c86019430 24
 clocks 0

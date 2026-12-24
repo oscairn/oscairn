@@ -110,7 +110,7 @@ fn the_tile_opens_the_rust_app() {
     assert_eq!(ui.get_screen(), 14);
     assert_eq!(title(&ui), "Settings › Appearance");
     assert!(ui.global::<Bar>().get_back() && ui.global::<Bar>().get_home_button());
-    assert_eq!(tabs(&ui), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"], "the keyboard fixes its audio device: the page shows it read-only");
+    assert_eq!(tabs(&ui), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"], "the keyboard fixes its audio device: the page shows it read-only");
     let actions: Vec<String> = ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect();
     assert_eq!(actions, ["Install...", "Record", "Capture"], "the page's own action and the two every screen has; Undo, Redo and Save are the Performance app's");
     // Back goes Home.
@@ -322,7 +322,7 @@ fn every_page_is_reached_by_moves_alone() {
         assert!(!ui.global::<crate::Theme>().get_bar_cursor(), "the top bar did not take the move");
     };
     open_settings(&mut s, &mut nav);
-    let pages = ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"];
+    let pages = ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"];
     let last = pages.len() as i32 - 1;
     for (want, name) in pages.iter().enumerate() {
         let want = want as i32;
@@ -1291,4 +1291,63 @@ fn the_install_prompt_marks_an_unknown_publisher_on_the_shell() {
     assert!(ns.get_open(), "the prompt is over the screen");
     assert_eq!(ns.get_title().as_str(), "Install Gig?");
     assert!(ns.get_warning().starts_with("Unknown publisher: this app is signed by a key you do not trust"), "the mark is on the notice: {:?}", ns.get_warning());
+}
+
+// Factory reset on the device by the dial and a press alone (#205; the page itself is reached by moves in the tests above):
+// two presses in place choose the milder reset, and everything needs the cursor moved to it at both questions.
+#[test]
+fn a_factory_reset_by_the_dial_alone() {
+    let mut e = Fake::new();
+    e.roland = Some(false);
+    e.reset = Some("none".into());
+    let mut s = Shelf::with("settings-reset", e);
+    let ui = s.ui();
+    let mut total = std::collections::BTreeMap::<String, i64>::new();
+    let mut nav = |s: &mut Shelf, key: &str, by: i64| {
+        *total.entry(key.to_string()).or_default() += by;
+        s.f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "controllers", "params": {"navigation": json!(total.clone())}})));
+        s.f.pump();
+        s.serve();
+    };
+    nav(&mut s, "move", 0); // the counts' start
+    shell::goto(shell::Screen::Settings);
+    s.serve();
+    ui.global::<crate::SettingsState>().invoke_show_page(12);
+    s.serve();
+    assert_eq!(title(&ui), "Settings › About");
+    let last = labels(&ui).len() - 1;
+    assert_eq!(labels(&ui)[last], "Factory reset");
+    while rows(&ui).iter().position(|r| r.cursor) != Some(last) {
+        nav(&mut s, "move", 1);
+    }
+    let sent = |s: &Shelf| s.e.called("system.reset").into_iter().filter(|p| p.get("set").is_some()).collect::<Vec<_>>();
+    let question = || (ui.global::<NoticeState>().get_open(), ui.global::<NoticeState>().get_title().to_string());
+
+    // Everything: the second choice, then the second again; the first press at the second question is Cancel.
+    nav(&mut s, "confirm", 1);
+    assert_eq!(question(), (true, "Factory reset?".into()));
+    nav(&mut s, "move", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "confirm", 1);
+    assert_eq!(question(), (true, "Erase everything?".into()));
+    nav(&mut s, "confirm", 1);
+    assert!(sent(&s).is_empty(), "a press with no choice under the cursor chooses nothing");
+    nav(&mut s, "move", 1);
+    nav(&mut s, "confirm", 1);
+    assert!(!question().0 && sent(&s).is_empty(), "the first choice there is Cancel");
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "confirm", 1);
+    assert_eq!(sent(&s), [json!({"set": "everything"})]);
+    assert_eq!(value_of(&ui, "Factory reset"), "Next start ›");
+    // A press takes it back; the first choice is the settings alone.
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "confirm", 1);
+    nav(&mut s, "move", 1);
+    nav(&mut s, "confirm", 1);
+    assert_eq!(sent(&s), [json!({"set": "everything"}), json!({"set": "none"}), json!({"set": "settings"})]);
 }

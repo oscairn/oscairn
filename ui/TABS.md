@@ -225,8 +225,7 @@ tabs by itself: a plugin with a tab for each sibling, in its module paths or dec
 
 `oscairn_ui_tab_t`, `tab_count()`, `tab()` and `param_tab()` let a plugin name and order its pages and tabs
 and place parameters on them; `value_icon()` names an icon for a stepped parameter's value from a closed set.
-The engine's `params.list` carries none of it yet (docs/control-protocol.md has no such field), so the UI reads
-**provisional** fields, named by this UI and to be replaced by the protocol's:
+The engine's `params.list` gives it (docs/control-protocol.md):
 
 - at the top of the `params.list` result `uiTabs`: `[{id, parent, name}]` (`parent` 0 a page, else a page's id);
 - on a parameter `uiTab`: the id of the page or tab it is on; and `valueIcons`: for a stepped parameter, the
@@ -241,10 +240,10 @@ Icons: `grid::icon` takes the declared icon first and falls back to the name rul
 of a parameter has a declared icon the host guesses none for the others (`grid::icons_for`). Saw down and sample
 and hold are drawn too.
 
-Tested with a fake engine that gives the provisional fields (tests/tabs_model.rs). Not done: "a view is drawn
-once, on the first of its parameters' tabs in the order of `tab()`, beside the tiles there": the grid draws a
-view from the parameters of the tab open, so a view whose parameters the plugin spreads over tabs is drawn from
-the ones on the tab shown.
+Tested with a fake engine that gives the fields (tests/tabs_model.rs) and, from a plugin to `params.list`, in
+core/control/tests/transcripts/ui_tabs.txt. ui.h's "a view is drawn once, on the first of its parameters' tabs"
+has nothing to act on: a generated page is the compact list and draws no views. The list is asked again when the
+plugin's `parameterRevision` moves (a loaded model's names, defaults and tabs).
 
 A plugin that wants its own tabs and its own separate GUI draws them itself; the family is what it can use
 instead, from `ui.h` (`oscairn_ui_tab_t`), without writing a line of drawing.

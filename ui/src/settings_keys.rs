@@ -5,7 +5,8 @@
 //! is, which engine it is connected to and under what license; on a device whose profile says it can
 //! (`rolandNextBoot`, the FANTOM-07's; the engine answers `system.rolandNextBoot`), its last row starts Roland's own
 //! system at the next power-on, asked first. On a device image, Licenses opens what the image is made of
-//! (settings_licenses.rs).
+//! (settings_licenses.rs). Factory reset (`system.reset`, RFC 0038) is below: settings only or everything, asked first
+//! and everything asked twice; the engine does it at its next start, so a press takes it back.
 
 use crate::client::Error;
 use crate::library::fingerprint;
@@ -135,6 +136,18 @@ pub enum AboutStep {
     Roland,
     /// system.rolandNextBoot set or taken back.
     SetRoland(bool),
+    /// system.reset read: the reset waiting for the next start.
+    Reset,
+    /// system.reset set or taken back.
+    SetReset,
+}
+
+/// The question About has open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asking {
+    Roland,
+    Reset,
+    Erase,
 }
 
 pub struct About {
@@ -147,12 +160,15 @@ pub struct About {
     rolands_system: bool,
     /// Roland's system at the next power-on: none where the engine does not offer it, else whether it is set.
     roland: Option<bool>,
-    /// Its question is open.
-    roland_asking: bool,
+    asking: Option<Asking>,
     /// A change of it is out.
     roland_busy: bool,
     roland_error: String,
     licenses: Licenses,
+    /// The factory reset waiting for the next start (`none`, `settings`, `everything`); none until it is read.
+    reset: Option<String>,
+    reset_busy: bool,
+    reset_error: String,
 }
 
 /// The first row after the four every Oscairn has: Licenses, where there are any, then Roland's system.
@@ -165,7 +181,7 @@ impl About {
     }
 
     pub fn with(release: &str, commit: &str) -> About {
-        About { release: release.into(), commit: commit.into(), engine: None, rolands_system: false, roland: None, roland_asking: false, roland_busy: false, roland_error: String::new(), licenses: Licenses::default() }
+        About { release: release.into(), commit: commit.into(), engine: None, rolands_system: false, roland: None, asking: None, roland_busy: false, roland_error: String::new(), licenses: Licenses::default(), reset: None, reset_busy: false, reset_error: String::new() }
     }
 
     /// The profile says the device can start Roland's system (its rolandNextBoot): the engine is asked about it.
@@ -188,6 +204,17 @@ impl About {
                     Err(e) => self.roland_error = e.message,
                 }
             }
+            AboutStep::Reset => self.reset = result.ok().and_then(|r| r["pending"].as_str().map(str::to_string)),
+            AboutStep::SetReset => {
+                self.reset_busy = false;
+                match result {
+                    Ok(r) => {
+                        self.reset_error.clear();
+                        self.reset = r["pending"].as_str().map(str::to_string);
+                    }
+                    Err(e) => self.reset_error = e.message,
+                }
+            }
         }
     }
 
@@ -203,6 +230,16 @@ impl About {
     fn set_roland(&mut self, set: bool, c: &mut Ctx) {
         self.roland_busy = true;
         c.ask(Any::About(AboutStep::SetRoland(set)), "system.rolandNextBoot", json!({"set": set}));
+    }
+
+    fn set_reset(&mut self, set: &str, c: &mut Ctx) {
+        self.reset_busy = true;
+        c.ask(Any::About(AboutStep::SetReset), "system.reset", json!({"set": set}));
+    }
+
+    /// Factory reset's row, the last one.
+    fn reset_row(&self) -> usize {
+        self.roland_row() + usize::from(self.roland.is_some())
     }
 
     fn source(&self) -> String {
@@ -223,9 +260,10 @@ impl Default for About {
 impl Page for About {
     fn open(&mut self, c: &mut Ctx) {
         self.engine = None;
-        self.roland_asking = false;
+        self.asking = None;
         self.licenses.look();
         c.ask(Any::About(AboutStep::Engine), "packages.preinstalled", json!({}));
+        c.ask(Any::About(AboutStep::Reset), "system.reset", json!({}));
         if self.rolands_system {
             c.ask(Any::About(AboutStep::Roland), "system.rolandNextBoot", json!({}));
         }
@@ -269,6 +307,10 @@ impl Page for About {
         if let Some(set) = self.roland {
             let r = choice("Roland's system", if set { "Next power-on" } else { "Off" });
             rows.push(if self.roland_busy { crate::settings_app::faint(r) } else { r });
+        }
+        if let Some(reset) = &self.reset {
+            let r = choice("Factory reset", if reset == "none" { "Off" } else { "Next start" });
+            rows.push(if self.reset_busy { crate::settings_app::faint(r) } else { r });
         }
         rows
     }
@@ -320,6 +362,17 @@ impl Page for About {
                 lines.extend(failed(&format!("Not changed: {}", self.roland_error)));
             }
         }
+        if let Some(reset) = self.reset.as_ref().filter(|_| all || at == Some(self.reset_row())) {
+            let text = match reset.as_str() {
+                "settings" => "The settings go back to the factory's the next time Oscairn starts. Press to take it back.",
+                "everything" => "Everything of yours is erased the next time Oscairn starts. Press to take it back.",
+                _ => "Put the settings back to the factory's, or erase everything, at the next start. Asked first.",
+            };
+            section("Factory reset", text.into(), &mut lines);
+            if !self.reset_error.is_empty() {
+                lines.extend(failed(&format!("Not changed: {}", self.reset_error)));
+            }
+        }
         lines
     }
 
@@ -330,13 +383,29 @@ impl Page for About {
             }
             return;
         }
+        if at == self.reset_row() {
+            match self.reset.as_deref() {
+                _ if self.reset_busy => {}
+                None => {}
+                Some("none") => {
+                    self.asking = Some(Asking::Reset);
+                    c.notice = Some((
+                        "Factory reset?".into(),
+                        "Reset settings keeps your Performances, Sounds, Setlists, samples, recordings, packages and keys. Erase everything removes them too. Either happens the next time Oscairn starts.".into(),
+                        vec!["Reset settings".into(), "Erase everything".into(), "Cancel".into()],
+                    ));
+                }
+                Some(_) => self.set_reset("none", c),
+            }
+            return;
+        }
         if at != self.roland_row() || self.roland_busy {
             return;
         }
         match self.roland {
             Some(false) => {
                 // Asked first: nothing is written until it is confirmed. No restart is offered (docs/fantom-0.md).
-                self.roland_asking = true;
+                self.asking = Some(Asking::Roland);
                 c.notice = Some(("Start Roland's system next time?".into(), "Roland's system will start at the next power-on. Turn the power off and on to start it.".into(), vec!["Start Roland next time".into(), "Cancel".into()]));
             }
             Some(true) => self.set_roland(false, c),
@@ -345,8 +414,20 @@ impl Page for About {
     }
 
     fn noticed(&mut self, choice: Option<usize>, c: &mut Ctx) {
-        if std::mem::take(&mut self.roland_asking) && choice == Some(0) {
-            self.set_roland(true, c);
+        match (self.asking.take(), choice) {
+            (Some(Asking::Roland), Some(0)) => self.set_roland(true, c),
+            (Some(Asking::Reset), Some(0)) => self.set_reset("settings", c),
+            (Some(Asking::Reset), Some(1)) => {
+                // Asked again, Cancel first: the same two presses never erase.
+                self.asking = Some(Asking::Erase);
+                c.notice = Some((
+                    "Erase everything?".into(),
+                    "Your Performances, Sounds, Setlists, samples, recordings, installed packages and apps, keys and settings are removed the next time Oscairn starts. This cannot be undone after that. Export what you want to keep first. The storage is not securely erased.".into(),
+                    vec!["Cancel".into(), "Erase everything".into()],
+                ));
+            }
+            (Some(Asking::Erase), Some(1)) => self.set_reset("everything", c),
+            _ => {}
         }
     }
 }

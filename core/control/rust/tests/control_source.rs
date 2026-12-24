@@ -7,7 +7,7 @@
 //! Its own test binary: the environment and the placement policy are the process's.
 mod common;
 use common::*;
-use oscairn_control::session::{ChainPlace, Curve, InputKind, MacroTarget, PartInput, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_control::session::{ChainPlace, Curve, InputKind, MacroTarget, PartInput, RecordTap, RecordWhen, TapKind, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::{Connection, Port};
 use oscairn_engine_core::Event;
@@ -508,5 +508,138 @@ fn a_knob_modulates_too() -> Res {
         s.service()?;
         assert!(near(s.parameter(plain, GAIN)?, 0.7), "{name}: {}", s.parameter(plain, GAIN)?);
     }
+    Ok(())
+}
+
+/// What an output plays of the held key at a lock.
+type Heard = fn(f64) -> f64;
+/// Three milliseconds: what a lane's point ramps a fader over.
+const RAMP: usize = 144;
+/// A key held in a part at 0.5, to Main and through its send to a bus on B, the sequencer (in no part) and the control its
+/// lane drives, whose one target is the part's `kind` between `start` and `end`: (Session, the part, the control).
+fn faded(sequencer: &str, fixture: &str, kind: TargetKind, start: f64, end: f64, send: f64) -> Res<(Rig, u32, u32)> {
+    let mut s = two_outputs(BLOCK)?;
+    let (seq, a) = (s.add("seq", sequencer, "")?, s.add("a", fixture, "")?);
+    let part = s.add_part("Keys", PartInput::default(), None)?;
+    let bus = s.add_part("Bus", PartInput { kind: InputKind::Bus, ..PartInput::default() }, None)?;
+    s.insert_into_part(part, 0, a, ChainPlace::default())?;
+    s.set_part_output(bus, 0, Some(1))?;
+    s.set_send(part, bus, Some(send))?;
+    s.commit()?;
+    let control = s.add_macro("Lock", 0)?;
+    s.set_macro_targets(control, &[MacroTarget { kind, part, bus: if kind == TargetKind::SendLevel { bus } else { 0 }, start, end, ..MacroTarget::default() }])?;
+    s.set_macro_source(control, seq, 0)?;
+    s.commit()?;
+    Ok((s, part, control))
+}
+/// Every sample from the first step's ramp on: each step's gain ramped to from its first sample over RAMP, then held.
+fn fades(take: &Take, output: usize, gain: impl Fn(f64) -> f64, what: &str) {
+    let mut last = None;
+    let mut checked = 0;
+    for (at, lock) in steps(take) {
+        let to = 0.5 * gain(lock);
+        for i in if last.is_none() { RAMP } else { 0 }..STEP.min(take.end() - at) {
+            let expected = last.map_or(to, |from| from + (to - from) * ((i + 1) as f64 / RAMP as f64).min(1.0));
+            let got = take.at(output, at + i);
+            assert!((got - expected).abs() < 1e-5, "{what}: {i} samples into the step at {at}, output {output} is {got}, not {expected}");
+        }
+        last = Some(to);
+        checked += 1;
+    }
+    assert!(checked >= 5, "{what}: {checked} steps");
+}
+/// Issue 812: a lane's control moves a part's level (its post-fader send with it), its mute and its send, each from the
+/// lane's own sample over the same short ramp whatever the block; a send at 0 too. The part's own values stay.
+#[test]
+fn a_lane_moves_a_parts_level_mute_and_send() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-faders")?;
+    let level: Heard = |x| 0.2 + 0.4 * x;
+    let open: Heard = |x| if x >= 0.5 { 0.0 } else { 1.0 };
+    let cases: [(TargetKind, f64, f64, f64, Heard, Heard); 3] = [
+        (TargetKind::PartLevel, 0.2, 0.6, 0.5, level, |x| 0.5 * (0.2 + 0.4 * x)),
+        (TargetKind::PartMute, 0.0, 1.0, 1.0, open, open),
+        (TargetKind::SendLevel, 0.0, 1.0, 0.0, |_| 1.0, |x| x),
+    ];
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        for (kind, start, end, send, main, bus) in cases {
+            for block in [BLOCK, 37] {
+                let what = format!("{name}, {kind:?}, blocks of {block}");
+                let (mut s, part, _) = faded(&sequencer, &fixture, kind, start, end, send)?;
+                s.set_playing(true);
+                let take = render(&mut s, block, &mut 0, 1.0, true)?;
+                fades(&take, 0, main, &what);
+                fades(&take, 1, bus, &what);
+                let p = s.parts().iter().find(|p| p.id == part).cloned().ok_or("no part")?;
+                assert!(!p.mute && near(p.level, 1.0), "{what}: the part's own values");
+                assert_eq!(s.session_status().graph_event_drops, 0, "{what}");
+                if kind == TargetKind::PartLevel && block == BLOCK {
+                    let peak = s.part_meters().iter().find(|m| m.part == part).map_or(0.0, |m| m.peak);
+                    assert!(peak > 0.1 && peak < 0.3, "{what}: its meter shows what the lane lets through: {peak}");
+                }
+            }
+        }
+
+        // The fader's own move holds until the lane's next point; what the lane drives loads with the Performance; and once
+        // the lane drives nothing, the fader is where the part has it.
+        let (mut s, part, control) = faded(&sequencer, &fixture, TargetKind::PartLevel, 0.2, 0.6, 0.5)?;
+        let saved = home.path(&format!("faders-{name}"));
+        s.save_performance(&saved)?;
+        let mut t = two_outputs(BLOCK)?;
+        t.load_performance(&saved, false)?;
+        t.set_playing(true);
+        fades(&render(&mut t, BLOCK, &mut 0, 1.0, true)?, 0, level, &format!("{name}, loaded"));
+
+        s.set_playing(true);
+        let mut at = 0;
+        render(&mut s, BLOCK, &mut at, 0.02, true)?;
+        s.set_part_level(part, 0.9, false)?;
+        s.commit()?;
+        let take = render(&mut s, BLOCK, &mut at, 0.2, false)?;
+        assert!(near(take.at(0, take.start + BLOCK), 0.45), "{name}: the fader moved by hand: {}", take.at(0, take.start + BLOCK));
+        assert!(near(take.at(0, STEP + RAMP), 0.5 * level(LOCKS[1])), "{name}: the lane's next point: {}", take.at(0, STEP + RAMP));
+        s.set_macro_source(control, 0, 0)?;
+        s.commit()?;
+        let take = render(&mut s, BLOCK, &mut at, 0.05, false)?;
+        let own = s.parts().iter().find(|p| p.id == part).map(|p| p.level).ok_or("no part")?;
+        assert!(near(take.at(0, take.end() - 1), 0.5 * own), "{name}: the lane gone, the part's own level {own}: {}", take.at(0, take.end() - 1));
+        let click = take.out[0].iter().zip(take.out[0].iter().skip(1)).map(|(a, b)| (b - a).abs()).fold(0.0, f32::max);
+        assert!(click < 0.01, "{name}: back without a click: {click}");
+    }
+    Ok(())
+}
+/// A recording of the part, taken after its fader, holds the fades the lane made: the same samples as the output's, where
+/// it alone plays.
+#[test]
+fn a_recorded_part_has_the_lanes_fades() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-record")?;
+    place("", 0);
+    let (mut s, part, _) = faded(&sequencer, &fixture, TargetKind::PartLevel, 0.2, 0.6, 0.5)?;
+    s.set_playing(true);
+    let mut at = 0;
+    render(&mut s, BLOCK, &mut at, 0.1, true)?;
+    let taps = [RecordTap::default(), RecordTap { kind: TapKind::Part, part, ..RecordTap::default() }];
+    let take = s.record_start(&taps, "Lane", RecordWhen::default()).map_err(|e| format!("{e:?}"))?;
+    for _ in 0..10 {
+        render(&mut s, BLOCK, &mut at, 0.05, false)?;
+        std::thread::sleep(std::time::Duration::from_millis(20)); // the writer keeps up
+    }
+    s.record_stop(take).map_err(|e| format!("{e:?}"))?;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while s.record_takes().iter().any(|t| t.state != "done") {
+        assert!(std::time::Instant::now() < end, "the take is written: {:?}", s.record_takes().iter().map(|t| t.state.clone()).collect::<Vec<_>>());
+        render(&mut s, BLOCK, &mut at, 0.01, false)?;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut files = Vec::new();
+    for folder in std::fs::read_dir(home.0.join("home/recordings")).map_err(|e| e.to_string())?.flatten() {
+        for file in std::fs::read_dir(folder.path()).map_err(|e| e.to_string())?.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "wav")) {
+            files.push((file.file_name(), std::fs::read(file.path()).map_err(|e| e.to_string())?));
+        }
+    }
+    let [(_, a), (_, b)] = files.as_slice() else { return Err(format!("two files: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>())) };
+    assert!(a.len() > 100_000 && a.iter().any(|v| *v != 0) && a == b, "{} and {} bytes, first apart at {:?}", a.len(), b.len(), a.iter().zip(b).position(|(x, y)| x != y));
     Ok(())
 }

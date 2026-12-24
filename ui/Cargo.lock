@@ -2925,6 +2925,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-factory-reset"
+version = "0.1.0"
+
+[[package]]
 name = "oscairn-layout"
 version = "0.1.0"
 
@@ -2940,6 +2944,7 @@ dependencies = [
  "i-slint-core",
  "libc",
  "objc2 0.5.3",
+ "oscairn-factory-reset",
  "oscairn-layout",
  "oscairn-log",
  "regex",

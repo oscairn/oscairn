@@ -25,6 +25,8 @@ regex = { version = "1", default-features = false, features = ["std"] }
 oscairn-layout = { path = "../../layout/rust" }
 # Ed25519, key IDs and signed messages as the package reader has them (src/files/signing.rs).
 oscairn-package = { path = "../../package/rust" }
+# Factory reset (`system.reset`), which the engine does at its next start and the UI shares.
+oscairn-factory-reset = { path = "../../factory-reset/rust" }
 # SHA-256 of a document and its nodes for an item's content hash (src/files/info.rs), as the package reader has it.
 sha2 = { version = "0.10", default-features = false, features = ["std"] }
 # Raw inflate for a repository's gzip index (src/files/repository.rs), at the version the package reader has.

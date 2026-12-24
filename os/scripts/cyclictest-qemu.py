@@ -43,7 +43,7 @@ try:
     # Where the profile has audio cores (RFC 0035), the shell joins their partition, so cyclictest
     # measures them beside the engine. One measuring thread per core it may use (-S), SCHED_FIFO 80
     # as the engine's audio thread, memory locked, a 1 ms interval; -q prints only the summary.
-    report = guest.run("uname -v; A=/sys/fs/cgroup/oscairn-audio; [ -d $A ] && echo $$ > $A/cgroup.procs && "
+    report = guest.run("uname -v; A=/sys/fs/cgroup/oscairn-audio/engine; [ -d $A ] && echo $$ > $A/cgroup.procs && "
                        "echo \"on the audio cores: $(cat $A/cpuset.cpus.effective)\"; "
                        f"cyclictest -m -S -p 80 -i 1000 -d 0 -D {seconds} -q", seconds + 120)
     print(report)

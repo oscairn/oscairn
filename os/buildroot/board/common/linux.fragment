@@ -10,6 +10,8 @@ CONFIG_NO_HZ_FULL=y
 CONFIG_CGROUPS=y
 CONFIG_CPUSETS=y
 CONFIG_MEMCG=y
+# Memory pressure (/proc/pressure/memory), which the engine lets opportunistic data go on (RFC 0025).
+CONFIG_PSI=y
 
 # Modules, loaded by eudev from the device tree.
 CONFIG_MODULES=y

@@ -99,9 +99,9 @@ fn the_scene_screen_stores_renames_scopes_and_transitions() {
         f.reply(&r, json!({"result": result}));
     }
     let labels: Vec<String> = rows(&f).iter().map(|r| r.0.clone()).collect();
-    assert_eq!(labels, ["Store", "Rename", "Plugins and wires on or off", "Mutes and solos", "Levels, pans and sends", "Parameters and controls", "Control mappings", "Part note zones", "Glide time", "Curve", "While playing"]);
+    assert_eq!(labels, ["Store", "Rename", "Plugins and wires on or off", "Mutes and solos", "Levels, pans and sends", "Parameters and controls", "Parameters left alone", "Control mappings", "Part note zones", "Glide time", "Curve", "While playing"]);
     let values: Vec<String> = rows(&f).iter().map(|r| r.1.clone()).collect();
-    assert_eq!(values, ["capture the state now", "Chorus ›", "Off", "On", "On", "Off", "Off", "Off", "At once", "Linear", "At once"]);
+    assert_eq!(values, ["capture the state now", "Chorus ›", "Off", "On", "On", "Off", "None ›", "Off", "Off", "At once", "Linear", "At once"]);
     f.screen.frame();
     f.screen.save("scene-setup");
     png(&f.screen, "scene-setup");
@@ -177,11 +177,11 @@ fn the_scene_screen_stores_renames_scopes_and_transitions() {
     assert_eq!(r["params"]["curve"], "equal-power");
     f.reply(&r, done());
     shell::act(Action::Confirm(None)); // a press ends the change
-    ui.global::<crate::PartState>().invoke_step(10, 1); // the launch's +
+    ui.global::<crate::PartState>().invoke_step(11, 1); // the launch's +
     let r = scene_edit(&mut f, &mut g, "scenes.transition");
     assert_eq!(r["params"], json!({"scene": 2, "glide": 100, "curve": "equal-power", "launch": "beat"}));
     f.reply(&r, done());
-    assert_eq!(rows(&f)[10].1, "On the next beat");
+    assert_eq!(rows(&f)[11].1, "On the next beat");
     // A refusal is said; Cancel is Back in one step: to Play.
     shell::act(Action::Move { pane: None, by: 0 });
     ui.global::<crate::PartState>().invoke_tapped(0); // Store, by touch
@@ -334,6 +334,12 @@ fn scenes_reachable_from_home_by_panel_moves() {
                     assert!(ui.global::<crate::KeyboardState>().get_open(), "Rename: the press opens the text keyboard");
                     nav(&mut f, "cancel", 1, &mut total, &mut sent, &mut g); // EXIT closes it
                     assert_eq!(ui.get_screen(), 8, "Rename: closed, the walk still on the scene's setup");
+                }
+                "Parameters left alone" => {
+                    assert!(title(&ui).ends_with("Parameters left alone"), "{}", title(&ui));
+                    assert!(scenes(&ui).iter().any(|r| r.label == "Keys › Rhodes"), "the plugins, by part");
+                    nav(&mut f, "cancel", 1, &mut total, &mut sent, &mut g); // EXIT: back in the setup, on the same row
+                    assert_eq!(cursor_at(&ui), Some(at), "the setup again");
                 }
                 kind if scenes(&ui)[at].switch => {
                     let (m, p) = sent.last().expect(kind);

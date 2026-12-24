@@ -3,7 +3,7 @@
 //! options and the compute environment, whichever UI runs.
 
 use crate::app_manifest::{apps_folder, find_apps};
-use crate::profile::{app_memory, join, Profile};
+use crate::profile::{join, Profile};
 use oscairn_audio_host::channel_map::AudioConfiguration;
 use oscairn_control::files::packages::Repository;
 use oscairn_control::session::{AppMemory, Budget, Session};
@@ -43,11 +43,12 @@ pub fn set_up_session(session: &mut Session, profile: &Profile, shell: u64) -> R
             eprintln!("oscairn: memory classes off: the OS, the UI, the floor and the margin exceed the device's memory");
         } else {
             budget = classes;
-            // An app that is a process, at its manifest's reservation; Oscairn's in-process apps at their placeholders.
+            // An app that is a process, at its manifest's reservation; the UI's own apps run inside it, in the memory it says
+            // itself (memory.shell).
             let manifests = find_apps(&apps_folder());
             for app in &profile.always_available {
                 let manifest = manifests.iter().find(|m| m.id == app.as_bytes());
-                let reserve = manifest.map_or(bytes(app_memory(app)), |m| m.reserve.saturating_mul(MIB));
+                let reserve = manifest.map_or(0, |m| m.reserve.saturating_mul(MIB));
                 always.push(AppMemory { app: app.clone(), reserve, ..AppMemory::default() });
             }
         }

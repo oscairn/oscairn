@@ -63,8 +63,21 @@ impl Session {
                 }
             }
             let source = peaks.get(&w.from).copied().unwrap_or([0.0; 16]);
-            if !w.mute {
-                if let Some(compiled) = pairs(&self.graph, w, w.level) {
+            // A fader a lane moves counts as it plays, not as the part has it.
+            // shortcut: the meters of the empty buses on a wire's way (via) still read the parts' own levels; carry each one's
+            // faders when that shows.
+            let (mut level, mut mute) = (w.level, w.mute);
+            let send = (w.part, w.send);
+            let live_send = w.live && w.send != 0 && self.live_send(w.part, w.send);
+            let lane = |f: &u32| self.lane_faders.contains(&(*f, 0)) && self.live_fader(*f);
+            if w.live && (w.faders.iter().any(lane) || (live_send && self.lane_faders.contains(&send))) {
+                let playing = |slot: Option<&u8>| slot.map_or(1.0, |&s| f64::from(self.graph.live_gain_playing(s)));
+                level = if live_send { w.unsent * playing(self.send_slots.get(&send)) } else { w.fixed };
+                level *= w.faders.iter().map(|f| playing(self.fader_slots.get(f))).product::<f64>();
+                mute = w.fixed_mute;
+            }
+            if !mute {
+                if let Some(compiled) = pairs(&self.graph, w, level) {
                     for (from, _, gain) in compiled {
                         let channel = offset + from;
                         if let (Some(bar), Some(&peak)) = (bars.get_mut(from as usize), source.get(channel as usize)) {

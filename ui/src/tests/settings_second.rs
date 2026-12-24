@@ -599,7 +599,7 @@ fn a_key_is_made_from_a_name() {
 fn about_says_what_this_is() {
     let mut r = Rig::desktop("about");
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["packages.preinstalled"]);
+    assert_eq!(r.e.methods(), ["packages.preinstalled", "system.reset"]);
     assert_eq!(labels(r.ui()), ["Oscairn", "Source", "Engine", "License"]);
     // (CMake gives the build the release it is made for: ctest's run is built with it; a plain cargo build has none.)
     assert_eq!(value_of(r.ui(), "Oscairn"), option_env!("OSCAIRN_RELEASE").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")), "the release the build was given, else its crate's");
@@ -764,6 +764,72 @@ fn rolands_system_comes_from_the_profile() {
     r.page(Id::About);
     assert!(!r.e.methods().contains(&"system.rolandNextBoot".to_string()) && labels(r.ui()).len() == 4,
         "another device's profile does not ask: {:?}", r.e.methods());
+}
+
+// Factory reset (B6), About's last row, on a desktop and on a device under Roland's row: asked first, everything asked
+// twice with Cancel first, and taken back by a press until the next start. An engine that does not know it has no row.
+#[test]
+fn a_factory_reset_is_asked_first_and_everything_twice() {
+    let mut r = Rig::desktop("reset-unknown");
+    r.page(Id::About);
+    assert_eq!(labels(r.ui()), ["Oscairn", "Source", "Engine", "License"], "an engine before it: no row");
+
+    for (name, profile, roland) in [("reset-desktop", None, None), ("reset-device", Some("fantom-07"), Some(false))] {
+        let mut r = Rig::new(name, profile, Fake::new());
+        r.e.roland = roland;
+        r.e.reset = Some("none".into());
+        r.page(Id::About);
+        assert_eq!(labels(r.ui()).last().map(String::as_str), Some("Factory reset"));
+        assert_eq!(value_of(r.ui(), "Factory reset"), "Off ›");
+        r.e.calls.clear();
+
+        // Cancel at the first question, and at the second.
+        r.press_row("Factory reset");
+        let (title, message, choices) = r.notice.clone().expect("asked first");
+        assert_eq!((title.as_str(), choices.as_slice()), ("Factory reset?", ["Reset settings", "Erase everything", "Cancel"].map(String::from).as_slice()));
+        assert!(message.contains("keeps your Performances, Sounds, Setlists, samples"), "{message}");
+        r.answer_notice("Cancel");
+        assert!(r.notice.is_none());
+        r.press_row("Factory reset");
+        r.answer_notice("Erase everything");
+        let (title, message, choices) = r.notice.clone().expect("asked again");
+        assert_eq!((title.as_str(), choices.as_slice()), ("Erase everything?", ["Cancel", "Erase everything"].map(String::from).as_slice()));
+        assert!(message.contains("cannot be undone") && message.contains("not securely erased"), "{message}");
+        r.answer_notice("Cancel");
+        assert!(r.e.calls.is_empty() && r.notice.is_none(), "nothing is asked of the engine until it is confirmed: {:?}", r.e.methods());
+        // The second question closed with nothing chosen: the next first question's answer is its own.
+        r.press_row("Factory reset");
+        r.answer_notice("Erase everything");
+        r.notice = None;
+        r.c.noticed(None);
+        r.settle();
+        assert!(r.e.calls.is_empty());
+
+        r.press_row("Factory reset");
+        r.answer_notice("Reset settings");
+        assert_eq!(r.e.called("system.reset"), [json!({"set": "settings"})], "settings: one question");
+        assert_eq!(value_of(r.ui(), "Factory reset"), "Next start ›");
+        assert!(info(r.ui()).join(" ").contains("settings go back"), "{:?}", info(r.ui()));
+        r.press_row("Factory reset");
+        assert!(r.notice.is_none(), "taking it back asks nothing");
+        assert_eq!((r.e.reset.as_deref(), value_of(r.ui(), "Factory reset").as_str()), (Some("none"), "Off ›"));
+
+        r.press_row("Factory reset");
+        r.answer_notice("Erase everything");
+        r.answer_notice("Erase everything");
+        assert_eq!(r.e.called("system.reset").last(), Some(&json!({"set": "everything"})));
+        assert!(info(r.ui()).join(" ").contains("Everything of yours is erased"), "{:?}", info(r.ui()));
+        r.press_row("Factory reset");
+        assert_eq!(r.e.reset.as_deref(), Some("none"));
+
+        // A refusal is said, the row as it was.
+        r.e.fail = vec![("system.reset".into(), "cannot write /data/factory-reset".into())];
+        r.press_row("Factory reset");
+        r.answer_notice("Reset settings");
+        assert!(r.danger_lines().join(" ").contains("Not changed: cannot write"), "{:?}", r.danger_lines());
+        assert_eq!(value_of(r.ui(), "Factory reset"), "Off ›");
+        assert!(!r.e.methods().contains(&"system.rolandNextBoot".to_string()), "Roland's row is another: {:?}", r.e.methods());
+    }
 }
 
 // ---- A6: installing a theme ----

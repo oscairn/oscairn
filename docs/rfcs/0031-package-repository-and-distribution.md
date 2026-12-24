@@ -170,12 +170,20 @@ Checked when built and tested; the sections below say how.
 - [ ] 9. Each version's plugins in the index; repositories' kept state keyed by their root key
       ([finding missing plugins](#finding-missing-plugins))
       (built 2026-11-11: serials seen and kept indexes keyed by root key and repository ID,
-      version 1's moved once; `control-repository`. Not yet: each version's plugins, the index
-      builder's checks, an address-to-ID map for lookups) (#87)
+      version 1's moved once; `control-repository`; each version's plugins, written by the index
+      builder and read by the Rust engine 2026-12-22. Not yet: the index
+      builder's checks, an address-to-ID map for lookups: a root key that keeps two repositories'
+      indexes is looked in only after a refresh) (#87)
 - [ ] 10. The repository hint, `pluginRepositories`, read, checked and kept in archives,
       Performances and Sounds (#87)
-- [ ] 11. `packages.lookup`, and what is missing in installs, prepares, the library and stand-ins (#89)
-- [ ] 12. Offering the install: the Library, the Parts view, a hinted repository, the Setlist (#89)
+- [ ] 11. `packages.lookup`, and what is missing in installs, prepares, the library and stand-ins
+      (built 2026-12-22 in the Rust engine only: `packages.lookup` with `plugins` and `refresh`, and
+      `packages.install`'s `locked`; `packages_install.rs`. Not yet: hints and `look` (step 10),
+      `playing`, `failures[].plugin`, `missing` in installs, prepares and the library) (#89)
+- [ ] 12. Offering the install: the Library, the Parts view, a hinted repository, the Setlist
+      (built 2026-12-22 in the Rust UI: the Parts list's Missing plugins page for the open Performance,
+      `ui/LIBRARY-APP.md` D15. Not yet: the same from the Library's list, after an install and in the
+      Setlist, a hinted repository) (#89)
 - [ ] 13. Newer versions whose publisher says they open the saved state (`opensStateFrom`,
       [RFC 0043](0043-moving-sounds-to-newer-plugin-versions.md#the-publishers-claim)); decided
       2026-11-12 that a newer version is offered only with the claim, never by guessing

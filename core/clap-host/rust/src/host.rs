@@ -38,6 +38,7 @@ use clap_sys::string_sizes::{CLAP_NAME_SIZE, CLAP_PATH_SIZE};
 use clap_sys::version::{clap_version, clap_version_is_compatible};
 use oscairn_clap_sys::ids;
 use oscairn_clap_sys::oscairn_field::*;
+use oscairn_clap_sys::oscairn_icon::*;
 use oscairn_clap_sys::oscairn_role::OSCAIRN_ROLE_OUTPUT_BUS;
 use oscairn_clap_sys::oscairn_widget::*;
 use oscairn_clap_sys::*;
@@ -89,6 +90,15 @@ pub struct Port {
     pub channels: u32,
     pub flags: u32,
 }
+/// What a plugin declares of its editor beside its parameters' hints (oscairn.ui draft 6).
+#[derive(Default, Clone, Debug, PartialEq)]
+pub struct Editor {
+    /// Its pages and tabs in its order: id, parent (0: a page), name. As it gives them: who draws them leaves out the bad ones.
+    pub tabs: Vec<(u32, u32, CString)>,
+    /// Per parameter that has either: its ID, the page or tab it is on (0: none), and the enum oscairn_icon of each of its
+    /// values from its minimum (empty: none).
+    pub params: Vec<(clap_id, u32, Vec<u8>)>,
+}
 #[derive(Default, Clone)]
 pub struct Descriptor {
     pub path: CString,
@@ -99,6 +109,7 @@ pub struct Descriptor {
     pub description: CString,
     pub features: Vec<CString>,
     pub lanes: Vec<(u32, CString)>,
+    pub editor: Editor,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -422,6 +433,7 @@ pub struct Host {
     ui: Ext<oscairn_plugin_ui_t>,
     ui_views: Owned<bool>,
     ui_seconds: Owned<bool>,
+    ui_tabs: Owned<bool>,
     state: Ext<clap_plugin_state>,
     exclusive_state: Owned<bool>,
     pub sounds: Ext<oscairn_plugin_sound_contexts_t>,
@@ -1578,6 +1590,7 @@ pub fn describe(path: &str, d: &clap_sys::plugin::clap_plugin_descriptor) -> Des
         description: text(d.description),
         features,
         lanes: Vec::new(),
+        editor: Editor::default(),
     }
 }
 
@@ -1604,8 +1617,9 @@ pub fn initialize(s: H, rate: f64, frames: u32) -> R<()> {
     }
     s.params.set(ext(&s, CLAP_EXT_PARAMS));
     s.ui.set(ext(&s, ids::OSCAIRN_EXT_UI));
+    s.ui_tabs.set(!s.ui.is_null());
     if s.ui.is_null() {
-        s.ui.set(ext(&s, ids::OSCAIRN_EXT_UI_DRAFT_5)); // its prefix: no tabs or icons (not read yet)
+        s.ui.set(ext(&s, ids::OSCAIRN_EXT_UI_DRAFT_5)); // its prefix: no tabs or icons
     }
     s.ui_seconds.set(!s.ui.is_null());
     if s.ui.is_null() {
@@ -1988,6 +2002,8 @@ fn read_parameters(s: H) -> R<()> {
     }
     let mut list = s.param_info.replace(Vec::new());
     apply_hints(s, &mut list);
+    let editor = read_editor(s, &list);
+    s.info.with(|i| i.editor = editor);
     s.param_info.set(list);
     s.metadata_version.set(s.metadata_version.get() + 1);
     Ok(())
@@ -2070,6 +2086,48 @@ fn apply_hints(s: H, list: &mut [Parameter]) {
             q.algorithms.push(r);
         }
     }
+}
+/// The most entries of a plugin's tab() read: room for 16 pages of 16 tabs and the ones left out.
+const MAX_TABS: u32 = 1024;
+/// The pages, tabs and value icons a plugin declares (draft 6), asked with the hints. The main thread's.
+fn read_editor(s: H, list: &[Parameter]) -> Editor {
+    let mut editor = Editor::default();
+    // tab_count() and the members after it are read only from draft 6 (ui_tabs).
+    let Some(ui) = s.ui.get().filter(|_| s.ui_tabs.get()) else { return editor };
+    let p = s.live();
+    if let (Some(count), Some(tab)) = (ui.tab_count, ui.tab) {
+        for i in 0..p.call(count, ()).min(MAX_TABS) {
+            // SAFETY: plain old data, all zeros valid.
+            let mut t: oscairn_ui_tab_t = unsafe { std::mem::zeroed() };
+            if p.call(tab, (i, &mut t)) {
+                editor.tabs.push((t.id, t.parent, field(&t.name)));
+            }
+        }
+    }
+    for q in list {
+        let mut on = 0;
+        if let Some(param_tab) = ui.param_tab.filter(|_| !editor.tabs.is_empty()) {
+            if !p.call(param_tab, (q.id, &mut on)) {
+                on = 0;
+            }
+        }
+        let mut icons = Vec::new();
+        let last = (q.maximum - q.minimum).round() as i64;
+        if let Some(value_icon) = ui.value_icon.filter(|_| q.flags & CLAP_PARAM_IS_STEPPED != 0 && (0..128).contains(&last)) {
+            for v in 0..=last {
+                let mut icon = OSCAIRN_ICON_NONE;
+                let known = p.call(value_icon, (q.id, q.minimum.round() + v as f64, &mut icon)) && icon <= OSCAIRN_ICON_SAMPLE_AND_HOLD;
+                icons.push(if known { icon as u8 } else { 0 }); // the last icon this host knows
+            }
+            if icons.iter().all(|&i| i == 0) {
+                icons.clear();
+            }
+        }
+        if on != 0 || !icons.is_empty() {
+            editor.params.push((q.id, on, icons));
+        }
+    }
+    editor
 }
 /// A time or rate field's seconds (Host.cpp's readSeconds): from seconds() (draft 5), else from value texts. The main
 /// thread's.
@@ -2166,6 +2224,8 @@ fn read_parameter_info(s: H) -> bool {
         info.name = field(&q.name);
         info.module = field(&q.module);
         info.flags = (info.flags & !changeable) | (q.flags & changeable);
+        // A loaded model's default (Plugin::param_default), within the range as at the load.
+        info.default_value = if q.default_value.is_finite() { q.default_value.clamp(info.minimum, info.maximum) } else { info.minimum };
         info.widget = OSCAIRN_WIDGET_AUTO;
         info.priority = 0;
         info.range_high = CLAP_INVALID_ID;
@@ -2178,6 +2238,8 @@ fn read_parameter_info(s: H) -> bool {
         info.seconds.clear();
     }
     apply_hints(s, &mut next);
+    let editor = read_editor(s, &next);
+    s.info.with(|i| i.editor = editor);
     let _gate = Gate::new(&s.gate);
     s.param_info.set(next);
     s.metadata_version.set(s.metadata_version.get() + 1);

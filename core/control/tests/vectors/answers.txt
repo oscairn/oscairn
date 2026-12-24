@@ -48,6 +48,24 @@ assignments.txt
   22 ["stack adds to the Performance's assignments: part is 0"]
   30 ["not a physical control"]
   34 ["unknown part"]
+backup.txt
+  4 ["no such backup job"]
+  6 ["no such backup job"]
+  8 ["Expected a number"]
+  10 ["Expected a number"]
+  12 ["Expected a string"]
+  14 ["folder is not a folder that is there"]
+  16 ["folder is not a folder that is there"]
+  18 ["a passphrase has at least 8 characters"]
+  20 ["Expected a string"]
+  22 ["Unknown or duplicate parameter field"]
+  24 ["Expected a boolean"]
+  26 ["Unknown or duplicate parameter field"]
+  30 ["b43a063055adc383"]
+  32 ["Stop the transport first"]
+  34 ["Stop the transport first"]
+  39 ["system.backup is not open to apps"]
+  41 ["system.backupJob is not open to apps"]
 budget.txt
 bus_paths.txt
   163 ["a bus would reach other buses by more than 256 ways"]
@@ -373,6 +391,11 @@ estimates.txt
   41 ["Performance: this Performance needs 70% of the audio time where this device allows 50% in one block, for its costliest part, one plugin after another; most: Voices 70%"]
 estimates_untrusted.txt
 estimates_v5.txt
+factory_reset.txt
+  9 ["set is none, settings or everything"]
+  11 ["Expected a string"]
+  13 ["Unknown or duplicate parameter field"]
+  16 ["system.reset is not open to apps"]
 find_item.txt
   7 ["Expected a string"]
   9 ["packages.findItem takes a type, a SHA-256 and an optional plain item ID"]
@@ -1497,6 +1520,22 @@ physical_controls.txt
   288 ["Expected a number"]
   290 ["unknown part"]
   348 ["3ece406c44e3daab"]
+play.txt
+  6 ["Unknown or duplicate parameter field"]
+  8 ["a Play view is mixer, controls or both"]
+  10 ["a Play view is mixer, controls or both"]
+  12 ["Expected a string"]
+  14 ["control and label go together"]
+  16 ["control and label go together"]
+  18 ["a label names a physical control (fader:1)"]
+  20 ["a label is up to 64 bytes with no control characters"]
+  22 ["a label is up to 64 bytes with no control characters"]
+  24 ["Unknown or duplicate parameter field"]
+  46 ["7d56055986ad4018baed2128f9c50041b15c160fed14ce7a12e6fdc702c23ab2", "72743fbb297c3391bc9ae5e666c66a1829fada3018e2277c03116c97decc66e0", "58ec8fc152ea679aa37a11f17e89c739166bed213f3561393d4805ca642c1fde", null, null, null, null]
+  69 ["Performance: play.view is mixer, controls or both"]
+  74 ["Performance: play.labels names up to 256 controls once each, in up to 64 bytes"]
+  79 ["Performance: play.labels names up to 256 controls once each, in up to 64 bytes"]
+  84 ["Performance: unknown or duplicate field"]
 process_io.txt
   12 ["ed9efdf7b8f7b573"]
   18 ["46e0b3e3e929d70b"]
@@ -2168,6 +2207,8 @@ trust_keys_setlists.txt
   78 ["keys.make needs the system permission"]
   80 ["setlists.get needs the library permission"]
   82 ["setlists.save needs the library permission"]
+ui_tabs.txt
+  20 ["011a3fe290018383"]
 undo.txt
   29 ["5879ce147d5d1977"]
   51 ["dad3ea2e6c55a3db"]

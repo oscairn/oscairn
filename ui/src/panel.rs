@@ -23,6 +23,7 @@
 
 use crate::browser::{Browser, Nav};
 use crate::nav::Action;
+use crate::play_controls::control_name as name;
 use crate::topbar::Tool;
 use crate::{InfoLine, SettingData, Shell};
 use serde_json::{json, Value};
@@ -114,16 +115,6 @@ fn read(c: &Value) -> Control {
         unlinked: c["unlinked"].as_bool().unwrap_or(false),
         momentary: c["momentary"].as_bool().unwrap_or(false),
     }
-}
-
-/// "knob:1" as "Knob 1".
-fn name(id: &str) -> String {
-    let (kind, number) = id.split_once(':').unwrap_or((id, ""));
-    let mut kind = kind.to_string();
-    if let Some(first) = kind.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    if number.is_empty() { kind } else { format!("{kind} {number}") }
 }
 
 /// The layer a default comes from, in words.

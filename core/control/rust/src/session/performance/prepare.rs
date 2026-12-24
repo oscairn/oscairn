@@ -267,13 +267,14 @@ impl Session {
             return Ok(String::new()); // none remembered, missing, or unreadable/corrupt last.json
         };
         let refused_before = self.performance.refused_loads;
-        let attempt = (|| -> Result<(), String> {
+        let opening = folder.clone();
+        let attempt = self.while_loading(&opening, |this| -> Result<(), String> {
             let doc_path = Path::new(&folder).join("performance.json");
             if !std::fs::metadata(&doc_path).is_ok_and(|m| m.is_file()) {
                 return Err("it is no longer there".to_owned());
             }
-            if self.prepare_performance(&folder)? {
-                if let Some(p) = &self.performance.prepared {
+            if this.prepare_performance(&folder)? {
+                if let Some(p) = &this.performance.prepared {
                     for (&node, name) in &p.names {
                         if let Some(hosted) = p.next.node(node) {
                             let why = hosted.host.failure();
@@ -285,10 +286,10 @@ impl Session {
                     }
                 }
             }
-            self.load_performance(&folder, false)?;
-            self.clear_history();
+            this.load_performance(&folder, false)?;
+            this.clear_history();
             Ok(())
-        })();
+        });
         Ok(match attempt {
             Ok(()) => String::new(),
             Err(x) => {

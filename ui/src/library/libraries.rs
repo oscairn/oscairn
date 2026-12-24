@@ -126,6 +126,18 @@ impl Screen {
         self.menu_for = Some(MenuFor::Library(Menus::Install));
     }
 
+    fn import_file(&mut self) {
+        self.files_open(Want::File, "olib", "", After::Install, "Install a library, an exported Performance or Sound, or a plugin package", false);
+    }
+
+    /// The one import flow (RFC 0006), opened by another screen: the file, then what to bring in. Closed before anything is
+    /// installed, it goes back there.
+    pub fn import_for(&mut self) {
+        self.import_file();
+        self.asker = true;
+        self.show();
+    }
+
     /// Tests: the folder the chooser starts in.
     #[cfg(test)]
     pub fn set_files_dir(&mut self, dir: PathBuf) {
@@ -224,26 +236,17 @@ impl Screen {
 
     pub(super) fn install_press(&mut self, at: usize) {
         let Mode::Install(install) = &mut self.mode else { return };
-        let radios = if install.package() { 0 } else { 2 };
-        let rows = install.rows().len();
-        if at < radios {
-            install.own = at == 0;
-        } else if at < radios + install.parts.len() {
-            let q = at - radios;
-            install.parts[q].ticked = !install.parts[q].ticked;
-        } else if at < rows - 2 {
-            let i = at - radios - install.parts.len();
-            install.items[i].ticked = !install.items[i].ticked;
-        } else if at == rows - 2 {
-            match install.request() {
+        match install.press(at) {
+            Some(install::Choice::Install) => match install.request() {
                 Ok(params) => {
+                    self.asker = false; // what came of it is said here
                     self.start_job(JobKind::Install, "library.install", params, "Installing...");
                     self.leave();
                 }
                 Err(why) => self.say(why),
-            }
-        } else {
-            self.leave();
+            },
+            Some(install::Choice::Cancel) => self.leave(),
+            _ => {}
         }
     }
 
@@ -434,7 +437,7 @@ impl Screen {
             Menus::Install => {
                 match choice {
                     1 => self.catalog_for_kind(),
-                    _ => self.files_open(Want::File, "olib", "", After::Install, "Install a library, an exported Performance or Sound, or a plugin package", false),
+                    _ => self.import_file(),
                 }
                 Outcome::Stay
             }

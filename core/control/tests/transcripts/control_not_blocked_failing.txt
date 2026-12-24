@@ -1,6 +1,7 @@
 # A damaged note layout fails after the slow state load; the old graph remains and a later load runs
 # (local_socket.cpp:1308-1311,1385-1392).
 # mask ms
+# mask ?loading
 # ignore engine.busy
 ! fixture synth_v1 <synth_v1>
 ! session 48000 64

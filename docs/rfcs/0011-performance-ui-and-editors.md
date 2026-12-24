@@ -30,6 +30,7 @@ Checked when built and tested; the sections below say how.
   - [x] the latency measured in a test, against one block ([status](#latency-status))
   - [x] values pushed to clients (`controls.changed`), so the UI and devices follow without reading the graph ([status](#latency-status))
   - [x] faders and mutes edited on screen shown at once and sent without waiting ([status](#screen-edits-status))
+  - [x] Play shows the controls the Performance assigns, beside the strips or in their place, with labels and a view it keeps ([rust-ui.md](../rust-ui.md#play), #513)
   - [x] control targets on a part's send levels, as on its level ([status](#step-6-status)); bypass and the transport remain
 - [ ] 7. Groups, pedal view, move, copy and share (#65)
 - [x] Play: the Performance app's view for the stage ([design](#play-the-performance-apps-first-view), [status](#play-status))
@@ -904,7 +905,14 @@ that would reach its own plugin is refused, as a looping control is. `control-so
 targets, one reversed, at the lane's samples with 256- and 37-sample blocks, a knob's relative
 target beside them (modulation since 2026-11-09), loops, saving and undo; and, with the LFO, an absolute and a
 relative target saved mid-swing loading unmodulated, the same as saved with the LFO removed. A lane reaches the parameters under its
-control; part levels, mutes and morphs under it follow only its knob. Every relative target as
+control and, since 2026-12-22 (#812), its part levels, mutes and sends; morphs under it follow only its knob. A level,
+mute or send is the route's live gain, which the engine ramps from the lane's sample over 3 ms (the fader's own ramp of a
+usual block, the same whatever the block), so nothing clicks. The plan runs every plugin such a gain feeds after the lane's
+own; where that would close a cycle (the lane's plugin hears that part) the gain stays with the knob, as does one baked
+into its route for want of a live gain's slot. The Session's values stay the parts' own: the last of the lane and the fader to
+move is heard, a part's level comes back when the lane stops driving, and scenes and files never hold what a lane did. A send
+at 0 keeps its route while a lane may raise it. `control-source` checks each at every sample, in process and in workers, with
+256- and 37-sample blocks. Every relative target as
 modulation, 2026-11-09 (`MacroTarget::delivery`, worked out by the Session from the graph and
 not saved; `Session::syncModulation`; `Graph::queueModulation`): a knob's relative targets, and
 those reached through a second control, by a knob or by a lane, are CLAP modulation; the

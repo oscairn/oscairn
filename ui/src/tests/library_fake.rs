@@ -115,6 +115,8 @@ pub struct Library {
     /// What each repository lists (`packages.job`'s `packages`), or why it cannot be read; a package may carry `_code`, the
     /// signers of its plugin code, which an install checks.
     pub repo_packages: Vec<(String, Result<Vec<Value>, String>)>,
+    /// What `packages.lookup`'s job answers, `{plugins,repositories}`; None for an engine without the method.
+    pub lookup: Option<Value>,
     /// How many times a job is asked about before it ends.
     pub job_polls: u32,
     /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
@@ -154,6 +156,7 @@ impl Library {
             keys: vec![],
             repos: vec![],
             repo_packages: vec![],
+            lookup: None,
             job_polls: 1,
             progress: None,
             canceled: vec![],
@@ -392,10 +395,15 @@ impl Library {
                 self.canceled.extend(p["job"].as_u64());
                 Ok(json!({"accepted": true}))
             }
+            "packages.lookup" if self.lookup.is_some() => {
+                self.fields(p, &["plugins", "refresh"], &[])?;
+                self.jobs.push((json!({"method": method, "params": p}), 0));
+                Ok(json!({"job": self.jobs.len()}))
+            }
             "packages.list" | "packages.install" => {
                 let install = method == "packages.install";
                 if install {
-                    self.fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "grant", "optional"], &["source", "id"])?;
+                    self.fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "grant", "optional", "locked"], &["source", "id"])?;
                 } else {
                     self.fields(p, &["source"], &["source"])?;
                 }
@@ -422,6 +430,11 @@ impl Library {
                     if let (Some((here, total)), true) = (self.progress, what["method"] != "packages.list") {
                         doc["progress"] = json!({"downloaded": here, "total": total});
                     }
+                    return Ok(doc);
+                }
+                if what["method"] == "packages.lookup" {
+                    doc["state"] = json!("done");
+                    doc["lookup"] = self.lookup.clone().unwrap_or_default();
                     return Ok(doc);
                 }
                 let params = what["params"].clone();
@@ -487,6 +500,11 @@ impl Library {
                 let version = params["version"].as_str().map(String::from).unwrap_or_else(|| package["versions"][0]["version"].as_str().unwrap_or_default().to_string());
                 self.installed_packages.retain(|x| x["id"] != id_wanted);
                 self.installed_packages.push(json!({"id": id_wanted, "version": version, "kind": "plugin", "repository": source, "sha256": package["versions"][0]["sha256"], "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false}));
+                // What it brought is no longer missing.
+                for found in self.lookup.iter_mut().filter_map(|l| l["plugins"].as_array_mut()).flatten().filter(|x| x["candidates"][0]["package"] == id_wanted) {
+                    found["status"] = json!("installed");
+                    found["candidates"] = json!([]);
+                }
                 doc["state"] = json!("done");
                 doc["package"] = json!(package["name"]);
                 doc["version"] = json!(version);
@@ -518,7 +536,8 @@ impl Library {
                 self.archives.iter().find(|a| a.0 == file).map(|a| a.1.clone()).ok_or_else(|| refused(-32005, &format!("Cannot read {file}: no such archive")))
             }
             "library.install" => {
-                self.fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "grant"], &["file"])?;
+                self.fields(p, &["file", "asLibrary", "items", "acceptUnsignedCode", "grant", "optional", "programs"], &["file"])?;
+                let literal = p.get("programs").is_some(); // items as they are, none meaning none
                 let file = p["file"].as_str().unwrap_or_default();
                 let contents = self.archives.iter().find(|a| a.0 == file).map(|a| a.1.clone()).ok_or_else(|| refused(-32005, "no such archive"))?;
                 let accept = p["acceptUnsignedCode"] == true;
@@ -542,7 +561,7 @@ impl Library {
                 let (mut added, mut skipped) = (0, 0);
                 for i in contents["items"].as_array().into_iter().flatten() {
                     let id = i["id"].as_str().unwrap_or_default().to_string();
-                    if !wanted.is_empty() && !wanted.contains(&id) {
+                    if (literal || !wanted.is_empty()) && !wanted.contains(&id) {
                         continue;
                     }
                     if self.items.iter().any(|x| x.id == id) {
@@ -678,6 +697,11 @@ impl Library {
                     *d = doc;
                 }
                 Ok(json!({"id": id}))
+            }
+            "performance.reload" => {
+                self.fields(p, &[], &[])?;
+                self.changed();
+                Ok(json!({"loaded": true}))
             }
             "performance.info" => {
                 self.fields(p, &[], &[])?;

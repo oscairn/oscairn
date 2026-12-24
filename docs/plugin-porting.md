@@ -860,11 +860,9 @@ an icon, from a closed set of waveform shapes the host draws in its own style, f
 stepped parameter. All four are optional members after `seconds`, and a plugin gives names and
 ids, never a look.
 
-**Oscairn does not use them yet.** Both CLAP hosts ask for draft 6 first, then 5, 4 and 3, but read
-a draft 6 table only through the members of draft 5: the pages and tabs are still made from the
-module paths and the icons are still guessed from a value's text where it names a waveform. Declare
-them now and they take effect when the host draws them; nothing breaks before. The rules, so you
-can declare them correctly:
+The generated editor draws them: the host reads them when it loads the plugin and again after
+`CLAP_PARAM_RESCAN_INFO` (a loaded model may rename or move its tabs), and `params.list` gives them to
+the UI. A plugin with a layout file is drawn from the file instead. The rules:
 
 - Entries are `oscairn_ui_tab_t` (an `id`, a `parent`, a name of at most 63 bytes). A page has
   `parent` 0; a tab names its page. Ids are nonzero, unique and stable across rescans. The host
@@ -1274,9 +1272,8 @@ stepped, hidden and read-only flags. How the editors use them:
   and tabs as one themed family of tabs, the pages a strip over the tabs (a column at the
   left on a tall window), and a plugin cannot change how they look. Draft 6 of the layout
   extension (`oscairn.ui/draft-6`, `tab_count`, `tab`, `param_tab`) lets a plugin name and
-  order its own pages and tabs and place parameters on them, whatever the module paths; the
-  UI is ready for it but the engine does not forward it yet, so declared tabs do not show
-  until it does (ui/TABS.md). A parameter placed on a page that has tabs, but on no tab, is
+  order its own pages and tabs and place parameters on them, whatever the module paths
+  (ui/TABS.md). A parameter placed on a page that has tabs, but on no tab, is
   drawn above the tabs, whichever is open. `value_icon` names an icon for a stepped
   parameter's values (a waveform's shape) in the same way, with the name rule (Saw, Sine...)
   as today's fallback;
@@ -1369,7 +1366,9 @@ stepped, hidden and read-only flags. How the editors use them:
   out its held notes and tail and stops once it is idle: one that sleeps stops as soon as it
   is done; one that never does waits for three seconds of silence. Until then it runs beside
   the new Performance, so memory and CPU for both are needed for a moment; when both would not
-  fit the device's budget, the change is a cut instead. A setlist prepares its next
+  fit the device's budget, the change is a cut instead. The host does not read `clap.tail`: a
+  tail that is silent for three seconds in the middle (a very long delay) ends there. A setlist
+  prepares its next
   Performance while one plays: that one's plugins are created, activated and given their saved
   state, and get their main-thread callbacks, perhaps minutes before they first process.
 - **Asleep means not called:** after a block that returned `CLAP_PROCESS_SLEEP`, the host does
@@ -1465,10 +1464,10 @@ What changes for the plugin:
   arpeggiator, a sequencer) sounds a block behind the others
   ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Plugins that do not feed each other render at
   the same time, each in its worker ([RFC 0034](rfcs/0034-parallel-graph-rendering.md)); effect
-  contexts of one instance never do. Missing a quarter second of blocks in a row (at least 8), or leaving one
-  unanswered for 250 ms, is a failure; late blocks in the first two seconds after a load, a Performance opened or
-  the first restart within a minute are silenced but not counted (the start's own), and not
-  measured as the plugin's cost; a plugin too slow in itself is given up in about 5 s.
+  contexts of one instance never do. A worker stopped for 250 ms, a block unanswered and no
+  other of its plugins handed one, is a failure; one that is only slow never is: its late blocks are silenced and counted,
+  and the engine gives up voices to bring it back. Late blocks in the first two seconds after a load, a Performance
+  opened or the first restart within a minute are not measured as the plugin's cost.
   Offline rendering waits instead.
 - **Output range:** a block with a sample past +120 dBFS (a million) is not heard, in a worker or in the
   engine: it fades out over 1 ms from the last good samples, the plugin playing on unrestarted,
@@ -1489,7 +1488,7 @@ What changes for the plugin:
   times the flat limit (1 TiB with none), its sounds included, is refused before the plugin activates or prepares. Past the
   limit the worker is stopped like a crash. On Linux the worker also sets `RLIMIT_AS` to four times the flat limit, and with `OSCAIRN_CGROUP` the
   limit is the worker's cgroup `memory.max`.
-- **Restart:** after a crash, hang, too many misses or too much memory, the worker is
+- **Restart:** after a crash, hang or too much memory, the worker is
   restarted. Each plugin gets back, in this order: its state as last loaded (with native sounds,
   a snapshot of the whole instance taken when sounds were last prepared beside the playing ones),
   the sounds prepared since and those discarded since, each channel's selection, its parameter
@@ -1518,7 +1517,7 @@ What changes for the plugin:
   plugin it was put down to gets a worker of its own from then on: for a crash, the one the
   crashing thread was in (the host's audio thread's block or its main thread's call; none for a
   thread of a plugin's own); for a hang, the block or call not finished; for a load that never
-  answered, the plugin being loaded; for blocks too slow, the costliest. A host failing three
+  answered, the plugin being loaded. A host failing three
   times in a minute for no plugin known (memory over its limit, a crash on a plugin's own thread)
   is not given up: its plugins each go to a worker of their own, which give up alone. The memory
   limit is the host's, from every declaration in it; `session.status` shares the host's CPU time
@@ -1751,8 +1750,8 @@ page:
   the host's events before the plugin sees them.
   A plugin whose models set defaults (a loaded model's) reports them through `Plugin::param_default`, which the
   param info reads, and calls `Host::rescan_params` (from `on_main_thread`, after `Host::request_callback` on the
-  audio thread) with `CLAP_PARAM_RESCAN_INFO`, and `CLAP_PARAM_RESCAN_VALUES` when it set values too. The host does
-  not take a changed default in place yet (oscairn/oscairn#511).
+  audio thread) with `CLAP_PARAM_RESCAN_INFO`, and `CLAP_PARAM_RESCAN_VALUES` when it set values too. The host takes
+  the new default in place, within the parameter's range, and the editor marks what differs from it.
 - **Processing** is split at every event: `event` at its own sample (even out of order), `render` for each run of
   samples between two events, with the input copied into the output port of the same index first, so an effect
   works in place. Events in an event space the plugin did not ask for are ignored without splitting the render; `render` is called once

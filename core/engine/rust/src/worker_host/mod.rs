@@ -29,6 +29,8 @@ use oscairn_clap_sys::oscairn_memory_t;
 use std::cell::{Cell, UnsafeCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 use crate::worker::tsan;
@@ -255,7 +257,6 @@ pub(crate) fn service_interval_ms() -> i64 {
 #[derive(Clone, Copy)]
 pub struct Calls {
     pub record: Option<unsafe extern "C" fn(timing: *mut c_void, which: u32, ns: i64, at: i64, cpu: i64)>,
-    pub starts: Option<unsafe extern "C" fn(timing: *mut c_void) -> u32>,
     pub warm_up: Option<unsafe extern "C" fn(timing: *mut c_void)>,
     pub count: Option<unsafe extern "C" fn(timing: *mut c_void, which: u32, n: u64)>,
     pub answer: Option<
@@ -372,8 +373,8 @@ pub(crate) struct Process {
     failure: Mutex<Failure>,
     pub broken: AtomicBool, // the connection closed under a request: the worker died serving it
     pub hang_limit_ns: i64,
-    // The allowance per block, and the blocks in a row that end a worker, follow the block length the engine runs (block,
-    // from follow), not the most a block can be (frames): a device's buffer is not its period.
+    // The allowance per block follows the block length the engine runs (block, from follow), not the most a block can be
+    // (frames): a device's buffer is not its period.
     budget_ns: AtomicI64,
     pub block: AtomicU32,
     last_block: AtomicU32,
@@ -382,7 +383,6 @@ pub(crate) struct Process {
     pub spin_ns: AtomicI64,      // the window it gives the engine's wait for a block; real time only
     reply_seconds: i64,          // how long a control request may take (a big preset load)
     timeout_seconds: AtomicI64,  // the socket's receive timeout as last set: the whole reply's deadline too
-    pub miss_limit: AtomicU32,   // the supervisor reads it too
     pub memory_limit: AtomicU64, // the policy's, or its plugins' declarations plus a margin (RFC 0025, fit_limit)
     pub memory: AtomicU64,       // the supervisor's latest reading of the worker
     start_file: AtomicU64,       // Linux: its file pages before any plugin loaded (usage), read at its start
@@ -391,6 +391,8 @@ pub(crate) struct Process {
     pub control: Mutex<()>,
     c: UnsafeCell<Ctl>, // under control
     pub pid: AtomicI32,
+    #[cfg(target_os = "linux")]
+    first_out: AtomicI32, // the pid whose out-of-memory score is an opportunistic worker's (order_memory); 0: none
     pub reaped: AtomicBool,         // fail() sets it from the supervisor without control, which a hung request may hold
     pub nodes: Mutex<Vec<NodePtr>>, // changed under control and this lock
     pub assets: AtomicPtr<c_void>,  // the face's AssetResolver, answered through Calls::answer
@@ -399,7 +401,6 @@ pub(crate) struct Process {
     pub generation: AtomicU32,
     pub restarted: AtomicU64,
     pub gave_up: AtomicBool,
-    pub restart_grace: AtomicBool, // the restart under way is the first within a minute: its start has the grace
     log_name: Arc<LogName>,        // its ring's: its first plugin's, once it loads one
     records: PathBuf,              // recovery records of this worker's nodes; an unprivileged worker's home
     pub user: u32,                 // the user the worker runs as; 0: the engine's (os::worker_user)
@@ -470,7 +471,6 @@ impl Process {
             spin_ns: AtomicI64::new(0),
             reply_seconds,
             timeout_seconds: AtomicI64::new(reply_seconds),
-            miss_limit: AtomicU32::new(u32::MAX),
             memory_limit: AtomicU64::new(memory_limit),
             memory: AtomicU64::new(0),
             start_file: AtomicU64::new(0),
@@ -488,6 +488,8 @@ impl Process {
                 cgroup: PathBuf::new(),
             }),
             pid: AtomicI32::new(0),
+            #[cfg(target_os = "linux")]
+            first_out: AtomicI32::new(0),
             reaped: AtomicBool::new(true),
             nodes: Mutex::new(Vec::new()),
             assets: AtomicPtr::new(std::ptr::null_mut()),
@@ -496,7 +498,6 @@ impl Process {
             generation: AtomicU32::new(0),
             restarted: AtomicU64::new(0),
             gave_up: AtomicBool::new(false),
-            restart_grace: AtomicBool::new(true),
             log_name: Arc::new(LogName(Mutex::new("worker".into()))),
             records,
             user,
@@ -536,15 +537,15 @@ impl Process {
     /// (the constructor, or a rate change with the graph paused).
     pub fn set_rate(&self, rate: f64) {
         self.rate.store(rate.to_bits(), SeqCst);
-        // Each block may take the worker's allowance (realtime.h) before it is silenced; a worker that misses a quarter
-        // second of blocks in a row, or leaves one unanswered that long, has failed. Offline rendering waits instead.
+        // Each block may take the worker's allowance (realtime.h) before it is silenced; a worker that finishes none
+        // for hang_limit_ns has failed. Offline rendering waits instead.
         let budget = std::env::var("OSCAIRN_WORKER_BUDGET_US").ok();
         self.allowance_override_ns.store(worker_allowance(0, rate, budget.as_deref()), Relaxed); // 0 frames: only a valid override is not 0
         self.spin_us.store(spin_us(std::env::var("OSCAIRN_WORKER_SPIN_US").ok().as_deref()), Relaxed);
         let b = self.block.load(SeqCst);
         self.retime(if b != 0 { b } else { self.frames });
     }
-    /// The budget and the miss limit for blocks of n frames.
+    /// The budget for blocks of n frames.
     pub fn retime(&self, n: u32) {
         self.block.store(n, SeqCst);
         if self.offline {
@@ -556,7 +557,6 @@ impl Process {
         self.budget_ns.store(budget, SeqCst);
         let us = self.spin_us.load(Relaxed);
         self.spin_ns.store(spin_ns(us, budget), SeqCst);
-        self.miss_limit.store(8u32.max((0.25 / (f64::from(n) / self.rate())).ceil() as u32), SeqCst);
     }
     /// The audio thread, with each block's length: one that comes twice in a row is the running length (the odd tail of a
     /// callback longer than the engine's block does not move it); none longer than `frames` counts.
@@ -642,20 +642,9 @@ impl Process {
         wire::receive_by(socket, sys::steady_ns() + self.timeout_seconds.load(SeqCst) * 1_000_000_000)
     }
     /// The worker's index of the node a failure is put down to (u32::MAX: none known), from its doorbell: the thread that
-    /// crashed (faulted), the audio thread that hung (rendering), the request not answered (serving); for blocks too slow,
-    /// the costliest node's.
+    /// crashed (faulted), the audio thread that hung (rendering), the request not answered (serving).
     pub fn blame(&self, index: &AtomicU32) {
         lock(&self.failure).blamed = index.load(Relaxed);
-    }
-    fn blame_costliest(&self) {
-        let nodes = lock(&self.nodes);
-        let mut costliest: Option<&Node> = None;
-        for n in nodes.iter().map(NodePtr::get) {
-            if costliest.is_none_or(|c| n.last_block_microseconds() > c.last_block_microseconds()) {
-                costliest = Some(n);
-            }
-        }
-        lock(&self.failure).blamed = costliest.map_or(u32::MAX, Node::worker_node);
     }
 
     /// A reply that did not come in time: the worker is alive, and its late reply would be read as the next request's, so
@@ -1101,10 +1090,25 @@ impl Process {
         }
     }
 
+    /// RFC 0025's out-of-memory order, at the reliability levels that set one (apply_memory_policy, which starts a worker at
+    /// OOM_SCORE): a worker holding only opportunistic plugins is the kernel's first to end. A restarted worker has a new
+    /// pid, so it is scored again.
+    #[cfg(target_os = "linux")]
+    fn score(&self, opportunistic: bool) {
+        let pid = self.pid.load(SeqCst);
+        if pid <= 0 || self.reaped.load(SeqCst) || self.failed.load(SeqCst) || opportunistic == (self.first_out.load(Relaxed) == pid) {
+            return;
+        }
+        let score = if opportunistic { 1000 } else { crate::worker::OOM_SCORE };
+        if os::put(Path::new(&format!("/proc/{pid}/oom_score_adj")), &score.to_string()) {
+            self.first_out.store(if opportunistic { pid } else { 0 }, Relaxed);
+        }
+    }
+
     // ---- Supervision and restart ----
 
-    /// Watches the worker: a crash, a block left unanswered past the hang limit, too many missed blocks in a row, or memory
-    /// over its limit stop it and silence its nodes until it is restarted.
+    /// Watches the worker: a crash, a block left unanswered past the hang limit with no other finished meanwhile, or memory
+    /// over its limit stop it and silence its nodes until it is restarted. One that is only slow plays on.
     fn supervise(&self) {
         let mut s = lock(&self.supervision);
         let mut tick = 0u32;
@@ -1125,7 +1129,7 @@ impl Process {
                 continue;
             }
             // Its memory and CPU time every 100 ms, not each 10 ms tick: reading them (/proc on Linux) was most of the
-            // supervisor's cost. A crash, a hang and blocks too slow are still seen at the tick.
+            // supervisor's cost. A crash and a hang are still seen at the tick.
             let (memory, cpu) = if !tick.is_multiple_of(10) { (0, 0.0) } else { os::usage(pid, self.start_file.load(SeqCst)) };
             tick = tick.wrapping_add(1);
             if memory != 0 {
@@ -1142,18 +1146,19 @@ impl Process {
             }
             let now = sys::steady_ns();
             let mut why = String::new();
-            for n in lock(&self.nodes).iter() {
-                why = n.get().trouble(now, self);
+            let nodes = lock(&self.nodes);
+            let progress = nodes.iter().map(|n| n.get().handed_at()).max().unwrap_or(0);
+            for n in nodes.iter() {
+                why = n.get().trouble(now, progress, self);
                 if !why.is_empty() {
                     break;
                 }
             }
+            drop(nodes);
             if why.starts_with("Plugin worker crashed") {
                 self.blame(&self.doorbell().faulted);
             } else if why.starts_with("Plugin hung") {
                 self.blame(&self.doorbell().rendering);
-            } else if why.starts_with("Plugin too slow") {
-                self.blame_costliest(); // in a plugin host every plugin's blocks are late behind the costliest
             }
             if !why.is_empty() {
                 self.fail(&why);
@@ -1240,7 +1245,6 @@ impl Process {
         if split {
             s.restarts.clear();
         }
-        self.restart_grace.store(s.restarts.is_empty(), SeqCst);
         s.restarts.push(now);
         let _control = self.lock_control(); // the nodes stay as they are while restarting
         let mut list = self.listed();
@@ -1480,8 +1484,37 @@ static WORKER_CGROUPS: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
         eprintln!("oscairn: OSCAIRN_CGROUP {root} is not a delegated cgroup v2 subtree; workers have no cgroups");
         return None;
     }
+    os::put(&r.join("engine").join("memory.swap.max"), "0"); // absent without swap accounting
     Some(r.join("workers"))
 });
+/// The engine in its cgroup now, not at its first worker: memory stays charged to the cgroup it was first touched in.
+pub(crate) fn join_engine_cgroup() {
+    #[cfg(target_os = "linux")]
+    LazyLock::force(&WORKER_CGROUPS);
+}
+/// RFC 0025, Linux: what the kernel is told as what is held changes. Every worker's place in the out-of-memory order
+/// (`opportunistic`: the lanes of those that hold only opportunistic plugins), and the engine's cgroup's memory.min at what
+/// its process holds (its base and the committed memory in it), so its pages are not reclaimed and the files it read stay so.
+pub(crate) fn order_memory(opportunistic: &[*const c_void]) {
+    #[cfg(target_os = "linux")]
+    {
+        static SCORED: LazyLock<bool> = LazyLock::new(|| matches!(std::env::var("OSCAIRN_RELIABILITY").as_deref(), Ok("instrument" | "pass-through")));
+        if *SCORED {
+            for p in pool::all() {
+                p.score(opportunistic.contains(&Arc::as_ptr(&p).cast()));
+            }
+        }
+        static HELD: AtomicU64 = AtomicU64::new(0);
+        if let Some(root) = WORKER_CGROUPS.as_ref().and_then(|w| w.parent()) {
+            let held = os::own_bytes(&os::proc_text(os::pid(), "statm"), 0, sys::page_size() as u64);
+            if held.abs_diff(HELD.load(Relaxed)) >= 1 << 20 && os::put(&root.join("engine").join("memory.min"), &held.to_string()) {
+                HELD.store(held, Relaxed);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = opportunistic;
+}
 
 /// RFC 0045's plugin hosts and every worker listed (pluginHosts, checkWorkers): the pool.
 pub(crate) mod pool {
@@ -1495,7 +1528,7 @@ pub(crate) mod pool {
         pub hosts: Vec<Arc<Process>>,
         pub costs: BTreeMap<Vec<u8>, f64>,
         pub spares: Vec<Arc<Process>>,
-        pub groups: BTreeMap<Vec<u8>, Weak<Process>>,
+        pub groups: BTreeMap<Vec<u8>, (Weak<Process>, Weak<()>)>, // the second: its Member, gone with its last plugin
     }
     /// all, crashed: a restart, under its control, records here, so this lock is taken last and alone.
     #[derive(Default)]
@@ -1560,14 +1593,28 @@ pub(crate) mod pool {
     fn usable(p: &Process, program: &str, rate: f64, frames: u32, limit: u64) -> bool {
         p.program == program && p.frames == frames && p.policy_limit == limit && p.rate() == rate
     }
-    /// RFC 0045's plugin groups: the group's process, while it holds the group's plugins. Under HOSTS.
-    fn grouped(h: &mut Hosts, key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> Option<Arc<Process>> {
+    /// Held by a group's plugins (Node::member) and by a load under way: the pool's hosts outlast their plugins, so the
+    /// process alone does not tell when a group is gone. None: no group.
+    pub type Member = Option<Arc<()>>;
+    type Placed = (Arc<Process>, Member);
+    /// `key`'s process from here on, and its first member.
+    fn group(h: &mut Hosts, key: &[u8], p: &Arc<Process>) -> Member {
         if key.is_empty() {
             return None;
         }
-        h.groups.retain(|_, g| g.strong_count() > 0);
-        let p = h.groups.get(key)?.upgrade()?;
-        (!p.failed.load(SeqCst) && !p.gave_up.load(SeqCst) && usable(&p, program, rate, frames, limit)).then_some(p)
+        let member = Arc::new(());
+        h.groups.insert(key.to_vec(), (Arc::downgrade(p), Arc::downgrade(&member)));
+        Some(member)
+    }
+    /// RFC 0045's plugin groups: the group's process, while it holds the group's plugins. Under HOSTS.
+    fn grouped(h: &mut Hosts, key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> Option<Placed> {
+        if key.is_empty() {
+            return None;
+        }
+        h.groups.retain(|_, (p, member)| p.strong_count() > 0 && member.strong_count() > 0);
+        let (p, member) = h.groups.get(key)?;
+        let (p, member) = (p.upgrade()?, member.upgrade()?);
+        (!p.failed.load(SeqCst) && !p.gave_up.load(SeqCst) && usable(&p, program, rate, frames, limit)).then_some((p, Some(member)))
     }
     /// A new pooled process started without the pool's lock (a process start, its first reply): listed first, so a pick
     /// meanwhile may choose it and waits for the start on its control; on a failed start unlisted again.
@@ -1592,32 +1639,32 @@ pub(crate) mod pool {
         Ok(p)
     }
     /// `chain`: the group's own process, made for its first plugin and gone with its last.
-    pub fn chain(key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> R<Arc<Process>> {
+    pub fn chain(key: &[u8], program: &str, rate: f64, frames: u32, limit: u64) -> R<Placed> {
         let mut h = lock(&HOSTS);
-        if let Some(p) = grouped(&mut h, key, program, rate, frames, limit) {
-            return Ok(p);
+        if let Some(placed) = grouped(&mut h, key, program, rate, frames, limit) {
+            return Ok(placed);
         }
         if let Some(p) = spare(&mut h, program, rate, frames, limit, false, true) {
-            h.groups.insert(key.to_vec(), Arc::downgrade(&p));
+            let member = group(&mut h, key, &p);
             drop(h);
             p.supervise_from_now();
             track(&p);
-            return Ok(p);
+            return Ok((p, member));
         }
         let p = Process::new(program, rate, frames, false, limit)?;
         p.pooled.store(true, SeqCst);
         p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
-        let key = key.to_vec();
-        started(p, h, |h, p| drop(h.groups.insert(key.clone(), Arc::downgrade(p))), |h, _| drop(h.groups.remove(&key)))
+        let member = group(&mut h, key, &p);
+        Ok((started(p, h, |_, _| (), |h, _| drop(h.groups.remove(key)))?, member))
     }
     /// The host for one more instance: a new one while there are fewer than the policy's `count`, else the one that costs
     /// least (then holds fewest nodes); None when every one is failed. A group placed alone takes a new host while there are
     /// fewer than the policy's; the others pass over such a host while one not alone is there. A group is never split.
-    pub fn pick(program: &str, rate: f64, frames: u32, limit: u64, count: u32, key: &[u8], alone: bool) -> R<Option<Arc<Process>>> {
+    pub fn pick(program: &str, rate: f64, frames: u32, limit: u64, count: u32, key: &[u8], alone: bool) -> R<Option<Placed>> {
         let mut h = lock(&HOSTS);
         h.hosts.retain(|p| !p.gave_up.load(SeqCst)); // its nodes keep it; a new host takes its place
-        if let Some(p) = grouped(&mut h, key, program, rate, frames, limit) {
-            return Ok(Some(p));
+        if let Some(placed) = grouped(&mut h, key, program, rate, frames, limit) {
+            return Ok(Some(placed));
         }
         let size = |p: &Process| lock(&p.nodes).len();
         for p in &h.hosts {
@@ -1652,20 +1699,18 @@ pub(crate) mod pool {
                 if alone && fewest == 0 && others {
                     b.alone.store(true, SeqCst); // empty and others left for the rest
                 }
-                if !key.is_empty() {
-                    h.groups.insert(key.to_vec(), Arc::downgrade(b));
-                }
             }
-            return Ok(best);
+            return Ok(best.map(|b| {
+                let member = group(&mut h, key, &b);
+                (b, member)
+            }));
         }
         let p = Process::new(program, rate, frames, false, limit)?;
         p.pooled.store(true, SeqCst);
         p.alone.store(alone, SeqCst);
         p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
-        if !key.is_empty() {
-            h.groups.insert(key.to_vec(), Arc::downgrade(&p));
-        }
-        started(p, h, |h, p| h.hosts.push(p.clone()), |h, p| h.hosts.retain(|q| !Arc::ptr_eq(q, p))).map(Some)
+        let member = group(&mut h, key, &p);
+        Ok(Some((started(p, h, |h, p| h.hosts.push(p.clone()), |h, p| h.hosts.retain(|q| !Arc::ptr_eq(q, p)))?, member)))
     }
 }
 
@@ -1695,9 +1740,9 @@ pub(crate) fn load_plugin(
     place: &Placement,
     assets: Option<oscairn_clap_host::oscairn_clap_assets>,
 ) -> R<Box<Node>> {
-    let mut process: Option<Arc<Process>> = None;
+    let mut placed = None;
     if !offline && (place.hosts != 0 || place.chain) && !place.own && !pool::crashed(id) {
-        process = if place.hosts != 0 {
+        placed = if place.hosts != 0 {
             pool::pick(program, rate, frames, memory_limit, place.hosts, place.group, place.alone)?
         } else if place.group.is_empty() {
             None
@@ -1705,6 +1750,7 @@ pub(crate) fn load_plugin(
             Some(pool::chain(place.group, program, rate, frames, memory_limit)?)
         };
     }
+    let (mut process, member) = placed.map_or((None, None), |(p, member)| (Some(p), member));
     if process.as_ref().is_some_and(|p| {
         let _control = p.lock_control();
         p.failed.load(SeqCst)
@@ -1734,7 +1780,7 @@ pub(crate) fn load_plugin(
         }
         let r = process.load(path, id, memory_room)?;
         let engine = Arc::new(Engine { path: path.to_vec(), id: id.to_vec(), description: r.data.get(r.at + 4..).unwrap_or_default().to_vec() });
-        let host = Node::attach(process.clone(), r, engine, true)?;
+        let host = Node::attach(process.clone(), r, engine, true, if pooled { member.clone() } else { None })?;
         process.name_log(host.id());
         say(&format!("oscairn: worker {} runs plugin {}", process.pid.load(Relaxed), String::from_utf8_lossy(host.id())));
         process.fit_limit(!pooled)?;

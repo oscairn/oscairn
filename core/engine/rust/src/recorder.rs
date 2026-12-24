@@ -1749,13 +1749,23 @@ impl RecorderAudio {
                     if src.live[0] != 0 {
                         let mut start = 1.0_f32;
                         let mut end = 1.0_f32;
+                        let (mut curves, mut count) = ([&[] as &[f32]; 4], 0);
                         for &slot in &src.live {
-                            if slot != 0 {
+                            if let Some(curve) = graph.live_gain_curve(slot) {
+                                curves[count] = curve;
+                                count += 1;
+                            } else if slot != 0 {
                                 start *= graph.live_gain_from(slot);
                                 end *= graph.live_gain_to(slot);
                             }
                         }
-                        if start != end {
+                        if count != 0 {
+                            let step = (end - start) / (frames as f32);
+                            for k in 0..frames_usize {
+                                let g = curves[..count].iter().fold(src.gain * (start + step * ((k + 1) as f32)), |g, c| g * c[k]);
+                                to[k] += from[k] * g;
+                            }
+                        } else if start != end {
                             let step = (end - start) / (frames as f32);
                             for k in 0..frames_usize {
                                 let g = src.gain * (start + step * ((k + 1) as f32));

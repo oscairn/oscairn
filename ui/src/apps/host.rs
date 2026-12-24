@@ -9,12 +9,12 @@
 //! make of it by the musician's choice (`Registry::answerer`): a request goes to the app chosen, which is started if it
 //! is not running, and its answer goes back to the asker.
 //!
-//! Every start is admitted by the engine first (`memory.launch` with the manifest's `memory.reserve`; RFC 0025): refused,
-//! nothing starts and the asker hears why. The reservation is let go (`memory.closed`) when the app ends. One the engine
-//! lets go to make room (`app.close`, then `app.kill`, asked of this host) is stopped, answered when it has ended, and
-//! is no crash.
-//! shortcut: the reservation is the manifest's, not the most the app was measured to use (RFC 0025's app-memory.json),
-//! and a refusal that letting the next song go would lift only says so: a choice there when apps have a display path.
+//! Every start is admitted by the engine first (`memory.launch`; RFC 0025), with the manifest's `memory.reserve`, or the
+//! most the app was measured to use here where that is more (`app-memory.json` in the data folder), up to its
+//! `memory.max`. Refused, nothing starts and the asker hears why; where letting go of the next song, prepared ahead, would
+//! make room, the person is asked first (`Offer`, answered by `let_next_go`), and yes asks again with `dropNext`. The
+//! reservation is let go (`memory.closed`) when the app ends. One the engine lets go to make room (`app.close`, then
+//! `app.kill`, asked of this host) is stopped, answered when it has ended, and is no crash.
 //!
 //! It supervises them (RFC 0022, "Containment"; #632), as the JUCE supervisor did before #285:
 //! - **Crash:** an app that ends other than by exiting 0 is reported (`report`) and started again when next asked; past
@@ -30,6 +30,7 @@
 //!   address space grown without end: address space is not memory used (Node 22 maps about 480 MB to use 40, a
 //!   WebAssembly runtime reserves gigabytes per memory, V8's sandbox a terabyte), so any limit near `memory.max` stops
 //!   apps that are well within it. macOS has no kernel limit to set.
+//!   When the machine runs out of memory the kernel ends an app before a plugin's worker or this shell (OOM_SCORE).
 //! - **Output:** its stdout and stderr go to a pipe this host reads: into `Logs/apps/<id>.log`, moved to `<id>.log.1`
 //!   at 1 MB while it runs (2 MB at most on disk), the last 64 KiB kept for the report.
 //! - **Updates:** an update installed beside its earlier version (`Manifest::trial`) has started cleanly once it has run
@@ -52,7 +53,7 @@
 use super::SPAWNING;
 use super::{Answerer, Manifest, Registry};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -75,6 +76,20 @@ pub struct Report {
     pub details: String,
 }
 
+/// An app that opens only if the next song, prepared ahead, is let go: asked of the person, answered by `Host::let_next_go`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub app: String,
+    pub name: String,
+    /// The engine's reason, after "it": what the app needs and what letting go would do.
+    pub reason: String,
+}
+
+/// The most each app was measured to use, in the data folder: bytes by app ID.
+const MEASURED: &str = "app-memory.json";
+/// What is read of it at most, and how much more an app uses before it is written again.
+const MEASURED_LIMIT: u64 = 1 << 20;
+const MEASURED_STEP: u64 = 1 << 20;
 /// A log past this is moved aside (`.log.1`) and begun afresh, while the app runs.
 const LOG_LIMIT: u64 = 1 << 20;
 /// What is kept of an app's output for its report.
@@ -91,6 +106,10 @@ const TICK: Duration = Duration::from_millis(100);
 const CLEAN_START: Duration = Duration::from_secs(5);
 /// RLIMIT_AS where an app has no cgroup (Linux): 4 TiB, above any runtime's reservation (see the module's Memory).
 const ADDRESS_SPACE: u64 = 4 << 40;
+/// An app's oom_score_adj (RFC 0025): after workers of opportunistic plugins (1000), before a committed plugin's (300), the
+/// shell (0) and the engine (-999). shortcut: every app's is a background app's; the one in front goes lower once one is shown.
+#[cfg(target_os = "linux")]
+const OOM_SCORE: &str = "800";
 /// Apps' requests passed on to one app at a time, unanswered: past this one is canceled. What an app answers is relayed
 /// on this host's connection, so one app asked many times at once cannot crowd it (the engine refuses past each app's
 /// share of it too).
@@ -116,6 +135,8 @@ enum Msg {
     Line(u64, Value),
     Fd(u64, OwnedFd),
     Closed(u64),
+    /// The person's answer to an `Offer`.
+    LetNextGo(String, bool),
     Stop,
 }
 
@@ -131,6 +152,8 @@ enum Pending {
     Launch(String),
     Connect(String),
     Request(To),
+    /// A running app asked to come forward (OPEN): answered as soon as it is asked, whatever the app then says.
+    Opened(To),
     Fire,
     /// An update's first start told the engine: a refusal is said on stderr, never lost.
     Told(String),
@@ -151,6 +174,7 @@ impl Host {
         registry: impl Fn() -> Registry + Send + 'static,
         post: impl Fn(u64, Answer) + Send + 'static,
         report: impl Fn(Report) + Send + 'static,
+        offer: impl Fn(Offer) + Send + 'static,
     ) -> Host {
         let (tx, rx) = channel();
         let me = tx.clone();
@@ -159,10 +183,13 @@ impl Host {
             .spawn(move || {
                 Worker {
                     socket,
+                    measured: data.as_deref().map(measured).unwrap_or_default(),
                     data,
                     registry: Box::new(registry),
                     post: Box::new(post),
                     report: Box::new(report),
+                    offer: Box::new(offer),
+                    offered: HashSet::new(),
                     tx: me,
                     stream: None,
                     generation: 0,
@@ -189,6 +216,11 @@ impl Host {
     pub fn ask(&self, app: Manifest, action: &str, argument: &str, token: u64) {
         let _ = self.tx.send(Msg::Ask { app: Box::new(app), action: action.into(), argument: argument.into(), token });
     }
+
+    /// The answer to an `Offer` for `app`: yes asks the engine again, letting the next song go; no cancels what was asked.
+    pub fn let_next_go(&self, app: &str, yes: bool) {
+        let _ = self.tx.send(Msg::LetNextGo(app.into(), yes));
+    }
 }
 
 impl Drop for Host {
@@ -206,6 +238,11 @@ struct Worker {
     registry: Box<dyn Fn() -> Registry + Send>,
     post: Box<dyn Fn(u64, Answer) + Send>,
     report: Box<dyn Fn(Report) + Send>,
+    offer: Box<dyn Fn(Offer) + Send>,
+    /// The apps in `starting` whose offer has no answer yet.
+    offered: HashSet<String>,
+    /// The most each app was measured to use past its manifest's reservation, bytes (MEASURED).
+    measured: BTreeMap<String, u64>,
     tx: Sender<Msg>,
     /// The connection to the engine and its generation (a reader's lines from an older one are let go).
     stream: Option<UnixStream>,
@@ -237,6 +274,8 @@ struct Worker {
 struct Proc {
     child: Child,
     name: String,
+    /// What it reserved, bytes.
+    reserve: u64,
     /// The engine's number for the connection it was started with (`apps.connect`'s `connection`).
     connection: Option<u64>,
     /// Its manifest's memory.max, bytes (0: none).
@@ -274,6 +313,7 @@ impl Worker {
             match msg {
                 Msg::Stop => break,
                 Msg::Ask { app, action, argument, token } => self.ask(*app, action, argument, To::Shell(token)),
+                Msg::LetNextGo(app, yes) => self.let_next_go(&app, yes),
                 Msg::Line(g, doc) if g == self.generation => self.line(doc),
                 Msg::Fd(g, fd) if g == self.generation => self.fds.push_back(fd),
                 Msg::Closed(g) if g == self.generation => self.lost("the engine's connection closed"),
@@ -340,16 +380,54 @@ impl Worker {
             return self.fail_waiting(&app.id, &format!("{} has no build for this computer", app.name));
         }
         self.children.remove(&app.id);
-        let (id, params) = (app.id.clone(), json!({"app": app.id, "reserve": app.reserve.saturating_mul(1 << 20)}));
+        let id = app.id.clone();
         self.starting.insert(id.clone(), app);
-        if let Err(e) = self.send("memory.launch", params, Pending::Launch(id.clone())) {
-            self.fail_waiting(&id, &e);
+        self.launch(&id, false);
+    }
+
+    /// What `app` reserves, bytes: its manifest's reservation, or the most it was measured to use where that is more, up to
+    /// its maximum.
+    fn reservation(&self, app: &Manifest) -> u64 {
+        let measured = self.measured.get(&app.id).copied().unwrap_or(0);
+        let maximum = app.maximum.saturating_mul(1 << 20);
+        app.reserve.saturating_mul(1 << 20).max(if maximum == 0 { measured } else { measured.min(maximum) })
+    }
+
+    /// Asks the engine to admit an app that is starting; `drop_next`: letting go of the next song if that is what it takes.
+    fn launch(&mut self, app: &str, drop_next: bool) {
+        let Some(manifest) = self.starting.get(app) else { return };
+        let mut params = json!({"app": app, "reserve": self.reservation(manifest)});
+        if drop_next {
+            params["dropNext"] = json!(true);
+        }
+        if let Err(e) = self.send("memory.launch", params, Pending::Launch(app.into())) {
+            self.fail_waiting(app, &e);
+        }
+    }
+
+    /// The person's answer on letting the next song go for `app`; one no longer waited for (the engine went) is nothing.
+    fn let_next_go(&mut self, app: &str, yes: bool) {
+        if !self.offered.remove(app) {
+            return;
+        }
+        if yes {
+            return self.launch(app, true);
+        }
+        self.starting.remove(app);
+        for (action, _, to) in self.waiting.remove(app).unwrap_or_default() {
+            // Their choice: canceled, no fault.
+            self.answer(to, Ok(if action == super::OPEN { super::CANCELED.into() } else { String::new() }));
         }
     }
 
     /// The engine's answer on `app`'s reservation: admitted, its connection is asked for.
     fn launched(&mut self, app: &str, error: Option<String>, result: &Value) {
         let Some(manifest) = self.starting.get(app) else { return };
+        if error.is_none() && result["admitted"] != true && result["offerNext"] == true {
+            let offer = Offer { app: app.into(), name: manifest.name.clone(), reason: result["reason"].as_str().unwrap_or_default().into() };
+            self.offered.insert(app.into());
+            return (self.offer)(offer);
+        }
         if error.is_some() || result["admitted"] != true {
             let why = error.unwrap_or_else(|| format!("it {}", result["reason"].as_str().unwrap_or("was refused by the engine")));
             let text = format!("{} did not open: {why}", manifest.name);
@@ -368,7 +446,8 @@ impl Worker {
     }
 
     fn request(&mut self, app: &str, action: String, argument: String, to: To) {
-        if let Err(e) = self.send("apps.request", json!({"app": app, "action": action, "argument": argument}), Pending::Request(to)) {
+        let pending = if action == super::OPEN { Pending::Opened(to) } else { Pending::Request(to) };
+        if let Err(e) = self.send("apps.request", json!({"app": app, "action": action, "argument": argument}), pending) {
             self.answer(to, Err(e));
         }
     }
@@ -421,6 +500,7 @@ impl Worker {
                 }
                 (e, _) => self.answer(to, Err(e.unwrap_or_else(|| "the engine's answer has no request".into()))),
             },
+            Pending::Opened(to) => self.answer(to, error.map_or(Ok(String::new()), Err)),
             Pending::Launch(app) => self.launched(&app, error, &doc["result"]),
             Pending::Connect(app) => {
                 // Only a reply that made a connection carries one: a refusal takes none, so the next app's is not
@@ -435,6 +515,10 @@ impl Worker {
                             proc.connection = doc["result"]["connection"].as_u64();
                             self.children.insert(app.clone(), proc);
                             for (action, argument, to) in self.waiting.remove(&app).unwrap_or_default() {
+                                if action == super::OPEN {
+                                    self.answer(to, Ok(String::new())); // started: it opens its own window
+                                    continue;
+                                }
                                 self.request(&app, action, argument, to);
                             }
                         }
@@ -491,17 +575,16 @@ impl Worker {
         let pending: Vec<Pending> = self.pending.drain().map(|(_, p)| p).collect();
         let out: Vec<To> = self.out.drain().map(|(_, t)| t).collect();
         for p in pending {
-            match p {
-                Pending::Request(To::Shell(t)) => (self.post)(t, Err(why.into())),
-                Pending::Launch(app) | Pending::Connect(app) => {
-                    self.starting.remove(&app);
-                    for (_, _, to) in self.waiting.remove(&app).unwrap_or_default() {
-                        if let To::Shell(t) = to {
-                            (self.post)(t, Err(why.into()));
-                        }
-                    }
-                }
-                _ => {}
+            if let Pending::Request(To::Shell(t)) = p {
+                (self.post)(t, Err(why.into()));
+            }
+        }
+        // The apps not started yet, whatever they wait for: the engine, or the person's answer to an offer.
+        self.starting.clear();
+        self.offered.clear();
+        for (_, _, to) in std::mem::take(&mut self.waiting).into_values().flatten() {
+            if let To::Shell(t) = to {
+                (self.post)(t, Err(why.into()));
             }
         }
         for to in out {
@@ -525,10 +608,11 @@ impl Worker {
         let (reader, writer) = crate::logs::pipe().map_err(|e| e.to_string())?;
         command.stdout(writer.try_clone().map_err(|e| e.to_string())?).stderr(writer);
         let raw: RawFd = fd.as_raw_fd();
+        let reserve = self.reservation(app);
         // Its cgroup, made before it starts: with one, the kernel holds its memory and no RLIMIT_AS is set.
-        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, app.reserve << 20, app.maximum << 20));
+        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, reserve, app.maximum << 20));
         let address_space: u64 = if cfg!(target_os = "linux") && cgroup.is_none() { ADDRESS_SPACE } else { 0 };
-        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl and setrlimit on this process.
+        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl, open, write, close and setrlimit on this process.
         unsafe {
             command.pre_exec(move || {
                 if raw == 3 {
@@ -538,6 +622,15 @@ impl Worker {
                     }
                 } else if libc::dup2(raw, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                // RFC 0025's out-of-memory order, which what it starts inherits. Raising it needs no privilege.
+                #[cfg(target_os = "linux")]
+                {
+                    let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                    if file >= 0 {
+                        libc::write(file, OOM_SCORE.as_ptr().cast(), OOM_SCORE.len());
+                        libc::close(file);
+                    }
                 }
                 if address_space != 0 {
                     let cap = libc::rlimit { rlim_cur: address_space as _, rlim_max: address_space as _ };
@@ -571,7 +664,7 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let trial = app.trial.then(|| (app.version.clone(), Instant::now()));
-        Ok(Proc { child, name: app.name.clone(), connection: None, maximum: app.maximum << 20, readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, trial, folder: app.folder.clone() })
+        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: app.maximum << 20, readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, trial, folder: app.folder.clone() })
     }
 
     /// The watcher, started with the first app (see WATCHER): no app may run without it.
@@ -609,8 +702,9 @@ impl Worker {
             kill_group(&p.child, libc::SIGKILL);
         }
         let now = Instant::now();
-        for p in self.children.values_mut() {
-            if p.maximum == 0 || p.why.is_some() {
+        let mut grown = false;
+        for (id, p) in &mut self.children {
+            if p.why.is_some() {
                 continue;
             }
             p.readings.push_back((now, group_footprint(p.child.id())));
@@ -621,9 +715,20 @@ impl Worker {
             // such as a window's graphics drawn afresh, is not its use.
             let held = now.duration_since(p.readings[0].0) >= SUSTAINED;
             let used = if held { p.readings.iter().map(|r| r.1).min().unwrap_or(0) } else { 0 };
-            if used > p.maximum {
+            let known = self.measured.get(id).copied().unwrap_or(0);
+            if used > p.reserve && used >= known.saturating_add(MEASURED_STEP) {
+                eprintln!("oscairn-ui: {id} uses {} MiB, past the {} it reserved; it reserves that from its next start", used >> 20, p.reserve >> 20);
+                self.measured.insert(id.clone(), used);
+                grown = true;
+            }
+            if p.maximum != 0 && used > p.maximum {
                 p.why = Some(format!("used more than its {} MB of memory and was stopped", p.maximum >> 20));
                 kill_group(&p.child, libc::SIGKILL);
+            }
+        }
+        if let (true, Some(data)) = (grown, &self.data) {
+            if let Err(e) = crate::settings_look::write_atomic(&data.join(MEASURED), &json!(self.measured).to_string()) {
+                eprintln!("oscairn-ui: {MEASURED} is not written: {e}"); // measured again next time
             }
         }
     }
@@ -793,6 +898,40 @@ fn group_footprint(pgid: u32) -> u64 {
     }
 }
 
+/// RFC 0025, Linux: this process into `shell/` of the delegated subtree (OSCAIRN_CGROUP), before it allocates much or
+/// starts an app: a cgroup v2 whose children have limits holds no process itself.
+#[cfg(target_os = "linux")]
+pub(crate) fn join_shell_cgroup() {
+    let Some(shell) = shell_cgroup() else { return };
+    let _ = std::fs::create_dir_all(&shell);
+    if let Err(e) = std::fs::write(shell.join("cgroup.procs"), std::process::id().to_string()) {
+        eprintln!("oscairn-ui: not in its cgroup {}: {e}", shell.display());
+    } else if let Some(root) = shell.parent() {
+        let _ = std::fs::write(root.join("cgroup.subtree_control"), "+memory"); // its memory.low, before any app's cgroup
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn shell_cgroup() -> Option<PathBuf> {
+    std::env::var_os("OSCAIRN_CGROUP").filter(|c| !c.is_empty()).map(|c| PathBuf::from(c).join("shell"))
+}
+
+/// The shell's `memory.low`: its share, as `memory.shell` tells the engine.
+#[cfg(target_os = "linux")]
+pub(crate) fn protect_shell(bytes: u64) {
+    if let Some(shell) = shell_cgroup() {
+        let _ = std::fs::write(shell.join("memory.low"), bytes.to_string());
+    }
+}
+
+/// What MEASURED in `data` holds: nothing where it is missing, too large or not such a file, and only its whole numbers.
+fn measured(data: &Path) -> BTreeMap<String, u64> {
+    let mut text = String::new();
+    let read = std::fs::File::open(data.join(MEASURED)).and_then(|f| f.take(MEASURED_LIMIT).read_to_string(&mut text));
+    let doc: Value = read.ok().and_then(|_| serde_json::from_str(&text).ok()).unwrap_or_default();
+    doc.as_object().into_iter().flatten().filter_map(|(app, v)| Some((app.clone(), v.as_u64()?))).collect()
+}
+
 /// RFC 0025, Linux: the app's cgroup `apps/<app>` under the delegated subtree `root`, holding `memory.min` at its
 /// reservation and `memory.max` at its maximum (bytes; 0: none), no swap, made before the app starts (join_cgroup puts
 /// it in). None where it cannot be made.
@@ -805,6 +944,7 @@ fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf>
         eprintln!("oscairn-ui: OSCAIRN_CGROUP {} is not a delegated cgroup v2 subtree; apps have no cgroups", root.display());
         return None;
     }
+    put(apps.join("memory.min"), "max"); // an app's own counts only as far as its parents' (the subtree's is its maker's)
     put(cgroup.join("memory.min"), &reserve.to_string());
     put(cgroup.join("memory.max"), &if maximum != 0 { maximum.to_string() } else { "max".into() });
     put(cgroup.join("memory.swap.max"), "0"); // absent without swap accounting
@@ -962,6 +1102,7 @@ mod tests {
         assert_eq!(read("memory.swap.max"), "0");
         assert_eq!(read("cgroup.procs"), "4321");
         assert_eq!(std::fs::read_to_string(root.join("apps/cgroup.subtree_control")).unwrap(), "+memory");
+        assert_eq!(std::fs::read_to_string(root.join("apps/memory.min")).unwrap(), "max", "or the kernel protects no app's");
         // No maximum declared: none set.
         assert_eq!(std::fs::read_to_string(cgroup(&root, "com.example.free", 0, 0).unwrap().join("memory.max")).unwrap(), "max");
         let _ = std::fs::remove_dir_all(&root);

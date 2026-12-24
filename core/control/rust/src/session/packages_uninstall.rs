@@ -42,6 +42,17 @@ pub struct ArchiveItem {
     pub kind: String,
     pub id: String,
     pub name: String,
+    /// The optional part that holds it; empty in a required one.
+    pub part: String,
+}
+
+/// A plugin or an app in an archive listing (`library.contents`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ArchiveProgram {
+    pub kind: &'static str,
+    pub id: String,
+    pub version: String,
+    pub name: String,
 }
 
 /// `Control::Archive`: contents of a package or library archive (`library.contents`).
@@ -60,6 +71,8 @@ pub struct Archive {
     pub release: String,
     pub parts: Vec<PackagePartInfo>,
     pub models_for: Option<ModelsFor>,
+    /// The plugins and apps it holds for this device, each ID once: what may be chosen beside the items (RFC 0006).
+    pub programs: Vec<ArchiveProgram>,
 }
 
 impl Default for Archive {
@@ -78,6 +91,7 @@ impl Default for Archive {
             release: String::new(),
             parts: Vec::new(),
             models_for: None,
+            programs: Vec::new(),
         }
     }
 }
@@ -125,6 +139,14 @@ pub(super) fn looks_like_zip(path: &Path) -> bool {
         return false;
     }
     matches!(&magic, b"PK\x03\x04" | b"PK\x05\x06" | b"PK\x07\x08")
+}
+
+impl Archive {
+    fn add_program(&mut self, kind: &'static str, id: &str, version: &str, name: &str) {
+        if !self.programs.iter().any(|x| x.kind == kind && x.id == id) {
+            self.programs.push(ArchiveProgram { kind, id: id.to_owned(), version: version.to_owned(), name: name.to_owned() });
+        }
+    }
 }
 
 pub(super) struct OpenedPackage4 {
@@ -239,6 +261,7 @@ impl Session {
                 release: p.release,
                 parts: Vec::new(),
                 models_for,
+                programs: Vec::new(),
             };
             let this_platform = platform();
             for (idx, part) in p.parts.iter().enumerate() {
@@ -258,7 +281,21 @@ impl Session {
                 });
                 if here {
                     for i in &part.items {
-                        out.items.push(ArchiveItem { kind: i.kind.clone(), id: i.id.clone(), name: i.name.clone() });
+                        out.items.push(ArchiveItem {
+                            kind: i.kind.clone(),
+                            id: i.id.clone(),
+                            name: i.name.clone(),
+                            part: if part.optional { part.id.clone() } else { String::new() },
+                        });
+                    }
+                }
+                if here && part.platform == this_platform {
+                    if part.kind == Kind::App {
+                        out.add_program("app", &part.id, &part.version, &part.name);
+                    }
+                    for b in &part.builds {
+                        let name = p.plugins.iter().find(|q| q.format == b.format && q.id == b.id && q.version == b.version).map_or("", |q| &q.name);
+                        out.add_program("plugin", &b.id, &b.version, name);
                     }
                 }
                 if here && part.kind == Kind::App && part.platform == this_platform {

@@ -104,9 +104,23 @@ impl App {
                 self.go_picker_return();
                 self.on_params(|p| p.choose_item(&picker, &id, &sha256));
             }
-            library::Outcome::Back => self.go(Screen::Home),
+            library::Outcome::Reload => {
+                self.go(self.library_from.unwrap_or(Screen::Home));
+                self.send(super::Request::ReloadCheck, "performance.info", serde_json::json!({}));
+            }
+            library::Outcome::Back => self.go(self.library_from.unwrap_or(Screen::Home)),
             library::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Library, &title, &text),
             library::Outcome::Stay => {}
+        }
+    }
+
+    /// One of the Library's flows (`open`: importing, the missing plugins), opened from `from` and closed back onto it.
+    pub(super) fn library_for(&mut self, from: Screen, open: impl FnOnce(&mut library::Screen)) {
+        self.go(Screen::Library);
+        // shortcut: in separate windows the Library's own window comes forward on its list; pass the flow on if that is missed.
+        if self.screen == Screen::Library {
+            self.library_from = Some(from);
+            self.on_library(open);
         }
     }
 
@@ -115,6 +129,7 @@ impl App {
         if let Some(ui) = self.ui() {
             self.closing = None;
             self.question = Some((screen, notice::Notice::open(&ui, title, message, choices)));
+            self.app_offer_asking = false; // ask_app_offer says its own
         }
     }
 
@@ -129,6 +144,7 @@ impl App {
         if let Some((_, mut n)) = self.question.take() {
             n.close();
         }
+        self.app_offer_asking = false;
     }
 
     pub(super) fn notice_act(&mut self, action: Action) {
@@ -163,6 +179,9 @@ impl App {
             _ => return,
         };
         if let Some((screen, _)) = self.question.take() {
+            if self.app_offer_asking {
+                return self.app_offer_answered(choice);
+            }
             if std::mem::take(&mut self.reload_asking) {
                 if choice == Some(0) {
                     self.send(super::Request::Reload, "performance.reload", serde_json::json!({}));

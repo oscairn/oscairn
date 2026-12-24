@@ -7,6 +7,7 @@
 
 import { Theme, Section, Button, Cursor, Mark, SliderBar, SectionStyle, FitText, TabBar, TabStyle } from "theme.slint";
 import { TileRow, GridTile } from "grid.slint";
+import { ScrollBar } from "part.slint";
 
 export struct SceneData {
     number: int,
@@ -40,6 +41,15 @@ export struct KnobButton {
     bank: bool, // the bank button, not one of the two that choose what the knobs follow
 }
 
+// A cell of the controls panel: a physical control the Performance assigns, what it plays and its value now.
+export struct ControlCell {
+    label: string,
+    value: string,
+    norm: float, // where the value stands, 0..1
+    name: string, // the control's own: "Fader 1"
+    cursor: bool,
+}
+
 // Where Play puts its areas, in the screen's own pixels: published by the screen so the tests can check what each is given.
 export struct PlayLayout {
     width: length,
@@ -54,7 +64,11 @@ export struct PlayLayout {
     banner-height: length,
     strips-y: length,
     strips-height: length,
+    strips-width: length, // the strips' and the master's together
     fader-travel: length, // the part strips' faders' travel
+    panel-x: length,
+    panel-width: length,
+    panel-cell: length, // a cell's height
     footer-y: length,
     footer-height: length,
 }
@@ -65,6 +79,14 @@ export global PlayState {
     in property <StripData> master;
     in property <bool> has-master;
     in property <bool> can-step; // the Performance is the setlist's: Previous and Next
+    // The controls panel (src/play_controls.rs): 0 the strips alone, 1 the controls alone, 2 both side by side.
+    in property <int> panel;
+    in property <[ControlCell]> cells;
+    in property <int> panel-offset; // the view's top, in thousandths of a row
+    in-out property <int> panel-columns: 1; // the cells across and the view's height in thousandths of a row: set by the screen
+    in-out property <int> panel-view: 1000;
+    callback cell-tapped(int);
+    callback panel-scrolled(int);
     in property <string> view; // which parts show: "1–5 of 9"
     in property <string> message;
     in property <bool> hint; // no MIDI device: the line offering the on-screen keyboard
@@ -261,6 +283,65 @@ component Strip inherits Section {
     }
 }
 
+// A cell of the controls panel: the control's own name and the value small over what it plays, a bar of where it stands under it.
+component CellBox inherits Section {
+    in property <ControlCell> data;
+    callback clicked();
+    name := Text {
+        x: Theme.pad;
+        y: Theme.pad-narrow;
+        width: min(self.preferred-width, (parent.width - 2 * Theme.pad) * 0.6);
+        height: Theme.small + Theme.pad-tight;
+        text: data.name;
+        color: Theme.muted;
+        font-size: Theme.small;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text {
+        x: parent.width - Theme.pad - self.width;
+        y: Theme.pad-narrow;
+        width: parent.width - 2 * Theme.pad - name.width - Theme.pad-tight;
+        height: Theme.small + Theme.pad-tight;
+        text: data.value;
+        color: Theme.text;
+        font-size: Theme.small;
+        overflow: elide;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    FitText {
+        x: Theme.pad;
+        y: Theme.pad-narrow + Theme.small + Theme.pad-tight;
+        width: parent.width - 2 * Theme.pad;
+        height: bar.y - self.y;
+        text: data.label;
+        size: Theme.title;
+        bold: true;
+        align: left;
+    }
+    bar := Rectangle {
+        x: Theme.pad;
+        y: parent.height - Theme.pad-narrow - self.height;
+        width: parent.width - 2 * Theme.pad;
+        height: Theme.meter-width / 2;
+        border-radius: self.height / 2;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * data.norm;
+            border-radius: parent.border-radius;
+            background: Theme.accent;
+        }
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Cursor {
+        shown: data.cursor;
+    }
+}
+
 // A link of the hint line: its words in a tint, a touch target tall, a focus border for the cursor.
 component HintLink inherits Rectangle {
     in property <string> text;
@@ -293,9 +374,20 @@ export component Play inherits Rectangle {
     property <length> scenes-height: max(Theme.touch, Theme.small + Theme.button * 1.25 + 2 * Theme.pad-tight);
     property <length> strip-min: Theme.button-width;
     property <length> strips-x: Theme.margin;
-    property <length> strips-width: self.width - 2 * Theme.margin;
+    // Beside the controls panel the strips have half the width.
+    property <length> pane-width: self.width - 2 * Theme.margin;
+    property <length> strips-width: PlayState.panel == 2 ? (pane-width - gap) / 2 : pane-width;
     // Strips across, the master's among them; the cell is the same whatever the parts shown.
     property <int> across: max(2, floor((strips-width + gap) / (strip-min + gap)));
+    // The controls panel: cells in rows, as wide as a value and a name need, a shared scroll bar when they do not all fit.
+    property <length> panel-x: PlayState.panel == 2 ? strips-x + strips-width + gap : strips-x;
+    property <length> panel-width: self.width - Theme.margin - panel-x;
+    property <int> panel-columns: max(1, floor((panel-width + gap) / (Theme.button-width * 1.2 + gap)));
+    property <length> panel-cell: max(Theme.touch, 2 * Theme.pad-narrow + Theme.small + Theme.title * 1.25 + 2 * Theme.pad-tight + Theme.meter-width / 2);
+    property <int> panel-rows: ceil(PlayState.cells.length / panel-columns);
+    property <int> panel-view: round((strips-height + gap) / (panel-cell + gap) * 1000);
+    property <bool> panel-long: panel-rows * 1000 > panel-view;
+    property <length> cell-width: (panel-width - (panel-long ? Theme.scroll-lane + Theme.scroll-gap : 0px) - (panel-columns - 1) * gap) / panel-columns;
     property <length> cell: (strips-width - (across - 1) * gap) / across;
     // The line offering the on-screen keyboard when no MIDI device is connected, over the strips.
     property <length> hint-y: Theme.margin + scenes-height + Theme.gap;
@@ -344,11 +436,17 @@ export component Play inherits Rectangle {
         banner-height: banner-height - (PlayState.learning ? Theme.gap : 0px),
         strips-y: strips-y,
         strips-height: strips-height,
+        strips-width: strips-width,
         fader-travel: fader-travel,
+        panel-x: panel-x,
+        panel-width: panel-width,
+        panel-cell: panel-cell,
         footer-y: footer-y,
         footer-height: footer,
     };
     changed across => { PlayState.strips-per-view = across - 1; PlayState.resized(); }
+    changed panel-columns => { PlayState.panel-columns = self.panel-columns; PlayState.resized(); }
+    changed panel-view => { PlayState.panel-view = self.panel-view; PlayState.resized(); }
     changed layout => { PlayState.layout = self.layout; }
     changed knob-w => {
         PlayState.knob-width = self.knob-w;
@@ -360,6 +458,8 @@ export component Play inherits Rectangle {
     }
     init => {
         PlayState.strips-per-view = across - 1;
+        PlayState.panel-columns = self.panel-columns;
+        PlayState.panel-view = self.panel-view;
         PlayState.knob-width = self.knob-w;
         PlayState.knob-height = self.knob-row;
         PlayState.layout = self.layout;
@@ -529,6 +629,7 @@ export component Play inherits Rectangle {
     }
 
     for strip[i] in PlayState.strips: Strip {
+        visible: PlayState.panel != 1;
         x: root.strips-x + i * (root.cell + root.gap);
         y: root.strips-y;
         width: root.cell;
@@ -542,7 +643,7 @@ export component Play inherits Rectangle {
         level(f) => { PlayState.level(i, f); }
         held(down) => { PlayState.held(i, down); }
     }
-    if PlayState.has-master: Strip {
+    if PlayState.has-master && PlayState.panel != 1: Strip {
         x: root.strips-x + (root.across - 1) * (root.cell + root.gap);
         y: root.strips-y;
         width: root.cell;
@@ -554,16 +655,52 @@ export component Play inherits Rectangle {
         level(f) => { PlayState.level(-1, f); }
         held(down) => { PlayState.held(-1, down); }
     }
-    if !PlayState.has-master: Text {
+    if !PlayState.has-master && PlayState.panel != 1: Text {
         x: Theme.margin;
         y: root.strips-y;
-        width: root.width - 2 * Theme.margin;
+        width: root.strips-width;
         height: root.strips-height;
         text: "No parts yet. Edit adds them.";
         color: Theme.muted;
         font-size: Theme.body;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+
+    if PlayState.panel != 0: Rectangle {
+        x: root.panel-x;
+        y: root.strips-y;
+        width: root.panel-width;
+        height: root.strips-height;
+        clip: true;
+        for c[i] in PlayState.cells: CellBox {
+            x: mod(i, root.panel-columns) * (root.cell-width + root.gap);
+            y: floor(i / root.panel-columns) * (root.panel-cell + root.gap) - PlayState.panel-offset * (root.panel-cell + root.gap) / 1000;
+            width: root.cell-width;
+            height: root.panel-cell;
+            data: c;
+            clicked => { PlayState.cell-tapped(i); }
+        }
+        if PlayState.cells.length == 0: Text {
+            width: parent.width;
+            height: parent.height;
+            text: "No control is assigned in this Performance.";
+            color: Theme.muted;
+            font-size: Theme.body;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.panel-long: ScrollBar {
+            x: parent.width - Theme.scroll-lane;
+            y: 0px;
+            width: Theme.scroll-lane;
+            height: parent.height;
+            total: root.panel-rows;
+            offset: PlayState.panel-offset;
+            view: root.panel-view;
+            scrolled(to) => { PlayState.panel-scrolled(to); }
+        }
     }
 
     if root.footer > 0px: Text {

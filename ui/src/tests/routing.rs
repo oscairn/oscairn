@@ -956,7 +956,7 @@ fn routing_at_rest_costs_no_request_and_no_frame() {
                 "params.list" => json!({"parameters": []}),
                 "params.get" => json!({"values": []}),
                 "params.text" => json!({"text": ""}),
-                "subscribe" | "unsubscribe" | "controllers.view" | "record.get" | "memory.state" | "transport.get" | "controllers.set" => json!({}),
+                "subscribe" | "unsubscribe" | "controllers.view" | "record.get" | "memory.state" | "transport.get" | "controllers.set" | "play.get" | "controllers.sceneSelect" => json!({}),
                 other => panic!("{what}: unexpected request {other}"),
             };
             f.reply(&r, json!({"result": result}));

@@ -96,6 +96,9 @@ impl App {
             let warning = self.settings.take_notice_warning();
             self.notice_warning(&warning);
         }
+        if let Some((title, text)) = self.settings.take_prompt() {
+            self.open_keyboard(Screen::Settings, &title, &text);
+        }
         #[cfg(feature = "widgets")]
         if crate::widgets::take_installed() {
             self.check_widgets();

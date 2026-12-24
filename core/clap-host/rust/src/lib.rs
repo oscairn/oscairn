@@ -29,7 +29,7 @@ pub mod state;
 mod window;
 
 use bindings::*;
-pub use host::{resolve_store_asset, resolve_store_asset_hashed, Descriptor, Failure, Host, Parameter, Port, TransportWatch, MAX_AUDIO_CHANNELS};
+pub use host::{resolve_store_asset, resolve_store_asset_hashed, Descriptor, Editor, Failure, Host, Parameter, Port, TransportWatch, MAX_AUDIO_CHANNELS};
 pub use more::FeedValues;
 pub use instance::{general, note_plugin_load, plugin_instances_loaded, precise, preset_uri, Instance, StandInPlugin, Statistics};
 /// For Rust callers of Instance: the asset table a plugin resolves through, and the failure kind that is a bad argument.
@@ -364,6 +364,15 @@ exports! {
                     second_count: p.seconds.len() as u32,
                 };
                 to.parameter.unwrap()(c, &q);
+            }
+        });
+        // SAFETY: as above.
+        h.info.with(|d| unsafe {
+            for (id, parent, name) in &d.editor.tabs {
+                to.tab.unwrap()(c, *id, *parent, name.as_ptr());
+            }
+            for (id, on, icons) in &d.editor.params {
+                to.editor.unwrap()(c, *id, *on, icons.as_ptr(), icons.len() as u32);
             }
         });
     }

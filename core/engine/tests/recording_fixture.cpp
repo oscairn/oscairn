@@ -118,11 +118,12 @@ namespace
         if(id == 2) { *h = {OSCAIRN_WIDGET_SLIDER, 2, CLAP_INVALID_ID, 1, OSCAIRN_ROLE_NONE, 1, OSCAIRN_FIELD_ATTACK, 0}; return true; }
         return false;
     }
-    // Draft 6's four new members mark the hash when called, which no host does yet: a host that read them would differ from the recording.
-    uint32_t tabCount(const clap_plugin_t* p) { fold(self(p).hash, uint32_t(0x7ab5)); return 0; }
+    // Draft 6's members: it declares no tabs and no icons, so a host asks for neither a tab nor a parameter's; one that does
+    // marks the hash and differs from the recording.
+    uint32_t tabCount(const clap_plugin_t*) { return 0; }
     bool tab(const clap_plugin_t* p, uint32_t, oscairn_ui_tab_t*) { fold(self(p).hash, uint32_t(0x7ab6)); return false; }
     bool paramTab(const clap_plugin_t* p, clap_id, uint32_t*) { fold(self(p).hash, uint32_t(0x7ab7)); return false; }
-    bool valueIcon(const clap_plugin_t* p, clap_id, double, uint32_t*) { fold(self(p).hash, uint32_t(0x7ab8)); return false; }
+    bool valueIcon(const clap_plugin_t*, clap_id, double, uint32_t*) { return false; }
     // Offered as draft 6 with seconds() null, so the host reads the value texts as it does for a draft 4 table.
     const oscairn_plugin_ui_t ui{hint, nullptr, nullptr, tabCount, tab, paramTab, valueIcon};
     void onTimer(const clap_plugin_t* p, clap_id id) { fold(self(p).init, id); }

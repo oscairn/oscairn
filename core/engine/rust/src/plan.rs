@@ -12,6 +12,7 @@ const RING_OUT_PORT: u32 = 0xFFFF_FFFE;
 const RING_OUT_CHANNELS: u32 = 4;
 const MAX_GROUP_ROUTES: u32 = 64; // PluginHost::maxGroupRoutes
 const BAD_CHANNELS: u32 = 0xFFFF_FFFF;
+const GAIN_MUTE: u32 = 0x100; // Graph::gainMute
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Port {
@@ -79,6 +80,7 @@ pub(crate) struct Mapping {
     pub(crate) target: u32,
     pub(crate) param: u32,
 }
+/// A parameter, or with GRAPH_OUTPUT as its target a live gain: `param` its slot, with GAIN_MUTE its mute.
 #[derive(Default)]
 pub(crate) struct ControlTarget {
     pub(crate) target: u32,
@@ -224,7 +226,29 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     let audio_dependencies: Vec<Edge> = input.routes.iter().map(|e| led(e.from.node, e.to.node)).collect();
     let mut mapping_edges: Vec<Edge> = input.mappings.iter().map(|m| led(m.source, m.target)).collect();
     for c in &input.controls {
-        mapping_edges.extend(c.targets.iter().map(|t| led(c.source, t.target)));
+        mapping_edges.extend(c.targets.iter().filter(|t| t.target != GRAPH_OUTPUT).map(|t| led(c.source, t.target)));
+    }
+    // A live gain a lane moves: every step whose input it scales comes after the lane's. One that would close a cycle (the
+    // lane's plugin hears what it would move), or that scales nothing, is left out: that gain follows only the Session.
+    let mut gain_targets: Vec<(usize, usize)> = Vec::new(); // the lane and its target, by place
+    let mut gains: Vec<u8> = Vec::new();
+    for (g, c) in input.controls.iter().enumerate() {
+        for (k, t) in c.targets.iter().enumerate().filter(|(_, t)| t.target == GRAPH_OUTPUT) {
+            let slot = (t.param & 0xff) as u8;
+            let edges: Vec<Edge> = input.routes.iter().filter(|r| slot != 0 && r.live.contains(&slot)).map(|r| led(c.source, r.to.node)).collect();
+            let mut pending: Vec<u32> = edges.iter().filter(|&&e| internal(e)).map(|e| e.1).collect();
+            let mut seen: std::collections::BTreeSet<u32> = pending.iter().copied().collect();
+            while let Some(id) = pending.pop() {
+                let next = [&audio_dependencies, &note_dependencies, &mapping_edges].into_iter().flatten().filter(|&&e| e.0 == id && internal(e));
+                pending.extend(next.map(|e| e.1).filter(|&to| seen.insert(to)));
+            }
+            if edges.is_empty() || !has(c.source) || seen.contains(&lead_of(c.source)) {
+                continue;
+            }
+            mapping_edges.extend(edges);
+            gain_targets.push((g, k));
+            gains.push(slot);
+        }
     }
     let all = [&audio_dependencies, &note_dependencies, &mapping_edges];
     for &e in all.iter().flat_map(|edges| edges.iter()) {
@@ -288,6 +312,8 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
                         }
                     }
                 }
+                // A route a lane's gain scales is mixed here, not in the worker's round trip: its curve is the engine's.
+                joins &= !input.routes.iter().any(|r| r.to.node == id && r.live.iter().any(|s| gains.contains(s)));
                 let routes: u32 = input.routes.iter().filter(|r| r.to.node == id).map(|r| r.channels).fold(0u32, u32::wrapping_add);
                 if let (true, Some(group), true) = (joins, group, routes <= MAX_GROUP_ROUTES) {
                     let w0 = wave_at(wave, group)?;
@@ -549,6 +575,24 @@ pub(crate) fn plan(input: &Input, out: &mut Output) -> Result<(), Fail> {
     }
     for (g, from) in input.controls.iter().enumerate() {
         for (k, t) in from.targets.iter().enumerate() {
+            if t.target == GRAPH_OUTPUT {
+                if gain_targets.contains(&(g, k)) {
+                    let s = index(&step_of, from.source) as usize;
+                    steps.get_mut(s).ok_or(Fail::Range)?.routes.push(LaneRoute {
+                        lane: from.lane,
+                        target: -1,
+                        param: t.param & 0xff,
+                        minimum: 0.0,
+                        maximum: 1.0,
+                        stepped: t.param & GAIN_MUTE != 0,
+                        notes: -1,
+                        channel: -1,
+                        control: out.controls.len() as i32,
+                    });
+                    out.controls.push((g as u32, k as u32));
+                }
+                continue;
+            }
             let Some(p) = find_param(t.target, t.param)?.filter(|p| !p.readonly) else { continue };
             lane_route(from.source, from.lane, t.target, t.param, p, out.controls.len() as i32, steps)?;
             out.controls.push((g as u32, k as u32));
@@ -587,3 +631,72 @@ fn max(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 #[path = "plan_diff.rs"]
 mod diff;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SLOT: u8 = 5;
+    fn node(id: u32) -> Node {
+        let port = || vec![Port { id: 0, channels: 2 }];
+        Node { id, host: id, group: id, engine: id, lane: id, audio_inputs: 2, audio_outputs: 2, inputs: port(), outputs: port(), engine_inputs: 2, engine_outputs: 2, ..Node::default() }
+    }
+    fn route(from: u32, to: u32, slot: u8) -> Route {
+        let end = |node| Endpoint { node, port: 0, channel: 0 };
+        Route { from: end(from), to: end(to), channels: 2, gain: 1.0, live: [slot, 0, 0, 0] }
+    }
+    /// `lane`'s lane 0 on SLOT, its level and its mute.
+    fn moved(lane: u32) -> Vec<ControlLane> {
+        let targets = [u32::from(SLOT), u32::from(SLOT) | GAIN_MUTE].map(|param| ControlTarget { target: GRAPH_OUTPUT, param });
+        vec![ControlLane { source: lane, lane: 0, targets: targets.into() }]
+    }
+    fn planned(nodes: Vec<Node>, routes: Vec<Route>, controls: Vec<ControlLane>, worker_groups: bool) -> Output {
+        let port = || vec![Port { id: 0, channels: 2 }];
+        let input = Input { max_frames: 128, layout_inputs: port(), layout_outputs: port(), nodes, routes, controls, worker_groups, ..Input::default() };
+        let mut out = Output::default();
+        assert_eq!(plan(&input, &mut out), Ok(()));
+        out
+    }
+    fn place(out: &Output, node: u32) -> usize {
+        out.steps.iter().position(|s| s.node == node).expect("a step")
+    }
+    /// The gains `node`'s step moves: each slot, and whether its mute.
+    fn gains(out: &Output, node: u32) -> Vec<(u32, bool)> {
+        out.steps[place(out, node)].routes.iter().filter(|r| r.target < 0).map(|r| (r.param, r.stepped)).collect()
+    }
+
+    // Issue 812: the step whose input a lane-moved gain scales comes in a later wave than the lane's, though no wire joins them.
+    #[test]
+    fn a_step_a_lanes_gain_scales_comes_after_the_lane() {
+        let wave = |out: &Output, n: u32| out.waves.iter().position(|&end| (place(out, n) as u32) < end);
+        let nodes = || vec![node(3), node(9)];
+        let still = planned(nodes(), vec![route(GRAPH_INPUT, 3, SLOT)], vec![], false);
+        assert_eq!(wave(&still, 9), wave(&still, 3), "one wave without the lane");
+        let out = planned(nodes(), vec![route(GRAPH_INPUT, 3, SLOT)], moved(9), false);
+        assert!(wave(&out, 9) < wave(&out, 3), "{:?}", out.waves);
+        assert_eq!(gains(&out, 9), [(5, false), (5, true)]);
+    }
+
+    // Nor does it render in its source's group, whose worker mixes the route itself.
+    #[test]
+    fn a_route_a_lane_moves_is_never_mixed_in_a_worker() {
+        let nodes = || {
+            let grouped = |id| Node { groupable: true, lane: 1, ..node(id) };
+            vec![node(9), grouped(2), grouped(3)]
+        };
+        let routes = || vec![route(9, 2, 0), route(2, 3, SLOT)]; // the group comes after the lane, so order alone would let it join
+        let fused = |out: &Output| out.steps.iter().map(|s| s.fused.len()).sum::<usize>();
+        assert_eq!(fused(&planned(nodes(), routes(), vec![], true)), 2, "grouped without the lane, a route a channel");
+        assert_eq!(fused(&planned(nodes(), routes(), moved(9), true)), 0);
+    }
+
+    // A lane that would move what its own plugin hears, through others too, closes no cycle: it is left out, as is one
+    // on a gain no route has.
+    #[test]
+    fn a_lanes_gain_never_closes_a_cycle() {
+        let out = planned(vec![node(3), node(9)], vec![route(GRAPH_INPUT, 3, SLOT), route(3, 9, 0)], moved(9), false);
+        assert_eq!((out.steps.len(), gains(&out, 9)), (2, vec![]));
+        let out = planned(vec![node(3), node(9)], vec![route(GRAPH_INPUT, 3, 6)], moved(9), false);
+        assert_eq!(gains(&out, 9), []);
+    }
+}

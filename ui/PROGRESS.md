@@ -356,8 +356,8 @@ appended entries kept; after the join 221 tests passed and `cargo clippy --all-t
   (pages over tabs, or a column of pages beside them on a window 560 logical px or more tall; the Search button moved to the header row) and Play's
   Performance / part switch (a column of two). The inventory of every place that switches sibling views, with why not, is in ui/TABS.md.
 - src/tabs.rs: pages and tabs as one model (`Model`), from the module paths (today's rules, compared against a copy of the old logic over seven
-  fixtures) or from declared data (draft 6; PROVISIONAL fields `uiTabs`, `uiTab`, `valueIcons` of `params.list`, listed in PERFORMANCE-APP.md "Items
-  without a request"); `grid::icon` takes a declared icon first. Cursor: the dial walks search, pages, tabs, tiles; a press opens; the tiles stop at their
+  fixtures) or from declared data (draft 6; `uiTabs`, `uiTab`, `valueIcons` of `params.list`);
+  `grid::icon` takes a declared icon first. Cursor: the dial walks search, pages, tabs, tiles; a press opens; the tiles stop at their
   end (they used to turn the page); Page keys step at once.
 - Tests: the model (tests/tabs_model.rs), cursor, press, column, contrast per theme in pixels, overflow scrolling and a long name's cap (tests/tabs.rs), Play's column
   (tests/row.rs). Pictures: ui/target/theme-shots/tabs-*, tabrows-* (enlarged), play-tabs-*.

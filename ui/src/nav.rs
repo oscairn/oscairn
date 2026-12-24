@@ -61,11 +61,19 @@ pub fn from_key(text: &str) -> Option<Action> {
 }
 
 /// The panel's navigation as the engine counts it (`controllers.get`'s `navigation`): totals since
-/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`). The first read sets
-/// the baseline; each later one gives the actions since the last, and the steps (DEC and INC) and the presses of a button
-/// that opens the app switcher apart, for `take_steps` and `take_apps`.
+/// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `bank`, `number:N`).
+/// The first read sets the baseline; each later one gives the actions since the last, and apart the steps (DEC and INC),
+/// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, and the numbered buttons, for
+/// `take_recalls`.
 #[derive(Default)]
-pub struct Totals(Option<HashMap<String, i64>>, i32, bool);
+pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>);
+
+/// The device's buttons that call up a Performance (#21): BANK, and a numbered button from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Recall {
+    Bank,
+    Number(usize),
+}
 
 impl Totals {
     pub fn read(&mut self, navigation: &Value) -> Vec<Action> {
@@ -86,6 +94,9 @@ impl Totals {
                 // A count gone back (an engine started again) is nothing to press.
                 "confirm" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Confirm(pane))),
                 "cancel" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Cancel(pane))),
+                // Pressed twice between two reads, BANK is off again and a number is the one slot.
+                "bank" if delta % 2 == 1 => self.3.push(Recall::Bank),
+                "number" if delta > 0 => self.3.extend(pane.filter(|n| *n > 0).map(|n| Recall::Number(n.into()))),
                 _ => {}
             }
         }
@@ -107,6 +118,12 @@ impl Totals {
     /// The app switcher is to be opened, or put away, by the presses read since the last time, taken.
     pub fn take_apps(&mut self) -> bool {
         std::mem::take(&mut self.2)
+    }
+
+    /// BANK and the numbered buttons read since the last time, taken: BANK first, as nothing tells their order within a read.
+    pub fn take_recalls(&mut self) -> Vec<Recall> {
+        self.3.sort();
+        std::mem::take(&mut self.3)
     }
 
     /// A new connection's first read is a baseline again (the engine may have started again).
@@ -285,6 +302,19 @@ mod tests {
         assert_eq!(a, [Action::Confirm(None); 4], "a spam of confirms is at most four");
         let a = t.read(&json!({"cancel": 7}));
         assert_eq!(a, [Action::Cancel(None); 4], "a spam of cancels is at most four");
+    }
+
+    #[test]
+    fn bank_and_the_numbered_buttons_are_read_apart_from_the_lists() {
+        let mut t = Totals::default();
+        t.read(&json!({"number:3": 7, "bank": 2}));
+        assert_eq!(t.take_recalls(), [], "the first read is a baseline");
+        assert_eq!(t.read(&json!({"number:3": 8, "bank": 3})), [], "no list action");
+        assert_eq!(t.take_recalls(), [Recall::Bank, Recall::Number(3)], "BANK, then the number");
+        assert_eq!(t.take_recalls(), [], "taken once");
+        // A button first pressed now; BANK twice; a count gone back; no number, 0 and nonsense.
+        t.read(&json!({"number:3": 1, "bank": 5, "number:16": 2, "number": 4, "number:0": 1, "number:x": 1}));
+        assert_eq!(t.take_recalls(), [Recall::Number(16)]);
     }
 
     #[test]

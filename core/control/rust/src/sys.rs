@@ -852,10 +852,7 @@ impl MemoryPressure {
         #[cfg(target_os = "linux")]
         {
             use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-            use std::os::unix::ffi::OsStrExt;
-            let root = std::env::var_os("OSCAIRN_CGROUP").filter(|v| !v.is_empty());
-            let file = root.map_or_else(|| std::path::PathBuf::from("/proc/pressure/memory"), |r| std::path::PathBuf::from(r).join("memory.pressure"));
-            let path = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
+            let path = c"/proc/pressure/memory";
             // budget.cpp:497: the two PSI trigger windows, including their terminating NUL.
             for trigger in [&b"some 100000 1000000\0"[..], &b"some 150000 2000000\0"[..]] {
                 // SAFETY: `path` is NUL-terminated and the flags are those of budget.cpp:499.

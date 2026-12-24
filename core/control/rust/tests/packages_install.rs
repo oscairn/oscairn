@@ -452,6 +452,10 @@ struct PublishedPkg {
     sig_sha: String,
     sig_size: u64,
     parts_json: String,
+    /// The index's `plugins`, `yanked` and `requires.oscairn`.
+    plugins_json: String,
+    yanked: String,
+    needs: String,
 }
 
 fn publish_olib_to_repo(repo: &Path, olib: &Path, pkg_key: &Key) -> Result<PublishedPkg, String> {
@@ -482,7 +486,12 @@ fn publish_olib_to_repo(repo: &Path, olib: &Path, pkg_key: &Key) -> Result<Publi
             )
         })
         .collect();
+    let here = platform();
+    let plugins: Vec<String> = manifest.plugins.iter().map(|p| offer(&p.format, &p.id, &p.version, &here)).collect();
     Ok(PublishedPkg {
+        plugins_json: plugins.join(","),
+        yanked: String::new(),
+        needs: String::new(),
         id: manifest.id,
         name: manifest.name,
         version: manifest.release,
@@ -495,6 +504,12 @@ fn publish_olib_to_repo(repo: &Path, olib: &Path, pkg_key: &Key) -> Result<Publi
     })
 }
 
+/// A plugin version as a repository's index lists it.
+fn offer(format: &str, id: &str, version: &str, platform: &str) -> String {
+    format!(r#"{{"format":"{format}","id":"{id}","version":"{version}","platforms":["{platform}"]}}"#)
+}
+
+/// Its index and signed root; packages of one ID that follow each other are its versions.
 fn write_repo_index(repo: &Path, root_key: &Key, index_key: &Key, serial: u64, pkgs: &[PublishedPkg]) -> Result<(), String> {
     write_repo(repo, root_key, index_key, serial, pkgs, "", &revocation_list("", ""))
 }
@@ -509,27 +524,36 @@ fn write_repo(repo: &Path, root_key: &Key, index_key: &Key, serial: u64, pkgs: &
     let rev_sha = oscairn_package::sha256(rev_bytes);
     write_file(&repo.join("revocations").join(format!("{rev_sha}.json")), rev_bytes)?;
 
+    let version_entry = |p: &PublishedPkg| {
+        format!(
+            concat!(
+                r#"{{"version":{ver},"channel":"stable","yanked":{yanked},"requires":{{"oscairn":{needs}}},"plugins":[{plugins}],"#,
+                r#""manifest":{{"sha256":{msha},"size":{msz}}},"#,
+                r#""signature":{{"sha256":{ssha},"size":{ssz}}},"#,
+                r#""parts":{parts},"types":{{}},"platforms":{{}},"common":{{"size":0,"installed":0}},"noExport":true}}"#,
+            ),
+            yanked = json::quote(&p.yanked),
+            needs = json::quote(&p.needs),
+            plugins = p.plugins_json,
+            ver = json::quote(&p.version),
+            msha = json::quote(&p.manifest_sha),
+            msz = p.manifest_size,
+            ssha = json::quote(&p.sig_sha),
+            ssz = p.sig_size,
+            parts = p.parts_json,
+        )
+    };
     let pkg_entries: Vec<String> = pkgs
-        .iter()
-        .map(|p| {
+        .chunk_by(|a, b| a.id == b.id)
+        .filter_map(|of| of.first().map(|p| (p, of)))
+        .map(|(p, of)| {
+            let versions: Vec<String> = of.iter().map(version_entry).collect();
             format!(
-                concat!(
-                    r#"{{"id":{id},"name":{name},"summary":"Test","license":"MIT","tags":[],"#,
-                    r#""publisher":{{"id":"org.example","name":"Example","key":{pk}}},"#,
-                    r#""versions":[{{"version":{ver},"channel":"stable","yanked":"","requires":{{}},"#,
-                    r#""manifest":{{"sha256":{msha},"size":{msz}}},"#,
-                    r#""signature":{{"sha256":{ssha},"size":{ssz}}},"#,
-                    r#""parts":{parts},"types":{{}},"platforms":{{}},"common":{{"size":0,"installed":0}},"noExport":true}}]}}"#,
-                ),
-                id = json::quote(&p.id),
-                name = json::quote(&p.name),
-                pk = json::quote(&p.publisher_key_id),
-                ver = json::quote(&p.version),
-                msha = json::quote(&p.manifest_sha),
-                msz = p.manifest_size,
-                ssha = json::quote(&p.sig_sha),
-                ssz = p.sig_size,
-                parts = p.parts_json,
+                r#"{{"id":{},"name":{},"summary":"Test","license":"MIT","tags":[],"publisher":{{"id":"org.example","name":"Example","key":{}}},"versions":[{}]}}"#,
+                json::quote(&p.id),
+                json::quote(&p.name),
+                json::quote(&p.publisher_key_id),
+                versions.join(",")
             )
         })
         .collect();
@@ -1489,5 +1513,639 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
     }
     oscairn_control::repository::set_transport(None);
     std::env::remove_var("OSCAIRN_TIME");
+    Ok(())
+}
+
+/// Two plugins, an app, two asset libraries, a setlist naming one of two Performances, that one's Sound and its sample,
+/// and an optional part: RFC 0006's "Choosing what to import".
+fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
+    let plat = platform();
+    let key = Key::from_seed(&[1u8; 32]);
+    let z = "1".repeat(64);
+    let dir = home.join(format!("src-{name}"));
+    let lib = dir.join("lib");
+    let sample = b"RIFF-a-sample";
+    let sha = oscairn_package::sha256(sample);
+    let prefix = sha.get(..16).ok_or("short sha256")?;
+    write_file(&lib.join("Assets").join(prefix).join("hit.wav"), sample)?;
+    let node = |plugin: &str, assets: &str| {
+        format!(r#"{{"key":"n1","name":"N","plugin":{{"format":"clap","id":"{plugin}","version":"1.0.0"}},"assets":[{assets}]}}"#)
+    };
+    let hit = format!(r#"{{"library":"user","path":"{prefix}/hit.wav","sha256":"{sha}"}}"#);
+    let wave = format!(r#"{{"library":"org.example.wave","path":"a.wav","sha256":"{}"}}"#, oscairn_package::sha256(b"wave"));
+    let info = |id: &str, name: &str| {
+        format!(r#"{{"id":"{id}","name":"{name}","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null}}"#)
+    };
+    // Two model items of a type not installed here; Pad names the first by its content, under an ID it had before.
+    let voicing = |id: &str, bars: &str| format!(r#"{{"format":"org.example.voicing","version":1,"info":{},"drawbars":"{bars}"}}"#, info(id, id));
+    let models = lib.join("Items/org.example.voicing");
+    write_file(&models.join("One.ovoicing/voicing.json"), voicing("v1", "888").as_bytes())?;
+    write_file(&models.join("Two.ovoicing/voicing.json"), voicing("v2", "111").as_bytes())?;
+    let one = oscairn_control::files::info::managed_content_hash_file(&models.join("One.ovoicing/voicing.json"))?;
+    let named = format!(r#"{{"type":"org.example.voicing","id":"was-v1","sha256":"{one}"}}"#);
+    let sound = |id: &str, name: &str, node: &str| {
+        let info = info(id, name);
+        let named = if id == "s2" { named.as_str() } else { "" };
+        format!(r#"{{"format":"oscairn.sound","version":9,"info":{info},"dependencies":{{"items":[{named}]}},"nodes":[{node}]}}"#)
+    };
+    let performance = |id: &str, name: &str, from: &str, node: &str| {
+        let info = info(id, name);
+        format!(
+            r#"{{"format":"oscairn.performance","version":14,"info":{info},"dependencies":{{"items":[]}},"nodes":[{node}],"parts":[{{"id":1,"from":{from}}}]}}"#
+        )
+    };
+    let from = |id: &str| format!(r#"{{"sound":"{id}","revision":"","name":"","modified":false}}"#);
+    write_file(&lib.join("Sounds/Lead/sound.json"), sound("s1", "Lead", &node("org.example.synth", &format!("{hit},{wave}"))).as_bytes())?;
+    write_file(&lib.join("Sounds/Pad/sound.json"), sound("s2", "Pad", &node("org.example.other", "")).as_bytes())?;
+    write_file(&lib.join("Performances/Opening/performance.json"), performance("p1", "Opening", &from("s1"), &node("org.example.synth", "")).as_bytes())?;
+    write_file(&lib.join("Performances/Closing/performance.json"), performance("p2", "Closing", &from("s2"), &node("org.example.other", "")).as_bytes())?;
+    write_file(
+        &lib.join("Setlists/Night/setlist.json"),
+        br##"{"format":"oscairn.setlist","version":2,"info":{"id":"l1","name":"Night","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null},"display":{"mode":"list","columns":4,"rows":3},"pages":[{"name":"A","slots":[{"id":"p1","name":"Opening","color":"","label":""}]}]}"##,
+    )?;
+    write_file(&dir.join("extra/Sounds/Bonus/sound.json"), sound("s3", "Bonus", &node("org.example.synth", "")).as_bytes())?;
+    write_file(&dir.join("wave/a.wav"), b"wave")?;
+    write_file(&dir.join("unused/b.wav"), b"unused")?;
+    let mut builds = Vec::new();
+    for id in ["org.example.synth", "org.example.other"] {
+        let folder = dir.join(id);
+        let bundle = format!("{id}.clap");
+        write_file(&folder.join(&bundle), id.as_bytes())?;
+        let digest = bundle_digest(&folder.join(&bundle)).map_err(|e| e.to_string())?;
+        let sig = key.sign(&build_message("clap", id, "1.0.0", &plat, &digest));
+        builds.push(format!(
+            r#"{{"kind":"build","role":"required","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"builds":[{{"format":"clap","id":"{id}","version":"1.0.0","path":"{bundle}","sha256":"{digest}","signatures":[{{"key":"{}","signature":"{}"}}]}}]}}"#,
+            sig.key, sig.signature
+        ));
+    }
+    let app = dir.join("app");
+    write_file(
+        &app.join("app.json"),
+        format!(r#"{{"format":"oscairn.app","version":1,"id":"com.example.demo","appVersion":"1.0.0","name":"Demo","entry":"index.html","permissions":["play"],"builds":{{"{plat}":"bin/demo"}}}}"#).as_bytes(),
+    )?;
+    write_file(&app.join("index.html"), b"<h1>demo</h1>")?;
+    write_file(&app.join("bin/demo"), b"#!/bin/sh\nexit 0\n")?;
+    let app_digest = bundle_digest(&app).map_err(|e| e.to_string())?;
+    let app_sig = key.sign(&app_message("com.example.demo", "1.0.0", &plat, &app_digest));
+    let manifest = format!(
+        concat!(
+            r#"{{"format":"oscairn.package","version":4,"id":"org.example.pack","name":"Demo Pack","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"#,
+            r#""plugins":[{{"format":"clap","id":"org.example.synth","version":"1.0.0","name":"Demo Synth"}},{{"format":"clap","id":"org.example.other","version":"1.0.0","name":"Other Synth"}}],"#,
+            r#""parts":[{builds},"#,
+            r#"{{"kind":"app","role":"required","id":"com.example.demo","version":"1.0.0","name":"Demo App","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"sha256":"{app_digest}","signatures":[{{"key":"{ak}","signature":"{asig}"}}]}},"#,
+            r#"{{"kind":"assets","role":"required","id":"org.example.wave","version":"1.0.0","name":"Waves","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
+            r#"{{"kind":"assets","role":"required","id":"org.example.unused","version":"1.0.0","name":"Unused","license":"MIT","listing":{{"sha256":"{z}","size":1}},"installed":1}},"#,
+            r#"{{"kind":"library","role":"required","id":"org.example.pack","version":"1.0.0","name":"Demo Pack","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":["#,
+            r#"{{"kind":"setlist","id":"l1","name":"Night","path":"Setlists/Night"}},"#,
+            r#"{{"kind":"performance","id":"p1","name":"Opening","path":"Performances/Opening"}},{{"kind":"performance","id":"p2","name":"Closing","path":"Performances/Closing"}},"#,
+            r#"{{"kind":"sound","id":"s1","name":"Lead","path":"Sounds/Lead"}},{{"kind":"sound","id":"s2","name":"Pad","path":"Sounds/Pad"}},"#,
+            r#"{{"kind":"org.example.voicing","id":"v1","name":"One","path":"Items/org.example.voicing/One.ovoicing","signatures":[]}},"#,
+            r#"{{"kind":"org.example.voicing","id":"v2","name":"Two","path":"Items/org.example.voicing/Two.ovoicing","signatures":[]}}]}},"#,
+            r#"{{"kind":"library","role":"optional","id":"org.example.extra","version":"1.0.0","name":"Extra","listing":{{"sha256":"{z}","size":1}},"installed":1,"items":[{{"kind":"sound","id":"s3","name":"Bonus","path":"Sounds/Bonus"}}]}}"#,
+            r#"]}}"#,
+        ),
+        builds = builds.join(","),
+        plat = plat,
+        z = z,
+        app_digest = app_digest,
+        ak = app_sig.key,
+        asig = app_sig.signature,
+    );
+    // Each part has its own listing.
+    let manifest = (2..9).fold(manifest, |m, n| m.replacen(&z, &n.to_string().repeat(64), 1));
+    let manifest = Manifest::parse(manifest.as_bytes()).map_err(|e| e.to_string())?;
+    let olib = home.join(format!("{name}.olib"));
+    let sources = [dir.join("org.example.synth"), dir.join("org.example.other"), app, dir.join("wave"), dir.join("unused"), lib, dir.join("extra")];
+    let _ = oscairn_package::write::write(&olib, &manifest, &sources, None).map_err(|e| e.to_string())?;
+    Ok(olib)
+}
+
+/// What is installed under a home, each by a short name.
+fn installed_there(home: &Path) -> Vec<&'static str> {
+    let plugin = |id: &str| home.join("Plugins/clap").join(plugin_folder_name(id, "1.0.0"));
+    let library = home.join("Libraries/org.example.pack");
+    [
+        ("synth", plugin("org.example.synth")),
+        ("other", plugin("org.example.other")),
+        ("app", home.join("Apps/com.example.demo@1.0.0")),
+        ("wave", home.join("AssetLibraries/org.example.wave")),
+        ("unused", home.join("AssetLibraries/org.example.unused")),
+        ("night", library.join("Setlists/Night")),
+        ("opening", library.join("Performances/Opening")),
+        ("closing", library.join("Performances/Closing")),
+        ("lead", library.join("Sounds/Lead")),
+        ("pad", library.join("Sounds/Pad")),
+        ("one", library.join("Items/org.example.voicing/One.ovoicing")),
+        ("two", library.join("Items/org.example.voicing/Two.ovoicing")),
+        ("bonus", home.join("Libraries/org.example.extra/Sounds/Bonus")),
+    ]
+    .into_iter()
+    .filter(|(_, at)| at.exists())
+    .map(|(name, _)| name)
+    .collect()
+}
+
+fn choice_session(label: &str) -> Result<(TempHome, Session, JsonRpc, String), String> {
+    let home = TempHome::new(label)?;
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let trust = format!(r#"{{"key":"{}","name":"Pub","scope":["plugins","apps"],"revoked":false}}"#, Key::from_seed(&[1u8; 32]).public_key());
+    assert!(call(&mut rpc, &mut session, "trust.set", &trust)?.member("result").is_some());
+    let file = json::quote(&make_choice_pack(&home.path, "choice")?.to_string_lossy());
+    Ok((home, session, rpc, file))
+}
+
+#[test]
+fn chosen_items_bring_what_they_need_and_nothing_else() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (home, mut session, mut rpc, file) = choice_session("choose")?;
+
+    let contents = call(&mut rpc, &mut session, "library.contents", &format!(r#"{{"file":{file}}}"#))?;
+    let programs: Vec<(String, String)> = as_array(contents.member("result").and_then(|r| r.member("programs")))?
+        .iter()
+        .map(|x| Ok((as_str(x.member("kind"))?.to_owned(), as_str(x.member("name"))?.to_owned())))
+        .collect::<Result<_, String>>()?;
+    assert_eq!(programs, [("plugin", "Demo Synth"), ("plugin", "Other Synth"), ("app", "Demo App")].map(|(k, n)| (k.to_owned(), n.to_owned())));
+
+    let optional: Vec<&Value> = as_array(contents.member("result").and_then(|r| r.member("items")))?.iter().filter(|i| i.member("part").is_some()).collect();
+    let [bonus] = optional.as_slice() else { return Err(format!("one item is in an optional part: {optional:?}")) };
+    assert_eq!((as_str(bonus.member("id"))?, as_str(bonus.member("part"))?), ("s3", "org.example.extra"));
+
+    // The setlist alone: its Performance, that one's Sound, their plugin, sample and asset library. No app, so no grant.
+    let r = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"asLibrary":true,"items":["l1"]}}"#))?;
+    let ok = r.member("result").ok_or_else(|| format!("{r:?}"))?;
+    assert_eq!(installed_there(&home.path), ["synth", "wave", "night", "opening", "lead"]);
+    let notes = as_array(ok.member("notes"))?;
+    assert_eq!(as_str(notes.first())?, "What you chose needs these, so they came too: Demo Synth, Lead, Opening");
+    assert_eq!(notes.len(), 1, "nothing it needs is missing: {notes:?}");
+    let sample = oscairn_package::sha256(b"RIFF-a-sample");
+    assert!(home.path.join("assets/user").join(sample.get(..16).unwrap_or_default()).join("hit.wav").is_file(), "its sample is the user's now");
+
+    // More later adds, and what is here is neither copied again nor forgotten by the package's record.
+    let r = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"asLibrary":true,"items":["l1","s3"]}}"#))?;
+    let ok = r.member("result").ok_or_else(|| format!("{r:?}"))?;
+    assert_eq!((as_u64(ok.member("added"))?, as_u64(ok.member("skipped"))?), (1, 3), "{ok:?}");
+    let r = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"asLibrary":true,"items":[],"programs":["org.example.other"]}}"#))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    assert_eq!(installed_there(&home.path), ["synth", "other", "wave", "night", "opening", "lead", "bonus"]);
+    let listed = call(&mut rpc, &mut session, "packages.installed", "{}")?;
+    let packages = as_array(listed.member("result").and_then(|r| r.member("packages")))?;
+    let mut parts: Vec<String> = as_array(packages.first().and_then(|p| p.member("parts")))?
+        .iter()
+        .map(|p| Ok(format!("{} {}", as_str(p.member("kind"))?, as_str(p.member("id"))?)))
+        .collect::<Result<_, String>>()?;
+    parts.sort();
+    assert_eq!(packages.len(), 1);
+    assert_eq!(parts, ["assets org.example.wave", "build ", "build ", "library org.example.extra", "library org.example.pack"]);
+    let r = call(&mut rpc, &mut session, "packages.uninstall", r#"{"id":"org.example.pack"}"#)?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    let left = installed_there(&home.path);
+    assert!(!left.iter().any(|x| ["night", "lead", "bonus"].contains(x)), "one uninstall takes every import: {left:?}");
+
+    // A Sound brings the model item it names, by its content (RFC 0052), and not the other.
+    let r = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"asLibrary":true,"items":["s2"]}}"#))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    let now = installed_there(&home.path);
+    assert!(["pad", "one"].iter().all(|x| now.contains(x)) && !now.contains(&"two") && !now.contains(&"lead"), "{now:?}");
+    Ok(())
+}
+
+#[test]
+fn chosen_items_go_to_the_users_own_storage_with_what_they_need() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (home, mut session, mut rpc, file) = choice_session("choose-own")?;
+    for (added, skipped) in [(3, 0), (0, 2)] { // the asset library's file is counted as added
+        let r = call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"items":["p1"]}}"#))?;
+        let ok = r.member("result").ok_or_else(|| format!("{r:?}"))?;
+        assert_eq!((as_u64(ok.member("added"))?, as_u64(ok.member("skipped"))?), (added, skipped), "{ok:?}");
+    }
+    assert_eq!(installed_there(&home.path), ["synth", "wave"], "nothing locked");
+    let q = call(&mut rpc, &mut session, "library.query", "{}")?;
+    let mut names: Vec<&str> = as_array(q.member("result").and_then(|r| r.member("items")))?.iter().map(|i| as_str(i.member("name"))).collect::<Result<_, _>>()?;
+    names.sort_unstable();
+    assert_eq!(names, ["Lead", "Opening"]);
+    Ok(())
+}
+
+#[test]
+fn a_chosen_plugin_or_app_adds_no_items() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (home, mut session, mut rpc, file) = choice_session("choose-programs")?;
+    let mut install = |rest: &str| call(&mut rpc, &mut session, "library.install", &format!(r#"{{"file":{file},"asLibrary":true,{rest}}}"#));
+
+    // Refused whole: nothing chosen, an unknown ID, an ID of the wrong type.
+    assert_eq!(err_code(&install(r#""items":[],"programs":[]"#)?)?, "-32602");
+    assert_eq!(err_msg(&install(r#""programs":["org.example.nothing"]"#)?)?, "refused: no plugin or app org.example.nothing in that package");
+    assert_eq!(err_msg(&install(r#""items":["../s1"],"programs":["org.example.synth"]"#)?)?, "refused: no item ../s1 in that package");
+    assert!(install(r#""programs":[7]"#)?.member("error").is_some());
+    assert!(installed_there(&home.path).is_empty());
+
+    let r = install(r#""items":[],"programs":["org.example.other"]"#)?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    assert_eq!(installed_there(&home.path), ["other"]);
+    // A chosen app still waits for its permissions.
+    assert_eq!(err_reason(&install(r#""programs":["com.example.demo"]"#)?)?, "permissions");
+    let grant = format!(r#""grant":{{"com.example.demo":{{"version":"1.0.0","key":"{}","permissions":["play"]}}}}"#, Key::from_seed(&[1u8; 32]).public_key());
+    let r = install(&format!(r#""items":["s2"],"programs":["com.example.demo"],{grant}"#))?;
+    assert!(r.member("result").is_some(), "{r:?}");
+    assert_eq!(installed_there(&home.path), ["other", "app", "pad", "one"]);
+    Ok(())
+}
+
+/// The last release of a repository: nothing behind it to fetch, its index entry as given.
+fn listed(id: &str, version: &str, publisher: &Key, plugins: &[String]) -> PublishedPkg {
+    PublishedPkg {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        version: version.to_owned(),
+        publisher_key_id: key_id(&publisher.public_key()),
+        manifest_sha: "a".repeat(64),
+        manifest_size: 1,
+        sig_sha: "b".repeat(64),
+        sig_size: 1,
+        parts_json: "[]".to_owned(),
+        plugins_json: plugins.join(","),
+        yanked: String::new(),
+        needs: String::new(),
+    }
+}
+
+/// A device that knows one repository, a folder, its root key trusted for repositories; the official one is off.
+struct Shelf {
+    home: TempHome,
+    session: Session,
+    rpc: JsonRpc,
+    repo: PathBuf,
+    root: Key,
+    index: Key,
+}
+
+impl Shelf {
+    fn new(label: &str) -> Result<Self, String> {
+        let home = TempHome::new(label)?;
+        let repo = home.path.join("repo");
+        let mut s = Shelf { session: Session::new(48000.0, 256)?, rpc: JsonRpc::new(), repo, root: Key::from_seed(&[30u8; 32]), index: Key::from_seed(&[31u8; 32]), home };
+        let (at, key) = (json::quote(&s.repo.to_string_lossy()), s.root.public_key());
+        for (method, params) in [
+            ("packages.addRepository", format!(r#"{{"address":{at},"key":"{key}","name":"Shelf"}}"#)),
+            ("packages.enableRepository", r#"{"address":"https://packages.oscairn.org","enabled":false}"#.to_owned()),
+        ] {
+            let r = s.call(method, &params)?;
+            assert!(r.member("result").is_some(), "{r:?}");
+        }
+        Ok(s)
+    }
+
+    fn publish(&self, serial: u64, pkgs: &[PublishedPkg]) -> Result<(), String> {
+        write_repo_index(&self.repo, &self.root, &self.index, serial, pkgs)
+    }
+
+    fn call(&mut self, method: &str, params: &str) -> Result<Value, String> {
+        call(&mut self.rpc, &mut self.session, method, params)
+    }
+
+    /// A job run to its end.
+    fn job(&mut self, method: &str, params: &str) -> Result<Value, String> {
+        let r = self.call(method, params)?;
+        let id = as_u64(r.member("result").and_then(|r| r.member("job"))).map_err(|e| format!("{e}: {r:?}"))?;
+        poll_job(&mut self.rpc, &mut self.session, id)
+    }
+
+    /// What a lookup says of each plugin, "status reason detail package@version:checked ...", with the reply.
+    fn lookup(&mut self, params: &str) -> Result<(Vec<String>, Value), String> {
+        let done = self.job("packages.lookup", params)?;
+        assert_eq!(as_str(done.member("state"))?, "done", "{done:?}");
+        let l = done.member("lookup").ok_or("no lookup")?.clone();
+        let mut out = Vec::new();
+        for p in as_array(l.member("plugins"))? {
+            let mut words: Vec<String> = Vec::new();
+            for k in ["status", "reason", "detail"] {
+                words.push(as_str(p.member(k))?.to_owned());
+            }
+            for c in as_array(p.member("candidates"))? {
+                words.push(format!("{}@{}:{}", as_str(c.member("package"))?, as_str(c.member("version"))?, as_str(c.member("checked"))?));
+            }
+            words.retain(|w| !w.is_empty());
+            out.push(words.join(" "));
+        }
+        Ok((out, l))
+    }
+}
+
+/// `packages.lookup`'s plugins, each (id, version, locked).
+fn wanted(list: &[(&str, &str, &str)], rest: &str) -> String {
+    let one = |(id, version, sha): &(&str, &str, &str)| {
+        let sha = if sha.is_empty() { String::new() } else { format!(r#","sha256":"{sha}""#) };
+        format!(r#"{{"format":"clap","id":"{id}","version":"{version}"{sha}}}"#)
+    };
+    format!(r#"{{"plugins":[{}]{rest}}}"#, list.iter().map(one).collect::<Vec<_>>().join(","))
+}
+
+#[test]
+fn a_missing_plugin_is_found_by_its_exact_id_and_offered_only_when_it_can_be_shown() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("lookup-rules")?;
+    let (publisher, here, sha) = (Key::from_seed(&[32u8; 32]), platform(), "c".repeat(64));
+    let elsewhere = if here == "linux-arm64" { "macos-arm64" } else { "linux-arm64" };
+    let of = |ids: &[&str], platform: &str| -> Vec<String> { ids.iter().map(|id| offer("clap", id, "1.0.0", platform)).collect() };
+    let mut yanked = listed("org.example.duo", "2.1.0", &publisher, &of(&["org.example.a", "org.example.b"], &here));
+    yanked.yanked = "clicks".to_owned();
+    let mut again = listed("org.example.duo", "2.2.0", &publisher, &of(&["org.example.a", "org.example.b"], &here));
+    again.yanked = "clicks still".to_owned();
+    let mut old = listed("org.example.old", "1.0.0", &publisher, &of(&["org.example.old"], &here));
+    old.yanked = "loses its patch".to_owned();
+    let mut system = listed("org.example.system", "1.0.0", &publisher, &of(&["org.example.system"], &here));
+    system.needs = "999.0".to_owned();
+    s.publish(
+        1,
+        &[
+            yanked,
+            listed("org.example.duo", "1.0.0", &publisher, &of(&["org.example.a", "org.example.b"], &here)),
+            listed("org.example.duo", "2.0.0", &publisher, &of(&["org.example.a", "org.example.b"], &here)),
+            again,
+            old,
+            system,
+            listed("org.example.far", "1.0.0", &publisher, &of(&["org.example.far"], elsewhere)),
+            listed("org.example.next", "1.0.0", &publisher, &[offer("clap", "org.example.next", "3.0.0", &here), offer("clap", "org.example.next", "0.9.0", &here)]),
+        ],
+    )?;
+
+    // Never read: said so, not "not found"; and nothing was read to say it.
+    let ask = [("org.example.b", "1.0.0", sha.as_str())];
+    let (said, l) = s.lookup(&wanted(&ask, ""))?;
+    assert_eq!(said, ["notRead"], "{l:?}");
+    assert!(!s.home.path.join("Repositories").exists());
+
+    // Read once; then found with the repository gone: a lookup itself reads no network.
+    let (said, _) = s.lookup(&wanted(&ask, r#","refresh":true"#))?;
+    assert_eq!(said, ["available org.example.duo@2.0.0:digest"], "a two-plugin package by its second plugin's ID, its newest release not yanked");
+    let gone = s.home.path.join("gone");
+    fs::rename(&s.repo, &gone).map_err(|e| e.to_string())?;
+    let (said, l) = s.lookup(&wanted(
+        &[
+            ("org.example.b", "1.0.0", &sha),
+            ("org.example.b", "1.0.0", ""),
+            ("ORG.example.b", "1.0.0", &sha),
+            ("org.example.b", "1.0", &sha),
+            ("org.example", "1.0.0", &sha),
+            ("org.example.old", "1.0.0", &sha),
+            ("org.example.system", "1.0.0", &sha),
+            ("org.example.far", "1.0.0", &sha),
+            ("org.example.next", "1.0.0", &sha),
+            ("org.example.next", "4.0.0", &sha),
+        ],
+        "",
+    ))?;
+    assert_eq!(
+        said,
+        [
+            "available org.example.duo@2.0.0:digest",
+            "unavailable publisher Shelf", // no locked build and no installed copy: nothing shows it is the same plugin
+            "notFound",
+            "notFound", // the same number written another way is another version
+            "notFound",
+            "available org.example.old@1.0.0:digest",
+            "unavailable system 999.0",
+            "unavailable platform",
+            "newer 3.0.0",
+            "notFound",
+        ],
+        "{l:?}"
+    );
+    let old = as_array(l.member("plugins"))?.get(5).and_then(|p| as_array(p.member("candidates")).ok()?.first().cloned()).ok_or("no candidate")?;
+    assert_eq!(as_str(old.member("yanked"))?, "loses its patch");
+    assert_eq!(as_str(old.member("repositoryName"))?, "Shelf");
+
+    // A refresh that fails says why and looks in what was read before.
+    let (said, l) = s.lookup(&wanted(&ask, r#","refresh":true"#))?;
+    assert_eq!(said, ["available org.example.duo@2.0.0:digest"]);
+    let looked = as_array(l.member("repositories"))?.first().ok_or("no repository")?;
+    assert!(!as_str(looked.member("error"))?.is_empty() && looked.member("read") == Some(&Value::Bool(true)), "{looked:?}");
+
+    // Off, or its key no longer trusted: not looked in.
+    let at = json::quote(&s.repo.to_string_lossy());
+    let _ = s.call("packages.enableRepository", &format!(r#"{{"address":{at},"enabled":false}}"#))?;
+    assert_eq!(s.lookup(&wanted(&ask, ""))?.0, ["notFound"]);
+    let _ = s.call("packages.enableRepository", &format!(r#"{{"address":{at},"enabled":true}}"#))?;
+    let revoke = format!(r#"{{"key":"{}","name":"T","scope":["repositories"],"revoked":true}}"#, s.root.public_key());
+    let _ = s.call("trust.set", &revoke)?;
+    assert_eq!(s.lookup(&wanted(&ask, ""))?.0, ["notRead"]);
+    Ok(())
+}
+
+#[test]
+fn a_withdrawn_release_is_never_offered() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("lookup-withdrawn")?;
+    let (publisher, sha) = (Key::from_seed(&[32u8; 32]), "c".repeat(64));
+    s.publish(1, &[listed("org.example.a", "1.0.0", &publisher, &[offer("clap", "org.example.a", "1.0.0", &platform())])])?;
+    let ask = wanted(&[("org.example.a", "1.0.0", &sha)], "");
+    let _ = s.lookup(&ask.replace("]}", r#"],"refresh":true}"#))?;
+    assert_eq!(s.lookup(&ask)?.0, ["available org.example.a@1.0.0:digest"]);
+    let kept = s.home.path.join("Repositories").join(s.root.public_key()).join("org.example.repo.revocations.json");
+    let list = |versions: &str, builds: &str| format!(r#"{{"format":"oscairn.repository-revocations","version":1,"keys":[],"versions":[{versions}],"builds":[{builds}]}}"#);
+    write_file(&kept, list(r#"{"id":"org.example.a","version":"1.0.0","reason":"malware","date":"2026-01-01"}"#, "").as_bytes())?;
+    assert_eq!(s.lookup(&ask)?.0, ["unavailable withdrawn malware"]);
+    write_file(&kept, list("", &format!(r#"{{"sha256":"{sha}","reason":"bad build","date":"2026-01-01"}}"#)).as_bytes())?;
+    assert_eq!(s.lookup(&ask)?.0, ["unavailable withdrawn bad build"], "its locked build is the withdrawn one");
+    write_file(&kept, list("", "").as_bytes())?;
+    let revoke = format!(r#"{{"key":"{}","name":"T","scope":["plugins"],"revoked":true}}"#, publisher.public_key());
+    let _ = s.call("trust.set", &revoke)?;
+    assert_eq!(s.lookup(&ask)?.0, ["unavailable withdrawn its publisher's key is revoked on this device"]);
+    Ok(())
+}
+
+#[test]
+fn a_hostile_lookup_or_index_is_refused_or_left_out() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("lookup-hostile")?;
+    let sha = "c".repeat(64);
+    for bad in [
+        r#"{"plugins":7}"#.to_owned(),
+        r#"{"plugins":[7]}"#.to_owned(),
+        r#"{"plugins":[{"format":"clap","id":"a"}]}"#.to_owned(),
+        r#"{"plugins":[{"format":"vst3","id":"a","version":"1"}]}"#.to_owned(),
+        r#"{"plugins":[],"look":true}"#.to_owned(),
+        r#"{"plugins":[],"refresh":1}"#.to_owned(),
+        wanted(&[("", "1", "")], ""),
+        wanted(&[("a b", "1", "")], ""),
+        wanted(&[("a", "", "")], ""),
+        wanted(&[(&"a".repeat(257), "1", "")], ""),
+        wanted(&[("a", "1", "abc")], ""),
+        wanted(&[("a", "1", &"C".repeat(64))], ""),
+        format!(r#"{{"plugins":[{}]}}"#, vec!["{}"; 4097].join(",")),
+    ] {
+        assert_eq!(err_code(&s.call("packages.lookup", &bad)?)?, "-32602", "{}", bad.get(..80).unwrap_or(&bad));
+    }
+    // `locked` always names a build.
+    let at = json::quote(&s.repo.to_string_lossy());
+    for locked in [r#"[{"format":"clap","id":"a","version":"1"}]"#, r#"[{"format":"clap","id":"a","version":"1","sha256":""}]"#, "7"] {
+        assert_eq!(err_code(&s.call("packages.install", &format!(r#"{{"source":{at},"id":"p","locked":{locked}}}"#))?)?, "-32602", "{locked}");
+    }
+
+    // Entries that are no plugin are left out; the ones beside them are found, and the Catalog still reads.
+    let good = offer("clap", "org.example.a", "1.0.0", &platform());
+    let odd = [
+        "7".to_owned(),
+        "null".to_owned(),
+        r#"{"format":"clap","id":7,"version":"1.0.0","platforms":[]}"#.to_owned(),
+        r#"{"format":"vst3","id":"org.example.v","version":"1.0.0","platforms":[]}"#.to_owned(),
+        r#"{"format":"clap","id":"org.example.s p","version":"1.0.0","platforms":7}"#.to_owned(),
+        good,
+        r#"{"format":"clap","id":"org.example.n","version":"1.0.0","platforms":{"a":1}}"#.to_owned(),
+    ];
+    s.publish(5, &[listed("org.example.odd", "1.0.0", &Key::from_seed(&[32u8; 32]), &odd)])?;
+    let ask = wanted(&[("org.example.a", "1.0.0", &sha), ("org.example.n", "1.0.0", &sha)], "");
+    let found = ["available org.example.odd@1.0.0:digest", "unavailable platform"];
+    assert_eq!(s.lookup(&ask.replace("]}", r#"],"refresh":true}"#))?.0, found);
+    let listing = s.job("packages.list", &format!(r#"{{"source":{at}}}"#))?;
+    assert_eq!(as_str(listing.member("state"))?, "done", "{listing:?}");
+    assert!(listing.member("lookup").is_none(), "only a lookup's job answers with one");
+
+    // A kept index that is damaged, older than one seen, or one of two under the key is not looked in.
+    let folder = s.home.path.join("Repositories").join(s.root.public_key());
+    let kept = folder.join("org.example.repo.index.json");
+    let whole = fs::read_to_string(&kept).map_err(|e| e.to_string())?;
+    write_file(&kept, whole.replace(r#""serial":5"#, r#""serial":4"#).as_bytes())?;
+    assert_eq!(s.lookup(&ask)?.0, ["notRead", "notRead"]);
+    write_file(&kept, whole.get(..whole.len() / 2).unwrap_or_default().as_bytes())?;
+    let (said, l) = s.lookup(&ask)?;
+    assert_eq!(said, ["notRead", "notRead"]);
+    assert!(!as_str(as_array(l.member("repositories"))?.first().and_then(|r| r.member("error")))?.is_empty());
+    write_file(&kept, whole.as_bytes())?;
+    assert_eq!(s.lookup(&ask)?.0, found);
+    write_file(&folder.join("org.example.second.index.json"), whole.as_bytes())?;
+    assert_eq!(s.lookup(&ask)?.0, ["notRead", "notRead"]);
+    Ok(())
+}
+
+/// One package whose build of a plugin is `bytes`, published by `key`.
+fn one_plugin(s: &Shelf, package: &str, plugin: &str, version: &str, bytes: &[u8], key: &Key) -> Result<(PublishedPkg, String), String> {
+    let build = s.home.path.join(format!("src-{package}-{version}"));
+    write_file(&build.join("synth.clap"), bytes)?;
+    let digest = bundle_digest(&build.join("synth.clap")).map_err(|e| e.to_string())?;
+    let sig = key.sign(&build_message("clap", plugin, version, &platform(), &digest));
+    let manifest = Manifest::parse(
+        format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"{package}","name":"Synth","release":"{version}","license":"MIT","dependencies":{{"packages":[]}},"#,
+                r#""plugins":[{{"format":"clap","id":"{plugin}","version":"{version}","name":"Synth"}}],"#,
+                r#""parts":[{{"kind":"build","role":"required","platform":"{plat}","listing":{{"sha256":"{z}","size":1}},"installed":1,"builds":[{{"format":"clap","id":"{plugin}","version":"{version}","path":"synth.clap","sha256":"{digest}","signatures":[{{"key":"{k}","signature":"{sig}"}}]}}]}}]}}"#,
+            ),
+            package = package,
+            plugin = plugin,
+            version = version,
+            plat = platform(),
+            z = "1".repeat(64),
+            digest = digest,
+            k = sig.key,
+            sig = sig.signature,
+        )
+        .as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    let olib = s.home.path.join(format!("{package}-{version}.olib"));
+    let _ = oscairn_package::write::write(&olib, &manifest, std::slice::from_ref(&build), Some(key)).map_err(|e| e.to_string())?;
+    Ok((publish_olib_to_repo(&s.repo, &olib, key)?, digest))
+}
+
+#[test]
+fn a_locked_install_takes_only_the_build_it_was_saved_with() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("lookup-locked")?;
+    let (publisher, other) = (Key::from_seed(&[32u8; 32]), Key::from_seed(&[33u8; 32]));
+    let plugin = "org.example.synth";
+    let (first, digest) = one_plugin(&s, "org.example.pack", plugin, "1.0.0", b"saved with this", &publisher)?;
+    let (second, _) = one_plugin(&s, "org.example.pack", plugin, "2.0.0", b"the next one", &publisher)?;
+    let (twin, _) = one_plugin(&s, "org.example.twin", plugin, "2.0.0", b"somebody else's", &other)?;
+    s.publish(1, &[first, second, twin])?;
+    for key in [&publisher, &other] {
+        let _ = s.call("trust.set", &format!(r#"{{"key":"{}","name":"T","scope":["plugins"],"revoked":false}}"#, key.public_key()))?;
+    }
+    let at = json::quote(&s.repo.to_string_lossy());
+    let install = |s: &mut Shelf, locked: &str| s.job("packages.install", &format!(r#"{{"source":{at},"id":"org.example.pack","version":"1.0.0","locked":[{locked}]}}"#));
+    let lock = |id: &str, sha: &str| format!(r#"{{"format":"clap","id":"{id}","version":"1.0.0","sha256":"{sha}"}}"#);
+    let store = s.home.path.join("Plugins/clap");
+
+    let r = install(&mut s, &format!("{},{}", lock(plugin, &"d".repeat(64)), lock("org.example.absent", &digest)))?;
+    assert_eq!((as_str(r.member("state"))?, as_str(r.member("reason"))?), ("failed", "other-build"), "{r:?}");
+    assert_eq!(as_str(r.member("error"))?, "refused: not the build this was saved with: org.example.synth 1.0.0, org.example.absent 1.0.0");
+    assert!(!store.join(plugin_folder_name(plugin, "1.0.0")).exists(), "nothing was installed");
+    let r = install(&mut s, &lock(plugin, &digest))?;
+    assert_eq!(as_str(r.member("state"))?, "done", "{r:?}");
+    assert!(store.join(plugin_folder_name(plugin, "1.0.0")).join(platform()).join("synth.clap").is_file());
+
+    // With a copy here, its publisher's other version needs no locked build; another publisher's of the same ID still does.
+    let (said, _) = s.lookup(&wanted(&[(plugin, "1.0.0", ""), (plugin, "2.0.0", "")], ""))?;
+    assert_eq!(said, ["installed", "available org.example.pack@2.0.0:publisher"]);
+
+    // A second repository with the same package: the one the installed copy came from is offered first, whatever the order.
+    let (mirror, root) = (s.home.path.join("mirror"), Key::from_seed(&[34u8; 32]));
+    let ids = [offer("clap", plugin, "2.0.0", &platform())];
+    write_repo_index(&mirror, &root, &s.index, 1, &[listed("org.example.pack", "2.0.0", &publisher, &ids)])?;
+    let (mirror, recorded) = (mirror.to_string_lossy().into_owned(), s.home.path.join("packages.json"));
+    let _ = s.call("packages.addRepository", &format!(r#"{{"address":{},"key":"{}","name":"Mirror"}}"#, json::quote(&mirror), root.public_key()))?;
+    let ask = wanted(&[(plugin, "2.0.0", "")], r#","refresh":true"#);
+    let names = |l: &Value| -> Result<Vec<String>, String> {
+        let first = as_array(l.member("plugins"))?.first().ok_or("no plugin")?;
+        as_array(first.member("candidates"))?.iter().map(|c| as_str(c.member("repositoryName")).map(str::to_owned)).collect()
+    };
+    assert_eq!(names(&s.lookup(&ask)?.1)?, ["Shelf", "Mirror"]);
+    let record = fs::read_to_string(&recorded).map_err(|e| e.to_string())?;
+    let from = json::quote(&s.repo.to_string_lossy());
+    assert!(record.contains(&from), "{record}");
+    write_file(&recorded, record.replace(&from, &json::quote(&mirror)).as_bytes())?;
+    assert_eq!(names(&s.lookup(&ask)?.1)?, ["Mirror", "Shelf"]);
+
+    // A record of another build than the one here vouches for no publisher.
+    let other_build = record.replacen(r#""signers":"#, r#""otherBuild":true,"signers":"#, 1).replacen(r#""otherBuild":false,"#, "", 1);
+    write_file(&recorded, other_build.as_bytes())?;
+    assert_eq!(s.lookup(&wanted(&[(plugin, "2.0.0", "")], ""))?.0, ["unavailable publisher Shelf"]);
+    Ok(())
+}
+
+#[test]
+fn with_no_plugins_named_the_open_performances_missing_ones_are_looked_up() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut s = Shelf::new("lookup-open")?;
+    let (plugin, here, sha) = ("org.example.gone", platform(), "c".repeat(64));
+    s.publish(1, &[listed("org.example.pack", "1.0.0", &Key::from_seed(&[32u8; 32]), &[offer("clap", plugin, "1.0.0", &here)])])?;
+    assert_eq!(s.lookup(r#"{"refresh":true}"#)?.0, Vec::<String>::new(), "an empty Performance misses nothing");
+
+    let node = |n: u32| {
+        format!(
+            r#"{{"key":"node-00000{n}","name":"Synth {n}","plugin":{{"format":"clap","id":"{plugin}","version":"1.0.0","pathHint":"/nonexistent/gone.clap"}},"engine":"node-00000{n}","inputs":[],"outputs":[{{"id":0,"channels":2,"flags":0}}],"noteInputs":0,"noteOutputs":0,"assets":[],"enabled":true,"sound":null}}"#
+        )
+    };
+    let lock = |platform: &str, sha: &str| format!(r#"{{"format":"clap","id":"{plugin}","version":"1.0.0","platform":"{platform}","sha256":"{sha}"}}"#);
+    let elsewhere = if here == "linux-arm64" { "macos-arm64" } else { "linux-arm64" };
+    let bank = format!("[{}]", vec![r#"{"note":36,"channel":-1,"velocity":0,"pressure":"none"}"#; 16].join(","));
+    let banks = format!("[{}]", vec![bank; 8].join(","));
+    let doc = format!(
+        concat!(
+            r#"{{"format":"oscairn.performance","version":14,"info":{{"id":"0123456789abcdef","name":"Gone","description":"","tags":[],"color":"","revision":"","parent":"","hash":"","origin":null}},"#,
+            r#""libraries":[],"dependencies":{{"items":[]}},"transport":{{"tempo":120,"clockSource":"internal"}},"audioInputs":[],"audioOutputs":[{{"id":0,"channels":2,"flags":0}}],"#,
+            r#""nodes":[{},{}],"wires":[],"parts":[],"mappings":[],"pads":{{"bank":0,"banks":{banks}}},"key":{{"root":0,"scale":[0,2,4,5,7,9,11]}},"master":{{"level":1,"pan":0}},"#,
+            r#""scenes":[],"sceneUntouched":[],"scene":0,"controls":[],"assignments":[],"lock":{{"plugins":[{},{}]}}}}"#,
+        ),
+        node(1),
+        node(2),
+        lock(elsewhere, &"d".repeat(64)),
+        lock(&here, &sha),
+        banks = banks,
+    );
+    let dir = s.home.path.join("Gone.oscairn");
+    write_file(&dir.join("performance.json"), doc.as_bytes())?;
+    for n in 1..=2 {
+        write_file(&dir.join(format!("nodes/node-00000{n}/snapshot")), b"")?;
+    }
+    let loaded = s.call("performance.load", &format!(r#"{{"directory":{}}}"#, json::quote(&dir.to_string_lossy())))?;
+    assert!(loaded.member("result").is_some(), "{loaded:?}");
+    assert_eq!(s.session.session_status().failures.len(), 2, "both stand in");
+
+    let (said, l) = s.lookup("{}")?;
+    assert_eq!(said, ["available org.example.pack@1.0.0:digest"], "once, by this platform's locked build");
+    assert_eq!(as_str(as_array(l.member("plugins"))?.first().and_then(|p| p.member("sha256")))?, sha);
+    assert!(!s.home.path.join("Plugins").exists(), "a lookup installs nothing");
     Ok(())
 }

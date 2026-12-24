@@ -832,6 +832,7 @@ fn run(seed: u32, blocks: u32, tape: &mut Tape, totals: &mut [u64; 4]) {
             worth,
             live_from: live.as_ptr(),
             live_to: live.as_ptr(),
+            live_set: live.as_ptr(),
             next_id: &mut side.next_id,
             drops: &mut side.drops,
             midi: side.midi.as_mut_ptr().cast(),

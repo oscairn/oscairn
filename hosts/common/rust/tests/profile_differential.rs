@@ -537,8 +537,8 @@ fn each_mistake_is_refused_as_in_cpp() {
         changed("\"engineAudioCores\": [3]", "\"engineAudioCores\": [4]"),
         changed("\"workerAudioCores\": [0, 1]", "\"workerAudioCores\": [0, 4]"),
         changed("\"availableMemory\": 200", "\"availableMemory\": 4096"),
-        changed("\"performanceMemory\": 900", "\"performanceMemory\": 3586"),
-        changed("\"performanceMemory\": 900", "\"performanceMemory\": 3587"),
+        changed("\"performanceMemory\": 900", "\"performanceMemory\": 3796"),
+        changed("\"performanceMemory\": 900", "\"performanceMemory\": 3797"),
         changed("\"pads\", \"count\": 4", "\"keys\", \"count\": 4").replace("\"onScreenKeyboard\": false,", ""),
         changed("\"onScreenKeyboard\": false,", ""),
         changed("\"alwaysAvailable\": [\"oscairn.setlist\", \"oscairn.performance\", \"org.other\"],", ""),
@@ -621,7 +621,7 @@ fn the_session_is_set_up_as_in_cpp() {
     for name in ["OSCAIRN_DATA_HOME", "OSCAIRN_CONFIG_HOME"] {
         std::env::set_var(name, &folder.0);
     }
-    // An app that is a process, beside this program: its manifest's reservation counts, not the placeholder.
+    // An app that is a process, beside this program: its manifest's reservation counts; the UI's own apps reserve nothing (#12).
     let apps = std::env::current_exe().unwrap().parent().unwrap().join("Apps");
     std::fs::create_dir_all(apps.join("setlist")).unwrap();
     let app = r#"{ "format": "oscairn.app", "version": 1, "id": "oscairn.setlist", "name": "Setlist", "memory": { "reserve": 77 } }"#;
@@ -633,12 +633,15 @@ fn the_session_is_set_up_as_in_cpp() {
                 let expected = cpp(&["session", &profile, &shell.to_string()], &[Path::new(&profile)]);
                 set_up_session(&mut session, &load_profile(&profile).unwrap(), shell).unwrap_or_else(|e| panic!("{profile} {shell}: {e}"));
                 assert_eq!(told(&session), expected, "{profile} {shell}");
+                for a in session.memory_state().always_available {
+                    assert_eq!(a.reserve, if a.app == "oscairn.setlist" { 77 << 20 } else { 0 }, "{profile} {shell}: {}", a.app);
+                }
             }
         }
         // What the Session refuses reaches the caller: apps that do not fit beside the margin, a repository listed twice.
-        let tight = FULL.replace("\"performanceMemory\": 900", "\"performanceMemory\": 3500");
+        let tight = FULL.replace("\"performanceMemory\": 900", "\"performanceMemory\": 3590");
         let refused = set_up_session(&mut Session::new(48000.0, 64).unwrap(), &Profile::parse(&tight).unwrap(), 0);
-        assert!(refused.unwrap_err().contains("always-available apps need 227 MiB"));
+        assert!(refused.unwrap_err().contains("always-available apps need 77 MiB"));
         let mut twice = load_profile("desktop").unwrap();
         twice.repositories = [0, 1].map(|_| Profile::parse(FULL).unwrap().repositories.remove(0)).into();
         let refused = set_up_session(&mut Session::new(48000.0, 64).unwrap(), &twice, 0);

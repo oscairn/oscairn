@@ -61,6 +61,8 @@ pub enum Leave {
 
 /// A tile narrower than this puts only the parameter's name, not its plugin's too (PlayView.cpp `Knob::narrow`).
 const NARROW: f32 = 200.;
+/// Values' texts kept before those of values no longer shown go.
+const MAX_TEXTS: usize = 4096;
 
 pub struct Row {
     /// The device's control groups (its profile's) and the one the row shows; with none, a computer's four knobs.
@@ -69,8 +71,11 @@ pub struct Row {
     fallback: Group,
     can_learn: bool,
     graph: Value,
+    /// The Performance's assignments, all of them (a screen group's knobs take none).
     overrides: Vec<Override>,
     scene_select: String,
+    /// The targets Play's controls panel shows, whose values are followed as the knobs' are.
+    watched: Vec<Target>,
     /// A node's parameters, and the revision they were read at; the revisions asked for.
     lists: HashMap<u64, (u64, Vec<Param>)>,
     asked: HashMap<u64, u64>,
@@ -132,6 +137,7 @@ impl Row {
             graph: Value::Null,
             overrides: vec![],
             scene_select: String::new(),
+            watched: vec![],
             lists: HashMap::new(),
             asked: HashMap::new(),
             source: Source::default(),
@@ -166,6 +172,36 @@ impl Row {
         match self.group {
             Some(g) => (self.groups.clone(), g),
             None => (vec![self.fallback.clone()], 0),
+        }
+    }
+
+    /// The Performance's assignments, as last read.
+    pub fn assigned(&self) -> &[Override] {
+        &self.overrides
+    }
+
+    /// The device's control groups, in its panel's order.
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    /// The targets the controls panel shows: their parameters and values are read, and followed from then on.
+    pub fn watch(&mut self, targets: Vec<Target>) {
+        if targets != self.watched {
+            self.watched = targets;
+            self.resolve();
+        }
+    }
+
+    pub fn watched(&self) -> &[Target] {
+        &self.watched
+    }
+
+    /// A target's name on its own: a parameter's without its plugin's.
+    pub fn label_of(&self, t: Target) -> String {
+        match t {
+            Target::Parameter { node, param } => self.param(node, param).map(|p| p.name.clone()).unwrap_or_default(),
+            t => self.source.name_of(&t),
         }
     }
 
@@ -207,8 +243,8 @@ impl Row {
     }
 
     /// graph.get: the parts, controls and scenes; each plugin's parameters read when new or changed; the
-    /// overrides read again (an edit may have moved one).
-    pub fn graph(&mut self, graph: &Value) {
+    /// overrides read again (an edit may have moved one), as are the assignments when `all` of them are shown.
+    pub fn graph(&mut self, graph: &Value, all: bool) {
         self.graph = graph.clone();
         if self.selected != 0 && !graph["parts"].as_array().is_some_and(|p| p.iter().any(|p| p["id"].as_u64() == Some(u64::from(self.selected)))) {
             self.selected = 0;
@@ -222,7 +258,7 @@ impl Row {
                 }
             }
         }
-        if self.overridable() {
+        if all || self.overridable() {
             self.out.push((Request::Assignments, "assignments.get", json!({})));
             self.out.push((Request::SceneSelect, "controllers.sceneSelect", json!({})));
         }
@@ -246,8 +282,8 @@ impl Row {
                 crate::play::chain_nodes(&p["chain"], &p["splits"], 0, &mut nodes);
             }
         }
-        for o in &self.overrides {
-            if let Target::Parameter { node, .. } = o.target {
+        for t in self.overrides.iter().filter(|_| self.overridable()).map(|o| &o.target).chain(&self.watched) {
+            if let Target::Parameter { node, .. } = *t {
                 nodes.push(node);
             }
         }
@@ -280,8 +316,8 @@ impl Row {
             self.out.push((Request::View, "controllers.view", view));
         }
         let mut wanted: Vec<Value> = Vec::new();
-        for s in &self.slots {
-            if let Target::Parameter { node, param } = s.target {
+        for t in self.slots.iter().map(|s| &s.target).chain(&self.watched) {
+            if let Target::Parameter { node, param } = *t {
                 wanted.push(json!({"node": node, "param": param}));
             }
         }
@@ -345,6 +381,11 @@ impl Row {
             return;
         }
         self.values.insert((node, param), value);
+        // A control moved for a whole set would leave a text for every place it passed: only those shown are kept then.
+        if self.texts.len() >= MAX_TEXTS {
+            let values = &self.values;
+            self.texts.retain(|(n, p, bits), _| values.get(&(*n, *p)).is_some_and(|v| v.to_bits() == *bits));
+        }
         self.ask_text(node, param, value);
     }
 
@@ -362,7 +403,8 @@ impl Row {
                 continue;
             }
             if let (Some(n), Some(p), Some(v)) = (c["node"].as_u64(), c["param"].as_u64(), c["value"].as_f64()) {
-                if self.slots.iter().any(|s| s.target == (Target::Parameter { node: n, param: p as u32 })) {
+                let moved = Target::Parameter { node: n, param: p as u32 };
+                if self.slots.iter().any(|s| s.target == moved) || self.watched.contains(&moved) {
                     self.value_arrived(n, p as u32, v);
                 }
             }
@@ -398,7 +440,7 @@ impl Row {
     }
 
     /// Where a target stands, 0 to 1, and its text.
-    fn standing(&self, t: Target, parts: &[Part], scene: u64) -> (f64, String) {
+    pub fn standing(&self, t: Target, parts: &[Part], scene: u64) -> (f64, String) {
         if let Some((_, v)) = self.local.filter(|l| l.0 == t) {
             return self.described(t, v, parts, scene);
         }

@@ -21,6 +21,7 @@ use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Order
 use std::sync::Arc;
 mod assets;
 mod samples;
+pub(crate) use samples::{adopt_pack, install_waveforms};
 mod assignments;
 mod audition;
 mod budget;
@@ -34,7 +35,9 @@ pub use meters::{PartMeter, WireMeter};
 pub mod timing;
 mod library;
 mod packages_fetch;
+mod packages_choose;
 mod packages_install;
+mod packages_lookup;
 pub use hosts::{
     AudioDevice, AudioDevices, AudioHost, AudioSetting, ControllerHost, ControllerProfile, HostError, Lamp, LampHost, Lamps, MidiPort,
     PlacementMode, PlacementPolicy,
@@ -96,6 +99,7 @@ pub use packages_install::{
     AppConsent, CodeRefused, FindItemError, FoundItem, InstallError, Installed, ModelsFor, PackageJob, PackageJobError, PackageVersion,
     RepositoryPackage,
 };
+pub use packages_lookup::{Candidate, Found, LookedIn, Lookup, WantedPlugin, MAX_WANTED};
 pub use packages_read::{InstalledPackage, PackageDependent, PackagePart, PackagePartInfo, PackageRemoval, Preinstall, PreinstalledPackage};
 pub use packages_uninstall::{Archive, ArchiveItem, Signer};
 pub use parts::{
@@ -104,7 +108,7 @@ pub use parts::{
 };
 pub(crate) use library::asset_items_of;
 pub use library::{AssetItems, LibraryError, LibraryQueryItem, LibraryQueryResult, LibraryType};
-pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, LockEntry, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
+pub use performance::{info_span, numeric, sha256_file, Imported, ItemDependency, Loading, LockEntry, Origin, PartEntry, PerformanceContents, PerformanceInfo, SceneEntry, SoundSaved};
 pub use plugins::{InstalledPlugin, KeptBy, UnusedPlugin};
 pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
 pub use repositories::RepoError;
@@ -143,6 +147,8 @@ pub struct SessionStatus {
     pub ring_out: performance::RingOut,
     pub refusal: String,
     pub mixed_versions: Vec<MixedVersions>,
+    /// The Performance being opened (issue #20), if one is.
+    pub loading: Option<Loading>,
     pub graph_event_drops: u64,
     pub midi_event_drops: u64,
     pub notices: Vec<String>,
@@ -224,6 +230,7 @@ impl Session {
             ring_out: self.performance.ring_out,
             refusal: self.performance.refusal.clone(),
             mixed_versions: self.mixed_versions(),
+            loading: self.loading().cloned(),
             graph_event_drops: self.graph.event_drops(),
             midi_event_drops: h.midi_drops + self.midi_event_drops(),
             notices,
@@ -653,6 +660,7 @@ pub struct Session {
     fresh_slots: BTreeSet<u8>,
     // Faders, pans and sends whose routes had to bake their gains instead of using a slot.
     static_faders: BTreeSet<u32>,
+    lane_faders: BTreeSet<(u32, u32)>, // controls::lane_faders as the wires were last compiled
     static_pans: BTreeSet<u32>,
     static_sends: BTreeSet<(u32, u32)>,
     active_outputs: BTreeMap<usize, u64>,
@@ -983,6 +991,7 @@ impl Session {
             send_slots: BTreeMap::new(),
             fresh_slots: BTreeSet::new(),
             static_faders: BTreeSet::new(),
+            lane_faders: BTreeSet::new(),
             static_pans: BTreeSet::new(),
             static_sends: BTreeSet::new(),
             active_outputs: BTreeMap::new(),
@@ -1666,6 +1675,7 @@ impl Session {
     /// Only levels and mutes changed since the last commit: their live gains have them already.
     /// A control driven by a lane follows the tree as it is now (RFC 0011's flattening).
     pub fn commit(&mut self) -> Result<(), String> {
+        self.compile_lane_faders()?;
         let controls = self.stage_controls();
         let live = std::mem::take(&mut self.live_edit) && !self.staged && !controls;
         let mute = std::mem::take(&mut self.live_mute);
@@ -1791,6 +1801,7 @@ impl Session {
         self.meter();
         self.measure();
         self.poll_pressure();
+        self.order_memory();
         self.advance_preinstall() // RFC 0031: the packages that come with the release, one job at a time
     }
 

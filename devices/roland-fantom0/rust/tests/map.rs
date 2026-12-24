@@ -280,6 +280,24 @@ fn cases() -> Vec<Vec<u8>> {
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"confirm\", \"steps\": 1 } }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"apps\", \"steps\": 1 } }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"navigate\": { \"action\": \"apps\" } }"));
+    // Numbered buttons and BANK (#21): the number's limits and place, and what neither takes.
+    for navigate in [
+        r#"{ "action": "number", "number": 1 }"#,
+        r#"{ "action": "number", "number": 16 }"#,
+        r#"{ "action": "number", "number": 0 }"#,
+        r#"{ "action": "number", "number": 17 }"#,
+        r#"{ "action": "number", "number": 1.5 }"#,
+        r#"{ "action": "number" }"#,
+        r#"{ "action": "number", "number": 1, "pane": 0 }"#,
+        r#"{ "action": "number", "number": 1, "steps": 1 }"#,
+        r#"{ "action": "bank" }"#,
+        r#"{ "action": "bank", "number": 1 }"#,
+        r#"{ "action": "bank", "pane": 0 }"#,
+        r#"{ "action": "confirm", "number": 1 }"#,
+    ] {
+        cases.push(with_controls(&text, &format!(r#"{{ "kind": "switch", "id": 200, "control": "b:1", "navigate": {navigate} }}"#)));
+    }
+    cases.push(changed(&text, "{ \"action\": \"move\", \"pane\": 0 }", "{ \"action\": \"number\", \"number\": 1 }"));
     cases.push(changed(&text, "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023 }", "{ \"kind\": \"analog\", \"id\": 5, \"control\": \"wheel:1\", \"max\": 1023, \"lamp\": 1 }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"lamp\": 1024 }"));
     cases.push(with_controls(&text, "{ \"kind\": \"switch\", \"id\": 200, \"control\": \"b:1\", \"lamp\": 1023 }"));

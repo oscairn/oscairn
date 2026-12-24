@@ -53,6 +53,21 @@ pub struct Held {
     pub id: String,
     pub name: String,
     pub ticked: bool,
+    /// An item in an optional part: the part's ID, else empty.
+    pub part: String,
+}
+
+/// What a row of the choices is, by its place in its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    Own,
+    Locked,
+    Part(usize),
+    Everything,
+    Program(usize),
+    Item(usize),
+    Install,
+    Cancel,
 }
 
 /// Soft relation to the plugin package a model package belongs to (`library.contents`' `modelsFor`, RFC 0052).
@@ -87,7 +102,7 @@ impl Held {
         let items = q["items"].as_u64().unwrap_or_default();
         let size = super::files::size_text(q["installed"].as_u64().unwrap_or_default());
         let what = format!("{items} {}, {size}", if items == 1 { "item" } else { "items" });
-        Held { kind: what, id: q["id"].as_str().unwrap_or_default().into(), name: q["name"].as_str().unwrap_or_default().into(), ticked: true }
+        Held { kind: what, id: q["id"].as_str().unwrap_or_default().into(), name: q["name"].as_str().unwrap_or_default().into(), ticked: true, part: String::new() }
     }
 }
 
@@ -100,6 +115,8 @@ pub struct Install {
     pub items: Vec<Held>,
     /// A package with parts (RFC 0050): its optional parts the archive holds, each a checkbox, on by default.
     pub parts: Vec<Held>,
+    /// The plugins and apps that can be chosen beside the items (RFC 0006); None where the engine does not offer it.
+    pub programs: Option<Vec<Held>>,
     pub code: Vec<Signer>,
     pub signer: Signer,
     pub license: String,
@@ -117,7 +134,7 @@ impl Install {
         let kind = v["kind"].as_str().unwrap_or_default().to_string();
         let code: Vec<Signer> = v["code"].as_array().into_iter().flatten().map(Signer::from_json).collect();
         let asks = code.iter().any(|c| c.status != "trusted" && c.status != "revoked");
-        let mut items: Vec<Held> = v["items"].as_array().into_iter().flatten().map(|i| Held { kind: i["kind"].as_str().unwrap_or_default().into(), id: i["id"].as_str().unwrap_or_default().into(), name: i["name"].as_str().unwrap_or_default().into(), ticked: true }).collect();
+        let mut items: Vec<Held> = v["items"].as_array().into_iter().flatten().map(|i| Held { kind: i["kind"].as_str().unwrap_or_default().into(), id: i["id"].as_str().unwrap_or_default().into(), name: i["name"].as_str().unwrap_or_default().into(), ticked: true, part: i["part"].as_str().unwrap_or_default().into() }).collect();
         // Under a heading for each kind there is: Performances, then Sounds, then the rest (the types in their order).
         let rank = |k: &str| match k {
             "performance" => 0,
@@ -133,8 +150,13 @@ impl Install {
             .filter(|q| q["role"] == "optional" && q["here"] != false)
             .map(Held::part)
             .collect();
+        let programs = v["programs"].as_array().map(|l| {
+            let text = |x: &Value, k: &str| x[k].as_str().unwrap_or_default().to_string();
+            l.iter().map(|x| Held { kind: if x["kind"] == "app" { "App" } else { "Plugin" }.into(), id: text(x, "id"), name: text(x, "name"), ticked: true, part: String::new() }).collect()
+        });
         Install {
             file,
+            programs,
             name: v["name"].as_str().unwrap_or_default().into(),
             own: kind != "library" && kind != "package",
             kind,
@@ -155,26 +177,85 @@ impl Install {
         self.kind == "plugin" || self.kind == "asset" || (self.kind == "package" && self.items.is_empty())
     }
 
-    pub fn rows(&self) -> Vec<SettingData> {
-        let mut rows = Vec::new();
-        let radio = |label: &str, on: bool| SettingData { label: label.into(), value: if on { "Chosen" } else { "" }.into(), kind: 1, on, ..Default::default() };
-        if !self.package() {
-            rows.push(radio("Into my own, to edit", self.own));
-            rows.push(radio("As a locked library", !self.own));
+    fn programs(&self) -> &[Held] {
+        self.programs.as_deref().unwrap_or_default()
+    }
+
+    fn everything(&self) -> bool {
+        self.items.iter().chain(self.programs()).chain(&self.parts).all(|x| x.ticked)
+    }
+
+    /// The rows in their order: how it goes in, the optional parts, everything or not, the plugins and apps, the items.
+    fn choices(&self) -> Vec<Choice> {
+        let mut rows = if self.package() { vec![] } else { vec![Choice::Own, Choice::Locked] };
+        rows.extend((0..self.parts.len()).map(Choice::Part));
+        if self.programs.is_some() {
+            rows.push(Choice::Everything);
         }
-        // Each optional part: its name, then its item count and size (Held.kind).
-        for q in &self.parts {
-            rows.push(SettingData { label: clean(&q.name).into(), value: q.kind.as_str().into(), kind: 1, on: q.ticked, switch: true, ..Default::default() });
-        }
-        for i in &self.items {
-            let what = super::item::Kind::from_key(&i.kind).map_or(i.kind.clone(), |k| k.singular().to_string());
-            let name = clean(&i.name);
-            rows.push(SettingData { label: if name.is_empty() { "Untitled".into() } else { name.into() }, value: what.into(), kind: 1, on: i.ticked, switch: true, ..Default::default() });
-        }
-        let row = |label: &str| SettingData { label: label.into(), value: String::new().into(), kind: 2, ..Default::default() };
-        rows.push(row(if self.asks { "Install anyway" } else { "Install" }));
-        rows.push(row("Cancel"));
+        rows.extend((0..self.programs().len()).map(Choice::Program));
+        rows.extend((0..self.items.len()).map(Choice::Item));
+        rows.extend([Choice::Install, Choice::Cancel]);
         rows
+    }
+
+    pub fn rows(&self) -> Vec<SettingData> {
+        let radio = |label: &str, on: bool| SettingData { label: label.into(), value: if on { "Chosen" } else { "" }.into(), kind: 1, on, ..Default::default() };
+        let tick = |name: &str, what: &str, on: bool| {
+            let name = clean(name);
+            SettingData { label: if name.is_empty() { "Untitled".into() } else { name.into() }, value: what.into(), kind: 1, on, switch: true, ..Default::default() }
+        };
+        let row = |label: &str| SettingData { label: label.into(), value: String::new().into(), kind: 2, ..Default::default() };
+        self.choices()
+            .into_iter()
+            .map(|c| match c {
+                Choice::Own => radio("Into my own, to edit", self.own),
+                Choice::Locked => radio("As a locked library", !self.own),
+                // Its name, then its item count and size (Held.kind).
+                Choice::Part(q) => SettingData { label: clean(&self.parts[q].name).into(), ..tick("", &self.parts[q].kind, self.parts[q].ticked) },
+                Choice::Everything => tick("Everything", "", self.everything()),
+                Choice::Program(p) => tick(&self.programs()[p].name, &self.programs()[p].kind, self.programs()[p].ticked),
+                Choice::Item(i) => {
+                    let i = &self.items[i];
+                    let what = super::item::Kind::from_key(&i.kind).map_or(i.kind.clone(), |k| k.singular().to_string());
+                    tick(&i.name, &what, i.ticked)
+                }
+                Choice::Install => row(if self.asks { "Install anyway" } else { "Install" }),
+                Choice::Cancel => row("Cancel"),
+            })
+            .collect()
+    }
+
+    /// Row `at` pressed: a choice is made here, Install and Cancel are the caller's.
+    pub fn press(&mut self, at: usize) -> Option<Choice> {
+        let choice = self.choices().get(at).copied()?;
+        match choice {
+            Choice::Own => self.own = true,
+            Choice::Locked => self.own = false,
+            Choice::Part(q) => {
+                let part = &mut self.parts[q];
+                part.ticked = !part.ticked;
+                self.items.iter_mut().filter(|i| i.part == part.id).for_each(|i| i.ticked = part.ticked);
+            }
+            Choice::Everything => {
+                let to = !self.everything();
+                self.items.iter_mut().chain(self.programs.iter_mut().flatten()).chain(&mut self.parts).for_each(|x| x.ticked = to);
+            }
+            Choice::Program(p) => {
+                if let Some(x) = self.programs.as_mut().and_then(|l| l.get_mut(p)) {
+                    x.ticked = !x.ticked;
+                }
+            }
+            Choice::Item(i) => {
+                let item = &mut self.items[i];
+                item.ticked = !item.ticked;
+                // One item of an optional part brings that part, with the others in it left out.
+                if let Some(q) = self.parts.iter_mut().find(|q| item.ticked && q.id == item.part) {
+                    q.ticked = true;
+                }
+            }
+            Choice::Install | Choice::Cancel => {}
+        }
+        Some(choice)
     }
 
     pub fn info(&self) -> Vec<InfoLine> {
@@ -197,6 +278,9 @@ impl Install {
         }
         if !self.package() {
             lines.extend(wrap("Into my own: your own Sounds and Performances, to edit. As a locked library: a library of its own, which Save does not change.", INFO_WIDTH).into_iter().map(line));
+        }
+        if self.programs.is_some() {
+            lines.extend(wrap("Untick Everything to choose. What you choose brings what it needs: a setlist its Performances, a Performance or a Sound its plugins and samples.", INFO_WIDTH).into_iter().map(line));
         }
         let mut unknown = Vec::new();
         let mut revoked = Vec::new();
@@ -240,13 +324,19 @@ impl Install {
 
     /// The request that installs it, or why it does not: at least one item must be ticked.
     pub fn request(&self) -> Result<Value, &'static str> {
-        let ticked: Vec<&Held> = self.items.iter().filter(|i| i.ticked).collect();
-        if ticked.is_empty() && !self.package() {
+        let all = self.items.iter().chain(self.programs()).all(|x| x.ticked);
+        let ids = |l: Vec<&Held>| l.into_iter().map(|x| x.id.clone()).collect::<Vec<_>>();
+        let ticked = ids(self.items.iter().filter(|i| i.ticked).collect());
+        let programs = ids(self.programs().iter().filter(|x| x.ticked).collect());
+        if ticked.is_empty() && programs.is_empty() && (!self.package() || self.programs.is_some()) {
             return Err("Choose at least one item.");
         }
         // All of it is an empty list.
-        let items: Vec<&str> = if ticked.len() == self.items.len() { vec![] } else { ticked.iter().map(|i| i.id.as_str()).collect() };
+        let items = if all { vec![] } else { ticked };
         let mut request = json!({"file": self.file.display().to_string(), "asLibrary": !self.own, "items": items, "acceptUnsignedCode": self.asks});
+        if !all && self.programs.is_some() {
+            request["programs"] = programs.into();
+        }
         if !self.parts.is_empty() {
             request["optional"] = self.parts.iter().filter(|q| q.ticked).map(|q| q.id.as_str()).collect::<Vec<_>>().into();
         }
@@ -533,5 +623,50 @@ mod tests {
         }));
         let info_ok = present.info();
         assert!(info_ok.iter().all(|l| !l.failed), "no warning when plugin is already installed: {info_ok:?}");
+    }
+
+    fn chooser() -> Install {
+        Install::from_json("pack.olib".into(), &json!({"kind": "package", "name": "Pack",
+            "items": [{"kind": "performance", "id": "p", "name": "Dawn"}, {"kind": "sound", "id": "s", "name": "Bass"},
+                      {"kind": "sound", "id": "x1", "name": "Extra 1", "part": "o.extra"}, {"kind": "sound", "id": "x2", "name": "Extra 2", "part": "o.extra"}],
+            "parts": [{"kind": "library", "role": "optional", "id": "o.extra", "name": "Extra", "items": 2, "installed": 5, "here": true}],
+            "programs": [{"kind": "plugin", "id": "o.synth", "version": "1.0.0", "name": "Synth"}, {"kind": "app", "id": "o.app", "version": "1.0.0", "name": "App\u{202e}"}]}))
+    }
+
+    fn press(i: &mut Install, label: &str) {
+        let at = i.rows().iter().position(|r| r.label.as_str() == label).unwrap_or_else(|| panic!("no row {label}"));
+        let _ = i.press(at);
+    }
+
+    #[test]
+    fn plugins_and_apps_are_chosen_beside_the_items() {
+        let mut i = chooser();
+        let labels: Vec<String> = i.rows().iter().map(|r| r.label.to_string()).collect();
+        assert_eq!(labels, ["Into my own, to edit", "As a locked library", "Extra", "Everything", "Synth", "App", "Dawn", "Bass", "Extra 1", "Extra 2", "Install", "Cancel"]);
+        let all = i.request().unwrap();
+        assert!(all.get("programs").is_none() && all["items"] == json!([]), "everything is asked for as before: {all}");
+        // One plugin alone.
+        press(&mut i, "Everything");
+        assert_eq!(i.request(), Err("Choose at least one item."));
+        press(&mut i, "Synth");
+        let one = i.request().unwrap();
+        assert_eq!((&one["items"], &one["programs"], &one["optional"]), (&json!([]), &json!(["o.synth"]), &json!([])), "no Sounds or Performances with it");
+        press(&mut i, "Dawn");
+        press(&mut i, "Synth");
+        let item = i.request().unwrap();
+        assert_eq!((&item["items"], &item["programs"]), (&json!(["p"]), &json!([])));
+        press(&mut i, "Everything");
+        assert_eq!(i.request().unwrap(), all, "ticked again it is all of it");
+    }
+
+    #[test]
+    fn an_optional_part_and_its_items_are_ticked_together() {
+        let mut i = chooser();
+        press(&mut i, "Extra");
+        let r = i.request().unwrap();
+        assert_eq!((&r["items"], &r["optional"]), (&json!(["p", "s"]), &json!([])), "its items stay behind with it");
+        press(&mut i, "Extra 2");
+        let r = i.request().unwrap();
+        assert_eq!((&r["items"], &r["optional"]), (&json!(["p", "s", "x2"]), &json!(["o.extra"])), "one of them brings the part and not the other");
     }
 }

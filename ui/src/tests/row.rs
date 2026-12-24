@@ -123,7 +123,10 @@ fn the_knobs_show_the_performances_controls_and_the_engine_is_told_what_they_fol
     let mut rig = Rig::new();
     let first = rig.asked();
     assert_eq!(views(&first), [json!({"part": 0, "positions": [{"group": screen_group(), "position": 0}]})]);
-    assert!(first.iter().all(|a| a.1 != "assignments.get" && a.1 != "params.list"), "the screen group is never overridden, and the Performance's controls need no plugin's list: {first:?}");
+    assert!(first.iter().all(|a| a.1 != "params.list"), "the Performance's controls need no plugin's list: {first:?}");
+    // The screen group is never overridden: an assignment of a knob is the controls panel's to show, not the row's.
+    rig.play.reply(PlayRequest::Knobs(Request::Assignments), Ok(json!({"assignments": [{"control": "knob:1", "kind": "control", "id": 21, "part": 0}]})));
+    rig.frame();
     let tiles = rig.tiles();
     assert_eq!(tiles.len(), 6);
     let shown: Vec<(i32, String, String)> = tiles.iter().map(|t| (t.kind, t.name.to_string(), t.value.to_string())).collect();

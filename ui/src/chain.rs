@@ -34,7 +34,6 @@
 
 use slint::ComponentHandle;
 use crate::browser::{Browser, Nav};
-use crate::menu::Item;
 use crate::nav::Action;
 use crate::parts::{role_color, role_of};
 use crate::part::{edit_zones, pan_text};
@@ -63,8 +62,6 @@ pub enum Request {
     Insert(u64),
     /// window.info for a node.
     Window(u64),
-    /// params.list of a node, for the scene controls menu.
-    List(u64),
     /// graph.add of the Split plugin for a new split.
     Splitter,
     /// graph.add of the Join plugin for a new split.
@@ -90,6 +87,8 @@ pub enum Outcome {
     Params(u64, String),
     /// The plugin in Routing.
     Routing(u64),
+    /// The parameters of a plugin that scenes leave alone.
+    SceneControls(u64),
 }
 
 /// Where a chain is: the part's own, or a lane of a split.
@@ -250,8 +249,6 @@ pub struct Screen {
     /// This is a computer, not a device: plugins' own windows are offered (a device profile never shows one).
     windows_offered: bool,
     /// The scene controls menu of a node, ready for the shell to open, and what its choices are.
-    ready_menu: Option<(String, Vec<Item>)>,
-    picks: Vec<(u64, u64)>,
     /// The engine's refusal of the last edit, said until the next.
     error: String,
     /// The plugins that failed and are silent (node, name, reason), from `session.status`.
@@ -290,8 +287,6 @@ impl Screen {
             scanning: true,
             windows: HashMap::new(),
             windows_offered: false,
-            ready_menu: None,
-            picks: vec![],
             error: String::new(),
             failures: vec![],
             placing: Place::Part,
@@ -1053,7 +1048,6 @@ impl Screen {
                 self.say(&crate::client::refusal(&e));
                 return true;
             }
-            (Request::List(node), Ok(r)) => self.scene_controls(node, &r),
             (Request::Window(node), Ok(r)) => {
                 self.windows.insert(node, r["available"].as_bool().unwrap_or(false));
                 self.show();
@@ -1122,46 +1116,6 @@ impl Screen {
             params["joiner"] = json!(p.joiner);
         }
         self.out.push((Request::NewSplit, "parts.addSplit", params));
-    }
-
-    /// A menu ready for the shell to open.
-    pub fn take_menu(&mut self) -> Option<(String, Vec<Item>)> {
-        self.ready_menu.take()
-    }
-
-    /// The plugin's parameters, ticked where scenes touch them (every automatable one but those set aside);
-    /// choosing one sets it aside or takes it back (`sceneControlsMenu`).
-    fn scene_controls(&mut self, node: u64, list: &Value) {
-        let untouched: Vec<(u64, u64)> = self.graph["sceneUntouched"].as_array().into_iter().flatten().map(|u| (u["node"].as_u64().unwrap_or(0), u["param"].as_u64().unwrap_or(0))).collect();
-        self.picks.clear();
-        let mut items = vec![];
-        for p in list["parameters"].as_array().into_iter().flatten() {
-            let (id, flags) = (p["id"].as_u64().unwrap_or(0), p["flags"].as_u64().unwrap_or(0));
-            let can = flags & (1 << 5) != 0 && flags & (1 << 3) == 0; // automatable, not read only
-            self.picks.push((node, id));
-            let mut item = Item::ticked(p["name"].as_str().unwrap_or_default(), self.picks.len() - 1, can && !untouched.contains(&(node, id)));
-            item.enabled = can;
-            items.push(item);
-        }
-        if items.is_empty() {
-            items.push(Item::choice("No parameters", 0).off());
-        }
-        self.ready_menu = Some(("Scene controls".into(), items));
-    }
-
-    /// A choice of that menu: the parameter set aside from scenes, or taken back.
-    pub fn chosen(&mut self, id: usize) {
-        let Some(here) = self.picks.get(id).copied() else { return };
-        let mut list: Vec<(u64, u64)> = self.graph["sceneUntouched"].as_array().into_iter().flatten().map(|u| (u["node"].as_u64().unwrap_or(0), u["param"].as_u64().unwrap_or(0))).collect();
-        match list.iter().position(|x| *x == here) {
-            Some(at) => {
-                list.remove(at);
-            }
-            None => list.push(here),
-        }
-        let parameters: Vec<Value> = list.iter().map(|(node, param)| json!({"node": node, "param": param})).collect();
-        self.say("");
-        self.out.push((Request::Edit, "scenes.untouched", json!({"parameters": parameters})));
     }
 
     fn edit(&mut self, method: &'static str, params: Value) {
@@ -1344,7 +1298,7 @@ impl Screen {
             }
             (Row::SceneControls, Mode::Actions(p, i)) => {
                 if let Some(Entry::Node(n)) = self.entries_at(p).get(i) {
-                    self.out.push((Request::List(*n), "params.list", json!({"node": n})));
+                    return Outcome::SceneControls(*n);
                 }
             }
             (Row::Remove, Mode::Actions(p, i)) => {

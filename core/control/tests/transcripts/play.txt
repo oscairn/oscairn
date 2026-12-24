@@ -1,0 +1,94 @@
+# What the Play screen shows for the Performance (play.get, play.set; #513): the view and the controls' labels, an edit,
+# saved with the Performance, loaded, and undone.
+! fixture basic_synth <basic_synth>
+! session 48000 512
+! startup synth <basic_synth>
+> {"jsonrpc":"2.0","id":1,"method":"play.get"}
+< {"jsonrpc":"2.0","id":1,"result":{"view":null,"labels":{}}}
+> {"jsonrpc":"2.0","id":2,"method":"play.get","params":{"view":"both"}}
+< {"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+# Refused, changing nothing.
+> {"jsonrpc":"2.0","id":3,"method":"play.set","params":{"view":"faders"}}
+< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"a Play view is mixer, controls or both","data":null}}
+> {"jsonrpc":"2.0","id":4,"method":"play.set","params":{"view":"","control":"fader:1","label":"x"}}
+< {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"a Play view is mixer, controls or both","data":null}}
+> {"jsonrpc":"2.0","id":5,"method":"play.set","params":{"view":3}}
+< {"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Expected a string","data":null}}
+> {"jsonrpc":"2.0","id":6,"method":"play.set","params":{"control":"fader:1"}}
+< {"jsonrpc":"2.0","id":6,"error":{"code":-32602,"message":"control and label go together","data":null}}
+> {"jsonrpc":"2.0","id":7,"method":"play.set","params":{"label":"x"}}
+< {"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"control and label go together","data":null}}
+> {"jsonrpc":"2.0","id":8,"method":"play.set","params":{"control":"slider:1","label":"x"}}
+< {"jsonrpc":"2.0","id":8,"error":{"code":-32602,"message":"a label names a physical control (fader:1)","data":null}}
+> {"jsonrpc":"2.0","id":9,"method":"play.set","params":{"control":"fader:1","label":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+< {"jsonrpc":"2.0","id":9,"error":{"code":-32602,"message":"a label is up to 64 bytes with no control characters","data":null}}
+> {"jsonrpc":"2.0","id":10,"method":"play.set","params":{"control":"fader:1","label":"a\nb"}}
+< {"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"a label is up to 64 bytes with no control characters","data":null}}
+> {"jsonrpc":"2.0","id":11,"method":"play.set","params":{"bogus":1}}
+< {"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Unknown or duplicate parameter field","data":null}}
+> {"jsonrpc":"2.0","id":12,"method":"play.set","params":{}}
+< {"jsonrpc":"2.0","id":12,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":13,"method":"play.get"}
+< {"jsonrpc":"2.0","id":13,"result":{"view":null,"labels":{}}}
+> {"jsonrpc":"2.0","id":14,"method":"edit.history"}
+< {"jsonrpc":"2.0","id":14,"result":{"undo":"","redo":""}}
+# The view, then a label, each a step; both saved.
+> {"jsonrpc":"2.0","id":15,"method":"play.set","params":{"view":"both"}}
+< {"jsonrpc":"2.0","id":15,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":16,"method":"edit.history"}
+< {"jsonrpc":"2.0","id":16,"result":{"undo":"Play view","redo":""}}
+> {"jsonrpc":"2.0","id":17,"method":"play.set","params":{"control":"wheel:2","label":"Rotary \"fast\""}}
+< {"jsonrpc":"2.0","id":17,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":18,"method":"edit.history"}
+< {"jsonrpc":"2.0","id":18,"result":{"undo":"Play view","redo":""}}
+> {"jsonrpc":"2.0","id":19,"method":"play.set","params":{"control":"fader:1","label":"16′"}}
+< {"jsonrpc":"2.0","id":19,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":20,"method":"play.get"}
+< {"jsonrpc":"2.0","id":20,"result":{"view":"both","labels":{"fader:1":"16′","wheel:2":"Rotary \"fast\""}}}
+> {"jsonrpc":"2.0","id":21,"method":"performance.save","params":{"directory":"<data>/play"}}
+< {"jsonrpc":"2.0","id":21,"result":{"saved":true}}
+! files <data>/play
+< {"files":[{"path":"nodes/node-1/snapshot","sha256":"7d56055986ad4018baed2128f9c50041b15c160fed14ce7a12e6fdc702c23ab2"},{"path":"nodes/node-1/state/plugin.id","sha256":"72743fbb297c3391bc9ae5e666c66a1829fada3018e2277c03116c97decc66e0"},{"path":"nodes/node-1/state/state.clap","sha256":"58ec8fc152ea679aa37a11f17e89c739166bed213f3561393d4805ca642c1fde"},{"path":"performance.json","sha256":"0cd1b19e2509b68aaad60c138ad832fe0f3a789fb6943b2d73c8be1762f854d6","json":{"format":"oscairn.performance","version":14,"info":{"id":"31449a0ad988a0dc","name":"play","description":"","tags":[],"color":"","revision":"52c2e9fe238fd4f4","parent":"","hash":"a79e3fd16f50118dea9659b33f6f214e2f8c2245d6a3c6cf8cb7f91f01104e88","origin":null},"libraries":[],"dependencies":{"items":[]},"transport":{"tempo":120,"clockSource":"internal"},"audioInputs":[],"audioOutputs":[{"id":0,"channels":2,"flags":0}],"nodes":[{"key":"node-1","name":"synth","plugin":{"format":"clap","id":"org.oscairn.basic-synth","version":"0.3.1","pathHint":"<basic_synth>"},"engine":"node-1","inputs":[],"outputs":[{"id":0,"channels":2,"flags":1},{"id":1,"channels":2,"flags":0},{"id":2,"channels":2,"flags":0},{"id":3,"channels":2,"flags":0},{"id":4,"channels":2,"flags":0},{"id":5,"channels":2,"flags":0},{"id":6,"channels":2,"flags":0},{"id":7,"channels":2,"flags":0},{"id":8,"channels":2,"flags":0}],"noteInputs":1,"noteOutputs":0,"assets":[],"enabled":true,"sound":null}],"wires":[{"kind":"notes","owner":"user","from":"input","to":"node-1","fromPort":0,"toPort":0,"channels":[],"level":1,"pan":0,"mute":false,"solo":false,"zones":[],"send":0,"split":0,"lane":0,"fader":false,"enabled":true},{"kind":"audio","owner":"user","from":"node-1","to":"output","fromPort":0,"toPort":0,"channels":[],"level":1,"pan":0,"mute":false,"solo":false,"zones":[],"send":0,"split":0,"lane":0,"fader":false,"enabled":true}],"parts":[],"mappings":[],"pads":{"bank":0,"banks":[[{"note":36,"channel":-1,"velocity":0,"pressure":"poly"},{"note":37,"channel":-1,"velocity":0,"pressure":"poly"},{"note":38,"channel":-1,"velocity":0,"pressure":"poly"},{"note":39,"channel":-1,"velocity":0,"pressure":"poly"},{"note":40,"channel":-1,"velocity":0,"pressure":"poly"},{"note":41,"channel":-1,"velocity":0,"pressure":"poly"},{"note":42,"channel":-1,"velocity":0,"pressure":"poly"},{"note":43,"channel":-1,"velocity":0,"pressure":"poly"},{"note":44,"channel":-1,"velocity":0,"pressure":"poly"},{"note":45,"channel":-1,"velocity":0,"pressure":"poly"},{"note":46,"channel":-1,"velocity":0,"pressure":"poly"},{"note":47,"channel":-1,"velocity":0,"pressure":"poly"},{"note":48,"channel":-1,"velocity":0,"pressure":"poly"},{"note":49,"channel":-1,"velocity":0,"pressure":"poly"},{"note":50,"channel":-1,"velocity":0,"pressure":"poly"},{"note":51,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":52,"channel":-1,"velocity":0,"pressure":"poly"},{"note":53,"channel":-1,"velocity":0,"pressure":"poly"},{"note":54,"channel":-1,"velocity":0,"pressure":"poly"},{"note":55,"channel":-1,"velocity":0,"pressure":"poly"},{"note":56,"channel":-1,"velocity":0,"pressure":"poly"},{"note":57,"channel":-1,"velocity":0,"pressure":"poly"},{"note":58,"channel":-1,"velocity":0,"pressure":"poly"},{"note":59,"channel":-1,"velocity":0,"pressure":"poly"},{"note":60,"channel":-1,"velocity":0,"pressure":"poly"},{"note":61,"channel":-1,"velocity":0,"pressure":"poly"},{"note":62,"channel":-1,"velocity":0,"pressure":"poly"},{"note":63,"channel":-1,"velocity":0,"pressure":"poly"},{"note":64,"channel":-1,"velocity":0,"pressure":"poly"},{"note":65,"channel":-1,"velocity":0,"pressure":"poly"},{"note":66,"channel":-1,"velocity":0,"pressure":"poly"},{"note":67,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":68,"channel":-1,"velocity":0,"pressure":"poly"},{"note":69,"channel":-1,"velocity":0,"pressure":"poly"},{"note":70,"channel":-1,"velocity":0,"pressure":"poly"},{"note":71,"channel":-1,"velocity":0,"pressure":"poly"},{"note":72,"channel":-1,"velocity":0,"pressure":"poly"},{"note":73,"channel":-1,"velocity":0,"pressure":"poly"},{"note":74,"channel":-1,"velocity":0,"pressure":"poly"},{"note":75,"channel":-1,"velocity":0,"pressure":"poly"},{"note":76,"channel":-1,"velocity":0,"pressure":"poly"},{"note":77,"channel":-1,"velocity":0,"pressure":"poly"},{"note":78,"channel":-1,"velocity":0,"pressure":"poly"},{"note":79,"channel":-1,"velocity":0,"pressure":"poly"},{"note":80,"channel":-1,"velocity":0,"pressure":"poly"},{"note":81,"channel":-1,"velocity":0,"pressure":"poly"},{"note":82,"channel":-1,"velocity":0,"pressure":"poly"},{"note":83,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":84,"channel":-1,"velocity":0,"pressure":"poly"},{"note":85,"channel":-1,"velocity":0,"pressure":"poly"},{"note":86,"channel":-1,"velocity":0,"pressure":"poly"},{"note":87,"channel":-1,"velocity":0,"pressure":"poly"},{"note":88,"channel":-1,"velocity":0,"pressure":"poly"},{"note":89,"channel":-1,"velocity":0,"pressure":"poly"},{"note":90,"channel":-1,"velocity":0,"pressure":"poly"},{"note":91,"channel":-1,"velocity":0,"pressure":"poly"},{"note":92,"channel":-1,"velocity":0,"pressure":"poly"},{"note":93,"channel":-1,"velocity":0,"pressure":"poly"},{"note":94,"channel":-1,"velocity":0,"pressure":"poly"},{"note":95,"channel":-1,"velocity":0,"pressure":"poly"},{"note":96,"channel":-1,"velocity":0,"pressure":"poly"},{"note":97,"channel":-1,"velocity":0,"pressure":"poly"},{"note":98,"channel":-1,"velocity":0,"pressure":"poly"},{"note":99,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":100,"channel":-1,"velocity":0,"pressure":"poly"},{"note":101,"channel":-1,"velocity":0,"pressure":"poly"},{"note":102,"channel":-1,"velocity":0,"pressure":"poly"},{"note":103,"channel":-1,"velocity":0,"pressure":"poly"},{"note":104,"channel":-1,"velocity":0,"pressure":"poly"},{"note":105,"channel":-1,"velocity":0,"pressure":"poly"},{"note":106,"channel":-1,"velocity":0,"pressure":"poly"},{"note":107,"channel":-1,"velocity":0,"pressure":"poly"},{"note":108,"channel":-1,"velocity":0,"pressure":"poly"},{"note":109,"channel":-1,"velocity":0,"pressure":"poly"},{"note":110,"channel":-1,"velocity":0,"pressure":"poly"},{"note":111,"channel":-1,"velocity":0,"pressure":"poly"},{"note":112,"channel":-1,"velocity":0,"pressure":"poly"},{"note":113,"channel":-1,"velocity":0,"pressure":"poly"},{"note":114,"channel":-1,"velocity":0,"pressure":"poly"},{"note":115,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":116,"channel":-1,"velocity":0,"pressure":"poly"},{"note":117,"channel":-1,"velocity":0,"pressure":"poly"},{"note":118,"channel":-1,"velocity":0,"pressure":"poly"},{"note":119,"channel":-1,"velocity":0,"pressure":"poly"},{"note":120,"channel":-1,"velocity":0,"pressure":"poly"},{"note":121,"channel":-1,"velocity":0,"pressure":"poly"},{"note":122,"channel":-1,"velocity":0,"pressure":"poly"},{"note":123,"channel":-1,"velocity":0,"pressure":"poly"},{"note":124,"channel":-1,"velocity":0,"pressure":"poly"},{"note":125,"channel":-1,"velocity":0,"pressure":"poly"},{"note":126,"channel":-1,"velocity":0,"pressure":"poly"},{"note":127,"channel":-1,"velocity":0,"pressure":"poly"},{"note":0,"channel":-1,"velocity":0,"pressure":"poly"},{"note":1,"channel":-1,"velocity":0,"pressure":"poly"},{"note":2,"channel":-1,"velocity":0,"pressure":"poly"},{"note":3,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":4,"channel":-1,"velocity":0,"pressure":"poly"},{"note":5,"channel":-1,"velocity":0,"pressure":"poly"},{"note":6,"channel":-1,"velocity":0,"pressure":"poly"},{"note":7,"channel":-1,"velocity":0,"pressure":"poly"},{"note":8,"channel":-1,"velocity":0,"pressure":"poly"},{"note":9,"channel":-1,"velocity":0,"pressure":"poly"},{"note":10,"channel":-1,"velocity":0,"pressure":"poly"},{"note":11,"channel":-1,"velocity":0,"pressure":"poly"},{"note":12,"channel":-1,"velocity":0,"pressure":"poly"},{"note":13,"channel":-1,"velocity":0,"pressure":"poly"},{"note":14,"channel":-1,"velocity":0,"pressure":"poly"},{"note":15,"channel":-1,"velocity":0,"pressure":"poly"},{"note":16,"channel":-1,"velocity":0,"pressure":"poly"},{"note":17,"channel":-1,"velocity":0,"pressure":"poly"},{"note":18,"channel":-1,"velocity":0,"pressure":"poly"},{"note":19,"channel":-1,"velocity":0,"pressure":"poly"}],[{"note":20,"channel":-1,"velocity":0,"pressure":"poly"},{"note":21,"channel":-1,"velocity":0,"pressure":"poly"},{"note":22,"channel":-1,"velocity":0,"pressure":"poly"},{"note":23,"channel":-1,"velocity":0,"pressure":"poly"},{"note":24,"channel":-1,"velocity":0,"pressure":"poly"},{"note":25,"channel":-1,"velocity":0,"pressure":"poly"},{"note":26,"channel":-1,"velocity":0,"pressure":"poly"},{"note":27,"channel":-1,"velocity":0,"pressure":"poly"},{"note":28,"channel":-1,"velocity":0,"pressure":"poly"},{"note":29,"channel":-1,"velocity":0,"pressure":"poly"},{"note":30,"channel":-1,"velocity":0,"pressure":"poly"},{"note":31,"channel":-1,"velocity":0,"pressure":"poly"},{"note":32,"channel":-1,"velocity":0,"pressure":"poly"},{"note":33,"channel":-1,"velocity":0,"pressure":"poly"},{"note":34,"channel":-1,"velocity":0,"pressure":"poly"},{"note":35,"channel":-1,"velocity":0,"pressure":"poly"}]]},"key":{"root":0,"scale":[0,2,4,5,7,9,11]},"master":{"level":1,"pan":0},"scenes":[],"sceneUntouched":[],"scene":0,"controls":[],"assignments":[],"play":{"view":"both","labels":{"fader:1":"16′","wheel:2":"Rotary \"fast\""}},"lock":{"plugins":[{"format":"clap","id":"org.oscairn.basic-synth","version":"0.3.1","platform":"macos-arm64","sha256":"ce9552b4d998c025e52243bff4f32a3f454d8bfa1c6e1de3e213e8e10865caa9"}]}}}]}
+# Undone and done again; an empty label is the control's own.
+> {"jsonrpc":"2.0","id":22,"method":"edit.undo"}
+< {"jsonrpc":"2.0","id":22,"result":{"undo":"Play view","redo":"Play view"}}
+> {"jsonrpc":"2.0","id":23,"method":"play.get"}
+< {"jsonrpc":"2.0","id":23,"result":{"view":"both","labels":{"wheel:2":"Rotary \"fast\""}}}
+> {"jsonrpc":"2.0","id":24,"method":"edit.redo"}
+< {"jsonrpc":"2.0","id":24,"result":{"undo":"Play view","redo":""}}
+> {"jsonrpc":"2.0","id":25,"method":"play.get"}
+< {"jsonrpc":"2.0","id":25,"result":{"view":"both","labels":{"fader:1":"16′","wheel:2":"Rotary \"fast\""}}}
+> {"jsonrpc":"2.0","id":26,"method":"play.set","params":{"control":"wheel:2","label":""}}
+< {"jsonrpc":"2.0","id":26,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":27,"method":"play.set","params":{"view":null}}
+< {"jsonrpc":"2.0","id":27,"result":{"accepted":true}}
+> {"jsonrpc":"2.0","id":28,"method":"play.get"}
+< {"jsonrpc":"2.0","id":28,"result":{"view":null,"labels":{"fader:1":"16′"}}}
+# The saved one's come back with it.
+> {"jsonrpc":"2.0","id":29,"method":"performance.load","params":{"directory":"<data>/play"}}
+< {"jsonrpc":"2.0","id":29,"result":{"loaded":true}}
+> {"jsonrpc":"2.0","id":30,"method":"play.get"}
+< {"jsonrpc":"2.0","id":30,"result":{"view":"both","labels":{"fader:1":"16′","wheel:2":"Rotary \"fast\""}}}
+# Files that break the rules are refused, the Performance staying.
+> {"jsonrpc":"2.0","id":31,"method":"performance.save","params":{"directory":"<data>/bad0"}}
+< {"jsonrpc":"2.0","id":31,"result":{"saved":true}}
+! replace <data>/bad0/performance.json "both" "loud"
+> {"jsonrpc":"2.0","id":32,"method":"performance.load","params":{"directory":"<data>/bad0"}}
+< {"jsonrpc":"2.0","id":32,"error":{"code":-32005,"message":"Performance: play.view is mixer, controls or both","data":null}}
+> {"jsonrpc":"2.0","id":33,"method":"performance.save","params":{"directory":"<data>/bad1"}}
+< {"jsonrpc":"2.0","id":33,"result":{"saved":true}}
+! replace <data>/bad1/performance.json "fader:1" "slider:1"
+> {"jsonrpc":"2.0","id":34,"method":"performance.load","params":{"directory":"<data>/bad1"}}
+< {"jsonrpc":"2.0","id":34,"error":{"code":-32005,"message":"Performance: play.labels names up to 256 controls once each, in up to 64 bytes","data":null}}
+> {"jsonrpc":"2.0","id":35,"method":"performance.save","params":{"directory":"<data>/bad2"}}
+< {"jsonrpc":"2.0","id":35,"result":{"saved":true}}
+! replace <data>/bad2/performance.json "16′" ""
+> {"jsonrpc":"2.0","id":36,"method":"performance.load","params":{"directory":"<data>/bad2"}}
+< {"jsonrpc":"2.0","id":36,"error":{"code":-32005,"message":"Performance: play.labels names up to 256 controls once each, in up to 64 bytes","data":null}}
+> {"jsonrpc":"2.0","id":37,"method":"performance.save","params":{"directory":"<data>/bad3"}}
+< {"jsonrpc":"2.0","id":37,"result":{"saved":true}}
+! replace <data>/bad3/performance.json "labels" "names"
+> {"jsonrpc":"2.0","id":38,"method":"performance.load","params":{"directory":"<data>/bad3"}}
+< {"jsonrpc":"2.0","id":38,"error":{"code":-32005,"message":"Performance: unknown or duplicate field","data":null}}
+> {"jsonrpc":"2.0","id":39,"method":"play.get"}
+< {"jsonrpc":"2.0","id":39,"result":{"view":"both","labels":{"fader:1":"16′","wheel:2":"Rotary \"fast\""}}}

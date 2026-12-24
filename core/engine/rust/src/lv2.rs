@@ -100,6 +100,7 @@ impl Lv2Plugin {
             description: c(&d.description),
             features: d.features.iter().map(|f| c(f)).collect(),
             lanes: Vec::new(),
+            editor: Default::default(), // oscairn.ui is a CLAP extension
         };
         let parameters = host
             .parameters()

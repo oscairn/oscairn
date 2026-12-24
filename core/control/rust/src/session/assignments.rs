@@ -89,6 +89,46 @@ pub(super) fn saved_scene_select() -> String {
     text.split_ascii_whitespace().next().filter(|c| valid_scene_select(c)).unwrap_or_default().to_owned()
 }
 
+/// Control::PlayView (issue #513, the Performance's `play`): what the Play screen shows, for the UI alone. `view` is
+/// mixer, controls or both, empty for the default; `labels` names controls in place of what they play.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayView {
+    pub view: String,
+    pub labels: BTreeMap<String, String>,
+}
+
+impl PlayView {
+    const MAX_LABELS: usize = 256;
+    const MAX_LABEL: usize = 64; // bytes
+
+    pub(super) fn set_view(&mut self, view: &str) -> Result<(), String> {
+        if !matches!(view, "" | "mixer" | "controls" | "both") {
+            return Err("a Play view is mixer, controls or both".to_owned());
+        }
+        view.clone_into(&mut self.view);
+        Ok(())
+    }
+
+    /// An empty label gives the control its own again.
+    pub(super) fn set_label(&mut self, control: &str, label: &str) -> Result<(), String> {
+        if !valid_physical_control(control) {
+            return Err("a label names a physical control (fader:1)".to_owned());
+        }
+        if label.len() > Self::MAX_LABEL || label.bytes().any(|c| c < 0x20 || c == 0x7f) {
+            return Err("a label is up to 64 bytes with no control characters".to_owned());
+        }
+        if label.is_empty() {
+            self.labels.remove(control);
+            return Ok(());
+        }
+        if self.labels.len() >= Self::MAX_LABELS && !self.labels.contains_key(control) {
+            return Err("a Performance labels at most 256 controls".to_owned());
+        }
+        self.labels.insert(control.to_owned(), label.to_owned());
+        Ok(())
+    }
+}
+
 /// AssignmentLayer: where a control's target came from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layer {
@@ -670,12 +710,13 @@ pub struct ControlState {
 }
 
 /// The Session's physical controls: the Performance's overrides, the extra inputs it has unlinked from the controls
-/// they follow (sorted), and its switches set not to latch (sorted).
+/// they follow (sorted), its switches set not to latch (sorted), and what the Play screen shows of them.
 #[derive(Default)]
 pub(super) struct Physical {
     pub(super) assignments: Vec<AssignmentOverride>,
     pub(super) unlinked: Vec<String>,
     pub(super) momentary: Vec<String>,
+    pub(super) play: PlayView,
 }
 
 const NOT_A_CONTROL: &str =
@@ -813,6 +854,17 @@ impl Session {
         }
         self.controller.invalidate();
         Ok(())
+    }
+
+    /// Session::playView: what the Play screen shows for the Performance.
+    pub fn play_view(&self) -> &PlayView {
+        &self.physical.play
+    }
+    pub fn set_play_view(&mut self, view: &str) -> Result<(), String> {
+        self.physical.play.set_view(view)
+    }
+    pub fn set_play_label(&mut self, control: &str, label: &str) -> Result<(), String> {
+        self.physical.play.set_label(control, label)
     }
 
     /// Session::inputFor: a part's input with the controllers a Sound's own assignment replaces turned off.

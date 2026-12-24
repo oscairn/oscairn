@@ -209,6 +209,27 @@ impl Zones {
             _ => true,
         }
     }
+    /// How many notes `e` starts through them, as `route` plays it: a note-on in either dialect, once for each zone taking it.
+    pub(crate) fn starts(&self, e: &Event, source: u8) -> u32 {
+        let (channel, key, velocity) = if !e.valid() || e.space() != CORE_SPACE {
+            return 0;
+        } else if e.kind() == NOTE_ON && e.size() == NOTE_SIZE {
+            let (_, _, channel, key) = e.address(NOTE_ID);
+            (channel, key, e.f64_at(NOTE_VELOCITY))
+        } else if e.kind() == MIDI && e.size() == MIDI_SIZE {
+            let (_, d) = e.midi_bytes();
+            if d[0] & 0xf0 != 0x90 || d[2] == 0 {
+                return 0;
+            }
+            (i16::from(d[0] & 15), i16::from(d[1]), f64::from(d[2]) / 127.0)
+        } else {
+            return 0;
+        };
+        if self.count == 0 {
+            return 1;
+        }
+        self.all().iter().filter(|z| z.accepts(key, velocity, channel, source)).count() as u32
+    }
     fn takes_channel(&self, channel: u8) -> bool {
         self.all().iter().any(|z| u32::from(z.channels) & (1 << channel) != 0)
     }
@@ -1025,6 +1046,31 @@ fn note_off(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A note-on in either dialect counts once for each zone taking it; nothing else does.
+    #[test]
+    fn starts_count_each_zone() {
+        let zone = |low, high, channels| Zone::new([low, high], [0.5, 1.0], channels, 0, 1.0, 0.0);
+        let zones = Zones::of(&[zone(0, 60, 0xffff), zone(48, 127, 1)]);
+        let on = |key, velocity, channel| Event::note(true, key, velocity, 0, channel, 0);
+        let midi = |status, key, velocity| Event::midi(status, key, velocity, 0);
+        for (e, n) in [
+            (on(50, 0.8, 0), 2),
+            (on(50, 0.8, 1), 1),
+            (on(50, 0.2, 0), 0),
+            (on(70, 0.8, 0), 1),
+            (midi(0x90, 50, 100), 2),
+            (midi(0x91, 70, 100), 0),
+            (midi(0x90, 50, 0), 0),
+            (midi(0x80, 50, 100), 0),
+            (Event::note(false, 50, 0.8, 0, 0, 0), 0),
+        ] {
+            assert_eq!(zones.starts(&e, 0), n, "{:?} {:?}", e.kind(), e.midi_bytes());
+        }
+        // No zones take everything, but a MIDI note-on at velocity 0 is a note-off.
+        assert_eq!([on(50, 0.2, 5), midi(0x95, 50, 0)].map(|e| Zones::of(&[]).starts(&e, 0)), [1, 0]);
+    }
     /// A velocity curve where macOS's libm and glibc's round apart: math.rs's pow, the same bits everywhere.
     #[test]
     fn velocity_curve_same_everywhere() {
@@ -1033,7 +1079,6 @@ mod tests {
         assert_eq!(shape(2.0, 119.0 / 127.0), 0x3fec_1871_63c9_9737); // x * x; macOS's pow: ...36
     }
 
-    use super::*;
     use std::cell::Cell;
     use std::ptr::NonNull;
 

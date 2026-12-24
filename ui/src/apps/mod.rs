@@ -7,6 +7,7 @@
 
 #[cfg(unix)]
 pub mod host;
+pub mod icon;
 pub mod prompt;
 
 /// Held around every process this program starts (`spawn`) and, where recvmsg cannot mark a received descriptor
@@ -45,6 +46,12 @@ pub const SEND_PERFORMANCE: &str = "oscairn.send.performance";
 /// The shell's own Setlist, which takes Performances (ui/src/library/setlist.rs), under the ID its state folder has.
 pub const SETLIST: &str = "oscairn.setlist";
 
+/// What the shell asks an app that is already running when its tile on Home is chosen: its window brought forward. One
+/// that is not running is started, and asked nothing.
+pub const OPEN: &str = "app.open";
+/// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is empty.
+pub const CANCELED: &str = "canceled";
+
 /// The actions the shell's own apps answer, by app, with its name: only those the shell routes through the choice (a
 /// built-in offer the shell could not hand to another app would make the choice a lie).
 const BUILT_IN: [(&str, &str, &str); 1] = [(SETLIST, "Setlist", SEND_PERFORMANCE)];
@@ -77,6 +84,19 @@ pub struct Manifest {
     /// How the engine judged its publisher when installed: `trusted`, `unknown` or `unsigned`; empty for an app not
     /// installed from a package or a record written before the judgment was kept.
     pub signer_status: String,
+    /// Its icon's file, a path within its folder (`icon.rs` reads it).
+    pub icon: Option<PathBuf>,
+    /// Where it draws (`desktop`, `panel`); empty: it does not say.
+    pub surfaces: Vec<String>,
+}
+
+/// An installed app that cannot be opened: its package is damaged. Home keeps its tile and says why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fault {
+    pub id: String,
+    /// What its package called itself, else its ID.
+    pub name: String,
+    pub why: String,
 }
 
 /// How an installed app's publisher is marked wherever apps are listed: unknown and unsigned publishers are marked,
@@ -106,7 +126,7 @@ fn named(s: &str) -> bool {
 /// An app's ID, which names its data folder, log and cgroup: the package rule (core/package/rust/src/rules.rs's
 /// `plain_id`), 1 to 64 letters, digits, dots, hyphens and underscores, starting with a letter or digit and not ending in
 /// a dot, so never `.`, `..` or a hidden name.
-fn app_id(s: &str) -> bool {
+pub fn app_id(s: &str) -> bool {
     let b = s.as_bytes();
     matches!(b.first(), Some(c) if c.is_ascii_alphanumeric()) && b.len() <= 64 && b.last() != Some(&b'.') && named(s) && !device_name(s)
 }
@@ -137,6 +157,13 @@ pub fn platform() -> String {
     format!("{os}-{cpu}")
 }
 
+/// `path` within `folder` only: no absolute paths, no way out.
+fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
+    let p = Path::new(path);
+    let out = p.is_absolute() || path.starts_with('~') || path.starts_with('\\') || p.components().any(|c| !matches!(c, std::path::Component::Normal(_)));
+    (!out).then(|| folder.join(p))
+}
+
 /// The manifest in `folder`, or what is wrong with it. Nothing in it is trusted: sizes, names and paths are checked.
 pub fn read(folder: &Path) -> Result<Manifest, String> {
     let file = folder.join("app.json");
@@ -159,12 +186,7 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
     let name = doc["name"].as_str().filter(|s| !s.trim().is_empty() && s.chars().count() <= 64).ok_or("an app's name is 1 to 64 characters")?;
     let mut m = Manifest { id: id.into(), name: name.into(), version: doc["appVersion"].as_str().unwrap_or_default().chars().take(64).collect(), folder: folder.into(), ..Default::default() };
     if let Some(path) = doc["builds"][platform()].as_str().filter(|p| !p.is_empty()) {
-        // Within its folder only: no absolute paths, no way out.
-        let p = Path::new(path);
-        if p.is_absolute() || path.starts_with('~') || path.starts_with('\\') || p.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-            return Err("an app's build is a path within its folder".into());
-        }
-        m.executable = Some(folder.join(p));
+        m.executable = Some(inside(folder, path).ok_or("an app's build is a path within its folder")?);
     }
     let list = |key: &str| doc[key].as_array().map_or(&[][..], Vec::as_slice);
     if list("offers").len() > MAX_LIST || list("asks").len() > MAX_LIST || list("permissions").len() > MAX_LIST {
@@ -177,6 +199,8 @@ pub fn read(folder: &Path) -> Result<Manifest, String> {
     }
     m.asks = list("asks").iter().filter_map(Value::as_str).filter(|a| named(a)).map(String::from).collect();
     m.permissions = list("permissions").iter().filter_map(Value::as_str).filter(|p| named(p)).map(String::from).collect();
+    m.icon = doc["icon"].as_str().filter(|p| !p.is_empty()).and_then(|p| inside(folder, p));
+    m.surfaces = list("surfaces").iter().filter_map(Value::as_str).filter(|s| named(s)).take(MAX_LIST).map(String::from).collect();
     m.reserve = doc["memory"]["reserve"].as_u64().unwrap_or(0);
     m.maximum = doc["memory"]["max"].as_u64().unwrap_or(0);
     Ok(m)
@@ -232,9 +256,9 @@ fn older(a: &str, b: &str) -> bool {
 /// packages carry one app, the newest version any of them names is the app (another package naming an older one takes
 /// nothing from an update), with that record's grants, never what its app.json asks (an update asking for more is
 /// refused at install until the person confirms); it is on trial while another complete version is kept. A version no
-/// record names is not an app; one whose app.json names another ID or version than its record is left out and said on
-/// stderr.
-pub fn installed(data: &Path) -> Vec<Manifest> {
+/// record names is not an app; one that is damaged (cut short, its app.json unreadable or naming another ID or version
+/// than its record) is a fault.
+pub fn installed(data: &Path) -> (Vec<Manifest>, Vec<Fault>) {
     let file = data.join("packages.json");
     let doc = std::fs::metadata(&file).ok().filter(|m| m.len() <= 16 << 20).and_then(|_| std::fs::read_to_string(&file).ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
     // Each app's newest recorded version and its grants, by ID.
@@ -249,32 +273,43 @@ pub fn installed(data: &Path) -> Vec<Manifest> {
     }
     let store = data.join("Apps");
     let mut out: Vec<Manifest> = Vec::new();
+    let mut faults: Vec<Fault> = Vec::new();
     for (id, (version, granted)) in newest {
         let record = store.join(format!("{id}@{version}")).join("installed.json");
-        if !record.is_file() || out.iter().any(|o| o.id.eq_ignore_ascii_case(&id)) {
+        if out.iter().any(|o| o.id.eq_ignore_ascii_case(&id)) {
             continue;
         }
-        let status = std::fs::metadata(&record)
+        let said = std::fs::metadata(&record)
             .ok()
             .filter(|m| m.is_file() && m.len() <= 64 * 1024)
             .and_then(|_| std::fs::read_to_string(&record).ok())
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|d| d["status"].as_str().filter(|s| matches!(*s, "trusted" | "unknown" | "unsigned")).map(String::from))
             .unwrap_or_default();
+        let status = said["status"].as_str().filter(|s| matches!(*s, "trusted" | "unknown" | "unsigned")).unwrap_or_default().to_string();
         let folder = store.join(format!("{id}@{version}")).join(platform());
         // Another complete version of it kept: this one has not started once yet.
         let trial = std::fs::read_dir(&store).into_iter().flatten().filter_map(Result::ok).any(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             name.rsplit_once('@').is_some_and(|(i, v)| i == id && v != version) && e.path().join("installed.json").is_file()
         });
-        match read(&folder) {
-            Ok(m) if m.id != id || m.version != version => eprintln!("oscairn-ui: the app in {} is not {id} {version}", folder.display()),
-            Ok(m) => out.push(Manifest { trial, permissions: granted, signer_status: status, ..m }),
-            Err(e) => eprintln!("oscairn-ui: the app in {}: {e}", folder.display()),
-        }
+        let why = match read(&folder) {
+            _ if !record.is_file() => "Its package is not complete.".to_string(),
+            Ok(m) if m.id != id || m.version != version => format!("Its package holds another app than {id} {version}."),
+            Ok(m) => {
+                out.push(Manifest { trial, permissions: granted, signer_status: status, ..m });
+                continue;
+            }
+            // Not `read`'s own words, which name folders: those are for the log.
+            Err(e) => {
+                eprintln!("oscairn-ui: the app in {}: {e}", folder.display());
+                "Its package is damaged.".into()
+            }
+        };
+        let name = said["name"].as_str().filter(|n| !n.trim().is_empty()).map_or(id.clone(), |n| n.chars().take(64).collect());
+        faults.push(Fault { id, name, why });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    out
+    (out, faults)
 }
 
 /// Where apps are looked for: `OSCAIRN_APPS` when set (tests, a developer's folder), else `Apps/` beside this program,
@@ -321,6 +356,8 @@ pub enum Answerer {
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
     pub apps: Vec<Manifest>,
+    /// The installed apps whose package is damaged.
+    pub faults: Vec<Fault>,
     /// The choice per action, by app ID.
     pub defaults: BTreeMap<String, String>,
     /// Where the choices are kept (`apps.json` in the configuration folder); None: not kept.
@@ -340,16 +377,18 @@ impl Registry {
                 }
             }
         }
-        Registry { apps: apps.map(find).unwrap_or_default(), defaults, file }
+        Registry { apps: apps.map(find).unwrap_or_default(), faults: vec![], defaults, file }
     }
 
     /// With the apps installed in the data folder `data` (see `installed`): one installed under an ID found in the
     /// folder too (an update of a built-in app) is the one kept.
     pub fn with_installed(mut self, data: Option<&Path>) -> Registry {
-        let mut apps = data.map(installed).unwrap_or_default();
+        let (mut apps, faults) = data.map(installed).unwrap_or_default();
         apps.extend(self.apps.into_iter().filter(|m| !apps.iter().any(|i| i.id.eq_ignore_ascii_case(&m.id))).collect::<Vec<_>>());
         apps.sort_by(|a, b| a.id.cmp(&b.id));
         self.apps = apps;
+        // One found in the folder too still opens, from there.
+        self.faults = faults.into_iter().filter(|f| self.app(&f.id).is_none()).collect();
         self
     }
 
@@ -445,6 +484,17 @@ mod tests {
             "permissions": ["play", "library"], "memory": {"reserve": 40, "max": 120}})
     }
 
+    #[test]
+    fn an_icon_is_a_file_of_the_apps_own_folder() {
+        let root = temp("icon-place");
+        for (icon, own) in [("icon.svg", true), ("art/icon.svg", true), ("../icon.svg", false), ("/etc/icon.svg", false), ("~/icon.svg", false), ("", false)] {
+            let mut m = setlist_app("com.example.gig", "Gig");
+            m["icon"] = json!(icon);
+            let dir = app(&root, "gig", m);
+            assert_eq!(read(&dir).unwrap().icon, own.then(|| dir.join(icon)), "{icon}");
+        }
+    }
+
     /// The apps the engine installed, as its package records name them (`packages.json`), each from its version's
     /// folder in the store (`Apps/<id>@<version>/<platform>/`, complete once `installed.json` is there): its grants are
     /// the record's, never its app.json's; on trial while an earlier version is kept; it takes the place of a built-in
@@ -468,16 +518,16 @@ mod tests {
             std::fs::write(root.join("packages.json"), doc.to_string()).unwrap();
         };
         version("com.example.gig", "1.9.0", true);
-        assert!(installed(&root).is_empty(), "no record names it");
+        assert!(installed(&root).0.is_empty(), "no record names it");
         record(&[("com.example.gig", "1.9.0")]);
-        assert_eq!(installed(&root).iter().map(|m| (m.version.as_str(), m.trial)).collect::<Vec<_>>(), [("1.9.0", false)]);
+        assert_eq!(installed(&root).0.iter().map(|m| (m.version.as_str(), m.trial)).collect::<Vec<_>>(), [("1.9.0", false)]);
         version("com.example.gig", "1.10.0", true);
         version("com.example.gig", "2.0.0", false); // cut short: no installed.json
         version("com.example.unrecorded", "1.0.0", true);
         app(&store.join("com.example.liar@1.0.0"), &platform(), setlist_app("com.example.other", "Liar"));
         std::fs::write(store.join("com.example.liar@1.0.0/installed.json"), "{}").unwrap();
         record(&[("com.example.gig", "1.10.0"), ("com.example.liar", "1.0.0")]);
-        let found = installed(&root);
+        let (found, _) = installed(&root);
         assert_eq!(found.iter().map(|m| (m.id.as_str(), m.version.as_str(), m.trial)).collect::<Vec<_>>(), [("com.example.gig", "1.10.0", true)]);
         assert_eq!(found[0].folder, store.join("com.example.gig@1.10.0").join(platform()));
         assert_eq!(found[0].permissions, ["library"], "the record's grants, not what its app.json asks");
@@ -485,9 +535,9 @@ mod tests {
         assert_eq!(marked_name(&found[0].name, &found[0].signer_status), "Gig", "a legacy record is not marked unknown or unsigned");
         // Two packages carrying the app, the one naming the older version first: the newest named is the app.
         record(&[("com.example.gig", "1.9.0"), ("com.example.gig", "1.10.0")]);
-        assert_eq!(installed(&root).iter().map(|m| (m.version.as_str(), m.trial)).collect::<Vec<_>>(), [("1.10.0", true)], "the newest any record names");
+        assert_eq!(installed(&root).0.iter().map(|m| (m.version.as_str(), m.trial)).collect::<Vec<_>>(), [("1.10.0", true)], "the newest any record names");
         record(&[("com.example.gig", "2.0.0")]);
-        assert!(installed(&root).is_empty(), "a record naming a version cut short names no app");
+        assert!(installed(&root).0.is_empty(), "a record naming a version cut short names no app");
         record(&[("com.example.gig", "1.10.0")]);
         // Beside the built-in folder: the installed one is the app of its ID.
         let builtin = root.join("builtin");
@@ -515,7 +565,7 @@ mod tests {
         }
         let doc = json!({"format": "oscairn.packages", "version": 2, "packages": [{"id": "p", "kind": "package", "parts": parts}]});
         std::fs::write(root.join("packages.json"), doc.to_string()).unwrap();
-        let found = installed(&root);
+        let (found, _) = installed(&root);
         assert_eq!(
             found.iter().map(|m| (m.id.as_str(), m.signer_status.as_str(), marked_name(&m.name, &m.signer_status))).collect::<Vec<_>>(),
             [

@@ -42,6 +42,7 @@ pub(super) struct Model {
     momentary: Vec<String>,
     poly_aftertouch: bool,
     controls: bool,
+    play: super::assignments::PlayView,
     pub(super) nodes: BTreeMap<u32, (String, Hosted)>,
     pub(super) disabled: BTreeSet<u32>,
     off_modes: BTreeMap<u32, OffMode>,
@@ -157,6 +158,7 @@ impl Session {
             momentary: self.physical.momentary.clone(),
             poly_aftertouch: self.poly_aftertouch(),
             controls: self.input_controls(),
+            play: self.physical.play.clone(),
             nodes,
             disabled: self.disabled.clone(),
             off_modes: self.off_modes.clone(),
@@ -190,7 +192,8 @@ impl Session {
             && same_nodes(&b.nodes, &now.nodes)
             && b.disabled == now.disabled
             && b.off_modes == now.off_modes
-            && b.item_choices == now.item_choices;
+            && b.item_choices == now.item_choices
+            && b.play == now.play;
         if !same {
             let (label, key) = summarize(&b, &now);
             let mut step = Step::new(label, key);
@@ -629,6 +632,7 @@ impl Session {
         }
         self.set_poly_aftertouch(to.poly_aftertouch);
         self.set_input_controls(to.controls);
+        self.physical.play.clone_from(&to.play);
         if from.mappings != to.mappings {
             for m in self.graph.mappings() {
                 self.graph.unmap_param_target(m.source, m.lane);
@@ -815,6 +819,9 @@ fn summarize(a: &Model, b: &Model) -> (String, String) {
     }
     if a.controls != b.controls {
         return plain(if a.controls { "Controls off" } else { "Controls on" }.to_owned());
+    }
+    if a.play != b.play {
+        return plain("Play view".to_owned());
     }
     plain("Parameter mapping".to_owned())
 }

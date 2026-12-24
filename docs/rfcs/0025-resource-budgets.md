@@ -1,6 +1,6 @@
 # RFC 0025: Resource budgets: knowing before loading whether it fits
 
-Status: in progress, 2026-11-09: steps 1–8 built, 9 and 10 in part ([status](#status));
+Status: in progress, 2026-12-22: steps 1–8 built, 9 to 11 in part ([status](#status));
 the memory classes' design is [below](#memory-reserved-committed-and-opportunistic). Required for
 every product Oscairn runs on. Builds on the
 voice budget ([RFC 0018](0018-voice-budget-and-stealing.md)), device profiles
@@ -31,11 +31,13 @@ Checked when built and tested; the sections below say how.
       entries prepared further ahead; on demand and on pressure (PSI; macOS memory pressure)
       (built: instances kept warm, a next entry prepared to cut, let go on demand and on Linux PSI, then a committed one under pressure, and macOS's pressure notifications read, not exercised by a test; not: entries further ahead) (#176)
 - [ ] 10. Linux: cgroups for the engine, workers and apps, locked memory, the out-of-memory order
-      (built: a cgroup per worker with `memory.max` from its declaration and no swap, the engine in its own, locking and scores
-      for the engine and workers; not: the engine's `memory.min`, apps' cgroups, opportunistic workers first, the image's wiring) (#178)
+      (built: a cgroup per worker, for the engine with `memory.min` at what it holds, per app and for the shell; locking; the
+      out-of-memory order, workers of opportunistic plugins first; the image's session makes the subtrees.
+      Not: zram (RFC 0028), `memory.events` polled, a score of its own for the app in front, which no app process is yet) (#178)
 - [ ] 11. Tested: memory filled, apps launched up to the floor and a committed Performance
       loaded, with no out-of-memory kill, no running app starved and a launch past the floor
       refused with the reason (QEMU at 4 GiB, then the target) (#180)
+      (passed with real cgroups on Linux and in the QEMU image at 4 GiB, 2026-12-22; not yet run on the target)
 
 ## Problem
 
@@ -118,6 +120,11 @@ voices. Now:
   priced at the plugin's word alone came in up to 3.5 MB low over 8 parts. Never more than an
   instance of its own as measured, never less than the declaration (`control-multi-sampler-load`,
   with a fixture that under-declares).
+- **A saved shared instance split as it opens** (#12): each further part counts its own instance
+  and, beside it, what its sound adds to the first one, which holds every sound until the others
+  have theirs (`control-multi-sampler-load`). It is counted for the whole Performance, though the
+  second copy goes once it is open. Where that does not fit, it opens shared, as for any
+  Performance too large apart.
 - **An instance whose parts only ever loaded together** (2026-11-16) is measured as it held them: a
   shared instance's memory is kept with the fewest sounds it was seen holding (`sounds` in
   `measurements.json`; 1 for a plugin playing alone, which it replaces), so a Performance whose
@@ -412,8 +419,13 @@ of memory (the RFC's illustrative figure; the margins per level are open), the a
 apps at its own apps' figures (illustrative, not measured, until manifests, step 8). No built-in
 profile gives them yet, so nothing changes on the desktop or the built-in devices. **What is
 enforced:** opening, adding and preparing Performances against the committed share, and an app
-launch asked through `launchApp`. Oscairn's own apps' placeholder reservations
-(`Profile::appMemory`, until their manifests declare them):
+launch asked through `launchApp`.
+
+**Since 2026-12-22 (#12)** an app reserves memory only where it can run as a process of its own, at
+its manifest's figure. The UI's own apps (Performance, Library, Setlist, Recordings, Settings) run
+inside the UI, which says its memory itself (`memory.shell`), so they reserve nothing, always
+available or not; the Groovebox is gone (#358). Before, each held a placeholder
+(`Profile::appMemory`, removed):
 
 | App | ID | Reservation |
 | --- | --- | --- |
@@ -461,10 +473,14 @@ Setlist that had died still held 60 MiB); one its host starts again at once, whi
 new connection before the process starts, keeps it (`control-local-stream`). The shell's own asking (Home, the Apps menu) uses the same figure,
 and the always-available set takes a process app's manifest reservation at start (not its
 measurement: the supervisor is made later). Oscairn's apps that still run inside the desktop
-app keep `Profile::appMemory`'s placeholders. `desktop-apps` runs the Setlist as a process
+app kept `Profile::appMemory`'s placeholders until 2026-12-22 (above). `desktop-apps` runs the Setlist as a process
 against a session with memory classes: refused on a 1 GiB device with the reason and nothing
 reserved; admitted on 2 GiB holding exactly 60 MiB; leaking 100 MB, measured at 118 MiB and
 kept in the data folder; closed, nothing reserved; started again, reserving the 118 MiB.
+
+The Rust UI's apps host does the same since 2026-12-22 (#818, `ui/src/apps/host.rs`): the reservation, the measuring and
+`app-memory.json` as above, and **Let the next song go** as a question the dial reaches, put when no other question, menu or
+keyboard is over the screen. Not letting it go cancels what was asked of the app.
 
 **Linux** (step 10 in part, 2026-11-01; Linux only, guarded): with `OSCAIRN_CGROUP` naming a
 delegated cgroup v2 subtree, the engine moves itself into `engine/` at its first worker and puts
@@ -514,17 +530,40 @@ and every worker call `mlockall(MCL_CURRENT | MCL_FUTURE)` at start (`MCL_FUTURE
 an unlimited `RLIMIT_MEMLOCK`; see "Locking") and set `oom_score_adj`:
 the engine -999, a worker 300; what cannot be done (no `CAP_SYS_RESOURCE` to lower a score, too
 low an `RLIMIT_MEMLOCK`) is printed, not fatal. With memory classes, the session arms a PSI
-trigger ("some 100 ms in 1 s", or 2 s windows when refused) on the subtree's `memory.pressure`,
-else `/proc/pressure/memory`, polled at each service; each firing lets go of one more item
+trigger ("some 100 ms in 1 s", or 2 s windows when refused) on `/proc/pressure/memory` (until
+2026-12-22 the subtree's `memory.pressure`, which on an image does not hold the apps), polled at each service; each firing lets go of one more item
 (`memoryPressure`). **macOS** (step 9, 2026-11-09): with memory classes, a dispatch source on
 the system's warning and critical memory pressure (`DISPATCH_SOURCE_TYPE_MEMORYPRESSURE`) counts
 firings on a dispatch queue, never the audio thread; the next service lets go of one item a
 firing. It builds and arms, but no test fires it: `memory_pressure -S` needs root
 (`kern.memorypressure_manual_trigger`: not permitted), and filling a 64 GB Mac to reach a real
-warning was not done, so whether the engine receives it is unverified. Not built: the engine cgroup's `memory.min`, polling `memory.events`, apps'
-cgroups (apps are in-process), +1000 for workers holding only opportunistic plugins, zram, and
-the image making the subtree (RFC 0028's design note; `oscairn-session` raises
-`RLIMIT_MEMLOCK`, below).
+warning was not done, so whether the engine receives it is unverified. Not built: polling `memory.events`, and zram.
+
+**The rest of Linux** (step 10, 2026-12-22):
+- **The engine** moves into `engine/` as it starts, not at its first worker (memory stays charged where it was first
+  touched), with no swap. Once a second its `memory.min` follows its resident memory: its base and the committed memory in
+  its own process. Committed memory in workers is in their cgroups, not the engine's: counting it here would protect the
+  sample files the engine read by as much.
+- **The out-of-memory order,** at `instrument` and above: once a second, and at the first service after a Performance
+  opened, each worker holding only opportunistic plugins (kept warm, a further entry prepared, a next entry that will cut) gets
+  +1000, and 300 again once one of its plugins is committed. A voice pool's workers past its first stay at 300. An app's process
+  starts at 800 and what it starts inherits it; the shell stays at 0.
+- **The shell** (`oscairn-ui`) moves into `shell/` as it starts and sets `memory.low` to what it reports in `memory.shell`;
+  the apps' cgroups are [RFC 0022](0022-apps-and-requests.md)'s.
+- **A parent's protection:** `memory.min` holds only as far as every parent's does. An app's cgroup under parents left at 0
+  lost 48 of its 64 MiB to a reclaim, and none with the parents at `max`. So whoever makes the subtree sets its root's
+  `memory.min` (and `memory.low`) to `max`, and the UI sets `apps/`'s.
+- **On an image** `oscairn-session` makes two subtrees, not one, since a cpuset partition holds everything under it:
+  `oscairn-audio`, the audio cores' partition, for the engine and its workers, and `oscairn` for the shell and the apps. Each
+  process gets its own in `OSCAIRN_CGROUP`.
+
+**Filled, launched to the floor** (step 11, 2026-12-22): `engine-memory-floor` (`hosts/engine/tests/memory_floor.py`) runs the
+engine with a 768 MiB budget: setlist entries prepared until no more fit, apps launched that each take their whole
+reservation until the next is refused with the reason, an always-available app opened past that, and a Performance of about
+the floor's size loaded beside them all. With `OSCAIRN_CGROUP` a cgroup of the device's size, without swap, holds it
+all and a flood of file pages; no process may be killed, and `memory.min` and the scores are read back. Without
+one (macOS, an unprivileged run) the kernel's part is skipped and says so. `os/scripts/memory-floor-qemu.py` runs
+it in the QEMU image at 4 GiB with five times the sizes: five apps of 320 MiB admitted, the sixth refused, nothing killed.
 
 Checked in the `oscairn-ports-linux:local` container (Debian 13, arm64, Docker Desktop's Linux
 VM, kernel 6.10, `--privileged`), not on the QEMU image or hardware: `control-plugin-failures`
@@ -856,13 +895,15 @@ creates one cgroup v2 subtree, delegates it to the engine, and the engine manage
 | `apps/<app>` | `memory.min` = its reservation while it runs; `memory.max` = its declared maximum; swap to zram allowed |
 | `shell` | `memory.low` = its share |
 
+(On an image, two subtrees: the audio cores' partition for the first two, another for the rest; see [Status](#status).)
+
 - **Out-of-memory order** (`oom_score_adj`): if it ever comes to the kernel's killer, the order
   matches the eviction order. First workers that hold only opportunistic plugins (+1000: a
   slower switch), then background apps, the app in front, workers of committed plugins (RFC 0010
   restarts them), the shell (the watchdog restarts it, sound goes on), and the engine last
   (-999, not -1000). The engine stays killable in case it is the leak; the watchdog then
   restarts it (RFC 0027).
-- **Pressure:** the engine sets PSI triggers on its subtree's `memory.pressure` (for example
+- **Pressure:** the engine sets PSI triggers on the system's memory pressure (for example
   "some 100 ms in 1 s") and polls `memory.events` for `high`. Either evicts one more
   opportunistic item. They catch an app growing past its reservation into free memory.
 - **Apps run in-process today** (RFC 0022 step 1: the Library, Setlist and Groovebox are inside

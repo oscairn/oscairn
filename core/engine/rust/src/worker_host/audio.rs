@@ -11,7 +11,7 @@ use crate::worker::sys;
 use clap_sys::events::*;
 use oscairn_clap_host::event::{Event, SysexPool, BEAT_SPACE, HARMONY_SPACE};
 use oscairn_clap_sys::oscairn_voice_budget_note_t;
-use std::sync::atomic::{fence, AtomicU64, Ordering::*};
+use std::sync::atomic::{fence, Ordering::*};
 
 const MAX_EVENTS: u32 = crate::bindings::OSCAIRN_WORKER_MAX_EVENTS;
 const MAX_OUTPUT_EVENTS: u32 = crate::bindings::OSCAIRN_WORKER_MAX_OUTPUT_EVENTS;
@@ -121,10 +121,6 @@ pub(crate) struct Audio {
     last_cpu_ns: i64,
     pub sequence: u32,
     timed: u32,
-    consecutive_misses: u32,
-    starts_seen: u32,
-    grace_left: u32,
-    no_grace: bool,
     // The block start handed over, for finish.
     started_outputs: *const *mut f32,
     started_channels: u32,
@@ -231,10 +227,6 @@ impl Audio {
             last_cpu_ns: 0,
             sequence: 0,
             timed: 0,
-            consecutive_misses: 0,
-            starts_seen: u32::MAX,
-            grace_left: 0,
-            no_grace: false,
             started_outputs: std::ptr::null(),
             started_channels: 0,
             started_frames: 0,
@@ -388,10 +380,6 @@ impl Node {
             // SAFETY: as time.
             unsafe { count(self.timing.load(Relaxed), which, n) };
         }
-    }
-    fn starts(&self) -> u32 {
-        // SAFETY: as time.
-        calls().and_then(|c| c.starts).map_or(0, |starts| unsafe { starts(self.timing.load(Relaxed)) })
     }
     fn warm_up(&self) {
         if let Some(warm_up) = calls().and_then(|c| c.warm_up) {
@@ -846,25 +834,11 @@ impl Node {
             a.generation = g;
             a.fade_frames = (p.rate() * 0.01) as u32;
             a.faded = 0;
-            a.consecutive_misses = 0;
             a.limits_waiting = self.voice_budget;
             a.timed = a.sequence;
             a.abandoned = false;
             self.warm_up();
-            a.no_grace = !p.restart_grace.load(SeqCst);
             a.replay = true;
-        }
-        // Loaded, restarted, or taken over by a Performance being opened (each a warmUp): its first two seconds' late blocks
-        // are its start's, silenced as any, but none counts toward "too slow". A hang is still a hang. Only the first
-        // restart within a minute has it, so a plugin too slow in itself is given up in about 5 s.
-        let n = self.starts();
-        if n != a.starts_seen {
-            a.starts_seen = n;
-            a.grace_left = if a.no_grace { 0 } else { (2.0 * p.rate() / f64::from(frames.max(1))) as u32 };
-            a.no_grace = false;
-            a.consecutive_misses = 0;
-        } else if a.grace_left != 0 {
-            a.grace_left -= 1;
         }
         // While the deferred recovery record is saved (record_asleep), nothing is handed; the events are carried, so the note
         // comes after the save.
@@ -1095,8 +1069,7 @@ impl Node {
             woke
         };
         let done = ready || spun || (sleep() && s.done.load(Acquire) == sequence);
-        // Late by the clock counts toward "too slow" even when the wait itself woke late; a block done before the caller came
-        // for it was not late.
+        // Late by the clock even when the wait itself woke late; a block done before the caller came for it was not late.
         let seen = if ready { checked } else { sys::steady_ns() };
         self.time(ROUND_TRIP, seen - sent, seen, 0);
         self.time(COLLECT, checked - sent, seen, 0);
@@ -1105,11 +1078,13 @@ impl Node {
         }
         match block_outcome(ready, done, seen - sent, budget) {
             BlockOutcome::Silent => {
-                self.missed_block(&self.silent);
+                self.silent.fetch_add(1, Relaxed);
                 return silence(a);
             }
-            BlockOutcome::Late => self.missed_block(&self.late),
-            BlockOutcome::OnTime => a.consecutive_misses = 0,
+            BlockOutcome::Late => {
+                self.late.fetch_add(1, Relaxed);
+            }
+            BlockOutcome::OnTime => {}
         }
         for c in 0..no {
             // SAFETY: the started outputs, no of them, each frames long.
@@ -1557,18 +1532,6 @@ impl Node {
         s.voiceLimit = a.voice_limit;
         s.voiceContextCount = n as u32;
         true
-    }
-    /// A block that ran out of budget, late or silent. Only these count toward "too slow"; a block the worker never finishes
-    /// is a hang, which the supervisor detects.
-    fn missed_block(&self, count: &AtomicU64) {
-        let a = self.audio();
-        count.fetch_add(1, Relaxed);
-        if a.grace_left == 0 {
-            a.consecutive_misses += 1;
-            if a.consecutive_misses >= self.process().miss_limit.load(Relaxed) {
-                self.too_slow.store(true, Release);
-            }
-        }
     }
 
     // ---- What a restart replays ----

@@ -20,7 +20,7 @@ pub mod wire;
 
 use crate::bindings::{oscairn_voice_budget_context_t, oscairn_worker_doorbell as Doorbell, oscairn_worker_fused as Fused, oscairn_worker_shared as Shared};
 use oscairn_clap_host::event::{Event, SysexPool, SYSEX_BLOCK};
-use oscairn_clap_host::{Failure, Instance, Parameter, Port};
+use oscairn_clap_host::{Editor, Failure, Instance, Parameter, Port};
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{fence, AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
@@ -39,6 +39,8 @@ const MAX_LEAST: u32 = oscairn_clap_sys::OSCAIRN_VOICE_BUDGET_LEAST;
 const MAX_NODES: usize = 256;
 /// plugin_host.h's threadStack (512 KiB): a thread of the engine's or the worker's off the audio path, as Rust sets its own size.
 pub(crate) const THREAD_STACK: usize = 512 << 10;
+/// RFC 0025: a worker's oom_score_adj, that of one with a committed plugin (worker_host's order_memory raises the others').
+pub(crate) const OOM_SCORE: i32 = 300;
 const NONE: u32 = u32::MAX;
 const _: () = assert!(size_of::<crate::event::Event>() == size_of::<Event>() && align_of::<crate::event::Event>() == align_of::<Event>());
 const _: () = assert!(size_of::<crate::notes::VoiceNote>() == size_of::<oscairn_clap_sys::oscairn_voice_budget_note_t>());
@@ -879,6 +881,20 @@ fn put_parameters(w: &mut Writer, params: &[Parameter]) -> Result<(), Failure> {
     }
     Ok(())
 }
+/// The editor a plugin declares (oscairn.ui draft 6), the last part of a message: nothing for one that declares none.
+fn put_editor(w: &mut Writer, editor: &Editor) {
+    if *editor == Editor::default() {
+        return;
+    }
+    w.u32(editor.tabs.len() as u32);
+    for (id, parent, name) in &editor.tabs {
+        w.u32(*id).u32(*parent).str(name.as_bytes());
+    }
+    w.u32(editor.params.len() as u32);
+    for (id, tab, icons) in &editor.params {
+        w.u32(*id).u32(*tab).str(icons);
+    }
+}
 fn describe<const H: u8>(w: &mut Writer, host: &Instance) -> Result<(), Failure> {
     host.descriptor(|d| {
         for s in [&d.path, &d.id, &d.name, &d.vendor, &d.version, &d.description] {
@@ -923,6 +939,7 @@ fn describe<const H: u8>(w: &mut Writer, host: &Instance) -> Result<(), Failure>
     w.u8(u8::from(host.voice_budget())).u8(u8::from(host.honors_volume()));
     w.u8(u8::from(host.takes_sysex())).u8(u8::from(host.emits_sysex()));
     w.u8(host.wants_events() as u8);
+    host.descriptor(|d| put_editor(w, &d.editor));
     Ok(())
 }
 fn channels(host: &Instance, input: bool) -> u32 {
@@ -1205,6 +1222,7 @@ impl<const H: u8> Worker<H> {
                 w.u8(u8::from(revision != n.revision.get()));
                 if revision != n.revision.get() {
                     host.parameters(|p| put_parameters(&mut w, p))?;
+                    host.descriptor(|d| put_editor(&mut w, &d.editor));
                 }
                 n.reread.set(reread);
                 n.revision.set(revision);
@@ -1637,7 +1655,7 @@ unsafe fn main<const H: u8>(argc: c_int, argv: *const *const c_char, sanitized: 
     let _ = sanitized;
     sys::disable_transparent_huge_pages("oscairn-plugin-worker"); // before the memory is locked or allocated
                                                                   // RFC 0025: locked at instrument and above; a committed plugin's worker after the apps in the out-of-memory order.
-    let missed = sys::apply_memory_policy(300);
+    let missed = sys::apply_memory_policy(OOM_SCORE);
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
         eprintln!("oscairn-plugin-worker: {missed}");
     }

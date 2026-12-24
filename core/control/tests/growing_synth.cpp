@@ -5,6 +5,7 @@
 // one context's bytes as context_bytes, the state's other sounds in shared_bytes (RFC 0025).
 // With OSCAIRN_GROWING_SYNTH_EXTRA_MB, each sound prepared after activation holds that much more
 // than it declares, a plugin the worker's limit must still stop.
+// OSCAIRN_GROWING_SYNTH_MB, when it is built, is another size than 16 (os/scripts/memory-floor-qemu.py).
 #define clap_entry basic_synth_entry
 #include "../../../plugins/basic-synth/basic_synth.cpp"
 #undef clap_entry
@@ -12,10 +13,13 @@
 #include <map>
 #include <memory>
 #include <vector>
+#ifndef OSCAIRN_GROWING_SYNTH_MB
+#define OSCAIRN_GROWING_SYNTH_MB 16
+#endif
 
 namespace
 {
-    constexpr size_t mib = size_t(1) << 20, contextMib = 16;
+    constexpr size_t mib = size_t(1) << 20, contextMib = OSCAIRN_GROWING_SYNTH_MB;
     struct Held { std::array<std::vector<char>, Synth::contextCapacity> blocks; bool active = false; };
     std::map<const clap_plugin_t*, Held> held; // main thread
 

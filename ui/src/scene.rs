@@ -3,14 +3,16 @@
 //! `sceneEditMenu`), as a list on the Part screen's component: Store (capture the whole state into the
 //! scene again, `scenes.store`), Rename (`scenes.name`, the name asked on the keyboard), its scope, the
 //! kinds of state selecting it applies, each switched on or off (`scenes.scope`), and its transition: the
-//! glide time, the curve and when it launches while playing (`scenes.transition`). The JUCE menu has no
+//! glide time, the curve and when it launches while playing (`scenes.transition`); and "Parameters left alone", the
+//! list of what no scene recalls (aside.rs, `scenes.untouched`). The JUCE menu has no
 //! remove: neither does this (the engine has `scenes.remove`; nothing in the JUCE app calls it).
 //! Without touch: the left knob or the dial moves the cursor, a press does a row or starts changing
 //! its value, the dial then steps it, Cancel ends the change, drops the cursor, then goes back.
 //! The edits are sent as the JUCE menu sends them, with no `graph.commit` (the engine does not stage them).
 
+use crate::aside::{Act, Aside, Level};
 use crate::browser::{Browser, Nav};
-use crate::nav::Action;
+use crate::nav::{Action, Cursor};
 use crate::{InfoLine, SettingData, Shell};
 use serde_json::{json, Value};
 
@@ -18,6 +20,8 @@ use serde_json::{json, Value};
 pub enum Request {
     /// Any edit: its refusal is said.
     Edit,
+    /// params.list of a plugin, for the parameters left alone.
+    List(u64),
 }
 
 pub type Out = (Request, &'static str, Value);
@@ -64,12 +68,13 @@ enum Row {
     Store,
     Name,
     Scope(usize),
+    Aside,
     Glide,
     Curve,
     Launch,
 }
 
-const ROWS: [Row; 11] = [Row::Store, Row::Name, Row::Scope(0), Row::Scope(1), Row::Scope(2), Row::Scope(3), Row::Scope(4), Row::Scope(5), Row::Glide, Row::Curve, Row::Launch];
+const ROWS: [Row; 12] = [Row::Store, Row::Name, Row::Scope(0), Row::Scope(1), Row::Scope(2), Row::Scope(3), Row::Aside, Row::Scope(4), Row::Scope(5), Row::Glide, Row::Curve, Row::Launch];
 
 /// The scene's own words from graph.get.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -109,12 +114,25 @@ pub struct Screen {
     /// Edits sent and not yet answered: a graph read meanwhile may be from before them, so the scene
     /// keeps what it shows (what was sent) until the read after the last answer.
     unanswered: usize,
+    aside: Aside,
+    /// The parameters left alone are shown instead of the setup.
+    shows: Option<Shows>,
+    /// The setup's cursor while they are.
+    setup_cursor: Cursor,
     pub out: Vec<Out>,
+}
+
+/// Where the list of the parameters left alone is: `root` its first level, where Back leaves it, and the cursors of the
+/// levels above.
+struct Shows {
+    root: Level,
+    level: Level,
+    above: Vec<(Level, Cursor)>,
 }
 
 impl Screen {
     pub fn new(ui: &Shell) -> Screen {
-        Screen { b: Browser::new(ui), id: 0, scene: None, asking: false, unanswered: 0, out: vec![] }
+        Screen { b: Browser::new(ui), id: 0, scene: None, asking: false, unanswered: 0, aside: Aside::default(), shows: None, setup_cursor: Cursor::new(0, 1), out: vec![] }
     }
 
     pub fn at_top(&self) -> bool {
@@ -127,16 +145,57 @@ impl Screen {
         self.scene = None;
         self.asking = false;
         self.unanswered = 0;
+        self.shows = None;
+        self.aside.forget();
         self.b.reset();
         self.b.say("");
     }
 
+    /// Opened at the parameters of the plugin `node` that scenes leave alone (the chain's "Scene controls...").
+    pub fn open_plugin(&mut self, node: u64, graph: &Value) {
+        self.open(0);
+        self.shows = Some(Shows { root: Level::Plugin(node), level: Level::Plugin(node), above: vec![] });
+        self.graph(graph);
+    }
+
+    /// The bar's path.
+    pub fn path(&self) -> Vec<String> {
+        let mut path: Vec<String> = self.scene.iter().map(|s| s.name.clone()).collect();
+        match &self.shows {
+            Some(s) => {
+                path.push("Parameters left alone".into());
+                path.extend(self.aside.path(&s.level));
+            }
+            None => path.push("Scene setup".into()),
+        }
+        path
+    }
+
     pub fn graph(&mut self, graph: &Value) {
-        if self.unanswered > 0 && self.scene.is_some() {
+        if self.unanswered > 0 && (self.scene.is_some() || self.shows.is_some()) {
             return;
         }
+        self.aside.graph(graph);
         self.scene = graph["scenes"].as_array().and_then(|s| s.iter().find(|s| s["id"].as_u64() == Some(self.id))).map(read);
+        self.read_aside();
         self.show();
+    }
+
+    /// Asks for the next plugin's parameters the list needs, and leaves a level that is gone.
+    fn read_aside(&mut self) {
+        let Some(s) = self.shows.as_mut().filter(|_| self.b.active()) else { return };
+        if let Some(node) = self.aside.ask(&s.root) {
+            self.out.push((Request::List(node), "params.list", json!({"node": node})));
+        }
+        while !self.aside.has(&s.level) {
+            let Some((level, cursor)) = s.above.pop() else { break };
+            s.level = level;
+            self.b.cursor = cursor;
+        }
+    }
+
+    fn aside_rows(&self) -> Vec<(SettingData, Act)> {
+        self.shows.as_ref().filter(|s| self.aside.ready(&s.root)).map(|s| self.aside.rows(&s.level)).unwrap_or_default()
     }
 
     fn rows(&self) -> Vec<SettingData> {
@@ -147,6 +206,8 @@ impl Screen {
             let on = s.scope.iter().any(|k| k == kind);
             SettingData { switch: true, ..row(label, if on { "On" } else { "Off" }.into(), 1, on) }
         }));
+        let left = self.aside.untouched.len();
+        rows.insert(6, row("Parameters left alone", if left == 0 { "None ›".into() } else { format!("{left} ›") }, 3, false)); // Row::Aside, under the kind it narrows
         rows.push(row("Glide time", glide_text(s.glide), 0, false));
         rows.push(row("Curve", CURVES[s.curve].1.into(), 0, false));
         rows.push(row("While playing", LAUNCHES[s.launch].1.into(), 0, false));
@@ -172,6 +233,17 @@ impl Screen {
     }
 
     fn show(&mut self) {
+        if let Some(s) = &self.shows {
+            let mut info = self.aside.info(&s.root);
+            if self.scene.as_ref().is_some_and(|s| !s.scope.iter().any(|k| k == "parameters")) {
+                info.push(InfoLine { head: true, text: "This scene".into(), ..Default::default() });
+                info.push(InfoLine { text: "recalls no parameters: they are off in its setup".into(), ..Default::default() });
+            }
+            let title = self.aside.path(&s.level).pop().unwrap_or("Parameters left alone".into());
+            let noun = if s.level == Level::Plugins { "Plugins" } else { "Parameters" };
+            let rows = self.aside_rows().into_iter().map(|r| r.0).collect();
+            return self.b.show("Scenes", &title, noun, rows, info);
+        }
         let name = self.scene.as_ref().map(|s| s.name.clone()).unwrap_or_default();
         let (rows, info) = (self.rows(), self.info());
         self.b.show(&name, "Scene setup", "Settings", rows, info);
@@ -181,8 +253,16 @@ impl Screen {
     /// What the engine answered; true when the graph should be read again: after a refusal, and after
     /// every accepted edit, as no scenes.* request commits and so no graph.changed follows one.
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) -> bool {
-        self.unanswered = self.unanswered.saturating_sub(1);
+        if request == Request::Edit {
+            self.unanswered = self.unanswered.saturating_sub(1);
+        }
         match (request, result) {
+            (Request::List(node), result) => {
+                self.aside.listed(node, &result.unwrap_or_default());
+                self.read_aside();
+                self.show();
+                false
+            }
             (Request::Edit, Err(e)) if e.code != 0 => {
                 self.b.say(&crate::client::refusal(&e));
                 self.show();
@@ -252,9 +332,53 @@ impl Screen {
                     s.scope = scope.iter().map(|k| k.to_string()).collect(); // shown now; graph.get confirms
                 }
             }
+            Row::Aside => {
+                self.shows = Some(Shows { root: Level::Plugins, level: Level::Plugins, above: vec![] });
+                self.setup_cursor = self.b.cursor;
+                self.b.reset();
+                self.b.say("");
+                self.read_aside();
+            }
             Row::Curve if s.glide == 0 => self.b.say("The curve applies when there is a glide time"),
             Row::Glide | Row::Curve | Row::Launch => self.b.editing = true,
         }
+        Outcome::Stay
+    }
+
+    /// A press on a row of the parameters left alone: a level down, or a switch.
+    fn press_aside(&mut self, at: usize) {
+        let (Some((_, act)), Some(s)) = (self.aside_rows().into_iter().nth(at), self.shows.as_mut()) else { return };
+        match act {
+            Act::Nothing => {}
+            Act::Open(level) => {
+                s.above.push((std::mem::replace(&mut s.level, level), self.b.cursor));
+                self.b.reset();
+                self.b.say("");
+            }
+            Act::Switch(keys, name) => {
+                // A parameter taken back gets the value it has now in every scene (the engine's rule), so that is said.
+                self.b.say(&if self.aside.switch(&keys) { format!("{name}: left alone by every scene") } else { format!("{name}: recalled again, from its value now in every scene") });
+                let list = self.aside.request();
+                self.edit("scenes.untouched", list);
+            }
+        }
+    }
+
+    /// One step up: a level of the parameters left alone, then the setup, then off the screen.
+    pub fn back(&mut self) -> Outcome {
+        let Some(s) = self.shows.as_mut() else { return Outcome::Back };
+        self.b.say("");
+        if let Some((level, cursor)) = s.above.pop() {
+            s.level = level;
+            self.b.cursor = cursor;
+        } else if s.root == Level::Plugins {
+            self.shows = None;
+            self.b.reset();
+            self.b.cursor = self.setup_cursor;
+        } else {
+            return Outcome::Back;
+        }
+        self.show();
         Outcome::Stay
     }
 
@@ -280,6 +404,9 @@ impl Screen {
                 if self.b.editing {
                     self.b.editing = false;
                     Outcome::Stay
+                } else if self.shows.is_some() {
+                    self.press_aside(at);
+                    Outcome::Stay
                 } else {
                     self.press(at)
                 }
@@ -294,7 +421,7 @@ impl Screen {
                 self.b.scroll_info(by.signum());
                 Outcome::Stay
             }
-            Nav::Back => Outcome::Back,
+            Nav::Back => self.back(),
             Nav::None => Outcome::Stay,
         };
         self.show();
@@ -313,7 +440,7 @@ impl Screen {
 
     /// − or + on a value row.
     pub fn step_row(&mut self, row: i32, by: i32) {
-        if let Some(r) = self.row(self.b.index(row)) {
+        if let Some(r) = self.row(self.b.index(row)).filter(|_| self.shows.is_none()) {
             self.step(r, by as i64);
         }
         self.show();
@@ -336,6 +463,7 @@ impl Screen {
 
     pub fn shown(&mut self) {
         self.b.install();
+        self.read_aside();
         self.show();
     }
 }

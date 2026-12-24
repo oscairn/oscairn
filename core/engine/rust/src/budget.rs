@@ -323,7 +323,7 @@ const NO_GROUP: Group = Group { held: 0, low: i16::MAX, high: -1, cost: 0.0 };
 /// they are missed; others, the last block's cost of its plugins taking no notes; over, the last block
 /// measured past the limit; took and others_took, this block's so far; losses, its last eight blocks,
 /// a bit each set where a block on it or after it was lost, the latest lowest, and weight, the largest
-/// gain on the way from it to such a block in them.
+/// gain on the way from it to such a block in them; starting, what the notes struck in this block cost to start.
 #[derive(Clone, Copy, Default)]
 pub struct Lane {
     pub limit: f32,
@@ -332,6 +332,7 @@ pub struct Lane {
     pub over: bool,
     pub took: f32,
     pub others_took: f32,
+    pub starting: f32,
     pub losses: u8,
     pub weight: f32,
     pub hold: u8,   // blocks before the next note goes for its losses
@@ -391,6 +392,11 @@ pub struct Budget {
     pub marked: Vec<bool>,
     /// The entries holding a report (`heard`): with none, nothing reads one (a budget at rest asks no entry).
     pub listing: usize,
+    /// For the step being routed (Notes::route): what one of its notes costs to start, the notes started so far, and those
+    /// still to start in this block (counted only where they cost something to start).
+    pub start: f32,
+    pub started: u32,
+    pub ahead: u32,
 }
 /// A thread woken this share of its time late was held off its core: the device's time is short, not its own.
 const WAIT_SHARE: f32 = 0.25;
@@ -434,6 +440,9 @@ impl Budget {
             block_us: 0.0,
             marked: vec![false; lanes],
             listing: 0,
+            start: 0.0,
+            started: 0,
+            ahead: 0,
         }
     }
     /// The entries, for a pass over them (counted in test builds: work::ENTRIES).
@@ -702,6 +711,8 @@ impl Budget {
     /// Before a note into route `me` at `time` passes on: under its lane's soft limit, notes fade to
     /// make room for it; only what would miss the lane's block is choked.
     pub fn admit(&mut self, rs: &mut Routes, me: Route, time: u32) {
+        self.started += 1;
+        self.ahead = self.ahead.saturating_sub(1);
         let Some(k) = self.scan().position(|e| e.route == me) else { return };
         self.capped(rs, k, time);
         let Some(mine) = self.entries.get(k) else { return };
@@ -742,6 +753,68 @@ impl Budget {
             }
         }
         self.choke(rs, lane, 1.0, cost, Some(me), time, true);
+        if let Some(l) = self.lanes.get_mut(lane) {
+            l.starting += self.start;
+        }
+        self.burst(rs, k, time);
+    }
+    /// 12f: the notes struck in this block, entry `k`'s among them, cost more now than once they sound (`Lane::starting`).
+    /// Where that alone takes the lane past the time its block has, sounding notes are choked, the least important first,
+    /// since a fade frees nothing before the block is due: from any plugin, as one giving up its own voices gives them up too
+    /// late too. Never a note struck in this block (its start is spent), one of a step rendered before this one, one no
+    /// choke ends at once (MIDI's), or a part's reserve; and none where all that may go would not bring the block in, with the
+    /// notes still to start in it.
+    fn burst(&mut self, rs: &mut Routes, k: usize, time: u32) {
+        let Some(e) = self.entries.get(k) else { return };
+        let (lane, step, me, cost) = (e.lane, e.step, e.route, e.cost.note_now());
+        let Lane { starting, miss, .. } = self.lane(lane);
+        if starting <= 0.0 {
+            return;
+        }
+        let mut over = self.estimate(rs, lane, Counting::Fading) + cost + starting - miss;
+        let ahead = self.ahead as f32;
+        if over <= 0.0 || over + ahead * cost > starting {
+            return; // past it without the starts too: `choke`'s to answer, or the plugin's own limit's
+        }
+        let may_go = |r: &NoteRoute, i: usize| {
+            let s = r.slot(i);
+            r.takes_clap(s) && r.age(i) != 0 && (!r.stolen.has(i) || r.fading.has(i) && s.faded < FADE_STEPS)
+        };
+        self.count_held(rs, None);
+        let mut free = 0.0;
+        for e in self.entries.iter().filter(|e| e.lane == lane && e.step >= step) {
+            let r = &rs[e.route];
+            for i in r.voiced().iter().filter(|&i| may_go(r, i)) {
+                if r.held.has(i) {
+                    let Some(g) = self.groups.get_mut(e.group).filter(|g| g.held > u32::from(e.reserve)) else { continue };
+                    g.held -= 1;
+                }
+                free += e.cost.note_now();
+            }
+        }
+        if free < over + ahead * (self.start + cost) {
+            return;
+        }
+        while over > 0.0 {
+            self.count_held(rs, None);
+            let mut best: Option<(f32, usize, usize)> = None;
+            for (k, e) in self.scan().enumerate().filter(|(_, e)| e.lane == lane && e.step >= step && e.cost.note_now() > 0.0) {
+                let (r, g) = (&rs[e.route], self.groups.get(e.group).copied().unwrap_or(NO_GROUP));
+                for i in r.voiced().iter().filter(|&i| may_go(r, i) && (!r.held.has(i) || g.held > u32::from(e.reserve))) {
+                    // One fading already goes first.
+                    let x = if r.stolen.has(i) { f32::NEG_INFINITY } else { self.note_key(r, e, &g, i) };
+                    if best.is_none_or(|b| x < b.0) {
+                        best = Some((x, k, i));
+                    }
+                }
+            }
+            let Some((e, i)) = best.and_then(|(_, k, i)| Some((self.entries.get(k)?, i))) else { return };
+            if !rs[e.route].stolen.has(i) {
+                e.cost.hard_chokes.fetch_add(1, Relaxed);
+            }
+            over -= e.cost.note_now();
+            rs[e.route].choke(i, if e.route == me { time } else { 0 });
+        }
     }
     /// The notes the host holds for entry `k`'s node (unreleased or released, not given up), across its connections.
     fn node_notes(&self, rs: &Routes, k: usize) -> u32 {

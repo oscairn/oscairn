@@ -339,6 +339,8 @@ pub struct Screen {
     ranges: HashMap<u32, u32>,
     /// What the plugin declares of its pages and tabs, for the generated editor.
     declared: Option<tabs::Declared>,
+    /// The `parameterRevision` of the plugin the list is of (`graph`).
+    revision: Option<u64>,
     /// The host's own page (the PART page, #531): its parameters, values and texts are given whole (`local`), nothing is
     /// asked of the engine, and its pages are tabs along the bottom.
     local: bool,
@@ -517,6 +519,7 @@ impl Screen {
             edited: Default::default(),
             chosen: vec![],
             chosen_generation: 0,
+            revision: None,
             pick: None,
             pick_return: None,
             plugin: Default::default(),
@@ -818,25 +821,26 @@ impl Screen {
             return;
         }
         self.selected.insert((self.current_page(), id.to_owned()), row);
-        self.relayout_in_place();
+        self.keep_cursor(Screen::relayout);
     }
 
-    /// The page laid out again, the cursor and an edit staying on the tile they were on. A widget's stop is found by the
-    /// parameter it names, wherever it is listed now, else by its place in the widget's list; a gesture and an edit never
-    /// go on to another parameter.
-    fn relayout_in_place(&mut self) {
+    /// The tiles changed by `change`, the cursor and an edit staying on the parameter's stop they were on. A widget's stop is
+    /// found by the parameter it names, wherever it is listed now, else by its place in the widget's list; a gesture and an
+    /// edit never go on to another parameter.
+    fn keep_cursor(&mut self, change: impl FnOnce(&mut Screen)) {
         self.apply_drag(); // a drag waiting to be sent names its tile by its place on the page as it was
-        let at = self.cursor.and_then(|c| self.laid.tiles.get(c)).map(|t| (t.param, t.stop));
+        let on = |s: &Screen, c: usize| s.laid.tiles.get(c).and_then(|t| Some((s.params.get(t.param)?.id, t.stop)));
         let old = self.cursor;
-        self.relayout();
+        let at = old.and_then(|c| on(self, c));
+        change(self);
         let widget = |stop: Option<(usize, usize)>| stop.map(|s| s.0);
-        let find = |same: &dyn Fn(&grid::Tile) -> bool| self.laid.tiles.iter().position(same);
+        let find = |same: &dyn Fn(u32, Option<(usize, usize)>) -> bool| (0..self.laid.tiles.len()).find(|&c| on(self, c).is_some_and(|(id, stop)| same(id, stop)));
         self.cursor = at.and_then(|(param, stop)| {
-            find(&|t| (t.param, t.stop) == (param, stop))
-                .or_else(|| find(&|t| t.param == param && widget(t.stop) == widget(stop)))
-                .or_else(|| find(&|t| stop.is_some() && t.stop == stop))
+            find(&|p, s| (p, s) == (param, stop))
+                .or_else(|| find(&|p, s| p == param && widget(s) == widget(stop)))
+                .or_else(|| find(&|_, s| stop.is_some() && s == stop))
         });
-        let held = self.cursor.filter(|&c| at.is_some_and(|at| self.laid.tiles[c].param == at.0));
+        let held = self.cursor.filter(|&c| at.is_some_and(|at| on(self, c).is_some_and(|now| now.0 == at.0)));
         self.edit = match self.edit {
             Edit::Value(e, part) if Some(e) == old => held.map_or(Edit::None, |c| Edit::Value(c, part)),
             Edit::List(e) if Some(e) == old => held.map_or(Edit::None, Edit::List),
@@ -1437,9 +1441,34 @@ impl Screen {
         self.part = part;
     }
 
-    /// params.list's answer: the pages, and the values of the first.
+    /// The graph read: its plugin's parameter info at a new revision (a loaded model's names, defaults, hidden ones or
+    /// tabs) is listed again.
+    pub fn graph(&mut self, graph: &Value) {
+        let node = graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(self.node)));
+        let Some(now) = node.and_then(|n| n["parameterRevision"].as_u64()) else { return };
+        if self.revision.replace(now).is_some_and(|was| was != now) {
+            self.out.push((Request::List, "params.list", json!({"node": self.node})));
+        }
+    }
+
+    /// params.list's answer: the pages, and the values of the first; one listed again keeps the page, the cursor, an edit
+    /// and an open item picker.
     fn listed(&mut self, list: &Value) {
-        self.chosen_generation = self.chosen_generation.wrapping_add(1);
+        if self.own == 0 {
+            self.chosen_generation = self.chosen_generation.wrapping_add(1);
+            self.take_list(list);
+        } else {
+            let (picked, generation) = (self.picked, self.chosen_generation);
+            self.keep_cursor(|s| s.take_list(list));
+            if self.picked == picked {
+                self.chosen_generation = generation;
+            }
+        }
+        self.ask_values();
+        self.ask_chosen();
+    }
+
+    fn take_list(&mut self, list: &Value) {
         self.params = editor_parameters(grid::parse(list));
         self.own = self.params.len();
         if self.shared {
@@ -1452,10 +1481,7 @@ impl Screen {
         self.layouts = self.layout_texts.iter().filter_map(|t| plugin_layout::parse(t, &self.params).inspect_err(|e| eprintln!("oscairn-ui: {}: layout file left out: {e}", self.name)).ok()).collect();
         self.model = Model::default();
         self.picked = None;
-        self.entry = 0;
         self.relayout();
-        self.ask_values();
-        self.ask_chosen();
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) -> bool {
@@ -2110,7 +2136,7 @@ impl Screen {
     fn restop(&mut self) -> bool {
         let moved = self.lives.iter().flatten().fold(false, |moved, l| l.restop() | moved);
         if moved {
-            self.relayout_in_place();
+            self.keep_cursor(Screen::relayout);
         }
         moved
     }

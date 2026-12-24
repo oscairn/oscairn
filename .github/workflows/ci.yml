@@ -227,7 +227,7 @@ jobs:
       - name: Clippy (core Rust workspace)
         if: runner.os == 'Linux' && matrix.shard == 0
         working-directory: core
-        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -- -D warnings
+        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -p oscairn-factory-reset -- -D warnings
 
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt

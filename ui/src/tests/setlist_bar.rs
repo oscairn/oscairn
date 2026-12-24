@@ -71,7 +71,15 @@ pub(super) fn slots(f: &Fixture) -> Vec<crate::SlotData> {
     f.screen.ui.global::<SetlistState>().get_slots().iter().collect()
 }
 
-fn playing(f: &Fixture) -> Vec<i32> {
+/// The bank shown, from the banks' dropdown ("Set 1  1/3"), and the number of the first slot in view, which starts again in
+/// each bank: what a numbered button opens (#21).
+pub(super) fn shown(f: &Fixture) -> (i32, i32) {
+    let bank = stops(f)[1].text.rsplit("  ").next().and_then(|n| n.split('/').next()?.parse().ok());
+    (bank.expect("the dropdown says the bank"), slots(f)[0].number)
+}
+
+/// The numbers in the bank shown of the slots marked playing.
+pub(super) fn playing(f: &Fixture) -> Vec<i32> {
     slots(f).iter().filter(|s| s.playing).map(|s| s.number).collect()
 }
 
@@ -119,18 +127,18 @@ fn bank_previous_and_next_turn_the_bank_and_open_nothing() {
     // By the panel: the bar's cursor (pane 0) onto Next, a press.
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: Some(0), by: 3 });
-    assert!(stops(&f)[3].cursor && slots(&f)[0].number == 1, "moving the cursor turns nothing");
+    assert!(stops(&f)[3].cursor && shown(&f) == (1, 1), "moving the cursor turns nothing");
     shell::act(Action::Confirm(None));
-    assert_eq!((slots(&f)[0].number, labels(&f)[1].clone(), playing(&f)), (13, s("Bank 2  2/3", true), vec![]), "the second bank, no slot of it playing");
+    assert_eq!((shown(&f), labels(&f)[1].clone(), playing(&f)), ((2, 1), s("Bank 2  2/3", true), vec![]), "the second bank, no slot of it playing");
     assert_eq!(f.screen.ui.get_screen(), 1);
     shell::act(Action::Confirm(None));
-    assert_eq!((slots(&f)[0].number, labels(&f)[3].clone()), (25, s("Next", false)), "the last bank: Next is off");
+    assert_eq!((shown(&f), labels(&f)[3].clone()), ((3, 1), s("Next", false)), "the last bank: Next is off");
     shell::act(Action::Confirm(None));
-    assert_eq!(slots(&f)[0].number, 25, "no wrap");
+    assert_eq!(shown(&f), (3, 1), "no wrap");
     // By touch: Previous twice, and once more at the first bank.
-    for want in [13, 1, 1] {
+    for want in [(2, 1), (1, 1), (1, 1)] {
         state(&f).invoke_tapped_stop(2);
-        assert_eq!(slots(&f)[0].number, want);
+        assert_eq!(shown(&f), want);
     }
     assert_eq!((labels(&f)[2].clone(), playing(&f)), (s("Previous", false), vec![2]), "back on the first bank the song playing is the one it was");
     asks_nothing(&mut f, "turning the banks");
@@ -140,7 +148,7 @@ fn bank_previous_and_next_turn_the_bank_and_open_nothing() {
     let next = f.engine.request();
     assert_eq!((next["method"].as_str(), next["params"]["id"].as_str()), (Some("library.load"), Some("p2")), "the song after the one playing");
     f.reply(&next, json!({"result": {}}));
-    assert_eq!((slots(&f)[0].number, playing(&f)), (1, vec![3]), "its bank shows");
+    assert_eq!((shown(&f), playing(&f)), ((1, 1), vec![3]), "its bank shows");
 }
 
 // A setlist chosen from the dropdown with panel moves only: the bar's cursor on the dropdown, a press opens its list
@@ -193,13 +201,13 @@ fn a_bank_is_chosen_from_the_dropdown_by_panel_moves() {
     let rows: Vec<_> = menu(&f).get_rows().iter().map(|r| (r.label.to_string(), r.tick)).collect();
     assert_eq!(rows, [("Set 1".to_string(), 1), ("Bank 2".to_string(), 0), ("Set 3".to_string(), 0)], "a bank's name, or its number");
     shell::act(Action::Move { pane: None, by: 2 });
-    assert_eq!(slots(&f)[0].number, 1, "nothing shows until the press");
+    assert_eq!(shown(&f), (1, 1), "nothing shows until the press");
     shell::act(Action::Cancel(None));
-    assert_eq!((menu(&f).get_open(), slots(&f)[0].number, f.screen.ui.get_screen()), (false, 1, 1), "Cancel closes it unchanged");
+    assert_eq!((menu(&f).get_open(), shown(&f), f.screen.ui.get_screen()), (false, (1, 1), 1), "Cancel closes it unchanged");
     shell::act(Action::Confirm(None));
     shell::act(Action::Move { pane: None, by: 2 });
     shell::act(Action::Confirm(None));
-    assert_eq!((slots(&f)[0].number, stops(&f)[1].text.as_str(), playing(&f) == before), (9, "Set 3  3/3", true));
+    assert_eq!((shown(&f), stops(&f)[1].text.as_str(), playing(&f) == before), ((3, 1), "Set 3  3/3", true));
     asks_nothing(&mut f, "choosing a bank");
     // Opened again, the cursor starts on the bank shown (the ticked row), not the first; and the setlists' on the one open.
     shell::act(Action::Confirm(None));
@@ -339,7 +347,7 @@ fn one_bank_and_one_setlist() {
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Confirm(None));
-    assert!(!menu(&f).get_open() && slots(&f)[0].number == 1);
+    assert!(!menu(&f).get_open() && shown(&f) == (1, 1));
     shell::act(Action::Move { pane: Some(0), by: -1 });
     shell::act(Action::Confirm(None));
     assert_eq!(menu(&f).get_rows().row_count(), 1, "one setlist: the dropdown lists it");
@@ -831,11 +839,11 @@ fn the_marks_follow_the_engines_open_performance() {
     report(&mut f, open("p1"));
     assert_eq!(playing(&f), [2, 6], "both slots holding it in the bank shown");
     state(&f).invoke_tapped_stop(3);
-    assert_eq!(playing(&f), [14], "and the one in the next bank");
+    assert_eq!(playing(&f), [2], "and the one in the next bank");
     report(&mut f, json!({"id": "p1", "name": "p1", "unsaved": true}));
-    assert_eq!(playing(&f), [14], "an edit is still that Performance");
+    assert_eq!(playing(&f), [2], "an edit is still that Performance");
     report(&mut f, open("p17"));
-    assert_eq!(playing(&f), [18], "changed outside the setlist: the marks move");
+    assert_eq!(playing(&f), [6], "changed outside the setlist: the marks move");
     state(&f).invoke_tapped_stop(2);
     assert_eq!(playing(&f), Vec::<i32>::new());
     report(&mut f, open("elsewhere"));
@@ -886,12 +894,12 @@ fn the_screen_opens_on_the_bank_playing() {
         assert_eq!(f.screen.ui.get_screen(), 1);
     };
     away_and_back(&mut f, open("p30"));
-    assert_eq!((slots(&f)[0].number, playing(&f)), (25, vec![31]), "the third bank");
+    assert_eq!((shown(&f), playing(&f)), ((3, 1), vec![7]), "the third bank");
     away_and_back(&mut f, open("p1"));
-    assert_eq!((slots(&f)[0].number, playing(&f)), (1, vec![2, 6]), "the first holding it");
+    assert_eq!((shown(&f), playing(&f)), ((1, 1), vec![2, 6]), "the first holding it");
     state(&f).invoke_tapped_stop(3);
     away_and_back(&mut f, open("elsewhere"));
-    assert_eq!((slots(&f)[0].number, playing(&f)), (13, vec![]), "none playing: the bank last shown");
+    assert_eq!((shown(&f), playing(&f)), ((2, 1), vec![]), "none playing: the bank last shown");
 }
 
 // DEC and INC (the engine's `step` total) turn the bank on the Setlist as Previous and Next do: no request, no wrap, the
@@ -901,9 +909,9 @@ fn dec_and_inc_turn_the_bank_and_move_elsewhere() {
     let mut f = on_twice("setlist-dec-inc");
     let n = |m: i64, s: i64| json!({"move": m, "step": s, "confirm": 0, "cancel": 0});
     f.navigation(n(0, 0)); // the baseline
-    for (step, first) in [(1, 13), (2, 25), (3, 25), (2, 13), (-1, 1), (-3, 1)] {
+    for (step, first) in [(1, (2, 1)), (2, (3, 1)), (3, (3, 1)), (2, (2, 1)), (-1, (1, 1)), (-3, (1, 1))] {
         f.navigation(n(0, step));
-        assert_eq!(slots(&f)[0].number, first, "step total {step}");
+        assert_eq!(shown(&f), first, "step total {step}");
     }
     assert!(slots(&f).iter().all(|s| !s.cursor) && stops(&f).iter().all(|s| !s.cursor), "no cursor shown by a step");
     asks_nothing(&mut f, "DEC and INC");
@@ -914,7 +922,7 @@ fn dec_and_inc_turn_the_bank_and_move_elsewhere() {
     f.screen.frame();
     f.navigation(n(0, -2));
     let at = menu(&f).get_rows().iter().position(|r| r.cursor);
-    assert_eq!((menu(&f).get_open(), at, slots(&f)[0].number), (true, Some(1), 1), "INC in the dropdown: one down");
+    assert_eq!((menu(&f).get_open(), at, shown(&f)), (true, Some(1), (1, 1)), "INC in the dropdown: one down");
     shell::act(Action::Cancel(None));
     // Home: a step is the move it was.
     shell::act(Action::Cancel(None));

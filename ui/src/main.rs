@@ -18,6 +18,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod apps;
+mod aside;
 mod browser;
 mod chain;
 mod client;
@@ -50,6 +51,7 @@ mod places;
 mod row;
 mod parts;
 mod play;
+mod play_controls;
 mod profile;
 mod recorder;
 mod routing;
@@ -63,6 +65,7 @@ mod settings;
 mod settings_app;
 mod settings_apps;
 mod settings_audio;
+mod settings_backup;
 mod settings_controllers;
 mod settings_diagnostics;
 mod settings_keys;
@@ -126,10 +129,17 @@ fn main() -> Result<(), slint::PlatformError> {
     if args.iter().any(|a| a == "--no-window") {
         std::process::exit(supervise_only(&args));
     }
+    #[cfg(target_os = "linux")]
+    apps::host::join_shell_cgroup();
     let profile = Profile::load(arg("--profile").or_else(|| std::env::var("OSCAIRN_PROFILE").ok()).as_deref()).unwrap_or_else(|e| {
         eprintln!("oscairn-ui: {e}");
         std::process::exit(2)
     });
+    // Before any setting is read.
+    if let (Some(data), Some(config)) = (settings::data_dir(), settings::config_dir()) {
+        settings::reset_if_asked(&data, &config);
+        settings::take_restored(&data, &config);
+    }
     // The frame cap, which the KMS backend (vendor/README.md) reads as it makes the window; one in
     // the environment wins, for measuring. Set before any thread starts.
     if std::env::var_os("SLINT_KMS_MAX_FPS").is_none() && profile.frame_rate() > 0 {

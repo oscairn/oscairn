@@ -325,16 +325,7 @@ impl Piano {
         let Some(rules) = rules.as_array().filter(|r| !r.is_empty()) else { return true };
         let this = self.inputs.iter().find(|e| e["name"].as_str() == Some(self.input.as_str()));
         rules.iter().any(|r| {
-            let pattern = r["pattern"].as_str().unwrap_or_default();
-            // The engine's DeviceRule::named (parts.cpp): equals is the whole name, any case;
-            // contains (and the engine's default) is a case-insensitive substring; regex is an
-            // ECMAScript pattern matched case-insensitively and unanchored (std::regex_search with
-            // icase), and an invalid pattern plays nothing (the engine refuses it as invalid).
-            let named = |name: &str| match r["match"].as_str() {
-                Some("equals") => name.to_lowercase() == pattern.to_lowercase(),
-                Some("regex") => regex::Regex::new(&format!("(?i){pattern}")).is_ok_and(|re| re.is_match(name)),
-                _ => name.to_lowercase().contains(&pattern.to_lowercase()),
-            };
+            let named = |e: &Value| rule_names(r, e["name"].as_str().unwrap_or_default());
             match (r["kind"].as_str(), this) {
                 (Some("all"), _) => true,
                 (Some("builtIn"), None) => true,
@@ -343,8 +334,8 @@ impl Piano {
                 (Some("external"), Some(e)) => e["kind"] != "builtIn",
                 (Some("port"), Some(e)) => e["kind"] == "port" && e["port"] == r["port"],
                 (Some("usb"), Some(e)) => e["kind"] == "usb",
-                (Some("usbNamed"), Some(e)) => e["kind"] == "usb" && named(e["name"].as_str().unwrap_or_default()),
-                (Some("network"), Some(e)) => e["kind"] == "network" && (pattern.is_empty() || named(e["name"].as_str().unwrap_or_default())),
+                (Some("usbNamed"), Some(e)) => e["kind"] == "usb" && named(e),
+                (Some("network"), Some(e)) => e["kind"] == "network" && (r["pattern"].as_str().unwrap_or_default().is_empty() || named(e)),
                 _ => false,
             }
         })
@@ -407,6 +398,18 @@ impl Piano {
     #[cfg(test)]
     pub fn zone_names(&self) -> Vec<(String, i64, i64)> {
         self.zones.clone()
+    }
+}
+
+/// Whether a device rule's pattern names `name`, as the engine's DeviceRule::named (core/control/rust/src/session/parts.rs):
+/// equals is the whole name, contains (the default) a part of it, regex a search anywhere in it on the name's bytes, an
+/// invalid pattern naming nothing. Only ASCII letters match in either case: "É" and "é" are two letters to the engine.
+pub(crate) fn rule_names(rule: &Value, name: &str) -> bool {
+    let pattern = rule["pattern"].as_str().unwrap_or_default();
+    match rule["match"].as_str() {
+        Some("equals") => name.eq_ignore_ascii_case(pattern),
+        Some("regex") => regex::bytes::RegexBuilder::new(pattern).unicode(false).case_insensitive(true).build().is_ok_and(|re| re.is_match(name.as_bytes())),
+        _ => name.to_ascii_lowercase().contains(&pattern.to_ascii_lowercase()),
     }
 }
 
@@ -611,5 +614,31 @@ mod tests {
         p.graph = json!({"parts": [{"name": "No zones", "input": {"kind": "notes"}}]});
         p.zones();
         assert_eq!(p.zone_names(), [("No zones".to_string(), 0, 127)], "a missing zone reads as the whole keyboard");
+    }
+
+    // Names with letters beyond ASCII: the engine folds ASCII case only and matches a regex on bytes. The regex refusals
+    // are the engine's own cases (core/control/rust/src/session/parts.rs `device_regex_as_ecmascript`).
+    #[test]
+    fn plays_folds_ascii_case_only_as_the_engine_does() {
+        let mut p = piano("");
+        p.input = "Clavier ÉTÉ".into();
+        p.inputs = vec![json!({"name": "Clavier ÉTÉ", "source": 1, "kind": "usb", "port": 0})];
+        let plays = |p: &Piano, pattern: &str, matching: &str| p.plays(&json!([{"kind": "usbNamed", "pattern": pattern, "match": matching}]));
+        assert!(plays(&p, "CLAVIER ÉtÉ", "equals"), "the ASCII letters in any case");
+        assert!(!plays(&p, "clavier été", "equals"), "é is not É");
+        assert!(plays(&p, "ÉtÉ", "contains"));
+        assert!(!plays(&p, "été", "contains"), "é is not É");
+        assert!(!p.plays(&json!([{"kind": "usbNamed", "pattern": "été"}])), "nor in the default match");
+        assert!(plays(&p, "ÉtÉ$", "regex"));
+        assert!(!plays(&p, "été", "regex"), "é is not É");
+        assert!(plays(&p, "^clavier ..t..$", "regex") && !plays(&p, "^clavier .t.$", "regex"), "a dot is one byte, É is two");
+        assert!(!plays(&p, r"\wT", "regex"), "É is no word character");
+        assert!(!plays(&p, "[É]", "regex"), "refused by the engine: plays nothing");
+        // The Kelvin sign folds to k in Unicode, not in ASCII.
+        p.input = "\u{212a}eys".into();
+        p.inputs = vec![json!({"name": "\u{212a}eys", "source": 1, "kind": "usb", "port": 0})];
+        for matching in ["equals", "contains", "regex"] {
+            assert!(!plays(&p, "keys", matching), "{matching}");
+        }
     }
 }

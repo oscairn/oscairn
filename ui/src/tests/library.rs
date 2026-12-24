@@ -53,7 +53,7 @@ pub struct Rig {
     pub e: Fake,
     /// What was asked later than at once, with the delay.
     pub delayed: Vec<(String, Duration)>,
-    waiting: Vec<crate::library::Send>,
+    pub waiting: Vec<crate::library::Send>,
     /// Whether any answer said the Performance changed under the screen.
     pub again: bool,
 }

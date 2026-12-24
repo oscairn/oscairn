@@ -12,6 +12,8 @@ Checked when built and tested; the sections below say how.
 - [ ] 1. A read-only system partition, with the user's data on its own (#203)
 - [ ] 2. Signed A/B updates, falling back to the previous system if the new one does not start (#217 install methods and #220 user content: [the section below](#install-methods-and-user-content); the format and who signs, decided and its reader and writer built, #264: [the update package](#the-update-package); installing one [on the FANTOM](#installing-one-on-the-fantom) built, not yet run on a unit, #218, #219; on an image's partitions, not built: it needs step 1)
 - [ ] 3. Factory reset that keeps or clears the user's data, as asked (#205)
+  (begun: both, at the next start, [RFC 0038](0038-diagnostics-backup-and-reset.md#as-built); left:
+  a factory partition to restore from, which needs step 1)
 - [ ] 4. Boot time measured and reduced to each product's target (#207)
 - [ ] 5. Safe power loss: no corrupted data, checked by cutting power in tests (#209)
 - [ ] 6. Power management for battery products (#210)
@@ -175,14 +177,14 @@ The image also sets up memory for the engine (proposed in
 [RFC 0025](0025-resource-budgets.md#linux)): a cgroup v2 subtree delegated to it, a locked-memory
 limit (`RLIMIT_MEMLOCK`) high enough for the engine and its workers, their out-of-memory
 scores, and compressed swap (zram) that apps may use and the engine and workers may not.
-What the engine reads, built (RFC 0025 step 10, in part), not yet wired in `os/`: the session
-moves its own processes out of the subtree's root, enables the memory controller for it and
-passes its path in `OSCAIRN_CGROUP` (the engine then moves itself into `engine/` and puts each
-worker in `workers/<pid>`); the app passes the profile's reliability level in
+Built (RFC 0025 step 10): `oscairn-session` makes two subtrees, `oscairn-audio` for the engine and
+its workers and `oscairn` for the UI and the apps, enables the memory controller for them and
+passes each its path in `OSCAIRN_CGROUP` (the engine then moves itself into `engine/` and puts each
+worker in `workers/<pid>`; the UI moves into `shell/` and puts each app in `apps/<app>`); the app passes the profile's reliability level in
 `OSCAIRN_RELIABILITY`, at which the engine and workers lock their memory and set their
 out-of-memory scores. `oscairn-session` sets `RLIMIT_MEMLOCK` to unlimited before it starts the
 app, so the engine and its workers inherit it, and reports it on the console, which the boot
-test checks; it would also make the subtree, not wired yet. zram is not set up.
+test checks. zram is not set up.
 
 ## Power loss
 

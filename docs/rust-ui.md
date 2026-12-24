@@ -118,7 +118,7 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | What (request) | From | Where it lives now |
 | --- | --- | --- |
 | The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `setUpSession` (hosts/common/SessionSetup.cpp), applied by the engine at start with `--device-profile` (hosts/audio/AudioEngine.cpp) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
-| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/AppManifest.cpp; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285) or Oscairn's placeholder (`Profile::appMemory`) | the same |
+| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/AppManifest.cpp; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285), or nothing for an app inside the UI, whose memory is `memory.shell`'s (#12) | the same |
 | The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`readCaptureSeconds`, SessionSetup.cpp) | the engine at start (AudioEngine.cpp); the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
@@ -127,7 +127,7 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
 | The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
 | On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
-| Opening an app: `memory.launch`, `memory.closed`; a process app's `apps.connect` | an app that runs as a program of its own, when it is first asked for something | the Rust UI's apps host (ui/src/apps/host.rs), not at start: `memory.launch` with the manifest's `memory.reserve` before the app is connected and started (refused, it does not start and the asker is told why), `memory.closed` when it ends; the engine's `app.close` and `app.kill` stop one let go to make room. The shell's own screens reserve nothing. A launch is now let go when the connection that asked it closes without `memory.closed` (a shell killed), as an app's own connections are |
+| Opening an app: `memory.launch`, `memory.closed`; a process app's `apps.connect` | an app that runs as a program of its own, when it is first asked for something | the Rust UI's apps host (ui/src/apps/host.rs), not at start: `memory.launch` with the manifest's `memory.reserve`, or the most the app was measured to use where that is more (`app-memory.json` in the data folder, up to `memory.max`; [RFC 0025](rfcs/0025-resource-budgets.md)), before the app is connected and started (refused, it does not start and the asker is told why; when only the next song, prepared ahead, is in the way, a question over the screen offers **Let the next song go**, chosen with the dial, the knobs, the arrows or a tap, which asks again with `dropNext`), `memory.closed` when it ends; the engine's `app.close` and `app.kill` stop one let go to make room. The shell's own screens reserve nothing. A launch is now let go when the connection that asked it closes without `memory.closed` (a shell killed), as an app's own connections are |
 
 After a Rust-path start (the engine started by the start script with the profile, then the Rust
 shell) the engine reports the budget, memory classes, capture and repositories the JUCE-path
@@ -277,7 +277,7 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
 "Long requests"), so it never reads as a fault.
 
 - **The indicator** is `slint/loading.slint`, one component with a text and an optional progress (0..1; negative: none,
-  and the bar sweeps; a progress fed in later needs no change of layout), its thickness and sweep period the theme's
+  and the bar sweeps), its thickness and sweep period the theme's
   (`Theme.loading-bar`, `loading-segment`, `loading-period`; a test reads the file for a literal). As the top bar's chip
   (`filled`) it is a yellow pill: `Theme.loading-background` (the theme's `warning` unless a theme restyles it) with
   `loading-text` (`on-warning`, black or white, whichever reads better: a test holds 4.5 to 1 in every theme) in the bar's
@@ -291,8 +291,11 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
 - **What names it** (`shell/wait_glue.rs`): the name the UI itself asked for (the Setlist's slot, the Library's row: not while
   the question about unsaved changes is open, as nothing has been asked of the engine); "Loading the last Performance" for
   `performance.reopen`; "Loading a Performance" when the engine's busy answer names a load another client asked for
-  (`data.busy`, then `engine.busy` ends it: the engine tells no name); "Working" for another long request. The engine reports
-  no progress, so the bar sweeps. A protocol addition that tells the name and progress is wanted (see ui/PROGRESS.md).
+  (`data.busy`, then `engine.busy` ends it); "Working" for another long request. The engine's `performance.loading`
+  (docs/control-protocol.md, "Long requests") gives the last two loads their name.
+- **How far it is:** the same notification counts the plugins loaded, and the chip's bar fills with them. It sweeps while none
+  is in yet, while the player's own choice waits behind another client's load (the chip names the player's, the count is the
+  other's), and with an engine that tells no count (the C++ Session). The Setlist slot's and the Library row's bars sweep.
 - **Busy answers** during a load are never errors: reads and steps are asked again as before (after `client::BUSY_RETRY`,
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
   says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
@@ -374,7 +377,7 @@ sidebar and no footer.
 
 - **Manage** (`setlist/manage.rs`; setlist management was the Library's Setlists tab, moved here by issue #41) opens the shared
   menu of three submenus: **Setlist** (New setlist..., Rename..., Tags..., Color, Duplicate, Delete...), **Bank** (New bank,
-  Rename..., Move earlier, Move later, Delete...) and **Slots** (Add a Performance..., Add an empty slot, Move up, Move down,
+  Rename..., Move earlier, Move later, Delete...) and **Slots** (Go to... ([quick access](#quick-access)), Add a Performance..., Add an empty slot, Move up, Move down,
   Remove). Names and tags are asked on the keyboard, a delete of a setlist or of a bank that holds slots is asked first. Slot
   entries act on the slot under the cursor, else the last one the cursor or a tap was on in the bank shown (a bank turn leaves
   it behind, and no slot of another bank is acted on); Add puts the Performance (chosen by name from the library's) last in the
@@ -384,6 +387,27 @@ sidebar and no footer.
   delete `library.delete`; an engine refusal is said in the top bar. Adding a Performance to a setlist from the Library
   (an action on a Performance) stays in the Library. Not here: exporting one setlist, a setlist's description, moving a slot to
   another bank, the stepping position (`current`) is not re-mapped when slots or banks move.
+
+### Quick access
+
+A Performance of the open setlist called up by its bank and its number (`setlist/recall.rs`, issue #21). A slot's
+number, on the screen and here, is its place in its bank, from 1, so it starts again in each bank.
+
+- **Numbered buttons**, where a device has them (its [panel map](panel-map.schema.json)'s `navigate` actions `number`
+  and `bank`; the FANTOM's are under its pads): a press opens that slot of the bank shown. BANK makes the next number a
+  bank's, which shows that bank and opens nothing; BANK again takes it back. So BANK, 2, 5 is the second bank's fifth
+  slot. A Performance that assigns such a button plays it instead, except on a screen with lists.
+- They work on every screen, which stays shown. Away from the Setlist and Play the engine is asked first
+  (`performance.info`) whether the Performance has unsaved edits: with any, the slot does not open and the bar says so.
+  Under a menu, a question or a keyboard, and in the setlist's editor, they do nothing.
+- **Typed**: Manage's Go to (Slots) asks for the number on the on-screen keyboard, open on its digits; with a computer's
+  keyboard a digit typed on the Setlist or Play starts it. `5` is a slot of the bank shown, `2.5` (or `2 5`, `2-5`) the second
+  bank's fifth slot; Return opens it, Escape does not. This reaches banks and slots past 16.
+- The slot opens as one chosen on the screen does: one at a time, the last chosen winning. A number with nothing there
+  is said in the top bar.
+
+Not built: a choice per setlist of how numbers are entered, a setlist kept for this while another is edited, pads and
+scene buttons as selectors, and Bank Select and Program Change ([RFC 0012](rfcs/0012-sync-external-midi-and-multi-device.md)).
 
 The setlist open and the slot playing are kept in the JUCE Setlist app's own state file (the data
 folder's `AppData/oscairn.setlist/state.json`), so either opens where the other left off.
@@ -409,14 +433,14 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
 - **Without touch:** pane 0 (the left knob, E1) moves a border cursor over the scenes, pane 1 (E6)
   over the parts, the dial the pane last touched; a press (ENTER) on a scene selects it
   (`scenes.select`), on a part selects it (the Part screen, below); EXIT drops the cursors, then goes
-  back. Keys: Left and Right move along the pane last touched, Up goes to the scenes, Down to the
+  back. After the last part come the master and the controls panel's cells. Keys: Left and Right move along the pane last touched, Up goes to the scenes, Down to the
   parts, Home and End the first and last, Page Up and Down are Previous and Next (as in the
   Setlist), Return confirms, Escape cancels. Touch: a scene tile selects, a tap on a strip's name
   selects the part, M and S toggle (the one-press mute on the panel is gone: a press opens the part,
   where mute is a row), a fader
   is touched or dragged (`parts.level`, `master.set`, sent each time it moves a hundredth).
-- **From the engine:** `graph.get` (the shell already asks it on each `graph.changed`; Play adds
-  no request to it), `controls.changed` for levels and mutes moved live (subscribed on opening Play
+- **From the engine:** `graph.get` (the shell already asks it on each `graph.changed`; with it Play, while it shows, asks
+  `assignments.get` and `play.get` for the controls panel), `controls.changed` for levels and mutes moved live (subscribed on opening Play
   and ended on leaving, because it comes up to 60 times a second), and `parts.meters`, asked by a
   100 ms timer that runs only while Play is shown, one request at a time (a slow engine never gets
   a second), and that stops after two seconds of answers with no signal in them (the peaks hold and fall, so a tail is
@@ -431,6 +455,16 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   "No MIDI device" line with its two links (the keyboard, Dismiss, kept in the JUCE app's
   `keyboard.txt`), shown where the profile offers the on-screen keyboard; a take recording, in the
   top bar only (the JUCE Launcher draws it once over every app).
+- **Parameters left alone** (`aside.rs`, a row of the Scene screen under "Parameters and controls"): what no scene
+  recalls, one list for the whole Performance (`sceneUntouched`). It lists every plugin by part with "Recalled", "Left
+  alone" or "3 of 12 left alone"; a press opens a plugin's groups (the pages its parameters have, and "Not on its pages" for
+  the ones it hides), then a group's parameters, a switch each. "All parameters" and "All of <group>" switch everything under
+  them in one press, and "Every plugin's output level" every parameter whose role is `level`; a switch over a mixed group
+  leaves the rest alone too, and a second press recalls all of it again. The panel names what is left alone, by part
+  and plugin. A parameter taken back gets its value of now in every scene (the engine's rule), which the message line says.
+  Without touch: the dial or left knob moves, a press opens or switches, Cancel goes up a level with the cursor where it was.
+  Requests: `params.list` for each plugin, one at a time and again only when its `parameterRevision` moves, and
+  `scenes.untouched` with the whole list. A control (macro) a scene recalls still moves its target, left alone or not.
 - **Layout** (`slint/play.slint`, reflowing for any window and theme): as PlayView.cpp divides a dense
   screen. The scenes take a touch target's height (more where the theme's type is large) and eight tiles across,
   each name across the tile under its number, shrunk to 70% before it is cut (`FitText`); the knob row takes a
@@ -458,6 +492,16 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   bar's action where the profile has an assign group of knobs (the JUCE condition, a panel with `row:N`
   knobs, holds on no profile): `controllers` says which control moved, a part's level (or its M, a
   second stop on each strip while Learn waits), a scene or a knob is the target (`assignments.set`).
+- **The controls panel** (`play_controls.rs`, issue #513): a cell for each physical control the Performance assigns, and only
+  those, in the order of the profile's control groups and then by number: the control's name, what it plays, its value in the
+  target's own words and a bar of where that stands. The label is the target's name (a drawbar parameter's own, "16'"), the first
+  target's when a control has several, or the control's own when the target has none. The Performance keeps one choice, "Play view" in
+  the top bar's "More" (`play.set`): Mixer (the strips), Controls, or Both side by side; with none made it is Both when it assigns a
+  fader and Mixer otherwise. A press on a cell (or a tap) asks for a label of its own, kept with the Performance; a blank one brings
+  the automatic label back. The cells follow the master on pane 1's cursor, which goes back up out of the first one; Up and Down go
+  by the panel's rows; a panel longer than its place scrolls with the cursor, and has the shared scroll bar. While Learn is on the
+  strips show, as they are what it is told to play. Values come by `params.changed` (subscribed only while a cell shows a parameter)
+  and `controls.changed`; the meters are not asked while no strips show.
 - **Nothing is handed over to the JUCE app from here any more:** Edit is a top bar action and opens the
   Parts list in this UI (the footer's "Edit, knob banks, Learn: Oscairn app" button is gone). Not ported
   either: a part's pan and sends have no control in Play (the JUCE Play has none; the Part screen has
@@ -479,7 +523,9 @@ Play toggle). Not handed over: the whole screen is Rust.
   (M), and a send slider per bus on parts. A bus says who feeds it, a shared row "Fed by ... in Routing".
   The line under the list says the first failed plugin ("X is silent: why") unless an edit was refused.
   Under the rows: Mixer, Controls, Routing (disabled until those screens exist: pressing says so),
-  + Part and + Bus, named "Part N" and "Bus A" as the JUCE view names them (`parts.add`, `graph.commit`).
+  + Part and + Bus, named "Part N" and "Bus A" as the JUCE view names them (`parts.add`, `graph.commit`), and, while a
+  plugin is not on this device, Find missing: which of the repositories' packages bring it, to install
+  (`ui/LIBRARY-APP.md` D15).
   The scenes row of the JUCE page is Play's (A1 to A4). A part has no remove here: the JUCE page has it
   on the part's own page, as the Part screen does.
 - **Layout:** columns by the room: the controls (level, mute, sends) take up to 60% of the width and
@@ -712,6 +758,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   moved and removed with `split` and `lane` in the request) and its settings (lowest and highest key, level, pan,
   mute, solo: `parts.lane` with the whole lane, as `editLane`) and Remove lane (`parts.removeLane`, then
   `graph.remove` of its nodes). Like the reference, none of the removals asks first; Undo (`edit.undo`) takes them back.
+  "Scene controls..." opens the Scene screen's "Parameters left alone" at the plugin (above); Back returns to its actions.
   A plugin's actions also have Presets...: `presets.list` for the node, and a press on one is `graph.replace`
   with the plugin's own `path`, `pluginId` and the preset's `uri` (no commit follows: the request commits).
   Their tests are `src/tests/chain.rs`, `chain_splits.rs` and `chain_presets.rs`.
@@ -912,6 +959,23 @@ the Library app, the Settings app, the Setlist and the Recorder are in this shel
 nothing hands the display over (the JUCE app's screens and the handover to it were removed, #285). A rail label of one word too wide for the rail at 70% of
 the type goes across two lines before it is cut; a list row keeps the theme's padding between its label and its value; the
 Catalog's rows are columns (name, version, publisher, state and summary) each shrunk and cut on its own.
+
+An installed app ([RFC 0022](rfcs/0022-apps-and-requests.md)) has a tile among them (issue #359; `home.rs`, `shell/home_glue.rs`),
+with its own name and icon (`apps/icon.rs`: up to 64 KB of plain SVG shapes, colored by the theme; anything else in the file and
+the shell draws its own app icon). While Home shows, the engine's package records (`packages.json`) are looked at once a second and
+read only when they changed, so a tile comes when an install finishes and goes when the package is removed. An app that draws only
+elsewhere (its `surfaces` without this product's, `desktop` or `panel`) has none. Opening one starts it, or asks the running one to come forward (`app.open`); on a
+device the shell says it opens on a computer instead (#158: no app but the shell can use the screen there yet). An app that is
+damaged, has no program for this system or did not start keeps its tile, marked with a quiet "!", and opening it says why.
+
+Home's own menu (the top bar's "More") has:
+
+- **Move apps:** a press picks up the tile under the cursor, the dial or the arrows carry it, a press puts it down; EXIT puts a
+  held tile back where it was, then ends moving, as Back does.
+- **Large tiles, Small tiles, List:** how the apps are shown; the one shown is ticked.
+
+The order and the view are kept in `home.json` in the configuration folder, a file of this UI's own that no update touches. An app
+installed since comes last, and one that is gone keeps its place for when it is back.
 
 ## On a computer
 

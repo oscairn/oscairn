@@ -450,7 +450,8 @@ has to say *which*.
 - **Transport:** requests go through the engine's control API as messages addressed to an app
   (`apps.request`, `apps.answer` and an `apps` notification topic), because every app already
   holds a control connection and the engine outlives any one app. The engine relays; it does
-  not interpret actions.
+  not interpret actions. One action is the shell's own, `app.open`, with no argument: sent to a running app
+  whose tile on Home was chosen, for it to bring its window forward (#359). No answer is waited for.
 
 ## Third-party apps
 

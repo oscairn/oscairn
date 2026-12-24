@@ -21,6 +21,7 @@ use crate::client::{Error, BUSY};
 use crate::settings_controllers::Controllers;
 use crate::settings_installed::Installed;
 use crate::settings_available::Available;
+use crate::settings_backup::Backup;
 use crate::settings_keys::{About, Keys};
 use crate::settings_diagnostics::Diagnostics;
 use crate::settings_look::{Appearance, Start, TopBarPage};
@@ -46,6 +47,7 @@ pub enum Id {
     Installed,
     Available,
     Keys,
+    Backup,
     Apps,
     About,
     Start,
@@ -54,7 +56,7 @@ pub enum Id {
 
 impl Id {
     /// In the order the tabs show them: what a player changes most first.
-    pub const ALL: [Id; 12] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Keys, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
+    pub const ALL: [Id; 13] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Keys, Id::Backup, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -66,6 +68,7 @@ impl Id {
             Id::Installed => "Installed",
             Id::Available => "Available",
             Id::Keys => "Signing keys",
+            Id::Backup => "Backup",
             Id::Apps => "Apps",
             Id::About => "About",
             Id::Start => "Start",
@@ -89,6 +92,7 @@ pub enum Step {
     Installed(crate::settings_installed::Step),
     Available(crate::settings_available::Step),
     Keys(crate::settings_keys::Step),
+    Backup(crate::settings_backup::Step),
     About(crate::settings_keys::AboutStep),
     Diagnostics(crate::settings_diagnostics::Step),
 }
@@ -257,6 +261,7 @@ pub struct Screen {
     installed: Installed,
     available: Available,
     keys: Keys,
+    backup: Backup,
     apps: crate::settings_apps::Apps,
     about: About,
     diagnostics: Diagnostics,
@@ -286,6 +291,7 @@ impl Screen {
             installed: Installed::default(),
             available: Available::default(),
             keys: Keys::default(),
+            backup: Backup::new(&profile.id),
             apps: Default::default(),
             about: About::new().rolands_system(profile.roland_next_boot),
             diagnostics: Diagnostics::new(&profile.id, profile.on_device),
@@ -318,7 +324,8 @@ impl Screen {
     #[cfg(test)]
     pub fn set_files_dir(&mut self, dir: std::path::PathBuf) {
         self.diagnostics.files_dir = Some(dir.clone());
-        self.appearance.set_files_dir(dir);
+        self.appearance.set_files_dir(dir.clone());
+        self.backup.set_files_dir(dir);
     }
 
     /// Tests: a theme chosen in the chooser, by its path.
@@ -354,6 +361,7 @@ impl Screen {
             Id::Installed => &self.installed,
             Id::Available => &self.available,
             Id::Keys => &self.keys,
+            Id::Backup => &self.backup,
             Id::Apps => &self.apps,
             Id::About => &self.about,
             Id::Start => &self.start,
@@ -372,6 +380,7 @@ impl Screen {
             Id::Installed => f(&mut self.installed, &mut self.ctx),
             Id::Available => f(&mut self.available, &mut self.ctx),
             Id::Keys => f(&mut self.keys, &mut self.ctx),
+            Id::Backup => f(&mut self.backup, &mut self.ctx),
             Id::Apps => f(&mut self.apps, &mut self.ctx),
             Id::About => f(&mut self.about, &mut self.ctx),
             Id::Start => f(&mut self.start, &mut self.ctx),
@@ -651,6 +660,11 @@ impl Screen {
         self.ctx.notice.take()
     }
 
+    /// Text a page asks for after a question or a text before it (a press's goes out as its `Outcome`).
+    pub fn take_prompt(&mut self) -> Option<(String, String)> {
+        self.ctx.prompt.take()
+    }
+
     /// The warning for the notice just taken (empty: none).
     pub fn take_notice_warning(&mut self) -> String {
         std::mem::take(&mut self.ctx.notice_warning)
@@ -709,6 +723,7 @@ impl Screen {
             Step::Installed(s) => self.installed.reply(s, result, &mut self.ctx),
             Step::Available(s) => self.available.reply(s, result, &mut self.ctx),
             Step::Keys(s) => self.keys.reply(s, result, &mut self.ctx),
+            Step::Backup(s) => self.backup.reply(s, result, &mut self.ctx),
             Step::About(s) => self.about.reply(s, result, &mut self.ctx),
             Step::Diagnostics(s) => self.diagnostics.reply(s, result, &mut self.ctx),
         }
@@ -724,7 +739,7 @@ mod tests {
     #[test]
     fn the_pages_are_the_tabs_each_its_own_title() {
         let titles: Vec<&'static str> = Id::ALL.iter().map(|&id| id.title()).collect();
-        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"]);
+        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Backup", "Apps", "Start", "Diagnostics", "About"]);
         let mut sorted = titles.clone();
         sorted.sort_unstable();
         sorted.dedup();

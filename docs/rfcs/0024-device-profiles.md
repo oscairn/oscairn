@@ -116,12 +116,11 @@ An illustrative profile (the values are an example, not a real product's):
     ([RFC 0025](0025-resource-budgets.md#apps-kept-in-memory-issue-360)).
 
   Of the first two, both or neither. Without them the budget stays 80% of `memory`, as built. With them, a profile
-  is refused when `osMemory` + `performanceMemory`, plus the always-available apps' declared
-  reservations, exceed `memory`. The margin per reliability level is not a profile field yet; its
-  values are open, and the app keeps 5% of `memory` at every level meanwhile. Until apps declare
-  reservations in manifests, the app knows its own apps' (RFC 0025's illustrative figures:
-  Performance 150, Library 120, Setlist 60, Groovebox 200 MiB; not measured). None of the
-  built-in profiles sets them yet.
+  is refused when `osMemory` + `performanceMemory` exceed `memory`; the always-available apps'
+  manifests are read when the session is set up, and refused there if they do not fit. The margin
+  per reliability level is not a profile field yet; its values are open, and the app keeps 5% of
+  `memory` at every level meanwhile. An app inside the UI's process reserves nothing: its memory is
+  the UI's (`memory.shell`). Of the built-in profiles the FANTOM-07's sets them.
 
   Optional `audioThreadCores` (added 2026-11-12): the cores, each below `cores`, the engine's
   and workers' audio threads may run on (`"audioThreadCores": [1, 2, 3]`), for keeping them off

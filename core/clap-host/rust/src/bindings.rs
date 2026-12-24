@@ -341,10 +341,12 @@ pub struct oscairn_clap_description {
     pub lane: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, number: u32, name: *const ::core::ffi::c_char)>,
     pub port: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, input: bool, port: *const oscairn_clap_port)>,
     pub parameter: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, parameter: *const oscairn_clap_parameter)>,
+    pub tab: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, id: u32, parent: u32, name: *const ::core::ffi::c_char)>,
+    pub editor: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, parameter: u32, tab: u32, icons: *const u8, icon_count: u32)>,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of oscairn_clap_description"][::core::mem::size_of::<oscairn_clap_description>() - 56usize];
+    ["Size of oscairn_clap_description"][::core::mem::size_of::<oscairn_clap_description>() - 72usize];
     ["Alignment of oscairn_clap_description"][::core::mem::align_of::<oscairn_clap_description>() - 8usize];
     ["Offset of field: oscairn_clap_description::context"][::core::mem::offset_of!(oscairn_clap_description, context) - 0usize];
     ["Offset of field: oscairn_clap_description::descriptor"][::core::mem::offset_of!(oscairn_clap_description, descriptor) - 8usize];
@@ -353,5 +355,7 @@ const _: () = {
     ["Offset of field: oscairn_clap_description::lane"][::core::mem::offset_of!(oscairn_clap_description, lane) - 32usize];
     ["Offset of field: oscairn_clap_description::port"][::core::mem::offset_of!(oscairn_clap_description, port) - 40usize];
     ["Offset of field: oscairn_clap_description::parameter"][::core::mem::offset_of!(oscairn_clap_description, parameter) - 48usize];
+    ["Offset of field: oscairn_clap_description::tab"][::core::mem::offset_of!(oscairn_clap_description, tab) - 56usize];
+    ["Offset of field: oscairn_clap_description::editor"][::core::mem::offset_of!(oscairn_clap_description, editor) - 64usize];
 };
 pub type oscairn_clap_text = ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, text: *const ::core::ffi::c_char, size: usize)>;

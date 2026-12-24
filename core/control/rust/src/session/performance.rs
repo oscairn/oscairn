@@ -76,12 +76,14 @@ struct Digest {
 
 mod import;
 mod load;
+mod loading;
 mod pool;
 mod prepare;
 mod sounds;
 pub(super) use load::in_room;
 
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
+pub use loading::Loading;
 
 /// How each switch's outgoing notes went, counted since the engine started (`SessionStatus::RingOut`, control.h).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +124,8 @@ pub(super) struct State {
     fade_chokes: bool,
     end_now: std::collections::BTreeSet<u32>,
     pub(in crate::session) ring_out: RingOut,
+    /// The Performance being opened, told as it loads (issue #20).
+    loading: Option<Loading>,
     /// A fresh load: every plugin read afresh (fresh_).
     fresh: bool,
     pub(super) info: PerformanceInfo,
@@ -636,7 +640,7 @@ fn newest(path: &Path) -> Option<SystemTime> {
 }
 
 /// performance.cpp's lv2Path.
-fn lv2_path(path: &str) -> bool {
+pub(super) fn lv2_path(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|e| e == "lv2")
 }
 
@@ -1211,6 +1215,18 @@ impl Session {
             input.push(r#""controls":false"#);
         }
         let input = if input.is_empty() { String::new() } else { format!(r#","input":{{{}}}"#, input.join(",")) };
+        let mut play = Vec::new();
+        if !self.play_view().view.is_empty() {
+            play.push(format!(r#""view":{}"#, quote(&self.play_view().view)?));
+        }
+        let mut labels = Vec::new();
+        for (control, label) in &self.play_view().labels {
+            labels.push(format!("{}:{}", quote(control)?, quote(label)?));
+        }
+        if !labels.is_empty() {
+            play.push(format!(r#""labels":{{{}}}"#, labels.join(",")));
+        }
+        let play = if play.is_empty() { String::new() } else { format!(r#","play":{{{}}}"#, play.join(",")) };
         let (master_level, master_pan) = self.master();
         let dependencies = item_dependencies_json(item_dependencies)?;
         let (head, tail) = if let Some(sound) = sound {
@@ -1234,7 +1250,7 @@ impl Session {
             let head = r#"{"format":"oscairn.performance","version":14,"info":"#;
             // shortcut: the sections the Rust Session does not save yet, as the C++ writes them empty or at their defaults.
             let tail = format!(
-                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":{},"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input},"lock":{{"plugins":{}}}}}"#,
+                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":{},"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input}{play},"lock":{{"plugins":{}}}}}"#,
                 join(&named),
                 dependencies,
                 numeric(self.shared.tempo.load(std::sync::atomic::Ordering::SeqCst))?,

@@ -49,6 +49,7 @@ use std::time::{Duration, Instant};
 
 mod apps_glue;
 mod edit_glue;
+pub mod home_glue;
 mod library_glue;
 mod recorder_glue;
 mod settings_glue;
@@ -69,6 +70,8 @@ pub enum Request {
     Reopen,
     /// performance.info, asked by Reload fresh: are there unsaved edits to ask about.
     ReloadCheck,
+    /// performance.info, asked by a numbered button away from the Setlist and Play: are there unsaved edits it would lose.
+    RecallCheck(usize),
     /// performance.reload: the open Performance rebuilt from its saved files.
     Reload,
     Info,
@@ -196,6 +199,8 @@ pub struct App {
     /// The engine's socket, and the way to the UI thread, for the apps' host (apps_glue.rs).
     socket: PathBuf,
     post: apps_glue::Post,
+    /// The apps installed from packages, for Home (home_glue.rs).
+    installed: home_glue::Installed,
     /// The host of apps that run as programs of their own, made when one is first asked for; dropped, it stops them.
     #[cfg(unix)]
     apps_host: Option<crate::apps::host::Host>,
@@ -268,6 +273,11 @@ pub struct App {
     question: Option<(Screen, notice::Notice)>,
     /// The question up is "Reload fresh?".
     reload_asking: bool,
+    /// The screen that opened the Library for one thing, which its Back goes to.
+    library_from: Option<Screen>,
+    /// Apps that open only if the next song is let go: the ID, the name and the engine's reason; and whether the question up is the first's.
+    app_offers: std::collections::VecDeque<(String, String, String)>,
+    app_offer_asking: bool,
     /// Tests: the memory memory.shell says instead of this process's (a test binary holds every test's windows: far more than a shell).
     memory_override: Option<u64>,
     /// Whether the plugin scanner has been started (the first time the chain is opened).
@@ -288,6 +298,8 @@ pub struct App {
     popup: slint::Timer,
     /// Whether `controls.changed` is subscribed now.
     subscribed_controls: bool,
+    /// Play's controls panel has params.changed subscribed.
+    play_params: bool,
     /// The profile's textEntry is onScreen: the keyboard shows its keys.
     text_on_screen: bool,
     /// Repeats Del, Left and Right while one is held.
@@ -298,6 +310,8 @@ pub struct App {
     part_from: Screen,
     /// Where a plugin's page was opened from (the chain, or Part Edit), which Back returns to.
     params_from: Screen,
+    /// Where the Scene screen was opened from (Play, or the chain at a plugin's scene controls), which Back returns to.
+    scene_from: Screen,
     /// Asks for the meters while Play is shown, and only then.
     meters: slint::Timer,
     /// Runs while a range's end is learned (params.rs): which keys are held is asked.
@@ -529,6 +543,16 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     play.on_solo_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_solo(i))));
     play.on_level(move |i, f| with_app(id, |a| a.on_play(|p| p.level(i, f))));
     play.on_held(move |i, down| with_app(id, |a| a.on_play(|p| p.hold(i, down))));
+    play.on_cell_tapped(move |i| {
+        with_app(id, |a| {
+            let mut outcome = play::Outcome::Stay;
+            a.on_play(|p| outcome = p.tap_cell(i));
+            if outcome == play::Outcome::Label {
+                a.ask_label();
+            }
+        })
+    });
+    play.on_panel_scrolled(move |to| with_app(id, |a| a.on_play(|p| p.scroll_cells(to))));
     play.on_step(move |by| with_app(id, |a| a.on_setlist(|s| s.step_by(by as i64))));
     play.on_resized(move || with_app(id, |a| a.on_play(play::Screen::shown)));
     play.on_hint_keys(move || with_app(id, |a| a.hint_tap(0)));
@@ -682,6 +706,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             client,
             socket,
             post,
+            installed: Default::default(),
             #[cfg(unix)]
             apps_host: None,
             device_memory: profile.memory,
@@ -730,7 +755,10 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             settings: settings_app::Screen::new(ui, profile),
             recorder: recorder::Screen::new(ui),
             question: None,
+            app_offers: Default::default(),
+            app_offer_asking: false,
             reload_asking: false,
+            library_from: None,
             memory_override: None,
             scan_started: false,
             keyboard: None,
@@ -741,11 +769,13 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             popup_first: false,
             popup: slint::Timer::default(),
             subscribed_controls: false,
+            play_params: false,
             text_on_screen: profile.text_on_screen,
             repeat: slint::Timer::default(),
             play_from: Screen::Home,
             part_from: Screen::Play,
             params_from: Screen::Chain,
+            scene_from: Screen::Play,
             edit: crate::edit::Column::default(),
             meters: slint::Timer::default(),
             learning: slint::Timer::default(),
@@ -778,7 +808,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         knobs.set_count(profile.screen_knobs.map_or(0, |k| k.count as i32));
         knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
         knobs.set_labels(app.knobs.clone().into());
-        app.show_home();
+        app.start_home(profile.on_device);
         // What Oscairn opens to at start (the Settings' Start page): the splash over, Home as always
         // unless the choice says another screen. `go` sends nothing for Home, and what the others
         // ask is queued until the engine answers.
@@ -850,7 +880,24 @@ pub fn dispatch(event: Event<Request>) {
 
 /// An event of the engine's, for window `id`'s app.
 pub fn dispatch_in(id: usize, event: Event<Request>) {
-    with_app(id, |a| a.event(event))
+    with_app(id, |a| {
+        a.event(event);
+        a.ask_app_offer();
+    })
+}
+
+/// Tests: a host of their own for apps that run as programs, on a stand-in engine.
+#[cfg(all(test, unix))]
+pub fn set_apps_host(host: crate::apps::host::Host) {
+    with_app(0, |a| a.apps_host = Some(host));
+}
+#[cfg(all(test, unix))]
+pub fn with_apps_host(f: impl FnOnce(&crate::apps::host::Host)) {
+    with_app(0, |a| f(a.apps_host.as_ref().expect("set_apps_host")));
+}
+#[cfg(all(test, unix))]
+pub fn drop_apps_host() {
+    with_app(0, |a| a.apps_host = None);
 }
 
 /// App window `id` came to the front (brought forward, clicked): the engine is told its app is the one used last again, as
@@ -1046,6 +1093,8 @@ impl App {
                 // The session's setup is the engine's, from the profile (docs/rust-ui.md, "Session
                 // setup"); only this UI's own memory is the UI's to send.
                 if let Some(bytes) = self.memory_override.or_else(resident_bytes) {
+                    #[cfg(target_os = "linux")]
+                    crate::apps::host::protect_shell(bytes);
                     self.send(Request::Shell, "memory.shell", json!({ "bytes": bytes }));
                 }
                 // The Settings window opens no Performance: the main window's is the one.
@@ -1060,6 +1109,8 @@ impl App {
                 if has_actions(self.screen) {
                     self.ask(Request::History, "edit.history");
                 }
+                self.play_params = false; // a new connection follows nothing yet
+                self.follow_play_params();
             }
             Event::Lost(why) => {
                 self.show(|s| s.recording = None); // what the engine is doing is not known now
@@ -1074,8 +1125,10 @@ impl App {
                 apps_glue::ANSWERED => self.app_answered(&params),
                 #[cfg(unix)]
                 apps_glue::SURFACES => self.surfaces(&params),
-                apps_glue::STOPPED => self.say(params["text"].as_str().unwrap_or_default()),
+                apps_glue::STOPPED => self.app_stopped(&params),
+                apps_glue::OFFER => self.app_offered(&params),
                 "engine.busy" => self.busy_over(),
+                "performance.loading" => self.loading(&params),
                 "record" => {
                     self.on_recorder(recorder::Screen::changed);
                     let takes = topbar::recording(&params);
@@ -1155,13 +1208,16 @@ impl App {
                                 s.sideways(by);
                             }
                         }
-                        by if self.screen == Screen::Setlist && !self.app_in_front() && self.keyboard.is_none() && self.piano.is_none() && self.question.is_none() && self.menu.is_none() => {
+                        by if self.screen == Screen::Setlist && !self.covered() => {
                             self.on_setlist(|s| s.turn_bank(by))
                         }
                         by => self.act(Action::Move { pane: None, by }),
                     }
                     for action in actions {
                         self.act(action);
+                    }
+                    for button in self.totals.take_recalls() {
+                        self.recall(button);
                     }
                 }
                 _ => {}
@@ -1463,7 +1519,7 @@ impl App {
                     }
                     Request::Switcher(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::History if e.code != 0 => self.say(&crate::client::refusal(&e)),
-                    Request::Reload | Request::ReloadCheck if e.code != 0 => self.say(&crate::client::refusal(&e)),
+                    Request::Reload | Request::ReloadCheck | Request::RecallCheck(_) if e.code != 0 => self.say(&crate::client::refusal(&e)),
                     Request::Reopen if e.code != 0 => eprintln!("oscairn-ui: performance.reopen: {}", e.message),
                     Request::Shell if e.code != 0 => eprintln!("oscairn-ui: memory.shell: {}", e.message),
                     _ => {}
@@ -1492,6 +1548,13 @@ impl App {
                     self.open_notice(self.screen, "Reload fresh?", "Your unsaved changes will be lost.", &["Reload", "Cancel"]);
                 } else {
                     self.send(Request::Reload, "performance.reload", json!({}));
+                }
+            }
+            Request::RecallCheck(n) => {
+                if r["unsaved"] == true {
+                    self.say("Unsaved changes: save them, or open the slot from the Setlist or Play.");
+                } else {
+                    self.on_setlist(|s| s.number_button(n));
                 }
             }
             Request::Reload => {
@@ -1542,6 +1605,9 @@ impl App {
                 self.on_panel(|p| p.graph(&r));
                 self.on_routing(|x| x.graph(&r));
                 self.on_chain(|c| c.graph(&r));
+                if self.screen == Screen::Params || self.library.picking().is_some() {
+                    self.on_params(|p| p.graph(&r));
+                }
                 self.on_sounds(|c| c.graph(&r));
                 self.on_scene(|c| c.graph(&r));
                 self.show(|s| s.scene = topbar::scene(&r))
@@ -1674,15 +1740,16 @@ impl App {
     /// A tile's line: what the JUCE Launcher says of each app, from what the shell knows.
     fn line(&self, app: &home::App) -> String {
         let s = &self.shown;
-        match app.id {
+        match app.id.as_str() {
+            _ if !self.home_fault(app).is_empty() => self.home_fault(app).into(),
             "oscairn.performance" if !s.performance.is_empty() => format!("{}: play or edit it", s.performance),
             "oscairn.library" => match (s.performances, s.sounds) {
                 (Some(p), Some(n)) => library::library_line(s.plugins, p, n),
-                _ => app.line.into(),
+                _ => app.line.clone(),
             },
             "oscairn.settings" if s.audio_device == "null" => "No audio device (--audio null)".into(),
             "oscairn.settings" if s.sample_rate > 0 => format!("Audio: {} kHz", s.sample_rate as f64 / 1000.0),
-            _ => app.line.into(),
+            _ => app.line.clone(),
         }
     }
 
@@ -1690,25 +1757,34 @@ impl App {
     /// numbers follow: how many tiles fit the window, where the view starts (the dial and cursor keep the cursor's
     /// row on a shown one), how many there are in all.
     fn show_home(&mut self) {
-        let apps = self.home.tiles.iter().map(|&i| &home::APPS[i]).map(|app| (app.name.into(), self.line(app).into(), app.icon));
-        let open = self.home.open().iter().map(|(_, title)| (title.into(), "Open".into(), home::OPEN_ICON));
         while self.tiles.row_count() > self.home.count() {
             self.tiles.remove(self.tiles.row_count() - 1);
         }
-        for (n, (name, line, icon)) in apps.chain(open).enumerate() {
-            let tile = TileData { name, line, icon, cursor: self.home.cursor.at == Some(n) };
+        let held = self.home.held();
+        let apps = self.home.tiles.iter().map(|app| TileData {
+            name: app.name.as_str().into(),
+            line: self.line(app).into(),
+            icon: app.icon,
+            image: app.image.clone().unwrap_or_default(),
+            cursor: false,
+            held: false,
+            fault: !self.home_fault(app).is_empty(),
+        });
+        let open = self.home.open().iter().map(|(_, title)| TileData { name: title.into(), line: "Open".into(), icon: home::NO_ICON, ..Default::default() });
+        for (n, tile) in apps.chain(open).enumerate() {
+            let tile = TileData { cursor: self.home.cursor.at == Some(n), held: held == Some(n), ..tile };
+            // Two images of nothing are never equal to Slint, so a tile's image counts only where it has one.
+            let shown = |t: &TileData| (t.name.clone(), t.line.clone(), t.icon, t.cursor, t.held, t.fault);
             match self.tiles.row_data(n) {
-                Some(was) if was == tile => {}
+                Some(was) if shown(&was) == shown(&tile) && (tile.icon >= 0 || was.image == tile.image) => {}
                 Some(_) => self.tiles.set_row_data(n, tile),
                 None => self.tiles.push(tile),
             }
         }
         if let Some(ui) = self.ui() {
-            let fit = ui.global::<HomeState>().get_per_view().max(self.home.columns.max(1) as i32) as usize;
-            if fit != self.home.per_view {
-                self.home.per_view = fit;
-            }
-            self.home.view = ui.global::<HomeState>().get_rows_view().max(1) as usize;
+            ui.global::<HomeState>().set_mode(self.home.mode as i32);
+            self.home.per_view = ui.get_home_per_view().max(self.home.columns.max(1) as i32) as usize;
+            self.home.view = ui.get_home_view().max(1) as usize;
             self.home.clamp_view();
             ui.global::<HomeState>().set_offset(self.home.offset());
             ui.global::<HomeState>().set_total(self.home.count() as i32);
@@ -1733,7 +1809,34 @@ impl App {
             }
             return true;
         }
+        if !self.text_on_screen && self.on_stage() && !self.covered() && text.len() == 1 && text.bytes().all(|c| c.is_ascii_digit()) {
+            self.on_setlist(|s| s.ask_number(text)); // a digit starts the number of the slot to open (#21)
+            return true;
+        }
         nav::from_key(text).map(|a| self.act(a)).is_some()
+    }
+
+    /// The screens a setlist is played from, where a slot opens without a question.
+    fn on_stage(&self) -> bool {
+        matches!(self.screen, Screen::Setlist | Screen::Play)
+    }
+
+    /// Something lies over the screen and takes what is pressed.
+    fn covered(&self) -> bool {
+        self.app_in_front() || self.switcher.is_some() || self.keyboard.is_some() || self.piano.is_some() || self.question.is_some() || self.menu.is_some()
+    }
+
+    /// BANK or a numbered button, on any screen (#21). A slot opened away from the Setlist and Play would lose unsaved edits
+    /// unseen: those are asked about first, and with any it does not open.
+    fn recall(&mut self, button: nav::Recall) {
+        if self.covered() {
+            return;
+        }
+        match button {
+            nav::Recall::Bank => self.on_setlist(setlist::Screen::bank_button),
+            nav::Recall::Number(n) if self.on_stage() || self.setlist.bank_waits() => self.on_setlist(|s| s.number_button(n)),
+            nav::Recall::Number(n) => self.send(Request::RecallCheck(n), "performance.info", json!({})),
+        }
     }
 
     /// A key with Command held (Control off a Mac): Command-Z and Shift-Command-Z are the top bar's Undo and Redo, where the
@@ -1792,11 +1895,11 @@ impl App {
                     self.home.columns = ui.get_home_columns().max(1) as usize;
                 }
                 #[cfg(unix)]
-                if let (Action::Confirm(_), Some(id)) = (action, self.home.cursor.at.and_then(|at| self.home.surface(at))) {
+                if let (Action::Confirm(_), false, Some(id)) = (action, self.home.arranging, self.home.cursor.at.and_then(|at| self.home.surface(at))) {
                     return self.compositor.show(id);
                 }
                 let open = self.home.act(action);
-                self.show_home();
+                self.home_done();
                 if let Some(app) = open {
                     self.open(app);
                 }
@@ -1811,6 +1914,7 @@ impl App {
                     }
                     play::Outcome::Step(by) => self.on_setlist(|s| s.step_by(by)),
                     play::Outcome::Open(id) => self.open_part(id),
+                    play::Outcome::Label => self.ask_label(),
                     play::Outcome::Keys => self.open_piano(""),
                     play::Outcome::Dismiss => self.keep_hint_dismissed(),
                     play::Outcome::Stay => {}
@@ -1919,14 +2023,32 @@ impl App {
         self.send(Request::Subscribe, method, json!({"topics": ["controls.changed"]}));
     }
 
+    /// Play follows params.changed only while its controls panel shows a parameter's value (issue #513).
+    fn follow_play_params(&mut self) {
+        self.follow_params(self.screen == Screen::Play && self.play.follows_params());
+    }
+
+    fn follow_params(&mut self, want: bool) {
+        if want != self.play_params {
+            self.play_params = want;
+            self.send(Request::Subscribe, if want { "subscribe" } else { "unsubscribe" }, json!({"topics": ["params.changed"]}));
+        }
+    }
+
+    /// The keyboard for the label of the control pressed on Play.
+    fn ask_label(&mut self) {
+        let (title, text) = self.play.label_prompt();
+        self.open_keyboard(Screen::Play, &title, &text);
+    }
+
     /// Whether the title is the Performance's name in a field (Play's): a stop of the bar's cursor, Save As New.
     fn pill_shown(&self) -> bool {
         self.screen == Screen::Play && !self.shown.performance.is_empty()
     }
 
-    /// Whether the bar has a Back button: every screen but Home has somewhere to go back to.
+    /// Whether the bar has a Back button: every screen but Home has somewhere to go back to, and Home while its apps are moved.
     fn back_shown(&self) -> bool {
-        self.screen != Screen::Home
+        self.screen != Screen::Home || self.home.arranging
     }
 
     /// The stops before the actions: Back, the open apps, then the Performance's name.
@@ -1957,7 +2079,10 @@ impl App {
         let ui = self.ui();
         let mut parts: Vec<String> = Vec::new();
         match self.screen {
-            Screen::Home => parts.push("Home".into()),
+            Screen::Home => {
+                parts.push("Home".into());
+                parts.extend(self.home.arranging.then(|| "Move apps".to_string()));
+            }
             Screen::Setlist => {
                 parts.push("Setlist".into());
                 parts.extend(ui.as_ref().map(|u| u.global::<SetlistState>().get_name().to_string()));
@@ -1984,13 +2109,7 @@ impl App {
                     }
                 }
             }
-            Screen::Scene => {
-                if let Some(ui) = &ui {
-                    let state = ui.global::<PartState>();
-                    parts.push(state.get_name().to_string());
-                    parts.push("Scene setup".into());
-                }
-            }
+            Screen::Scene => parts.extend(self.scene.path()),
             Screen::Params => {
                 parts.push(self.edit.title(&self.last_graph));
                 if !self.params.is_local() {
@@ -2039,9 +2158,15 @@ impl App {
         let recording = self.shown.recording.clone();
         list.push(topbar::Act { what: topbar::Do::Record, label: if recording.is_some() { "Stop recording" } else { "Record" }.into(), enabled: true, on: recording.is_some(), menu_only: false });
         list.push(topbar::Act { what: topbar::Do::Capture, label: "Capture".into(), enabled: self.retro > 0., on: false, menu_only: false });
-        // Reload fresh is only in "More", never a button, whatever the width.
+        // Play view and Reload fresh are only in "More", never buttons, whatever the width.
+        if self.screen == Screen::Play {
+            list.push(topbar::Act { what: topbar::Do::PlayView, label: "Play view".into(), enabled: true, on: false, menu_only: true });
+        }
         if has_actions(self.screen) {
             list.push(topbar::Act { what: topbar::Do::Reload, label: "Reload fresh".into(), enabled: true, on: false, menu_only: true });
+        }
+        if self.screen == Screen::Home {
+            list.extend(self.home_menu());
         }
         self.bar_list = list;
         let path = topbar::path_options(&self.path());
@@ -2124,7 +2249,7 @@ impl App {
         // stop after the buttons when some actions are menu-only (a menu of those).
         if self.bar_more || (self.bar_extra() && stop == lead + self.bar_visible()) {
             let all = self.bar_more;
-            let items = self.bar_list.iter().enumerate().filter(|(_, a)| all || a.menu_only).map(|(i, a)| menu::Item { enabled: a.enabled, ..menu::Item::choice(a.label.clone(), i) }).collect();
+            let items = self.bar_list.iter().enumerate().filter(|(_, a)| all || a.menu_only).map(|(i, a)| menu::Item { enabled: a.enabled, tick: (a.menu_only && a.on).then_some(true), ..menu::Item::choice(a.label.clone(), i) }).collect();
             self.bar_menu = true;
             return self.open_menu(self.screen, "More", items);
         }
@@ -2164,12 +2289,17 @@ impl App {
                 self.send(Request::RecordDo("capture"), "record.start", json!({"name": format!("{name} capture"), "from": {"secondsAgo": seconds}}));
             }
             topbar::Do::Learn => self.on_play(|p| p.learn_toggle()),
+            topbar::Do::PlayView => {
+                self.bar_at = None; // the dial is on the screen at once after the choice
+                self.open_menu(Screen::Play, "Play view", self.play.view_items());
+            }
             topbar::Do::Edit => self.go(Screen::Parts),
             topbar::Do::Play => self.go(Screen::Play),
             topbar::Do::Tool(i) => self.run_tool(i),
             topbar::Do::Scene => {
                 if let Some(id) = self.last_graph["scene"].as_u64() {
                     self.scene.open(id);
+                    self.scene_from = Screen::Play;
                     self.go(Screen::Scene);
                 }
             }
@@ -2179,6 +2309,7 @@ impl App {
     /// The screen's own action `i` of the bar.
     fn run_tool(&mut self, i: usize) {
         match self.screen {
+            Screen::Home => self.home_tool(i),
             Screen::Setlist if i == 0 => self.go(Screen::Play),
             Screen::Setlist if i == 1 => self.on_setlist(setlist::Screen::toggle_editor),
             Screen::Setlist => self.on_setlist(setlist::Screen::manage_menu),
@@ -2306,6 +2437,7 @@ impl App {
     /// The screen's cursor is on its first row: moving up leaves for the bar.
     fn at_top(&self) -> bool {
         match self.screen {
+            Screen::Home => self.home.at_top(),
             Screen::Play => self.play.at_top(),
             Screen::Part => self.part.at_top(),
             Screen::Parts => self.parts.at_top(),
@@ -2321,7 +2453,6 @@ impl App {
             Screen::Settings => self.settings.at_top(),
             Screen::Recorder => self.recorder.at_top(),
             Screen::Setlist => self.setlist.at_top(),
-            Screen::Home => self.home.at_top(),
         }
     }
 
@@ -2348,9 +2479,9 @@ impl App {
             return;
         }
         let open = self.home.tap(tile.max(0) as usize);
-        self.show_home();
+        self.home_done();
         #[cfg(unix)]
-        if let Some(id) = self.home.surface(tile.max(0) as usize) {
+        if let Some(id) = self.home.surface(tile.max(0) as usize).filter(|_| !self.home.arranging) {
             return self.compositor.show(id);
         }
         if let Some(app) = open {
@@ -2405,12 +2536,16 @@ impl App {
         }
         if let Some((title, text)) = self.setlist.prompt.take() {
             self.open_keyboard(Screen::Setlist, &title, &text);
+            if let Some((_, k)) = self.keyboard.as_mut().filter(|_| self.setlist.asks_number()) {
+                k.digits();
+            }
         }
         if let Some((title, message, choices)) = self.setlist.take_notice() {
             self.open_notice(Screen::Setlist, &title, &message, &choices.iter().map(String::as_str).collect::<Vec<_>>());
         }
-        // What it says (why a slot did not open) goes where the bar's actions say theirs, on the screens that step it.
-        if let Some(text) = self.setlist.said.take().filter(|_| matches!(self.screen, Screen::Setlist | Screen::Play)) {
+        // What it says (why a slot did not open) goes where the bar's actions say theirs, on any screen: a numbered button
+        // opens a slot from all of them.
+        if let Some(text) = self.setlist.said.take() {
             self.say(&text);
         }
         if self.setlist.take_retry() {
@@ -2422,6 +2557,9 @@ impl App {
         if self.screen == Screen::Setlist {
             self.show_bar();
         }
+        if std::mem::take(&mut self.setlist.import) {
+            self.library_for(Screen::Setlist, library::Screen::import_for);
+        }
         // DEC and INC step the banks: lit where a bank lies that way (the engine does nothing for a map with no lamp for them).
         let (p, n) = self.setlist.banks_around();
         self.light(Screen::Setlist, &[("dec", p), ("inc", n)]);
@@ -2429,7 +2567,12 @@ impl App {
 
     /// Something for Play, then what it asks the engine sent.
     fn on_play(&mut self, f: impl FnOnce(&mut play::Screen)) {
+        let strips = self.play.strips_shown();
         f(&mut self.play);
+        if !strips && self.play.strips_shown() {
+            self.wake_meters(); // they slept while the controls showed alone
+        }
+        self.follow_play_params();
         for (request, method, params) in std::mem::take(&mut self.play.out) {
             self.send(Request::Play(request), method, params);
         }
@@ -2628,6 +2771,9 @@ impl App {
                 if !self.edit_adds.is_empty() {
                     return self.edit_add(id);
                 }
+                if screen == Some(Screen::Play) {
+                    self.on_play(|p| p.choose_view(id));
+                }
                 if screen == Some(Screen::Setlist) {
                     self.on_setlist(|s| s.chosen(id));
                 }
@@ -2636,9 +2782,6 @@ impl App {
                 }
                 if screen == Some(Screen::Routing) {
                     self.on_routing(|r| r.chosen(id));
-                }
-                if screen == Some(Screen::Chain) {
-                    self.on_chain(|c| c.chosen(id));
                 }
                 if screen == Some(Screen::Library) {
                     self.library_act(|l| l.chosen(id));
@@ -2674,6 +2817,10 @@ impl App {
                 self.go(Screen::Routing);
             }
             parts::Outcome::Page(parts::Page::Mixer) => self.go(Screen::Mixer),
+            parts::Outcome::Page(parts::Page::Missing) => {
+                let names = self.parts.missing();
+                self.library_for(Screen::Parts, |l| l.missing_for(names));
+            }
             parts::Outcome::Page(parts::Page::Controls) => self.go(Screen::Controls),
             parts::Outcome::Page(parts::Page::Panel) => {
                 self.panel.open();
@@ -2748,9 +2895,6 @@ impl App {
         for (request, method, params) in std::mem::take(&mut self.chain.out) {
             self.send(Request::Chain(request), method, params);
         }
-        if let Some((title, items)) = self.chain.take_menu() {
-            self.open_menu(Screen::Chain, &title, items);
-        }
         if self.screen == Screen::Chain {
             self.show_bar();
         }
@@ -2821,6 +2965,7 @@ impl App {
     fn open_params(&mut self, node: u64, name: &str, from: Screen) {
         self.params_from = from;
         self.params.open(node, name);
+        self.params.graph(&self.last_graph);
         let found = self.last_graph["nodes"].as_array().and_then(|n| n.iter().find(|n| n["id"].as_u64() == Some(node)));
         self.params.set_shared(found.is_some_and(|n| n["shared"].is_object()));
         self.params.set_part(self.edit.part);
@@ -2844,6 +2989,11 @@ impl App {
                 self.routing.choose_node(node);
                 self.start_scan();
                 self.go(Screen::Routing);
+            }
+            chain::Outcome::SceneControls(node) => {
+                self.scene.open_plugin(node, &self.last_graph);
+                self.scene_from = Screen::Chain;
+                self.go(Screen::Scene);
             }
             chain::Outcome::Stay => {}
         }
@@ -2870,7 +3020,7 @@ impl App {
 
     fn scene_act(&mut self, f: impl FnOnce(&mut scene::Screen) -> scene::Outcome) {
         match self.on_scene(f) {
-            scene::Outcome::Back => self.go(Screen::Play),
+            scene::Outcome::Back => self.go(self.scene_from),
             scene::Outcome::Prompt(title, text) => self.open_keyboard(Screen::Scene, &title, &text),
             scene::Outcome::Stay => {}
         }
@@ -2928,6 +3078,10 @@ impl App {
     /// `act` before it gets here.
     fn go_back(&mut self) {
         match self.screen {
+            Screen::Home if self.home.arranging => {
+                self.home.act(Action::Cancel(None));
+                self.home_done();
+            }
             Screen::Home => {}
             Screen::Setlist if self.setlist.banks_open() => self.on_setlist(setlist::Screen::leave_banks),
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
@@ -2939,7 +3093,7 @@ impl App {
             Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Panel => self.go(Screen::Parts),
             Screen::Chain => self.chain_act(|c| c.back()),
             Screen::Sounds => self.sounds_act(|c| c.back()),
-            Screen::Scene => self.go(Screen::Play),
+            Screen::Scene => self.scene_act(|c| c.back()),
             Screen::Library => self.library_act(|l| l.back()),
             Screen::Settings => self.settings_act(|s| s.back()),
             Screen::Recorder => self.recorder_act(|s| s.back()),
@@ -3078,6 +3232,7 @@ impl App {
             return;
         }
         match (screen, typed) {
+            (Screen::Play, Some(text)) => self.on_play(|p| p.labeled(&text)),
             (Screen::Part, Some(text)) => self.on_part(|p| p.entered(&text)),
             (Screen::Part, None) => self.on_part(part::Screen::not_entered),
             (Screen::Controls, Some(text)) => self.on_controls(|p| p.entered(&text)),
@@ -3161,6 +3316,12 @@ impl App {
 
     /// The meters, asked unless the last answer is still out: a slow engine never piles them up.
     fn poll_meters(&mut self) {
+        if self.screen == Screen::Play && !self.play.strips_shown() {
+            // Play shows its controls alone: asleep until what wakes them, when the strips may show again.
+            self.meters.stop();
+            self.meters_asleep = true;
+            return;
+        }
         if self.screen == Screen::Routing {
             if self.client.waiting(|r| matches!(r, Request::Routing(routing::Request::Meters))).is_none() {
                 self.send(Request::Routing(routing::Request::Meters), "wires.meters", json!({}));
@@ -3221,9 +3382,12 @@ impl App {
                 if !picker_return {
                     self.on_params(params::Screen::cancel_pick_return);
                 }
+                self.library_from = None;
                 self.on_library(library::Screen::hidden);
             }
+            self.follow_params(false);
             // A cursor drops when its screen goes, as on focus loss in the JUCE lists.
+            self.home.arrange(false);
             self.home.cursor = self.home.cursor.clear();
             self.show_home();
             if self.screen == Screen::Setlist {
@@ -3282,6 +3446,10 @@ impl App {
             self.left = Some(was);
         }
         self.screen = screen;
+        if (was == Screen::Home) != (screen == Screen::Home) {
+            self.look_at_apps();
+            self.watch_apps();
+        }
         self.front(crate::windows::app_of(screen));
         if was != screen {
             self.light(screen, &[]); // the lamps the screen left lit go off
@@ -3368,7 +3536,7 @@ impl App {
         if was != Screen::Play && screen == Screen::Play {
             self.ask_performance();
             self.follow();
-            self.play.shown();
+            self.on_play(play::Screen::shown);
             self.start_meters(play::METER_INTERVAL);
         }
         self.show_bar();
@@ -3399,15 +3567,15 @@ impl App {
         }
     }
 
-    /// An app's tile confirmed: its screen shows; an app id with no screen here does nothing.
-    fn open(&mut self, app: &'static home::App) {
-        match app.id {
+    /// An app's tile confirmed: its screen shows, or an installed app is opened.
+    fn open(&mut self, app: home::App) {
+        match app.id.as_str() {
             "oscairn.setlist" => self.go(Screen::Setlist),
             "oscairn.performance" => self.go(Screen::Play),
             "oscairn.library" => self.go(Screen::Library),
             "oscairn.settings" => self.go(Screen::Settings),
             "oscairn.recordings" => self.go(Screen::Recorder),
-            _ => {}
+            _ => self.open_installed(app),
         }
     }
 }

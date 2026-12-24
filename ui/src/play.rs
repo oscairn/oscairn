@@ -14,12 +14,17 @@
 //! row.rs, drawn by the grid's tiles; this screen places it, moves the cursor into and out of it and names
 //! Learn's targets. Edit is the top bar's last action, which opens the Parts list (parts.rs); the scene's
 //! setup is scene.rs, also from the top bar (the bar's actions are shell.rs).
+//!
+//! The strips share their place with the controls panel (play_controls.rs, issue #513): a cell per control the Performance
+//! assigns. Which shows, or both side by side, is the Performance's (`play.get`), chosen in the bar's "More". The cells come
+//! after the master on pane 1's cursor; a press on one names its label.
 
 use crate::knobs::{self, Target};
 use crate::nav::{Action, Cursor};
+use crate::play_controls::{control_name, Panel, View};
 use crate::row::{self, Leave, Row, Stop};
 use crate::setlist::update;
-use crate::{KnobButton, PlayState, SceneData, Shell, StripData};
+use crate::{ControlCell, KnobButton, PlayState, SceneData, Shell, StripData};
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::collections::HashMap;
@@ -38,6 +43,10 @@ pub enum Request {
     /// A scene selected or added: its refusal is said, and the graph is read again once it is
     /// accepted, as neither commits (no `graph.changed` follows): the top bar's scene, the tiles.
     Scenes,
+    /// play.get: what the Performance shows here, its view and labels.
+    Shown,
+    /// play.set: read again once accepted, its refusal said.
+    Show,
     /// Something of the knob row's (row.rs).
     Knobs(row::Request),
 }
@@ -53,6 +62,8 @@ pub enum Outcome {
     Step(i64),
     /// A part selected (a press on it): its Part screen.
     Open(u32),
+    /// A control's cell pressed: its label is asked for (`label_prompt`).
+    Label,
     /// The hint's "Open the on-screen keyboard".
     Keys,
     /// The hint's "Dismiss": kept (the shell writes it down).
@@ -223,6 +234,10 @@ pub struct Screen {
     row_on: bool,
     /// Learn waits for a target and the cursor is on a part's M, not its level.
     learn_mute: bool,
+    controls: Panel,
+    /// The control whose label the keyboard is open for.
+    labeling: String,
+    cells: Rc<VecModel<ControlCell>>,
     row_tiles: Rc<VecModel<crate::GridTile>>,
     row_buttons: Rc<VecModel<KnobButton>>,
     /// The part (-1 the master) whose fader a finger is on: the engine's own values for it wait.
@@ -249,6 +264,8 @@ impl Screen {
         state.set_knobs(ModelRc::from(row_tiles.clone()));
         state.set_knob_buttons(ModelRc::from(row_buttons.clone()));
         state.set_knob_tile(crate::grid::KNOB_ROW);
+        let cells = Rc::new(VecModel::default());
+        state.set_cells(ModelRc::from(cells.clone()));
         #[cfg(test)]
         let cuts = Rc::new(std::cell::RefCell::new(vec![]));
         #[cfg(test)]
@@ -283,6 +300,9 @@ impl Screen {
             row: Row::new(vec![]),
             row_on: false,
             learn_mute: false,
+            controls: Panel::default(),
+            labeling: String::new(),
+            cells,
             row_tiles,
             row_buttons,
             held: None,
@@ -323,8 +343,13 @@ impl Screen {
         if held != Some(-1) {
             self.master = graph["master"]["level"].as_f64().map(|l| (l, graph["master"]["pan"].as_f64().unwrap_or(0.)));
         }
-        self.row.graph(graph);
+        // What the controls panel shows is read only while Play does; opening it reads the graph again.
+        let on_screen = self.ui.upgrade().is_some_and(|ui| ui.get_screen() == crate::shell::Screen::Play as i32);
+        self.row.graph(graph, on_screen);
         self.flush();
+        if on_screen {
+            self.out.push((Request::Shown, "play.get", json!({})));
+        }
         self.show();
     }
 
@@ -335,11 +360,75 @@ impl Screen {
         }
     }
 
+    /// The controls panel made again from the assignments and what the Performance shows, its targets followed while it does.
+    fn follow_controls(&mut self) {
+        self.controls.assigned(self.row.assigned(), self.row.groups());
+        let shown = self.controls.view() != View::Mixer;
+        self.row.watch(if shown { self.controls.cells.iter().map(|c| c.target).collect() } else { vec![] });
+        self.flush();
+    }
+
+    /// Whether a parameter is among what the controls panel shows: its values come with params.changed.
+    pub fn follows_params(&self) -> bool {
+        self.row.watched().iter().any(|t| matches!(t, Target::Parameter { .. }))
+    }
+
+    /// What shows: the Performance's choice, but the strips while Learn is on, as they are what it is told to play.
+    fn view(&self) -> View {
+        if self.row.learning() { View::Mixer } else { self.controls.view() }
+    }
+
+    /// The strips show, so their meters are worth asking.
+    pub fn strips_shown(&self) -> bool {
+        self.view() != View::Controls
+    }
+
+    /// The bar's Play view: the three, the one shown ticked.
+    pub fn view_items(&self) -> Vec<crate::menu::Item> {
+        View::ALL.iter().enumerate().map(|(i, (v, _, name))| crate::menu::Item::ticked(*name, i, *v == self.controls.view())).collect()
+    }
+
+    /// One of them chosen: the Performance's from now on.
+    pub fn choose_view(&mut self, i: usize) {
+        if let Some((_, word, _)) = View::ALL.get(i) {
+            self.out.push((Request::Show, "play.set", json!({"view": word})));
+        }
+    }
+
+    /// The keyboard's title and text for the label of the cell pressed.
+    pub fn label_prompt(&self) -> (String, String) {
+        (format!("Label of {}", control_name(&self.labeling)), self.controls.label(&self.labeling).into())
+    }
+
+    /// The label typed; blank: what the control plays names it again.
+    pub fn labeled(&mut self, text: &str) {
+        let control = std::mem::take(&mut self.labeling);
+        self.out.push((Request::Show, "play.set", json!({"control": control, "label": text.trim()})));
+    }
+
+    fn press_cell(&mut self, i: usize) -> Outcome {
+        let Some(cell) = self.controls.cells.get(i) else { return Outcome::Stay };
+        self.labeling = cell.control.clone();
+        Outcome::Label
+    }
+
+    pub fn tap_cell(&mut self, i: i32) -> Outcome {
+        self.controls.cursor = self.controls.cursor.clear();
+        self.show();
+        self.press_cell(i.max(0) as usize)
+    }
+
+    pub fn scroll_cells(&mut self, offset: i32) {
+        self.controls.scroll_to(offset);
+        self.show();
+    }
+
     /// The device's control groups (its profile's): the knob row follows the knobs among them; none, a computer's four.
     /// Without this call there is no knob row.
     pub fn knobs(&mut self, groups: Vec<knobs::Group>) {
         self.row = Row::new(groups);
         self.row_on = true;
+        self.follow_controls();
         self.show();
     }
 
@@ -441,12 +530,22 @@ impl Screen {
         match (request, result) {
             (Request::Meters, Ok(r)) => self.meters(&r),
             (Request::Scenes, Ok(_)) => return true,
-            (Request::Edit | Request::Scenes, Err(e)) if e.code != 0 => {
+            (Request::Shown, Ok(r)) => {
+                self.controls.read(&r);
+                self.follow_controls();
+                self.show();
+            }
+            (Request::Show, Ok(_)) => self.out.push((Request::Shown, "play.get", json!({}))),
+            (Request::Edit | Request::Scenes | Request::Show, Err(e)) if e.code != 0 => {
                 self.say(crate::client::refusal(&e));
                 self.show();
             }
             (Request::Knobs(r), result) => {
+                let assignments = r == row::Request::Assignments;
                 self.row.reply(r, result);
+                if assignments {
+                    self.follow_controls();
+                }
                 if !self.row.message.is_empty() {
                     let said = std::mem::take(&mut self.row.message);
                     self.say(said);
@@ -469,6 +568,11 @@ impl Screen {
     fn show(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let state = ui.global::<PlayState>();
+        if !self.strips_shown() {
+            self.part_cursor = self.part_cursor.clear();
+            self.master_cursor = false;
+            self.master_editing = false;
+        }
         let per_view = state.get_strips_per_view().max(1) as usize;
         // The tile after the last scene adds one, while there is room (the JUCE view shows eight tiles).
         let scenes = (self.scenes.len() + 1).min(SCENES);
@@ -507,6 +611,7 @@ impl Screen {
             })
             .collect();
         update(&self.rows, rows);
+        self.show_cells(&state);
         let master = self.master.filter(|_| !self.parts.is_empty());
         state.set_has_master(master.is_some());
         if let Some((level, _)) = master {
@@ -514,7 +619,7 @@ impl Screen {
         }
         state.set_can_step(self.follow);
         // Said only when some parts are out of view: the strips already show how many there are.
-        let view: SharedString = if self.parts.is_empty() || (first == 0 && end == self.parts.len()) { SharedString::new() } else { format!("Parts {}–{} of {}", first + 1, end, self.parts.len()).into() };
+        let view: SharedString = if !self.strips_shown() || self.parts.is_empty() || (first == 0 && end == self.parts.len()) { SharedString::new() } else { format!("Parts {}–{} of {}", first + 1, end, self.parts.len()).into() };
         state.set_view(view);
         let hint = self.hint_shown();
         if !hint {
@@ -523,6 +628,35 @@ impl Screen {
         state.set_hint(hint);
         state.set_hint_cursor(self.hint_at.map_or(-1, i32::from));
         self.show_row(&ui);
+    }
+
+    /// The controls panel: a cell for each control assigned, its label, its value now and where that stands.
+    fn show_cells(&mut self, state: &PlayState) {
+        let view = self.view();
+        state.set_panel(match view {
+            View::Mixer => 0,
+            View::Controls => 1,
+            View::Both => 2,
+        });
+        if view == View::Mixer {
+            self.controls.cursor = self.controls.cursor.clear();
+            return update(&self.cells, vec![]);
+        }
+        self.controls.columns = state.get_panel_columns().max(1) as usize;
+        self.controls.view_h = state.get_panel_view().max(0) as usize;
+        let cells = self.controls.cells.iter().enumerate().map(|(i, c)| {
+            // "Scene" with no scene of its own steps through them: the one playing is where it stands.
+            let (label, (norm, value)) = match c.target {
+                Target::Scene(0) => ("Scene".to_string(), (0., self.scenes.iter().find(|s| s.0 == self.scene).map(|s| s.1.clone()).unwrap_or_default())),
+                t => (self.row.label_of(t), self.row.standing(t, &self.parts, self.scene)),
+            };
+            let name = control_name(&c.control);
+            let own = self.controls.label(&c.control);
+            let label = if !own.is_empty() { own } else if !label.is_empty() { &label } else { &name };
+            ControlCell { label: label.into(), value: value.into(), norm: norm.clamp(0., 1.) as f32, name: name.as_str().into(), cursor: self.controls.cursor.at == Some(i) }
+        });
+        update(&self.cells, cells.collect());
+        state.set_panel_offset(self.controls.offset());
     }
 
     /// The knob row: its tiles laid out in the area the window gave it (`grid::row_layout`), the bank's name, the
@@ -631,6 +765,12 @@ impl Screen {
             self.flush();
         } else if self.master_editing {
             self.step_master(by);
+        } else if let Some(at) = self.controls.cursor.at {
+            if by < 0 && at == 0 {
+                self.leave_cells();
+            } else {
+                self.controls.cursor = self.controls.cursor.moved(by);
+            }
         } else if let Some(link) = self.hint_at {
             match (link, by.signum()) {
                 (0, -1) if self.row_on && self.row.enter(false, &self.parts) => {
@@ -639,12 +779,8 @@ impl Screen {
                 }
                 (0, 1) => self.hint_at = Some(1),
                 (1, 1) => {
-                    self.hint_at = None; // on to the first part (or the master)
-                    if self.parts.is_empty() {
-                        self.master_cursor = self.has_master();
-                    } else {
-                        self.part_cursor = self.part_cursor.to(0);
-                    }
+                    self.hint_at = None; // on to the first part (or control)
+                    self.enter_first();
                 }
                 (1, -1) => self.hint_at = Some(0),
                 _ => {}
@@ -654,10 +790,15 @@ impl Screen {
             self.part_cursor = self.part_cursor.clear();
         } else if self.hint_shown() && self.part_cursor.at.is_none() && !self.master_cursor {
             self.hint_at = Some(0); // the first move shows the cursor on the first stop
+        } else if !self.on_strips() {
+            self.enter_first();
         } else if self.master_cursor {
             if by < 0 {
                 self.master_cursor = false;
                 self.part_cursor = self.part_cursor.to(self.parts.len().saturating_sub(1));
+            } else if by > 0 && self.view() == View::Both && !self.controls.cells.is_empty() {
+                self.master_cursor = false; // past the master, the controls beside it
+                self.controls.cursor = self.controls.cursor.to(0);
             }
         } else if by > 0 && self.has_master() && self.part_cursor.at.is_some_and(|a| a + 1 >= self.parts.len()) {
             self.master_cursor = true; // past the last part
@@ -688,14 +829,58 @@ impl Screen {
         }
     }
 
-    /// The cursor onto the first stop of the parts pane: the hint's first link, the first part, or the master.
+    /// Pane 1 has strips to move on.
+    fn on_strips(&self) -> bool {
+        self.strips_shown() && !self.parts.is_empty()
+    }
+
+    /// The cursor on the first part, or where no strips show the first control.
+    fn enter_first(&mut self) {
+        if self.on_strips() {
+            self.part_cursor = self.part_cursor.to(0);
+        } else if self.view() != View::Mixer {
+            self.controls.cursor = self.controls.cursor.to(0);
+        }
+    }
+
+    /// Back out of the first control: onto the master, or where no strips show what is above the panel.
+    fn leave_cells(&mut self) {
+        let at = self.controls.cursor;
+        self.controls.cursor = at.clear();
+        if self.on_strips() {
+            self.master_cursor = self.has_master();
+        } else if self.hint_shown() {
+            self.hint_at = Some(1);
+        } else if self.row_on && self.row.enter(false, &self.parts) {
+            self.touched = 2;
+        } else {
+            self.controls.cursor = at;
+        }
+    }
+
+    /// Up or down inside the panel, by its rows; false: past its first row, and the cursor is out of it.
+    fn arrow_cells(&mut self, dy: i32) -> bool {
+        let Some(at) = self.controls.cursor.at else { return false };
+        let columns = self.controls.columns.max(1);
+        if dy > 0 {
+            if at / columns < (self.controls.cells.len() - 1) / columns {
+                self.controls.cursor = self.controls.cursor.to(at + columns); // held at the last
+            }
+        } else if at >= columns {
+            self.controls.cursor = self.controls.cursor.to(at - columns);
+        } else {
+            self.controls.cursor = self.controls.cursor.clear();
+            return false;
+        }
+        true
+    }
+
+    /// The cursor onto the first stop of the parts pane: the hint's first link, or the first part or control.
     fn enter_parts(&mut self) {
         if self.hint_shown() {
             self.hint_at = Some(0);
-        } else if self.parts.is_empty() {
-            self.master_cursor = self.has_master();
         } else {
-            self.part_cursor = self.part_cursor.to(0);
+            self.enter_first();
         }
     }
 
@@ -723,6 +908,7 @@ impl Screen {
         match action {
             Action::Move { pane: p, by } => self.move_in(pane(p, self.touched), by as i64),
             // Up and down go from the scenes by the knob row (when there is one) to the parts.
+            Action::Arrow { dx: 0, dy } if self.touched == 1 && self.arrow_cells(dy) => {}
             Action::Arrow { dx: 0, dy } => {
                 let zones: &[u8] = if self.row_on { &[0, 2, 1] } else { &[0, 1] };
                 let at = zones.iter().position(|z| *z == self.touched).unwrap_or(zones.len() - 1);
@@ -759,6 +945,7 @@ impl Screen {
                     self.flush();
                 }
                 _ if self.hint_at.is_some() => return self.hint_press(self.hint_at.unwrap_or(0)),
+                _ if self.controls.cursor.at.is_some() => return self.press_cell(self.controls.cursor.at.unwrap_or(0)),
                 _ if self.master_cursor => self.master_editing = !self.master_editing, // a press, then the dial
                 _ => {
                     if let Some(id) = self.part_cursor.at.and_then(|at| self.parts.get(at)).map(|p| p.id) {
@@ -782,7 +969,7 @@ impl Screen {
                 } else if self.row.has_cursor() && self.row.cancel() {
                     self.flush(); // a value being changed, or the cursor on the knob row
                 } else {
-                    let idle = self.scene_cursor.at.is_none() && self.part_cursor.at.is_none() && !self.master_cursor && self.hint_at.is_none();
+                    let idle = self.scene_cursor.at.is_none() && self.part_cursor.at.is_none() && !self.master_cursor && self.controls.cursor.at.is_none() && self.hint_at.is_none();
                     if idle && self.row.cancel() {
                         self.learn_mute = false; // Learn given up first
                         self.flush();
@@ -792,6 +979,7 @@ impl Screen {
                         self.scene_cursor = self.scene_cursor.clear();
                         self.part_cursor = self.part_cursor.clear();
                         self.master_cursor = false;
+                        self.controls.cursor = self.controls.cursor.clear();
                         self.hint_at = None;
                     }
                 }
@@ -965,6 +1153,7 @@ impl Screen {
         self.part_cursor = self.part_cursor.clear();
         self.master_cursor = false;
         self.master_editing = false;
+        self.controls.cursor = self.controls.cursor.clear();
         self.hint_at = None;
         self.held = None;
         self.show();

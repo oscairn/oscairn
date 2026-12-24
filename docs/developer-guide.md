@@ -190,7 +190,10 @@ the importance report), a listed held or pedaled voice goes for a new note only 
 plugin's over-limit count and its mismatch check read the voices it keeps; `engine-run.vec` and `engine-audio.vec`
 replay unchanged. `engine-audio.vec` and `engine-run.vec` again at `7097200e` (issue 477): a played change's route
 new into a step in both plans ramps in from 0, where it started at its gain; `engine-core.vec` replays unchanged, and
-with that ramp taken out the other two did as well.
+with that ramp taken out the other two did as well. `engine-core.vec` and `engine-run.vec` again at `499ecc45` (issue
+204, RFC 0045 12f): what notes cost to start is learned apart from their cost sounding, and a burst that would lose its
+block has notes choked for it; `engine-audio.vec` replays unchanged, and with the start cost held at 0 the other two
+did as well.
 
 The conditions record and replay share: the core is always built `cargo --release`; the tests and `vectors_math.c`
 are built `-ffp-contract=off`; and the test executables define `exp`, `log1p` and `pow` themselves
@@ -300,7 +303,7 @@ and print its messages
 | `OSCAIRN_PLUGIN_WORKER` | The worker program that runs plugins ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)). Unset, the desktop's engine helper uses the worker beside it or where it was built, and other hosts run plugins in the engine. Set but empty, plugins run in the engine. LV2 plugins always run in the engine |
 | `OSCAIRN_PLUGIN_SCAN` | The scan helper a loaded plugin's preset listing reads through ([RFC 0005](rfcs/0005-sound-contexts.md#presets)). Unset, the engine uses the one beside it or where it was built, and the desktop's in-process mode the one beside it; with none, a plugin in a worker lists no presets (saying why), and one in the engine's own process indexes there |
 | `OSCAIRN_WORKER_MEMORY_MB` | A worker's memory limit when its plugins do not declare their memory; default 4096, 0 for none |
-| `OSCAIRN_CGROUP` | Linux: a delegated cgroup v2 subtree. The engine moves into `engine/`, each worker gets a cgroup under `workers/` with its memory limit as `memory.max`, and memory pressure is read from the subtree. Without it, workers have no cgroups and pressure comes from `/proc/pressure/memory` |
+| `OSCAIRN_CGROUP` | Linux: a delegated cgroup v2 subtree. The engine moves into `engine/` and keeps its `memory.min` at what it holds, each worker gets a cgroup under `workers/` with its memory limit as `memory.max`; `oscairn-ui` moves into `shell/` and each app gets one under `apps/`. The engine and the UI may be given different subtrees. Set the subtree's own `memory.min` and `memory.low` to `max`, or the kernel honors none below it, and leave no process in it. Without it, none have cgroups. The `engine-memory-floor` test checks the kernel's side of the budget only with it |
 | `OSCAIRN_RELIABILITY` | `instrument` or `pass-through`: on Linux the engine and workers lock their memory and take their places in the out-of-memory order, and say on stderr what they could not do; threads they start after that get 1 MiB stacks instead of `RLIMIT_STACK`'s 8 MiB, which locking would keep resident ([RFC 0025](rfcs/0025-resource-budgets.md), [RFC 0027](rfcs/0027-reliability-levels.md)) |
 | `OSCAIRN_AUDIO_THREAD_CORES` | Linux: a CPU list (`1-3`, `2,3`). The engine's audio thread, the graph's helpers and each worker's audio thread keep to those cores (`pthread_setaffinity_np` as each starts); every other thread runs anywhere. Unset, nothing is moved. The app sets it from its profile's `compute.audioThreadCores` unless it is set already. A list the cpuset the engine runs in excludes is said on stderr and not applied |
 | `OSCAIRN_CPU_LATENCY` | Linux. Unset, while its audio device runs the engine holds a PM QoS request for no CPU wake-up latency (`/dev/cpu_dma_latency` held open with a 32-bit 0 written), so idle cores stay out of deep idle states and a thread woken for a block runs at once ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#cpu-wake-up-latency)); a device node absent or not writable is said once on stderr. `keep` asks for nothing, for comparing |

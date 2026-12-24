@@ -61,6 +61,7 @@ pub struct Block<'a> {
     pub worth: f32,
     pub live_from: &'a [f32],
     pub live_to: &'a [f32],
+    pub live_set: &'a [f32],
     pub next_id: &'a mut u32,
     pub drops: &'a AtomicU64,
     pub midi: &'a mut [Midi],
@@ -367,6 +368,8 @@ impl Run {
     pub fn block(&mut self, rs: &mut Routes, notes: &mut Notes, audio: &mut Audio, b: &mut Block, p: &Plugins) -> bool {
         let frames = b.frames;
         audio.begin(&b.inputs, &mut b.outputs, frames as usize);
+        // A lane's point on a fader moves it over 3 ms, about the fader's own ramp across a 128-frame block, whatever the block.
+        audio.lanes.begin(b.live_from, b.live_to, b.live_set, frames, 3 * b.fade);
         // RFC 0033: each part's harmony at sample 0, then each change its input's keys make.
         for part in &mut self.parts {
             let s = &mut part.s;
@@ -516,6 +519,7 @@ impl Run {
             );
         }
         audio.mix(self.steps.len(), &mut b.outputs, frames as usize, b.live_from, b.live_to);
+        audio.lanes.end();
         // Each step's gain to the outputs, by which the budget hears a part's voices in the mix (RFC 0046).
         if notes.budgeting() {
             audio.reach(b.live_to, &mut notes.budget.gains);
@@ -739,14 +743,15 @@ impl Run {
         // This step's param-target lane events become parameter events for their targets, later in this block.
         if !self.steps[s].routes.is_empty() {
             for e in p.sent(s).iter().filter(|e| e.space() == PARAM_TARGET_SPACE && e.kind() == 0) {
-                self.lane(s, e, b.drops);
+                self.lane(s, e, audio, b.frames, b.drops);
             }
         }
         processed
     }
 
-    /// A lane event `e` from step `s` to each parameter its lane reaches, directly or through a control.
-    fn lane(&mut self, s: usize, e: &Event, drops: &AtomicU64) {
+    /// A lane event `e` from step `s` to each parameter its lane reaches, directly or through a control, and to each live
+    /// gain (a target of -1: the slot in `param`, its mute when stepped).
+    fn lane(&mut self, s: usize, e: &Event, audio: &mut Audio, frames: u32, drops: &AtomicU64) {
         let (lane, set, note_id, value) = (e.u32_at(16), e.u32_at(20) == 0, e.i32_at(24), e.f64_at(40));
         let (port, channel, key) = (e.i16_at(28), e.i16_at(30), e.i16_at(32));
         for k in 0..self.steps[s].routes.len() {
@@ -771,6 +776,12 @@ impl Run {
             };
             // The control's value from the lane: a SET event's, or a MODULATE event's amount from where it is.
             let x = control.map_or(0.0, |c| (if set { value } else { c.origin + value.clamp(-1.0, 1.0) }).clamp(0.0, 1.0));
+            if r.target < 0 {
+                if control.is_some_and(|c| !audio.lanes.point(r.param as u8, r.stepped, e.time().min(frames - 1), follow(c, x))) {
+                    drops.fetch_add(1, Relaxed);
+                }
+                continue;
+            }
             let absolute = control.map_or(set, |c| !c.modulate);
             let mut out = Event::header(PARAM_SIZE, e.time(), CORE_SPACE, if absolute { PARAM_VALUE } else { PARAM_MOD }, 0);
             out.set_u32(16, r.param);
@@ -879,14 +890,17 @@ mod tests {
 
     // A block allocates nothing: two waves (a worker's step and one rendered here, on the helpers), events
     // merged from the input and a step's notes, a shared engine's contexts, a harmony, a lane through a
-    // control, a MIDI tap, the listener; then a plan replaced with its gains carried.
+    // control to a parameter and to a live gain, a MIDI tap, the listener; then a plan replaced with its gains carried.
     #[test]
     fn run_blocks_allocate_nothing() {
         let mut note = Event::note(true, 60, 0.8, 4, 0, 0);
         note.set_i32(NOTE_ID, 7);
         let mut lane = Event::header(48, 10, PARAM_TARGET_SPACE, 0, 0);
         lane.set_f64(40, 0.4);
-        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane], clock: Cell::new(1_000_000) };
+        let mut whole = Event::header(48, 40, PARAM_TARGET_SPACE, 0, 0); // no note's: a live gain takes only these
+        whole.set_i32(24, -1);
+        whole.set_f64(40, 0.6);
+        let w = World { sent: vec![note, Event::note(false, 60, 0.0, 90, 0, 0), lane, whole], clock: Cell::new(1_000_000) };
         let activity = [Activity::default(), Activity::default(), Activity::default()];
         let zones = Zones::default();
         let routes = [rust_core_route_new(1, 1, 64), rust_core_route_new(1, 0, 0), rust_core_route_new(16, 0, 0), rust_core_route_new(16, 0, 0)];
@@ -899,6 +913,7 @@ mod tests {
         let curve = crate::bindings::oscairn_curve { kind: 3, start: 0.1, end: 0.9, shift: 0.0, low: -60.0, high: 0.0, exponent: 2.0, points: std::ptr::null(), point_count: 0 };
         let control = oscairn_control { path: &curve, count: 1, origin: 0.5, modulate: false };
         let lane_route = LaneRoute { lane: 0, target: 1, param: 3, minimum: 0.0, maximum: 10.0, stepped: false, notes: 0, channel: -1, control: 0 };
+        let lane_routes = [lane_route, LaneRoute { lane: 0, target: -1, param: 1, minimum: 0.0, maximum: 1.0, stepped: false, notes: -1, channel: -1, control: 0 }];
         let step = |s: usize| oscairn_step {
             activity: a(0),
             sources: &sources[s],
@@ -913,8 +928,8 @@ mod tests {
             host: std::ptr::null::<u8>().wrapping_add(s + 1).cast(),
             id: s as u32,
             harmony: if s == 0 { 0 } else { -1 },
-            lane_routes: if s == 0 { &lane_route } else { std::ptr::null() },
-            lane_route_count: u32::from(s == 0),
+            lane_routes: if s == 0 { lane_routes.as_ptr() } else { std::ptr::null() },
+            lane_route_count: if s == 0 { 2 } else { 0 },
             lanes_in: s == 1,
             may_rest: true,
         };
@@ -979,7 +994,7 @@ mod tests {
         let ((n1, a1, r1), (n2, a2, r2)) = (make(&mut b1), make(&mut b2));
         let o = out.as_mut_ptr();
         let outputs = [o, o.wrapping_add(128)];
-        let mut taps = 0;
+        let (mut taps, mut moved) = (0, false);
         COUNTING.with(|c| c.set(true));
         for b in 0..300u32 {
             midi_count = 0;
@@ -1007,6 +1022,7 @@ mod tests {
                 worth: 0.0,
                 live_from: live.as_ptr(),
                 live_to: live.as_ptr(),
+                live_set: live.as_ptr(),
                 next_id: &mut next_id,
                 drops: &mut drops,
                 midi: midi.as_mut_ptr(),
@@ -1020,10 +1036,15 @@ mod tests {
                 rust_core_run_block(if b < 150 { r1 } else { r2 }, &block, &plugins);
             }
             taps += midi_count;
+            let mut gain = 1.0;
+            // SAFETY: a live audio half, its block done, and a place to write.
+            let slot = unsafe { crate::rust_core_audio_lane_gain(if b < 150 { a1 } else { a2 }, 0, &mut gain) };
+            moved |= slot == 1 && gain != 1.0;
         }
         COUNTING.with(|c| c.set(false));
         assert!(taps > 0 && next_id > 0, "the tap and the notes ran");
         assert_eq!(ALLOCATIONS.load(Relaxed), 0);
+        assert!(moved, "the lane moved the gain");
         // SAFETY: made above, freed once, each run before its notes and audio.
         unsafe {
             for (n, a, r) in [(n1, a1, r1), (n2, a2, r2)] {
@@ -1216,6 +1237,7 @@ mod tests {
                 worth: 1e9,
                 live_from: live.as_ptr(),
                 live_to: live.as_ptr(),
+                live_set: live.as_ptr(),
                 next_id: &mut next_id,
                 drops: &mut drops,
                 midi: midi.as_mut_ptr(),

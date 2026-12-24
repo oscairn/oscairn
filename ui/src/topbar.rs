@@ -123,6 +123,8 @@ pub enum Do {
     Scene,
     /// Learn (Play's, on a device with knobs): a control moved on the panel plays what is touched next.
     Learn,
+    /// What Play shows, the strips, the controls or both (the Performance's own, issue #513). Menu-only.
+    PlayView,
     /// Play's way into the Parts list: the Edit view of the JUCE app.
     Edit,
     /// The Parts list's way back to Play.

@@ -23,6 +23,24 @@ say() { echo "oscairn-session: $*" > /dev/console; }
 ulimit -l unlimited
 say "locked memory: $(ulimit -l)"
 
+# RFC 0025: two delegated cgroup v2 subtrees: the engine and its workers (oscairn-audio, a cpuset
+# partition below), and the UI and the apps (oscairn), which must stay off the audio cores. Each
+# process moves itself into its own cgroup and sets its limits (OSCAIRN_CGROUP). A cgroup's
+# memory.min and memory.low count only as far as its parents', so the parents promise it all.
+cg=/sys/fs/cgroup
+grep -q " $cg cgroup2 " /proc/mounts || mount -t cgroup2 none $cg
+engine_cgroup="" ui_cgroup=""
+if echo +memory > $cg/cgroup.subtree_control; then
+	mkdir -p $cg/oscairn-audio/engine $cg/oscairn/shell
+	engine_cgroup=$cg/oscairn-audio ui_cgroup=$cg/oscairn
+	echo max > $engine_cgroup/memory.min
+	echo max > $ui_cgroup/memory.min
+	echo max > $ui_cgroup/memory.low
+	say "memory cgroups: $engine_cgroup $ui_cgroup"
+else
+	say "no memory cgroups: the engine, its workers and apps run without them"
+fi
+
 # RFC 0035: the audio cores the profile asks for (/etc/default/oscairn-cores, written when the
 # image is built; the kernel's command line has nohz_full= and irqaffinity= for them). An isolated
 # cpuset partition on them, which the engine moves itself into before it starts a thread or a
@@ -31,13 +49,12 @@ say "locked memory: $(ulimit -l)"
 # as the session runs.
 [ -f /etc/default/oscairn-cores ] && . /etc/default/oscairn-cores
 if [ -n "${OSCAIRN_AUDIO_CORES:-}" ]; then
-	cg=/sys/fs/cgroup
-	grep -q " $cg cgroup2 " /proc/mounts || mount -t cgroup2 none $cg
 	echo +cpuset > $cg/cgroup.subtree_control
-	mkdir -p $cg/oscairn-audio
+	mkdir -p $cg/oscairn-audio/engine
 	echo "$OSCAIRN_AUDIO_CORES" > $cg/oscairn-audio/cpuset.cpus
 	echo isolated > $cg/oscairn-audio/cpuset.cpus.partition
-	export OSCAIRN_AUDIO_CGROUP=$cg/oscairn-audio
+	# In engine/: the partition itself holds no process once its children have memory limits.
+	export OSCAIRN_AUDIO_CGROUP=$cg/oscairn-audio/engine
 	set_irqs=0 fixed_irqs=0
 	for irq in /proc/irq/[0-9]*; do
 		if echo "$OSCAIRN_HOUSEKEEPING_CORES" > $irq/smp_affinity_list 2>/dev/null; then
@@ -107,7 +124,7 @@ keep_engine() {
 	while true; do
 		rm -f /run/oscairn/engine.sock
 		sink oscairn-engine engine
-		/usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
+		OSCAIRN_CGROUP=$engine_cgroup /usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
 		pid=$!
 		read_log oscairn-engine engine $pid
 		sleep 5
@@ -137,6 +154,7 @@ trap 'kill $keeper 2>/dev/null; exit 0' TERM
 export XKB_CONFIG_ROOT=/usr/share/X11/xkb
 direct=""
 while true; do
+	# The UI, started by the compositor or here, moves itself into the cgroup; the compositor stays out of it.
 	set -- /usr/bin/oscairn-ui --profile "$OSCAIRN_PROFILE" --socket /run/oscairn/engine.sock
 	if [ -z "$direct" ]; then
 		set -- env XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation "${OSCAIRN_UI_ROTATION:-0}" -- "$@"
@@ -144,7 +162,7 @@ while true; do
 		set -- env SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" "$@"
 	fi
 	sink oscairn-ui shell
-	"$@" >> "$sink" 2>&1 &
+	OSCAIRN_CGROUP=$ui_cgroup "$@" >> "$sink" 2>&1 &
 	pid=$!
 	read_log oscairn-ui shell $pid
 	sleep 5

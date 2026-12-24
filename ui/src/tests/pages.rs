@@ -135,30 +135,14 @@ fn chain_actions_and_requests() {
     moved["parts"][0]["chain"] = json!([1, 2]);
     c.graph(&moved); // as the engine's graph.get then says
     assert_eq!(labels(ui), ["Parameters", "Turn on", "Presets...", "Move earlier", "Remove", "Routing...", "Scene controls...", "Open plugin window"], "now the last: it can move earlier");
-    // Routing... opens the plugin in Routing (D11); Scene controls... lists its parameters ticked where scenes touch them,
-    // choosing one sets it aside (`scenes.untouched`, the others kept), again takes it back (D10).
+    // Routing... opens the plugin in Routing (D11); Scene controls... opens the Scene screen at the plugin's parameters
+    // that scenes leave alone (D10, tests/scene_aside.rs).
     c.act(Action::Move { pane: None, by: -10 });
     c.act(Action::Move { pane: None, by: 5 });
     assert_eq!(c.act(Action::Confirm(None)), crate::chain::Outcome::Routing(2));
     c.act(Action::Move { pane: None, by: 1 });
-    assert_eq!(c.act(Action::Confirm(None)), crate::chain::Outcome::Stay);
-    assert_eq!(sent(&mut c.out), [("params.list", json!({"node": 2}))]);
-    let mut with_untouched = moved.clone();
-    with_untouched["sceneUntouched"] = json!([{"node": 2, "param": 9}, {"node": 1, "param": 4}]);
-    c.graph(&with_untouched);
-    c.reply(crate::chain::Request::List(2), Ok(json!({"parameters": [
-        {"id": 7, "name": "Rate", "flags": 32}, {"id": 8, "name": "Meter", "flags": 32 | 8}, {"id": 9, "name": "Depth", "flags": 32}, {"id": 10, "name": "Bypass", "flags": 0}]})));
-    let (title, items) = c.take_menu().expect("the menu is ready");
-    assert_eq!(title, "Scene controls");
-    assert_eq!(items.iter().map(|i| (i.label.as_str(), i.tick, i.enabled)).collect::<Vec<_>>(), [("Rate", Some(true), true), ("Meter", Some(false), false), ("Depth", Some(false), true), ("Bypass", Some(false), false)], "automatable ones ticked unless set aside");
-    let id = |label: &str| match items.iter().find(|i| i.label == label).unwrap().kind {
-        crate::menu::Kind::Choice(id) => id,
-        _ => panic!(),
-    };
-    c.chosen(id("Rate"));
-    assert_eq!(sent(&mut c.out), [("scenes.untouched", json!({"parameters": [{"node": 2, "param": 9}, {"node": 1, "param": 4}, {"node": 2, "param": 7}]}))]);
-    c.chosen(id("Depth"));
-    assert_eq!(sent(&mut c.out), [("scenes.untouched", json!({"parameters": [{"node": 1, "param": 4}]}))], "taken back: the others kept");
+    assert_eq!(c.act(Action::Confirm(None)), crate::chain::Outcome::SceneControls(2));
+    assert!(sent(&mut c.out).is_empty(), "the Scene screen asks");
     // The parameters open its pages.
     c.act(Action::Move { pane: None, by: -10 });
     assert_eq!(c.act(Action::Confirm(None)), crate::chain::Outcome::Params(2, "Chorus".into()));

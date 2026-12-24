@@ -418,7 +418,7 @@ impl Page for Available {
             (Some(Ask::Install(o)), Some(0)) => {
                 self.naming = o.name().to_string();
                 let p = &o.offer.package;
-                let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, grant: Value::Null, optional: None };
+                let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, locked: Value::Null, grant: Value::Null, optional: None };
                 self.install(ctx, c);
             }
             // The code question, answered as the Library's is (actions.rs `code_answer`): install anyway, or trust the keys

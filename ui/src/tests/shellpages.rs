@@ -22,12 +22,13 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
-    let graph = super::part::part_graph();
-    for _ in 0..12 {
+    let graph = std::cell::RefCell::new(super::part::part_graph());
+    graph.borrow_mut()["nodes"][1]["parameterRevision"] = json!(1);
+    for _ in 0..14 {
         let request = f.engine.request();
         let result = match request["method"].as_str().unwrap() {
             "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
-            "graph.get" => graph.clone(),
+            "graph.get" => graph.borrow().clone(),
             "library.query" => json!({"items": [], "total": 0}),
             _ => json!({}),
         };
@@ -42,12 +43,12 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
             _ if method == want => return r,
             "parts.meters" => json!({"meters": []}),
             "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
-            "graph.get" => graph.clone(),
+            "graph.get" => graph.borrow().clone(),
             "session.status" => json!({"midiInputs": []}),
             "harmony.get" => json!({"key": {"root": 0, "scale": [0, 2, 4, 5, 7, 9, 11], "name": "Major"}, "parts": [], "scales": ["Major", "Minor"]}),
             "params.text" => json!({"text": "t"}),
             "controllers.view" => json!({"accepted": true}),
-            "unsubscribe" | "subscribe" => json!({}),
+            "unsubscribe" | "subscribe" | "assignments.get" | "play.get" | "controllers.sceneSelect" => json!({}),
             "edit.history" => json!({"undo": "", "redo": ""}),
             _ => return r,
         };
@@ -80,6 +81,19 @@ fn part_to_chain_parameters_and_sounds_on_the_shell() {
     std::thread::sleep(Duration::from_millis(30)); // shown a frame later (changes within a frame are one update)
     f.screen.frame();
     assert_eq!(tiles(&ui)[0], ("Resonance".to_string(), "0.5".to_string()));
+    // A model loaded: the plugin's parameter info at a new revision is listed again, and the page shows it (#511).
+    graph.borrow_mut()["nodes"][1]["parameterRevision"] = json!(2);
+    f.engine.send(&format!("{}\n", json!({"jsonrpc": "2.0", "method": "graph.changed", "params": {}})));
+    f.pump();
+    let r = next(&mut f, "params.list");
+    assert_eq!(r["params"], json!({"node": 2}));
+    let mut list = super::pages::param_list();
+    let resonance = list["parameters"].as_array_mut().unwrap().iter_mut().find(|p| p["id"] == 1).unwrap();
+    resonance["name"] = json!("Emphasis");
+    f.reply(&r, json!({"result": list}));
+    let r = next(&mut f, "params.get");
+    f.reply(&r, json!({"result": {"values": [{"node": 2, "param": 1, "value": 0.5}]}}));
+    assert_eq!(tiles(&ui)[0].0, "Emphasis");
     // Cancel: back to the chain, and params.changed let go.
     shell::act(Action::Cancel(None)); // the cursor was never put on a tile: back at once
     assert_eq!(ui.get_screen(), 5);
@@ -315,7 +329,7 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
     let graph = super::part::part_graph();
-    for _ in 0..12 {
+    for _ in 0..14 {
         let request = f.engine.request();
         let result = match request["method"].as_str().unwrap() {
             "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
@@ -339,7 +353,7 @@ fn the_parameter_pages_at_rest_cost_no_request_and_no_frame() {
             "harmony.get" => json!({"key": {"root": 0, "scale": [0, 2, 4, 5, 7, 9, 11], "name": "Major"}, "parts": [], "scales": ["Major", "Minor"]}),
             "params.text" => json!({"text": "t"}),
             "controllers.view" => json!({"accepted": true}),
-            "unsubscribe" | "subscribe" => json!({}),
+            "unsubscribe" | "subscribe" | "assignments.get" | "play.get" | "controllers.sceneSelect" => json!({}),
             "edit.history" => json!({"undo": "", "redo": ""}),
             _ => return r,
         };

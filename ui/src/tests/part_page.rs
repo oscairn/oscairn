@@ -563,6 +563,25 @@ fn every_request_the_part_page_sends() {
     assert_eq!(sets(&mut part, 18, 0.), (vec![("parts.remove", json!({"part": 10}))], Outcome::Removed));
 }
 
+// "Play on the screen keys" plays as the input the part's named rule finds by the engine's match (piano.rs `rule_names`):
+// a regex searched, equals the whole name, ASCII case only; none found is the built-in keys.
+#[test]
+fn the_screen_keys_play_as_the_input_the_engine_would_match() {
+    use crate::part::Outcome;
+    let input = |pattern: &str, matching: &str| {
+        let (s, mut graph) = wired();
+        graph["parts"][0]["input"]["devices"] = json!([{"kind": "usbNamed", "port": 0, "pattern": pattern, "match": matching}]);
+        let mut part = super::part::part_screen(&s, &graph, 10);
+        part.endpoints(&json!({"midiInputs": [{"source": 1, "name": "Clavier ÉTÉ", "kind": "usb", "port": 0}], "midiOutputs": []}));
+        sets(&mut part, 17, 1.).1
+    };
+    let (found, none) = (Outcome::Keys("Clavier ÉTÉ".into()), Outcome::Keys(String::new()));
+    assert_eq!(input("^clav.*ÉtÉ$", "regex"), found);
+    assert_eq!(input("clavier", "contains"), found);
+    assert_eq!(input("clavier", "equals"), none);
+    assert_eq!(input("été", "contains"), none, "é is not É");
+}
+
 // The edited mark: on the sound when the part's sound is edited since it was loaded (the graph's `from.modified`),
 // nowhere when it is not; Power is only there for a part with an instrument.
 #[test]

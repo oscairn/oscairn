@@ -11,8 +11,9 @@ pub fn play_on_the_shell(name: &str, info: serde_json::Value, graph: serde_json:
     f.engine.answer(); // session.hello
     f.pump();
     f.screen.ui.global::<HomeState>().invoke_tapped(0); // Performance: Play
-    // 16 with Play's controls.changed made afresh (unsubscribe, subscribe), as the control popup (issue #513) had it on Home.
-    for _ in 0..16 {
+    // 19 with Play's controls.changed made afresh (unsubscribe, subscribe), as the control popup (issue #513) had it on Home,
+    // and with what its controls panel and scene row show (assignments.get, play.get, controllers.sceneSelect).
+    for _ in 0..19 {
         let request = f.engine.request();
         let result = match request["method"].as_str().unwrap() {
             "performance.info" => info.clone(),
@@ -37,7 +38,7 @@ pub fn request_in(f: &mut Fixture, want: &str, history: &serde_json::Value, grap
             "edit.history" => history.clone(),
             "performance.info" => json!({"id": "p1", "name": "Grand", "unsaved": false}),
             "graph.get" => graph.clone(),
-            "subscribe" | "unsubscribe" | "controllers.view" | "record.get" | "memory.state" | "transport.get" => json!({}),
+            "subscribe" | "unsubscribe" | "controllers.view" | "record.get" | "memory.state" | "transport.get" | "assignments.get" | "play.get" | "controllers.sceneSelect" => json!({}),
             _ => return r,
         };
         f.reply(&r, json!({"result": result}));
@@ -187,11 +188,11 @@ fn the_bar_draws_in_every_theme_and_at_a_narrow_width() {
     }
 }
 
-// The bar's actions are the Performance app's: none on Home or the Setlist.
+// The bar's actions are the Performance app's: Home has only Record and Capture, which every screen has.
 #[test]
 fn only_the_performance_apps_screens_have_actions() {
     let f = Fixture::new("bar-home");
-    assert!(labels(&f).is_empty());
+    assert_eq!(labels(&f).iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Record", "Capture"]);
 }
 
 // A narrow bar gives up, in order: the actions' words (undo and redo to icons, then all the actions into one "More")
@@ -506,7 +507,7 @@ fn the_bar_has_no_literal_colors_or_durations() {
 }
 
 /// The next request for `method`; the others the shell asks meanwhile are answered empty.
-fn next_for(f: &mut Fixture, method: &str) -> serde_json::Value {
+pub fn next_for(f: &mut Fixture, method: &str) -> serde_json::Value {
     loop {
         let r = f.engine.request();
         if r["method"] == method {
@@ -583,7 +584,7 @@ fn capture_says_why_it_is_off() {
 
 fn open_reload(ui: &crate::Shell) {
     ui.global::<Bar>().invoke_more_tapped();
-    ui.global::<crate::MenuState>().invoke_tapped(0); // the only row: Reload fresh
+    ui.global::<crate::MenuState>().invoke_tapped(1); // under Play view, the menu's last row: Reload fresh
 }
 
 // Reload fresh (issue 333): with unsaved edits it asks first (Cancel sends nothing, Reload sends performance.reload) and
@@ -615,7 +616,7 @@ fn reload_fresh_asks_about_unsaved_edits_and_shows_the_load_calmly() {
 fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_one() {
     let mut f = play_on_the_shell("reload-untitled", json!({"id": "", "name": "", "unsaved": false}), play_graph());
     let ui = f.screen.ui.clone_strong();
-    // By buttons: Tab enters the bar, Next moves along the stops to "More", Confirm opens it and Confirm chooses the row.
+    // By buttons: Tab enters the bar, Next moves along the stops to "More", Confirm opens it, the dial goes to its last row and Confirm chooses it.
     assert!(shell::key("\t"));
     for _ in 0..20 {
         if ui.global::<Bar>().get_more_cursor() {
@@ -625,6 +626,7 @@ fn reload_fresh_without_edits_sends_at_once_and_says_the_refusal_of_an_untitled_
     }
     assert!(ui.global::<Bar>().get_more_cursor(), "the cursor reaches More");
     shell::act(Action::Confirm(None));
+    shell::act(Action::End(1));
     shell::act(Action::Confirm(None));
     let r = next_for(&mut f, "performance.info");
     f.reply(&r, json!({"result": {"id": "", "name": "", "unsaved": false}}));

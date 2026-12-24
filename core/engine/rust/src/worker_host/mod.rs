@@ -450,6 +450,14 @@ fn say(line: &str) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
     }
 }
+/// A worker's folder goes with a start that fails after it was made (Linux as root makes one): only a Process, which
+/// there is none of yet, removes it (issue 876).
+fn home_or_none<T, E>(folder: &std::path::Path, made: Result<T, E>) -> Result<T, E> {
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+    made
+}
 const MAX_RESTARTS: usize = 3;
 /// A block's time, and the hang limit, of what renders offline.
 const OFFLINE_NS: i64 = 10_000_000_000;
@@ -464,7 +472,7 @@ impl Process {
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));
         let (user, records) = os::worker_user(std::env::temp_dir().join(format!("oscairn-worker-{}-{}", os::pid(), COUNTER.fetch_add(1, SeqCst))))?;
-        let (bell_fd, memory, bell_event) = os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>())?;
+        let (bell_fd, memory, bell_event) = home_or_none(&records, os::doorbell(&format!("/osc-{}-bell-{}", os::pid(), COUNTER.fetch_add(1, SeqCst)), size_of::<Doorbell>()))?;
         crate::worker::dirty_pages(memory, size_of::<Doorbell>()); // no first write faults on the audio thread (Worker.h)
         let bell = memory.cast::<Doorbell>();
         // SAFETY: our new mapping, a doorbell's size: zeroed, the three indexes none.
@@ -1090,6 +1098,7 @@ impl Process {
             let cgroup = workers.join(pid.to_string());
             if std::fs::create_dir(&cgroup).is_err() && !cgroup.is_dir() || !os::put(&cgroup.join("cgroup.procs"), &pid.to_string()) {
                 eprintln!("oscairn: worker {pid} not in its cgroup");
+                let _ = std::fs::remove_dir(&cgroup); // made, and its first write refused: not left behind (issue 876)
                 return;
             }
             os::put(&cgroup.join("memory.swap.max"), "0"); // absent without swap accounting
@@ -1701,6 +1710,16 @@ pub(crate) mod pool {
     /// least (then holds fewest nodes); None when every one is failed. A group placed alone takes a new host while there are
     /// fewer than the policy's; the others pass over such a host while one not alone is there. A group is never split.
     pub fn pick(program: &str, rate: f64, frames: u32, limit: u64, count: u32, key: &[u8], alone: bool) -> R<Option<Placed>> {
+        // Hosts made for another sample rate, block size or memory limit, which changed while running, go once nothing
+        // holds them (a plugin, a load under way); they stayed for good, idle (issue 876). Let go without the pool's lock,
+        // as each is asked to shut down.
+        let stale: Vec<Arc<Process>> = {
+            let mut h = lock(&HOSTS);
+            let (kept, stale) = std::mem::take(&mut h.hosts).into_iter().partition(|p| usable(p, program, rate, frames, limit) || Arc::strong_count(p) > 1);
+            h.hosts = kept;
+            stale
+        };
+        drop(stale);
         let mut h = lock(&HOSTS);
         h.hosts.retain(|p| !p.gave_up.load(SeqCst)); // its nodes keep it; a new host takes its place
         if let Some(placed) = grouped(&mut h, key, program, rate, frames, limit) {
@@ -1939,6 +1958,19 @@ mod tests {
         for none in [None, Some(""), Some("0"), Some("-3"), Some("1.5"), Some("2000000")] {
             assert_eq!(spin_ns(spin_us(none), allowed), 0, "{none:?}: none");
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_workers_folder_goes_when_its_start_fails_after_it_was_made() {
+        let folder = std::env::temp_dir().join(format!("oscairn-worker-test-{}", os::pid()));
+        std::fs::create_dir_all(folder.join("inner")).unwrap();
+        assert_eq!(home_or_none(&folder, Ok::<_, String>(1)), Ok(1));
+        assert!(folder.is_dir(), "kept by a start that goes on");
+        // The doorbell refused, as with no descriptor left: here a name no mapping can have.
+        let refused = home_or_none(&folder, os::doorbell("/osc\0bell", 64));
+        assert_eq!(refused.err().as_deref(), Some("Cannot create a worker's doorbell"));
+        assert!(!folder.exists(), "and gone with one that fails");
     }
 
     /// OSCAIRN_WORKER_MEMORY_MB is a worker's memory limit in MiB; what is not a whole number leaves the default (4096). One test

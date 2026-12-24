@@ -70,7 +70,7 @@ What is built, as of 2026-11-07:
 
 - **The data folder** is `OSCAIRN_DATA_HOME`, else `~/Library/Application Support/Oscairn` on
   macOS, else `$XDG_DATA_HOME/oscairn` or `~/.local/share/oscairn` on Linux
-  (`dataHome()` in `core/control/src/library.cpp`; `core/plugin-host/src/assets.cpp` the same for
+  (`data_home()` in `core/control/rust/src/files.rs`; `core/control/rust/src/session/assets.rs` the same for
   `assets/`). It holds:
 
   | Path | What | Written by |
@@ -90,14 +90,14 @@ What is built, as of 2026-11-07:
 
   Planned: `Apps/` and `AppData/<id>/` (RFC 0022), with `Logs/apps/<id>.log` under it.
 - **Atomic saves:** the library, `measurements.json` and the trust store write beside, `fsync`
-  the file, rename it into place and `fsync` the folder (`writeAtomically`,
-  `core/control/src/library.cpp`). `repositories.json`, packages' signature files, installs and
+  the file, rename it into place and `fsync` the folder (`write_atomically`,
+  `core/control/rust/src/files.rs`). `repositories.json`, packages' signature files, installs and
   Performance folders are still renamed into place without either `fsync`.
 - **Installs from drives:** `library.contents`, `library.install`, `packages.list` and
   `packages.install` take an absolute path (or an address) on the engine's file system. An archive
   is read in place; an unpacked package folder is copied file by file and hashed as it is copied;
   before writing, the install checks the data folder's file system has room for every entry and
-  the largest once more (`fs::space`, `core/control/src/package.cpp`).
+  the largest once more (`available` in `core/package/rust/src/space.rs`).
 - **Imports:** `assets.import` copies one file into the `user` library by hash; `assets.register`
   indexes a folder in place (RFC 0009). Both take absolute paths, as every control method that
   touches files does today; the local socket is a same-user interface, not a sandbox.

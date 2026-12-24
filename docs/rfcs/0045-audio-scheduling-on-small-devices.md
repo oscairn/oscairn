@@ -19,7 +19,7 @@ the voice budget ([RFC 0018](0018-voice-budget-and-stealing.md)), device profile
 Checked when built and tested; the sections below say how.
 
 - [x] 1. The worker allowance as one named quantity with its derivation in one place
-      (`workerAllowance`, `realtime.h`), a supported setting (`OSCAIRN_WORKER_BUDGET_US`, the
+      (`worker_allowance`, `core/engine/rust/src/worker_host/mod.rs`), a supported setting (`OSCAIRN_WORKER_BUDGET_US`, the
       profile's `compute.workerAllowance`); default unchanged ([status](#step-1-status))
 - [x] 2. Blocks past the allowance counted apart: played late and silenced, in `session.status`,
       `engine.timing` and `oscairn-engine-timing` ([status](#step-2-status))
@@ -121,8 +121,8 @@ is worse than it needs to be ([below](#what-a-miss-does-today)).
 
 ### The allowance today
 
-`workerAllowance` (`core/plugin-host/include/oscairn/realtime.h`, built in step 1; before it the
-same arithmetic sat in `Process::setRate`, `core/plugin-host/src/WorkerHost.cpp`):
+`worker_allowance` (`core/engine/rust/src/worker_host/mod.rs`, built in step 1; in the C++ engine, deleted in RFC 0049
+step 5, the same arithmetic had sat in `Process::setRate`, `core/plugin-host/src/WorkerHost.cpp`):
 
 - **The quantity.** When the engine hands a worker a block (`WorkerHost::start`) it records the
   time; when it comes for the result (`finish`) it waits at most the allowance from that hand-over.
@@ -150,8 +150,8 @@ same arithmetic sat in `Process::setRate`, `core/plugin-host/src/WorkerHost.cpp`
 
 ### What a miss does today
 
-Until step 4 (below: [step 4 status](#step-4-status) says what a miss does now). Read in `WorkerHost::start`, `WorkerHost::finish` and `Graph::process`'s `finish`
-(`core/engine/src/graph.cpp`, the `if(!processed)step.host->panic();` line):
+Until step 4 (below: [step 4 status](#step-4-status) says what a miss does now). Read in the C++ engine's `WorkerHost::start`, `WorkerHost::finish` and `Graph::process`'s `finish`
+(`core/engine/src/graph.cpp`, the `if(!processed)step.host->panic();` line; deleted in RFC 0049 step 5):
 
 1. **A block not finished within the allowance is silenced**, and the worker keeps rendering it;
    its sound is thrown away when it does finish.
@@ -168,7 +168,7 @@ Until step 4 (below: [step 4 status](#step-4-status) says what a miss does now).
 
 ### Late and silent, counted apart (step 2)
 
-`blockOutcome` (`realtime.h`) names the three outcomes the engine sees: **on time** (done when the
+`block_outcome` (`core/engine/rust/src/worker_host/audio.rs`) names the three outcomes the engine sees: **on time** (done when the
 engine came for it, or found done within the allowance), **late** (found done past the allowance:
 played) and **silent** (not done within the allowance, or not handed because the worker was still
 busy: silenced, the dropout heard). `session.status` gives `lateBlocks` and `silentBlocks` and each
@@ -311,10 +311,10 @@ built.
 
 ### Step 1 status
 
-Built 2026-11-13. `workerAllowance(frames, rate, override)` in `realtime.h` and `Worker.cpp`
-holds the derivation and parses the override; `Process::setRate` calls it. `OSCAIRN_WORKER_BUDGET_US`
+Built 2026-11-13. `worker_allowance(frames, rate, override)` in `core/engine/rust/src/worker_host/mod.rs`
+holds the derivation and parses the override; the worker host calls it. `OSCAIRN_WORKER_BUDGET_US`
 is documented in the developer guide as a supported setting; the profile's `compute.workerAllowance`
-(0 to 1,000,000 µs) reaches it from the app (`hosts/standalone/Main.cpp`, unless the session set
+(0 to 1,000,000 µs) reaches it from the app (`hosts/common/rust/src/session_setup.rs`, unless the session set
 it) and from `os/scripts/engine-args.py` for the headless session, which exports it. A malformed
 value used to become 1 µs (`atol`); it now leaves the derived allowance. Tests: `control-session`
 (the derivation at three block sizes, the override, malformed and out-of-range values),
@@ -322,7 +322,7 @@ value used to become 1 µs (`atol`); it now leaves the derived allowance. Tests:
 
 ### Step 2 status
 
-Built 2026-11-13. `blockOutcome` in `realtime.h`; `WorkerHost` counts `late_` and `silent_`
+Built 2026-11-13. `block_outcome` in `core/engine/rust/src/worker_host/audio.rs`; the worker host counts `late` and `silent`
 (a block not handed because the worker was busy is silent); `kick::clap::Statistics` carries
 `lateBlocks`, `silentBlocks` and `allowanceMicroseconds`; the session sums them into
 `session.status` and gives each worker's in `workers`; `engine.timing` gives each worker's
@@ -379,8 +379,8 @@ at most. With a 1333 us allowance, a third of it went to waking up.
 
 Built (2026-11-13): while its audio device runs, the engine holds a PM QoS request for no CPU
 wake-up latency, the standard practice of audio servers: `/dev/cpu_dma_latency` opened, a 32-bit
-0 written, the file kept open (`holdCpuWakeLatency`, `plugin_host.h`; taken in
-`audioDeviceAboutToStart`, let go in `audioDeviceStopped`). The kernel then keeps every core out
+0 written, the file kept open (`CpuAwake` in `hosts/audio/rust/src/audio_host/devices.rs`; taken when the
+device starts, let go when it stops). The kernel then keeps every core out
 of idle states whose exit latency is above 0, so no core sleeps deeply between blocks. Linux only;
 needs no sysfs write; a device node absent or not writable (a desktop user who is not root) is
 said once on stderr and the engine goes on. `OSCAIRN_CPU_LATENCY=keep` asks for nothing, for an
@@ -404,8 +404,8 @@ Built (2026-11-13):
 - **A hard rule, always on where the engine runs an audio device:** no wait on any worker extends
   the callback past its deadline, the callback's start plus the period less a reserve for the
   engine's own work after the last wave (mixing, taps, meters, the recorder's copy). The host's
-  callback sets the deadline for its length (`realtime.h`'s `callbackDeadline`, set in
-  `AudioEngine`); the graph passes it to every wait (`workerDeadline`); `WorkerHost::finish` waits
+  callback sets the deadline for its length (`set_callback_deadline` in `core/control/rust/src/session/workers.rs`); the graph passes it to every wait
+  (`set_worker_deadline` in `core/engine/rust/src/worker_host/face.rs`); the worker host's `finish` waits
   for the smaller of its allowance and the time to it. A block not done by then is given up as a
   block past the allowance always was (faded, its events kept, RFC 0045's miss policy). **With the
   extra block** see [below](#the-extra-block-under-the-deadline-2026-11-13). A host with no device
@@ -492,7 +492,7 @@ explained.
 On the unit, ST Final opened once with each of its five Sampler parts in a worker of its own and
 the next time with all five in one shared worker, whose blocks then ran 1,551 us at most against
 a 1,333 us allowance (187 late, 38 silenced in 20 s) while a third of the machine was idle. Why
-the two opens differ: `Session::read` (performance.cpp) lets a node that can share join an engine
+the two opens differ: `Session::read` (the C++ `performance.cpp`) lets a node that can share join an engine
 formed by this Performance's own nodes of the same plugin, and failing that an engine of the
 Performance playing (`playingEngines`); which engines exist, and which are free, depends on what
 was playing and what was kept warm when it opened (a first open after the engine starts, a reopen
@@ -521,8 +521,8 @@ not shared between instances anyway beyond the kernel's file cache (the Sampler 
 through a file descriptor into each worker's own memory), so what apart costs is each instance's own
 copy, which the estimate already counts (an instance each, at its measured memory).
 
-The rule now (`Session::sharing` in `core/control/src/budget.cpp`, `Session::read` in
-`core/control/src/performance.cpp`, `Session::sharingSource`):
+The rule now (`sharing_source` in `core/control/rust/src/session/sharing.rs`, `join_engine` in
+`core/control/rust/src/session/performance/load.rs`):
 
 - Unset or `cpu` (every profile): no shared instance forms on its own. Each part's instrument
   opens, is added or loads a Sound (`Session::addNodes`) on an instance of its own, under any
@@ -564,7 +564,7 @@ instances, 10 after a restart, 13 once with instances kept warm. Each layout has
 misses and memory (a Sampler worker about 90 MB), and admission's figures were measured on
 whichever layout played ([below](#a-sounds-cost-not-an-instances)).
 
-**The rule before**, read in `Session::read` (`core/control/src/performance.cpp`): a node that can
+**The rule before**, read in the C++ `Session::read` (`core/control/src/performance.cpp`, deleted in RFC 0049 step 5): a node that can
 share (alone on its saved engine, a plugin offering sound contexts and an output bus, wired from
 its main output only, and the bias not `cpu`) joined the first of this Performance's engines of its
 plugin with room; failing that, any engine of the playing Performance with room (its sound
@@ -651,7 +651,7 @@ the separate and the shared layouts loads no instance, still hold.
 
 #### A sound's cost, not an instance's
 
-Before: `Session::measure` (`core/control/src/budget.cpp`) sampled a shared instance once, on its
+Before: `Session::measure` (in the C++, `core/control/src/budget.cpp`, deleted in RFC 0049 step 5) sampled a shared instance once, on its
 first context (the only one `statistics()` answers for), and recorded the instance's whole block
 under the plugin as one figure, with the first part's voices as its voices; admission (`nodeCost`,
 `estimate`) then counted that figure for each node playing the plugin alone and nothing for the
@@ -795,8 +795,8 @@ says nothing about a shadow frame buffer turned on a Cortex-A53).
 
 ### Spinning before sleeping
 
-How a block crosses to a worker and back (`WorkerHost::start` and `finish`, `Worker.cpp`'s
-`audio`): the engine writes the block into shared memory, stores the request's sequence number
+How a block crosses to a worker and back (`start_process` and `finish_process` in `core/engine/rust/src/worker_host/audio.rs`, the worker's
+audio thread in `core/engine/rust/src/worker/mod.rs`): the engine writes the block into shared memory, stores the request's sequence number
 and wakes the worker's futex; the worker's audio thread, asleep on that futex, runs, renders and
 stores `done`, then wakes the engine's futex; the engine, if the result was not there when it
 came for it, sleeps on `done` until it is or the allowance runs out. Before 2026-11-13 neither side
@@ -871,10 +871,10 @@ Built 2026-11-13, the owner's first decision. What a missed block does now:
   does not touch either count.
 
 Tests: `worker-miss` (new): the fixture stalling 150 ms in one block against a 30 ms allowance,
-in a graph: a note held through it sounds afterwards at its level, with no panic (`missPanics` 0);
+in a graph: a note held through it sounds afterward at its level, with no panic (`missPanics` 0);
 the dropout's largest step between samples is the sound's 48th (a cut's is the whole sound); a
-note off sent while the worker is busy takes effect afterwards (the tail instrument's release
-decays to silence); a note on sent then sounds afterwards; two parts sharing one Basic Synth
+note off sent while the worker is busy takes effect afterward (the tail instrument's release
+decays to silence); a note on sent then sounds afterward; two parts sharing one Basic Synth
 (stalled by a test build of the worker, `oscairn-stalling-worker`) both keep their notes; the
 three single-part cases again with the extra block; the carry overflowing with controllers keeps
 the note off and drops the oldest of the rest, and overflowing with releases reports the block's
@@ -886,7 +886,7 @@ now expects no panic after the stall's blocks.
 The owner's requirement: notes never glitch, and anything that would push the CPU hard enough to
 glitch notes is given up before that happens; voices may be given up for load from outside the
 audio too (the app, the engine's other threads), which separate UI work keeps rare. The guard is in
-the engine core (`core/engine/rust`, behind `core/engine/src/engine_core.h`; its C++ reference,
+the engine core (`core/engine/rust`; its C++ reference,
 which had rule 12a and none after it, was deleted on 2026-11-16, its outputs on the differential
 tests' streams kept as recorded vectors in `core/engine/tests/vectors`). Its rules, as built:
 
@@ -1114,7 +1114,7 @@ Proposed (step 7):
   and to plugins in the engine where trusted (RFC 0010's placement policy). The allowance from the
   deadline (step 6) matters more than ever.
 - **Eight cores:** two for the system and display, six for audio; the helpers' cap of three
-  (`AudioHelpers.cpp`) should become the audio cores less one.
+  (`AudioHelpers.cpp` in the C++ engine, deleted in RFC 0049 step 5) should become the audio cores less one.
 - **One profile field.** Today `realtimeCores` is a count (the last N cores, used by
   `audio-cores.py` for the partition, `nohz_full` and `irqaffinity`) and `audioThreadCores` a list
   (thread affinity). They describe one thing. Proposed: `realtimeCores` becomes the list
@@ -1267,7 +1267,8 @@ restart. Every plugin goes through the same host; the engine knows no plugin by 
 
 ### Resident instances (the agreed "resident engines")
 
-What happens today, from `Session::read` (performance.cpp): a node of the incoming Performance
+What happens today, from `Session::read` (the C++ `performance.cpp`; `join_engine` in
+`core/control/rust/src/session/performance/load.rs` is its Rust): a node of the incoming Performance
 reuses, in order, a shared engine it can join, a playing instance that can prepare its sounds
 beside, an effect context, or a free instance (silent 3 s, same plugin, version, path, build
 digest and placement); otherwise it loads a fresh one, a new process. On a seamless change every
@@ -1442,7 +1443,7 @@ since three hosts measured worse there: [fantom-0.md](../fantom-0.md)). What was
   not.
 - **Placement at load, by measured cost, never by plugin identity.** An instance goes, as it loads,
   to the host whose nodes cost least (each plugin's cost the Session's measurement of its busiest
-  sustained share of the block, `setPluginCost`, fed from `measured_` as it loads and as it
+  sustained share of the block, `set_plugin_cost`, fed from `measured_` as it loads and as it
   measures; a plugin never measured counts a tenth); ties go to the host with fewer nodes; while
   there are fewer hosts than the policy's, a new one is started. Instances never move while they
   play; a Performance's load or a part's added instance is where placement happens.
@@ -1451,7 +1452,7 @@ since three hosts measured worse there: [fantom-0.md](../fantom-0.md)). What was
   empty (stage 4's first part: a Performance switch reloads instances into running hosts, no new
   process). The interface to the Session's resident pool (being built elsewhere) is `loadPlugin`
   as before, `pluginHosts()` (each worker process: its process ID, pooled or not, its nodes'
-  plugins, their cost) and `setPluginCost`; `performance.cpp` is untouched.
+  plugins, their cost) and `set_plugin_cost`; the Session's Performance loading is untouched.
 - **Waiting in a host.** A host's nodes render one after another, so a node's own allowance from
   its hand-over (half a period) does not hold: a node in a host waits to the callback's deadline
   (as step 6 does), the allowance only where no deadline is set.
@@ -1692,11 +1693,11 @@ every output bit for bit.
 ### Where it is decided today
 
 - **The host decides, with no setting anywhere** (not per profile, Performance or part).
-  `Session::add` asks `sharingSource` (`core/control/src/session.cpp`): a new part shares an
-  instance with the same plugin ID and the same file path that has room; `shareInstrument` adds
-  an instance when none has. Room (`SoundContext::room`, `core/engine/src/sound_context.cpp`) is
+  `Session::add` asks `sharing_source` (`core/control/rust/src/session/sharing.rs`): a new part shares an
+  instance with the same plugin ID and the same file path that has room; `share_instrument` adds
+  an instance when none has. Room (`room` in `core/engine/rust/src/context.rs`) is
   the smallest of free output buses, free MIDI channels and free sound contexts. A Performance's
-  load forms sharing again (`joinEngine` and `sameKind` in `core/control/src/performance.cpp`),
+  load forms sharing again (`join_engine` in `core/control/rust/src/session/performance/load.rs`),
   the same way on every load, and the next Performance's sounds are prepared in a playing instance
   only where that changes nothing ([the same layout on every load](#the-same-layout-on-every-load-2026-11-13)).
   A plugin can share when it offers native sound contexts, a sound saved on its own, several
@@ -1751,7 +1752,7 @@ share at 16 keys, with and without a CPU budget.
   Sound in it (RFC 0021's prepare beside, off the audio thread), then move the part: new notes go
   to the new instance while the old one plays out the notes it holds (the existing ring-out of a
   retiring sound). No gap: nothing is cut, and the part's parameter values, channel, bus, zones,
-  note limit and meter live on its node, not in the instance (`sound_context.h`). What does not
+  note limit and meter live on its node, not in the instance (`core/engine/rust/src/context.rs`). What does not
   move: the old instance's voices (they ring out), and any state the plugin keeps per instance
   rather than per sound context (which the plugin's snapshot of the Sound carries).
 - **Which part moves:** the part with the most voice time (the voice report's per-note cost,

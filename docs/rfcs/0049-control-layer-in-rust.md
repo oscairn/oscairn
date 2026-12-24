@@ -49,6 +49,9 @@ Checked when built and tested; the sections below say how.
 
 ## Problem
 
+This section and the ones down to "Decided" are the plan as written before the work. The C++ they name (`core/control`,
+its tests and build options) was deleted in step 5 and is kept here as the record of what was ported.
+
 `core/control` is the last large C++ layer between the Rust engine core and CLAP host below it and
 the Rust UI above it: 26,186 lines of C++ (`src`, `include`) and 22,374 lines of tests
 (`tests`, 71 files, 108 ctest entries), not counting `third_party` (SQLite, the sheredom JSON
@@ -315,7 +318,7 @@ checks is gone (`RemoteControl`); each drop is named in its PR.
 ## Replacements for the third-party C
 
 - **JSON (sheredom):** the JSON-RPC envelope reads requests with its own small parser
-  (`core/control/rust/src/json.rs`), not `serde_json` (decided in step 4's first PR, #566). It
+  (`core/layout/rust/src/json.rs`, shared with the layout reader), not `serde_json` (decided in step 4's first PR, #566). It
   accepts exactly what `jsonPreflight` and sheredom's strict parser accept, keeps every member of
   an object in order so a key given twice is seen and refused, and keeps a number's text, so an ID
   is echoed as written. `serde_json`'s `Value` keeps only the last of two keys and rewrites numbers.

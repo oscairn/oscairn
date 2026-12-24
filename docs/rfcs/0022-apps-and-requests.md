@@ -1,6 +1,8 @@
 # RFC 0022: Apps that open each other
 
 Note (2026-11-27): the JUCE Groovebox mentioned below was removed (#358); the text keeps its history.
+The C++ shell files named below (`hosts/standalone/Apps.h`, its `apps/` folders) were deleted in RFC 0049 step 5; the
+Rust UI's apps are in `ui/src/apps`.
 
 Status: in progress, 2026-10-31. Step 1 is built in the desktop app: the registry
 (`hosts/standalone/Apps.h`), the Library answering `oscairn.pick.performance` and
@@ -451,7 +453,7 @@ has to say *which*.
   desktop, in the answering app's own view at the asking app's size class (RFC 0019). The asker
   waits for an answer or a cancel, and is never blocked: a pick has no time limit, and the
   asker may be closed meanwhile, in which case the answer is dropped.
-- **A send** is fire and forget with an acknowledgement, so "Add to setlist" can say "Added to
+- **A send** is fire and forget with an acknowledgment, so "Add to setlist" can say "Added to
   Friday".
 - **Transport:** requests go through the engine's control API as messages addressed to an app
   (`apps.request`, `apps.answer` and an `apps` notification topic), because every app already

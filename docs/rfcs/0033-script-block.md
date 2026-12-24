@@ -235,7 +235,7 @@ cannot leave a note hanging.
 ### The part's scale and chord
 
 Oscairn has no key or scale today. The pad editor's in-key fills have a list of scales
-(`padScales()` in `core/control/src/pads.cpp`), but nothing a plugin can read. This RFC adds:
+(`PAD_SCALES` in `core/control/rust/src/session/parts.rs`), but nothing a plugin can read. This RFC adds:
 
 - **A key and scale per Performance,** with an override per part, saved in the Performance
   format; scenes may change it. The scales are the pad editor's list, plus a custom set of
@@ -261,7 +261,7 @@ Built in the host; the script block that reads it is not (step 5 stays open unti
   not default to it yet.
 - **The chord:** the graph routes the part's input events through the part's zones, as a MIDI
   out tap does, keeps the keys held (not those only sustained), and reads the chord from a
-  fixed table (`core/engine/src/harmony.cpp`): triads, suspended and power chords, sixths,
+  fixed table (`Harmony` in `core/engine/rust/src/run.rs`): triads, suspended and power chords, sixths,
   sevenths, add9 and ninths. Where the same pitch classes read as more than one chord, the one
   rooted on the bass wins. Whether the arpeggiator's recognition should share this table is
   still open below.

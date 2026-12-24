@@ -81,11 +81,11 @@ because the image has no TLS library.
   `-nic none` (`os/build.sh`, `os/scripts/boot-test.py`), so it has never had a network.
 - **The defconfig sets no root password** (`BR2_TARGET_GENERIC_ROOT_PASSWD` is not set), so the
   console takes a root login with no password. Fine for a development image; not for a product.
-- **The local socket** (`core/control/src/local_socket.cpp`) is a Unix-domain stream, 0600 in a
+- **The local socket** (`core/control/rust/src/local_socket.rs`) is a Unix-domain stream, 0600 in a
   0700 directory, same-user only, and "not a sandbox for untrusted clients" (control protocol).
-  Its limits: at most 8 clients (`maxClients`), 16 documents dispatched per client per tick
-  (`maxRequestsPerTick`), about 64 KiB read and written per client per tick, 1 MiB of queued
-  output per client (`maxQueuedBytes`); input of at most 65,536 bytes, 32 levels of nesting and
+  Its limits: at most 8 clients (`MAX_CLIENTS`), 16 documents dispatched per client per tick
+  (`MAX_REQUESTS_PER_TICK`), about 64 KiB read and written per client per tick, 1 MiB of queued
+  output per client (`MAX_QUEUED_BYTES`); input of at most 65,536 bytes, 32 levels of nesting and
   64 requests per batch, checked before parsing. An oversized frame, an I/O failure or a full
   output queue disconnects that client; malformed JSON gets an error and later frames are still
   read. Requests run synchronously on the control thread, which also runs plugin main-thread

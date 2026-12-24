@@ -1,5 +1,8 @@
 # The Library app: inventory and checklist
 
+(The JUCE shell and the C++ control layer were deleted in RFC 0049 step 5. The C++ names below are the record of
+what was ported; the live request handlers are the Rust ones under `core/control/rust/src/rpc/`.)
+
 Owner's decision (2026-11-15, `.trail/learnings/2026-11-15-port-a-whole-app-to-the-jacob.md`) and request
 (2026-11-16: "the library app and finishing the performance app are more important than more ui stuff for the
 engines"): the whole Library app of the JUCE program (app id `oscairn.library`, Home's tile "Library: Performances
@@ -15,7 +18,7 @@ the ask-to-save question; deleted in #285, Save, Export and the ask-to-save ques
 (`applySoundAction`: what a job sends) and `Main.cpp` (`showLibraryApp`, `libraryPane`, `showPicker`, the Home
 line); RFCs 0021 (sounds, Performances and the library), 0006 (packages, signatures), 0009 (assets), 0023
 (item types), 0025 (resource budgets: "will it fit"), 0031 (repositories and the Catalog); and the handlers of
-`core/control/src/json_rpc.cpp`, read for every request below.
+`core/control/rust/src/rpc/` (then `json_rpc.cpp`), read for every request below.
 
 ## Layout (2026-11-17)
 
@@ -149,8 +152,8 @@ are rows above; the rest are the Performance app's or the desktop's.
 
 ## Verified shapes: the real handlers against docs/control-protocol.md
 
-Read in `core/control/src/json_rpc.cpp` (line numbers of this tree) and, for what the JUCE client sends,
-`core/control/src/remote_control.cpp`. The test fake (`ui/src/tests/library_fake.rs`) answers as these do: a
+Read in the handlers of `core/control/rust/src/rpc/` (then `json_rpc.cpp`; its line numbers are not kept) and, for what
+the JUCE client sent, `remote_control.cpp`. The test fake (`ui/src/tests/library_fake.rs`) answers as these do: a
 request carries the fields its handler takes and no others (`fields` refuses an unknown one with -32602), the
 ones the handler reads without a default must be there, and the answers have these names and types. A request
 from the Rust shell is a client of the socket, not an app (`apps.connect`), so no permission or path rule applies to

@@ -20,7 +20,7 @@ Checked when built and tested; the sections below say how.
 ## Problem
 
 Today Oscairn has no tuning. The host doesn't implement any tuning extension (nothing in
-`core/clap-host/src` mentions it), the Sampler computes pitch from 12-TET only
+`core/clap-host/rust/src` mentions it), the Sampler computes pitch from 12-TET only
 ([`src/sampler.cpp`](https://github.com/oscairn/legacy-sampler/blob/main/src/sampler.cpp)), and the Performance format has no tuning field. Two engines on
 the way already have their own tuning: Dexed, which Oscairn FM forks ([RFC 0014](0014-fm-engine.md)),
 and Surge XT, which the analog engine forks ([RFC 0015](0015-analog-modeling-engine.md)). Both
@@ -98,7 +98,7 @@ Checked on 2026-10-31 against [ODDSound/MTS-ESP at f214739](https://github.com/O
   `MTS_UseMultiChannelTuning`, `MTS_SetNoteTunings`, `MTS_CanRegisterMaster` and the rest).
   Their behavior is set out in the two headers, and the 0BSD grant allows modifying those
   sources. One detail matters. The client fetches `const double *` pointers to the 128
-  frequencies in Hz once, when the library loads, and reads them directly afterwards. A
+  frequencies in Hz once, when the library loads, and reads them directly afterward. A
   replacement must keep those tables at fixed addresses for the life of the process.
   Trademark use of "MTS-ESP" and any patents are **unverified** and go to counsel.
 

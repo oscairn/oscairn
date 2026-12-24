@@ -15,7 +15,7 @@ an implemented capability.
 | Test a plugin as built, through the library, an archive and the plugin store | [Test before publishing a plugin](developer-guide.md#test-before-publishing-a-plugin) |
 | Sign plugin builds and archives | [Signing keys and plugin builds](developer-guide.md#signing-keys-and-plugin-builds), [signatures in archives](library-archive.md#signatures) |
 | Run plugins in worker processes, or set their memory limits | [In a worker process](plugin-porting.md#in-a-worker-process), [environment variables](developer-guide.md#environment-variables), [RFC 0010](rfcs/0010-plugin-worker-isolation.md) |
-| Use the C++ graph or embed the engine | [Core](../core/README.md), [Session and Control](../core/control/README.md) |
+| Use the graph or embed the engine | [Core](../core/README.md), [Session and Control](../core/control/README.md) |
 | Write a UI, editor, script or controller | [Control protocol](control-protocol.md), [JSON Schema](control-protocol.schema.json) |
 | Load CLAP plugins and measure them | [CLAP host](../core/clap-host/README.md) |
 | Port or load an LV2 plugin | [LV2 support and limits](../core/lv2-host/README.md) |

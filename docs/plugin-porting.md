@@ -449,7 +449,7 @@ An `oscairn.ui` extension without `param_hint` is ignored, not refused.
   Each becomes an instant-switch sound: prepared in a native context, or loaded with the
   plugin's preset-load extension into a spare instance, never during `process`. Plugins that
   only offer presets in their own window have none listed. Presets are tested with a fixture
-  plugin (`clap-presets`) and the Basic Synth (`control-sound-presets`); no third-party
+  plugin (`clap_presets.rs`) and the Basic Synth (`sound_presets.rs`, both in `control-rust`); no third-party
   plugin's presets have been tried yet.
 
 ## Extensions to implement
@@ -517,7 +517,7 @@ the item's contents; `path` is the item's document, read-only, and stays valid w
   preset indexer the two members are null.
 
 The `assets.items` request ([control protocol](control-protocol.md)) answers from the same code, so a
-test can compare what your plugin read with it field by field (`control-asset-items-plugin` does so for
+test can compare what your plugin read with it field by field (`asset_items_plugin.rs` (`control-rust`) does so for
 the fixture, in the engine and in a worker).
 
 **The host's item picker (`oscairn.item-choice/draft-1`).** On Oscairn, the host draws the picker for each
@@ -545,7 +545,7 @@ processing (the host neither deactivates nor stops it):
 - **The layout** names the pickers the host calls: their `id` and `type` (and `filter` and `maxVersion`) are
   what `set_item` receives, so keep picker IDs and mode values from version to version, as parameter IDs.
 - **In a worker** each `set_item` and `get_item` is one exchange with the worker's main thread; the path is
-  the same file on the same filesystem (`item-choice` tests both in-process and in a worker, with
+  the same file on the same filesystem (`item_choice.rs` in `control-rust` tests both in-process and in a worker, with
   `AllocationGuard.h` checking zero allocations in `process()`).
 
 ### A plugin as a control source
@@ -822,8 +822,8 @@ The host tells the plugin which output ports it takes sound from with CLAP's
 - The state is not saved: the host tells it again after every load, a worker restart included.
 
 The element-ports fixture (`core/engine/tests/audio_fixture.cpp`, `org.oscairn.test.element-ports`)
-does all of it in a few lines; `control-parts` plays it through a ports split. The Basic Synth
-does it for its sound buses, and `control-shared-parts` checks each sharing part's own meter.
+does all of it in a few lines; `parts.rs` (`control-rust`) plays it through a ports split. The Basic Synth
+does it for its sound buses, and `shared_parts.rs` (`control-rust`) checks each sharing part's own meter.
 
 ### Presets
 

@@ -1,5 +1,8 @@
 # The Performance app: inventory and checklist
 
+(The JUCE shell and the C++ control layer were deleted in RFC 0049 step 5. The C++ names below are the record of
+what was ported; the live request handlers are the Rust ones under `core/control/rust/src/rpc/`.)
+
 Owner's decision (2026-11-15): the whole Performance app of the JUCE program is rebuilt in the Rust
 shell, so nothing in it hands the display to JUCE. This file is the checklist; an item is ticked
 `[x]` in the commit that builds it (with its test). Sources: `hosts/standalone/PlayView.cpp`,

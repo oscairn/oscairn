@@ -1,6 +1,6 @@
 # Architecture
 
-This is where Oscairn is going: the design the code is built towards. Most of it is not
+This is where Oscairn is going: the design the code is built toward. Most of it is not
 built yet. The [roadmap](roadmap.md) says what exists and in what order the rest comes;
 design decisions are recorded as [RFCs](rfcs/README.md).
 

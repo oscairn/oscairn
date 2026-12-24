@@ -28,7 +28,7 @@ Checked when built and tested; the sections below say how.
       and `plugins.list`'s three fields; `newest` and `keptBy` are step 6's. The fork's
       `oscairn-release.json` schema in oscairn/packages is not changed here)
 - [x] 2. Moving library items: `versions.plan`, `versions.move`, `versions.job`, undo and
-      `stateSavedBy` (#179) (built 2026-11-27, `core/control/src/versions.cpp`, with `versions.moves`
+      `stateSavedBy` (#179) (built 2026-11-27, `core/control/rust/src/session/versions.rs`, with `versions.moves`
       and `versions.forget`: the state is saved again by the new version and the whole item kept
       under `Moves/` for undo, so `stateSavedBy` is not written, as the owner decided 2026-11-28,
       [below](#what-it-does-to-a-document); `checked` is always false until the repository's check
@@ -83,13 +83,13 @@ Read in the code and docs on 2026-11-11:
 
 - **Versions sit side by side.** The plugin store is `Plugins/<format>/<id>@<version>/<platform>/<bundle>`
   in the data folder, with `plugin.json` (`format`, `id`, `version`, `name`, `license`) and each
-  build's publisher signatures beside it as `<bundle>.sig` (`storeFolder` and `storeBuild` in
-  `core/control/src/performance.cpp`; [the plugin store](../library-archive.md#the-plugin-store)).
+  build's publisher signatures beside it as `<bundle>.sig` (`store_folder` in
+  `core/control/rust/src/files/versions.rs`; [the plugin store](../library-archive.md#the-plugin-store)).
 - **A document names the exact version.** Each node's `plugin` is format, ID and version, its
   path only a hint; the `lock` records each build's digest per platform
   ([Performance format](../performance-format.md), the `lock` row). Loading takes the path hint or
   the store's build of exactly that version; any other version makes a stand-in that keeps the
-  state ("version 0.4.6 installed") (`resolvePlugin` in `performance.cpp`). There are "no silent
+  state ("version 0.4.6 installed") (`stored_plugin` in `core/control/rust/src/session/performance/load.rs`). There are "no silent
   upgrades or untested state conversions" ([format](../performance-format.md)).
 - **Updates never move a lock on their own** (RFC 0031 [updates](0031-package-repository-and-distribution.md#updates),
   [ruled out](0031-package-repository-and-distribution.md#ruled-out)). RFC 0031 names **Use
@@ -97,8 +97,8 @@ Read in the code and docs on 2026-11-11:
   step 6 lists "Performances' locks" as not built.
 - **Installs are recorded** in `packages.json` (`packages.installed`), and the Catalog says
   Installed, Update to a newer version, or Installed (a different build); nothing installs or
-  updates on its own (RFC 0031 Progress step 6, `hosts/standalone/Catalog.cpp`, versions ordered
-  by `repository::older`, `core/control/src/repository.cpp`).
+  updates on its own (RFC 0031 Progress step 6, `ui/src/settings_available.rs`, versions ordered
+  by `older` in `core/control/rust/src/files/repository.rs`).
 - **Nothing says a newer version reads an older one's state.** CLAP's state extension has `save`
   and `load` and nothing about versions; the archive manifest has no such field
   (RFC 0031 [versions](0031-package-repository-and-distribution.md#versions), which left a
@@ -108,12 +108,11 @@ Read in the code and docs on 2026-11-11:
   plans **Remove all unused**, grouped prompts and retention settings; its Progress says
   "nothing collects" plugins. `plugins.list` shows each stored version with the library items
   using it (`usedBy`) and whether the open Performance plays it (`open`), and `plugins.remove`
-  removes one, refused while the open Performance plays it (`Session::installedPlugins`,
-  `Session::removePlugin`, `performance.cpp`). Settings' **Installed content** page is a hidden
-  placeholder (`{"content", "Installed content", everywhere, notBuilt}`,
-  `hosts/standalone/apps/settings/Pages.cpp`).
+  removes one, refused while the open Performance plays it (`Session::installed_plugins`,
+  `Session::remove_plugin`, `core/control/rust/src/session/plugins.rs`). Settings' **Installed content** page was a hidden
+  placeholder when this was written (`notBuilt` in the C++ shell's `Pages.cpp`, deleted in RFC 0049 step 5).
 - **Assets already have roots.** Library items, the open Performance, Performances saved outside
-  the library (`performance.save` records each folder, `assets_.addRoot` in `performance.cpp`) and
+  the library (`performance.save` records each folder, `add_root` in `core/control/rust/src/session/performance.rs`) and
   plugin packages keep asset libraries installed; `assets.collect` removes what nothing uses
   (RFC 0009 [status](0009-sound-assets-and-dependencies.md)).
 
@@ -195,8 +194,8 @@ the new build (in a worker where workers are used, [RFC 0010](0010-plugin-worker
 with a time limit and memory limit, its stderr captured, the worker recycled after each item),
 restores the node's snapshot, and reads back its ports and parameters. An item moves only when
 every node of it opens there without a stand-in and with the same audio and note ports as the
-document saved (compared as taking over a loaded instance compares them now, `checkPorts` in
-`performance.cpp`). Its parameters, read back by ID, are compared with
+document saved (compared as taking over a loaded instance compares them now, `check_ports` in
+`core/control/rust/src/session/performance/load.rs`). Its parameters, read back by ID, are compared with
 the document's: those whose value reads differently, those gone and those new are the item's
 **settings that read differently**.
 
@@ -310,17 +309,17 @@ between them on the same notes:
   Comparing a whole Performance is the same with both copies loaded.
 - **Memory:** both versions are loaded at once, and cannot share an instance (below). Audition
   already checks the budget ([RFC 0025](0025-resource-budgets.md)): a Performance must fit beside
-  the open one when a budget is set (`Session::auditionStart`, `core/control/src/audition.cpp`),
+  the open one when a budget is set (`Session::audition_start`, `core/control/rust/src/session/audition.rs`),
   and a Sound passes the same check as adding it (RFC 0021). Each plugin build is counted at its
-  own measurement (`costOf`'s key is `<id>@<version>` and the build's
-  digest, `core/control/src/budget.cpp`). When the pair does not fit, Compare is refused, naming
+  own measurement (`cost_of`'s key is `<id>@<version>` and the build's
+  digest, `core/control/rust/src/session/budget.rs`). When the pair does not fit, Compare is refused, naming
   both and the shortfall ("Comparing needs 180 MB more than is free"), and offers to compare one
   part instead of the Performance. Nothing is evicted to make room for a Compare.
 - **On the device, without ears:** the plan's settings check above, and (later, step 4's open
   part) an offline render of a short phrase by each version in turn, one loaded at a time, so it
   needs no extra memory. Whether the engine can render a document offline outside the playing
   session is to check; `oscairn-plugin-check` renders a `Session` without a device
-  (`core/control/tests/plugin_check.cpp`).
+  (`core/control/rust/tests/plugin_check.rs`).
 
 ## The publisher's claim
 
@@ -396,7 +395,7 @@ run by `.github/workflows/import.yml`) plays each plugin of a fork's release thr
 `oscairn-plugin-check` on each platform's runner. `oscairn-plugin-check` plays a plugin in a part,
 saves and reopens it, exports and installs it, and prints how far the reopened render differs
 ("not a failure": state that is not saved, such as an LFO's phase, makes renders differ)
-(`core/control/tests/plugin_check.cpp`). It loads one build; it does not compare two versions.
+(`core/control/rust/tests/plugin_check.rs`). It loads one build; it does not compare two versions.
 The submissions repository's own Loading check is "Not built yet" (`check.yml`).
 
 **Proposed:** `oscairn-plugin-check --state-from <old build> <old version>`: for each test state,
@@ -450,10 +449,10 @@ Compare, and why nothing moves on its own.
 ## Mixed versions and memory
 
 Two versions of one plugin in one Performance are two separately loaded libraries (each its own
-`dlopen` with `RTLD_LOCAL`, `core/clap-host/src/Internal.h`, or its own worker), and never one
+`dlopen` with `RTLD_LOCAL`, `core/clap-host/rust/src/library.rs`, or its own worker), and never one
 instance: RFC 0021's shared engines need the same format, ID, version and path
 ([fewer instances](0021-sounds-performances-and-library.md#fewer-instances-reusing-what-is-loaded)).
-Each costs its own memory, counted per build (`budget.cpp`). Whether two versions of a JUCE plugin
+Each costs its own memory, counted per build (`core/control/rust/src/session/budget.rs`). Whether two versions of a JUCE plugin
 built with the same Objective-C class names load side by side on macOS without clashing is to
 check; in workers they cannot clash.
 
@@ -493,8 +492,8 @@ Oscairn may still need these").
 
 ### Where the musician sees them
 
-Settings' **Installed content** page, built from `plugins.list` (in Settings' app, replacing
-`notBuilt` in `Pages.cpp`):
+Settings' **Installed content** page, built from `plugins.list` (in Settings' app, built in
+`ui/src/settings_installed.rs`):
 
 - Each plugin once, with its versions, newest first; each version's size on this device, where it
   came from (`packages.installed`'s repository), and what keeps it: "Used by 12 Sounds, the open
@@ -512,7 +511,7 @@ Reachability is computed again just before removing, so an item saved between th
 
 ## Control API additions
 
-New and changed, with permissions as `appGrants()` in `core/control/src/json_rpc.cpp` would give
+New and changed, with permissions as `GRANTS` in `core/control/rust/src/rpc.rs` would give
 them. Moving documents is `library`, as `library.save` and `library.delete` are; it installs and
 removes no code. Removing plugins stays `system`, with `plugins.remove`. No method takes a file
 path.

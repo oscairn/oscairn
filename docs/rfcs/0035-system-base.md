@@ -62,7 +62,7 @@ Steps 3 and 4, partly built (2026-11-08; os/README.md, "Audio cores"). From the 
 and `irqaffinity=` on the kernel's command line, the session's isolated cpuset partition, which
 the engine moves itself into before it starts a thread or a worker, every movable interrupt on
 the housekeeping cores, the `performance` governor and idle states slower to leave than a tenth
-of a block turned off on the audio cores; the priority table in `oscairn/realtime.h`, with the
+of a block turned off on the audio cores; the priority table (`core/engine/rust/src/worker/sys.rs`), with the
 engine's audio thread at `SCHED_FIFO` 80 on Linux and graph helpers only for the cores the
 engine may use. `boot-test.py` checks step 3's QEMU gate and passes: the engine and its workers
 are in the partition and nothing else is, every one of their threads runs only on the audio core,
@@ -121,11 +121,11 @@ From `os/buildroot/` and `os/scripts/`, 2026-11-07:
 | Init | BusyBox init (no `BR2_INIT_*` set, so Buildroot's default), eudev for device nodes |
 | The session | `/etc/init.d/S95oscairn` starts `/usr/libexec/oscairn-session` with `start-stop-daemon`. It raises `RLIMIT_MEMLOCK` to unlimited, starts Xorg, then loops: start `/usr/bin/Oscairn`, wait, restart after 2 seconds. The app starts the engine, which detaches from its process group |
 | User | The session, app and engine run as root (`HOME=/root`), plugin workers and the scan helper as users of their own (60706 to 61183, no accounts needed; since 2026-12-22, #648), so `SCHED_FIFO` and `mlockall` need no limits raised beyond `RLIMIT_MEMLOCK` |
-| Real-time threads | Workers' audio threads call `makeRealtime` (`core/plugin-host/src/Worker.cpp`): `SCHED_FIFO` priority 70 on Linux. No code sets CPU affinity unless `OSCAIRN_AUDIO_THREAD_CORES` (the profile's `compute.audioThreadCores`) names cores: since 2026-11-12 every audio thread then keeps to them in `makeRealtime`, and no other thread is moved. What priority the engine's own audio thread gets on Linux (it is JUCE's ALSA thread) was not checked. Since 2026-11-08 the engine's audio thread takes `SCHED_FIFO` 80 and the session's cpuset partition places the engine (step 3, above) |
+| Real-time threads | Workers' audio threads call `make_realtime` (`core/engine/rust/src/worker/sys.rs`): `SCHED_FIFO` priority 70 on Linux. No code sets CPU affinity unless `OSCAIRN_AUDIO_THREAD_CORES` (the profile's `compute.audioThreadCores`) names cores: since 2026-11-12 every audio thread then keeps to them in `make_realtime`, and no other thread is moved. What priority the engine's own audio thread gets on Linux (it was JUCE's ALSA thread, in the C++ engine deleted in RFC 0049 step 5) was not checked. Since 2026-11-08 the engine's audio thread takes `SCHED_FIFO` 80 and the session's cpuset partition places the engine (step 3, above) |
 | Memory | Locked at `instrument` and above when `OSCAIRN_RELIABILITY` says so (RFC 0025, built); `oscairn-session` sets the unlimited `RLIMIT_MEMLOCK` they need and the boot test checks it. The session makes the memory cgroups and passes them in `OSCAIRN_CGROUP` (RFC 0025 step 10); it also turns on zram for the apps |
 | Logs | `/var/log/oscairn.log` and `/var/log/oscairn-xorg.log`, appended, never rotated |
 | Network, time, TLS | No network services, no NTP, no TLS library (RFC 0031 step 2 notes HTTPS on Linux waits for one) |
-| Licenses | The `oscairn` package declares `AGPL-3.0-or-later` and its vendored code's licenses with their files (MIT for CLAP and miniz, BSD-2-Clause or CC0-1.0 for Monocypher, Unlicense for sheredom's `json.h`; plus ISC for jalv with LV2, OFL-1.1 for the Inter font with the app); `oscairn-juce` declares `AGPL-3.0` |
+| Licenses | The `oscairn` package declares `AGPL-3.0-or-later` and its vendored code's licenses with their files (MIT for CLAP and miniz, BSD-2-Clause or CC0-1.0 for Monocypher, Unlicense for sheredom's `json.h`, in the C++ control layer deleted in RFC 0049 step 5; plus ISC for jalv with LV2, OFL-1.1 for the Inter font with the app); `oscairn-juce` declares `AGPL-3.0` |
 | Tests | `os/scripts/boot-test.py`: boots in QEMU, checks the app runs, the engine opened audio, the memory limit and a screenshot; `compare-audio.py` checks a recording against an offline render |
 
 The only image for real hardware, the i.MX8M Mini EVK's (os/README.md), builds but has not been
@@ -143,8 +143,8 @@ numbers show the VM's scheduling"). The engine already counts what matters to th
 the latter sums plugin workers' misses and "is not an audio-device underrun counter"
 ([control protocol](../control-protocol.md)). Beside it, `audioUnderruns` counts the device's
 own underruns and overruns since it started: ALSA's xruns on Linux and CoreAudio's overload
-notifications on macOS, as JUCE's `getXRunCount` gives them, and where a device gives none, the
-callbacks that arrived more than a buffer late (`hosts/audio/AudioEngine.cpp`). It has not been
+notifications on macOS, as the audio backend's xrun count gives them, and where a device gives none, the
+callbacks that arrived more than a buffer late (`hosts/audio/rust/src/audio_host/devices.rs`). It has not been
 watched counting a real xrun on the image or a board.
 
 ### The kernel
@@ -269,8 +269,8 @@ nothing to them.
 ### Where things stand
 
 The image is built from pinned versions with checked hashes, and nothing looks at whether they
-have known vulnerabilities. Oscairn's own vendored code (`core/control/third_party`: miniz,
-Monocypher, sheredom; `core/clap-host/third_party/clap`; `core/lv2-host/third_party/jalv`) and
+have known vulnerabilities. Oscairn's own vendored code (`core/control/rust/vendor`;
+`core/clap-host/third_party/clap`; `core/lv2-host/third_party/jalv`) and
 JUCE are inside the `oscairn` and `oscairn-juce` packages, which carry no CPE identifiers.
 
 ### Tracking
@@ -485,10 +485,10 @@ updates ([systemd](https://www.freedesktop.org/software/systemd/man/latest/syste
 ### Where things stand in the code
 
 - A recording's folder is named by `std::chrono::system_clock` in local time
-  (`Session::recordStart`, `core/control/src/session.cpp`) when `timeKnown()`
-  (`core/control/src/library.cpp`) says the time is known, and otherwise `Take 0142 Open Road/`,
+  (`Session::record_start`, `core/control/rust/src/session/recording.rs`) when `time_known()`
+  (`core/control/rust/src/files/library.rs`) says the time is known, and otherwise `Take 0142 Open Road/`,
   by a take number kept in the data folder's `take-number` and never given twice; a folder
-  already there gets ` 2` added, and a rename keeps the number. `timeKnown()` is the smallest
+  already there gets ` 2` added, and a rename keeps the number. `time_known()` is the smallest
   start on the time state: `OSCAIRN_TIME` (`known` or `unknown`) where a supervisor sets it,
   otherwise known unless the clock reads before a floor, which is a fixed date in the code
   (2026-11-01), so a desktop's clock is trusted. Still to build: the time state itself and
@@ -498,11 +498,11 @@ updates ([systemd](https://www.freedesktop.org/software/systemd/man/latest/syste
   0020 step 1 has not built it). Dated and numbered folders sort apart in `record.takes`.
 - Parameter-info revisions (`graph.get`'s `parameterRevision`) never repeat across restarts, so
   "a new engine's revisions never match those a client still holds"
-  (`core/control/include/oscairn/session.h`): an engine gives them only up to a reservation it
+  (`core/control/rust/src/session.rs`): an engine gives them only up to a reservation it
   keeps in the data folder's `parameter-revision`, and the next starts past it, or from the
   wall clock in microseconds if that is later. A clock stepped back no longer repeats them. It
   was the only counter seeded from the clock.
-- Library recents are an ordered list, not times (`core/control/src/library.cpp`), and RFC 0006
+- Library recents are an ordered list, not times (`core/control/rust/src/files/library.rs`), and RFC 0006
   already rules out timestamps for sync ("Do not use timestamps as last-writer-wins"). Both are
   already independent of the clock.
 - The profile schema has no clock field yet; RFC 0030 proposes `"clock": "rtc"`, `"network"` or
@@ -560,7 +560,7 @@ they cannot be resolved and stay undated.
 | TLS to the package repository (RFC 0031) | Normal checks | Nothing is fetched from the web: the device says to set the time first (from the network, a paired computer or by hand). Installing from a drive or a computer over USB needs no TLS and works as always: package integrity never rested on TLS, blobs are checked by hash against a root signed with Ed25519. Decided 2026-11-08, replacing a floor-only date check: a network that blocks time but allows HTTPS is not one to install from |
 | TLS for pairing (RFC 0026) | Pinned fingerprints | The same: the device's certificate is pinned, not dated; one made while `unknown` takes the floor as its start |
 | Signatures, revocation (RFC 0006, 0031) | No expiry, by design; rollback refused by serial | The same. Only the freezing attack (a stale mirror) goes undetected, as RFC 0031 already says; with the time known the shell shows the root's age |
-| Engine revision seeds (`session.h`) | Not by the clock | Not by the clock (the fix above) |
+| Engine revision seeds (`session.rs`) | Not by the clock | Not by the clock (the fix above) |
 
 **Devices with an RTC** use it as source 1 and otherwise behave the same, so the code has one path.
 
@@ -629,7 +629,7 @@ not contain its code, and apps and services that use it handle its absence grace
 
 The image already works this way for two things: CMake options (`OSCAIRN_STANDALONE`,
 `OSCAIRN_ENGINE`, `OSCAIRN_LV2`) and the Buildroot options that set them
-(`BR2_PACKAGE_OSCAIRN_STANDALONE` brings JUCE and X11 only when chosen, `BR2_PACKAGE_OSCAIRN_LV2`
+(`BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine and X11 only when chosen, `BR2_PACKAGE_OSCAIRN_LV2`
 brings Lilv). Profiles describe hardware (`screens`, `network.wifi`, `power.battery`,
 `midi.usbDevice`, RFC 0024). `session.hello` returns protocol capabilities, not hardware ones.
 None of the subsystems below but the USB gadget (#438) has Oscairn code yet, so the rule applies as each is built.
@@ -661,12 +661,13 @@ The `oscairn` package was audited for hardware-specific code compiled into every
 - **Bluetooth, Wi-Fi, touch, a battery and a camera** have no Oscairn code yet. The USB gadget has the engine's side of a
   computer's audio (`OSCAIRN_USB_GADGET`, set by `BR2_PACKAGE_OSCAIRN_USB_GADGET` and checked against `midi.usbDevice`, #438).
   The app's touch input mode (`--input-mode touch`) only sizes the UI for fingers; it has no
-  code for touch hardware, which X and JUCE handle.
-- **CV** is a profile field (`cv`, read by `hosts/standalone/Profile.cpp`) with no code behind it.
-- **Mackie Control** (`core/control/src/control_surface.cpp`, the engine's `hosts/audio/ControllerSurfaces.cpp`) talks
+  code for touch hardware, which X handles.
+- **CV** is a profile field (`cv`, read by `hosts/common/rust/src/profile.rs`) with no code behind it.
+- **Mackie Control** (`hosts/audio/rust/src/control_surface.rs`, run by the audio host in
+  `hosts/audio/rust/src/audio_host.rs`) talks
   MIDI to an external controller on any MIDI input, USB, DIN or a computer's; it is not hardware
   of the product, and every product with an image has a MIDI input.
-- **Desktop-only parts:** the desktop shell (`DesktopShell.cpp`) and the compact editor are
+- **Desktop-only parts:** the desktop windows (`ui/src/windows.rs`) and the compact editor are
   surfaces of the one app, chosen by the profile's screen at run time. They are UI, with no
   libraries or drivers of their own; taking them out of device builds needs the app's surfaces
   separated (RFC 0030's shell), not done here.

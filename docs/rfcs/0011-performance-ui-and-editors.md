@@ -11,6 +11,9 @@ Removed: the JUCE Performance views this RFC describes (DesktopShell, PlayView, 
 
 Removed (B7b): the rest of the JUCE desktop UI (its window and menu bar, the plugin browser, Recordings, the Save questions, the theme, text keyboard and splash code, the panel layouts) and the tests desktop-launch, desktop-theme, desktop-popups, desktop-list-cursor, text-keyboard, desktop-quit and desktop-xshm-segments were deleted in #285; the desktop app is a windowless host that starts the engine and the Rust UI.
 
+Removed (RFC 0049 step 5): the C++ control layer, engine and standalone host that the status sections cite by file
+(`parts.h`, `undo.cpp`, `Pump.h`, `PlayView.cpp` and the like) were deleted; the Rust control layer is `core/control/rust`.
+
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Model: wire and part ownership, implicit Mixes, port routes, saved and in the protocol ([status](#step-1-status))
@@ -834,7 +837,7 @@ kept: the base survives it, so the value comes back as the controls go back.
   offsets reach past the range.
 - **Scenes** store and restore the control values, then the parameter values and faders they
   hold, which have the last word: a stored value plays as stored, and the controls offset
-  from it afterwards. Glides and morphs move them alike.
+  from it afterward. Glides and morphs move them alike.
 - **Saving never captures modulation** (decided 2026-11-08). A Performance loads exactly as it
   was last saved, whatever a plugin's lane was doing at the time. A relative target is CLAP
   modulation, which never touches the parameter's value, the Session's records or the plugin's

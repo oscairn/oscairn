@@ -245,7 +245,7 @@ Standards carry everything they can. Our own protocol adds the rest and is optio
 | Shared tempo and bar position | Ableton Link over the network; MIDI clock and Song Position Pointer over cables |
 | Song and scene changes for ordinary gear | Program Change with Bank Select, or Song Select, sent when a Performance or scene loads. The same messages, when received, select songs and scenes, with a mapping per setlist |
 | Prepare, then switch together | MIDI Show Control: LOAD prepares a cue, GO fires it, TIMED_GO fires it at a time. These are universal SysEx messages, so they travel over DIN, USB and network MIDI |
-| Readiness, error reports, setlist and song names, device discovery and pairing | The existing control API, carried over the network with mDNS discovery and paired keys. MIDI has no reliable two-way acknowledgement or naming |
+| Readiness, error reports, setlist and song names, device discovery and pairing | The existing control API, carried over the network with mDNS discovery and paired keys. MIDI has no reliable two-way acknowledgment or naming |
 
 ### Device profiles
 

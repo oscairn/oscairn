@@ -1,6 +1,7 @@
 # The grid framework: design notes and checklist
 
-Notes from the sources, read once (2026-11-15), so nothing has to be read twice. The shell's grid
+Notes from the sources, read once (2026-11-15), so nothing has to be read twice. The JUCE and C++ files named
+below were those sources; they are deleted since (the JUCE app in #285, the C++ control layer in RFC 0049 step 5). The shell's grid
 is `ui/src/grid.rs` (layout, navigation, the envelope) and `ui/slint/grid.slint` (the widgets);
 the parameter pages on it are `ui/src/params.rs`.
 

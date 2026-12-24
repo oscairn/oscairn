@@ -1,12 +1,14 @@
 # Control protocol: implemented subset
 
-`oscairn::JsonRpc` adapts the existing `Control` interface to
-[JSON-RPC 2.0](https://www.jsonrpc.org/specification). Link `oscairn_control_json`; call
-`dispatch(string_view)` on the control thread with a complete UTF-8 JSON document.
-The return value is one compact JSON document, or `nullopt` when no response is due.
+`JsonRpc` (`core/control/rust/src/rpc.rs`, in the `oscairn-control` crate) adapts a `Session` to
+[JSON-RPC 2.0](https://www.jsonrpc.org/specification). Call
+`dispatch(session, message)` on the control thread with a complete UTF-8 JSON document.
+The return value is one compact JSON document, or `None` when no response is due.
 The adapter performs no I/O, creates no threads and never runs on the audio thread.
-`LocalServer` serves this adapter over a Unix-domain socket. `RemoteControl` implements
-the same typed `Control` interface for a desktop connected to `oscairn-engine`.
+`LocalServer` serves this adapter over a Unix-domain socket, and `LocalClient` is its client
+(`core/control/rust/src/local_socket.rs`). The Rust UI has a client of its own (`ui/src/client.rs`).
+`RemoteControl`, the C++ client the JUCE app used, is deleted with the C++ control layer
+([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 5).
 
 The [JSON Schema](control-protocol.schema.json) describes the implemented request and
 response shapes. [RFC 0003](rfcs/0003-control-api.md) describes the larger planned API.
@@ -78,8 +80,8 @@ the current device/rate/channel layout can run. The audio adapter reports unavai
 selected channels and does not redirect them. A computer's USB audio (`--usb-audio`), where the engine takes it, is the
 last two of `audioInputs`, unavailable while no computer is there. Layout/device changes require restarting
 the helper; UI configuration and runtime device switching remain future work. Older
-servers lack these fields/capability; the current RemoteControl retains their stereo
-snapshot defaults but does not silently downgrade explicit routing requests.
+servers lack these fields/capability; a client should keep their stereo
+snapshot defaults but not silently downgrade explicit routing requests.
 
 ## Requests and responses
 
@@ -217,7 +219,7 @@ request members.
 | `controllers.sceneSelect` | `{}` answers the choice; with `control` (a physical control's identity as `assignments.get` writes it, such as `fader:8`, or empty for none, the default) it saves it | `{"control":"fader:8"}`, or `{"accepted":true,"control":"fader:8"}`: the control that selects scenes by value, as a `scene` assignment with `id` 0 does, in every Performance that has scenes. System-wide, saved in the engine's config: no edit, and nothing in the Performance. A Performance's own assignment of the control plays instead; it plays instead of a Sound's own and of the defaults (`assignments.controls` gives it the layer `system`). In a Performance with no scenes the control keeps its default. A `button:N` or `footswitch:N`, which has no position, or anything that is no physical control is refused (`-32003`); a relative encoder is accepted and plays nothing |
 | `controllers.set` | `groups`: up to 64 control groups (below), the device's; `ports`: up to 64 `{input, device, port}`, each MIDI input (by name, as `session.status` lists it) that is bound to a group of them (`device` its profile's id, `port` from 1) | `{"accepted":true}`: replaces the last set. The engine joins the connected controllers' groups after these itself (`controllers.choose`) and binds their ports beside these. It maps every message from a bound input through RFC 0011's [controller-mapping service](rfcs/0011-performance-ui-and-editors.md#instant-controls) on its MIDI input thread; a name not connected now applies when it appears. Not saved: the app sends it again when the engine restarts |
 | `controllers.view` | optional `part` (the part the knobs follow; 0 the Performance's controls), `lists` (true: the screen shows lists, so a control the device's [panel map](panel-map.schema.json) makes a list's navigation (`navigate`) navigates and plays nothing; false: it plays what it is assigned, and navigates only if that is nothing), `screen` (the editor page shown: `name` and `params`, assignment targets as `assignments.get` writes them, a range's low end carrying its high end's parameter id as `high`, so a screen knob on either end stops at the other (an id that is no parameter of the node, or the low end's own, makes no range); empty `params`: Play's knob row) and `positions` (up to 64 `{group, position}`: a group's page, row or mode, by its place in `groups`) | `{"accepted":true}`: what the screen shows, which the controls follow; groups not listed keep their positions |
-| `controllers.get` | omitted or `{}` | `part` and `lists` (as `controllers.view` last set them, for a client that connects to an engine already playing to show rather than overwrite), `positions` (each group's page, row or mode, in `groups` order), `touched` (the control moved last, `knob:3`; empty: none yet) `touches` (how many moves so far, so each shows, for learn; both count a move of a control that has not picked its target up yet, #897) and `navigation`: what the panel did to lists, whatever the device, as totals since the engine started by key (`move` and `move:N`: the steps summed, negative towards the start; `step` and `step:N` the same for a screen's own previous and next, the FANTOM's DEC and INC (the Setlist's banks; a client without its own takes them as `move`); `confirm`, `confirm:N`, `cancel` and `cancel:N`: presses; `release`: a control whose press was a `confirm` let go, so a client can tell a hold from a press; `apps`: presses of a button that opens the app switcher; `tempo`: presses of the panel's TEMPO button, with `tempoAt`, no total but when the last press was in milliseconds since the engine started, so a client times taps by the panel and not by when it heard of them; `reload`: presses of WRITE while SHIFT is held, for a client to reload the Performance (`performance.reload`), asking first when it has unsaved edits; `number:N` and `bank`: presses of the numbered button `N`, from 1, and of the one that makes the next number a bank's, with which the UI calls up a Performance of the open setlist (#21); otherwise `N` is a list pane counted from the left, none: the pane last touched), so a client takes the difference from the last it read and misses nothing between reads; and `waiting` (#545): each target an absolute control (a slider, knob or wheel) plays now that the control has not picked up, `{control, kind, node, param, id, position}` (`kind`, `node`, `param` and `id` as `assignments.get` writes a target; `position` where the control was last put, 0 to 1 across the target's range), for a screen to show a hollow handle there beside the value until they meet. A control never moved since the engine started, one in a group that jumps, one that would catch at its next move (within 1/127 of the value) and one that caught the value nothing else has moved since are not listed; with `input.controls` off, nothing is |
+| `controllers.get` | omitted or `{}` | `part` and `lists` (as `controllers.view` last set them, for a client that connects to an engine already playing to show rather than overwrite), `positions` (each group's page, row or mode, in `groups` order), `touched` (the control moved last, `knob:3`; empty: none yet) `touches` (how many moves so far, so each shows, for learn; both count a move of a control that has not picked its target up yet, #897) and `navigation`: what the panel did to lists, whatever the device, as totals since the engine started by key (`move` and `move:N`: the steps summed, negative toward the start; `step` and `step:N` the same for a screen's own previous and next, the FANTOM's DEC and INC (the Setlist's banks; a client without its own takes them as `move`); `confirm`, `confirm:N`, `cancel` and `cancel:N`: presses; `release`: a control whose press was a `confirm` let go, so a client can tell a hold from a press; `apps`: presses of a button that opens the app switcher; `tempo`: presses of the panel's TEMPO button, with `tempoAt`, no total but when the last press was in milliseconds since the engine started, so a client times taps by the panel and not by when it heard of them; `reload`: presses of WRITE while SHIFT is held, for a client to reload the Performance (`performance.reload`), asking first when it has unsaved edits; `number:N` and `bank`: presses of the numbered button `N`, from 1, and of the one that makes the next number a bank's, with which the UI calls up a Performance of the open setlist (#21); otherwise `N` is a list pane counted from the left, none: the pane last touched), so a client takes the difference from the last it read and misses nothing between reads; and `waiting` (#545): each target an absolute control (a slider, knob or wheel) plays now that the control has not picked up, `{control, kind, node, param, id, position}` (`kind`, `node`, `param` and `id` as `assignments.get` writes a target; `position` where the control was last put, 0 to 1 across the target's range), for a screen to show a hollow handle there beside the value until they meet. A control never moved since the engine started, one in a group that jumps, one that would catch at its next move (within 1/127 of the value) and one that caught the value nothing else has moved since are not listed; with `input.controls` off, nothing is |
 
 A control group in `controllers.set` (RFC 0024's [control groups](rfcs/0024-device-profiles.md#control-groups), as
 the app resolves them from profiles): `role` (`notes`, `screen`, `assign`, `fixed`), `kind`, `count`,
@@ -237,7 +239,7 @@ Unsupported required features/ports fail loading with a descriptive error. See
 Node addresses accept a name or an unsigned 32-bit numeric ID. Parameter IDs are unsigned
 32-bit numbers. All controls use finite double values. Note channel defaults to 0;
 velocity defaults to 1 for note-on and 0 for note-off. A note-on with zero velocity becomes
-a note-off, as with typed `Control`. UI notes enter at the next block boundary. Physical
+a note-off. UI notes enter at the next block boundary. Physical
 MIDI, including pressure, keeps its separate sample-timed route.
 
 Parameter lists contain 1..128 distinct addresses. All addresses, writable flags and values
@@ -309,7 +311,7 @@ Mix `level`, `pan`, `mute` and `solo`, and whether it is `connected`. A part's w
 faders move live lists those parts in `faders` (its own, then the empty buses it passes; none
 otherwise): its `level` is then `fixed` times their levels, its `mute` `fixedMute` or any of them muted, and a fader wire's `pan` its part's
 plus `share`, clamped, so a client given their levels and pans by `controls.changed` keeps the
-wires' up to date without reading the graph (`RemoteControl` does). `connections` still
+wires' up to date without reading the graph. `connections` still
 report the compiled per-channel routes.
 
 - `graph.connect` and `graph.disconnect` make and remove user wires; `wires.connect` makes
@@ -480,8 +482,8 @@ hand: the state at the control's value, what cannot glide switching at half way.
 
 ## Notifications
 
-Create one `JsonRpc` adapter per client, sharing the same `Control`. The host polls each
-adapter's `notifications(nowNanoseconds)` on the control thread with a monotonic timestamp;
+Create one `JsonRpc` adapter per client, sharing the same `Session`. The host polls each
+adapter's `notifications(session, now)` (`now` in nanoseconds) on the control thread with a monotonic timestamp;
 the returned strings are complete JSON-RPC notifications. No subscription means no messages.
 Subscriptions begin at the current change sequence, without replaying earlier history;
 request initial parameter/graph snapshots explicitly. Transport and status send their current state on
@@ -549,12 +551,12 @@ the first poll. Re-subscribing does not discard already unread changes.
   recording if the client falls behind; gaps are explicit.
 - `LocalClient` keeps at most 128 unread notifications. When a busy client fills
   that queue, it discards its queued notifications and inserts a local `session.resync` with
-  `topic: "all"` instead of disconnecting; replies are never discarded. `RemoteControl`
+  `topic: "all"` instead of disconnecting; replies are never discarded. A client
   then rereads the graph, parameters, transport and status.
 - `LocalClient::send` writes a request without waiting for its reply; `wait` takes that
   reply later, and `call` is the two together. The server answers a client's requests in
   order, so a request sent later is never applied before one sent earlier. A reply nobody
-  waits for comes out of `takeNotifications` among the notifications, in the order it
+  waits for comes out of `take_notifications` among the notifications, in the order it
   arrived, and counts only against the byte bound.
 
 Each client's cursor is independent; reading one client's notifications never consumes
@@ -631,20 +633,18 @@ checks input UTF-8, raw control characters and nesting depth.
 
 ## Validation
 
-`control-json-audio` compares JSON-driven and typed-control audio sample for sample under
-uneven block sizes, parameter changes and note releases, with a render allocation guard.
 `control-replay` replays the transcripts in `core/control/tests/transcripts/`
 ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3) and compares the replies as parsed
 JSON, error codes but not messages: requests, replies, IDs, errors, notifications, batches,
 limits, queue refusal/recovery, app permissions, pads, assignments and budgets. Python is
-optional for the build; CI environments include it. `control-flow` additionally checks retained final
+optional for the build; CI environments include it. `control_flow.rs` (`control-rust`) additionally checks retained final
 values, ordered gestures, independent subscribers, explicit history gaps and staged graph edits without interrupting held notes, and that controls sent as JSON render the
 same audio as the typed calls, sample for sample over uneven blocks, the audio half allocating nothing.
-These tests are included in the existing ThreadSanitizer job.
+CI's `rust sanitizer` jobs run the Rust tests under ThreadSanitizer and AddressSanitizer.
 
 ## Local transport and client
 
-Link `oscairn_control_socket` on Linux or macOS. `LocalServer` and `LocalClient` use
+`LocalServer` and `LocalClient` (`core/control/rust/src/local_socket.rs`) use
 Unix-domain `SOCK_STREAM`, with one compact JSON document followed by LF. Escaped newlines
 inside strings are fine; pretty-printed documents containing literal LF are not frames.
 CR before LF is accepted as JSON whitespace. Partial reads/writes and several documents
@@ -687,7 +687,7 @@ a full socket held back) and calls `wake` when one is ready, once, then waits fo
 must get the control thread to call `poll()` (it is called on the watcher's thread); requests
 left over a poll's share call it again at once. The engine's main thread polls when woken and
 after each service tick (about 5 ms), which sends what changed then; it has no socket timer of
-its own. `engine-pump` serves a session exactly so, without an audio device: requests are
+its own. `pump.rs` (`engine-shell-rust`) serves a session exactly so, without an audio device: requests are
 answered in about 0.03 ms (median; 0.1 ms worst) rather than 3 ms (6 ms worst) on the 5 ms
 timer the engine used before, a change another client made is heard in under 0.1 ms, and
 the process stays at about 1% CPU idle.
@@ -743,8 +743,7 @@ again, and for a setlist stepped twice during a load, only the slot chosen last 
 (the Setlist app's jobs wait their turn, and the newest replaces one waiting).
 
 What a client should do: treat `-32009` as "not now", never as a lost connection. A job's
-connection (off any UI thread) asks again until the request runs; `RemoteControl` with
-`waits` does so every 25 ms, and its construction always does. A UI's connection keeps showing
+connection (off any UI thread) asks again until the request runs. A UI's connection keeps showing
 what it last read, says the engine is busy where a user asked for something, and reads again
 on `engine.busy`. A timeout is different: the request may have run, so the client reads the
 state again rather than repeating it. `LocalClient` keeps its connection through a timeout
@@ -827,7 +826,7 @@ it is refused to apps whatever they were granted.
 | `edit` | the rest of `graph`, `parts`, `wires`, `params`, `scenes`, `controls`, `pads`, `edit`, `sounds`, `properties` and `assignments`; `master.set`, `effects.create`, `instruments.share`, `harmony.set`, `state.save`, `window.show` |
 | `library` | `library.*`, `performance.*`, `budget.estimate`, `audition.*`, `assets.*`, `record.*`, `versions.*`; the `record` topic |
 | `system` | `packages.*`, `trust.*`, `keys.*`, `plugins.*`, `controllers.set`, `controllers.view`, `panel.lamps`, `system.rolandNextBoot`, `controllers.inputs`, `controllers.choose`, `controllers.ignore`, `controllers.sceneSelect`, `midi.ignore`, `engine.attach`, `engine.release`, `budget.set`, `budget.forget`, `performance.reopen`, `memory.*`, `apps.front`, `apps.started`, `apps.failed`, `apps.removeData`, `audio.set`, `engine.timing` |
-| `play`, `edit` or `system` | `controllers.get` and the `controllers` topic, which `RemoteControl` subscribes to |
+| `play`, `edit` or `system` | `controllers.get` and the `controllers` topic |
 
 `controls`, `midi`, `audio`, `background`, `network` and `files` are accepted in a grant and
 give no method yet. A refusal is error `-32008` naming the permission, with `data.permissions`
@@ -873,78 +872,25 @@ expensive request; its others wait for the next poll. After an app's long reques
 (`-32009`), the app's expensive requests wait up to 25 ms, or until a trusted client's request has run, so that
 client's retries land first.
 
-`LocalClient::call` waits for its matching response while retaining interleaved
-notifications. The default deadline is 1 second. Timeout, malformed response, mismatched
-ID or disconnection closes the connection. A mutation may already have applied when
-its response is lost: refresh state after reconnecting, never replay it automatically.
-IDs continue increasing across reconnects. The client bounds received messages to 128
-queued documents and 1 MiB; overflow disconnects rather than silently losing updates.
-`poll()` receives without waiting; `takeNotifications()` drains retained notifications.
-Call these APIs from one UI/control thread, never from audio or MIDI callbacks.
+`LocalClient::call(method, params, timeout)` waits for its matching response while retaining interleaved
+notifications. A timeout keeps the connection: slow is not gone, and the reply, should it come, is dropped.
+A malformed response, a mismatched ID, a disconnection or a request not wholly sent closes it.
+A mutation may already have applied when
+its response is lost: read the state again, never replay it automatically. `send` writes a request without
+waiting and `wait` takes its reply. The client keeps at most 128 unread notifications and 1 MiB of messages; a
+reader that falls behind gets one `session.resync` in place of the notifications it had queued, and replies
+are never dropped.
+`poll()` receives without waiting; `take_notifications()` drains retained notifications.
+Call these from one UI/control thread, never from audio or MIDI callbacks.
 
-`RemoteControl` checks protocol version 1, subscribes, and reads graph, parameter,
-transport and host-status snapshots, sending the requests after the hello at once. Most getters use that cache; plugin text formatting
-and mutations use bounded synchronous RPC calls, apart from the live edits below. Call `service()` regularly to update
-snapshots and deliver changes. Its change sequence is local to that adapter's lifetime,
-not the server's sequence. Graph commits and explicit history gaps trigger a snapshot
-refresh. A refresh is `graph.get`, then the `params.list` of each node whose `parameterRevision` is not
-the one the cache holds (every node at first), then every value
-(`params.get`), with several requests out at once (at most 16, fewer while the longest
-`params.list` reply seen would overfill the server's 1 MiB queue), so it takes a few of the
-server's ticks rather than one per node. One that `service()` starts (a `graph.changed`, a
-gap) waits on nothing: `service()` takes its replies as they come and returns true once the
-cache shows it, keeping the values pushed while it was out (`controls.changed`,
-`params.changed`) and the live edits answered meanwhile (`parts.level`, `master.set`, unless
-refused or pushed since) over the older ones it read. An edit's own refresh waits, so `graphState()` is current when the edit
-returns. Snapshots span several requests and are not atomic across concurrent clients;
-interleaved notifications are retained to bring the cache up to date. After a gap the
-transport, status and controller snapshots are read the same way, without waiting. The
-`fetch...` methods (meters, wire meters, undo names, assignments, takes, the open
-Performance, the audition, a plugin window's availability, the pad map, a parameter's text for
-a value, one out per parameter) send a read without waiting,
-unless the same read is already out, and `service()` hands the reply to a callback;
-`forgetFetches()` drops those out, so a read asked afterwards reflects what came before it.
-A part's pan and solo and a scene selected (`setPartPan`, `setPartSolo`, `selectScene`) are
-live edits as a part's level is: shown in the cache at once, sent without waiting, kept over the
-cache until answered, a refusal said through `takeError()` with the graph read again; the
-engine's `graph.changed` (or `controls.changed`) confirms them. A `selectScene` is committed by
-the engine, so it does not make the next `commit()` one sent without waiting.
-`setParameter` is sent without waiting too: it checks the address and that the parameter is
-writable at once (throwing as the engine would), shows the value in the cache clamped and, if
-stepped, truncated, and returns true; the newest value sent for a parameter stays over the
-engine's `params.changed` until its reply, which gives the value the engine kept. A refusal
-(the pending command store full) comes through `takeError()`, and the graph and values are
-read again. Recreate the adapter on reconnect. No commands are implicitly retried.
-An adapter can start from another's parameter info (`knownParameters()`, given to the
-constructor): its first read then lists only the nodes whose `parameterRevision` changed since,
-and reads every value as it is now.
+The Rust UI's client (`ui/src/client.rs`) does its waiting on a reader thread and its writing on a writer thread, so
+the UI thread only queues requests. A request that takes long stays out and the UI shows the engine busy; only the
+socket closing ends a connection, which is then made again each second. The desktop app starts its engine or finds
+one running ([host instructions](../hosts/README.md)).
 
-The desktop's `--connect SOCKET` mode uses this adapter, polls every 16 ms, and retries
-failed connections about once a second. It displays disconnection status and refreshes
-snapshots when reconnected. Its views' polls and the graph read after an engine change go
-without waiting and arrive at its timer; edits and other calls still run on the UI thread
-and may pause the UI until their deadline if the engine is unresponsive. Its background refresh
-(the sound picker and editors, twice a second on a connection of its own) starts each adapter from
-the last one's parameter info, so it lists no plugin's parameters unless they changed. Audio and physical MIDI remain in
-the helper. See [host instructions](../hosts/README.md) for launching the two processes.
-The normal desktop launch now starts or reconnects to a managed helper. Closing the UI
-leaves the helper alive. A stopped managed helper enables a Restart engine button; this
-starts a fresh demo session, without restoring or replaying the old session. Process
-locks serialize startup and guard stale-socket cleanup. See the host instructions for
-paths, timeouts and failure handling.
-
-`control-local-stream` uses real anonymous Unix streams to exercise framing, partial
-messages, backpressure, multiple clients, subscriptions, typed remote controls, uncertain
-outcomes and reconnects. It also kills a separate controller process with SIGKILL, verifies
-rendering continues without allocations, then reconnects and controls the existing state.
-`control-local-path-policy` checks path validation, private-directory enforcement and
-existing-file/symlink preservation without creating a listener. `control-local-path`
-covers bind/connect, permissions, safe endpoint cleanup and a controller process
-crashing/reconnecting through a named socket. It verifies ordinary file writes before
-binding and skips with code 77 only for `LocalServer::BindError` with EPERM/EACCES; errors
-in directory access, chmod, listen or later operations fail normally. CI sets
-`OSCAIRN_REQUIRE_SOCKET_BIND=1` so that denial fails the test. These tests do not replace
-a live-device listening test or a crash/reopen test of the actual desktop GUI.
+`local_socket.rs`'s own tests and `core/control/rust/tests/local_stream.rs` (run by `control-rust`) cover framing, partial
+messages, backpressure, several clients, subscriptions, the path rules, permissions and a live endpoint never being
+replaced. They do not replace a live-device listening test.
 
 ## Prepared sounds
 
@@ -1015,7 +961,7 @@ Performance, Performances saved by `performance.save` (each folder recorded as i
 plugin packages in the store. A library installed by hand is never collected.
 
 Registering hashes every file in the folder once, so it can take seconds for a large library;
-`RemoteControl` waits up to 10 minutes. Later lookups re-hash only files whose size or
+a client should wait up to 10 minutes. Later lookups re-hash only files whose size or
 modification time changed. A reference with a known hash is also satisfied by identical bytes
 in any other library. Failures return `-32005` with the reason.
 
@@ -1080,7 +1026,7 @@ persistence, effect transitions and a desktop sound picker remain follow-up work
 
 ## State export, presets and patch properties
 
-These methods are available through typed `Control`, `Session`, JSON-RPC and `RemoteControl`.
+These methods are available through `Session` and JSON-RPC.
 Paths refer to the **engine's filesystem**. `state.save` creates a new portable directory;
 it refuses an existing destination and includes pending parameter edits, or reports failure
 if they cannot be delivered. It exports the channel-0 selected instance for pooled
@@ -1110,8 +1056,7 @@ malformed typed values and unsupported access receive `-32602`; a rejected write
 (type mismatch, size, capability, asset or full queue) receives `-32005`.
 
 State export/preparation can perform filesystem I/O and background-work draining on the
-control thread. `RemoteControl` waits up to 30 seconds for `state.save` and `sounds.prepare`;
-other calls retain their normal timeout. A timeout is an **unknown outcome**, not cancellation:
+control thread. A client should wait up to 30 seconds for `state.save` and `sounds.prepare`. A timeout is an **unknown outcome**, not cancellation:
 inspect the destination/context inventory (the connection stays) instead of blindly retrying.
 An LV2 state export may briefly silence that instance while taking its snapshot; preparing
 a spare sound avoids restoring over a held instance. These operations are for preparation,
@@ -1377,9 +1322,9 @@ clock reading before 2026-11-01), by a take number the device never gives twice 
 
 Each take folder also holds `take.json`: its sample rate, start, frames, tempo and beat at the
 start, files, overruns, dropped notes and the first note's exact sample. Written when the take
-starts, with `state` `recording`, and again when it closes. The typed methods are
-`Control::recordStart`, `recordStop`, `recordTakes`, `recordRetro`, `recordRetroSeconds`,
-`recordDelete`, `recordRename` and `recordPlay`.
+starts, with `state` `recording`, and again when it closes. `Session`'s own methods are
+`record_start`, `record_stop`, `record_takes`, `record_retro`, `record_retro_seconds`,
+`record_delete`, `record_rename` and `record_play`.
 
 ## Library
 
@@ -1650,7 +1595,7 @@ other item. Its contents go through these methods, each the whole document:
   `tags` and `color` are taken; `revision`, `parent`, `hash` and `origin` are the library's. A
   document that breaks a rule of the format is refused (`-32602`). A request is at most 64 KiB.
 
-The typed methods are `Control::setlist`, `saveSetlist` and `exportLibrary`.
+`Session`'s own methods are `setlist`, `save_setlist` and `export_library`.
 
 ### Libraries
 
@@ -2306,9 +2251,6 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
 - `parts.fromSound` takes `{id}` and returns `{part}`: a new part listening to every key,
   playing to the first output, with the Sound loaded.
 
-The typed methods are `Control::performanceInfo`, `setPerformanceInfo`, `libraryQuery`,
-`libraryFavorite`, `libraryRescan`, `savePerformanceToLibrary`,
-`loadPerformanceFromLibrary`, `savePartAsSound`, `loadSound`, `partFromSound`,
-`performanceContents`, `importPerformance`, `exportPerformance`, `archiveContents`,
-`installArchive`, `libraries`, `uninstallLibrary` and `deleteLibraryItem`. Errors use
+`Session` has the same calls as methods (`library.rs`, `performance.rs`, `export.rs`, `packages_install.rs` and
+`packages_uninstall.rs` in `core/control/rust/src/session/`). Errors use
 `-32005`; malformed arguments `-32602`.

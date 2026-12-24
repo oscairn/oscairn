@@ -1330,7 +1330,7 @@ Linux from `argv[0]` against the working directory, so the app started by its ba
 machine's path compiled in as the last resort. It now reads Linux's own record of it
 (`/proc/self/exe`, [executable.rs](../hosts/common/rust/src/executable.rs)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
-started (`common-executable-file` starts a program by its bare name from `/`). The start script
+started (`executable_file.rs` in `common-rust-differential` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
 
 ### The map
@@ -1489,7 +1489,7 @@ Rust control layer: **TEMPO** opens the Rust UI's tempo popup and taps the tempo
 transport plays; **SHIFT + WRITE** reloads the open Performance from its saved files, asking first when it has
 unsaved edits (Reload fresh, `performance.reload`). WRITE alone and MENU play nothing yet
 ([What it does not do yet](#what-it-does-not-do-yet)). Tested
-on `struct input_event` records through a pipe (`devices-input-keys`, Linux; the unit's kernel
+on `struct input_event` records through a pipe (`input_keys.rs` in `devices-bmc-link-rust`, Linux; the unit's kernel
 has no uinput); not yet run on the unit. MENU held at power-on is still read on its own, by
 `oscairn-key-held`, before the engine starts ([Starting at power-on](#starting-at-power-on)).
 

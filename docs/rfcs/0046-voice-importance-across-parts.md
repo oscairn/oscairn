@@ -60,6 +60,11 @@ audio); a part's last voice is protected; engines stay portable across devices.
 
 ## Today
 
+The file and line references in this RFC are to the tree as it was when each part was written. The C++ files among
+them (`graph.cpp`, `Worker.cpp`, `WorkerHost.cpp`, `plugin_host.cpp`, `performance.cpp`, `Main.cpp`) were deleted in
+[RFC 0049](0049-control-layer-in-rust.md)'s step 5; what they did is now in `core/engine/rust`, `core/control/rust` and
+`hosts/`.
+
 ### Inside one engine
 
 An engine with `oscairn.voice-budget` (`own_voices`) chooses its own victims.
@@ -376,7 +381,7 @@ From the code, on Linux (the unit):
   own list, is set (Worker.cpp:160-170, from the profile's `audioThreadCores`,
   `engineAudioCores`, `workerAudioCores`: hosts/standalone/Profile.h:25-35,
   hosts/standalone/Main.cpp:1016-1017). The FANTOM-07 profile sets none of them
-  (hosts/standalone/profiles/fantom-07.json:7: `cores` 4, `realtimeCores` 1, `workers` "chain").
+  (hosts/common/profiles/fantom-07.json:7: `cores` 4, `realtimeCores` 1, `workers` "chain").
   So the engine thread and every worker's audio thread run **unpinned**, placed by the kernel's
   real-time scheduler, which pushes a runnable FIFO thread to an idle core every time it wakes.
   The image's isolated partition (`realtimeCores`, os/scripts/audio-cores.py, RFC 0035, verified

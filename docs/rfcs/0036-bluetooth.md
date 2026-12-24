@@ -50,7 +50,7 @@ fails in ways a stage instrument must not notice. And most products may not have
 
 ## Current state
 
-Read in the code on 2026-11-07:
+Read in the code on 2026-11-07 (the C++ engine on JUCE, deleted in RFC 0049 step 5):
 
 - **Audio:** the engine (`hosts/audio/AudioEngine.cpp`, shared by the desktop app and the engine
   helper) opens **one** device through JUCE's `AudioDeviceManager` and maps logical channels to

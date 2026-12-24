@@ -16,6 +16,10 @@ Checked when built and tested; the sections below say how.
 
 ## Current implementation
 
+This section records the first implementation, in C++ with JUCE device I/O. The control layer is now the Rust crate
+`oscairn-control` ([RFC 0049](0049-control-layer-in-rust.md), [Control and session](../../core/control/README.md)), with
+the same API and wire form, and the hosts use no JUCE.
+
 `core/control` provides `Session` and the initial C++ `Control` interface. The desktop
 adapter delegates parameter metadata/values, transport commands/status and UI notes to it.
 The core owns the graph and transport; JUCE device access and wall-clock-to-sample

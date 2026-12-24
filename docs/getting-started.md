@@ -94,8 +94,7 @@ trying and testing, not yet for a project you depend on. What exists:
 - 19 parameters to automate: eight knobs, eight sliders, the pitch and modulation wheels, and the scene;
 - the Performance saved in the DAW's project, with packages and samples by reference.
 
-Not built yet: the editor, learning more parameters, extra outputs, and following the DAW's tempo and
-transport. It does not run on Windows.
+Not built yet: the editor, learning more parameters and extra outputs. It does not run on Windows.
 
 Build it on macOS or Linux (leave out `oscairn_auv2` on Linux):
 

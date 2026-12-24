@@ -29,7 +29,7 @@ narrowest of these that stops the harm:
 | A publisher's key | `keys` | The key was stolen or published, or its holder publishes malware: everything it signed is withdrawn |
 
 **For safety** (malware, a build that destroys data or damages a device): the maintainers act first
-and ask afterwards. The official repository's `builds` and `keys` entries apply on a device to
+and ask afterward. The official repository's `builds` and `keys` entries apply on a device to
 every other repository's packages too, so they are for safety alone.
 
 **For rights** (a copyright, trademark or license claim): the version is withdrawn with `versions`,

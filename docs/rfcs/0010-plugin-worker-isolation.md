@@ -224,7 +224,8 @@ parallel: with 8 workers it cuts the p99.9 block time from 766 µs to 253 µs he
 ## Step 2 status
 
 Implemented 2026-10-30 in `core/plugin-host` (`Worker.*`, `WorkerHost.cpp`) and the
-`oscairn-plugin-worker` executable:
+`oscairn-plugin-worker` executable. The C++ files named in the status sections below were deleted in RFC 0049
+step 5; the Rust worker host is `core/engine/rust/src/worker_host` and the worker `core/engine/rust/src/worker`:
 
 - `loadPluginInWorker` starts the worker with `posix_spawn`, loads the plugin there through
   the ordinary `loadPlugin`, and returns a `PluginHost` the graph uses like any other.
@@ -264,8 +265,8 @@ Implemented 2026-10-30 in `WorkerHost.cpp`:
   without waiting. `OSCAIRN_WORKER_BUDGET_US` overrides the budget (the identical-render
   tests use 50 ms because they render faster than real time on ordinary threads); since
   2026-11-13 it is a supported setting, the profile's `compute.workerAllowance`, and the
-  derivation lives in `workerAllowance` (`realtime.h`), which
-  [RFC 0045](0045-audio-scheduling-on-small-devices.md) reconsiders. Offline
+  derivation lives in `worker_allowance` (`core/engine/rust/src/worker_host/mod.rs`; `realtime.h` before
+  RFC 0049), which [RFC 0045](0045-audio-scheduling-on-small-devices.md) reconsiders. Offline
   rendering waits up to 10 s instead. Shares smaller than half a block for long chains are
   part of step 5's policies.
 - **Supervisor:** a thread per worker checks every 10 ms and marks the plugin failed, kills

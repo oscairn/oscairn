@@ -22,7 +22,7 @@ Checked when built and tested; the sections below say how.
 Where this RFC left a choice, the smaller reading was taken:
 
 - **Step 1.** Oscairn's types are manifests built into the app
-  (`core/control/src/item_types.cpp`), read by the same reader as any other type's; users do not
+  (`core/control/rust/src/files/item_types.rs`), read by the same reader as any other type's; users do not
   see them as files (the first open question, for now). `recognize.version` is added: the
   document version the library reads (13 for a Performance, 8 for a Sound; absent reads any), as
   each reader refuses a version it does not know. An item's **kind**, which library items, archive
@@ -83,7 +83,8 @@ Where this RFC left a choice, the smaller reading was taken:
   FLAC frames, MP3 frames between ID3v2 and ID3v1 or APEv2 tags). Not built: an extractor for
   plugin presets, and long analysis in the background (step 6).
 - **Step 5.** The index is SQLite, as this RFC says: the 3.46.1 amalgamation, vendored
-  (`core/control/third_party/sqlite`, public domain), as `library/index.sqlite` in place of
+  (`core/control/third_party/sqlite` while the C++ built it, public domain; the Rust crate takes SQLite
+  through `rusqlite`), as `library/index.sqlite` in place of
   `index.json`: a cache, one row per item by path, with what was read and the file's time. At
   the start it is checked (SQLite's `quick_check` and the index's own version); one that fails is
   deleted and built again from the files, and a row holding what the library could not have

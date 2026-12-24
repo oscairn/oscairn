@@ -26,7 +26,7 @@ Checked when built and tested; the sections below say how.
       its migration (#541)
 - [ ] 4. Downloads: parallel and resumable per blob, chunks, reuse of what the device already has,
       the download cache, free space (#541). Built, with byte progress and `packages.cancel`, in the Rust
-      control layer. The C++ one, the default until RFC 0049's step 4, has all but the parallel fetches and
+      control layer. The C++ one (deleted in RFC 0049's step 5) had all but the parallel fetches and
       the reuse of chunks and files. Not built: a profile's lower number of fetches at once, and reuse of a
       pack's small files.
 - [ ] 5. `oscairn-sign`: `package`, the `part` lines in `verify`, and the one-kind commands writing
@@ -46,7 +46,7 @@ Checked when built and tested; the sections below say how.
 A package holds one kind of content today. The archive's `kind` is `plugin`, `asset` or `library`
 (or an exported item), and the reader refuses mixtures: "a plugin package holds plugins and no
 items", "an asset package holds assets and no items or plugins"
-(`readPackage` in `core/control/src/package.cpp`). So one engine release becomes several packages:
+(`readPackage` in the C++ `core/control/src/package.cpp`, deleted in RFC 0049's step 5). So one engine release becomes several packages:
 
 - The Sampler is `org.oscairn.sampler` (plugin builds) plus `org.oscairn.sampler.init` (its init
   library), tied by `dependencies.packages`. The release schema's `init` field says so: "the library
@@ -64,7 +64,7 @@ cannot be told apart from a plugin update.
 
 Downloads have limits too. RFC 0031 splits a release into pieces when it publishes, but the pieces
 are derived by the repository, not listed by the publisher. They are fetched one at a time
-(`restore` in `core/control/src/packages.cpp`). A large sample is one piece of up to 2 GiB that
+(`restore` in the C++ `core/control/src/packages.cpp`). A large sample is one piece of up to 2 GiB that
 must be fetched whole again when one byte changes. A sample shared by two packages is downloaded
 once per package (RFC 0031 step 1: "Not yet: … samples kept by hash across packages on a device").
 
@@ -93,7 +93,9 @@ once per package (RFC 0031 step 1: "Not yet: … samples kept by hash across pac
 
 ## What exists today
 
-Read for this RFC (2026-12-06, `main` at 9932fe88):
+Read for this RFC (2026-12-06, `main` at 9932fe88). This is the C++ as it was then, kept as the record;
+RFC 0049's step 5 deleted it, and the Rust that replaced it is `core/package/rust` and
+`core/control/rust/src/session/packages_*.rs`:
 
 - **The reader**, `readPackage` (`core/control/src/package.cpp`): manifest version 3, one `kind`, every
   file's SHA-256 in `files`, builds under `Plugins/` checked by `bundleDigest`, and limits
@@ -452,7 +454,7 @@ source. Cancel stops every fetch.
 **Offline and USB.** A version 4 archive or folder on a drive is read in place, each blob hashed as
 it is read, since a drive can change underneath. A desktop preparing a drive for a device (RFC 0031
 step 7) writes that device's platform's parts and the optional parts chosen for it. The preinstalled snapshot is a folder repository
-of the release platform's blobs, installed by the same path (`preinstall.cpp` is unchanged).
+of the release platform's blobs, installed by the same path (`core/control/rust/src/session/preinstall.rs` is unchanged by it).
 
 ### Install rules per kind
 
@@ -798,23 +800,24 @@ merge.
    chunks, the container and the limits. A corpus directory of small packages (valid ones and each
    refusal), with expected verdicts, used by every implementation's tests. `docs/plugin-porting.md`
    updated where it shows packaging.
-2. **The host reader** (`core/control/src/package.cpp`, `package.h`): `readPackage` reads a version 4
+2. **The host reader** (`core/package/rust/src/read.rs`): `read` reads a version 4
    container from a zip, a folder or a `repository::Source`. It checks the manifest, listings and
    blobs and stages parts into a folder. The version 3 path, `unpackPiece` and `repository::pieces`
-   are removed. Tests: `core/control/tests/package.cpp`, `archives.cpp`, `installed_types.cpp`,
-   `setlists.cpp` against the corpus.
-3. **The host installer** (`performance.cpp`, `packages.cpp`): `installUnpacked` per part kind and
+   are removed. Tests: `core/package/rust/tests` and `core/control/rust/tests/archives.rs`,
+   `item_types.rs` and `setlist_change.rs` against the corpus.
+3. **The host installer** (`core/control/rust/src/session/packages_install.rs`): the install per part kind and
    in order, rollback across parts, shared asset libraries (signer, newer wins, holders), optional
    parts chosen, remembered, added and removed (`packages.install`'s `optional`, `packages.addPart`,
    `packages.removePart`), `recordPackage` and `packages.json` version 2 with its migration,
    `packageRemoval`. `library.contents` and `packages.installed` gain `parts` with their roles, and
-   `packages.job` reports bytes done and total. `docs/control-protocol.md` updated. Tests: `control-archives`, `control-package`,
-   `control-repository`.
-4. **Downloads** (`packages.cpp`, `repository.cpp`): `restore` replaced by the parallel fetcher with
+   `packages.job` reports bytes done and total. `docs/control-protocol.md` updated. Tests: `core/control/rust/tests/archives.rs`, `packages_install.rs`,
+   `packages_read.rs`.
+4. **Downloads** (`core/control/rust/src/session/packages_fetch.rs`): the old `restore` replaced by the parallel fetcher with
    the download cache, resume, chunk assembly, reuse from the asset store and kept listings, and the
-   new free space check. Tests: `control-repository-web` (a blob cut short and resumed, parallel
-   fetches, a tampered chunk, a dropped source), `control-preinstall`.
-5. **`oscairn-sign`** (`tools/oscairn-sign/oscairn_sign.cpp`): `package`, `verify`'s `part` lines, and
+   new free space check. Tests: `control-repository` and `control-preinstall` (`repository.py` and `preinstall.py` in
+   `core/control/tests`); the plan's cases were a blob cut short and resumed, parallel fetches, a tampered chunk and a
+   dropped source.
+5. **`oscairn-sign`** (`core/package/rust/src/bin/oscairn-sign.rs`): `package`, `verify`'s `part` lines, and
    the one-kind commands writing version 4.
 6. **Rust:** #24's reader (`experiments/rust-package`) ported to version 4 before it becomes the
    reader. Its differential corpus is step 1's. The Rust Library app (`ui/src/library/install.rs`,
@@ -830,8 +833,8 @@ merge.
    for retired IDs.
 9. **Engine release tooling:** `oscairn/organ`'s `tools/release` with the voicings as an `assets`
    part, then the VA, FM, Sampler, effects and arpeggiator forks.
-10. **Exports:** `Session::exportArchive` writes version 4 with only what the items need and the
-    source packages recorded. Tests: `control-archives` (export, then install on a second home with
+10. **Exports:** `export_archive` in `core/control/rust/src/session/export.rs` writes version 4 with only what the items need and the
+    source packages recorded. Tests: `core/control/rust/tests/archives.rs` (export, then install on a second home with
     and without the plugin).
 11. **The cutover:** `tools/preinstalled.txt`, the macOS release snapshot, the device image, and an
     install, update and removal on the FANTOM.

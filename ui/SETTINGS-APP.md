@@ -1,5 +1,8 @@
 # The Settings app: inventory and checklist
 
+(The JUCE shell and the C++ control layer were deleted in RFC 0049 step 5. The C++ names below are the record of
+what was ported; the live request handlers are the Rust ones under `core/control/rust/src/rpc/`.)
+
 Owner's decision (2026-11-15, `.trail/learnings/2026-11-15-port-a-whole-app-to-the-jacob.md`): an app moves to the Rust
 shell as a whole and Home's tile opens it only when every screen of it works. The order he gave: the Performance app,
 the Library app, "after those apps do the settings app too". This file is the Settings app's checklist, in the form of
@@ -13,7 +16,7 @@ Sources: the JUCE Settings app, `hosts/standalone/apps/settings/` (deleted in #2
 `AboutPage.cpp`, `SettingsApp.cpp`, `README.md`), what they use (`Theme.cpp` and `Theme.h`, `SigningKeys.h`,
 `Profile.h`, `PluginBrowser.cpp`'s theme chooser), RFCs 0024 (device profiles, the audio device and the controller
 ports), 0031 (repositories), 0006 (signing), 0022 (the Settings app), 0036, 0037, 0039 (pages named and not built),
-`docs/control-protocol.md`, and the handlers of `core/control/src/json_rpc.cpp`, read for every request below.
+`docs/control-protocol.md`, and the handlers of `core/control/rust/src/rpc/` (then `json_rpc.cpp`), read for every request below.
 
 ## State
 
@@ -231,7 +234,7 @@ whole app). A refusal or a lost connection is the app's usual failed row.
 ## N. Not in the Settings app
 
 What the owner's scope examples or an RFC name that the JUCE Settings app does not have, with no request to build
-it on (`json_rpc.cpp` has no `network.*`, `bluetooth.*`, `drives.*`, `time.*` or `updates.*` handler; the engine is not
+it on (`core/control/rust/src/rpc/` has no `network.*`, `bluetooth.*`, `drives.*`, `time.*` or `updates.*` handler; the engine is not
 changed here). None is shown.
 
 | # | Item | Why not | Status |
@@ -268,7 +271,7 @@ the control socket and its own files; the engine is not changed):
 
 ## Verified shapes: the real handlers against docs/control-protocol.md
 
-Read in `core/control/src/json_rpc.cpp` (line numbers of this tree) and asked of the real engine (built in this worktree,
+Read in the handlers of `core/control/rust/src/rpc/` (then `json_rpc.cpp`; its line numbers are not kept) and asked of the real engine (built in this worktree,
 `--audio null`, the keyboard's device profile, every folder private to the worktree, a socket in a private folder in /tmp: nothing of
 this Mac's audio or MIDI was opened or changed). The test fake (`ui/src/tests/settings_fake.rs`) answers as these do: a request
 carries the fields its handler takes and no others (`fields` refuses an unknown one with -32602 "Unknown or duplicate parameter

@@ -41,7 +41,7 @@ The architecture already names the pieces: the host core owns bus recording, a D
 has recording buses, and the Phase 5 list asks for a recorder. Nothing says how it works.
 
 There was no recording code before step 1. The offline renderer writes a whole buffer to a 32-bit
-float WAV file in one call (`writeWavFile` in `core/engine/include/oscairn/wav_file.h`),
+float WAV file in one call (`writeWavFile` in the C++ engine's `wav_file.h`, deleted in RFC 0049 step 5),
 which is not usable while playing.
 
 ## Outcome
@@ -117,13 +117,13 @@ A **tap** is a point in the graph that a take records. Each tap becomes one file
 the fader into the gains on the part's wires to where it plays
 ([RFC 0011 step 1](0011-performance-ui-and-editors.md#step-1-status)), and a split part ends
 in several wires. The meters already compute the per-channel gain pairs of those wires
-(`Session::meter` in `core/control/src/parts.cpp`). A post-fader tap uses the same pairs,
+(`Session::meter` in `core/control/rust/src/session/meters.rs`). A post-fader tap uses the same pairs,
 but sums the samples into a tap buffer instead of taking their peak. So a post-fader tap
 records exactly the part's contribution to where it plays, and the post-fader taps of every
 part playing straight to Main sum to Main.
 
 **Where in the block.** Each plan step keeps its own output buffer through the block
-(`Plan::Step::outputBuffer` in `core/engine/src/graph.cpp`), so every audio tap copies at
+(`Step` in `core/engine/rust/src/plan.rs`), so every audio tap copies at
 the end of the block. Node note outputs are copied right after that node's step, where the
 graph already reads them.
 
@@ -143,9 +143,8 @@ notes can be recorded side by side.
 **What reaches the graph today.** The desktop's MIDI input passes notes, polyphonic
 aftertouch, channel pressure, pitch bend, CC 1, 2, 4, 11, 64–67, 120 and 123, clock, start,
 continue, stop and song position, and drops everything else
-(`AudioEngine::handleIncomingMidiMessage` in `hosts/audio/AudioEngine.cpp`, through
-`midiToClap`). Other controllers therefore cannot be recorded until controller mapping routes
-them.
+(`midi_to_clap` in `hosts/audio/rust/src/midi_block.rs`). Other controllers therefore cannot be recorded until
+controller mapping routes them.
 
 **File format.** A Standard MIDI File, type 1, at 960 ticks per quarter note, with the
 tempo map from the transport. It is not sample-exact: at 120 BPM one tick is about
@@ -375,7 +374,7 @@ whether sessions sync between devices.
 ## Sync
 
 **One timeline.** The transport already counts samples since it was created
-(`Transport::now_` in `core/engine/include/oscairn/transport.h`); RFC 0004 adds the epoch.
+(`Transport`'s `now` in `core/engine/rust/src/transport.rs`); RFC 0004 adds the epoch.
 Every ring counts on it, and all taps are written in the same block, so a take's files
 align by construction. Notes are stamped on the same timeline.
 
@@ -396,7 +395,7 @@ The last bar line is possible because of the ring: pressing record just after th
 starts the take on the downbeat.
 
 **Several devices.** Each device records its own files. The shared `TimeReference` and the
-sidecar's beat position let them be lined up afterwards. Starting takes together across
+sidecar's beat position let them be lined up afterward. Starting takes together across
 devices, through RFC 0012's MIDI Machine Control or the setlist protocol, is an open
 question.
 
@@ -536,10 +535,10 @@ Kept to the minimum:
 
 ### Step 1 status
 
-Built 2026-11-01 and checked by the `control-recording` test (`core/control/tests/recording.cpp`),
+Built 2026-11-01 and checked by the `control-recording` test (`core/control/rust/tests/recording.rs`),
 offline, with no audio device:
 
-- `Recorder` (`core/engine/include/oscairn/recorder.h`): per-tap rings of interleaved 32-bit
+- `Recorder` (`core/engine/rust/src/recorder.rs`): per-tap rings of interleaved 32-bit
   float, allocated, filled and `mlock`ed on the control thread (best effort), a tap table
   handed to the audio thread through an atomic pointer, and one writer thread per take.
   `Session::process` calls it before and after the graph; the graph tells it each node's
@@ -713,7 +712,7 @@ The control API part, built 2026-11-01 and checked by the `control-recording` te
 The desktop app's part, built 2026-11-01 and checked by the `desktop-shell` test against a session
 over the control socket, with no audio device:
 
-- **Record and Capture** (`RecordButtons` in `hosts/standalone/Recording.cpp`), Lucide's `circle`
+- **Record and Capture** (`RecordButtons` in the JUCE shell, now the Rust top bar, `ui/src/topbar.rs`), Lucide's `circle`
   and `history`, beside the tempo: in the top bar of Home and every app on a panel (RFC 0030;
   `TopBar::Shell::record`), and in the Desktop surface's toolbar (RFC 0019). Record starts a take
   of Main and the notes and stops it; while it records, Record is filled in the danger color and
@@ -763,7 +762,7 @@ over the control socket, with no audio device:
 - **Losing samples silently.** Every overrun, dropped note, clipped sample and write error
   is counted and reported.
 - **Compressed formats at record time** (FLAC, MP3): more CPU on a busy device, and harder
-  recovery after power loss. Converting afterwards is fine.
+  recovery after power loss. Converting afterward is fine.
 - **Resampling or dither at record time.**
 - **Writing the retroactive buffer to disk continuously:** it would wear SD cards and store
   audio nobody asked to keep.

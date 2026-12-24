@@ -88,7 +88,7 @@ beats (0.0625–4, default 0.75), 2 = Feedback (0–0.95, default 0.45), and 3 =
 default 0.3). Dry stays at unity. The history capacity is two seconds; longer beat values
 are capped to that capacity at slow tempos. Default tempo without transport is 120 BPM.
 
-Use `Graph::addEffectContext(source)` or `effects.create` through control, then connect
+Use `Graph::add_effect_context(source)` or `effects.create` through control, then connect
 normal audio routes. This preserves serial dependency ordering even when siblings share
 an engine. `effects.resources` reports memory/capacity and whether history remains.
 See [RFC 0007](../docs/rfcs/0007-effect-contexts.md) for retirement and measurements.
@@ -129,12 +129,11 @@ channel scope selects the track's channel. Native contexts support this addressi
 Global is the plugin default so generic mappings to global-only targets keep working.
 For an ordinary LV2 control port or a CLAP parameter without per-channel automation, keep
 that track's scope global. Global locks affect the entire target; two lanes
-mapped to the same global parameter are ordered by track. The desktop Brightness locks
-control sets channel scope when enabling its lane. If two channels select the same native
+mapped to the same global parameter are ordered by track. If two channels select the same native
 context, they share its patch edits; select distinct contexts for independent locks.
 
 `step-sequencer-cargo` holds every output to what the C++ plugin this one replaced gave
-(`rust/tests/vectors.txt`). `sequencer-tracks` checks different lengths/channels, mute/channel release identity,
+(`rust/tests/vectors.txt`). `graph_sequencer` (in `control-rust`, `core/control/rust/tests/graph_sequencer.rs`) checks different lengths/channels, mute/channel release identity,
 inactive edits, launch cancellation and exact 3/4 and 4/4 boundaries across 37/512-frame
 blocks with allocation guards. Performance and sound-picker tests cover persistence and
 channel-specific sound/mapping selection. Audible acceptance is tracked separately.
@@ -167,7 +166,7 @@ LFO swings around the knob. SET sends a position, 0.5 ± Depth/2 bipolar or 0 to
 Synced while the transport plays, its phase follows the song position; stopped, or free,
 it runs on. Sample and hold draws a new value at each cycle
 from a fixed seed, so a render repeats. It has no state extension: the host saves its
-parameters. `control-source` checks its sine and triangle at every point through a control's
+parameters. `control_source` (`core/control/rust/tests/control_source.rs`) checks its sine and triangle at every point through a control's
 relative targets, in the engine and in a worker, at 3 Hz and at 1,000 Hz (four targets, every
 point, nothing dropped); its other shapes, Sync, Retrigger and SET are not checked by a test yet.
 
@@ -184,7 +183,7 @@ Its limits at high rates:
 - A target takes 512 points a block from all the lanes reaching it. At the top rate a lane
   brings it 64 in a 128-sample block, 256 in a 512-sample one; past 512 the graph thins them,
   each newest point replacing the last one waiting for the same parameter, and counts each point
-  lost in its dropped events. `control-source` reaches that with three controls on one gain in
+  lost in its dropped events. `control_source` reaches that with three controls on one gain in
   512-sample blocks: the points are thinned and counted, and the target is not reset.
 
 ## Motion Sequencer

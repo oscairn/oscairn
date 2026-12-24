@@ -60,20 +60,19 @@ sit beside the layouts that use them, in `Layouts/widgets/` for the plain layout
 `Layouts/<plugin id>/widgets/` for a plugin's own. A widget element's `source` is a path under its own
 layout folder's `widgets/` (`widgets/vowel.slint`), of plain names only (no `..`, `.`, empty part,
 `\`, `:`, a name ending in a dot or a space, or a Windows device name), so one plugin's layout cannot
-reach another plugin's widgets or anything outside its folder (`oscairn_layout::widget_file`,
-`oscairn::layoutWidgetFile`).
+reach another plugin's widgets or anything outside its folder (`oscairn_layout::widget_file`).
 
 `oscairn-plugin-check` checks the plugin's own folder (or the plain files). It refuses a link
 anywhere in `Layouts/`, a folder other than `widgets/` whose name cannot be a plugin id, a folder
 that is the plugin's id but for case, and a `widgets/` folder in any other case. It warns about a
 folder named for an id the bundle does not have, since its files are never read. The lookup is
-`oscairn_layout::folder` and `oscairn_layout::files` in Rust and `oscairn::layoutFolder` in C++.
+`oscairn_layout::folder` and `oscairn_layout::files`.
 
 The host uses the same format for a page of its own: the PART page of Part Edit (#531) is
 `ui/layouts/part.json`, read against the part's settings as parameters (module `Part`, referred to
 by id, the key and velocity ranges by their fields: zone 1's are the part's own, the next eight its lanes';
 `ui/src/part/page.rs`) and checked
-by the same validation (`control-layout-check`). Its pages are tabs along the bottom of the pane, a bar docked
+by the same validation (`layout_check.rs`, in `control-rust`). Its pages are tabs along the bottom of the pane, a bar docked
 flush to the pane's edges: joined cells sharing its width, the selected one filled.
 
 ## The format

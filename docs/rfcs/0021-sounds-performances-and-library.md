@@ -307,7 +307,7 @@ are one reader.
 **Format changes replace version 2.** Adding the info block, provenance and control owners
 makes the Performance format version 3. Under the
 [initial-development policy](../developer-guide.md#initial-development-compatibility-policy)
-there is no version 2 reader afterwards; fixtures are recreated, and version 2 documents are
+there is no version 2 reader afterward; fixtures are recreated, and version 2 documents are
 refused with a clear message, as version 1 is today.
 
 The info block, the same in both:
@@ -368,7 +368,7 @@ A preset is one plugin's state. In the picker:
 - **Tags from presets:** CLAP preset metadata carries `add_feature` strings ("bass", "pad",
   "acid" … in CLAP's own examples), flags (factory, user, favorite), creators and a
   sound pack. The host's discovery receiver ignores all of these today (empty callbacks in
-  `core/clap-host/src/Host.cpp`). Step 4 reads them: features become tags, flags set the
+  `core/clap-host/rust/src/discovery.rs`). Step 4 reads them: features become tags, flags set the
   favorite, creators the author. Its factory and user flags are not used: a preset
   is a preset wherever it came from.
 
@@ -556,7 +556,7 @@ Audition tries an item without keeping it, and without losing what it replaces.
   beside the open one is refused, saying so; a Sound's plugins pass the same check as adding
   them, while the part's own chain is still loaded.
 
-Built 2026-11-01 (`core/control/src/audition.cpp`; `audition.start`, `audition.stop`,
+Built 2026-11-01 (`core/control/rust/src/session/audition.rs`; `audition.start`, `audition.stop`,
 `audition.get`). What is set aside is held the way the undo history holds a removed plugin
 (the model before the audition, holding the plugins), so putting it back is the undo
 machinery's own. Earlier designs used a hidden audition part beside the target; trying the

@@ -1116,7 +1116,7 @@ they added is refused, naming both keys ([an address is the repository recorded 
 it](#signatures-and-freshness); `control-preinstall`).
 Plugin code is judged as any install's is, against keys trusted for `plugins`; the official root
 key is never trusted for plugins. The `org.oscairn` publisher key (ID `b284be6bea2fadb1`, public
-key `db87e97d…0d69`) is built in for plugins, apps and content (`builtInKeys()` in `trust.cpp`),
+key `db87e97d…0d69`) is built in for plugins, apps and content (`built_in_keys` in `core/control/rust/src/session/trust.rs`),
 except under a profile that hides the official repository, so the official packages install with
 no question. Preinstall never passes `acceptUnsignedCode`. The engine starts preinstalling before
 the app sets the profile's repositories (`setDeviceRepositories`), so a profile hiding the official
@@ -1176,19 +1176,19 @@ Read in the code on 2026-11-11:
   build of exactly that version, or (since 2026-11-12) the one bundled with the app, found in its
   plugin folder by format and ID; any other version is not taken. Otherwise it opens as a
   stand-in that keeps its place, ports, parameters and saved state, plays silence and writes the
-  state back byte for byte on save (`resolvePlugin` and `standIn` in
-  `core/control/src/performance.cpp`, `core/plugin-host/src/unavailable_plugin.cpp`). Its
+  state back byte for byte on save (`stand_in` in
+  `core/control/rust/src/session/performance/load.rs`). Its
   reason reads "`<id> <version>` is not here (not installed); its place and saved state are
   kept", or "(version 2.0.0 installed)" when only another version is here.
 - `session.status`'s `failures` lists each failed plugin as `node`, `name` and `reason`, the
   reason as text ([control protocol](../control-protocol.md)). The desktop's Parts view shows the
-  first: "`<name>` is silent: `<reason>`" (`hosts/standalone/PartsView.cpp`).
+  first: "`<name>` is silent: `<reason>`" (`ui/src/parts.rs`).
 - `library.install`'s `notes` say, as text, which plugin has no build for this device ("`<name>
-  <version>` has no build for this device in the archive", `performance.cpp`).
+  <version>` has no build for this device in the archive", `core/control/rust/src/session/packages_install.rs`).
 - A Performance's lock records each plugin build's digest per platform, but loading does not
   compare it: any build of the right version loads (`resolvePlugin`).
 - Nothing looks the plugin up anywhere. The Catalog lists packages by kind
-  (`hosts/standalone/Catalog.cpp`).
+  (`ui/src/library/catalog.rs`).
 
 ### The index must say which plugins a version holds
 
@@ -1197,7 +1197,7 @@ Read in the code on 2026-11-11:
 built. As it was read before that: the index builder wrote each version's `types`, counts of items by type
 and plugins by format, and `platforms` for the version as a whole (`facts()` in
 `tools/package-repository/template/scripts/build-index.py`); the device reads the same
-(`repository::Version` in `core/control/include/oscairn/repository.h`). A package's ID is not its
+(`Version` in `core/control/rust/src/files/repository.rs`). A package's ID is not its
 plugins' IDs: `org.oscairn.splitters` holds `org.oscairn.split` and `org.oscairn.join`, and
 setBfree's package holds its organ at 0.4.4 and its Leslie at 0.2.1
 ([plugin packages](../library-archive.md#plugin-packages)). So a lookup by plugin cannot be
@@ -1244,8 +1244,8 @@ name); at a higher serial, the real one's root was refused as older than one see
 
 Built 2026-11-11: both are keyed by the root key and the repository ID together, `seen` as
 `{"<root key>": {"<repository>": serial}}` (`repositories.json` version 2, `see()` in
-`core/control/src/packages.cpp`) and the kept index as `Repositories/<root key>/<repository>.index.json`
-(`repository::open`, `core/control/src/repository.cpp`). The whole key, not its 16-digit
+`core/control/rust/src/files/packages.rs`) and the kept index as `Repositories/<root key>/<repository>.index.json`
+(`repository::open`, `core/control/rust/src/files/repository.rs`). The whole key, not its 16-digit
 fingerprint, which a forger could match with about 2^64 tries. Not by address: a mirror serves the
 same signed root, and must not start a rollback count of its own. So two repositories claiming
 one ID are both usable, each with its own serials and index, told apart by address, key and name
@@ -1321,7 +1321,7 @@ index and says which are installed already.
   [takedown and revocation](#takedown-and-revocation)): never offered. Revocation lists are
   applied since 2026-11-11 ([the revocation list](#the-revocation-list)).
 - **No build for this platform:** "not available for linux-arm64" (`incompatible()` in
-  `repository.cpp` says "it has no build for this device (linux-arm64)" now).
+  `core/control/rust/src/files/repository.rs` says "it has no build for this device (linux-arm64)" now).
 - **Needs a newer system:** "it needs a system update: Oscairn 1.4 or later", as `incompatible()`
   says now.
 
@@ -1531,7 +1531,7 @@ seamless open of the same Performance (RFC 0021); the stand-in is never replaced
 has stand-ins reads "1 plugin isn't installed" in the list. Before the show, the Setlist's
 **Check** lists every entry's missing plugins; **Find them** asks the Catalog
 (`oscairn.install.plugins`, below), which shows the library's window for them. The Setlist app
-has `play` and `library`, not `system` (`hosts/standalone/apps/setlist/app.json`), and needs no
+has `play` and `library`, not `system` (the Setlist app's `app.json`), and needs no
 more: `performance.prepare` and `library.query` are `library`'s, and its `asks` gains the action.
 
 ### Offline, playing, and reliability levels
@@ -1555,8 +1555,8 @@ more: `performance.prepare` and `library.query` are `library`'s, and its `asks` 
 
 ### Control API additions
 
-All under `system`, with the rest of `packages.*` (`appGrants()` in
-`core/control/src/json_rpc.cpp`); an app without it asks the Catalog app. No method takes a file
+All under `system`, with the rest of `packages.*` (the app grants in
+`core/control/rust/src/rpc.rs`); an app without it asks the Catalog app. No method takes a file
 path.
 
 - **`packages.lookup`** (new) takes optional `plugins`, `refresh` and `look`, and returns

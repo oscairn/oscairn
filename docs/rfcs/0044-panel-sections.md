@@ -52,13 +52,14 @@ Oscairn has no such thing. A Performance is any number of parts, each a chain of
 ([RFC 0011](0011-performance-ui-and-editors.md#parts)). Nothing in a part says "this is the organ".
 The question (the owner, 2026-11-11): on a board like that, how do the sections map onto parts?
 
-What exists today, read in the code and docs on 2026-11-11:
+What exists today, read in the code and docs on 2026-11-11 (in C++, deleted in RFC 0049 step 5; the pointers are
+to the Rust that took its place):
 
 - **Control groups have four roles and no sections.** A group is `kind`, `count`, `sensing` and
   `role`: `notes`, `screen`, `assign` (plays banks) or `fixed` (a dedicated function each, named
   in `functions`) ([RFC 0024](0024-device-profiles.md#control-groups); `docs/profile.schema.json`,
   whose group fields are `count`, `functions`, `kind`, `midi`, `modes`, `paging`, `role`, `rows`,
-  `sensing` and `target`; validated in `hosts/standalone/Profile.cpp` around line 179). Nothing
+  `sensing` and `target`; validated in `hosts/audio/rust/src/profile.rs`). Nothing
   groups controls by what part of the panel they sit in.
 - **Only assign groups have control identities.** `knob:N`, `fader:N`, `button:N` and the rest
   are numbered across the assign groups, and overrides name them
@@ -72,16 +73,15 @@ What exists today, read in the code and docs on 2026-11-11:
   stages, hold, velocity, amplitude key tracking, `LEVEL` (the instrument's output level), EQ
   gains, frequencies and Q, `LEVEL_1` to `LEVEL_8`, `MIX` (an effect's main control), `PAN` and
   `OUTPUT_BUS`. The role banks (Filter, Amp EG, EQ, Levels) are filled from the roles of a part's
-  non-effect nodes (`roleBanks` in `core/control/include/oscairn/physical_controls.h`, filled in
-  `core/control/src/physical_controls.cpp` around line 101); a role none has is blank. A plugin
-  that declares no roles gets roles guessed from exact parameter names (`roleFromName`, same file,
+  non-effect nodes (the role banks in
+  `core/control/rust/src/session/assignments.rs`); a role none has is blank. A plugin
+  that declares no roles gets roles guessed from exact parameter names (`role_from_name`, same file,
   around line 297, used only when the plugin declares none, around line 347). There is no role
   for percussion, rotary speed, vibrato and chorus, or a piano's tone.
 - **A part already has most of a section's state.** A `Part` has `name`, `level`, `pan`, `mute`,
   `solo`, `sends`, `from` (the library Sound loaded into it, its revision and whether it was edited
   since) and an input whose `zones` carry a key range, velocity range, channels and `transpose`
-  (`core/control/include/oscairn/parts.h`, `Part` and `PartInput`;
-  `core/engine/include/oscairn/note_zone.h`, `NoteZone`). Parts have **no color** yet (RFC 0011's
+  (`core/control/rust/src/session/parts.rs`, `Part`, `PartInput` and `NoteZone`). Parts have **no color** yet (RFC 0011's
   [Play status](0011-performance-ui-and-editors.md#play-status): "parts have none yet"); the
   Performance's `info` has one. There is no octave field: octave is `transpose` in twelves.
 - **Sounds carry free tags,** stored in the item's info block, searched by `library.query`'s
@@ -96,12 +96,12 @@ What exists today, read in the code and docs on 2026-11-11:
   `variation`, `master-effect`, `master-eq` or `arpeggiator` (`graph.role`,
   [RFC 0016](0016-effects-suite.md#where-the-effects-go)); a part's sends are its levels into
   shared buses.
-- **The engine can play a control by identity** (`Session::controllerControl`,
-  `core/control/include/oscairn/session.h:271`), which the FANTOM-0's panel reader uses. No
-  control-API method reaches it; `appGrants()` in `core/control/src/json_rpc.cpp` lists none.
+- **The engine can play a control by identity** (`Session::controller_control`,
+  `core/control/rust/src/session/controller_input.rs`), which the FANTOM-0's panel reader uses. No
+  control-API method reaches it; `GRANTS` in `core/control/rust/src/rpc.rs` lists none.
 - **Panel layouts have no faders and bind no control identities.** A layout's knobs bind
   `node:param`, `tempo`, `control:NAME`, `row:N` or `encoder:N`, and its buttons the transport and
-  the shell (`hosts/standalone/layouts/README.md`, `hosts/standalone/Panel.cpp` around line 50).
+  the shell (the JUCE shell's `hosts/standalone/layouts/README.md` and `Panel.cpp`, deleted in #285).
   A `row:N` knob sets the parameter itself and reports `knob:N` as touched for learn.
 - **Lights and displays on controls are an open question** in RFC 0024 ("how a profile declares
   controls with displays of their own"). Values go back only to a controller's group whose `midi`
@@ -173,7 +173,7 @@ for both; [product page](https://www.roland.com/global/products/v-stage_88/)):
 - Three keyboard Parts, A to C, one Voice each (pp. 7–8). Each has a volume slider and ON/OFF;
   Part A to C select buttons route the shared category, organ, filter, EG, drive and effect
   controls to the selected Part, or to several pressed together (p. 12).
-- Nine ORGAN FOOTAGE sliders, 16′ to 1′, separate from the part volume sliders; moved "downwards
+- Nine ORGAN FOOTAGE sliders, 16′ to 1′, separate from the part volume sliders; moved "downward
   (toward you)" for more; they work only with Organ Flutes voices (pp. 11–12).
 - SPLIT cycles A/BC, AB/C and A/B/C, with all three layered when off; SPLIT POINT sets the
   point; both are stored in the Live Set Sound (p. 13). The OCTAVE buttons are global and not
@@ -402,7 +402,7 @@ The section vocabulary of `functions`, by where each acts ([next section](#what-
 | `effectAmount:insertion-a`, `effectAmount:insertion-b` | knob | That node's `mix` role |
 | `send:reverb`, `send:variation` | knob | The part's send level into the bus whose chain holds a node with that role |
 
-Role names are the strings the role banks already use (`roleBanks`, `physical_controls.h`), so one
+Role names are the strings the role banks already use (the role banks, `assignments.rs`), so one
 spelling serves banks and sections.
 
 ### Shared section controls
@@ -460,8 +460,7 @@ Three kinds, and nothing else:
 
 A role the part's `roles` names is that parameter, on whatever node. Otherwise roles are looked
 up in the plugins' hints across the **whole chain** in chain order, instruments first, then
-effects: unlike the role banks, which skip effect nodes (`physical_controls.cpp` around line
-108), because a rotary speaker is often an effect after the organ. The first parameter declaring
+effects: unlike the role banks, which skip effect nodes (`core/control/rust/src/session/assignments.rs`), because a rotary speaker is often an effect after the organ. The first parameter declaring
 a role wins, as in the banks. The slider set is the one exception: it is RFC 0042's set, found
 as that RFC finds it, so a section's faders and the assignable sliders in `element` mode always
 play the same entries.
@@ -667,8 +666,8 @@ button only.
 
 A Performance overrides a section control the way it overrides an assign control today: an entry
 in its `assignments`, by the control's identity (Performance format, the `assignments` row;
-`AssignmentOverride` in `core/control/include/oscairn/parts.h`). No new field: `control` accepts a
-section identity (`synth/knob:1`) beside `knob:N` and the rest, and `validPhysicalControl` and
+`AssignmentOverride` in `core/control/rust/src/session/assignments.rs`). No new field: `control` accepts a
+section identity (`synth/knob:1`) beside `knob:N` and the rest, and `valid_physical_control` and
 `assignments.set` learn them. The kinds stay those `assignments` has:
 
 - **`control`, the main case:** the knob drives one of the Performance's controls, which can have
@@ -676,7 +675,7 @@ section identity (`synth/knob:1`) beside `knob:N` and the rest, and `validPhysic
   curve, `relative` and the scenes it is off in (`controls.targets`,
   [control protocol](../control-protocol.md#requests-and-responses)); a relative target on a
   parameter that takes CLAP modulation is sent as modulation on top of the parameter's own value
-  (`MacroTarget::delivery`, `parts.h`). So the synth section's cutoff knob drives a control whose
+  (`MacroTarget::delivery`, `core/control/rust/src/session/controls.rs`). So the synth section's cutoff knob drives a control whose
   two targets are two plugins' cutoffs, in the bound part or any other: the Super Knob mechanism,
   reached from a section control.
 - `parameter`, `partLevel` and `partMute`, as for any override; `scene` and `panic` on a section's
@@ -723,7 +722,7 @@ It is stored in the data folder, per device, in `sections.json` beside `controll
 (`controllers.choose`'s), never in the profile, which describes the product, and never in a
 Performance. The same file keeps the default split key ([below](#split-and-layer-on-one-keybed))
 and each section's default Sound is kept beside favorites, as above. Settings gains a **Panel
-sections** page (an entry in the page list of `hosts/standalone/apps/settings/Pages.cpp`, shown
+sections** page (an entry in the page list of `ui/src/settings_app.rs`, shown
 only where the device's profile or a connected controller's has sections, as other pages there are
 shown by what the profile has): each section with its controls, each control's function, a changed
 one marked with **Reset**, and the default split key.
@@ -779,8 +778,8 @@ and the zones stay the only truth about who plays which keys.
   E4), each part plays what its zones say, Play shows both ranges, and the buttons use the first
   as above.
 - **The device's default split key** is a device setting, kept with the section remaps
-  ([above](#device-overrides)), 60 when unset (middle C, which Oscairn names C4: `noteName` in
-  `core/control/src/pads.cpp`, used by `ZoneEditor`). It is never written into a Performance.
+  ([above](#device-overrides)), 60 when unset (middle C, which Oscairn names C4: the C++ shell's `noteName`,
+  deleted in RFC 0049 step 5, named the notes). It is never written into a Performance.
 - **Setting the split point on the panel:** holding a section's `lower` or `upper` and pressing a
   key moves the boundary to that key, as the V-STAGE's SPLIT POINT does
   ([above](#the-hardware)). That is an edit of the zones themselves: every bound part whose range
@@ -852,10 +851,11 @@ the profile has sections:
 
 So that steps 1 to 9 are testable before any sectioned board runs Oscairn:
 
-- **A test profile,** `hosts/standalone/profiles/sections-test.json`, marked `estimated` and named
+- **A test profile,** `hosts/common/profiles/sections-test.json`, marked `estimated` and named
   as a test board (not any product), with piano, organ and synth sections shaped like the boards
   [above](#the-hardware): a 76-key keybed, nine drawbar faders, the buttons and knobs per section.
-- **A test layout,** `hosts/standalone/layouts/sections-test.json`, drawing those sections as
+- **A test layout,** `sections-test.json` (planned for the JUCE shell's `hosts/standalone/layouts/`, deleted in
+  #285), drawing those sections as
   panels with their controls.
 - **Layouts gain a `fader` control type and an `as:` binding.** `control:` already names a
   control of the control tree, so a layout control names a control identity with `as:`:
@@ -866,7 +866,7 @@ So that steps 1 to 9 are testable before any sectioned board runs Oscairn:
 
 ## Control API additions
 
-New and changed, with permissions as `appGrants()` in `core/control/src/json_rpc.cpp` would give
+New and changed, with permissions as `GRANTS` in `core/control/rust/src/rpc.rs` would give
 them. Reading is `play` or `edit`, as `assignments.get` is; binding and creating parts is `edit`,
 as `parts.*` is; the per-device default Sound is `library`, as favorites are.
 
@@ -892,7 +892,7 @@ or a control moves (`controllers`), and clients read it again then.
 
 | Step | Deliverable | Gate |
 | --- | --- | --- |
-| 1. Sections and bindings | `sections` and a group's `section` in `profile.schema.json` and `Profile.cpp`; the part's `section` in the format and schema; `sections.get`, `sections.bind`; part-property functions, the split and layer buttons editing zones, the device's default split key (`sections.device`'s `splitKey`); `controllers.play`; the layout's `fader` type and `as:` binding; the test profile and layout | On the desktop with `--profile sections-test --layout sections-test` and three parts: binding part 2 to the organ section makes the organ's volume fader move part 2's level and its `on` mute it; `octaveUp` transposes part 2's zones by 12; `lower` and `upper` set part 2's zones at the boundary worked out from the other parts' zones (or the default), holding `upper` and pressing a key moves every split-shaped part's range in one undoable edit, and a part with a velocity-limited zone keeps it untouched while the buttons light none; unbinding darkens the section; `edit.undo` restores each. `desktop-profile`: a `section` on an assign group, an unknown function, and two sections with one `id` are refused. `control-performance-format`: a saved binding reloads; a slot the profile lacks is kept byte for byte through load and save. `desktop-shell` snapshots the layout |
+| 1. Sections and bindings | `sections` and a group's `section` in `profile.schema.json` and `hosts/audio/rust/src/profile.rs`; the part's `section` in the format and schema; `sections.get`, `sections.bind`; part-property functions, the split and layer buttons editing zones, the device's default split key (`sections.device`'s `splitKey`); `controllers.play`; the layout's `fader` type and `as:` binding; the test profile and layout | On the desktop with `--profile sections-test --layout sections-test` and three parts: binding part 2 to the organ section makes the organ's volume fader move part 2's level and its `on` mute it; `octaveUp` transposes part 2's zones by 12; `lower` and `upper` set part 2's zones at the boundary worked out from the other parts' zones (or the default), holding `upper` and pressing a key moves every split-shaped part's range in one undoable edit, and a part with a velocity-limited zone keeps it untouched while the buttons light none; unbinding darkens the section; `edit.undo` restores each. `desktop-profile`: a `section` on an assign group, an unknown function, and two sections with one `id` are refused. `control-performance-format`: a saved binding reloads; a slot the profile lacks is kept byte for byte through load and save. `desktop-shell` snapshots the layout |
 | 2. Roles and RFC 0042's mechanisms | Declared-role functions with today's roles; dark controls; guessed roles; shared groups and `select:`; RFC 0042's slider set, direction, pickup and places on section controls; `takePositions` | `control-physical-controls`: a synth section's `cutoff` knob plays the bound part's cutoff role, whatever plugin; a part with no cutoff role leaves it dark and a move changes nothing; a rotary role on an effect after the instrument is found. With the Oscairn Organ and a part whose `roles` declare its drawbars as a reversed slider set (RFC 0042): the nine section faders play them, reversed; pickup holds a fader until it reaches the value and `places` reports it meanwhile; the shared sliders in `element` mode and the section faders drive the same parameters; a part whose `roles` name a parameter for `cutoff` plays it in place of the plugin's own cutoff role; a plugin with no declared roles gets its guessed cutoff, reported `guessed`; `takePositions` sets each drawbar to its fader's position and a following move plays at once, undone by one `edit.undo` |
 | 3. Auto-binding | The rule, the sheet, the compact list, the panel's blink and confirm, the banner, `sections.auto` | A new `control-sections` test: tables covering one obvious pair, two candidates, a part matching two sections, a part with no `from`, an audio part, and list order changed with the same result; the prompt is not opened while the transport runs at `instrument`; `desktop-gaps` renders the sheet at 1024 x 600 and the compact list at 320 x 240 |
 | 4. Sound select | Category browse, favorites first, subcategories, the default Sound, `sections.create`, `sections.setDefault`, locked sections | `control-library`: the `sound` encoder steps tagged Sounds favorites first and loads each into the bound part keeping its zones, level and binding; an empty section's `on` creates a bound part with the default; over the budget it is refused naming the shortfall. With a locked organ section: a new Performance has its organ part; loading a pad into it, removing it and unbinding it are refused naming the section; on the desktop the same Performance allows all three |

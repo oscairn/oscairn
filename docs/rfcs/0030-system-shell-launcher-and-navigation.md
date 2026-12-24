@@ -14,7 +14,7 @@ and the web UI ([RFC 0026](0026-network-control-and-web-ui.md)).
 Checked when built and tested; the sections below say how.
 
 - [ ] 1. The shell: the top bar, Home, Back and the running apps, on the Panel surface in the desktop app
-      (built 2026-11-01: Home first in every window. The top bar (`TopBar` in `Launcher.cpp`) on
+      (built 2026-11-01: Home first in every window. The top bar (`TopBar` in `Launcher.cpp`, the JUCE shell deleted in RFC 0049 step 5; now `ui/src/topbar.rs`) on
       Home and every app on a panel: Home, Back and the running apps unless the layout binds a
       button to `home` or `back`, where the musician is, the open Performance and its scene (a
       tap: Save, Save As New), Record and Capture beside the tempo ([RFC 0020](0020-recording.md#step-4-status)),

@@ -151,8 +151,8 @@ The plugin accepts a phrase in band on its note input, as a CLAP `MIDI_SYSEX` ev
 exact sample.
 
 **The graph cannot carry it today.** Oscairn's events are fixed 64-byte records
-(`Event::capacity`), and the host's output check refuses SysEx (`validEvent` in
-`core/clap-host/src/Host.cpp`). The host adds:
+(`Event::capacity`), and the host's output check refuses SysEx (`valid` in
+`core/clap-host/rust/src/event.rs`). The host adds:
 
 - a **byte pool per block** for SysEx payloads, preallocated, so a SysEx event's pointer stays
   valid until the block's consumers have run;
@@ -170,7 +170,7 @@ latency is stated in the format document. Which one ships is open below.
 #### Step 1 status
 
 Built. A SysEx event (`CLAP_EVENT_MIDI_SYSEX`) is an `Event` like any other, pointing at bytes in
-a block's `SysexPool` (`core/clap-host/include/kick_clap/Host.h`): 256 KiB, preallocated and
+a block's `SysexPool` (`core/clap-host/rust/src/event.rs`): 256 KiB, preallocated and
 emptied each block, so nothing is allocated on the audio thread.
 
 - **From a plugin:** the host copies a message into its pool while the plugin pushes it, as

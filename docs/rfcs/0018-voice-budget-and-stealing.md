@@ -100,7 +100,7 @@ the budget, and other parts give way.
 - Each host already reports how long its last `process` call took (`Statistics::lastMicroseconds`).
 - The engine keeps a smoothed average for each node: time minus the node's idle cost, divided
   by its live notes.
-- Live notes come from the routing ledger (`NoteRoute` in `core/engine/src/NoteRoute.h`).
+- Live notes come from the routing ledger (`NoteRoute` in `core/engine/rust/src/route.rs`).
   It already holds every note sent to a node until that node's `NOTE_END`, with key,
   velocity, input, zone, note ID and age, so released notes still count.
 - A plugin with native sound contexts reports its active voices, which refines the

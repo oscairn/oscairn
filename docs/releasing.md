@@ -83,7 +83,7 @@ Not built yet: Windows. The times above are from before the desktop jobs built t
 matrix, and its name in the workflow's description of `targets`; `tools/test_release_plan.py` (ctest
 `release-plan`) checks the row against the tree. A desktop system also needs `tools/release-<kind>.sh`, which
 leaves its files in `build-release/`, and its file type in the tag check and the sums step (Windows: a row of
-kind `windows`, `tools/release-windows.sh`, `.exe`, and the build tools' step). A device also needs its bundle
+kind `windows`, its release script, `.exe`, and the build tools' step). A device also needs its bundle
 steps, and `device`, its profile's ID, for the upgrade build.
 
 ## The build caches

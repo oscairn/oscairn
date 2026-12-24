@@ -32,7 +32,7 @@ How (a) works:
 
 - **The engine runs on its own** (the start script's engine-only start, `oscairn-engine-run`
   with the profile's options), so neither UI program starting or ending touches the audio.
-  Today the JUCE app starts and owns its engine; on the Rust path it only connects to it.
+  The JUCE app (deleted, #285) started and owned its engine; the Rust shell on a device only connects to it.
 - **The Rust shell** (`oscairn-ui`) draws on the display with Slint's `linuxkms` backend and is
   a trusted client of `/run/oscairn/engine.sock`.
 - **What the musician sees:** Home looks the same with the screen either app draws; a tile of a
@@ -112,7 +112,7 @@ How (a) works:
 
 ## Session setup
 
-What the JUCE app sends the engine when it starts and when it reconnects, what each depends on,
+What the JUCE app (now deleted) sent the engine when it started and when it reconnected, what each depends on,
 and where it is applied now. The rule: what must hold whichever UI runs (engine policy, from the
 device profile and the user's settings) is applied by the engine itself when it starts with the
 profile, through one shared function; only what is a UI's own is sent by that UI.
@@ -124,11 +124,11 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 | The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
 | Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`read_capture_seconds`, session_setup.rs) | the engine at start; the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
-| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
+| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); the UI too (shell.rs), which keeps what an engine that asked already opened |
 | The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them, and it plays external controllers and Mackie Control (from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
-| What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
-| The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
-| On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
+| What the screen shows: `controllers.view` | the UI's lists, part and page | the UI (the Rust shell's `lists`, shell.rs) |
+| The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configure_audio`, hosts/common/rust/src/profile.rs), `OSCAIRN_RELIABILITY`, the audio cores and worker settings | the profile | the desktop UI for the engine it starts (`engine_arguments`, ui/src/desktop.rs); for the engine alone, os/scripts/engine-args.py and the start script, as before |
+| On reconnecting (the JUCE app's `Engine::attach`): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app, while it existed; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
 | Opening an app: `memory.launch`, `memory.closed`; a process app's `apps.connect` | an app that runs as a program of its own, when it is first asked for something | the Rust UI's apps host (ui/src/apps/host.rs), not at start: `memory.launch` with the manifest's `memory.reserve`, or the most the app was measured to use where that is more (`app-memory.json` in the data folder, up to `memory.max`; [RFC 0025](rfcs/0025-resource-budgets.md)), before the app is connected and started (refused, it does not start and the asker is told why; when only the next song, prepared ahead, is in the way, a question over the screen offers **Let the next song go**, chosen with the dial, the knobs, the arrows or a tap, which asks again with `dropNext`), `memory.closed` when it ends; the engine's `app.close` and `app.kill` stop one let go to make room. The shell's own screens reserve nothing. A launch is now let go when the connection that asked it closes without `memory.closed` (a shell killed), as an app's own connections are |
 
 After a Rust-path start (the engine started by the start script with the profile, then the Rust
@@ -671,7 +671,7 @@ a panel under it for what is chosen.
   Meters is on, `params.list`, `window.info`, and `graph.connect`, `wires.disconnect`, `wires.mix`, `wires.enable`,
   `wires.zones`, `graph.enable`, `graph.add`, `graph.remove`, `graph.unmap`, `controls.add`, `controls.source`,
   `controls.targets`, `controls.set`, each edit followed by `graph.commit`. None new. The choice of "Parts collapsed" is kept
-  in `routing-view.txt` beside the theme choice, as the JUCE app keeps it.
+  in `routing-view.txt` beside the theme choice, as the JUCE app kept it.
 
 ## Part
 
@@ -717,7 +717,7 @@ list. Back returns to the one it was opened from; Play's Cancel goes to where Pl
   as each JUCE setter commits: before this the Part screen sent `parts.input` alone, which the
   engine only stages, so those edits were not compiled until something else committed. Level,
   pan, mute and solo are live and are not committed.
-- **Key** (the JUCE app has no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
+- **Key** (the JUCE app had no control for it; RFC 0033, `harmony.get` and `harmony.set`, asked on
   opening): the part follows the Performance's key (shown named, "Performance's (D Minor)") or has a
   root of its own, the dial stepping from "Performance's" through C to B; with a key of its own a
   Scale row steps through the scales' names (a scale with no name shows as "Custom (0 2 7)"). Each step
@@ -967,9 +967,8 @@ by `packages.job`, tabs, a package's details and optional parts, install, update
 
 The Settings app (`ui/src/settings_app.rs` and `settings_*.rs`, `ui/slint/settings.slint`; `ui/SETTINGS-APP.md` is the
 checklist, 54 rows and 8 that are not in the app) is ported whole and **Home's tile opens it**
-(the JUCE Settings app and the `OSCAIRN_UI_SETTINGS=0` fallback to it were removed, #285). Appearance writes `appearance.txt` and `themes/` in the configuration folder the JUCE
-app reads (Theme.cpp's root: `OSCAIRN_CONFIG_HOME`, else the platform's place), so a theme chosen in either shows in the
-other within a second. It is the shared list
+(the JUCE Settings app and the `OSCAIRN_UI_SETTINGS=0` fallback to it were removed, #285). Appearance writes `appearance.txt` and `themes/` in the configuration folder
+(`OSCAIRN_CONFIG_HOME`, else the platform's place), where the JUCE app kept them. It is the shared list
 screen under the shared tab family (a strip or a rail by the theme's `tabPlacement`), as the Library is, one page a tab, each
 page a `Page` that makes its rows and the panel's lines and takes a press, a menu's choice, a question's answer and the
 keyboard's text.
@@ -978,7 +977,7 @@ keyboard's text.
   profile; **Audio** only where the profile does not fix the audio device (`audio.device` absent: a computer, and the devices
   that leave the choice to the engine), so not on the keyboard, where the engine says `fixed`. A page for hardware a product
   lacks is not there at all (the reference's Bluetooth, network, storage and date pages have no request and are not built).
-- **Kept outside the engine, in the configuration folder the JUCE app reads** (`OSCAIRN_CONFIG_HOME`, else
+- **Kept outside the engine, in the configuration folder the JUCE app read** (`OSCAIRN_CONFIG_HOME`, else
   `~/Library/Application Support/Oscairn` or `~/.config/Oscairn`): `appearance.txt` (the theme chosen, replaced whole through a
   temporary file, applied to every screen at once), `themes/<id>/` (an installed theme: Install... on the Appearance page copies
   one in as `Theme::install` does) and `top-bar.json` (what the CPU and RAM meters show, shown at once). Everything else is the
@@ -1113,7 +1112,7 @@ the todo list, including window structure"); none of this is built:
    app); decide what a drop does (a Performance, a Sound, a library, a sample).
 9. **Keyboard shortcuts**: Cmd-Z and Shift-Cmd-Z (Control off a Mac) are Undo and Redo again, where the screen's top bar offers them (`shell.rs` `shortcut`); the menus' keys are not (#285). The Rust UI also has Escape for Back and the playing keyboard's keys.
 10. **The Mac's audio and MIDI device choice**: the Rust Settings app's Audio and MIDI controllers
-    pages (settings_audio.rs, settings_controllers.rs; AudioPage.cpp the reference) are not yet
+    pages (settings_audio.rs, settings_controllers.rs; the JUCE AudioPage.cpp was the reference) are not yet
     tried on a computer with the Rust UI as the interface.
 11. **Multiple monitors**: each window's place and size are kept in `windows.json` in the configuration folder
     (`places.rs`), and a window no display shows is brought back when it takes the focus. Not yet tried with two displays.

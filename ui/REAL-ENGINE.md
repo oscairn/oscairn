@@ -13,8 +13,8 @@ and its socket in a private folder under the root (`engine-run/sock`; the whole 
 root short). Its environment is built from nothing (`engine::child_env`): `PATH`, `HOME`, `OSCAIRN_DATA_HOME` and
 `OSCAIRN_CONFIG_HOME` as given for the run, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`,
 `XDG_RUNTIME_DIR` and `TMPDIR` in `engine-run/`, all inside the root; nothing else is inherited (these are all the variables
-the engine and its workers read to find data, config, plugins and temporary files: `core/control/rust/src/files.rs` `data_home`,
-`core/clap-host/rust/src/discovery.rs` for `CLAP_PATH` and `HOME`). Before the first request
+the engine and its workers read to find data, config, plugins and temporary files: `data_home` in `core/control/rust/src/files.rs`,
+`core/control/rust/src/asset_store.rs`, `core/clap-host/rust/src/discovery.rs` for `CLAP_PATH` and `HOME`). Before the first request
 the harness checks the engine is using the root (`engine::verify`): the engine has written into the run's data home (it does at
 start), and every `path` of `library.query`, `library.libraries` and `assets.libraries` is inside the root. (The engine has no
 request that reports its data folder.) Every request that names a path (`library.export`, `library.install`,

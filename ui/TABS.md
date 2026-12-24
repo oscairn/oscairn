@@ -8,8 +8,8 @@ consistent". Two levels, as a well-known performance keyboard's edit screens hav
 a second level of tabs.
 
 **A recorded difference from the reference (owner-approved, with the request above).** The JUCE parameter grid
-(hosts/standalone/ParameterGrid.cpp `refresh`) lists pages as buttons down the left, over a search field, and
-draws tabs as rows of the same plain buttons; here pages and tabs are one themed family (below), the search is
+(hosts/standalone/ParameterGrid.cpp `refresh`, deleted in #285) listed pages as buttons down the left, over a search field, and
+drew tabs as rows of the same plain buttons; here pages and tabs are one themed family (below), the search is
 a button on the top bar, and the cursor does not turn the page as it walks off the end of the tiles (a page
 or tab opens on a press). The rules that say which pages and tabs a plugin has (`tabsFor`: a page per
 top-level module, a tab per second-level module on a page of more than 24 parameters) are the reference's and

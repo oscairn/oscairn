@@ -103,7 +103,7 @@ it rather than an encoding in `prepare`'s patch text, because:
   (the Legacy Sampler) builds unchanged and simply prepares none.
 
 A preset is the whole patch: it starts from the plugin's defaults, and takes no parameter
-overrides (edit the prepared sound afterwards). A native instrument without `prepare_preset`
+overrides (edit the prepared sound afterward). A native instrument without `prepare_preset`
 refuses presets ("Plugin cannot prepare sounds from presets") rather than loading one over its
 playing sound.
 
@@ -185,7 +185,7 @@ bool prepare(const clap_plugin_t*, const clap_istream_t* snapshot, uint32_t* sel
 It is a separate extension, not a draft 6 of `oscairn.sound-contexts`, so draft-5 instruments
 built before it keep working unchanged; they are taken over whole instead (a free instance reset and
 given their snapshot). A plugin offers it only beside `oscairn.sound-contexts` with its `state`.
-The host retires the outgoing contexts afterwards with `discard`, which succeeds once each is idle.
+The host retires the outgoing contexts afterward with `discard`, which succeeds once each is idle.
 
 **In the SDK**, `sound-contexts-plugin.hpp`'s `Engine::prepareSnapshot` implements the call from
 the same `readPatch` the snapshot load uses, then `buildPreset` for each context, as for a preset.
@@ -382,7 +382,7 @@ rendering retains its previous behavior.
 The control API exposes `sounds.get`, `sounds.prepare`, `sounds.select`, and
 `sounds.discard`; see the [wire contract](../control-protocol.md#prepared-sounds).
 They operate immediately on plugin context state, independently of staged graph edits.
-Selection acknowledgement means queued, not already applied; query the selected-channel
+Selection acknowledgment means queued, not already applied; query the selected-channel
 mask to observe application. Closing a control client does not discard contexts.
 
 Tests compare held voices and simultaneous sounds with independent reference instances,

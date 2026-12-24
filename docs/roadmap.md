@@ -36,8 +36,8 @@ covers the core, so Oscairn has its own:
   ([RFC 0001](rfcs/0001-license.md)).
 
 The control API uses JSON-RPC over a local socket ([RFC 0003](rfcs/0003-control-api.md)).
-The UI toolkit on devices is proposed in [RFC 0019](rfcs/0019-adaptive-ui.md#toolkit): JUCE for
-the desktop and touch panels, chosen later for small screens.
+The UI is the Rust one, drawn with Slint ([Rust UI](rust-ui.md)); [RFC 0019](rfcs/0019-adaptive-ui.md) has the
+design of one UI across desktop, touch panel and small screens.
 
 ## Phase 2: headless core on the desktop (milestone met)
 
@@ -167,7 +167,7 @@ The work still open moved to [Phase 3b](#phase-3b-performance-instrument-in-prog
 - [x] **CI failing since worker step 2 — fixed:** GitHub Actions failed on every push since "Run
   plugins in worker processes" (October 30, 2026); all three jobs pass again from run
   41152651659 (October 31). The causes:
-  - `worker-failures` on the hosted VMs, which cannot keep real time (as in Docker): it now
+  - `worker_failures.rs` (`control-rust`) on the hosted VMs, which cannot keep real time (as in Docker): it now
     runs with `--no-timing` when `CI` is set, as under sanitizers, and then compares the
     healthy instrument's sound only if it met every deadline. Timing stays for local and
     device runs.
@@ -255,13 +255,13 @@ Decided 2026-11-08, from what the milestone test found:
        windows beside it ([status](rust-ui.md#the-devices-compositor)); on the FANTOM behind a setting
        until it is measured on a unit (#390)
      - [ ] the desktop's window structure and the rest of [Desktop: still to do](rust-ui.md#desktop-still-to-do):
-       separate windows where the JUCE app opens them, resizable and responsive; plugin editor
+       separate windows where the JUCE app opened them, resizable and responsive; plugin editor
        windows; one app, not two processes; native scaling checked on Retina and non-Retina
        displays; menus; file dialogs; drag and drop; keyboard shortcuts; the audio and MIDI device
        choice; multiple monitors; Recordings; quitting
    - [x] the engine thread's core (note routing, the voice budget) and the graph's audio in Rust,
-     each tested bit for bit against its C++ reference (`engine-core-diff`, `engine-audio-diff`,
-     `engine-run-diff`); the reference deleted once the Rust core had run on the keyboard, its outputs
+     each tested bit for bit against its C++ reference (`core_diff.rs`, `audio_diff.rs` and `run_diff.rs`,
+     run by `engine-core-cargo`); the reference deleted once the Rust core had run on the keyboard, its outputs
      kept as recorded vectors the same tests replay ([developer guide](developer-guide.md#the-engine-cores-vectors))
    - [x] the full scene model: blocks and wires enabled per scene, and what each scene saves
      (plugins and wires switched off and on, seamlessly, scenes recording all of it with a
@@ -443,7 +443,7 @@ Decided 2026-11-08, from what the milestone test found:
      would not fit beside the outgoing one opens as a cut, and the desktop says so
      ([RFC 0025](rfcs/0025-resource-budgets.md#status))
    - [x] the next setlist entry prepared while one plays (plugins created, state and sounds
-     loaded), so the cue only publishes it: 0.6 ms instead of 39 ms in `control-setlist-change`
+     loaded), so the cue only publishes it: 0.6 ms instead of 39 ms in `setlist_change.rs` (`control-rust`)
      ([status](rfcs/0021-sounds-performances-and-library.md#seamless-switching))
    - [x] audition: a Sound in a part's place, or a Performance in the open one's, put back as it
      was (the same plugins) or kept ([status](rfcs/0021-sounds-performances-and-library.md#audition))

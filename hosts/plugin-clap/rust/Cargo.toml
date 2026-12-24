@@ -16,6 +16,9 @@ crate-type = ["staticlib"]
 oscairn-plugin-core = { path = "../../plugin-core/rust" }
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
 
+[features]
+lv2 = ["oscairn-plugin-core/lv2"] # LV2 plugins in a Performance, as in the engine (CMake's OSCAIRN_LV2); links lilv
+
 [dev-dependencies]
 oscairn-control = { path = "../../../core/control/rust" } # the Performance the test host plays
 

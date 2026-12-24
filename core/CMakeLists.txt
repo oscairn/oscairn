@@ -59,7 +59,7 @@ if(NOT OSCAIRN_LV2_HOST STREQUAL "rust" AND NOT OSCAIRN_LV2_HOST STREQUAL "cpp")
 endif()
 if(OSCAIRN_LV2)
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(LILV REQUIRED IMPORTED_TARGET lilv-0>=0.24)
+    pkg_check_modules(LILV REQUIRED IMPORTED_TARGET GLOBAL lilv-0>=0.24) # GLOBAL: the DAW plugin links it too (hosts/plugin-core)
 endif()
 
 # The engine thread's core (engine/src/engine_core.h): note routing and the voice budget, in Rust

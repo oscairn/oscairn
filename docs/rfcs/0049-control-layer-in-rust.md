@@ -19,8 +19,7 @@ Checked when built and tested; the sections below say how.
   - the FANTOM: the timing below, on the unit, and the owner playing it;
   - the corpus and tests on Linux aarch64 and Windows with the Rust `Session` in the engine;
   - `session.status`: `mixedVersions` is always empty, and under the C++ shell no device channels are named (`audioInputs`,
-    `audioOutputs`). The budget and import gaps of #819 are closed;
-  - the DAW plugin: LV2 plugins, which its Rust build leaves out.
+    `audioOutputs`). The budget and import gaps of #819 are closed.
 
   What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
   `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, a sanitizer build of the Rust, and

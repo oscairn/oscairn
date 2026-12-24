@@ -13,7 +13,7 @@ of u-he and Bitwig. Oscairn is not affiliated with or endorsed by any of them.
 Checked when built and tested; the sections below say how.
 
 - [x] 1. Wrapper core around one Performance (#293)
-- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the editor for step 12, the Linux and macOS installs for step 14
+- [ ] 2. CLAP format (#294): built and tested in the build tree (Oscairn.clap: notes and MIDI, main stereo out, state, the universal controls as automatable parameters); clap-validator 0.4.1 passes (Linux); a run in a real CLAP host is left; learn waits for step 6, the Linux and macOS installs for step 14
 - [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, around the C++ CLAP shell and the Rust one, passing the VST 3 SDK's validator and a test host that plays a Performance, automates it and restores its state; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
 - [ ] 4. AU format (#296): Oscairn.component (AU v2) through clap-wrapper on macOS, around either shell, checked by auval in CI and by the same test host; a run in Logic Pro is left
 - [ ] 5. AAX format, after the first public release if need be (#297)
@@ -23,7 +23,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 9. Offline render without shedding (#301): built and tested in the Rust core and CLAP shell, and through VST3's and AU's own offline flags on macOS; a bounce in a real host is left
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
-- [ ] 12. Embedded UI (#304)
+- [ ] 12. Embedded UI (#304): built in the Rust CLAP shell and tested in a host's window on macOS and X11, where a Performance is picked in it, and a plugin's own window opens on X11. Left: a plugin's own window on macOS, from its worker (step 11), not tried yet; Windows, which waits for the core's port (RFC 0041), its view written; a run in real hosts, VST3's and AU's too
 - [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, which ship until RFC 0049's flip, do not follow the host; a run in a real host is left
 - [ ] 14. CI and release builds of the formats (#306): the macOS dmg and the Linux tarballs carry them, each checked ([releasing](../releasing.md#the-daw-plugin)); signing and notarization are written and wait for the owner's secrets, so not tried; Windows waits for the core's port (RFC 0041), the installer is #292
 
@@ -151,6 +151,20 @@ saved in the plugin and opened on the device, plays to the first one, and the lo
 
 The Rust UI is embedded in the DAW's window, scaling with it ([RFC 0019](0019-adaptive-ui.md)).
 Plugins that draw their own editors open them in their own windows, as in the host.
+
+- It is the desktop's UI, with the Performance, Library and Settings apps ([rust-ui](../rust-ui.md#in-a-daw)),
+  one for each instance, a client of the instance's Session through a control socket in the instance's
+  private folder. The instance's control thread answers it; the audio thread has no part in it.
+- It opens on the Library until a Performance is picked, then on that Performance.
+- What is changed in it marks the DAW's project as changed; what the DAW automates does not. An open
+  Performance replaces a saved one that did not open, which the project otherwise keeps as it came.
+- The DAW's window sizes it freely, down to 900 by 620. macOS and Windows windows, and X11 on Linux: a
+  Wayland desktop shows it through its Xwayland, as CLAP embeds no Wayland windows.
+- The DAW keeps its keys, the space bar among them. The editor takes the ones that move through lists
+  (arrows, Page Up and Down, Home, End, Return, Escape, Backspace, Tab), and every key while a name is
+  typed or the keys play its piano. Command, and Control on Linux and Windows, are always the DAW's.
+- A plugin's own window is a plugin in the DAW's process's on Linux. On macOS only a plugin in a worker
+  has one: AppKit is the DAW's main thread's, which the engine is not on.
 
 ### Formats and licenses
 

@@ -37,6 +37,10 @@ set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
 # As a host: the descriptor, ports, parameters, notes at many block sizes, automation, state
 add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(plugin-clap-shell-rust PROPERTIES TIMEOUT 180)
+# The editor in a host's window (#304), on macOS one never on the screen. X11 needs a display: 77, skipped, without.
+add_test(NAME plugin-clap-gui COMMAND "${plugin_clap_gui_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:kick-clap-fixture-normal>)
+set_tests_properties(plugin-clap-gui PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
 if(OSCAIRN_LV2) # a Performance's LV2 plugins, the LV2 host's test bundle
     add_test(NAME plugin-clap-lv2 COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:oscairn_clap>
         "${PROJECT_BINARY_DIR}/core/lv2-host/tests/test fixture.lv2")

@@ -1765,6 +1765,19 @@ fn find_gui(s: H) {
     s.gui.set(ext(&s, CLAP_EXT_GUI));
     s.gui_api.set(null());
     s.gui_floating.set(false);
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn pthread_main_np() -> std::ffi::c_int;
+        }
+        // AppKit ends a process that uses it off its first thread. In a DAW that is not this one (RFC 0047): a plugin there
+        // has a window only in a worker process.
+        // SAFETY: only asks.
+        if unsafe { pthread_main_np() } == 0 {
+            s.gui.set(null());
+            return;
+        }
+    }
     let Some(g) = s.gui.get() else { return };
     if g.is_api_supported.is_none() || g.create.is_none() || g.destroy.is_none() || g.show.is_none() || g.hide.is_none() {
         s.gui.set(null());

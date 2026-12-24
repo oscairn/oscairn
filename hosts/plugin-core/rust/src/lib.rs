@@ -7,6 +7,7 @@
 mod state;
 
 use oscairn_control::files::library::{LibraryItem, LibraryQuery};
+use oscairn_control::local_socket::LocalServer;
 use oscairn_control::local_transport::make_private_directory;
 pub use oscairn_control::session::Missing;
 use oscairn_control::session::{ChangeKind, ControlGroup, ControlInput, ControlInputKind, ExportSigning, SessionAudio};
@@ -24,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::*};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The most events a block plays (Session::maxInputEvents); the rest are dropped, so a shell with more cuts its block.
 pub const MAX_EVENTS: usize = 256;
@@ -49,10 +50,12 @@ pub struct Config {
     /// Called when the learned slots' names or values changed by themselves, so that the shell has its DAW read them again.
     /// From the instance's control thread, so it only passes the word on.
     pub changed: Option<Box<dyn Fn() + Send>>,
+    /// Told, on the control thread, of each change made through the editor (`editor_socket`), for the DAW to save.
+    pub edited: Option<Box<dyn Fn() + Send>>,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { sample_rate: 48000.0, max_frames: 512, bundled_plugins: PathBuf::new(), worker: String::new(), changed: None }
+        Config { sample_rate: 48000.0, max_frames: 512, bundled_plugins: PathBuf::new(), worker: String::new(), changed: None, edited: None }
     }
 }
 
@@ -265,11 +268,17 @@ struct Control {
     unopened: Arc<[u8]>, // a restored state that did not open, given back as it came; empty: none
     changed: Option<Box<dyn Fn() + Send>>, // Config's
     learned: BTreeMap<u32, u32>, // the learned slots whose plugin is here, and its node
+    named: BTreeMap<u32, Learned>, // the learned slots as they were at the last tick, before the editor opened another
     touched: BTreeSet<(u32, u32)>, // the parameters a plugin's editor holds, by node
     heard: u64,          // the Session's last change followed
     failures: u64,       // the workers' that failed in this process, when last looked at
     failed: BTreeMap<u32, u64>, // and of those of this Performance, by node
     libraries: BTreeMap<String, String>, // the sample libraries' versions as the restored state had them (State's)
+    /// The editor's way in, as every UI's: the control protocol, on a socket in `work`.
+    server: LocalServer,
+    began: Instant,
+    open: (u64, String), // the Performance known to be open: Session::opens, and its ID
+    edited: Option<Box<dyn Fn() + Send>>, // Config's
 }
 type Task = Box<dyn FnOnce(&mut Control) + Send>;
 
@@ -285,7 +294,7 @@ fn quietly<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
 }
 
 impl Control {
-    fn new(config: &mut Config, shared: Arc<Shared>) -> Result<(Control, SessionAudio), String> {
+    fn new(config: &mut Config, shared: Arc<Shared>) -> Result<(Control, SessionAudio, PathBuf), String> {
         let outputs = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
         let mut session = Session::with_layout(config.sample_rate, config.max_frames, Vec::new(), outputs)?;
         let mut policy = session.placement_policy();
@@ -302,7 +311,11 @@ impl Control {
         let audio = session.take_audio().ok_or("the session has no audio side")?;
         let work = scratch();
         make_private_directory(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
-        let control = Control {
+        let (mut server, socket) = (LocalServer::new(), work.join("ui.sock"));
+        if let Err(e) = server.listen(&socket) {
+            eprintln!("oscairn plugin: no editor: {}: {e}", socket.display()); // the instance plays without one
+        }
+        let mut control = Control {
             session,
             shared,
             work,
@@ -310,13 +323,19 @@ impl Control {
             unopened: Arc::default(),
             changed: config.changed.take(),
             learned: BTreeMap::new(),
+            named: BTreeMap::new(),
             touched: BTreeSet::new(),
             heard: 0,
             failures: 0,
             failed: BTreeMap::new(),
             libraries: BTreeMap::new(),
+            server,
+            began: Instant::now(),
+            open: Default::default(),
+            edited: config.edited.take(),
         };
-        Ok((control, audio))
+        control.open = control.open_now();
+        Ok((control, audio, socket))
     }
 
     /// Tasks in order, and the Session's service at each tick (5 ms, as the desktop's).
@@ -338,6 +357,7 @@ impl Control {
                 eprintln!("oscairn plugin: {e}");
             }
         }
+        drop(self.server);
         drop(self.session);
         let _ = std::fs::remove_dir_all(&self.work);
     }
@@ -345,7 +365,9 @@ impl Control {
     fn tick(&mut self) -> Result<(), String> {
         self.play()?;
         self.session.service()?;
+        self.serve();
         self.follow();
+        self.named = self.slots_now();
         let failures = oscairn_engine_core::worker_failures();
         if failures != std::mem::replace(&mut self.failures, failures) {
             let crashed = self.crashed();
@@ -360,6 +382,83 @@ impl Control {
         let news = news.map(|(_, f)| format!("{}: {}", f.name, f.reason)).collect();
         self.failed = now.into_iter().map(|(node, (n, _))| (node, n)).collect();
         news
+    }
+
+    fn open_now(&self) -> (u64, String) {
+        (self.session.opens(), self.session.performance_info().id)
+    }
+    /// The editor's requests answered, and what they changed taken as the DAW's plugin's: the Performance open, the project
+    /// to be saved.
+    fn serve(&mut self) {
+        // The windows of plugins in this process; a worker runs its own.
+        #[cfg(target_os = "linux")]
+        oscairn_engine_core::run_window_events(-1, 0);
+        let now = self.began.elapsed().as_nanos() as u64;
+        // Around the poll alone: the DAW's automation, played at the tick, is an edit to the Session too. A Performance
+        // opened may only be there after a later service.
+        let before = (self.server.clients() != 0).then(|| self.session.changes());
+        self.server.poll(&mut self.session, now); // may let one in
+        let edited = before.is_some_and(|b| self.session.changes() != b);
+        let open = self.open_now();
+        if !edited && open == self.open {
+            return;
+        }
+        self.unopened = Arc::default(); // what is open is worked on: a save is of it
+        let was = std::mem::replace(&mut self.open, open);
+        if was.0 != self.open.0 {
+            self.opened_there(was.1 != self.open.1);
+        } else if was.1 != self.open.1 {
+            self.saved_there();
+        }
+        if let Some(edited) = &self.edited {
+            edited();
+        }
+    }
+    /// The editor opened a Performance, `another` or the same again: what `pick` does of it, its learned slots too.
+    fn opened_there(&mut self, another: bool) {
+        let id = self.open.1.clone();
+        if another {
+            self.libraries.clear();
+        }
+        let folder = self.library().ok().and_then(|mut all| all.find(|i| i.id == id)).map(|i| i.path).unwrap_or_default();
+        let mut now = self.ready(Performance { id: id.clone(), name: String::new() }, usize::MAX);
+        now.absent = self.absent(&folder, true);
+        self.crashed();
+        let before = self.shared.status().0.performance.id.clone();
+        let slots = std::mem::take(&mut self.named);
+        self.switch_slots(before, slots, &id, None);
+        self.heard = self.session.change_sequence(); // as in `load`
+        let mut s = self.shared.status();
+        // One the DAW asked for waits behind: its end is the one to tell.
+        if s.1 == 0 { s.0 = now } else { s.0.performance = now.performance }
+    }
+    /// The editor saved what is open as a new Performance: it plays on, its learned slots with it, and the one it was keeps
+    /// its own.
+    fn saved_there(&mut self) {
+        let slots = self.slots_now();
+        let performance = Performance { id: self.open.1.clone(), name: self.session.performance_info().name };
+        let mut s = self.shared.status();
+        let before = std::mem::replace(&mut s.0.performance, performance).id;
+        if s.1 == 0 && s.0.load != Load::Ready {
+            (s.0.load, s.0.error) = (Load::Ready, String::new());
+        }
+        drop(s);
+        if !slots.is_empty() {
+            self.shared.slots().kept.insert(before, slots);
+        }
+    }
+
+    /// What a load that opened `performance` found missing: right after it a failure is a plugin that is not here, or did
+    /// not load; later ones (a worker that crashed) are the session's status, not this report. `notices`: those before it.
+    fn ready(&self, performance: Performance, notices: usize) -> Status {
+        let now = self.session.session_status();
+        let mut s = Status { load: Load::Ready, performance, ..Status::default() };
+        s.missing.extend(now.failures.iter().map(|f| format!("{}: {}", f.name, f.reason)));
+        s.missing.extend(now.notices.into_iter().skip(notices));
+        if s.performance.name.is_empty() {
+            s.performance.name = self.session.performance_info().name;
+        }
+        s
     }
 
     /// The parameters the DAW moved since the last tick, played as their panel controls, and the learned ones.
@@ -512,17 +611,10 @@ impl Control {
             return false;
         }
         self.unopened = Arc::default();
-        let now = self.session.session_status();
-        let mut s = Status { load: Load::Ready, performance, ..Status::default() };
-        // Right after the load a failure is a plugin that is not here, or did not load; later ones (a worker that
-        // crashed) are the session's status, not this report.
-        s.missing.extend(now.failures.iter().map(|f| format!("{}: {}", f.name, f.reason)));
-        s.missing.extend(now.notices.into_iter().skip(notices));
+        self.open = self.open_now();
+        let mut s = self.ready(performance, notices);
         s.absent = self.absent(folder, true);
         self.crashed(); // a worker shared with another instance may have failed before
-        if s.performance.name.is_empty() {
-            s.performance.name = self.session.performance_info().name;
-        }
         let before = self.shared.status().0.performance.id.clone();
         self.switch_slots(before, slots, &s.performance.id, kept);
         self.shared.loaded(s);
@@ -606,6 +698,7 @@ fn play(session: &mut SessionAudio, outputs: &[*mut f32; CHANNELS], frames: u32,
 pub struct Instance {
     shared: Arc<Shared>,
     max_frames: u32,
+    editor_socket: PathBuf,
     tasks: Option<Sender<Task>>,
     thread: Option<JoinHandle<()>>,
     audio: UnsafeCell<Option<Audio>>, // `process`'s alone until the drop
@@ -633,8 +726,8 @@ impl Instance {
             .name("oscairn control".into())
             .stack_size(8 << 20) // a main thread's, as the engine's control thread has: graphs and documents are read on it
             .spawn(move || match quietly(|| Control::new(&mut config, theirs)) {
-                Ok((control, audio)) => {
-                    let _ = started.send(Ok(audio));
+                Ok((control, audio, socket)) => {
+                    let _ = started.send(Ok((audio, socket)));
                     control.run(&queue);
                 }
                 Err(e) => {
@@ -643,8 +736,9 @@ impl Instance {
             })
             .map_err(|e| format!("cannot start the control thread: {e}"))?;
         let session = starting.recv().unwrap_or_else(|_| Err("the engine did not start".into()));
-        let audio = session.map(|session| Audio { session, events: [Event::default(); MAX_EVENTS], unheard: vec![0.0; CHANNELS * max_frames as usize] })?;
-        Ok(Instance { shared, max_frames, tasks: Some(tasks), thread: Some(thread), audio: UnsafeCell::new(Some(audio)) })
+        let (session, editor_socket) = session?;
+        let audio = Audio { session, events: [Event::default(); MAX_EVENTS], unheard: vec![0.0; CHANNELS * max_frames as usize] };
+        Ok(Instance { shared, max_frames, editor_socket, tasks: Some(tasks), thread: Some(thread), audio: UnsafeCell::new(Some(audio)) })
     }
 
     fn post(&self, task: impl FnOnce(&mut Control) + Send + 'static) {
@@ -774,6 +868,12 @@ impl Instance {
     /// Routes a part to a bus of `OUTPUTS`, where alone it is heard then; saved with the state. Waits for a load in progress.
     pub fn set_part_output(&self, part: u32, output: u32) -> Result<(), String> {
         self.call(move |c| c.session.set_part_output(part, 0, Some(output)).and_then(|()| c.session.commit()))
+    }
+
+    /// Where the control protocol is served for this instance's editor, by the control thread, while the instance lives. Its
+    /// folder is this user's alone.
+    pub fn editor_socket(&self) -> &std::path::Path {
+        &self.editor_socket
     }
 
     pub fn parameters() -> &'static [Parameter] {

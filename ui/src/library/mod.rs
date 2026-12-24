@@ -565,6 +565,11 @@ impl Screen {
         self.side_focus = false;
         self.side_cursor = Cursor::new(0, 1);
         self.b.reset();
+        self.connected();
+    }
+
+    /// Connected while it shows: what it lists asked, as nothing `open` asked before was sent.
+    pub fn connected(&mut self) {
         self.query();
         self.push(Request::Libraries, "library.libraries", json!({}));
         self.push(Request::Plugins, "packages.installed", json!({}));

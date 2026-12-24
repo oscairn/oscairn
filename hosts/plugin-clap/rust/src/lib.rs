@@ -21,14 +21,18 @@
 //!  - reset cuts every voice and tail at once, and tells the host of no note's end.
 //!  - The transport is followed (#305): the block's, and each transport event at its frame, where the block is cut in two.
 //!    The loop's range and the tempo's change per sample are not passed on: the position and tempo of each block are.
-//!  - Temporary, until the GUI (#304): OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at init, and a
-//!    state loaded after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder (Config::bundled_plugins).
+//!  - The editor (gui.rs) is Oscairn's UI, on the instance's Session through its control thread. What is changed there marks
+//!    the state dirty; a state save, and an activate, wait for a load begun there.
+//!  - For the test hosts: OSCAIRN_CLAP_PERFORMANCE (a library ID) names the Performance picked at init, and a state loaded
+//!    after that replaces it. OSCAIRN_BUNDLED_PLUGINS is the plugin folder (Config::bundled_plugins).
 #![cfg(unix)] // as the core
+
+mod gui;
 
 use clap_sys::{
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, latency::*, note_ports::*, params::*, render::*, state::*, tail::*},
+    ext::{audio_ports::*, gui::CLAP_EXT_GUI, latency::*, note_ports::*, params::*, render::*, state::*, tail::*},
     fixedpoint::{CLAP_BEATTIME_FACTOR, CLAP_SECTIME_FACTOR},
     factory::plugin_factory::{clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID},
     host::clap_host,
@@ -85,7 +89,9 @@ static DESCRIPTOR: clap_plugin_descriptor = clap_plugin_descriptor {
 struct Shell {
     plugin: clap_plugin,
     host: *const clap_host,
+    editor: UnsafeCell<Option<oscairn_ui::embed::Editor>>, // main thread: the GUI, before the instance whose client it is
     ready: OnceLock<Ready>, // from init on
+    edited: Arc<AtomicBool>, // in the GUI: the host is still to be told
     main: UnsafeCell<Vec<u8>>, // main thread: the state a load in progress came from
     audio: UnsafeCell<Audio>,
 }
@@ -290,12 +296,14 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
         // Set, the engine takes it from there; set but empty, plugins run in the DAW's process.
         let worker = if std::env::var_os("OSCAIRN_PLUGIN_WORKER").is_some() { String::new() } else { worker_beside() };
         let changed = Arc::new(AtomicBool::new(false));
-        let (host, news) = (Callback(s.host), changed.clone());
-        let tell = move || {
-            news.store(true, Release);
-            host.request();
+        let tell = |news: &Arc<AtomicBool>| -> Option<Box<dyn Fn() + Send>> {
+            let (host, news) = (Callback(s.host), news.clone());
+            Some(Box::new(move || {
+                news.store(true, Release);
+                host.request();
+            }))
         };
-        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, worker, changed: Some(Box::new(tell)), ..Config::default() })?;
+        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, worker, changed: tell(&changed), edited: tell(&s.edited), ..Config::default() })?;
         if let Some(id) = std::env::var("OSCAIRN_CLAP_PERFORMANCE").ok().filter(|id| !id.is_empty()) {
             instance.pick(&id);
         }
@@ -323,10 +331,19 @@ unsafe extern "C" fn start_processing(_: *const clap_plugin) -> bool {
     true
 }
 unsafe extern "C" fn nothing(_: *const clap_plugin) {}
-/// The callback the core's `changed` asked for.
+/// The callback the core's `changed` or `edited` asked for.
 unsafe extern "C" fn on_main_thread(p: *const clap_plugin) {
-    // SAFETY: the host's plugin.
+    // SAFETY: the host's plugin, its host alive as long.
     let s = unsafe { shell(p) };
+    if s.edited.swap(false, AcqRel) {
+        // SAFETY: the host's extension, on its main thread.
+        unsafe {
+            let state: *const clap_host_state = (*s.host).get_extension.map_or(null(), |get| get(s.host, CLAP_EXT_STATE.as_ptr())).cast();
+            if let Some(mark) = state.as_ref().and_then(|h| h.mark_dirty) {
+                mark(s.host);
+            }
+        }
+    }
     if let Some(ready) = s.ready.get().filter(|r| r.changed.swap(false, AcqRel)) {
         ready.rescan(s.host, CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT | CLAP_PARAM_RESCAN_VALUES);
     }
@@ -624,6 +641,7 @@ unsafe extern "C" fn extension(_: *const clap_plugin, id: *const c_char) -> *con
         (CLAP_EXT_LATENCY, at(&LATENCY)),
         (CLAP_EXT_TAIL, at(&TAIL)),
         (CLAP_EXT_RENDER, at(&RENDER)),
+        (CLAP_EXT_GUI, at(&gui::GUI)),
     ];
     all.iter().find(|(name, _)| *name == id).map_or(null(), |(_, table)| *table)
 }
@@ -657,7 +675,7 @@ unsafe extern "C" fn factory_create(_: *const clap_plugin_factory, host: *const 
         slice: [MidiEvent::default(); MAX_EVENTS],
         transports: [(0, HostTransport::default()); MAX_TRANSPORTS],
     });
-    let s = Box::into_raw(Box::new(Shell { plugin, host, ready: OnceLock::new(), main: UnsafeCell::default(), audio }));
+    let s = Box::into_raw(Box::new(Shell { plugin, host, editor: UnsafeCell::default(), ready: OnceLock::new(), edited: Arc::default(), main: UnsafeCell::default(), audio }));
     // SAFETY: just made, nothing else names it.
     unsafe {
         (*s).plugin.plugin_data = s.cast();

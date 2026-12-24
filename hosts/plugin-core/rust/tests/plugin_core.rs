@@ -10,6 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use oscairn_control::files::library::LibraryQuery;
+use oscairn_control::local_socket::LocalClient;
 use oscairn_control::session::{ChainPlace, NoteZone, PartInput};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
@@ -18,7 +19,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -212,7 +213,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [synth, delay, asset_synth, sequencer, transpose, edited, voices, sampling, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap sampling-synth.clap [oscairn-plugin-worker]") };
     let worker = worker.first().cloned().unwrap_or_default();
-    let home = std::env::temp_dir().join(format!("oscairn-plugin-core-rust-test-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("opc-{}", std::process::id())); // short: a socket's whole path has 103 bytes on macOS
     std::fs::create_dir_all(home.join("assets")).unwrap();
     std::env::set_var("OSCAIRN_DATA_HOME", &home); // the library the test builds, not the user's
     std::env::set_var("TMPDIR", &home); // and its instances' work folders, no other test's
@@ -232,7 +233,7 @@ fn main() {
     let new = || {
         let (bundled_plugins, told) = (bundle.clone(), told.clone());
         let changed: Box<dyn Fn() + Send> = Box::new(move || _ = told.fetch_add(1, Relaxed));
-        let i = Instance::new(Config { sample_rate: RATE, max_frames: MAX as u32, bundled_plugins, worker: worker.clone(), changed: Some(changed) }).unwrap();
+        let i = Instance::new(Config { sample_rate: RATE, max_frames: MAX as u32, bundled_plugins, worker: worker.clone(), changed: Some(changed), edited: None }).unwrap();
         i.activate(RATE).unwrap();
         i
     };
@@ -250,6 +251,14 @@ fn main() {
     offline(&new(), &new(), &lib);
     collected(&home, &new, &samples, &worker);
     shared(&home, &new, &samples, &worker);
+
+    let edits = Arc::new(AtomicUsize::new(0));
+    let (bundled_plugins, count) = (bundle.clone(), edits.clone());
+    let edited: Box<dyn Fn() + Send> = Box::new(move || _ = count.fetch_add(1, Relaxed));
+    let i = Instance::new(Config { sample_rate: RATE, max_frames: MAX as u32, bundled_plugins, worker: worker.clone(), changed: None, edited: Some(edited) }).unwrap();
+    i.activate(RATE).unwrap();
+    editor(&i, &lib, &saved, &project, &edits);
+    drop(i);
 
     let i = new();
     let mine = scratch();
@@ -295,6 +304,115 @@ fn main() {
     std::fs::remove_dir_all(&home).unwrap();
     std::fs::remove_dir_all(&bundle).unwrap();
     println!("plugin core (Rust): all checks passed");
+}
+
+/// What an editor does through the instance's socket is the instance's: the Performance it opens, what it changes, both in
+/// the state. The blocks play on, under the guard.
+fn editor(i: &Instance, lib: &Library, saved: &[u8], project: &[u8], edits: &AtomicUsize) {
+    let broken = saved_as_broken(saved);
+    i.set_state(&broken).unwrap();
+    assert!(!settle(i).0);
+    let mut client = LocalClient::new();
+    client.connect(i.editor_socket()).unwrap();
+    let mut call = |method: &str, params: &str| {
+        std::thread::scope(|s| {
+            let answer = s.spawn(|| client.call(method, params, Duration::from_secs(60)));
+            while !answer.is_finished() {
+                assert!(block(i, 128, &[]) >= 0.0, "audio goes on while {method} runs");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let answer = answer.join().unwrap().unwrap();
+            assert!(!answer.contains("\"error\""), "{method}: {answer}");
+            answer
+        })
+    };
+    call("session.hello", "{}");
+    call("graph.get", "{}");
+    (0..Instance::parameters().len() as u32).for_each(|id| i.set_parameter(id, 0.6));
+    ticks(i);
+    i.set_parameter(8, 1.0);
+    ticks(i);
+    assert_eq!(edits.load(Relaxed), 0, "an editor that only looks changes nothing, nor does the DAW's automation");
+    assert!(i.state().unwrap() == broken, "a state that did not open is still kept");
+
+    call("library.load", &format!("{{\"id\":\"{}\"}}", lib.synth));
+    ticks(i);
+    let s = i.status();
+    assert!(s.load == Load::Ready && s.performance.id == lib.synth && s.performance.name == "DAW Synth" && s.missing.is_empty(), "the Performance opened there: {s:?}");
+    assert!(edits.load(Relaxed) > 0, "the DAW is told");
+    assert!(play(i, &[480, 480], 60) > 0.01, "and it plays");
+    let (before, state) = (edits.load(Relaxed), i.state().unwrap());
+    assert!(state != broken, "the state is what was opened there, not what did not open before");
+
+    let graph = call("graph.get", "{}");
+    let part: String = graph.split("\"parts\":[{\"id\":").nth(1).expect("a part").chars().take_while(char::is_ascii_digit).collect();
+    call("parts.name", &format!("{{\"part\":{part},\"name\":\"Named there\"}}"));
+    call("graph.commit", "{}");
+    ticks(i);
+    assert!(edits.load(Relaxed) > before, "an edit is told too");
+    let named = i.state().unwrap();
+    assert!(named.windows(11).any(|w| w == b"Named there"), "and saved");
+    let before = edits.load(Relaxed);
+    call("edit.undo", "{}");
+    ticks(i);
+    assert!(edits.load(Relaxed) > before, "as an undo is");
+
+    call("library.load", &format!("{{\"id\":\"{}\"}}", lib.missing));
+    ticks(i);
+    assert!(i.status().performance.id == lib.missing && says_missing(i), "what it lacks is reported");
+    // A load of the DAW's own while the editor is there.
+    i.set_state(&named).unwrap();
+    ready(i, "a state restores under the editor");
+    assert_eq!(i.status().performance.id, lib.synth);
+    let before = edits.load(Relaxed);
+    (0..Instance::parameters().len() as u32).for_each(|id| i.set_parameter(id, 0.4));
+    ticks(i);
+    assert_eq!(edits.load(Relaxed), before, "neither that nor automation is an edit of the editor's");
+
+    // The learned slots go and come back with what the editor opens, tries and saves, as with the DAW's picks.
+    i.set_state(project).unwrap();
+    ready(i, "a project with learned slots opens under the editor");
+    let slots = i.learned();
+    assert!(slots.contains_key(&19), "{slots:?}");
+    let level = |what: &str| {
+        for (value, heard) in [(0.0, false), (1.0, true)] {
+            i.set_parameter(19, value);
+            ticks(i);
+            assert_eq!(play(i, &[480; 4], 60) > 0.005, heard, "{what}: slot 20 at {value}");
+        }
+    };
+    call("library.load", &format!("{{\"id\":\"{}\"}}", lib.synth));
+    ticks(i);
+    assert!(i.status().performance.id == lib.synth && i.learned().is_empty(), "another opened there has none");
+    call("library.load", &format!("{{\"id\":\"{}\"}}", lib.edited));
+    ticks(i);
+    assert_eq!(i.learned(), slots, "opened again there, it has its own");
+    level("opened there");
+    call("audition.start", &format!("{{\"id\":\"{}\"}}", lib.synth));
+    ticks(i);
+    assert!(i.status().performance.id == lib.synth && i.learned().is_empty(), "one tried there has none");
+    call("audition.stop", "{}");
+    ticks(i);
+    assert!(i.status().performance.id == lib.edited && i.learned() == slots, "and what it was tried over has its own back: {:?}", i.status());
+    level("after one was tried");
+    call("library.save", "{\"name\":\"Elsewhere\",\"new\":true}");
+    ticks(i);
+    let s = i.status();
+    assert!(s.load == Load::Ready && s.performance.id != lib.edited && s.performance.name == "Elsewhere", "saved as a new one, that is what plays: {s:?}");
+    assert_eq!(i.learned(), slots, "with the slots");
+    level("saved as a new one");
+    i.pick(&lib.edited);
+    ready(i, "the one it was saved from loads");
+    assert_eq!(i.learned(), slots, "which keeps its own");
+}
+
+/// A state whose Performance does not open: of a later format.
+fn saved_as_broken(saved: &[u8]) -> Vec<u8> {
+    let (from, to) = (b"\"version\":14", b"\"version\":99");
+    let at = saved.windows(from.len()).position(|w| w == from).expect("the state holds the Performance's document");
+    let mut broken = saved.to_vec();
+    broken[at..at + to.len()].copy_from_slice(to);
+    broken
 }
 
 /// Library, picks, blocks, parameters: the state at the end.
@@ -379,10 +497,7 @@ fn states(i: &Instance, lib: &Library, saved: &[u8]) {
     assert!(i.set_state(&newer).unwrap_err().contains("version 4"), "a state of a later version is refused, saying so");
 
     // A Performance that does not open leaves the one before it playing, and the state is given back as it came.
-    let (from, to) = (b"\"version\":14", b"\"version\":99");
-    let at = saved.windows(from.len()).position(|w| w == from).expect("the state holds the Performance's document");
-    let mut broken = saved.to_vec();
-    broken[at..at + to.len()].copy_from_slice(to);
+    let broken = saved_as_broken(saved);
     i.set_state(&broken).unwrap();
     assert!(!settle(i).0 && i.status().error.contains("unsupported format version"), "it fails, saying why: {}", i.status().error);
     assert!(i.status().performance.id == lib.delay && play(i, &[480, 480], 60) > 0.01, "the Performance before it plays on");

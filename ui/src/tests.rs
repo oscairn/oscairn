@@ -58,6 +58,21 @@ pub fn set_title(ui: &Shell, parts: &[&str]) {
     bar.set_home_button(true);
 }
 
+/// The data and configuration folders of the tests' own, never the user's: the shell
+/// keeps the Setlist's state and reads the user's choices there. Set once, before any
+/// test reads them.
+pub fn own_folders() {
+    static FOLDERS: std::sync::Once = std::sync::Once::new();
+    FOLDERS.call_once(|| {
+        // Folders already given (ui/target/test.sh gives the worktree's own) are kept.
+        if std::env::var_os("OSCAIRN_DATA_HOME").is_none() || std::env::var_os("OSCAIRN_CONFIG_HOME").is_none() {
+            let root = std::env::temp_dir().join(format!("oscairn-ui-tests-{}", std::process::id()));
+            std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
+            std::env::set_var("OSCAIRN_CONFIG_HOME", root.join("config"));
+        }
+    });
+}
+
 /// A rectangle in the window's pixels: x, y, width, height.
 pub type Rect = (i32, i32, i32, i32);
 
@@ -81,18 +96,7 @@ impl Screen {
 
     /// A window of `w` x `h` physical pixels (a desktop window's, say).
     pub fn sized(w: usize, h: usize) -> Screen {
-        // The data and configuration folders of the tests' own, never the user's: the shell
-        // keeps the Setlist's state and reads the user's choices there. Set once, before any
-        // test reads them.
-        static FOLDERS: std::sync::Once = std::sync::Once::new();
-        FOLDERS.call_once(|| {
-            // Folders already given (ui/target/test.sh gives the worktree's own) are kept.
-            if std::env::var_os("OSCAIRN_DATA_HOME").is_none() || std::env::var_os("OSCAIRN_CONFIG_HOME").is_none() {
-                let root = std::env::temp_dir().join(format!("oscairn-ui-tests-{}", std::process::id()));
-                std::env::set_var("OSCAIRN_DATA_HOME", root.join("data"));
-                std::env::set_var("OSCAIRN_CONFIG_HOME", root.join("config"));
-            }
-        });
+        own_folders();
         let _ = slint::platform::set_platform(Box::new(Headless)); // once per test thread
         let ui = Shell::new().unwrap();
         theme::attach(&ui);
@@ -812,7 +816,7 @@ pub fn joined_theme() -> theme::Loaded {
 }
 
 /// The built-in themes and the two odd ones: what every screen is drawn in.
-/// The app's own default theme, as main.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
+/// The app's own default theme, as lib.rs applies it. A screen is made with the toolkit's defaults, whose eight operator
 /// colors are all the accent: a picture of an operator view wants this (the layout pictures, fm_layout_check).
 pub fn app_theme(s: &Screen) {
     theme::apply(&s.ui, &theme::chosen(&theme::Places::default(), crate::profile::THEMES[0].0, ""));

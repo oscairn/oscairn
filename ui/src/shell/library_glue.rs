@@ -56,17 +56,17 @@ impl App {
             return;
         }
         crate::widgets::set_checking(true);
-        let (weak, id) = (self.ui.clone(), me());
+        let (post, id) = (poster(), me());
         std::thread::spawn(move || {
             let (refused, passed) = crate::widgets::check_installed(&data, &program);
-            let _ = weak.upgrade_in_event_loop(move |_| {
+            post(Box::new(move || {
                 crate::widgets::set_checking(false);
                 crate::widgets::precompile(passed);
                 if !refused.is_empty() {
                     let message = format!("These widgets are shown as plain controls:\n{}", refused.join("\n"));
                     with_app(id, |a| a.open_notice(a.screen, "Widgets", &message, &["OK"]));
                 }
-            });
+            }));
         });
     }
 
@@ -86,11 +86,10 @@ impl App {
             self.library.scanned(Default::default());
             return;
         }
-        let weak = self.ui.clone();
-        let id = me();
+        let (post, id) = (poster(), me());
         std::thread::spawn(move || {
             let found: std::collections::BTreeMap<String, String> = crate::scan::scan_versions(&dir, &helper, crate::scan::TIMEOUT).into_iter().collect();
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(id, |a| a.on_library(|l| l.scanned(found))));
+            post(Box::new(move || with_app(id, |a| a.on_library(|l| l.scanned(found)))));
         });
     }
 

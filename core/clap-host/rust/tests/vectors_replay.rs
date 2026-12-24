@@ -11,7 +11,6 @@
 //! The fixtures are built by CMake (OSCAIRN_TEST_RECORDING, OSCAIRN_TEST_MEMORY, OSCAIRN_TEST_VOICES, which ctest sets); the
 //! voice fixture's draft is chosen by its environment (OSCAIRN_FIXTURE_VOICE_BUDGET, and OSCAIRN_FIXTURE_NULL_IMPORTANCE for
 //! the other recording), set here for the child process.
-#![cfg(unix)]
 
 use oscairn_clap_host::bindings::{
     oscairn_clap_asset, oscairn_clap_assets, oscairn_clap_descriptor, oscairn_clap_description, oscairn_clap_parameter, oscairn_clap_port, oscairn_clap_preset,
@@ -31,7 +30,7 @@ use oscairn_clap_sys::{
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString, OsStr};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -979,14 +978,10 @@ fn transcript(libraries: &[String], scratch: &str) -> (Vec<u8>, bool) {
 }
 
 // The child: the libraries in OSCAIRN_VECTORS_LIBRARIES (one per line), its transcript written to OSCAIRN_VECTORS_OUT, then its
-// scratch folder OSCAIRN_VECTORS_SCRATCH. It does nothing in a plain test run.
-#[test]
-fn child_writes_its_transcript() {
-    let (Some(list), Some(out), Some(scratch)) =
-        (std::env::var_os("OSCAIRN_VECTORS_LIBRARIES"), std::env::var_os("OSCAIRN_VECTORS_OUT"), std::env::var("OSCAIRN_VECTORS_SCRATCH").ok())
-    else {
-        return;
-    };
+// scratch folder OSCAIRN_VECTORS_SCRATCH.
+fn child_writes_its_transcript(list: &OsStr) {
+    let out = std::env::var_os("OSCAIRN_VECTORS_OUT").expect("the child's transcript file");
+    let scratch = std::env::var("OSCAIRN_VECTORS_SCRATCH").expect("the child's scratch folder");
     let libraries: Vec<String> = list.to_string_lossy().lines().map(str::to_owned).collect();
     let (transcript, allocated) = transcript(&libraries, &scratch);
     let mut bytes = vec![if allocated { b'1' } else { b'0' }];
@@ -1183,7 +1178,11 @@ fn compare(expected: &[Entry], got: &[Entry]) -> (Vec<String>, usize) {
 }
 
 fn target() -> String {
-    let system = if cfg!(target_os = "macos") { "Darwin" } else { "Linux" };
+    let system = match std::env::consts::OS {
+        "macos" => "Darwin",
+        "windows" => "Windows", // none recorded
+        _ => "Linux",
+    };
     let arch = match std::env::consts::ARCH {
         "aarch64" if cfg!(target_os = "macos") => "arm64",
         a => a,
@@ -1219,7 +1218,6 @@ fn replay(file_suffix: &str, null_importance: bool) {
     let out = scratch.join("transcript");
     let mut child = Command::new(std::env::current_exe().expect("this test's binary"));
     child
-        .args(["--exact", "child_writes_its_transcript", "--test-threads=1"])
         .env("OSCAIRN_VECTORS_LIBRARIES", libraries.join("\n"))
         .env("OSCAIRN_VECTORS_OUT", &out)
         .env("OSCAIRN_VECTORS_SCRATCH", scratch.join("run"))
@@ -1248,12 +1246,10 @@ fn replay(file_suffix: &str, null_importance: bool) {
     println!("clap host: Rust the same as the recording over {} items ({approximate} audio within the tolerance), the blocks allocating nothing", expected.len());
 }
 
-#[test]
-fn the_host_replays_the_recorded_vectors() {
+fn main() {
+    if let Some(list) = std::env::var_os("OSCAIRN_VECTORS_LIBRARIES") {
+        return child_writes_its_transcript(&list);
+    }
     replay("", false);
-}
-
-#[test]
-fn the_host_replays_the_recorded_vectors_with_a_null_importance() {
     replay("-null-importance", true);
 }

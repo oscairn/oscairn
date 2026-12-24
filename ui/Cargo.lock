@@ -2940,6 +2940,7 @@ version = "0.1.0"
 name = "oscairn-ui"
 version = "0.1.0"
 dependencies = [
+ "fontique",
  "i-slint-compiler",
  "i-slint-core",
  "libc",
@@ -2954,6 +2955,7 @@ dependencies = [
  "slint-interpreter",
  "uds_windows",
  "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

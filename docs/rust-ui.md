@@ -1082,7 +1082,7 @@ the todo list, including window structure"); none of this is built:
    one Dock icon, that Cmd-Q reaches the quit question (the window system's own Quit may end the Rust UI without it, leaving
    its engine running for the next launch), and the banner after an engine is given up.
 4. **Native scaling verified** on a Retina and a non-Retina display, and a window moved between
-   them (main.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
+   them (lib.rs sets `SLINT_SCALE_FACTOR` only from a profile's screen); not yet checked.
 5. **Resizable and responsive**: every Rust screen at small and large window sizes, and its least
    size. Each computer window is titled with its app and has a least size of 900 by 620 (the JUCE main window's least;
    `windows::dress`); every app's first screen and the Performance app's Parts, Mixer and Routing are drawn at it in the
@@ -1105,6 +1105,24 @@ the todo list, including window structure"); none of this is built:
 12. **Screens still JUCE**: Recordings and the Plugins window (above), handed over. (The JUCE Groovebox was removed, #358.)
 13. **Quitting**: the Rust UI has no question about unsaved changes of its own; the JUCE window
     asks it when the Rust window closes.
+
+## In a DAW
+
+The DAW plugin's editor ([RFC 0047](rfcs/0047-daw-plugin.md#ui)) is this UI in a window of the DAW's: the crate is a library
+(`lib.rs`) with the program on it (`main.rs`), and `embed.rs` (feature `embed`, which the plugin has without a windowing backend)
+gives a DAW's main thread an `Editor` to make, put in a window, size, show, hide and drop.
+
+- **A thread for each editor**, with a Slint platform of its own (one window, a buffer, 60 frames a second at most, asleep at
+  rest). The shell's state is the thread's own, so editors are apart, and nothing the UI does holds up the DAW. Another thread's
+  answer (a plugin scan) goes back through `shell::poster()`: Slint has one event loop for a process, and here it is not ours.
+- **A view for each system** shows the picture and hands on the pointer and the keys: an NSView (`embed/mac.rs`), a child HWND
+  (`embed/win.rs`) and an X11 window on a connection of its own (`embed/x11.rs`).
+- **The end is waited for**: dropping the editor ends its thread and its connection (`Client::stop`) and takes the view out of the
+  window. A plugin scan it began may run on, so the module stays loaded.
+- **Not there**: the clipboard, other pointer shapes, plugins' own `.slint` widgets (their check runs this program, which in a DAW
+  is the DAW; their fallbacks show), and Undo by a key, which is the DAW's.
+- **Tests**: `embed/tests.rs` with no window; ctest `plugin-clap-gui`, a host that opens the built Oscairn.clap's editor in an
+  NSWindow never on the screen, or on an Xvfb.
 
 ## The device's compositor
 

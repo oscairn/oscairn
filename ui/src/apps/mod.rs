@@ -631,19 +631,19 @@ mod tests {
     /// The close-on-exec gap (#632): on macOS a descriptor is made, then marked close-on-exec, so a process started in
     /// between inherits it. Every process this program starts is started through `spawn`, and every engine connection
     /// made through `connect`, both under SPAWNING. Not read: code built only for tests (it never runs in the shell):
-    /// `tests.rs` and `tests/` (`#[cfg(test)] mod tests;` in main.rs), `theme/tests.rs` (in theme.rs), and a file's
+    /// `tests.rs` and `tests/` (`#[cfg(test)] mod tests;` in lib.rs), `theme/tests.rs` (in theme.rs), `embed/tests.rs` (in embed.rs), and a file's
     /// `#[cfg(test)] (pub) mod tests { ... }`. The only lines allowed are in EXEMPT, each found exactly once.
     /// shortcut: the crates the UI links start processes and make descriptors of their own that this cannot see.
     #[test]
     fn every_process_is_started_through_spawn() {
-        const TEST_ONLY: &[&str] = &["tests.rs", "tests", "theme/tests.rs"];
+        const TEST_ONLY: &[&str] = &["tests.rs", "tests", "theme/tests.rs", "embed/tests.rs"];
         // The guarded forms themselves: the one spawn, the one connect, and the one pipe, made under the lock.
         const EXEMPT: &[(&str, &str)] =
             &[("apps/mod.rs", "command.spawn()"), ("apps/mod.rs", "std::os::unix::net::UnixStream::connect(path)"),
             ("apps/mod.rs", "uds_windows::UnixStream::connect(path)"),
             ("logs.rs", "std::io::pipe()")];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for (declared, by) in [("main.rs", "#[cfg(test)]\nmod tests;"), ("theme.rs", "#[cfg(test)]\nmod tests;")] {
+        for (declared, by) in [("lib.rs", "#[cfg(test)]\nmod tests;"), ("theme.rs", "#[cfg(test)]\nmod tests;"), ("embed.rs", "#[cfg(test)]\nmod tests;")] {
             // A Windows checkout may have CRLF line ends.
             assert!(std::fs::read_to_string(src.join(declared)).unwrap().replace("\r\n", "\n").contains(by),"{declared} declares its tests for tests only");
         }

@@ -438,6 +438,30 @@ pub(crate) fn later(f: impl Fn(&mut App) + 'static) -> impl FnMut() {
     move || with_app(id, &f)
 }
 
+/// Something for a UI thread to run.
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
+type Post = Arc<dyn Fn(Job) + Send + Sync>;
+
+thread_local! {
+    /// The way to this UI thread where it is not the one of Slint's event loop: an editor's (embed.rs).
+    static OWN_THREAD: RefCell<Option<Post>> = const { RefCell::new(None) };
+}
+
+/// This UI thread's jobs are run by what `post` hands them to, not by Slint's event loop.
+#[cfg(feature = "embed")]
+pub(crate) fn runs_by(post: impl Fn(Job) + Send + Sync + 'static) {
+    OWN_THREAD.with(|o| *o.borrow_mut() = Some(Arc::new(post)));
+}
+
+/// The way for another thread to run something on this UI thread, asked for on it.
+pub(crate) fn poster() -> impl Fn(Job) + Send {
+    let own = OWN_THREAD.with(|o| o.borrow().clone());
+    move |job| match &own {
+        Some(post) => post(job),
+        None => _ = slint::invoke_from_event_loop(job),
+    }
+}
+
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
     matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
@@ -913,6 +937,20 @@ pub fn drop_apps_host() {
     with_app(0, |a| a.apps_host = None);
 }
 
+/// Ends window `id`'s app and its connection, for a UI that ends before its program.
+#[cfg(feature = "embed")]
+pub fn stop(id: usize) {
+    if let Some(app) = APPS.with(|a| a[id].take()) {
+        app.client.stop();
+    }
+}
+
+/// Whether window `id` takes every key now: text is typed, or the keys play the piano.
+#[cfg(feature = "embed")]
+pub fn typing(id: usize) -> bool {
+    APPS.with(|a| a[id].borrow().as_ref().is_some_and(|a| a.keyboard.is_some() || a.piano.is_some()))
+}
+
 /// App window `id` came to the front (brought forward, clicked): the engine is told its app is the one used last again, as
 /// the order it lets apps go in would otherwise be the order they were opened in.
 pub fn fronted(id: usize) {
@@ -1125,6 +1163,9 @@ impl App {
                 self.send(Request::Library(true), "library.query", json!({"kind": "sound", "limit": 1}));
                 self.send(Request::LibraryApp(library::Request::Plugins), "packages.installed", json!({}));
                 self.on_setlist(setlist::Screen::connected);
+                if self.screen == Screen::Library {
+                    self.on_library(library::Screen::connected);
+                }
                 if has_actions(self.screen) {
                     self.ask(Request::History, "edit.history");
                 }
@@ -3310,12 +3351,12 @@ impl App {
             return;
         }
         self.scan_started = true;
-        let weak = self.ui.clone();
+        let post = poster();
         let id = me();
         let (dir, helper) = (crate::scan::plugin_dir(PLUGIN_DIR.with(|d| d.borrow().clone()).as_deref()), crate::scan::scanner());
         std::thread::spawn(move || {
             let found = crate::scan::scan(&dir, &helper, crate::scan::TIMEOUT);
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(id, |a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) }));
+            post(Box::new(move || with_app(id, |a| { a.on_routing(|r| r.plugins(found.clone())); a.on_chain(|c| c.plugins(found)) })));
         });
     }
 

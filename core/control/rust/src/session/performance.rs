@@ -146,6 +146,7 @@ pub(super) struct State {
     pub(in crate::session) prepared_more: Vec<load::Prepared>,
     /// While auditioning a Performance: take over none of the set-aside instances and do not remember/update open_root (keepInstances_).
     pub(in crate::session) keep_instances: bool,
+    pub(in crate::session) opens: u64, // `Session::opens`
     /// Refused loads count, latest refusal message, and notices recorded by reopenPerformance (Session::refusedLoads_, refusal_, notices_).
     pub(in crate::session) refused_loads: u64,
     pub(in crate::session) refusal: String,
@@ -790,6 +791,12 @@ impl Session {
     /// Session::performanceInfo: the open Performance's info, and whether what is open is not what was saved.
     pub fn performance_info(&self) -> PerformanceInfo {
         PerformanceInfo { unsaved: self.unsaved(), ..self.performance.info.clone() }
+    }
+
+    /// Says whether another Performance took the place of what was open, or it was read again, between two calls: the two
+    /// differ then. A save, which may give what is open another ID, is none.
+    pub fn opens(&self) -> u64 {
+        self.performance.opens
     }
 
     /// Session::setPerformanceInfo: its name, description, tags and color; the ID, revisions and origin stay.

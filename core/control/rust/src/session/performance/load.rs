@@ -3797,6 +3797,7 @@ impl Session {
             self.staged = false;
         }
         self.performance.info = std::mem::take(&mut p.info);
+        self.performance.opens += 1;
         self.performance.lock = std::mem::take(&mut p.lock);
         self.clear_history(); // undo does not reach back into another Performance
         self.note_bases();

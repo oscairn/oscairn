@@ -593,3 +593,34 @@ fn jobs_run_one_at_a_time_and_say_how_they_ended() {
         assert_eq!(jobs::call(&w.at("b"), method, &p).unwrap_err()["code"], code, "{method} {p}");
     }
 }
+
+/// A drive from someone else: links where a backup writes must not lead it out of the backup.
+#[cfg(unix)]
+#[test]
+fn a_backup_never_writes_through_a_link() {
+    let w = World::new();
+    let outside = w.at("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim");
+    fs::write(&victim, b"mine").unwrap();
+
+    let linked = w.at("partial");
+    let blob = blob_path(&linked, &sha256(&[7u8; 5000]));
+    let from = w.at("from");
+    fs::write(&from, [7u8; 5000]).unwrap();
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&victim, blob.with_file_name(".partial")).unwrap();
+    let small = blob_path(&linked, &sha256(b"small"));
+    fs::create_dir_all(small.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&victim, small.with_file_name(format!(".{}.tmp", sha256(b"small")))).unwrap();
+    put_file(&linked, &from, &Progress::default(), &mut 0).unwrap();
+    put_bytes(&linked, b"small").unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"mine");
+    assert_eq!((fs::read(&blob).unwrap().len(), fs::read(&small).unwrap()), (5000, b"small".to_vec()));
+
+    let folder = w.at("folder");
+    fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("blobs")).unwrap();
+    assert!(put_file(&folder, &from, &Progress::default(), &mut 0).is_err() && put_bytes(&folder, b"small").is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1, "nothing written past the link");
+}

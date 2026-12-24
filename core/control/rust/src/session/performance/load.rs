@@ -677,7 +677,7 @@ fn outputs_not_here(list: &Value, here: &[(u32, u32, u32)]) -> Result<BTreeSet<u
         fields(e, &["id", "channels", "flags"])?;
         let (id, channels, flags) = (integer(field(e, "id")?, u32::MAX)?, integer(field(e, "channels")?, u32::MAX)?, integer(field(e, "flags")?, u32::MAX)?);
         let same = here.iter().find(|p| p.0 == id).or(here.first());
-        if !same.is_some_and(|p| (p.1, p.2) == (channels, flags)) {
+        if same.is_none_or(|p| (p.1, p.2) != (channels, flags)) {
             return Err(bad("audio port layout changed"));
         }
         if here.iter().all(|p| p.0 != id) {

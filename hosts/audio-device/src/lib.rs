@@ -5,4 +5,4 @@ pub mod core;
 mod host;
 pub mod midi;
 
-pub use host::{describe, generation, list, open, pick_channels, pick_frames, Caps, Info, Request, StatsOut, Stream};
+pub use host::{describe, generation, list, open, open_input, pick_channels, pick_frames, Caps, Info, Input, Request, StatsOut, Stream};

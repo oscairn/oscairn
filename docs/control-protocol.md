@@ -75,7 +75,8 @@ are silent; missing required output buffers fail and silence supplied outputs.
 `session.status.audioInputs` and `.audioOutputs` list logical channels in order, each as
 `{"deviceChannel":4,"name":"Output 5","available":true}`. `audioReady` reports whether
 the current device/rate/channel layout can run. The audio adapter reports unavailable
-selected channels and does not redirect them. Layout/device changes require restarting
+selected channels and does not redirect them. A computer's USB audio (`--usb-audio`), where the engine takes it, is the
+last two of `audioInputs`, unavailable while no computer is there. Layout/device changes require restarting
 the helper; UI configuration and runtime device switching remain future work. Older
 servers lack these fields/capability; the current RemoteControl retains their stereo
 snapshot defaults but does not silently downgrade explicit routing requests.

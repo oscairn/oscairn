@@ -442,6 +442,38 @@ pub fn open(r: &Request, process: Process) -> Result<(Stream, Info), String> {
     Ok((Stream { _output: output_stream, _input: input_stream, stats, error }, info))
 }
 
+/// An open input of its own, with no output beside it and on its own clock. Dropping it waits for its callback to end.
+pub struct Input {
+    _input: cpal::Stream,
+    stats: Arc<Stats>,
+    pub rate: u32,
+    /// The device's block; 0: it does not say.
+    pub frames: u32,
+}
+
+impl Input {
+    /// The device is gone.
+    pub fn lost(&self) -> bool {
+        self.stats.lost.load(Relaxed) != 0
+    }
+}
+
+/// Opens and starts a stereo input by itself: its samples go into `ring`, whose only producer it is. `rate` where the device
+/// has it, else the device's own.
+pub fn open_input(name: &str, rate: u32, frames: u32, ring: Arc<Ring>) -> Result<Input, String> {
+    let device = find(name, true)?.device;
+    let (config, format) = choose(&device, true, 2, true, rate, frames).or_else(|_| choose(&device, true, 2, true, 0, frames))?;
+    let (stats, error) = (Arc::new(Stats::default()), Arc::default());
+    let input = match format {
+        SampleFormat::F32 => build_input::<f32>(&device, config, ring, stats.clone(), error),
+        SampleFormat::I32 => build_input::<i32>(&device, config, ring, stats.clone(), error),
+        _ => build_input::<i16>(&device, config, ring, stats.clone(), error),
+    }
+    .map_err(|e| e.to_string())?;
+    input.play().map_err(|e| e.to_string())?;
+    let asked = if let BufferSize::Fixed(frames) = config.buffer_size { frames } else { 0 };
+    Ok(Input { frames: input.buffer_size().unwrap_or(asked), _input: input, stats, rate: config.sample_rate })
+}
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 

@@ -4,6 +4,7 @@
 // recorded on the same devices.
 #![cfg(all(target_os = "linux", feature = "host"))]
 
+use oscairn_audio_device::core::Ring;
 use oscairn_audio_host::cpal_backend::{CpalBackend, CpalStream};
 use oscairn_audio_host::null_backend::{AudioSink, StreamRequest};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -233,5 +234,19 @@ fn live_streams_match_the_cpp_and_play_what_the_sink_wrote() {
     until("the input's samples", || sink.inputs_heard.load(SeqCst) > 0);
     drop(stream);
     assert_eq!(sink.bad_blocks.load(SeqCst), 0);
+
+    // An input by itself (USB audio from a computer, #438): its samples in the ring, in order; closed, no more come.
+    let ring = Arc::new(Ring::new(1 << 16));
+    let input = oscairn_audio_device::open_input("Test input", 48000, 128, ring.clone()).unwrap();
+    assert!(input.rate == 48000 && !input.lost());
+    until("the input's own samples", || ring.available() >= 512);
+    drop(input);
+    let mut heard = vec![0.0; ring.available()];
+    assert!(ring.read(&mut heard) && heard.chunks_exact(2).all(|frame| frame == [0.25, -0.5]), "{:?}", &heard[..8]);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!((ring.available(), Arc::strong_count(&ring)), (0, 1), "a closed input lets its ring go");
+    for name in ["Test playback only", "no such device"] {
+        assert!(oscairn_audio_device::open_input(name, 48000, 128, ring.clone()).is_err(), "{name}");
+    }
     std::fs::remove_dir_all(&folder).unwrap();
 }

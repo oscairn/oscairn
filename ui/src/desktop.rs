@@ -28,9 +28,9 @@ use std::time::{Duration, Instant};
 
 /// The engine's options this program passes on from its own command line (hosts/engine/rust/src/options.rs's, and `--plugins`),
 /// each with a value; and the flags it takes.
-const VALUED: [&str; 16] = [
+const VALUED: [&str; 17] = [
     "--plugins", "--audio-inputs", "--audio-outputs", "--input-device", "--output-device", "--buffer-frames", "--device-channels", "--sample-rate",
-    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio",
+    "--panel-device", "--panel-map", "--keyboard-device", "--keyboard-local", "--input-keys", "--input-key-map", "--controller", "--audio", "--usb-audio",
 ];
 const FLAGS: [&str; 2] = ["--play", "--startup-performance"];
 
@@ -468,10 +468,10 @@ mod tests {
 
     #[test]
     fn the_engine_gets_the_profile_and_its_own_options_only() {
-        let args = strings(&["oscairn-ui", "--profile", "kick", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json", "--no-window", "--sample-rate"]);
+        let args = strings(&["oscairn-ui", "--profile", "kick", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json", "--usb-audio", "hw:3", "--no-window", "--sample-rate"]);
         assert_eq!(
             engine_arguments(&args, "desktop"),
-            strings(&["--device-profile", "desktop", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json"]),
+            strings(&["--device-profile", "desktop", "--audio", "null", "--play", "--controller", "a.json", "--controller", "b.json", "--usb-audio", "hw:3"]),
             "the UI's own options stay with it, a value-less option at the end is dropped"
         );
     }

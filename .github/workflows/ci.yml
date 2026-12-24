@@ -692,8 +692,8 @@ jobs:
           cmake --build build
       - name: Clippy (the Rust engine shell and its audio host, with the devices the core workspace's step leaves out)
         run: |
-          cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path core/Cargo.toml -p oscairn-engine-host --features roland-fantom0 -- -D warnings
-          cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path hosts/audio/rust/Cargo.toml --features roland-fantom0 -- -D warnings
+          cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path core/Cargo.toml -p oscairn-engine-host --features roland-fantom0,usb-gadget -- -D warnings
+          cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path hosts/audio/rust/Cargo.toml --features roland-fantom0,usb-gadget -- -D warnings
       - name: Test
         run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|plugin-clap)'
       - name: Trust a test authority

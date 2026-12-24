@@ -173,3 +173,16 @@ fn hostile_device_numbers_are_bounded() {
     assert_eq!(pick_frames(4096, 32, 128), 32);
     assert_eq!([0, 512, 2048, 2049, 8192, u32::MAX].map(block_frames), [2048, 2048, 2048, 4096, 8192, 65536]);
 }
+
+#[test]
+fn a_ring_skips_its_oldest_and_no_more_than_it_holds() {
+    let ring = Ring::new(8);
+    for _ in 0..3 {
+        assert!(ring.write([1.0, 2.0, 3.0, 4.0, 5.0].into_iter()));
+        ring.skip(3);
+        let mut out = [0.0; 2];
+        assert!(ring.read(&mut out) && out == [4.0, 5.0], "{out:?}");
+        ring.skip(usize::MAX);
+        assert_eq!(ring.available(), 0);
+    }
+}

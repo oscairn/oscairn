@@ -8,6 +8,7 @@ pub const HELP: &str = "oscairn-engine --socket /private/directory/control.sock 
   [--input-device NAME] [--output-device NAME]
   [--audio-inputs none|0,1,...] [--audio-outputs 0,1,...]
   [--device-channels N] [--sample-rate HZ] [--buffer-frames N]
+  [--usb-audio NAME] (the input a computer's USB audio arrives on; built with OSCAIRN_USB_GADGET)
   [--panel-device /dev/NAME --panel-map FILE] [--keyboard-device /dev/NAME [--keyboard-local off]] (built with OSCAIRN_ROLAND_FANTOM0)
   [--input-keys NAME --input-key-map CODE=FUNCTION,...] (an input device's keys, by name; built with OSCAIRN_ROLAND_FANTOM0, Linux)
   [--device-profile ID|FILE] (the device's control groups, which its panel plays by, until an app sends its own)

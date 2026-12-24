@@ -223,6 +223,7 @@ struct Plan {
     ramp_gains: bool, // a played change: the gains of routes in both plans, and those ending, ramp over 5 ms
     // See Graph::grouped.
     grouped: Vec<u32>,
+    heard: Vec<u32>, // the graph input's audio ports routed anywhere (GraphAudio::hears_input)
 }
 /// Plan::Step::Fused: a route from a step whose worker renders this one's block in its round trip.
 struct Fuse {
@@ -1610,6 +1611,8 @@ impl Graph {
             replacement: self.replacement,
             ramp_gains: false,
             grouped: out.grouped.clone(),
+            // The staged routes, not the planned: one a played change took out is only fading.
+            heard: self.staged_routes().iter().filter(|r| r.from.node == GRAPH_INPUT).map(|r| r.from.port).collect(),
         });
         #[allow(clippy::type_complexity)]
         let mut audio_steps: Vec<(
@@ -2204,6 +2207,12 @@ impl GraphAudio {
         }
         self.current = plan;
         replacement
+    }
+
+    /// Whether the plan playing routes the graph input's audio port `port` anywhere, whatever the route's gain (audio thread).
+    pub fn hears_input(&self, port: u32) -> bool {
+        // SAFETY: null, or the plan playing, this thread's until the next `begin_block`.
+        unsafe { self.current.as_ref() }.is_some_and(|plan| plan.heard.contains(&port))
     }
 
     /// Graph::panicInput: the next block releases every note the graph input holds (audio thread).

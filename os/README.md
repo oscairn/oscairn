@@ -261,8 +261,9 @@ No image, with a screen or without, may have X.org: `BR2_PACKAGE_XORG7` or an X 
 
 At build time it reads Buildroot's `.config`, the kernel's resolved `.config` and the target
 folder. An image without a kernel of its own (a root filesystem for a chroot on another system's
-kernel) has no kernel config to check, and needs no `BR2_PACKAGE_OSCAIRN_USB_GADGET`: the kernel
-it runs on decides.
+kernel) has no kernel config to check: the kernel it runs on decides. It sets
+`BR2_PACKAGE_OSCAIRN_USB_GADGET` all the same, for the engine's part (CMake's
+`OSCAIRN_USB_GADGET`).
 
 `os/scripts/test_image_profile.py` (the `image-profile-consistency` test in the CMake
 build) checks every product defconfig against its profile from the Buildroot options alone, and

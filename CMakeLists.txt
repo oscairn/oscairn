@@ -27,6 +27,8 @@ option(OSCAIRN_LV2 "Enable LV2 hosting (requires Lilv and LV2 development packag
 # panel of protocol roland-i2c-slave (the FANTOM-0), which the engine then reads; the reader is
 # built for its test either way, but linked into nothing else.
 option(OSCAIRN_ROLAND_FANTOM0 "Read a Roland FANTOM-0's panel and keys in the engine: the FANTOM-06, -07 and -08 (Linux)" OFF)
+# On for an image whose profile has midi.usbDevice.
+option(OSCAIRN_USB_GADGET "Take the sound a computer plays to this device over USB (#438)" OFF)
 # Everything that still needs POSIX (RFC 0041): the control tests that use the plugin worker or POSIX processes, the CLAP
 # tools, hosts/' POSIX tests, the Rust SDK's and devices/. Off, the build is what builds with MSVC so far, as the Windows CI
 # job builds it (.github/workflows/ci.yml lists it). On by default; off only until RFC 0041 ports these.

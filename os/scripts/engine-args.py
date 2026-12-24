@@ -45,6 +45,8 @@ def engine_args(profile, panels="/usr/share/oscairn/panels"):
     args = []
     if sound.get("block"):
         args += ["--buffer-frames", str(sound["block"])]
+    if sound.get("usbInput"):
+        args += ["--usb-audio", sound["usbInput"]]
     device = sound.get("device")
     if device:
         def channels(logical):  # main first, then the others in the profile's order

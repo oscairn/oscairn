@@ -2,7 +2,9 @@
 //! `AudioEngine::process`: the device's callback playing the Session's audio half. It allocates nothing, takes no lock and
 //! waits for no thread but the plugins' workers, up to its deadline.
 
-use crate::channel_map::{ChannelMap, MAX_AUDIO_CHANNELS};
+use super::usb::{Line, UsbAudio};
+use super::MAX_FRAMES;
+use crate::channel_map::{ChannelMap, MAX_AUDIO_CHANNELS, USB_PORT};
 use crate::controller_surfaces::SurfaceInput;
 use crate::fifo::Fifo;
 use crate::midi_block::{midi_to_clap, Event as BlockEvent, MidiBlock};
@@ -139,6 +141,7 @@ impl Shared {
 struct State {
     session: Option<SessionAudio>, // none until the first stream's rate is known
     map: ChannelMap,
+    usb: Option<UsbAudio>,
     thread: EngineAudio,
     notes: MidiBlock,
     events: [Event; 128],
@@ -155,6 +158,8 @@ pub(super) struct Player {
     state: UnsafeCell<State>,
     busy: AtomicBool,
     pub shared: Arc<Shared>,
+    /// Where the computer's USB audio is to go; none: this device takes none.
+    pub usb: Option<Arc<Line>>,
 }
 // SAFETY: `state` is reached through `enter` alone, which admits one thread at a time; the rest is atomics.
 unsafe impl Sync for Player {}
@@ -174,9 +179,12 @@ impl Drop for Entered<'_> {
 
 impl Player {
     pub fn new(map: ChannelMap) -> Self {
+        let usb = UsbAudio::new(map.configuration());
+        let line = usb.as_ref().map(UsbAudio::line);
         let state = State {
             session: None,
             map,
+            usb,
             thread: EngineAudio::new(),
             notes: MidiBlock::new(),
             events: [Event::default(); 128],
@@ -187,7 +195,7 @@ impl Player {
             block_sample: 0,
             last_block_sample: 0,
         };
-        Player { state: UnsafeCell::new(state), busy: AtomicBool::new(false), shared: Arc::default() }
+        Player { state: UnsafeCell::new(state), busy: AtomicBool::new(false), shared: Arc::default(), usb: line }
     }
 
     fn enter(&self) -> Option<Entered<'_>> {
@@ -281,12 +289,22 @@ impl AudioSink for Player {
         outs.iter_mut().zip(outputs).for_each(|(slot, channel)| *slot = Some(channel.as_mut_slice()));
         let latency = shared.latency_ms.get() * 1e6;
         state.map.set_captures(shared.captures.load(Acquire));
+        let (usb, own) = (&mut state.usb, state.map.configuration().inputs.len());
+        let callback = frames;
         state.map.process(&ins[..ni], &mut outs[..no], frames, |ins, outs, frames, offset| {
             let mut from = [std::ptr::null::<f32>(); CHANNELS];
             from.iter_mut().zip(ins).for_each(|(p, channel)| *p = channel.as_ptr());
             let mut to = [std::ptr::null_mut::<f32>(); CHANNELS];
             to.iter_mut().zip(outs.iter_mut()).for_each(|(p, channel)| *p = channel.as_mut_ptr());
-            let (from, to) = (&from[..ins.len()], &to[..outs.len()]);
+            let mut channels = ins.len();
+            if let Some(usb) = usb.as_mut() {
+                // After the device's own inputs, silent where it has none of them now.
+                static SILENT: [f32; MAX_FRAMES as usize] = [0.0; MAX_FRAMES as usize];
+                from.iter_mut().take(own).skip(channels).for_each(|p| *p = SILENT.as_ptr());
+                channels = own + 2; // of the 256 the configuration was held to
+                from[own..channels].iter_mut().zip(usb.read(frames as usize, callback, rate)).for_each(|(p, channel)| *p = channel.as_ptr());
+            }
+            let (from, to) = (&from[..channels], &to[..outs.len()]);
             let (count, clocks) = if offset == 0 { (count, clock_count) } else { (0, 0) };
             if offset == 0 && panic {
                 session.panic_input();
@@ -299,6 +317,9 @@ impl AudioSink for Player {
                 session.fail_block(to, frames);
                 false
             });
+            if let Some(usb) = usb.as_mut() {
+                usb.play_direct(outs, session.hears_input(USB_PORT), rate);
+            }
             // The last check before the device: a device input or a played recording passes no plugin's output guard.
             for channel in outs.iter_mut() {
                 for x in channel.iter_mut().filter(|x| !x.is_finite()) {

@@ -55,6 +55,7 @@ assert engine.settings(pedal)["OSCAIRN_HEADLESS"] == "1"
 mapped = {**kick, "audio": {"device": {"name": "My interface", "outputs": {"cue": [4, 5], "main": [7, 6]}, "inputs": {"main": [1, 0]}}}}
 assert engine.engine_args(mapped) == ["--output-device", "My interface", "--audio-outputs", "7,6,4,5",
                                       "--input-device", "My interface", "--audio-inputs", "1,0"]
+assert engine.engine_args({**kick, "audio": {"usbInput": "hw:3,0"}}) == ["--usb-audio", "hw:3,0"], "a computer's USB audio, without a device named"
 script = "\n".join(f"{k}={v}" for k, v in
                    (line.split("=", 1) for line in subprocess.run(
                        [sys.executable, str(here / "engine-args.py"), "/dev/stdin"], input=json.dumps(mapped),

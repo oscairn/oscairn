@@ -2850,6 +2850,11 @@ impl SessionAudio {
         self.midi_out_count = 0;
     }
 
+    /// Whether what plays routes the layout's audio input port `port` anywhere, as of the last block.
+    pub fn hears_input(&self, port: u32) -> bool {
+        self.graph.hears_input(port)
+    }
+
     pub fn midi_output(&self) -> &[MidiMessage] {
         self.midi_out.get(..self.midi_out_count).unwrap_or_default()
     }

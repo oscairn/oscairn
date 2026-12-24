@@ -90,6 +90,8 @@ pub trait AudioSink: Send + Sync + 'static {
 }
 
 pub type MidiReceive = Arc<dyn Fn(&[u8]) + Send + Sync + 'static>;
+/// Takes a stereo input's interleaved samples on its thread.
+pub type AudioReceive = Arc<dyn Fn(&[f32]) + Send + Sync + 'static>;
 pub type Refuse = Arc<dyn Fn(&str) -> String + Send + Sync + 'static>;
 
 /// A sent MIDI message (`NullBackend::Sent`). The timestamp is the receipt time, not a wire timestamp.
@@ -122,6 +124,7 @@ struct BackendState {
     midi_inputs: Vec<MidiPortInfo>,
     midi_outputs: Vec<MidiPortInfo>,
     receivers: HashMap<String, MidiReceive>,
+    captures: HashMap<String, AudioReceive>,
     sent: Vec<Sent>,
 }
 
@@ -158,6 +161,7 @@ impl NullBackend {
                     midi_inputs: Vec::new(),
                     midi_outputs: Vec::new(),
                     receivers: HashMap::new(),
+                    captures: HashMap::new(),
                     sent: Vec::new(),
                 }),
                 playing: Mutex::new(None),
@@ -190,6 +194,31 @@ impl NullBackend {
         let mut state = lock_unpoison(&self.inner.state);
         state.outputs = outputs;
         self.inner.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Replaces input devices and advances the device generation.
+    pub fn change_inputs(&self, inputs: Vec<Device>) {
+        let mut state = lock_unpoison(&self.inner.state);
+        state.inputs = inputs;
+        self.inner.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Opens a stereo input by itself, at `rate` where the device has it, else its first. `capture` is its clock.
+    pub fn open_input(&self, name: &str, rate: f64, receive: AudioReceive) -> Result<NullInput, String> {
+        let mut state = lock_unpoison(&self.inner.state);
+        let device = state.inputs.iter().find(|d| d.name == name).cloned().ok_or_else(|| format!("no audio input device is named {name}"))?;
+        if device.channels != 2 {
+            return Err("it has no 2-channel input".into());
+        }
+        state.captures.insert(name.to_string(), receive);
+        let rate = if device.rates.contains(&rate) { rate } else { device.rates.first().copied().unwrap_or(0.0) };
+        Ok(NullInput { backend: self.clone(), name: name.to_string(), rate, frames: device.sizes.first().copied().unwrap_or(0) })
+    }
+
+    /// Tests: interleaved stereo samples arrive on an input `open_input` opened. False: none is open.
+    pub fn capture(&self, name: &str, samples: &[f32]) -> bool {
+        let receive = lock_unpoison(&self.inner.state).captures.get(name).cloned();
+        receive.map(|receive| receive(samples)).is_some()
     }
 
     /// Replaces MIDI ports and advances the MIDI generation.
@@ -302,6 +331,27 @@ impl NullBackend {
         if playing.as_ref().is_some_and(|current| current.ptr_eq(&downgrade)) {
             *playing = None;
         }
+    }
+}
+
+/// An input opened by itself (`NullBackend::open_input`); dropping it closes it.
+pub struct NullInput {
+    backend: NullBackend,
+    name: String,
+    pub rate: f64,
+    pub frames: u32,
+}
+
+impl NullInput {
+    /// The device is no longer listed.
+    pub fn lost(&self) -> bool {
+        !self.backend.list(true).contains(&self.name)
+    }
+}
+
+impl Drop for NullInput {
+    fn drop(&mut self) {
+        lock_unpoison(&self.backend.inner.state).captures.remove(&self.name);
     }
 }
 

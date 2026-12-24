@@ -31,6 +31,8 @@ BR2_PACKAGE_LIBCURL_MBEDTLS=y
 BR2_PACKAGE_OSCAIRN=y
 BR2_PACKAGE_OSCAIRN_STANDALONE=y
 BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0=y
+# The engine's side alone: the gadget itself is the instrument's kernel's.
+BR2_PACKAGE_OSCAIRN_USB_GADGET=y
 # The Rust UI, the only one (docs/rust-ui.md).
 BR2_PACKAGE_OSCAIRN_UI=y
 # BR2_TARGET_ROOTFS_EXT2 is not set

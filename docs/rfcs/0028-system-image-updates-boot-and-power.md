@@ -12,7 +12,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 1. A read-only system partition, with the user's data on its own (#203)
 - [ ] 2. Signed A/B updates, falling back to the previous system if the new one does not start (#217 install methods and #220 user content: [the section below](#install-methods-and-user-content); the format and who signs, decided and its reader and writer built, #264: [the update package](#the-update-package); installing one [on the FANTOM](#installing-one-on-the-fantom) built, not yet run on a unit, #218, #219; on an image's partitions, not built: it needs step 1)
 - [ ] 3. Factory reset that keeps or clears the user's data, as asked (#205)
-  (begun: both, at the next start, [RFC 0038](0038-diagnostics-backup-and-reset.md#as-built); left:
+  (begun: both, at the next start, and the settings by a key held at power-on, [RFC 0038](0038-diagnostics-backup-and-reset.md#as-built); left:
   a factory partition to restore from, which needs step 1)
 - [ ] 4. Boot time measured and reduced to each product's target (#207)
 - [ ] 5. Safe power loss: no corrupted data, checked by cutting power in tests (#209)

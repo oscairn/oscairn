@@ -37,9 +37,9 @@ Checked when built and tested; the sections below say how.
 - [ ] 7. Secrets in a backup: keys, pairings and network credentials, encrypted with a passphrase (#149). Built for signing
   keys; there are no pairings (#182) or network credentials to back up yet
 - [ ] 8. Factory reset: settings only, or everything, with an erase as thorough as the hardware allows (#205)
-  (begun: both choices, from Settings › About and `system.reset`, [as built](#as-built); left: the
-  hold, the recovery at boot, reformatting the data partition, which needs #203, and the check on
-  the QEMU image)
+  (begun: both choices, from Settings › About and `system.reset`, [as built](#as-built), the
+  hold, a board's reset key at power-on, and a data partition's freed blocks discarded; left: which key it is
+  on the FANTOM-0, a recovery screen, and the data partition itself with reformatting it, which needs #203)
 
 ## Problem
 
@@ -424,11 +424,27 @@ a crash does it too.
   come back at that start, where the image carries them (RFC 0031). A folder that is the user's home
   or holds it is refused, and links are removed, never followed.
 - **Confirmation:** Settings › About › Factory reset asks which; everything asks a second time, with
-  Cancel first. The three-second hold is not built. An app cannot ask for a reset, whatever it was
+  Cancel first and an answer held for three seconds: a finger on it, Enter on a keyboard, or the
+  panel's button that confirms (`controllers.get`'s `release` tells that it was let go). Let go
+  early, nothing is asked. An app cannot ask for a reset, whatever it was
   granted.
+- **At power-on, without the UI:** a board names a key in `/etc/default/oscairn`
+  (`OSCAIRN_RESET_KEY`, on the input device `OSCAIRN_RESET_KEY_DEVICE`). Down when the session
+  starts and for 5 seconds more, it asks for **Reset settings**, which the engine does as it
+  starts. Never for everything: with no screen to ask on, a key held by mistake must not erase
+  what the user made. The QEMU image's is F10; the i.MX8M Mini EVK has none, nor has the
+  FANTOM-0, whose start scripts are its own (the open question below). Checked on a QEMU
+  image given this session script, its defaults and `oscairn-key-held`: with F10 held the settings
+  went and a Performance's folder stayed; without it the settings stayed.
+- **A data partition:** where one of the two folders is a partition of its own, Erase everything
+  ends with `fstrim` on it, so the storage is told the erased blocks hold nothing; what fails is
+  logged. Checked on an ext4 image through a loop device: 200 files' contents were all still in
+  the raw image after the files were removed, and none after the discard. No image has such a
+  partition yet (#203). It is not reformatted: that is for the boot, before it is mounted. In a
+  folder of a shared file system nothing is discarded.
 - **What it does not reach:** files outside the two folders. On the FANTOM-0 those are Roland's
   system, SSH, the boot folder, the bundle's own logs (`var/oscairn/log`), and the data in any other
-  bundle left on the unit. Nothing is overwritten, reformatted or discarded.
+  bundle left on the unit. Nothing is overwritten or reformatted.
 
 ### Secure erase
 
@@ -515,7 +531,9 @@ USB or a paired computer only; hosting, retention and an opt-in upload are left 
 - **Large backups:** raise the archive limits for the `backup` kind, or require the folder form
   past them.
 - **Automatic backups** to a USB drive or a paired computer, on a schedule or when plugged in.
-- **The recovery key** for a reset when the UI cannot start, per profile.
+- **The recovery key** for a reset when the UI cannot start, per profile. On the FANTOM-0, TEMPO at
+  power-on is Roland's system and WRITE the bootloader's update mode, which leaves MENU of the keys
+  that can be read before the panel is.
 - **Desktop logs:** in the data folder's `Logs/`, or in each platform's own place for logs.
 - **RFC 0022's app logs:** it puts them at `Logs/apps/<id>.log` and also says "Logs under it"
   of an app's data folder. This RFC proposes the first for what the shell captures; what an app

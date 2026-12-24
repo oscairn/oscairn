@@ -467,7 +467,7 @@ impl Notes {
                         // Its voices, each costed alike, a note at its share of them, and each note's loudness
                         // in place of its velocity.
                         if r.voice_cost > 0.0 && a.per_note.get() < 0.0 {
-                            a.seed_note.set(r.voice_cost as f32);
+                            a.seed_note.set(r.voice_cost.min(1e6) as f32); // as a worker's report is bounded: an infinite one would shed every note
                         }
                         a.observe(took, voices);
                         a.per_note_scale.set(if live != 0 { 1f32.max(voices as f32 / live as f32) } else { 1.0 });

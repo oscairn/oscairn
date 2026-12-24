@@ -1090,7 +1090,8 @@ instrument; notes/w27/unit-changes.md):
    00 01 00 00 04` (kind 6 to the panel, 0x75), one 12-byte write, sent by the engine first as
    it opens the link, before Local Switch off. Without it the knobs, buttons, dial and sustain
    pedal stay dead; after it they work (proven on the unit the same day). What byte 8 means is
-   not known.
+   not known. The engine sends the word again 1, 3 and 6 s after the open: after a power-on the
+   panel may still be starting when the link opens, and misses the first (issue 841).
 2. **The audio port's receive side.** The SoC's SAI sends in step with its receiver, whose frame
    the driver sets up only when capture opens (the BMCs are the clock master); left at reset
    values, nothing reaches the DACs. `oscairn-fantom-start` (step 5b) runs one short `arecord`
@@ -1530,7 +1531,8 @@ reading and writing, and **writes these only:** with the profile's `keyboard.loc
 the two Local Switch off frames (The message link), once, the first time the device is
 open and raw; on a cold start (`OSCAIRN_BMC_COLD` set) the panel's start word before them and the sound
 engine's two start messages after them ([The cold start's audio](#the-cold-starts-audio)), each logged
-(`cold start: ...`), all before any lamp frame; and the lamp frames `panel.lamps` asks for
+(`cold start: ...`), all before any lamp frame, then the panel's start word alone again 1, 3 and 6 s
+after the open; and the lamp frames `panel.lamps` asks for
 (Lamps), each whole, from the engine's control thread under a lock the reader holds
 while it opens or closes the device (a lamp asked for while the device is not open is not sent,
 and is sent at the next request that names it). A failed write is

@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::{Frame, LinkRouter, Parser, LOCAL_OFF, PANEL_START, SELECTOR3};
+use crate::{Frame, LinkRouter, Parser, LOCAL_OFF, PANEL_START, PANEL_START_WAITS, SELECTOR3};
 
 mod sys {
     use std::os::raw::{c_char, c_int, c_ulong, c_void};
@@ -169,7 +169,8 @@ impl Shared {
 /// The FANTOM-0's message link reader (BmcLink.h's `BmcLinkReader`): opens `path` read-write,
 /// makes it raw with echo and flow control off (checked by reading the settings back), writes
 /// Local Switch off once with `local_off`, and with `cold` writes the panel's start word before it
-/// and selector 2 with `cold`'s value then selector 3 right after; reads frames on a thread of its
+/// and selector 2 with `cold`'s value then selector 3 right after, and the start word again after
+/// each of `PANEL_START_WAITS`; reads frames on a thread of its
 /// own, routing them through the parser and `LinkRouter`; drops MIDI words in the first `settle`
 /// after an open and until the device has nothing more waiting (counted stale, logged once); ends
 /// held notes and sustain when the device fails or ends; and opens a failed or ended device again
@@ -289,6 +290,20 @@ fn flow_clear_mask() -> Flag {
     IXON | IXOFF | IXANY
 }
 
+/// Writes the panel's start word and logs `sent`, or why not.
+fn panel_start(fd: i32, sent: &str, log: &mut impl FnMut(&str), shared: &Shared) {
+    let (n, err) = {
+        let _guard = lock(&shared.write);
+        (write_fd(fd, &PANEL_START), errno())
+    };
+    if n == PANEL_START.len() as isize {
+        log(sent);
+    } else {
+        let why = if n < 0 { strerror(err) } else { "a short write".to_string() };
+        log(&format!("cold start: the panel's start word not sent: {why}"));
+    }
+}
+
 /// BmcLink.cpp's `BmcLinkReader::open`: false when the device could not be opened or made raw
 /// with echo off; `fd` stays -1. The device is not changed when it is not raw.
 fn open_device(path: &str, report: bool, log: &mut impl FnMut(&str), local_off: &mut bool, cold: &mut Option<u32>, shared: &Shared) -> i32 {
@@ -328,14 +343,7 @@ fn open_device(path: &str, report: bool, log: &mut impl FnMut(&str), local_off: 
         return -1;
     }
     if cold.is_some() {
-        let n = write_fd(fd, &PANEL_START);
-        let err = if n < 0 { Some(errno()) } else { None };
-        if n == PANEL_START.len() as isize {
-            log("cold start: the panel's start word sent");
-        } else {
-            let why = err.map_or_else(|| "a short write".to_string(), strerror);
-            log(&format!("cold start: the panel's start word not sent: {why}"));
-        }
+        panel_start(fd, "cold start: the panel's start word sent", log, shared);
     }
     if *local_off {
         *local_off = false;
@@ -401,8 +409,11 @@ where
     let mut stale_since_open = 0u64;
     let clock_origin = Instant::now();
     let mut buffer = [0u8; 4096];
+    let mut resend_waits = PANEL_START_WAITS.iter();
+    let mut resend_at: Option<Instant> = None; // the panel's start word again; only after a cold start
     while !shared.stop.load(Ordering::SeqCst) {
         if fd < 0 {
+            let starting_cold = cold.is_some();
             let opened = open_device(&path, !reported, &mut log, &mut local_off, &mut cold, &shared);
             if opened < 0 {
                 reported = true;
@@ -413,12 +424,19 @@ where
             }
             fd = opened;
             reported = false;
+            if starting_cold {
+                resend_at = resend_waits.next().map(|&wait| Instant::now() + wait);
+            }
             parser.reset();
             settling = true;
             drained = false;
             opened_at = Instant::now();
             stale_since_open = 0;
             shared.opened.fetch_add(1, Ordering::SeqCst);
+        }
+        if resend_at.is_some_and(|at| Instant::now() >= at) {
+            panel_start(fd, "cold start: the panel's start word sent again", &mut log, &shared);
+            resend_at = resend_waits.next().map(|&wait| Instant::now() + wait);
         }
         let mut p = PollFd { fd, events: POLLIN, revents: 0 };
         let ready = unsafe { poll(&mut p, 1, 100) }; // the timeout bounds how long stopping waits

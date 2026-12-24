@@ -32,8 +32,8 @@ Checked when built and tested; the sections below say how.
 - [ ] 5. The support file: one action, reviewed before it is written, saved to USB, the computer or the web UI (#147)
   (built: the Diagnostics page saves it to a drive or a folder; there is no web UI yet, and no crash reports to put in)
 - [ ] 6. Backup and restore of the whole device, onto the same device, another model or the desktop (#149). Built: to and
-  from a folder, reviewed first, finished by the next start ([Backups](../library-archive.md#backups)). Not yet: missing
-  packages fetched, or whole ones in the backup, by the restore itself; encrypting the whole backup; a paired computer and the web UI
+  from a folder, reviewed first, finished by the next start ([Backups](../library-archive.md#backups)); all of it encrypted when asked; the packages it
+  names installed from their repositories after the restore. Not yet: whole packages in the backup; a paired computer and the web UI
 - [ ] 7. Secrets in a backup: keys, pairings and network credentials, encrypted with a passphrase (#149). Built for signing
   keys; there are no pairings (#182) or network credentials to back up yet
 - [ ] 8. Factory reset: settings only, or everything, with an erase as thorough as the hardware allows (#205)
@@ -88,7 +88,7 @@ What the code did on 2026-11-07, before steps 1, 2, 4 and 5 ([Built](#built-logs
   that moment. It has no history or times and falls when a node is removed. The audio device's
   own underruns and overruns are `audioUnderruns` beside it (RFC 0035), since the device started.
 - **Measurements** (RFC 0025) are kept in `measurements.json` in the data folder.
-- **Backup:** a folder with the library, samples, takes, settings, app data and, sealed by a passphrase, the signing keys
+- **Backup:** a folder with the library, samples, takes, settings, app data and, sealed by a passphrase, the signing keys (or all of it)
   ([Backups](../library-archive.md#backups)), from the Settings app's Backup page or `system.backup`. The library also exports
   items as `.olib` archives with their samples and plugin builds.
 - **Factory reset:** begun, [as built](#as-built).
@@ -344,14 +344,16 @@ rules, not the package's parts, and packages are only listed in it.
   contents sealed with ChaCha20-Poly1305, both in Monocypher, which Oscairn already vendors
   for signatures ([manual](https://monocypher.org/manual/): `crypto_argon2`,
   `crypto_aead_lock`). The Argon2 parameters and a random salt are in the entry's header.
-- Only the secrets are encrypted, so the rest stays readable by the ordinary library reader.
-  Whether the whole backup should be encryptable (a lost USB drive holds the user's music) is
-  an open question.
-- A forgotten passphrase loses the secrets, not the backup; the screen says so when it is set.
+- Only the secrets are encrypted unless the user asks for the whole backup to be (a lost USB drive holds the user's music),
+  as built in [Backups](../library-archive.md#backups).
+- A forgotten passphrase loses the secrets, or the whole of an encrypted backup; the screen says so when it is set.
 - A wrong passphrase refuses the secrets before anything is written and offers to restore the
   rest without them.
 
 ### Restoring
+
+As built, packages come last: a repository the backup adds is known only once the restore is in place, so the packages it names
+are listed then, and the user installs them with one action on Settings' Available page. Nothing is fetched before that.
 
 The restore reads the whole backup first (every hash, as an install does), then shows what
 will be restored, what will be fetched, and what is missing, and asks.
@@ -520,7 +522,6 @@ USB or a paired computer only; hosting, retention and an opt-in upload are left 
   by default, to upload crash reports or support files? If so, to whom (the project, the
   manufacturer), hosted where, kept how long. RFC 0031 rules out telemetry to the package
   repository; this RFC proposes none until decided.
-- **Encrypting the whole backup** instead of only its secrets.
 - **Device identity on restore:** whether restoring onto a replacement device takes over the old
   one's TLS identity and pairings (no re-pairing) or always pairs again.
 - **Keeping packages through Erase everything** as a third choice.

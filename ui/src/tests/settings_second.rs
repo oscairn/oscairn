@@ -1264,6 +1264,126 @@ fn an_app_asks_what_it_may_do_before_it_installs() {
     }
 }
 
+// ---- A restored backup's packages (RFC 0038, "Restoring") ----
+
+const OFFICIAL: &str = "https://packages.oscairn.org";
+const FRIENDS: &str = "https://friend.example.org";
+
+/// The Available page after a restore whose backup names `named`: id, version, repository.
+fn restored(named: &[(&str, &str, &str)]) -> Rig {
+    let mut r = available();
+    r.e.restored_packages = named.iter().map(|(id, version, repository)| json!({"id": id, "name": format!("My {id}"), "version": version, "repository": repository})).collect();
+    let brings = |id: &str, version: &str, source: &str, needs: Value| (source.to_string(), id.to_string(), version.to_string(), json!({"added": 1, "skipped": 0, "notes": [], "code": [], "dependencies": needs}), package(id, id, version, "asset", source, &[]));
+    r.e.installs = vec![
+        brings("org.delta", "3.0.0", OFFICIAL, json!([])),
+        brings("org.gamma", "0.9.0", FRIENDS, json!([{"id": "org.epsilon", "version": "1.0.0"}])),
+        brings("org.epsilon", "1.0.0", FRIENDS, json!([])),
+    ];
+    r.tool("Refresh");
+    r.later_all();
+    r.e.calls.clear();
+    r
+}
+
+fn installed_ids(r: &Rig) -> Vec<String> {
+    r.e.called("packages.install").iter().map(|p| format!("{} {} {}", p["id"].as_str().unwrap(), p["version"].as_str().unwrap(), p["source"].as_str().unwrap())).collect()
+}
+
+// Asked first, by name, then one after another, each only from the repository it came from: the same ID in another proves
+// nothing. The backup's version where it is still offered, else the one the engine would install; what another brought
+// is not installed twice. Nothing is asked for when nothing is named.
+#[test]
+fn a_restored_backups_packages_are_installed_from_where_they_came() {
+    assert!(available().c.bar_tools().iter().all(|t| t.label != "Restore packages"), "no backup, no action");
+    let mut r = restored(&[("org.gamma", "0.1.0", FRIENDS), ("org.epsilon", "1.0.0", FRIENDS), ("org.delta", "3.0.0", OFFICIAL), ("org.beta2", "1.0.0", FRIENDS), ("org.alpha2", "1.0.0", ""), ("org.stranger", "1.0.0", "https://off.example.org")]);
+    // The same ID as one the backup had from the friend's, in the official one: not that package.
+    r.e.offers[0].1.push(offered("org.beta2", "Not it", "1.0.0", json!({"clap": 1})));
+    r.tool("Refresh");
+    r.later_all();
+    r.e.calls.clear();
+    r.tool("Restore packages");
+    let (title, message, choices) = r.notice.clone().unwrap();
+    assert_eq!((title.as_str(), choices), ("Install the backup's packages?", vec!["Install".to_string(), "Forget them".into(), "Cancel".into()]));
+    assert!(message.starts_with("My org.gamma 0.9.0, My org.epsilon 1.0.0, My org.delta 3.0.0. 3.6 KB to download."), "{message}");
+    assert!(message.ends_with("My org.beta2, My org.alpha2, My org.stranger."), "what cannot come back is named: {message}");
+    assert!(r.e.calls.is_empty(), "nothing before the answer");
+    r.answer_notice("Install");
+    r.later_all();
+    assert_eq!(installed_ids(&r), [format!("org.gamma 0.9.0 {FRIENDS}"), format!("org.delta 3.0.0 {OFFICIAL}")], "Epsilon came with Gamma");
+    assert!(r.said().contains("org.gamma 0.9.0 installed. org.delta 3.0.0 installed."), "{:?}", r.said());
+    assert_eq!(r.e.methods().iter().filter(|m| *m == "packages.repositories").count(), 1, "the lists are read again once, at the end");
+    assert_eq!(value_of(r.ui(), "Delta Pack"), "Samples 3.0.0  ·  Installed");
+}
+
+// An older version the backup had is installed when its repository still has it, not when it is not recommended.
+#[test]
+fn a_restored_package_comes_back_at_its_own_version() {
+    for (yanked, version) in [("", "2.0.0"), ("it crashes", "3.0.0")] {
+        let mut r = restored(&[("org.delta", "2.0.0", OFFICIAL)]);
+        let mut older = r.e.offers[0].1[1]["versions"][0].clone();
+        older["version"] = json!("2.0.0");
+        older["yanked"] = json!(yanked);
+        r.e.offers[0].1[1]["versions"].as_array_mut().unwrap().push(older);
+        r.tool("Refresh");
+        r.later_all();
+        r.tool("Restore packages");
+        r.answer_notice("Install");
+        assert_eq!(installed_ids(&r), [format!("org.delta {version} {OFFICIAL}")]);
+    }
+}
+
+// One that fails is named and the others go on; one declined or canceled ends it. The list stays for another try.
+#[test]
+fn a_restored_package_that_fails_does_not_stop_the_others() {
+    let mut r = restored(&[("org.gamma", "0.9.0", FRIENDS), ("org.delta", "3.0.0", OFFICIAL)]);
+    r.e.installs.retain(|i| i.1 != "org.gamma"); // the fake's way to fail one
+    r.tool("Restore packages");
+    r.answer_notice("Install");
+    r.later_all();
+    assert_eq!(installed_ids(&r).len(), 2);
+    assert!(r.danger_lines().join(" ").contains("My org.gamma: the package needs an asset library"), "{:?}", r.danger_lines());
+    assert!(r.said().contains("org.delta 3.0.0 installed."), "{:?}", r.said());
+    assert!(r.c.bar_tools().iter().any(|t| t.label == "Restore packages"), "Gamma is still wanted");
+
+    // Code this device does not trust asks as any install does; Cancel ends it all.
+    let mut r = restored(&[("org.gamma", "0.9.0", FRIENDS), ("org.delta", "3.0.0", OFFICIAL)]);
+    r.e.install_code = vec![("org.gamma".into(), json!([{"kind": "clap", "name": "Fuzz", "version": "1.0", "platform": "macos-arm64", "status": "unknown", "key": "1234abcd5678ef90", "keyName": "", "publicKey": "c0ffee"}]))];
+    r.tool("Restore packages");
+    r.answer_notice("Install");
+    r.later_all();
+    r.answer_notice("Cancel");
+    r.later_all();
+    assert_eq!(installed_ids(&r).len(), 1, "nothing after the one declined");
+    assert!(rows(r.ui()).iter().all(|x| !x.off), "the page is usable again");
+
+    let mut r = restored(&[("org.gamma", "0.9.0", FRIENDS), ("org.delta", "3.0.0", OFFICIAL)]);
+    (r.e.progress, r.e.job_polls) = (Some((1, 2)), 3);
+    r.tool("Restore packages");
+    r.answer_notice("Install");
+    r.later();
+    r.tool("Cancel install");
+    r.later_all();
+    assert_eq!(installed_ids(&r).len(), 1, "canceled: nothing after it");
+}
+
+// What no repository here has can be forgotten, and the action goes.
+#[test]
+fn a_restored_backups_packages_can_be_forgotten() {
+    let mut r = restored(&[("org.stranger", "1.0.0", "https://off.example.org")]);
+    r.tool("Restore packages");
+    assert_eq!(r.notice.as_ref().unwrap().2, ["Forget them", "Cancel"], "nothing to install");
+    r.answer_notice("Cancel");
+    assert!(r.e.calls.is_empty());
+    r.tool("Restore packages");
+    r.answer_notice("Forget them");
+    assert_eq!(r.e.called("system.restorePackages"), [json!({"forget": true})]);
+    assert!(r.c.bar_tools().iter().all(|t| t.label != "Restore packages"));
+    let mut r = restored(&[("org.delta", "3.0.0", OFFICIAL)]);
+    r.tool("Restore packages");
+    r.answer_notice("Forget them");
+    assert!(installed_ids(&r).is_empty() && r.e.restored_packages.is_empty());
+}
+
 // A package whose dependency carries an app too (L3 of the #714 review): the engine asks about one package at a time,
 // so the prompt comes twice, and the install that goes in carries both yeses, not only the last.
 #[test]

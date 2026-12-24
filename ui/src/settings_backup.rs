@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The Settings app's Backup page (RFC 0038; ui/SETTINGS-APP.md, "Bk"): back up to a folder, with the signing keys sealed
-//! by a passphrase when asked, and restore from one after a review of what it holds. The engine does the work as a job
+//! The Settings app's Backup page (RFC 0038; ui/SETTINGS-APP.md, "Bk"): back up to a folder, with the signing keys or all of
+//! it sealed by a passphrase when asked, and restore from one after a review of what it holds. The engine does the work as a job
 //! (`system.backup`, `system.restoreRead`, `system.restore`, polled by `system.backupJob`); the page shows how far it is and
-//! can cancel it. A restore is finished by Oscairn's next start.
+//! can cancel it. A restore is finished by Oscairn's next start; the Available page then has the packages it names.
 
 use crate::client::Error;
 use crate::library::files::{self, After, Files, Pressed, Want};
@@ -37,8 +37,8 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Asked {
     Restore,
-    /// The passphrase did not open the keys.
-    Again,
+    /// The passphrase did not open the backup, or its keys: typed again for this work.
+    Again(Work),
 }
 
 struct Job {
@@ -56,6 +56,15 @@ struct Review {
     /// Settings and app data here are replaced by the backup's.
     replace: bool,
     keys: bool,
+    /// What opened it, when all of it is encrypted.
+    passphrase: Option<String>,
+}
+
+impl Review {
+    /// The packages it names that are not here.
+    fn missing(&self) -> Vec<&str> {
+        self.holds["packages"].as_array().into_iter().flatten().filter(|p| p["here"] != true).map(|p| p["name"].as_str().filter(|n| !n.is_empty()).or(p["id"].as_str()).unwrap_or_default()).collect()
+    }
 }
 
 #[derive(Default)]
@@ -64,10 +73,14 @@ pub struct Backup {
     profile: String,
     /// Signing keys go into the next backup.
     keys: bool,
+    /// All of the next backup is encrypted, the signing keys with it.
+    encrypt: bool,
     chooser: Option<(Work, Files)>,
     files_dir: Option<PathBuf>,
     /// The folder chosen, for the passphrase that comes after it.
     folder: PathBuf,
+    /// The passphrase typed to read an encrypted one, kept for its review.
+    passphrase: Option<String>,
     /// What the keyboard's passphrase is for.
     typing: Option<Work>,
     asked: Option<Asked>,
@@ -86,8 +99,8 @@ fn texts(v: &Value) -> Vec<&str> {
 }
 
 /// The first names and how many more there are.
-fn some(names: &[&str]) -> String {
-    let shown = names.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+pub fn some<S: AsRef<str>>(names: &[S]) -> String {
+    let shown = names.iter().take(8).map(S::as_ref).collect::<Vec<_>>().join(", ");
     if names.len() > 8 { format!("{shown} and {} more", names.len() - 8) } else { shown }
 }
 
@@ -109,6 +122,13 @@ impl Backup {
         }
         if work == Work::Restore {
             params["settings"] = self.review.as_ref().is_some_and(|r| r.replace).into();
+            // An encrypted one is opened with its passphrase whether its keys are wanted or not.
+            if let Some(r) = self.review.as_ref().filter(|r| r.passphrase.is_some()) {
+                params["keys"] = r.keys.into();
+            }
+        }
+        if work == Work::Backup && self.encrypt {
+            params["encrypt"] = true.into();
         }
         self.ended.clear();
         self.job = Some(Job { work, id: None, percent: None, canceling: false });
@@ -162,14 +182,20 @@ impl Backup {
                     self.job = None;
                     self.ended = vec![head(if work == Work::Backup { "Backup canceled" } else { "Restore canceled: nothing here changed" })];
                 }
+                _ if r["reason"] == "encrypted" => {
+                    self.job = None;
+                    self.ask_passphrase(work, OPENS, c);
+                }
                 _ if r["reason"] == "passphrase" => {
                     self.job = None;
-                    self.asked = Some(Asked::Again);
-                    c.notice = Some((
-                        "Wrong passphrase".into(),
-                        "It does not open this backup's signing keys. Nothing was restored.".into(),
-                        vec!["Try again".into(), "Restore without the keys".into(), "Cancel".into()],
-                    ));
+                    self.asked = Some(Asked::Again(work));
+                    let (why, mut choices) = match work {
+                        Work::Backup => ("The backup in this folder was encrypted with another one. Nothing was changed.", vec!["Try again".into()]),
+                        Work::Read => ("It does not open this backup.", vec!["Try again".into()]),
+                        Work::Restore => ("It does not open this backup's signing keys. Nothing was restored.", vec!["Try again".into(), "Restore without the keys".into()]),
+                    };
+                    choices.push("Cancel".into());
+                    c.notice = Some(("Wrong passphrase".into(), why.into(), choices));
                 }
                 _ => self.fail(work, r["error"].as_str().unwrap_or("The engine did not say why")),
             },
@@ -187,7 +213,7 @@ impl Backup {
                 let (files, bytes) = (r["files"].as_u64().unwrap_or(0), r["bytes"].as_u64().unwrap_or(0));
                 self.ended.extend(said(&format!("{}, {}", count(files, "file", "files"), files::size_text(bytes))));
                 let keys = r["keys"].as_u64().unwrap_or(0);
-                self.ended.extend(said(&if keys > 0 { format!("With {}, sealed by your passphrase. No one can open them without it.", count(keys, "signing key", "signing keys")) } else { "Without signing keys.".into() }));
+                self.ended.extend(said(&if self.encrypt { format!("All of it is encrypted, with {}. No one can open it without your passphrase.", count(keys, "signing key", "signing keys")) } else if keys > 0 { format!("With {}, sealed by your passphrase. No one can open them without it.", count(keys, "signing key", "signing keys")) } else { "Without signing keys.".into() }));
                 let left = texts(&r["leftOut"]);
                 if !left.is_empty() {
                     self.ended.push(head("Left out"));
@@ -196,12 +222,16 @@ impl Backup {
             }
             Work::Read => {
                 let keys = r["secrets"] == true;
-                self.review = Some(Review { folder: self.folder.clone(), holds: r.clone(), replace: false, keys });
+                self.review = Some(Review { folder: self.folder.clone(), holds: r.clone(), replace: false, keys, passphrase: self.passphrase.take() });
             }
             Work::Restore => {
-                self.review = None;
+                let missing = self.review.take().map_or(0, |r| r.missing().len());
                 self.ended = vec![head("Restart Oscairn to finish")];
                 self.ended.extend(said("The backup is checked and ready. It is put in place when Oscairn next starts: quit and open it, or turn the keyboard off and on. Until then nothing here changes."));
+                if missing > 0 {
+                    self.ended.push(head("Then its packages"));
+                    self.ended.extend(said(&format!("{} it names {} not here. After the restart, Restore packages on the Available page installs what your repositories have.", count(missing as u64, "package", "packages"), if missing == 1 { "is" } else { "are" })));
+                }
             }
         }
     }
@@ -212,14 +242,13 @@ impl Backup {
         let mut lines = vec![head("This backup")];
         lines.extend(files::wrap_path(&r.folder.to_string_lossy(), crate::library::INFO_WIDTH).iter().map(|l| line(l)));
         lines.extend(said("What it brings is added to what is here. Your own items, takes and keys are never replaced: one that differs is kept beside yours."));
-        let missing: Vec<&str> = h["packages"].as_array().into_iter().flatten().filter(|p| p["here"] != true).map(|p| p["name"].as_str().filter(|n| !n.is_empty()).or(p["id"].as_str()).unwrap_or_default()).collect();
         let mut section = |title: &str, about: &str, names: &[&str]| {
             if !names.is_empty() {
                 lines.push(head(title));
                 lines.extend(said(&format!("{about}{}", some(names))));
             }
         };
-        section("Packages to install", "Used on the device it came from and not here. Install them from the Available page: ", &missing);
+        section("Packages to install", "Used on the device it came from and not here. After the restore, Restore packages on the Available page installs them: ", &r.missing());
         section("Keys it trusts", "Restoring trusts what these publishers sign: ", &texts(&h["trusted"]));
         section("Repositories it adds", "", &texts(&h["repositories"]));
         section("For another model", "Not restored here: ", &texts(&h["otherModel"]));
@@ -232,6 +261,8 @@ impl Backup {
 const RESTORE: usize = 0;
 const REPLACE: usize = 1;
 const KEYS: usize = 2;
+
+const OPENS: &str = "The backup's passphrase";
 
 impl Page for Backup {
     fn open(&mut self, _c: &mut Ctx) {}
@@ -265,7 +296,8 @@ impl Page for Backup {
             rows.push(row("Size", files::size_text(h["bytes"].as_u64().unwrap_or(0))));
             return rows;
         }
-        vec![choice("Back up", "choose a folder"), switch("Include signing keys", self.keys), choice("Restore", "choose a backup")]
+        let keys = if self.encrypt { row("Signing keys", "Included") } else { switch("Include signing keys", self.keys) };
+        vec![choice("Back up", "choose a folder"), keys, switch("Encrypt everything", self.encrypt), choice("Restore", "choose a backup")]
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
@@ -303,13 +335,18 @@ impl Page for Backup {
                 lines.extend(said("The keys your exports are signed with, sealed by a passphrase you type. Keep it safe: without it no one can open them."));
             }
             Some(2) => {
+                lines.push(head("Encrypt everything"));
+                lines.extend(said("All of the backup is sealed by a passphrase you type, your signing keys with it. Without the passphrase no one can open it, you included. The number of files, their sizes and dates still show."));
+                lines.extend(said("A drive may keep traces of an earlier backup that was not encrypted."));
+            }
+            Some(3) => {
                 lines.push(head("Restore"));
                 lines.extend(said("Choose a backup's folder. You see what it holds before anything is restored."));
             }
             _ => {
                 lines.push(head("Back up"));
                 lines.extend(said("Your Performances, Sounds, Setlists, samples, takes, settings and app data, copied to a folder on a drive. Choose an earlier backup to bring it up to date: only what changed is copied."));
-                lines.extend(said("The rest is not encrypted: anyone with the drive can read it. Installed packages are listed, not copied."));
+                lines.extend(said(if self.encrypt { "All of it is encrypted. Installed packages are listed, not copied." } else { "The rest is not encrypted: anyone with the drive can read it. Installed packages are listed, not copied." }));
             }
         }
         lines
@@ -321,7 +358,10 @@ impl Page for Backup {
                 let work = *work;
                 self.chooser = None;
                 self.folder = path.clone();
-                if work == Work::Backup && self.keys {
+                self.passphrase = None;
+                if work == Work::Backup && self.encrypt {
+                    self.ask_passphrase(work, "Passphrase for the backup", c);
+                } else if work == Work::Backup && self.keys {
                     self.ask_passphrase(work, "Passphrase for the signing keys", c);
                 } else {
                     self.start(work, &path, None, c);
@@ -352,8 +392,9 @@ impl Page for Backup {
             return;
         }
         match at {
-            1 => self.keys = !self.keys,
-            0 | 2 => {
+            1 if !self.encrypt => self.keys = !self.keys,
+            2 => self.encrypt = !self.encrypt,
+            0 | 3 => {
                 self.ended.clear();
                 let (work, title) = if at == 0 { (Work::Backup, "Back up to: choose a folder, or an earlier backup") } else { (Work::Read, "Restore: choose the backup's folder") };
                 let dir = self.files_dir.clone().unwrap_or_else(|| files::start_dir(false));
@@ -365,11 +406,14 @@ impl Page for Backup {
 
     fn noticed(&mut self, choice: Option<usize>, c: &mut Ctx) {
         let Some(asked) = self.asked.take() else { return };
-        let Some((folder, keys)) = self.review.as_ref().map(|r| (r.folder.clone(), r.keys)) else { return };
+        if let (Asked::Again(work), Some(0)) = (asked, choice) {
+            return self.ask_passphrase(work, OPENS, c);
+        }
+        let Some((folder, keys, passphrase)) = self.review.as_ref().map(|r| (r.folder.clone(), r.keys, r.passphrase.clone())) else { return };
         match (asked, choice) {
-            (Asked::Restore, Some(0)) if keys => self.ask_passphrase(Work::Restore, "The backup's passphrase", c),
-            (Asked::Again, Some(0)) => self.ask_passphrase(Work::Restore, "The backup's passphrase", c),
-            (Asked::Restore, Some(0)) | (Asked::Again, Some(1)) => self.start(Work::Restore, &folder, None, c),
+            (Asked::Restore, Some(0)) if keys && passphrase.is_none() => self.ask_passphrase(Work::Restore, OPENS, c),
+            (Asked::Restore, Some(0)) => self.start(Work::Restore, &folder, passphrase.as_deref(), c),
+            (Asked::Again(Work::Restore), Some(1)) => self.start(Work::Restore, &folder, None, c),
             _ => {}
         }
     }
@@ -378,6 +422,9 @@ impl Page for Backup {
         let Some(work) = self.typing.take() else { return };
         if text.chars().count() < SHORTEST {
             return self.ask_passphrase(work, "At least 8 characters", c);
+        }
+        if work == Work::Read {
+            self.passphrase = Some(text.into());
         }
         let folder = if work == Work::Restore { self.review.as_ref().map(|r| r.folder.clone()) } else { Some(self.folder.clone()) };
         if let Some(folder) = folder {

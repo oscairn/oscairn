@@ -702,7 +702,27 @@ files this version does not know.
 **Secrets.** `secrets` is there only when a passphrase was given: a blob of `oscairn-secrets-1` and a NUL, Argon2id's memory
 (KiB), passes and lanes (three little-endian 32-bit numbers: 65536, 3 and 4), a 16-byte salt and a 24-byte nonce, then the
 signing keys sealed with XChaCha20-Poly1305, all before them authenticated too. A reader refuses costs over 262144, 10 and 16.
-Everything else in a backup is readable by anyone who has it.
+Everything else in a backup is readable by anyone who has it, unless all of it is encrypted.
+
+**Encrypted.** When the user asks, the whole backup is encrypted. Its `library.json` then says only this:
+
+```json
+{"format": "oscairn.backup", "version": 1, "sealed": {"sha256": "...", "size": 1234}}
+```
+
+`sealed` is a blob in the form of `secrets`, whose contents are `{"key": "<64 hex digits>", "manifest": {...}}`: the backup's
+own random 32-byte key, and the manifest above, which always has `secrets`. Every other blob is sealed with that key:
+
+- Its name is the SHA-256 of the key, `name` and the 64 hex digits of its contents' SHA-256, so the same file has the same
+  blob, a later backup writes only what changed, and no hash of the contents shows.
+- Its own key is the SHA-256 of the key, `blob` and the same digits. Its contents are cut in chunks of 64 KiB (an empty file is
+  one empty chunk), each sealed with XChaCha20-Poly1305, 16 bytes longer; the nonce is the chunk's number (64 bits,
+  little-endian), a byte that is 1 for the last chunk, and zeros. A chunk moved, dropped or cut off is refused, and the opened
+  contents must still have their size and SHA-256.
+
+What still shows is how many blobs there are, their sizes and the files' dates. An encrypted backup is brought up to date only
+encrypted and with its own passphrase, and keeps its key. One that was not encrypted becomes so, its plain blobs deleted; a
+drive may keep traces of deleted files.
 
 **Written** with the manifest last, replaced whole, so an earlier backup brought up to date stays whole until the new one is.
 Only blobs it lacks are written, and those no longer named are removed.
@@ -722,6 +742,9 @@ its own settings and themes the same way before it draws. Nothing the user made 
   `controllers.json`, `controller-profiles.json`, `measurements.json`, `top-bar.json`) only from the same device profile.
 - Trusted keys, repositories, favorites and tags are added to the ones here; a key either side revoked stays revoked.
 - Sample packs pass the sample store's full verification first; a damaged one is left out and logged.
+- The packages the backup names that are not here are kept in `restored-packages.json` until each is installed or the user
+  forgets them. Settings, Available, Restore packages installs them (`system.restorePackages`, `packages.install`): each only
+  from the repository it came from, at the backup's version or, when that is no longer offered, the newest stable one.
 
 ## Version 4
 

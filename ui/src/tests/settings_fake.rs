@@ -179,6 +179,10 @@ pub struct Settings {
     /// Backup jobs (json_rpc.cpp `system.backup*`): the passphrase that opens the backup's keys, what `system.restoreRead`
     /// answers, what a job in place of its result fails with, and the ones asked for with how far each is.
     pub backup_passphrase: String,
+    /// All of it is encrypted, not its keys alone.
+    pub backup_encrypted: bool,
+    /// system.restorePackages.
+    pub restored_packages: Vec<Value>,
     pub backup_holds: Value,
     pub backup_fails: String,
     backup_jobs: Vec<(String, Value, u32, bool)>,
@@ -244,6 +248,8 @@ impl Settings {
             midi_outputs: vec![],
             clock_outputs: vec![],
             backup_passphrase: String::new(),
+            backup_encrypted: false,
+            restored_packages: vec![],
             backup_holds: json!({}),
             backup_fails: String::new(),
             backup_jobs: vec![],
@@ -768,15 +774,25 @@ impl Settings {
             }
             "system.backup" | "system.restoreRead" | "system.restore" => {
                 self.fields(p, match method {
-                    "system.backup" => &["folder", "profile", "passphrase"],
-                    "system.restore" => &["folder", "profile", "settings", "passphrase"],
-                    _ => &["folder", "profile"],
+                    "system.backup" => &["folder", "profile", "passphrase", "encrypt"],
+                    "system.restore" => &["folder", "profile", "settings", "passphrase", "keys"],
+                    _ => &["folder", "profile", "passphrase"],
                 })?;
                 if p["folder"].as_str().is_none() || p["profile"].as_str().is_none() || (method == "system.restore") != p["settings"].is_boolean() {
                     return Err(refused(-32602, "Expected a string"));
                 }
                 self.backup_jobs.push((method.into(), p.clone(), 0, false));
                 Ok(json!({"job": self.backup_jobs.len()}))
+            }
+            "system.restorePackages" => {
+                self.fields(p, &["forget"])?;
+                if p["forget"] == true {
+                    self.restored_packages.clear();
+                }
+                // As the engine: one installed since is no longer named.
+                let here = &self.installed_packages;
+                self.restored_packages.retain(|w| !here.iter().any(|h| h["id"] == w["id"]));
+                Ok(json!({"packages": self.restored_packages}))
             }
             "system.backupCancel" => {
                 self.fields(p, &["job"])?;
@@ -788,12 +804,14 @@ impl Settings {
                 self.fields(p, &["job"])?;
                 let (method, asked, polls, canceled) = &mut self.backup_jobs[p["job"].as_u64().unwrap() as usize - 1];
                 *polls += 1;
-                let wrong = method == "system.restore" && asked.get("passphrase").is_some_and(|w| *w != self.backup_passphrase.as_str());
+                let opens = method == "system.restore" || self.backup_encrypted;
+                let wrong = opens && asked.get("passphrase").is_some_and(|w| *w != self.backup_passphrase.as_str());
                 let (state, error, reason, result) = match method.as_str() {
                     _ if *canceled => ("canceled", "", "", Value::Null),
                     _ if *polls == 1 => ("running", "", "", Value::Null),
                     _ if !self.backup_fails.is_empty() => ("failed", self.backup_fails.as_str(), "", Value::Null),
-                    _ if wrong => ("failed", "the passphrase does not open this backup's signing keys", "passphrase", Value::Null),
+                    _ if wrong => ("failed", "the passphrase does not open this backup", "passphrase", Value::Null),
+                    "system.restoreRead" | "system.restore" if self.backup_encrypted && asked.get("passphrase").is_none() => ("failed", "this backup is encrypted", "encrypted", Value::Null),
                     "system.backup" => ("done", "", "", json!({"folder": format!("{}/Oscairn Backup", asked["folder"].as_str().unwrap()), "files": 12, "bytes": 3_000_000, "written": 3_000_000, "keys": if asked.get("passphrase").is_some() { 2 } else { 0 }, "leftOut": ["new-file.json"]})),
                     "system.restoreRead" => ("done", "", "", self.backup_holds.clone()),
                     _ => ("done", "", "", json!({"files": 12, "keys": 2, "restart": true})),

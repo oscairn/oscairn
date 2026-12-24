@@ -1088,6 +1088,11 @@ impl Screen {
         self.show();
     }
 
+    /// What the bar of the screen's knobs says while they play the row: each one's name and value.
+    pub fn knob_labels(&self, count: usize) -> Vec<String> {
+        self.row.knob_labels(count, &self.parts, self.scene)
+    }
+
     /// Whether the device's knobs play the row (the engine is told the screen shows no lists then).
     pub fn plays_row(&self) -> bool {
         self.row_on

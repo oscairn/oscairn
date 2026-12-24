@@ -120,3 +120,43 @@ fn knobs_refuse_each_malformed_or_out_of_range_case() {
     // The base widget without knobs still passes.
     assert_eq!(check(file(2, &format!(r#"{},{}"#, selection(2), base)).as_bytes(), "k.json", &ps), Ok(()));
 }
+
+/// A file of one page (`body` its elements or pages) with its own screen knobs (#473).
+fn page(version: u32, body: &str, knobs: &str) -> String {
+    format!(r#"{{"format":"oscairn.layout","version":{version},"screen":{{"mode":"full","min":{{"width":1,"height":1}}}},"pages":[{{"id":"p",{body},"knobs":{knobs}}}]}}"#)
+}
+
+const LABEL: &str = r#""elements":[{"element":"label","text":"x"}]"#;
+
+#[test]
+fn a_page_names_what_its_screen_knobs_play() {
+    let ps = params(3);
+    let text = page(2, LABEL, r#"[{"parameter":{"id":3},"label":"Three"},{"parameter":{"id":1}}]"#);
+    let knobs = |text: &str| read(text.as_bytes(), "k.json", &ps).unwrap().pages[0].knobs.iter().map(|k| (k.param, k.label.clone(), k.tab)).collect::<Vec<_>>();
+    assert_eq!(knobs(&text), [(2, Some("Three".to_owned()), None), (0, None, None)]);
+    // A nested page's are its own, by its place among the tabs.
+    let nested = format!(r#"{{"format":"oscairn.layout","version":2,"screen":{{"mode":"full","min":{{"width":1,"height":1}}}},"pages":[{{"id":"p","pages":[{{"id":"a",{LABEL}}},{{"id":"b",{LABEL},"knobs":[{{"parameter":{{"id":2}}}}]}}]}}]}}"#);
+    assert_eq!(knobs(&nested), [(1, None, Some(1))]);
+    let most = page(2, LABEL, &format!("[{}]", vec![r#"{"parameter":{"id":1}}"#; 64].join(",")));
+    assert_eq!(check(most.as_bytes(), "k.json", &ps), Ok(()));
+}
+
+#[test]
+fn a_pages_screen_knobs_are_refused_in_words() {
+    let ps = params(3);
+    let one = r#"[{"parameter":{"id":1}}]"#;
+    for (text, want) in [
+        (page(1, LABEL, one), "k.json/pages/0/knobs needs format version 2"),
+        (page(2, &format!(r#""pages":[{{"id":"q",{LABEL}}}]"#), one), "k.json/pages/0/knobs belongs on a page of elements"),
+        (page(2, LABEL, "5"), "k.json/pages/0/knobs is not an array"),
+        (page(2, LABEL, "[]"), "k.json/pages/0/knobs needs 1 to 64 knobs"),
+        (page(2, LABEL, &format!("[{}]", vec![r#"{"parameter":{"id":1}}"#; 65].join(","))), "k.json/pages/0/knobs needs 1 to 64 knobs"),
+        (page(2, LABEL, "[1]"), "k.json/pages/0/knobs/0 is not an object"),
+        (page(2, LABEL, r#"[{"parameter":{"id":1},"at":1}]"#), "k.json/pages/0/knobs/0/at is a field the format does not define"),
+        (page(2, LABEL, r#"[{"label":"x"}]"#), "k.json/pages/0/knobs/0/parameter parameter reference is not an object"),
+        (page(2, LABEL, r#"[{"parameter":{"id":1}},{"parameter":{"id":999}}]"#), "k.json/pages/0/knobs/1/parameter resolves to no parameter with id 999"),
+        (page(2, LABEL, r#"[{"parameter":{"id":1},"label":1}]"#), "k.json/pages/0/knobs/0 \"label\" is not a string"),
+    ] {
+        assert_eq!(refused(&text, &ps), want, "{text}");
+    }
+}

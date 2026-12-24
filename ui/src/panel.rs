@@ -472,6 +472,11 @@ impl Screen {
         outcome
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        self.b.knobs()
+    }
+
     pub fn act(&mut self, action: Action) -> Outcome {
         let nav = self.b.nav(action);
         self.handle(nav)

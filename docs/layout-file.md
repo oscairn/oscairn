@@ -112,7 +112,21 @@ element's `source` are paths within the plugin's package.
 ```
 
 `id` and `title` name the page for the host (a page is a tab: one page shows at a time); `elements`
-is the page's contents. A page has no other field: a visibility rule belongs on an element.
+is the page's contents. A page has one other field, `knobs`: a visibility rule belongs on an element.
+
+`knobs` (optional, version 2, on a page of `elements`) says what the device's screen knobs play while the page shows,
+first to last: one to 64 entries, each a `parameter` and an optional `label` that names it on the bar of what the knobs do
+in place of the parameter's name.
+
+```json
+{ "id": "filter", "title": "Filter", "elements": [ /* ... */ ], "knobs": [
+  { "parameter": { "module": "Filter", "field": "cutoff", "index": 0 }, "label": "Bright" },
+  { "parameter": { "module": "Filter", "field": "resonance", "index": 0 } } ] }
+```
+
+The list is the whole of it: a knob past its end plays nothing and is blank, and neither a `detail` nor a widget's own
+`knobs` changes it. Without it the knobs play the page's parameters: the chosen `detail`'s and a widget's mapping first, then
+the rest by priority.
 
 In a version 2 file (RFC 0051; a version 1 file has pages of elements only, and still reads) a
 page may hold `pages` in place of `elements`: a second level, the page's tabs, and those may hold
@@ -395,6 +409,8 @@ the JSON path and the problem, when:
   `height` below one;
 - `pages` is empty or missing or holds more than 16 pages, a page has no `elements`, a page has both
   `elements` and `pages`, or a page of the third level has `pages` (a fourth level);
+- a page's `knobs` is in a version 1 file or on a page of `pages`, is not a list of 1 to 64 entries, or an entry has a field
+  other than `parameter` and `label`, a `label` that is not a string of at most 256 bytes, or a `parameter` that resolves to none;
 - `tabs` has a field other than `levels`, a level has a field other than `placement`, a `placement` is
   not `top`, `bottom`, `left`, `right` or `host`, or `levels` has more than three entries or more than
   the file's pages have levels;

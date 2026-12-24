@@ -1438,6 +1438,13 @@ impl Screen {
         self.show();
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        let [list, info] = self.b.knobs();
+        // The right knob is the list's, but for the open detail panel's; the left one the sidebar's where it shows.
+        [if self.side_visible() { "↕" } else { list }, if self.info_on { info } else { list }]
+    }
+
     pub fn act(&mut self, action: Action) -> Outcome {
         if let (Some(at), true) = (self.tab_at, self.tabs_visible()) {
             return self.act_head(action, at);

@@ -981,6 +981,11 @@ impl Screen {
         self.bar.at == Some(0)
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        if self.panel_open() { ["↕"; 2] } else { ["↔", if self.setlist.is_some() { "↕" } else { "" }] }
+    }
+
     /// A navigation action; Back for Cancel with no cursor.
     pub fn act(&mut self, action: Action) -> Outcome {
         if self.panel_act(action) {

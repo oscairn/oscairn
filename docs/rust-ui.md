@@ -876,14 +876,17 @@ border cursor. The screens end where it begins (the shell's `content-bottom` and
 it hides no footer: along the foot it is one compact line of its type (`Theme.footer(true)`), down the
 right edge a touch target wide.
 
-Each screen fills it: the Library, the Settings lists, the Setlist and the Controls show the up and
-down arrows above the knobs that scroll their lists and nothing above the unused ones; a parameter
-page (the generated editor) names the parameter each knob would change and the value it has now,
-live; a screen with nothing for the knobs to do leaves every knob blank (never a dash). The bar is
-drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
+The panel maps give the first screen knob the left pane and the last one the right (E1 and E6 on the FANTOM-07), and the rest
+none, so where the knobs navigate the bar names those two (`moving_knobs` in `shell.rs`, each screen's `knobs`): `↕` over
+rows, `↔` along them, "Value" while a value is being changed, "Info" for a panel beside the list that is longer than its view,
+and nothing where the knob moves nothing. A window over the screen has its own (the tempo popup "Tempo" and "Fine", the text
+entry "Keys" and "Caret", the piano "Octave" and "Keys"). A parameter page and Play's knob row name what each knob plays and
+the value it has now, live; on the generated list the first and the last move the cursor and change its row instead. A layout
+file may name its page's knobs itself (`knobs`, [layout files](layout-file.md#pages)). A knob with nothing to do is blank,
+never a dash. The bar is drawn from the theme (its surface, rule, muted ink and small type), one style everywhere.
 
-Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements,
-the labels per screen at both placements, and a parameter page's name and live value).
+Tests: `src/tests/knobbar.rs` (the profile's count and edge, the bar's rectangle at both placements, the labels per screen and
+window at both placements, a parameter page's name and live value, a layout file's own knobs).
 
 ## Library
 

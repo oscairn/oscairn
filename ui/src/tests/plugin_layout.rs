@@ -34,7 +34,7 @@ fn param(id: u32, name: &str, module: &str, field: &str, index: u64, max: f64, s
     json!({"id": id, "name": name, "module": module, "field": field, "index": index, "minimum": 0.0, "maximum": max, "defaultValue": 0.0, "stepped": stepped, "flags": 0, "widget": "auto", "priority": 0, "group": 0})
 }
 
-fn list() -> serde_json::Value {
+pub(super) fn list() -> serde_json::Value {
     json!({"parameters": [
         param(1, "Volume", "Master", "", 0, 1., false),
         param(2, "Output", "Out", "", 0, 1., true),

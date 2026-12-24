@@ -1298,6 +1298,9 @@ impl Screen {
         if self.params.is_empty() {
             return Vec::new();
         }
+        if let Some(knobs) = self.page_knobs() {
+            return knobs.iter().map(|k| k.param).collect();
+        }
         // A button is pressed, not turned: no knob plays it.
         // A selection is the host's own (no screen knob plays it: the engine does not know it).
         let mut shown: Vec<usize> = self.laid.tiles.iter().filter(|t| !matches!(t.control, Control::Button | Control::Learn) && t.param < self.own).map(|t| t.param).collect();
@@ -1341,16 +1344,26 @@ impl Screen {
         shown
     }
 
+    /// The knobs the layout file names for the page shown itself (its `knobs`); None: the page's order.
+    fn page_knobs(&self) -> Option<Vec<&crate::plugin_layout::Knob>> {
+        let (l, e) = (&self.layouts[self.picked?], self.entries.get(self.entry)?);
+        let knobs: Vec<_> = l.pages.get(e.page)?.knobs.iter().filter(|k| k.tab == e.tab).collect();
+        (self.search.is_empty() && !knobs.is_empty()).then_some(knobs)
+    }
+
     /// What the bar of the screen's knobs says (issue #473): the name and the live value of the parameter
     /// each knob would change, in the order the knobs play them, and nothing for a knob with none.
     pub fn knob_labels(&self, count: usize) -> Vec<String> {
+        let own = self.page_knobs().unwrap_or_default();
         self.shown_params()
             .into_iter()
             .take(count)
-            .map(|i| {
+            .enumerate()
+            .map(|(k, i)| {
                 let p = &self.params[i];
+                let name = own.get(k).and_then(|o| o.label.as_ref()).unwrap_or(&p.name);
                 let value = self.value_text(p);
-                if value.is_empty() { p.name.clone() } else { format!("{} {}", p.name, value) }
+                if value.is_empty() { name.clone() } else { format!("{name} {value}") }
             })
             .chain(std::iter::repeat(String::new()))
             .take(count)
@@ -2588,6 +2601,17 @@ impl Screen {
             Strip::Subs => self.go_sub(i),
         }
         self.go(At::Bar(Stop::Row(row), i));
+    }
+
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        match self.edit {
+            _ if self.laid.tiles.is_empty() => [""; 2],
+            Edit::Value(..) | Edit::Learn(_) => ["Value"; 2],
+            Edit::List(_) => ["↕"; 2],
+            Edit::None if self.strip.is_some() || !self.lists() => ["↔", "↕"],
+            Edit::None => ["↕", "Value"],
+        }
     }
 
     pub fn act(&mut self, action: Action) -> Outcome {

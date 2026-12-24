@@ -503,6 +503,13 @@ impl Row {
             .collect()
     }
 
+    /// What each of the screen's knobs plays, its name and value; nothing for one that plays nothing (issue #473).
+    pub fn knob_labels(&self, count: usize, parts: &[Part], scene: u64) -> Vec<String> {
+        let mut labels: Vec<String> = self.slots.iter().take(count).map(|s| if s.target == Target::None { String::new() } else { format!("{} {}", s.label.rsplit(": ").next().unwrap_or(&s.label), self.standing(s.target, parts, scene).1).trim_end().into() }).collect();
+        labels.resize(count, String::new());
+        labels
+    }
+
     /// The bank's name above the row.
     pub fn bank(&self) -> String {
         self.slots.iter().map(|s| s.bank.as_str()).find(|b| !b.is_empty()).map(String::from).unwrap_or_else(|| "Knobs".into())

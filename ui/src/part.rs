@@ -1053,6 +1053,18 @@ impl Screen {
         self.asking = false;
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        let list = if self.items().is_empty() {
+            ""
+        } else if self.editing && self.menu.is_none() {
+            "Value"
+        } else {
+            "↕"
+        };
+        [list, if self.info_cursor.count > self.info_cursor.per_page { "Info" } else { "" }]
+    }
+
     /// A navigation action. Any pane moves the one list: its cursor, or the value being changed.
     /// Keys: Up and Down move the cursor, Left and Right change a value, Home and End the first and
     /// last, Page Up and Down a view, Return confirms, Escape cancels.

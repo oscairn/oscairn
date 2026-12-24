@@ -93,6 +93,16 @@ pub struct LayoutPage {
     /// The `widget` elements (format version 2, RFC 0051), each with the fallback drawn in its place until it is ready,
     /// or for good where it cannot be.
     pub widgets: Vec<Widget>,
+    /// What the screen knobs play, first to last, where the file says it itself (`knobs`, #473).
+    pub knobs: Vec<Knob>,
+}
+
+/// An entry of a page's `knobs`: the parameter, its own `label`, and the nested page it is on as an item's `tab`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Knob {
+    pub param: usize,
+    pub label: Option<String>,
+    pub tab: Option<usize>,
 }
 
 /// A `widget` element.
@@ -1050,10 +1060,13 @@ fn pages_of(pages: Option<&Value>, file: &str, path: &str, level: usize, depth: 
         if !matches!(page, Value::Object(_)) {
             return Err(problem(file, &here, "is not a page object"));
         }
-        only_keys(page, &["id", "title", "elements", "pages"], file, &here)?;
+        only_keys(page, &["id", "title", "elements", "pages", "knobs"], file, &here)?;
         let (kids, elements) = (page.member("pages"), page.member("elements"));
         if kids.is_some() && elements.is_some() {
             return Err(problem(file, &here, "has both \"elements\" and \"pages\""));
+        }
+        if let Some(knobs) = page.member("knobs") {
+            page_knobs(knobs, file, &format!("{here}/knobs"), kids.is_some(), ps, nesting)?;
         }
         if kids.is_some() {
             if !nesting {
@@ -1068,6 +1081,33 @@ fn pages_of(pages: Option<&Value>, file: &str, path: &str, level: usize, depth: 
         let Some(elements @ Value::Array(_)) = elements else { return Err(problem(file, &format!("{here}/elements"), "is missing")) };
         let mut walk = Walk { two: nesting, file, ps, tables: vec![], grid, details: HashMap::new(), pickers };
         walk.elements(elements, &format!("{here}/elements"), None)?;
+    }
+    Ok(())
+}
+
+/// A page's `knobs`: what the screen knobs play while it shows, one to 64 (as `controllers.view` takes) parameters.
+fn page_knobs(knobs: &Value, file: &str, path: &str, parent: bool, ps: &[Param], two: bool) -> Check {
+    if !two {
+        return Err(problem(file, path, "needs format version 2"));
+    }
+    if parent {
+        return Err(problem(file, path, "belongs on a page of elements"));
+    }
+    let Value::Array(list) = knobs else { return Err(problem(file, path, "is not an array")) };
+    if list.is_empty() || list.len() > 64 {
+        return Err(problem(file, path, "needs 1 to 64 knobs"));
+    }
+    for (n, knob) in list.iter().enumerate() {
+        let here = format!("{path}/{n}");
+        if !matches!(knob, Value::Object(_)) {
+            return Err(problem(file, &here, "is not an object"));
+        }
+        only_keys(knob, &["parameter", "label"], file, &here)?;
+        let at = format!("{here}/parameter");
+        resolve(&reference(knob.member("parameter"), file, &at)?, None, file, &at, ps)?;
+        if knob.member("label").is_some() {
+            string_member(knob, "label", file, &here)?;
+        }
     }
     Ok(())
 }
@@ -1220,7 +1260,7 @@ impl Drawn<'_> {
     fn page(&mut self, page: &Value, grid: Grid) -> Check<LayoutPage> {
         let title = |p: &Value| text_of(p, "title").unwrap_or_default().to_owned();
 
-        let mut out = LayoutPage { title: title(page), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![] };
+        let mut out = LayoutPage { title: title(page), labels: vec![], items: vec![], tabs: vec![], groups: vec![], widgets: vec![], knobs: vec![] };
         let Some(second) = nested(page) else {
             self.leaf(page, None, &mut out, grid)?;
             return Ok(out);
@@ -1251,6 +1291,11 @@ impl Drawn<'_> {
 
     /// A page of elements drawn into `out`, its items and placed headings on its nested page `tab`.
     fn leaf(&mut self, page: &Value, tab: Option<usize>, out: &mut LayoutPage, grid: Grid) -> Check {
+        if let Some(Value::Array(knobs)) = page.member("knobs") {
+            for k in knobs {
+                out.knobs.push(Knob { param: self.param(k.member("parameter"), None)?, label: label_of(k), tab });
+            }
+        }
         let (items, labels) = (out.items.len(), out.labels.len());
         let given = match page.member("elements") {
             Some(Value::Array(e)) => e.as_slice(),

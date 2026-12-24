@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The bar of what the device's screen knobs do (issue #473): the profile's `screenKnobs` says how
 //! many knobs the device has beside the screen and which edge the bar sits on, and the screen shown
-//! fills it — the lists' up and down arrows above the knobs that scroll them, a parameter page the
-//! name and the live value each knob would change, and nothing above a knob with nothing to do.
+//! fills it — the first and the last knob say what they move over (the panel maps' panes 0 and 1), a parameter
+//! page and Play's row the name and the live value each knob would change, and nothing above a knob with nothing to do.
 
 use super::*;
+use crate::nav::Action;
 use crate::shell::Screen as S;
 use crate::{KnobEdge, ScreenKnobs};
 
@@ -23,9 +24,12 @@ fn labels(ui: &Shell) -> Vec<String> {
     ui.global::<ScreenKnobs>().get_labels().iter().map(|s| s.to_string()).collect()
 }
 
-/// The arrows the lists show above the knobs that scroll them, and nothing above the rest.
-fn arrows() -> Vec<String> {
-    vec!["↑".into(), "↓".into()]
+/// The first and the last knob's label, with nothing above the rest.
+fn ends(first: &str, last: &str, count: usize) -> Vec<String> {
+    let mut want = blank(count);
+    want[0] = first.into();
+    want[count - 1] = last.into();
+    want
 }
 
 fn blank(count: usize) -> Vec<String> {
@@ -97,78 +101,192 @@ fn the_real_profiles_name_their_screen_knobs() {
     }
 }
 
-// Each screen fills the bar: the Library, the Settings lists, the Setlist and the Controls show the
-// up and down arrows above the knobs that scroll their lists, and nothing above the unused ones; a
-// screen with no list (Home) and a parameter page with nothing to show leave every knob blank. The
-// view sizes are the ones the screens really lay out at this window, not a figure chosen to pass: a
-// list is scrolled when it is longer than the view the screen itself holds.
+/// The bar of the shell at a placement, after it is filled again.
+fn placed(f: &Fixture, count: i32, edge: KnobEdge) -> Vec<String> {
+    let knobs = f.screen.ui.global::<ScreenKnobs>();
+    knobs.set_count(count);
+    knobs.set_edge(edge);
+    shell::knobs_again();
+    labels(&f.screen.ui)
+}
+
+/// `want` at the ends of the bar and nothing between them, at both placements.
+fn says(f: &Fixture, want: [&str; 2], what: &str) {
+    for (count, edge) in [(4, KnobEdge::Right), (6, KnobEdge::Bottom)] {
+        assert_eq!(placed(f, count, edge), ends(want[0], want[1], count as usize), "{what}, {count} knobs");
+    }
+}
+
+fn play(name: &str) -> Fixture {
+    let mut graph = super::play_graph();
+    graph["controls"] = json!([{"id": 20, "name": "Super", "part": 0, "value": 0.5}, {"id": 21, "name": "Swell", "part": 0, "value": 0.25}]);
+    super::bar::play_on_the_shell(name, json!({"id": "p1", "name": "Grand", "unsaved": false}), graph)
+}
+
+// Each screen says what the first and the last knob move over there, and nothing above the others: up and down a list,
+// along and down the rows, the panel beside a list where it is longer than its view, nothing where there is nothing.
 #[test]
 fn each_screen_names_what_its_knobs_do_at_both_placements() {
-    for edge in ["bottom", "right"] {
-        let mut f = shell(&format!("labels-{edge}"), edge);
-        let count = f.screen.ui.global::<ScreenKnobs>().get_count() as usize;
-        let mut want = arrows();
-        want.resize(count, String::new());
-
-        shell::goto(S::Home);
-        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: Home has no screen knobs to name");
-
-        // The Library and the Settings list: rows-view is thousandths of a row, total is rows.
-        for screen in [S::Library, S::Settings] {
-            shell::goto(screen);
-            f.screen.frame(); // the list lays out and holds its real view
-            let view = f.screen.ui.global::<crate::PartState>().get_rows_view() / 1000;
-            let view = view.max(1);
-            f.screen.ui.global::<crate::PartState>().set_total(view + 1);
-            shell::knobs_again();
-            assert_eq!(labels(&f.screen.ui), want, "{edge}: the {screen:?} list is longer than its view");
-            f.screen.ui.global::<crate::PartState>().set_total(view);
-            shell::knobs_again();
-            assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the {screen:?} list fits its view");
-        }
-
-        // The Setlist: count is slots, rows-view thousandths of a row; a grid row holds `columns` slots.
-        shell::goto(S::Setlist);
-        f.screen.frame();
-        let list = f.screen.ui.global::<crate::SetlistState>();
-        let across = if list.get_grid() { list.get_columns().max(1) } else { 1 } as usize;
-        let rows_fit = (list.get_rows_view() / 1000).max(1) as usize;
-        f.screen.ui.global::<crate::SetlistState>().set_count((rows_fit * across + 1) as i32);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), want, "{edge}: the Setlist is longer than its view");
-        f.screen.ui.global::<crate::SetlistState>().set_count((rows_fit * across) as i32);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the Setlist fits its view");
-        // A grid (4 x 3 here) holds `columns` slots a row: twelve fit, a thirteenth scrolls.
-        let list = f.screen.ui.global::<crate::SetlistState>();
-        list.set_grid(true);
-        list.set_columns(4);
-        list.set_rows(3);
-        f.screen.frame();
-        assert_eq!(f.screen.ui.global::<crate::SetlistState>().get_rows_view(), 3000, "{edge}: the grid's view is its three rows");
-        f.screen.ui.global::<crate::SetlistState>().set_count(13);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), want, "{edge}: a grid of 13 is longer than its 12");
-        f.screen.ui.global::<crate::SetlistState>().set_count(12);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: a grid of 12 fits");
-        f.screen.ui.global::<crate::SetlistState>().set_grid(false);
-
-        // The Controls: total is the content's height in pixels, as area-height is.
-        shell::goto(S::Controls);
-        f.screen.frame();
-        let area = f.screen.ui.global::<crate::ControlsState>().get_area_height();
-        f.screen.ui.global::<crate::ControlsState>().set_total(area.ceil() as i32 + 1);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), want, "{edge}: the Controls list is longer than its view");
-        f.screen.ui.global::<crate::ControlsState>().set_total(area.floor() as i32);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: the Controls list fits its view");
-
-        shell::goto(S::Params);
-        shell::knobs_again();
-        assert_eq!(labels(&f.screen.ui), blank(count), "{edge}: no plugin page is open");
+    let f = play("knobbar-screens");
+    for (screen, want) in [
+        (S::Home, ["↔", "↔"]),
+        (S::Setlist, ["↔", ""]), // no setlist is open: only the bar over it moves
+        (S::Part, ["", ""]),     // no part is chosen
+        (S::Chain, ["↕", ""]),
+        (S::Parts, ["↔", "↕"]),
+        (S::Mixer, ["↔", "↕"]),
+        (S::Controls, ["↔", "↕"]),
+        (S::Panel, ["↕", ""]),
+        (S::Routing, ["↔", "↕"]),
+        (S::Library, ["↕", "↕"]),
+        (S::Settings, ["↕", ""]),
+        (S::Recorder, ["", ""]),
+        (S::Params, ["", ""]),
+    ] {
+        shell::goto(screen);
+        says(&f, want, &format!("{screen:?}"));
     }
+}
+
+// The label is what the knob does now: a value being changed is what it turns, and the panel beside a list has the last
+// knob only when it is longer than its view.
+#[test]
+fn a_knobs_label_follows_what_it_does() {
+    let mut f = play("knobbar-follows");
+    shell::goto(S::Mixer);
+    f.screen.frame();
+    shell::act(Action::Move { pane: Some(0), by: 1 });
+    says(&f, ["↔", "↕"], "the cursor on a strip");
+    shell::act(Action::Confirm(None));
+    says(&f, ["Value", ""], "its level being changed");
+
+    let mut b = crate::browser::Browser::detached();
+    assert_eq!(b.knobs(), ["", ""], "an empty list");
+    b.info_cursor = crate::nav::Cursor::new(5, 5);
+    assert_eq!(b.knobs()[1], "", "the panel fits");
+    b.info_cursor = crate::nav::Cursor::new(6, 5);
+    assert_eq!(b.knobs()[1], "Info", "the panel is longer than its view");
+    b.editing = true;
+    assert_eq!(b.knobs()[0], "Value");
+}
+
+// The top bar's cursor takes both knobs along it, whatever the screen.
+#[test]
+fn the_top_bars_cursor_names_both_knobs() {
+    let f = play("knobbar-bar");
+    shell::goto(S::Parts);
+    says(&f, ["↔", "↕"], "the rows");
+    shell::key("\t");
+    says(&f, ["↔", "↔"], "the top bar");
+}
+
+// Play's row names what each knob plays with its value, a knob that plays nothing blank; a window opened over it says what
+// the first and the last do in it, and the engine is told they navigate, while the others play on.
+#[test]
+fn plays_row_names_its_knobs_and_a_window_over_it_its_own() {
+    let f = play("knobbar-play");
+    let row = ["Super 50%", "Swell 25%", "", "", "", ""];
+    assert_eq!(placed(&f, 6, KnobEdge::Bottom), row);
+    assert_eq!(placed(&f, 4, KnobEdge::Right), row[..4]);
+    shell::set_text_on_screen(false);
+    let (ui, back) = (&f.screen.ui, || shell::act(Action::Cancel(None)));
+    let over = |first: &str, last: &str| {
+        assert_eq!(placed(&f, 6, KnobEdge::Bottom), [first, "Swell 25%", "", "", "", last]);
+        assert_eq!(placed(&f, 4, KnobEdge::Right), [first, "Swell 25%", "", last]);
+    };
+    ui.global::<Bar>().invoke_more_tapped();
+    over("↕", "↕");
+    back();
+    shell::ask("Delete Grand?", "", &["Delete", "Cancel"]);
+    over("↕", "↕");
+    back();
+    ui.global::<Bar>().invoke_tempo_tapped();
+    over("Tempo", "Fine");
+    back();
+    ui.global::<Bar>().invoke_apps_tapped();
+    over("↕", "↔");
+    back();
+    shell::prompt("Rename Grand", "Grand");
+    over("Keys", "Caret");
+    back();
+    assert_eq!(placed(&f, 6, KnobEdge::Bottom), row, "all closed: the row again");
+}
+
+// The on-screen piano has the octave on the first knob and its keys on the last.
+#[test]
+fn the_piano_names_its_knobs() {
+    let f = play("knobbar-piano");
+    shell::goto(S::Parts);
+    shell::open_piano("");
+    says(&f, ["Octave", "Keys"], "the piano");
+}
+
+// The generated list on the shell: the first knob moves down its rows and the last changes the row's value; the ones
+// between play the parameters in their places. A row's value being changed takes both.
+#[test]
+fn the_generated_list_keeps_its_ends_for_the_rows() {
+    let mut f = play("knobbar-list");
+    shell::with_app(0, |a| {
+        a.on_params(|p| {
+            p.open(1, "Test");
+            p.reply(crate::params::Request::List, Ok(super::pages::param_list()));
+            p.reply(crate::params::Request::Values, Ok(json!({"values": [{"param": 1, "value": 0.25}]})));
+        })
+    });
+    shell::goto(S::Params);
+    f.screen.frame();
+    let all = placed(&f, 6, KnobEdge::Bottom);
+    assert_eq!((all[0].as_str(), all[5].as_str()), ("↕", "Value"));
+    assert!(all[1].starts_with("Cutoff"), "the second knob plays the second parameter: {all:?}");
+    let four = placed(&f, 4, KnobEdge::Right);
+    assert_eq!((four[0].as_str(), &four[1], four[3].as_str()), ("↕", &all[1], "Value"));
+}
+
+// A layout file names the page's knobs itself: those and no others, in its order, by its labels; a page without its own
+// has the page's parameters, and so does a search.
+#[test]
+fn a_layout_file_names_its_pages_knobs() {
+    let mut s = Screen::new();
+    let mut file: serde_json::Value = serde_json::from_str(&super::plugin_layout::full()).unwrap();
+    file["version"] = json!(2);
+    let of = |module: &str, field: &str, index: u32| json!({"module": module, "field": field, "index": index});
+    file["pages"][0]["knobs"] = json!([{"parameter": of("OP2", "ratio", 2), "label": "Bright"}, {"parameter": of("Master", "", 0)}]);
+    let mut p = super::plugin_layout::open(&mut s, vec![file.to_string()]);
+    assert_eq!(p.knob_labels(4), ["Bright", "Volume", "", ""], "the file's label, else the parameter's name, and nothing past the list");
+    let played = |p: &mut crate::params::Screen| -> Vec<serde_json::Value> {
+        let view = std::mem::take(&mut p.out).into_iter().rfind(|o| o.1 == "controllers.view").expect("the page is published");
+        view.2["screen"]["params"].as_array().unwrap().clone()
+    };
+    p.act(Action::Page(1));
+    assert_eq!(played(&mut p).len(), 4, "the next page has its own four");
+    assert!(p.knob_labels(4).iter().all(|l| !l.is_empty() && !l.starts_with("Bright")));
+    p.act(Action::Page(-1));
+    assert_eq!(played(&mut p).len(), 2, "the engine plays the two the file names");
+    p.entered("ratio");
+    assert!(p.knob_labels(1)[0].starts_with("Ratio"), "a search has its own: {:?}", p.knob_labels(4));
+}
+
+// A nested page has the knobs its own page names, not its neighbor's.
+#[test]
+fn a_nested_page_has_its_own_knobs() {
+    let mut s = Screen::new();
+    let leaf = |id: u32, label: &str| json!({"id": label, "title": label, "elements": [{"element": "knob", "parameter": {"id": id}}], "knobs": [{"parameter": {"id": id}, "label": label}]});
+    let file = json!({"format": "oscairn.layout", "version": 2, "screen": {"mode": "full", "min": {"width": 300, "height": 200}}, "pages": [{"id": "p", "title": "P", "pages": [leaf(1, "One"), leaf(3, "Three")]}]});
+    let mut p = super::plugin_layout::open(&mut s, vec![file.to_string()]);
+    assert_eq!(p.knob_labels(2), ["One", ""]);
+    p.act(Action::Page(1));
+    assert_eq!(p.knob_labels(2), ["Three", ""]);
+}
+
+// Part Edit's column has both knobs along its tiles while it has the cursor.
+#[test]
+fn part_edits_column_names_both_knobs() {
+    let f = play("knobbar-edit");
+    shell::act(Action::Move { pane: Some(1), by: 1 });
+    shell::act(Action::Confirm(Some(1))); // the part opens, the cursor in its page
+    shell::act(Action::Cancel(None));
+    assert!(f.screen.ui.global::<crate::EditState>().get_column_focus());
+    says(&f, ["↕", "↕"], "the column");
 }
 
 // A parameter page names the parameter each knob would change, with the value it has now.
@@ -216,19 +334,48 @@ fn pictures_of_the_bar_at_the_fantom_size() {
     for edge in ["bottom", "right"] {
         let mut f = shell(&format!("pic-{edge}"), edge);
 
-        // The Library: the list is longer than its view, so the first two knobs name the arrows.
+        // The Library: the first knob the sidebar, the last the list.
         shell::goto(S::Library);
-        f.screen.frame();
-        let view = (f.screen.ui.global::<crate::PartState>().get_rows_view() / 1000).max(1);
-        f.screen.ui.global::<crate::PartState>().set_total(view + 1);
-        shell::knobs_again();
         f.screen.frame();
         png(&f.screen, &format!("knobbar-library-{edge}"));
 
-        // A plugin page: the generated editor, the bar naming what its knobs would change.
-        let mut p = super::plugin_layout::open(&mut f.screen, vec![super::plugin_layout::full()]);
-        p.shown();
+        // A plugin page from its layout file: what each knob would change.
+        shell::with_app(0, |a| {
+            a.on_params(|p| {
+                p.open(2, "FM");
+                p.set_layouts(vec![super::plugin_layout::full()]);
+                p.reply(crate::params::Request::List, Ok(super::plugin_layout::list()));
+                p.reply(crate::params::Request::Values, Ok(json!({"values": [{"node": 2, "param": 2, "value": 1.0}]})));
+            })
+        });
+        shell::goto(S::Params);
+        for _ in 0..3 {
+            f.screen.frame();
+        }
+        shell::knobs_again();
+        assert!(labels(&f.screen.ui)[0].starts_with("Volume"), "{edge}: {:?}", labels(&f.screen.ui));
         f.screen.frame();
         png(&f.screen, &format!("knobbar-plugin-{edge}"));
     }
+}
+
+// The FANTOM-07 at its scale: Play's row, the tempo popup over it and the Library, in target/screens as knobbar-fantom-*.png.
+#[test]
+fn pictures_of_the_bar_at_the_fantoms_scale() {
+    let mut f = play("knobbar-pictures");
+    super::app_theme(&f.screen);
+    f.screen.set_scale(1.55);
+    let ui = f.screen.ui.clone_strong();
+    let mut picture = |name: &str| {
+        for _ in 0..3 {
+            f.screen.frame();
+        }
+        png(&f.screen, &format!("knobbar-fantom-{name}"));
+    };
+    picture("play");
+    ui.global::<Bar>().invoke_tempo_tapped();
+    picture("tempo");
+    shell::act(Action::Cancel(None));
+    shell::goto(S::Library);
+    picture("library");
 }

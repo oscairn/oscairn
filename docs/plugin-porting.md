@@ -916,13 +916,15 @@ editor draws, with a calm line that the plugin's own layout needs a larger displ
 shows, under a heading of its own (its `label`, else the table's name, the row and "detail"), the
 controls of the table row that is selected: the selection follows the cursor (the dial or the arrow
 keys) onto a tile of a table row, and a `visible` rule by `table` and `rows` shows a control only
-for those rows; the device's screen knobs play the selected row and its detail first. A `view`
+for those rows; the device's screen knobs play the selected row and its detail first, unless the page
+names them itself: `knobs`, a list of parameters each with an optional `label`
+([layout files](layout-file.md#pages)). A `view`
 adds the parameters of its family (`fm`, `envelope`, `keymap`) to the page, which the generated
 editor's rich view then draws (a plugin without any is refused as unreadable; `waveform` is not
 drawn). The top bar's "Generated editor" toggle switches a plugin with a layout to the generated
 editor and back, for the time the screen is open (not yet remembered per device). Not yet drawn
-(#430): `image`, `logo`, `palette` (a widget gets it), a detail's elements that are not controls, and layout-assigned
-screen knobs beyond that order. A plain parameter is referenced as its module with `field` `""` and
+(#430): `image`, `logo`, `palette` (a widget gets it), and a detail's elements that are not
+controls. A plain parameter is referenced as its module with `field` `""` and
 `index` 0; where two plain parameters share a module that is ambiguous and the install check refuses
 it, so name one by its CLAP parameter id instead (`{ "id": 42 }`). On a layout page and on the
 generated editor alike, a parameter a physical slider, knob or wheel plays but has not picked up
@@ -1313,7 +1315,7 @@ stepped, hidden and read-only flags. How the editors use them:
   four by priority (or in your order, without hints) are what a pedal-sized device reaches
   first;
 - a device's screen knobs follow the editor page shown, taking its first parameters by
-  priority;
+  priority, and the bar along the screen names each with its value, so keep the first words of a name telling;
 - an envelope's parameters (described, or recognized by name below), and an LFO's or
   filter's recognized by name, are linked into one group of tiles, as a hint's group would;
 - an envelope and a key or velocity map are drawn from a plugin's

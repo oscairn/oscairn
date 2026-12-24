@@ -1370,6 +1370,11 @@ impl Screen {
         }
     }
 
+    /// What the screen's first and last knobs do here (issue #473).
+    pub fn knobs(&self) -> [&'static str; 2] {
+        if self.editing { ["Value", ""] } else { ["↔", "↕"] }
+    }
+
     /// A navigation action. The dial and the keys' up and down go through the page, the left knob
     /// and the keys' left and right along a row, the right knob down the rows.
     pub fn act(&mut self, action: Action) -> Outcome {

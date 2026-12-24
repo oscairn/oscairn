@@ -769,6 +769,9 @@
           "items": {
             "$ref": "#/$defs/page2"
           }
+        },
+        "knobs": {
+          "$ref": "#/$defs/knobs"
         }
       },
       "oneOf": [
@@ -780,7 +783,10 @@
         {
           "required": [
             "pages"
-          ]
+          ],
+          "properties": {
+            "knobs": false
+          }
         }
       ]
     },
@@ -809,6 +815,9 @@
           "items": {
             "$ref": "#/$defs/page3"
           }
+        },
+        "knobs": {
+          "$ref": "#/$defs/knobs"
         }
       },
       "oneOf": [
@@ -820,7 +829,10 @@
         {
           "required": [
             "pages"
-          ]
+          ],
+          "properties": {
+            "knobs": false
+          }
         }
       ]
     },
@@ -841,11 +853,35 @@
           "items": {
             "$ref": "#/$defs/element"
           }
+        },
+        "knobs": {
+          "$ref": "#/$defs/knobs"
         }
       },
       "required": [
         "elements"
       ]
+    },
+    "knobs": {
+      "description": "What the screen knobs play while the page shows, first to last (#473).",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "parameter"
+        ],
+        "properties": {
+          "parameter": {
+            "$ref": "#/$defs/parameter"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      }
     },
     "fallback": {
       "description": "What a widget draws in its place where it cannot be drawn: one control, label or view.",
@@ -897,7 +933,8 @@
           "items": {
             "$ref": "#/$defs/element1"
           }
-        }
+        },
+        "knobs": false
       }
     }
   }

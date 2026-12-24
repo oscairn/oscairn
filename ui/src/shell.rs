@@ -438,18 +438,6 @@ pub(crate) fn later(f: impl Fn(&mut App) + 'static) -> impl FnMut() {
     move || with_app(id, &f)
 }
 
-/// The labels of a screen whose list scrolls: the up and down arrows above the first two knobs, and
-/// nothing above the rest, when the list is longer than its view; nothing at all when it fits.
-fn scroll_knobs(long: bool, count: usize) -> Vec<String> {
-    let mut labels = vec![String::new(); count];
-    if long {
-        for (i, arrow) in ["↑", "↓"].into_iter().enumerate().take(count) {
-            labels[i] = arrow.into();
-        }
-    }
-    labels
-}
-
 /// The Performance app's screens, which carry the top bar's actions (undo, redo, save).
 fn has_actions(screen: Screen) -> bool {
     matches!(screen, Screen::Play | Screen::Part | Screen::Parts | Screen::Mixer | Screen::Controls | Screen::Routing | Screen::Chain | Screen::Sounds | Screen::Params | Screen::Scene | Screen::Panel)
@@ -1692,35 +1680,70 @@ impl App {
         }
     }
 
-    /// The bar of what the screen's knobs do (issue #473): what the screen shown gives each of the
-    /// device's screen knobs, written only when it changed. A screen with no list and no parameters
-    /// leaves every knob blank; a knob with nothing to do is blank, never a dash.
+    /// What the screen's first and last knobs move while they navigate (issue #473): the panel maps give the first
+    /// pane 0 and the last pane 1. In the order `act` hands them on: the window open over the screen, the top bar, the screen.
+    fn moving_knobs(&self) -> [&'static str; 2] {
+        if self.keyboard.is_some() {
+            return ["Keys", "Caret"];
+        }
+        if self.piano.is_some() {
+            return ["Octave", "Keys"];
+        }
+        if self.question.is_some() || self.menu.is_some() {
+            return ["↕"; 2];
+        }
+        if self.tempo.is_some() {
+            return crate::tempo::Popup::knobs();
+        }
+        if self.switcher.is_some() {
+            return ["↕", "↔"];
+        }
+        if self.bar_at.is_some() {
+            return ["↔"; 2];
+        }
+        if matches!(self.screen, Screen::Part | Screen::Params) && self.edit.has_focus() {
+            return ["↕"; 2];
+        }
+        match self.screen {
+            Screen::Home => ["↔"; 2],
+            Screen::Play => ["Scenes", "Parts"],
+            Screen::Setlist => self.setlist.knobs(),
+            Screen::Part => self.part.knobs(),
+            Screen::Chain => self.chain.knobs(),
+            Screen::Sounds => self.sounds.knobs(),
+            Screen::Params => self.params.knobs(),
+            Screen::Scene => self.scene.knobs(),
+            Screen::Parts => self.parts.knobs(),
+            Screen::Mixer => self.mixer.knobs(),
+            Screen::Controls => self.controls.knobs(),
+            Screen::Panel => self.panel.knobs(),
+            Screen::Routing => self.routing.knobs(),
+            Screen::Library => self.library.knobs(),
+            Screen::Settings => self.settings.knobs(),
+            Screen::Recorder => self.recorder.knobs(),
+        }
+    }
+
+    /// The bar of what the screen's knobs do (issue #473), written only when it changed: a parameter page and Play's
+    /// row name what each knob plays; where they navigate, the first and the last say what they move. A knob with
+    /// nothing to do is blank, never a dash.
     fn show_knobs(&mut self) {
         let Some(ui) = self.ui() else { return };
         let count = ui.global::<crate::ScreenKnobs>().get_count().max(0) as usize;
-        let want: Vec<String> = match self.screen {
-            // The lists: the up and down arrows above the knobs that scroll them, nothing above the rest.
-            Screen::Library | Screen::Settings => {
-                let list = ui.global::<crate::PartState>();
-                scroll_knobs(list.get_total() * 1000 > list.get_rows_view(), count)
-            }
-            Screen::Setlist => {
-                // SetlistState.count is slots, rows-view thousandths of a row: compare rows, a grid row
-                // holding `columns` slots (setlist.slint's own `long`).
-                let list = ui.global::<crate::SetlistState>();
-                let across = if list.get_grid() { list.get_columns().max(1) } else { 1 };
-                let rows = (list.get_count().max(0) as usize).div_ceil(across as usize);
-                scroll_knobs(rows as i32 * 1000 > list.get_rows_view(), count)
-            }
-            Screen::Controls => {
-                // ControlsState.total is the content's height in pixels, as area-height is: the list is
-                // longer than the view when the content is taller than the area (controls.slint's own `long`).
-                let list = ui.global::<crate::ControlsState>();
-                scroll_knobs(list.get_total() as f32 > list.get_area_height(), count)
-            }
-            Screen::Params => self.params.knob_labels(count),
+        let mut want = match self.screen {
+            Screen::Params if !self.params.is_local() => self.params.knob_labels(count),
+            Screen::Play if self.play.plays_row() => self.play.knob_labels(count),
             _ => vec![String::new(); count],
         };
+        if self.wants_lists() {
+            let [first, last] = self.moving_knobs();
+            if let Some(l) = want.last_mut() {
+                *l = last.into();
+            }
+            if let Some(f) = want.first_mut() {
+                *f = first.into();
+            }
+        }
         if self.knobs.row_count() == want.len() && (0..want.len()).all(|i| self.knobs.row_data(i).as_ref() == Some(&want[i].as_str().into())) {
             return;
         }

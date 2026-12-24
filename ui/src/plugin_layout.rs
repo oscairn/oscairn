@@ -7,7 +7,7 @@
 
 use crate::grid::Param;
 use crate::tabs::{Model, Page, Placed};
-pub use oscairn_layout::{pick, Layout, Picker, Place, Selection, Widget};
+pub use oscairn_layout::{pick, Knob, Layout, Picker, Place, Selection, Widget};
 
 /// The layout files beside a plugin's build: `*.json` in `Layouts/<id>/` when the bundle has a folder for the plugin's
 /// id, else in `Layouts/`, in the build folder or in the folder holding a build file (docs/layout-file.md "Where the

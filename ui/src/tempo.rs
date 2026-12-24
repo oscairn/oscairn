@@ -306,6 +306,11 @@ impl Popup {
         self.show();
         Outcome::Stay
     }
+
+    /// What the screen's first and last knobs do in it (issue #473): the tempo, and its tenths.
+    pub fn knobs() -> [&'static str; 2] {
+        ["Tempo", "Fine"]
+    }
 }
 
 #[cfg(test)]

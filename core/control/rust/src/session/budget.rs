@@ -1295,6 +1295,12 @@ impl Session {
         }
     }
 
+    /// `Session::saveMeasurementsNow`: the figures to the data folder now, not at the next 30 seconds or the end.
+    pub fn save_measurements_now(&mut self) {
+        self.budget.measurements_changed = true;
+        self.save_measurements();
+    }
+
     /// `Session::saveMeasurements`.
     pub(super) fn save_measurements(&mut self) {
         if !self.budget.measurements_changed {

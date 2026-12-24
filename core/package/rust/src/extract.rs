@@ -144,6 +144,7 @@ fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
         if !(0xd800..=0xdfff).contains(&c) {
             utf8(&mut out, c);
         }
+        i += 2;
     }
     out
 }
@@ -549,4 +550,21 @@ fn sha256_file(f: &mut File_, offset: u64, length: u64) -> Result<String, String
         left -= n as u64;
     }
     Ok(crate::hex(&hash.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf16;
+
+    #[test]
+    fn utf16_tags_are_read_to_their_end() {
+        let bytes = |text: &str, big: bool| -> Vec<u8> { text.encode_utf16().flat_map(|u| if big { u.to_be_bytes() } else { u.to_le_bytes() }).collect() };
+        for text in ["Hi", "Señor 音", "a\u{1F3B9}b"] {
+            for big in [false, true] {
+                assert_eq!(utf16(&bytes(text, big), big), text.as_bytes(), "{text}");
+            }
+        }
+        assert_eq!(utf16(&bytes("Hi\0rest", false), false), b"Hi");
+        assert_eq!(utf16(&[b'a', 0, 0x3c, 0xd8, b'b', 0, b'c'], false), b"ab", "a lone surrogate and an odd byte are skipped");
+    }
 }

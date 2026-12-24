@@ -22,6 +22,10 @@ const MEMORY: &str = "org.kick.test.memory";
 fn running(s: &Session, app: &str) -> bool {
     s.memory_state().running.iter().any(|a| a.app == app)
 }
+/// The recent apps, the most recent first, one let go marked: "keep free*".
+fn recent(s: &Session) -> String {
+    s.memory_state().recent.iter().map(|a| format!("{}{}", a.app, if a.let_go { "*" } else { "" })).collect::<Vec<_>>().join(" ")
+}
 /// The Performance's own nodes, not the old one's ringing out.
 fn named(s: &Session) -> usize {
     s.graph().nodes().filter(|(id, _)| s.node_name(*id).is_some()).count()
@@ -142,6 +146,14 @@ fn apps_are_let_go_for_a_switch_by_what_they_reserve_and_when_they_were_used() -
         assert_eq!(t.told(), ["free"], "the unreserved app is told before it is let go (lock {lock})");
         assert!(!running(&t.s, "free") && running(&t.s, "keep"), "a {} app stays through a switch that lets an unreserved one go", if lock { "locked" } else { "reserved" });
         assert_eq!(named(&t.s), 4, "and the new Performance loads");
+        // The app switcher's list (issue 274): the app let go for room stays listed, marked, its process ended or not.
+        assert_eq!(recent(&t.s), "keep free*", "the app let go stays in the recent apps, marked");
+        t.s.app_ended("free");
+        t.s.app_closed("free");
+        assert_eq!(recent(&t.s), "keep free*", "and still once its process has ended");
+        assert!(!refusal(t.s.let_go_app("keep", false)).is_empty() && recent(&t.s) == "keep free*", "a refused close leaves the list alone");
+        t.s.let_go_app("free", false)?;
+        assert_eq!(recent(&t.s), "keep", "the player's close takes it off");
     }
 
     // Reserved and locked apps leave no room even with A gone: refused, naming them, A stays, nothing is let go.
@@ -229,6 +241,26 @@ fn apps_are_let_go_for_a_switch_by_what_they_reserve_and_when_they_were_used() -
         let why = refusal(t.s.load_performance(&c, false));
         assert!(why.contains("audio time"), "the switch is refused for the CPU: {why}");
         assert!(t.told().is_empty() && running(&t.s, "free") && running(&t.s, "keep") && named(&t.s) == 2, "and no app was let go, the old Performance stays");
+    }
+
+    // The recent apps: the most recent first, the shell's own too (never running here), each once; closed is gone from it; at most 32.
+    {
+        let mut t = start(&[("one", 5), ("two", 5)], 25 * MIB, &a)?;
+        for app in ["shell.library", "one", "one"] {
+            t.s.app_front(app);
+        }
+        assert_eq!(recent(&t.s), "one shell.library two", "in the order they were last in front");
+        t.s.let_go_app("shell.library", false)?;
+        assert!(recent(&t.s) == "one two" && t.told().is_empty(), "the shell's own app is only taken off the list: {}", recent(&t.s));
+        assert!(!refusal(t.s.let_go_app("shell.library", false)).is_empty(), "an app neither running nor listed is refused");
+        t.s.let_go_app("one", false)?;
+        t.s.app_closed("two");
+        assert!(recent(&t.s).is_empty() && t.told() == ["one"], "a closed app is not listed: {}", recent(&t.s));
+        for i in 0..100 {
+            t.s.app_front(&format!("app{i}"));
+        }
+        let listed = t.s.memory_state().recent;
+        assert!(listed.len() == 32 && listed[0].app == "app99", "bounded, the oldest dropped");
     }
 
     // The device's cap on what apps reserve in all.

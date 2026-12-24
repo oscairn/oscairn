@@ -1975,6 +1975,10 @@ impl Session {
             return Ok(());
         }
         let mut let_go = String::new();
+        let mut recent = self.budget.recent.clone(); // let go for room, not closed by the player: they stay listed, marked
+        for r in &mut recent {
+            r.let_go |= go.contains(&r.app);
+        }
         for app in go {
             self.let_go_app(&app, false)?;
             if !let_go.is_empty() {
@@ -1982,6 +1986,7 @@ impl Session {
             }
             let_go.push_str(&app);
         }
+        self.budget.recent = recent;
         self.performance.app_notices.push(format!("{let_go} let go to make room for this Performance"));
         *shares = planned;
         self.wait_for_app_exit(shares.estimate.memory.saturating_add(recording));

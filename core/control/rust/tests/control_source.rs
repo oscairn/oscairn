@@ -7,7 +7,7 @@
 //! Its own test binary: the environment and the placement policy are the process's.
 mod common;
 use common::*;
-use oscairn_control::session::{ChainPlace, InputKind, MacroTarget, PartInput, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_control::session::{ChainPlace, Curve, InputKind, MacroTarget, PartInput, TargetKind, GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::{Connection, Port};
 use oscairn_engine_core::Event;
@@ -228,6 +228,36 @@ fn a_lane_drives_a_control_as_a_knob_would() -> Res {
         s.set_playing(true);
         let take = render(&mut s, BLOCK, &mut 0, 0.2, false)?;
         assert!(near(take.first(0), 0.5) && near(take.first(1), 0.5), "undone: {} and {}", take.first(0), take.first(1));
+    }
+    Ok(())
+}
+
+/// A measured table curve (a converted controller box's) under a lane (#564): on the parameter, and on the way there through a
+/// second control. Saved and loaded alike.
+#[test]
+fn a_table_curve_bends_a_lane() -> Res {
+    let Some([sequencer, fixture]) = fixtures(["OSCAIRN_TEST_SEQUENCER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
+    let home = begin("source-tables")?;
+    let kinked: fn(f64) -> f64 = |x| 0.1 + 0.8 * if x < 0.5 { 0.4 * x } else { 0.2 + 1.6 * (x - 0.5) };
+    let falling: fn(f64) -> f64 = |x| 0.2 + 0.4 * (1.0 - x);
+    for (name, worker, hosts) in placements() {
+        place(&worker, hosts);
+        let (mut s, [seq, a, b], control) = sequenced(&sequencer, &fixture)?;
+        let second = s.add_macro("Second", 0)?;
+        s.set_macro_targets(second, &[gain_of(b, 0.2, 0.6, false)])?;
+        let bent = |target: MacroTarget, points: &[f64]| MacroTarget { curve: Curve::Table, points: points.to_vec(), ..target };
+        let on = MacroTarget { kind: TargetKind::Macro, macro_id: second, end: 1.0, ..MacroTarget::default() };
+        s.set_macro_targets(control, &[bent(gain_of(a, 0.1, 0.9, false), &[0.0, 0.2, 1.0]), bent(on, &[1.0, 0.0])])?;
+        s.set_macro_source(control, seq, 0)?;
+        s.commit()?;
+        s.set_playing(true);
+        follows(&render(&mut s, 37, &mut 0, 1.0, false)?, kinked, falling, &format!("{name}, table curves under a lane"));
+        let saved = home.path(&format!("tables-{name}"));
+        s.save_performance(&saved)?;
+        let mut t = two_outputs(BLOCK)?;
+        t.load_performance(&saved, false)?;
+        t.set_playing(true);
+        follows(&render(&mut t, BLOCK, &mut 0, 1.0, false)?, kinked, falling, &format!("{name}, table curves under a lane, loaded"));
     }
     Ok(())
 }

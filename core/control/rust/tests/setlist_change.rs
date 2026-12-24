@@ -4,42 +4,14 @@
 //! and the last Performance's plugins are freed once rung out. Each Performance has eight parts of the shipped engines:
 //! four Samplers each playing its own sample, four Basic Synths, each part through its own Delay context. The C++ test also
 //! timed the change and read resident memory; those figures are a benchmark, not a check, and are not here (held_removed.rs
-//! has the freed-once-rung-out count). Its own test binary: it counts allocations with a global allocator.
+//! has the freed-once-rung-out count).
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-
-/// Counts what a thread allocates and frees while COUNTING is set.
-struct Counting;
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-thread_local!(static COUNTING: Cell<bool> = const { Cell::new(false) });
-fn count() {
-    if COUNTING.with(Cell::get) {
-        ALLOCATIONS.fetch_add(1, SeqCst);
-    }
-}
-#[allow(unsafe_code)] // an allocator is unsafe to write; the crate denies it elsewhere
-// SAFETY: System's allocator, unchanged; only counted.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
-        // SAFETY: the caller's layout, passed on.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
-        count();
-        // SAFETY: memory System.alloc gave, with its layout.
-        unsafe { System.dealloc(p, layout) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
+use std::sync::atomic::Ordering::SeqCst;
 
 const FRAMES: usize = 128;
 const PARTS: u32 = 8;

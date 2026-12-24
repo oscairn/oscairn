@@ -293,7 +293,7 @@ if(OSCAIRN_RUST_SANITIZER)
 endif()
 add_test(NAME engine-core-cargo COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${rust_sanitizer_env}
     ${SAMPLEPACK_CARGO} test --release --locked --offline ${rust_sanitizer_build} ${rust_sanitizer_tests} --workspace ${engine_core_excluded} --exclude oscairn-package --exclude oscairn-control --exclude oscairn-plugin-core --exclude oscairn-plugin-clap --exclude oscairn-hosts-common --exclude oscairn-render --exclude oscairn-engine-host --exclude oscairn-engine-timing --exclude oscairn-lv2-host --target-dir "${engine_core_tests_dir}" WORKING_DIRECTORY "${engine_core_crate}")
-set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 300) # oscairn-lv2-host, which links lilv, has its own (lv2-host/tests)
+set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 900) # cargo compiles the tests within it: near 5 minutes on Windows' runner. oscairn-lv2-host, which links lilv, has its own (lv2-host/tests)
 if(OSCAIRN_RUST_SANITIZER)
     set_tests_properties(engine-core-cargo PROPERTIES TIMEOUT 1200 ENVIRONMENT "${rust_sanitizer_options}" FAIL_REGULAR_EXPRESSION "${rust_sanitizer_report}")
 endif()

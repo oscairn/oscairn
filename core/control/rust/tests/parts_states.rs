@@ -194,7 +194,7 @@ fn a_plugin_not_here_stays_in_its_place_with_its_state() -> Res {
     let read = |folder: &str, file: &str| std::fs::read_to_string(std::path::Path::new(folder).join(file)).map_err(|e| e.to_string());
     let doc = std::path::Path::new(&gone).join("performance.json");
     let original = read(&gone, "performance.json")?;
-    let hint = in_json(&fixture);
+    let hint = in_json(&std::fs::canonicalize(&fixture).map_err(|e| e.to_string())?.to_string_lossy());
     assert!(original.contains(&hint), "the saved path hint");
     std::fs::write(&doc, original.replacen(&hint, "/nowhere/missing.clap", 1)).map_err(|e| e.to_string())?;
     let mut s = bare()?;

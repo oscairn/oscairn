@@ -330,16 +330,18 @@ fn crawling(f: &Fixtures, worker: &str) {
     let mut p = Player::new(Vec::new());
     let nodes: Vec<u32> = (0..3).map(|_| p.add(&f.voices, "org.oscairn.test.voices", 0, 2)).collect();
     p.graph.commit(true).map_err(|r| r.0).unwrap();
-    let mut next = Instant::now();
+    let (mut next, mut last, mut held_up) = (Instant::now(), Instant::now(), Duration::ZERO);
     for _ in 0..1125 {
         // 3 s
         pace(&mut next);
+        held_up = held_up.max(last.elapsed());
+        last = Instant::now();
         p.play_unbounded(&[]);
     }
     fixture_env("OSCAIRN_FIXTURE_BLOCK_US", None);
     for n in nodes {
         let (st, failure) = (p.host(n).worker_statistics(), p.host(n).failure());
-        assert!(st.restarts == 0 && failure.is_empty(), "a host finishing blocks, each late past the hang limit, is not restarted: \"{failure}\"");
+        assert!(st.restarts == 0 && failure.is_empty(), "a host finishing blocks, each late past the hang limit, is not restarted: {} restarts, {} blocks, \"{failure}\"; this thread's longest wait between blocks {held_up:?}", st.restarts, st.blocks);
         assert!(st.blocks >= 3, "its plugins go on: {} blocks", st.blocks);
     }
 }

@@ -7,3 +7,6 @@ core/control/tests/vectors/** -text
 **/tests/recorded/** -text
 # Signed test fixtures (catalog, archives) are verified byte for byte: no line ending conversion.
 core/control/tests/fixtures/** -text
+# Device profiles are read byte for byte by the recorded tests (RFC 0049): no line ending conversion.
+hosts/common/profiles/** -text
+core/hardware/tests/simulated-profile.json -text

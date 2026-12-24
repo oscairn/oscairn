@@ -279,6 +279,7 @@ const TICK: Duration = Duration::from_millis(10);
 /// joined restart with the engine's last record and those parts' snapshot prepared again: no failure listed, their sounds
 /// there, selected on their channels, and they play.
 #[test]
+#[cfg(unix)] // killed by a signal
 fn workers_killed_in_a_ring_out_restart_with_their_sounds() -> Res {
     let Some(fx) = fx("stress-restart")? else { return Ok(()) };
     let Some(worker) = std::env::var("OSCAIRN_VERSIONS_WORKER").ok().filter(|p| !p.is_empty()) else { return Ok(()) };
@@ -515,6 +516,7 @@ fn a_switch_at_every_worker_stopped_opens() -> Res {
 /// instances of its own, not into the failed shared engines, which refused every later Performance using those plugins
 /// ("cannot restore ... not restarted").
 #[test]
+#[cfg(unix)] // killed by a signal
 fn a_performance_whose_workers_were_given_up_does_not_refuse_the_next() -> Res {
     let Some(fx) = fx("stress-given-up")? else { return Ok(()) };
     for (name, worker, hosts) in placements().into_iter().filter(|p| !p.1.is_empty()) {

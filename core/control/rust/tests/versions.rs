@@ -1165,7 +1165,7 @@ fn a_move_writes_the_version_keeps_the_item_and_undo_puts_it_back() {
     assert!(moved.state == "done" && status(&moved, &a.0) == "moved" && status(&moved, &a.1) == "moved" && !moved.move_id.is_empty(), "{}, {}", status(&moved, &a.0), status(&moved, &a.1));
     let doc = text(&mut s, &a.0);
     let digest = bundle_digest(&stored_build("2")).unwrap();
-    assert!(doc.contains(&format!(r#""version":"2","pathHint":"{}""#, stored_build("2").display())), "the node names version 2 and its build here: {doc}");
+    assert!(doc.contains(&format!(r#""version":"2","pathHint":"{}""#, stored_build("2").to_string_lossy().replace('\\', "\\\\"))), "the node names version 2 and its build here: {doc}");
     assert!(
         doc.contains(&format!(r#""id":"{SYNTH}","version":"2","platform":"{}","sha256":"{digest}""#, platform())) && !doc.contains(&format!(r#""id":"{SYNTH}","version":"1","platform""#)),
         "the lock holds version 2's build by its digest, version 1's no more: {doc}"
@@ -1385,10 +1385,11 @@ fn what_keeps_a_version_and_what_removal_leaves() {
     std::fs::create_dir_all(usb.join("sounds")).unwrap();
     let sounds = std::fs::canonicalize(usb.join("sounds")).unwrap(); // the library holds a folder by its real path
     s.add_library_folder(sounds.to_str().unwrap()).unwrap();
+    let listed = s.library_folders().unwrap().pop().unwrap(); // as the library writes it: plain on Windows
     std::fs::rename(&usb, home.path.join("usb-unplugged")).unwrap();
     assert!(kinds(&mut s, "1").contains("unreadable"), "a library folder on a drive that is away keeps it: {}", kinds(&mut s, "1"));
     std::fs::rename(home.path.join("usb-unplugged"), &usb).unwrap();
-    s.remove_library_folder(sounds.to_str().unwrap()).unwrap();
+    s.remove_library_folder(&listed).unwrap();
     {
         let mut t = Session::new(48_000.0, 128).unwrap();
         let n = t.add("synth", stored_build("2").to_str().unwrap(), SYNTH).unwrap();

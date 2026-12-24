@@ -21,7 +21,7 @@ fn a_plugins_presets_and_preset_files_list_load_and_prepare_a_sound() -> Res {
     for (file, text) in [("Warm.kickpreset", "0.4"), ("more/Soft.kickpreset", "0.1"), ("Ignored.txt", "0.9")] {
         std::fs::write(format!("{folder}/{file}"), text).map_err(|e| e.to_string())?;
     }
-    std::env::set_var("KICK_FIXTURE_PRESETS", &folder);
+    fixture_env("KICK_FIXTURE_PRESETS", Some(&folder));
     let mut s = session(FRAMES)?;
     let n = s.add("synth", &fixture, "org.kick.test.midi")?;
     s.connect_notes(GRAPH_INPUT, n)?;

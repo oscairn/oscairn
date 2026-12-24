@@ -102,7 +102,7 @@ fn a_performance_carries_its_samplers_assets_and_a_missing_one_leaves_the_live_g
 
 /// The LV2 eg-sampler's sample is a path property: typed, confirmed by the plugin, played, and its state saved. Needs the
 /// upstream bundle (OSCAIRN_TEST_LV2_SAMPLER, "upstream sampler.lv2" of the build that has OSCAIRN_LV2_SOURCE_DIR), so it
-/// is skipped without it; it was not run when it was ported, as no build here had that bundle.
+/// is skipped without it.
 #[cfg(feature = "lv2")]
 #[test]
 fn the_lv2_sampler_takes_its_sample_as_a_typed_property_and_plays_it() -> Res {
@@ -113,6 +113,7 @@ fn the_lv2_sampler_takes_its_sample_as_a_typed_property_and_plays_it() -> Res {
     let sample = home.path("test.wav");
     write_wav(Path::new(&sample), 0.25, 48_000);
     let mut s = session(512)?;
+    s.use_own_assets(); // its saved state keeps the sample in the store, as in the engine
     let n = s.add("sampler", &bundle, "http://lv2plug.in/plugins/eg-sampler")?;
     s.connect_notes(GRAPH_INPUT, n)?;
     s.connect_audio(n, GRAPH_OUTPUT)?;
@@ -140,7 +141,8 @@ fn the_lv2_sampler_takes_its_sample_as_a_typed_property_and_plays_it() -> Res {
     s.note(true, 60, 1.0, 0)?;
     assert_eq!(block(&mut s, 512)?.0[0], 0.25, "the property change affects the rendered sample");
     let state = home.path("saved");
-    assert!(call(&mut s, "state.save", format!(r#"{{"node":"sampler","directory":{}}}"#, oscairn_control::json::quote(&state))).contains(r#""saved":true"#), "wire portable state export");
+    let reply = call(&mut s, "state.save", format!(r#"{{"node":"sampler","directory":{}}}"#, oscairn_control::json::quote(&state)));
+    assert!(reply.contains(r#""saved":true"#), "wire portable state export: {reply}");
     assert!(Path::new(&state).join("state.ttl").exists(), "state saved");
     assert!(call(&mut s, "properties.get", r#"{"node":"sampler","uri":"missing"}"#.into()).contains("-32602"), "an unknown property is rejected");
     Ok(())

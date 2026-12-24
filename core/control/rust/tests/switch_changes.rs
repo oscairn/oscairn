@@ -568,7 +568,9 @@ impl Fx {
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         let folder = folder.canonicalize().map_err(|e| e.to_string())?;
         let to = folder.join(format!("{name}{}", Path::new(plugin).extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()))));
-        if !to.exists() {
+        if Path::new(plugin).is_file() && !to.exists() {
+            std::fs::copy(plugin, &to).map_err(|e| format!("{plugin}: {e}"))?;
+        } else if !to.exists() { // a macOS bundle
             assert!(std::process::Command::new("cp").arg("-R").arg(plugin).arg(&to).status().map_err(|e| e.to_string())?.success(), "{plugin} is copied");
         }
         Ok(to.to_string_lossy().into_owned())

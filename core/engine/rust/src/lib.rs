@@ -38,6 +38,8 @@ pub mod pool;
 pub mod process;
 pub mod recorder;
 mod route;
+#[cfg(test)]
+mod guard_tests;
 mod run;
 #[cfg(test)]
 mod samples;

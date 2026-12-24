@@ -21,5 +21,5 @@ export RUSTUP_TOOLCHAIN RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Zsanitizer=thread -Cunsafe
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$build/rust-tsan}" CARGO_PROFILE_DEV_PANIC=unwind CARGO_PROFILE_DEV_OPT_LEVEL=2
 export TSAN_OPTIONS="suppressions=$here/tools/rust-tsan.supp ${TSAN_OPTIONS:-}"
 cd "$here/core/control/rust"
-# Left out: doc tests, whose rustdoc takes no such build, and the count of the audio path's page faults, which it makes.
-exec cargo test -Zbuild-std --target "$(rustc -vV | sed -n 's/^host: //p')" --locked --no-fail-fast "$@" -- --skip no_page_fault_on_the_audio_path
+# Left out: doc tests, whose rustdoc takes no such build, and the locked-memory tests: it makes page faults, and its mlockall locks nothing.
+exec cargo test -Zbuild-std --target "$(rustc -vV | sed -n 's/^host: //p')" --locked --no-fail-fast "$@" -- --skip no_page_fault_on_the_audio_path --skip a_file_read_after_the_lock_is_locked

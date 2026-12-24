@@ -865,6 +865,19 @@ fn another_keys_archive_of_a_build_does_not_replace_the_claim() {
     assert!(p.opens_state_from.is_empty() && p.claim_key.is_empty(), "plugins.list shows no claim under a key that signed no stored build: {}", p.claim_key);
 }
 
+/// The C++ ~VersionWork: a Session that goes while a move runs cancels it, waits for it and leaves nothing of it.
+#[test]
+fn a_session_that_goes_while_a_move_runs_waits_for_it_and_removes_its_copies() {
+    let Some((home, mut s, [_, v2, sign, _])) = two_builds("move-dropped") else { return };
+    install_synth(&mut s, &home, [&sign, &v2], "author.key", "2", true, true);
+    let a = save_synth(&mut s, "Alpha");
+    let job = s.move_versions(v1(), "2".into(), vec![a], false).unwrap();
+    let staged = || std::fs::read_dir(&home.path).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".move-")).count();
+    assert!(s.version_job(job).unwrap().state == "running" && staged() == 1, "the move runs, with a folder for its copies");
+    drop(s);
+    assert_eq!(staged(), 0, "its copies are gone with the Session");
+}
+
 #[test]
 fn a_move_that_cannot_record_itself_fails_and_a_later_job_can_start() {
     let Some((home, mut s, [_, v2, sign, _])) = two_builds("review-d3") else { return };

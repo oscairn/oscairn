@@ -375,6 +375,13 @@ pub fn load_in_worker(
     WorkerPlugin::new(node).map_err(failure)
 }
 
+/// Ends a worker of this process at once, by its WorkerPlugin::worker_pid (0: none): a request waiting on it fails.
+pub fn kill_worker(pid: i64) {
+    if let Ok(pid @ 1..) = super::os::Pid::try_from(pid) {
+        super::os::kill_process(pid, super::os::SIGKILL);
+    }
+}
+
 impl WorkerPlugin {
     /// The description as WorkerHost's constructor read it, the node's index left out.
     fn new(node: Box<Node>) -> R<WorkerPlugin> {

@@ -552,9 +552,20 @@ unauthenticated exception (a source allow-list, Play methods only). RFC 0003's b
 - **System over the network:** allowed by default for the owner's laptop, or off unless the
   owner enables it per device, with code installs always confirmed on the device's screen?
 - **Mbed TLS 4.1 versus the 3.6 Buildroot packages:** carry our own package, or wait for
-  Buildroot; and whether libcurl and libwebsockets build against 4.x. As of 2026-12-22 Buildroot's
-  master still packages 3.6.7, 3.6 support ends in March 2027, and libcurl 8.22.0's source has code
-  for 4.x; no build against it was tried.
+  Buildroot; and whether libcurl and libwebsockets build against 4.x. As of 2026-12-24 every
+  Buildroot branch (2026.08.x, 2026.11.x, master) packages 3.6.7 and its patch list has no update
+  waiting; 28 of its other packages name Mbed TLS, so its move to 4.x is a change across its tree. 3.6
+  support ends in March 2027. Tried on 2026-12-24, on arm64 Linux outside Buildroot, against Mbed
+  TLS 4.1.2 with its default configuration: curl 8.23.0 builds with `--with-mbedtls`, fetches
+  over TLS 1.2 and 1.3, and refuses an expired, a self-signed, an untrusted and a wrong-name
+  certificate; libwebsockets 5.1.0 (Buildroot 2026.11's) builds with QUIC off; libwebsockets 4.5.8
+  (Buildroot 2026.08's) does not build (`mbedtls/entropy.h` is gone). Not tried: a Buildroot
+  package of it, and `os/build.sh test-https` on an image with it. A br2-external tree cannot
+  replace Buildroot's `mbedtls`, so our own package means our own `libcurl` package too. Mbed TLS
+  3.6.8 (2026-11-16) fixes 21 security issues, several in the TLS client and in certificate
+  checks, that 3.6.7 has; the NVD had not analyzed them by 2026-12-24, so the image report does
+  not list them. OpenSSL 3.5 (3.5.10 in Buildroot, supported to 2030-04-08) is one line in a
+  defconfig (#820).
 - **mutual TLS or a signed challenge** for native clients.
 - **Network MIDI:** RTP-MIDI is not designed in any RFC; its session protocol's authentication,
   if any, needs checking before it is offered.

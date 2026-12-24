@@ -202,10 +202,6 @@ fn rust(capabilities: &Capabilities) -> String {
 
 /// The same bytes through both, the whole output compared.
 fn check(profile: &[u8]) {
-    if cfg!(windows) {
-        // The oracle is built with the system C++ compiler; the Windows CI job runs without it.
-        return;
-    }
     let expected = oracle(profile);
     let actual = match from_profile_bytes(profile) {
         Ok(capabilities) => rust(&capabilities),

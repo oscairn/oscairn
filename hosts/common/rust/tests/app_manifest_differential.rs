@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Differential for hosts/common/AppManifest.cpp, using its real C++ reader and real files.
-// The oracles are built with the system C++ compiler, which the Windows CI job runs without (as core/hardware/rust's).
-#![cfg(not(windows))]
 
 use oscairn_hosts_common::app_manifest::{self, AppManifest};
 use std::path::{Path, PathBuf};
@@ -49,7 +47,7 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 
 #[cfg(not(unix))]
 fn path_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().to_string_lossy().as_bytes().to_vec()
+    recorded::slashes(&path.to_string_lossy()).into_bytes()
 }
 
 /// What the C++ makes of `folder`, whose app.json files are `contents`.
@@ -94,6 +92,8 @@ fn dump_ordered(manifest: &AppManifest) -> String {
 fn actual_read(folder: &Path) -> String {
     match app_manifest::read_app_manifest(folder) {
         Ok(manifest) => dump_ordered(&manifest),
+        // The message names the folder.
+        Err(message) if cfg!(windows) => format!("error {}\nend\n", hex(recorded::slashes(&String::from_utf8(message).unwrap()).as_bytes())),
         Err(message) => format!("error {}\nend\n", hex(&message)),
     }
 }

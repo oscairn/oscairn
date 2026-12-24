@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Safe OS queries needed by DesktopProfile.cpp. No unsafe code or external Rust crates are used.
+//! OS queries needed by DesktopProfile.cpp.
 
 #[cfg(unix)]
 mod unix {
@@ -35,25 +35,20 @@ mod unix {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)] // one system call
 mod windows {
-    use std::process::Command;
-
     pub fn cores() -> i32 {
         std::thread::available_parallelism().map_or(1, |n| n.get() as i32).max(1)
     }
 
     pub fn memory_mib() -> i32 {
-        // PowerShell's CIM query is the safe equivalent of GlobalMemoryStatusEx's total physical bytes.
-        let Ok(output) = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory"])
-            .output()
-        else {
-            return 0;
-        };
-        if !output.status.success() {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut memory = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: a structure of the size it says.
+        if unsafe { GlobalMemoryStatusEx(&mut memory) } == 0 {
             return 0;
         }
-        std::str::from_utf8(&output.stdout).ok().and_then(|text| text.trim().parse::<u64>().ok()).map_or(0, |bytes| (bytes >> 20) as i32)
+        (memory.ullTotalPhys >> 20) as i32
     }
 }
 

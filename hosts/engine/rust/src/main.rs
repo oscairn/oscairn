@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! oscairn-engine in Rust (hosts/engine/main.cpp and its Pump.h, RFC 0049): the command line, the lease, the control socket
 //! and the main loop around `AudioEngine` on the Rust Session. OSCAIRN_ENGINE_SHELL chooses it or the C++ shell to install.
-// shortcut: POSIX's (signals, the lease, the socket pair); Windows needs its stop event and transport here before it can use it.
+// shortcut: the lease (--managed, flock) is POSIX's; the desktop app does not use it. Port it with LockFileEx when one does.
 
 #[macro_use(eprintln)]
 extern crate oscairn_control;
 
+#[cfg(unix)]
 mod lease;
 mod options;
 
+#[cfg(unix)]
 use lease::EngineLease;
 use options::{Options, HELP};
 use oscairn_audio_host::audio_host::AudioEngine;
@@ -53,6 +55,16 @@ fn main() -> ExitCode {
         }
     };
     stop_on_signals();
+    #[cfg(windows)]
+    {
+        if let Err(e) = stop_on_event() {
+            eprintln!("oscairn-engine: no stop event; only Ctrl-C ends it: {e}");
+        }
+        if options.managed {
+            eprintln!("oscairn-engine: --managed is not supported on Windows yet");
+            return ExitCode::from(2);
+        }
+    }
     process::disable_transparent_huge_pages("oscairn-engine"); // the workers it starts inherit it
     // RFC 0035: on the audio cores before any thread or worker starts, so all of them are there.
     let missed = process::apply_cpu_policy();
@@ -95,9 +107,32 @@ fn stop_on_signals() {
     }
 }
 
-/// A file beside this program, else where it was built.
+/// No SIGTERM on Windows: the desktop app asks this process to stop through its event (ui/src/desktop.rs, ask_to_stop).
+#[cfg(windows)]
+fn stop_on_event() -> std::io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+    let name: Vec<u16> = format!("Local\\oscairn-stop-{}\0", std::process::id()).encode_utf16().collect();
+    // SAFETY: a NUL-ended name that outlives the call; a manual-reset event, not yet set.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if event.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just made, no one else's.
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    std::thread::Builder::new().name("stop event".into()).spawn(move || {
+        // SAFETY: the event, open for as long as this thread waits on it.
+        if unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+            STOPPING.store(true, SeqCst); // the main loop sees it at its next 5 ms tick
+        }
+    })?;
+    Ok(())
+}
+
+/// A program beside this one, else where it was built.
 fn helper(name: &str, built: Option<&str>) -> Option<PathBuf> {
-    let beside = executable_file().with_file_name(name);
+    let beside = executable_file().with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     [Some(beside), built.map(PathBuf::from)].into_iter().flatten().find(|p| p.is_file())
 }
 
@@ -158,6 +193,7 @@ fn session(rate: f64, frames: u32, layout: &AudioLayout, plugins: &Path, profile
 fn run(options: Options, profile: Option<&Profile>) -> Result<(), String> {
     let Options { socket, plugins, managed, startup, play, audio } = options;
     let endpoint = Path::new(&socket);
+    #[cfg(unix)]
     let _lease = managed.then(|| EngineLease::new(endpoint)).transpose()?;
     repository::set_transport(web_transport::transport());
     let plugins = plugin_folder(&plugins);
@@ -258,5 +294,32 @@ mod tests {
         assert_eq!(after.0, 18, "with --device-profile fantom-07, the profile's 18 groups");
         assert!(after.1 > 0 && (after.2 - 64.0 / 127.0).abs() < 1e-6, "slider 1 picked up at the top and plays the Synth part's level, down to 64 of 127: {} ({} moves played)", after.2, after.1);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The way this system's desktop app asks: SIGTERM, or on Windows the event it opens by this process's number.
+    #[test]
+    fn stops_when_it_is_asked() {
+        stop_on_signals();
+        #[cfg(windows)]
+        stop_on_event().unwrap();
+        assert!(!STOPPING.load(SeqCst));
+        #[cfg(unix)]
+        // SAFETY: a signal whose handler was just set.
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+            let name: Vec<u16> = format!("Local\\oscairn-stop-{}\0", std::process::id()).encode_utf16().collect();
+            // SAFETY: a NUL-ended name that outlives the call.
+            let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+            assert!(!event.is_null(), "{}", std::io::Error::last_os_error());
+            // SAFETY: just opened; the test's end closes it.
+            assert_ne!(unsafe { SetEvent(event) }, 0);
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !STOPPING.load(SeqCst) {
+            assert!(std::time::Instant::now() < until, "asked to stop, it goes on");
+            std::thread::yield_now();
+        }
     }
 }

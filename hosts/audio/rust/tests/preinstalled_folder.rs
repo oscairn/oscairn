@@ -39,7 +39,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn oracle(path: &Path) -> String {
-    CPP.text(path.to_str().unwrap(), || ask_cpp(path))
+    CPP.text(recorded::slashes(path.to_str().unwrap()), || ask_cpp(path))
 }
 
 fn ask_cpp(path: &Path) -> String {
@@ -49,7 +49,8 @@ fn ask_cpp(path: &Path) -> String {
 }
 
 fn check(path: &Path) {
-    assert_eq!(hex(preinstalled_folder(path).as_os_str().as_encoded_bytes()), oracle(path), "path: {}", path.display());
+    let folder = recorded::slashes(preinstalled_folder(path).to_str().unwrap());
+    assert_eq!(hex(folder.as_bytes()), oracle(path), "path: {}", path.display());
 }
 
 #[test]

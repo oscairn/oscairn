@@ -920,6 +920,25 @@ fn stop_ends_the_open_take_not_the_capture_beside_it() -> Res {
     Ok(())
 }
 
+/// The taps kept so a take follows edits go when it ends, not at the next edit: until then every service pass compared the
+/// wire list (issue 876).
+#[test]
+fn a_finished_takes_taps_are_let_go_without_an_edit() -> Res {
+    let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _home = Home::new("recording-taps-let-go")?;
+    const BLOCK: u32 = 128;
+    let (mut r, _, _) = lead(&synth, BLOCK as usize)?;
+    let take = start(&mut r, &[], "Song", RecordWhen::default())?;
+    r.block(BLOCK, &[])?;
+    r.s.service()?;
+    assert_eq!(r.s.record_taps_kept(), 1, "kept while it records");
+    let t = finish(&mut r, take, true, false)?;
+    assert_eq!(t.state, "done");
+    assert_eq!(r.s.record_taps_kept(), 0, "let go once it is stopped");
+    Ok(())
+}
+
 /// A set-length capture follows edits as a take until stopped does: its part's fader moves halfway through, and what it records
 /// after its fader moves with it.
 #[test]

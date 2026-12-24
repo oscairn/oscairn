@@ -1438,6 +1438,11 @@ impl Recorder {
         self.recording
     }
 
+    /// Whether the take is still fed by taps of its own, which `update` would follow.
+    pub fn fed(&self, take: u32) -> bool {
+        self.live.iter().any(|l| l.active.id == take && l.fed)
+    }
+
     pub fn takes(&self) -> Vec<Take> {
         let mut out = self.finished.clone();
         for lt in &self.live {

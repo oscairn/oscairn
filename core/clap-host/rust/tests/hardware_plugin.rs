@@ -10,7 +10,7 @@
 
 use oscairn_clap_host::hardware_service::table;
 use oscairn_clap_host::services::set_hardware;
-use oscairn_clap_host::*;
+use oscairn_clap_host::{eprintln, *};
 use oscairn_hardware_timeline::capabilities::{from_profile, Accelerator, Capabilities};
 use oscairn_hardware_timeline::service::*;
 use std::ffi::{c_char, c_int, c_void, CString};

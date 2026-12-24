@@ -27,6 +27,10 @@
 //! device. The C++ headers stay in the engine and are the reference: `tests/` runs the same inputs through
 //! both and compares every output.
 
+#[cfg(feature = "session")]
+#[macro_use(eprintln)]
+extern crate oscairn_control;
+
 #[cfg(feature = "host")]
 pub mod audio_host;
 pub mod buffer_sizes;

@@ -466,7 +466,8 @@ impl Devices {
             if stats.errors > 0 {
                 let error = stream.last_error();
                 if !error.is_empty() && error != self.said {
-                    eprintln!("oscairn: the audio device reported: {error}");
+                    let level = if std::env::var_os("OSCAIRN_LOG_DIR").is_some() { "<4>" } else { "" }; // a warning to the log reader (RFC 0038)
+                    eprintln!("{level}oscairn: the audio device reported: {error}");
                     self.said = error;
                 }
             }

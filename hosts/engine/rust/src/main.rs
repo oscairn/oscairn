@@ -3,6 +3,9 @@
 //! and the main loop around `AudioEngine` on the Rust Session. OSCAIRN_ENGINE_SHELL chooses it or the C++ shell to install.
 // shortcut: POSIX's (signals, the lease, the socket pair); Windows needs its stop event and transport here before it can use it.
 
+#[macro_use(eprintln)]
+extern crate oscairn_control;
+
 mod lease;
 mod options;
 
@@ -65,7 +68,8 @@ fn main() -> ExitCode {
     match run(options, profile.as_ref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("oscairn-engine: {e}");
+            let level = if std::env::var_os("OSCAIRN_LOG_DIR").is_some() { "<3>" } else { "" }; // an error to the log reader (RFC 0038)
+            eprintln!("{level}oscairn-engine: {e}");
             ExitCode::FAILURE
         }
     }

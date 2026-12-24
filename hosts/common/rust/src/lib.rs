@@ -5,6 +5,9 @@
 //! `configurationFolder` are in hosts/audio/rust (`profile`, `controller_ports`), whose ControllerPorts uses them.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::unreachable, clippy::todo)]
 
+#[macro_use(eprintln)]
+extern crate oscairn_control;
+
 mod os;
 
 pub mod app_manifest;

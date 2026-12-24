@@ -2,6 +2,11 @@
 //! The control layer in Rust (RFC 0049 step 4), grown beside the C++ one in core/control/src and
 //! checked against it on the control transcripts (core/control/tests/replay.py).
 
+#[macro_use(eprintln)]
+extern crate oscairn_clap_host;
+/// For the hosts, whose messages must not end them either.
+pub use oscairn_clap_host::eprintln;
+
 #[cfg(unix)]
 pub mod asset_store; // its answer and table, for the tests that lend a worker the store
 pub mod capi;

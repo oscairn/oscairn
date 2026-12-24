@@ -2,6 +2,15 @@
 //! The CLAP host in Rust: core/plugin-host/src/clap_host.h's rust_clap_* functions, with the behavior of the C++ host
 //! it replaced (kick::clap::Host, deleted), which core/engine/tests/clap_host_rust.cpp replays from recorded vectors.
 
+/// `eprintln!` for every crate the engine is made of (`#[macro_use(eprintln)]` in each): std's panics once the log reader its stderr
+/// is a pipe to (RFC 0038) is gone, and the engine plays on then.
+#[macro_export]
+macro_rules! eprintln {
+    ($($line:tt)*) => {{
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{}\n", format_args!($($line)*)).as_bytes());
+    }};
+}
+
 #[rustfmt::skip] // generated (core/engine/rust/bindgen), checked by clap_host_h_unchanged
 pub mod bindings; // the C ABI's types, for Rust callers of the rust_clap_* functions
 pub mod discovery;

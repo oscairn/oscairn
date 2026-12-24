@@ -129,7 +129,7 @@
    "audioUnderruns": 0,
    "badOutputBlocks": 0,
    "bufferSize": 128,
-   "cpuLoad": 0.01298023302761378,
+   "cpuLoad": 0.006737161178985502,
    "deadlineMisses": 0,
    "failures": [],
    "graphEventDrops": 0,
@@ -160,35 +160,24 @@
    "workers": [
     {
      "allowance": 1333.333,
-     "block": 1,
-     "blockMax": 2.125,
-     "cpu": 0.004344416666666667,
+     "block": 0.375,
+     "blockMax": 1.208,
+     "cpu": 0.004202,
      "late": 0,
-     "memory": 3260848,
+     "memory": 3244464,
      "name": "sequencer",
      "node": 1,
      "silent": 0
     },
     {
      "allowance": 1333.333,
-     "block": 10.125,
-     "blockMax": 17.291,
-     "cpu": 0.0048312500000000005,
+     "block": 10.583,
+     "blockMax": 15.041,
+     "cpu": 0.004547208333333334,
      "late": 0,
      "memory": 4112792,
      "name": "synth",
      "node": 2,
-     "silent": 0
-    },
-    {
-     "allowance": 1333.333,
-     "block": 1.167,
-     "blockMax": 2.0420000000000003,
-     "cpu": 0.0044436250000000005,
-     "late": 0,
-     "memory": 3932568,
-     "name": "delay",
-     "node": 3,
      "silent": 0
     }
    ]

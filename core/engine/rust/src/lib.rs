@@ -4,6 +4,10 @@
 //! reference gave, recorded in core/engine/tests/vectors. All unsafe code is in this file, at that boundary, in package.rs (the package reader's C call) and in the plugin
 //! worker process (worker/), at its boundary with the system and the shared blocks.
 
+// The CLAP host (core/clap-host/rust): its rust_clap_* functions go out in this crate's static library, the one the engine links.
+#[macro_use(eprintln)]
+extern crate oscairn_clap_host;
+
 mod audio;
 #[rustfmt::skip]
 mod bindings;
@@ -70,8 +74,6 @@ use std::ffi::c_void;
 use std::ops::{Deref, Index, IndexMut};
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
-// The CLAP host (core/clap-host/rust): its rust_clap_* functions go out in this crate's static library, the one the engine links.
-use oscairn_clap_host as _;
 
 /// An object the C++ owns and keeps alive, unmoved, for as long as the plan or call naming it
 /// (engine_core.h's contract); shared with other threads only through atomics.

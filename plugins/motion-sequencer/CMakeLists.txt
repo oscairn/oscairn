@@ -6,6 +6,9 @@ set(motion_flags ${SAMPLEPACK_RUSTFLAGS})
 if(CMAKE_CROSSCOMPILING)
     list(APPEND motion_flags "-Clinker=${CMAKE_C_COMPILER}")
 endif()
+if(OSCAIRN_RUST_SANITIZER) # core/CMakeLists.txt: without frame pointers a leak's stack ends in the plugin on x86-64, short of the calls core/lsan.supp names
+    list(APPEND motion_flags -Cforce-frame-pointers=yes)
+endif()
 string(ASCII 31 motion_us) # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f, so paths may hold spaces
 list(JOIN motion_flags "${motion_us}" motion_flags)
 set(motion_cargo ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} "CARGO_ENCODED_RUSTFLAGS=${motion_flags}"

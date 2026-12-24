@@ -91,8 +91,7 @@ if(OSCAIRN_RUST_SANITIZER)
     set(rust_sanitizer_tests --lib --bins --tests) # rustdoc's tests do not take RUSTFLAGS
     set(rust_sanitizer_dir "${rust_sanitizer_triple}/")
     set(rust_sanitizer_report "SUMMARY: (Thread|Address)Sanitizer") # fails the tests: the engine does not mind how a worker with one exits
-    # fast_unwind_on_malloc=0: a test plugin has no frame pointers on x86-64, so a leak's stack ended in it, short of the calls lsan.supp names.
-    set(rust_sanitizer_options "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1:fast_unwind_on_malloc=0;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
+    set(rust_sanitizer_options "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tsan.supp;ASAN_OPTIONS=allow_addr2line=1;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp:print_suppressions=0") # the tests' ENVIRONMENT
 endif()
 # For the Rust programs on the engine core (oscairn_core_program, below).
 set(OSCAIRN_CORE_CARGO_ENV ${engine_core_env})

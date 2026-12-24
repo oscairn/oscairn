@@ -296,7 +296,7 @@ struct Side {
     drops: u64,
     next_id: u32,
     midi_count: u32,
-    midi: Vec<u64>, // 1024 oscairn_midi, as zeroed words so their padding is
+    midi: Vec<u64>, // 1024 oscairn_midi, as zeroed words for their alignment
     sent: Vec<Vec<Event>>, // per step, what its plugin sent this block
     host_of: Vec<u32>,
     out: [Vec<f32>; 2],
@@ -678,9 +678,8 @@ unsafe extern "C" fn p_rest(c: *mut c_void, s: u32, frames: u32) -> bool {
 }
 
 fn context_bytes(contexts: &[oscairn_voice_budget_context_t]) -> Vec<u8> {
-    // The struct as the C++ hashed it: its 16 bytes, padding (zeroed by the core's own value) included.
-    // SAFETY: plain integers; read as the bytes of the array.
-    unsafe { std::slice::from_raw_parts(contexts.as_ptr().cast::<u8>(), std::mem::size_of_val(contexts)) }.to_vec()
+    // The struct's 16 bytes as the C++ hashed them, its padding as zeros: Rust leaves any bytes there.
+    contexts.iter().flat_map(|c| [c.context, c.limit, c.reserve, u32::from_le_bytes([c.priority, c.flags, 0, 0])]).flat_map(u32::to_le_bytes).collect()
 }
 
 fn plugins(context: *mut c_void) -> oscairn_plugins {
@@ -852,8 +851,10 @@ fn run(seed: u32, blocks: u32, tape: &mut Tape, totals: &mut [u64; 4]) {
             tape.see(&o.iter().flat_map(|s| s.to_ne_bytes()).collect::<Vec<_>>());
         }
         tape.u32(x.midi_count);
-        // SAFETY: the first `midi_count` of the 1024 messages, as zeroed words the core wrote into.
-        tape.see(unsafe { std::slice::from_raw_parts(x.midi.as_ptr().cast::<u8>(), x.midi_count as usize * std::mem::size_of::<oscairn_midi>()) });
+        // SAFETY: the first `midi_count` of the 1024 messages, zeroed and then written by the core.
+        let midi = unsafe { std::slice::from_raw_parts(x.midi.as_ptr().cast::<oscairn_midi>(), x.midi_count as usize) };
+        // Each message's 24 bytes, its padding as zeros.
+        tape.see(&midi.iter().flat_map(|m| [&m.time.to_le_bytes()[..], &[0; 4], &m.ports.to_le_bytes(), &[m.size], &m.bytes, &[0; 4]].concat()).collect::<Vec<_>>());
         totals[2] += x.midi_count as u64;
         x.midi_count = 0;
         tape.see(&x.drops.to_ne_bytes());

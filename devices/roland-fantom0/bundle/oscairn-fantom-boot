@@ -106,6 +106,8 @@ state=$root/var/oscairn
 me=$(basename "$root") current=$(dirname "$root")/oscairn-current
 log=$boot/boot.log
 mkdir -p "$boot" 2>/dev/null
+# On the flash and only ever added to: past 256 KiB it keeps its last 128 KiB.
+[ -f "$log" ] && [ $(wc -c < "$log") -gt 262144 ] && tail -c 131072 "$log" > "$log.trim" && mv "$log.trim" "$log"
 
 say() {
 	echo "oscairn-fantom-boot: $*"

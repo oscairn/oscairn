@@ -239,6 +239,10 @@ boot() { out=$(OSCAIRN_BOOT_RELEASE=2 OSCAIRN_KEY_HELD="sh -c 'exit $1'" OSCAIRN
 boot 0
 check "boot, TEMPO held: Roland's application" "[ $status = 3 ] && echo \"\$out\" | grep -q 'TEMPO was held' && echo \"\$out\" | grep -q '$roland' && ! echo \"\$out\" | grep -q 'starting Oscairn'"
 check "boot logs to its folder outside the bundle" "grep -q 'TEMPO was held' '$OSCAIRN_BOOT_DIR/boot.log'"
+# The boot log is on the flash and never deleted: past 256 KiB it keeps its newest half.
+yes 'an old boot' | head -c 300000 >> "$OSCAIRN_BOOT_DIR/boot.log"; echo 'the boot before' >> "$OSCAIRN_BOOT_DIR/boot.log"
+boot 0
+check "a boot log past 256 KiB keeps its newest lines only" "[ \$(wc -c < '$OSCAIRN_BOOT_DIR/boot.log') -lt 140000 ] && grep -q 'the boot before' '$OSCAIRN_BOOT_DIR/boot.log' && tail -n 1 '$OSCAIRN_BOOT_DIR/boot.log' | grep -q \"$roland\""
 # Held for the first 3 reads, then let go: Roland's app waits for the release (4 reads), not the bound (10).
 reads="$bundle/key-reads"; rm -f "$reads"
 out=$(OSCAIRN_BOOT_RELEASE=10 OSCAIRN_KEY_HELD="sh -c 'n=\$(cat $reads 2>/dev/null || echo 0); echo \$((n + 1)) > $reads; [ \$n -lt 3 ]'" OSCAIRN_PROC="$bundle/proc" "$bundle/oscairn-fantom-boot" --dry-run 2>&1); status=$?
@@ -587,8 +591,12 @@ out=$(OSCAIRN_PROC=$live "$bundle/oscairn-fantom-start" --dry-run 2>&1)
 check "a panel holder that is this bundle's own program is kept, nothing asked of it" "echo \"\$out\" | grep -q \"the panel holder already runs (pid 77, this bundle's): kept\" && ! echo \"\$out\" | grep -q /usr/bin/oscairn-panel-holder"
 printf '' > "$live/net/unix"; rm -r "$live/77"
 rm -f "$bundle/engine-done"
+# The start's log and the UI keeper's output are on the flash and only added to: past 256 KiB each keeps its newest half.
+keeper=$bundle/var/oscairn/log/ui-keeper.out
+for f in "$log" "$keeper"; do yes 'an old start' | head -c 300000 >> "$f"; echo 'the start before' >> "$f"; done
 OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" --engine-only > /dev/null 2>&1; status=$?
 check "no panel holder runs and this one does not take the panel: the start fails" "[ $status = 1 ] && tail -n 1 '$log' | grep -q 'the panel holder did not take $OSCAIRN_PANEL_DEVICE'"
+check "logs past 256 KiB keep their newest lines only" "[ \$(wc -c < '$log') -lt 140000 ] && grep -q 'the start before' '$log' && [ \$(wc -c < '$keeper') -lt 140000 ] && grep -q 'the start before' '$keeper'"
 # The install as it is done by hand (docs/fantom-0.md): a new bundle unpacked beside the running one, the data folder
 # copied (cp -a) and compared (diff -rq), the swap, the old bundle deleted. The new bundle's start sees the same content.
 new=$bundle/new-bundle

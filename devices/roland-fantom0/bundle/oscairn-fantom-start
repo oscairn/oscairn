@@ -75,6 +75,9 @@ ipcrm=${OSCAIRN_IPCRM:-ipcrm}
 state=$root/var/oscairn
 log=$state/log/oscairn-fantom.log
 [ -n "$dry" ] || mkdir -p "$state/log" "$state/run" || exit 1
+# These files on the flash are only ever added to: past 256 KiB one keeps its last 128 KiB.
+trim() { [ -f "$1" ] && [ $(wc -c < "$1") -gt 262144 ] && tail -c 131072 "$1" > "$1.trim" && mv "$1.trim" "$1"; }
+[ -n "$dry" ] || { trim "$log"; trim "$state/log/ui-keeper.out"; }
 
 say() {
 	echo "oscairn-fantom-start: $*"

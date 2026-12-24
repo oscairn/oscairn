@@ -372,9 +372,10 @@ if(NOT CMAKE_CROSSCOMPILING)
     # Compiled with the build, as the package reader's tests are, so ctest only runs them, offline.
     set(control_cargo_dir "${CMAKE_BINARY_DIR}/control-cargo")
     # With the layout reader it shares with the UI (core/layout/rust), and the JSON reader in it.
+    # OSCAIRN_UI_BINARY as in the build below: without it a test run builds oscairn-plugin-check again, with no widget check.
     set(control_versions_worker "$<$<TARGET_EXISTS:oscairn-plugin-worker>:$<TARGET_FILE:oscairn-plugin-worker>>")
     set(control_cargo ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} OSCAIRN_RELEASE=${OSCAIRN_RELEASE} OSCAIRN_VERSION=${PROJECT_VERSION}
-        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} OSCAIRN_SAMPLE_TYPES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/types/org.oscairn.sample-types ${control_lv2_env}
+        OSCAIRN_VERSIONS_WORKER=${control_versions_worker} OSCAIRN_SAMPLE_TYPES_DIR=${CMAKE_CURRENT_SOURCE_DIR}/types/org.oscairn.sample-types OSCAIRN_UI_BINARY=${CMAKE_BINARY_DIR}/ui-cargo/release/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX} ${control_lv2_env}
         ${SAMPLEPACK_CARGO} test --release --locked
         -p oscairn-control -p oscairn-layout -p oscairn-private-file ${control_lv2_features} --target-dir "${control_cargo_dir}")
     set(oscairn_replay_rust "${control_cargo_dir}/release/oscairn-replay-rust${CMAKE_EXECUTABLE_SUFFIX}")

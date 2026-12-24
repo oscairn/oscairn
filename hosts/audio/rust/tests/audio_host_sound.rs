@@ -227,7 +227,6 @@ fn a_new_rate_a_switch_with_a_note_held_and_a_failed_open_keep_the_sound() -> Re
     assert_eq!((number(&set, "\"sampleRate\":"), status(&mut e).sample_rate), (96000.0, 96000.0), "the device runs at 96 kHz");
     assert_eq!(e.with_session(|s| s.sample_rate()), 96000.0, "the Session runs at 96 kHz");
     workers_only_when_given_one(&mut e);
-    call(&mut e, "graph.enable", r#"{"node":"delay","enabled":false}"#);
     note(&mut e, true, 57);
     let measured = pitch(&render(&backend, 0.5), 96000.0);
     assert!((measured - 220.0).abs() < 3.0, "key 57 at 220 Hz at 96 kHz, measured {measured}");

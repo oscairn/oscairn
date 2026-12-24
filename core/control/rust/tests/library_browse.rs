@@ -133,6 +133,30 @@ fn types_libraries_folders_and_persistence() {
     assert!(msg.starts_with("not a folder the library indexes: "), "{msg}");
 }
 
+// The favorites and tags in a file that does not read are kept aside, not written over; what would not read back is refused.
+#[test]
+fn a_damaged_user_file_is_kept_aside() {
+    let home = TempHome::new("damaged-user");
+    let folder = home.path.join("library");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("user.json"), r#"{"favorites":["id-mine"],"rec"#).unwrap();
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let mut rpc = JsonRpc::new();
+    assert!(call(&mut rpc, &mut session, "library.tag", r##"{"tag":"live","hidden":false,"color":"#112233"}"##).member("result").is_some());
+    assert_eq!(std::fs::read_to_string(folder.join("user.damaged.json")).unwrap(), r#"{"favorites":["id-mine"],"rec"#);
+    let kept = std::fs::read_to_string(folder.join("user.json")).unwrap();
+    assert!(kept.contains("live"), "{kept}");
+
+    let long = |n: usize| format!(r#"{{"favorites":[],"recent":[],"hiddenTags":[],"tagColors":{{}},"folders":["{}"]}}"#, "x".repeat(n));
+    let most = (4 << 20) - long(0).len();
+    std::fs::write(folder.join("user.json"), long(most - 100)).unwrap();
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let mut hide = |tag: &str| call(&mut rpc, &mut session, "library.tag", &format!(r#"{{"tag":"{}","hidden":true,"color":""}}"#, tag.repeat(60)));
+    assert!(hide("a").member("error").is_none());
+    assert!(hide("b").member("error").is_some(), "a file over 4 MiB would not be read again");
+    assert!(std::fs::metadata(folder.join("user.json")).unwrap().len() <= 4 << 20);
+}
+
 #[test]
 fn query_favorite_tag_edit_copy_delete_roundtrip() {
     let home = TempHome::new("roundtrip");

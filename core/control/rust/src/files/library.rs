@@ -1370,23 +1370,27 @@ impl Library {
             };
             Ok((favorites, recent, hidden, colors, folders))
         };
-        // none yet, or not readable: none
-        (self.favorites, self.recent, self.hidden_tags, self.tag_colors, self.folders) = read().unwrap_or_default();
+        // none yet, or not readable: none, the file kept aside as the next change writes over it
+        (self.favorites, self.recent, self.hidden_tags, self.tag_colors, self.folders) = read().unwrap_or_else(|_| {
+            let _ = std::fs::rename(self.cache.join("user.json"), self.cache.join("user.damaged.json"));
+            Default::default()
+        });
     }
 
     fn write_user(&self) -> Result<(), String> {
         let colors: Vec<String> = self.tag_colors.iter().map(|(t, c)| format!("{}:{}", quote(t), quote(c))).collect();
-        super::write_atomically(
-            &self.cache.join("user.json"),
-            &format!(
-                "{{\"favorites\":{},\"recent\":{},\"hiddenTags\":{},\"tagColors\":{{{}}},\"folders\":{}}}\n",
-                list(&self.favorites),
-                list(&self.recent),
-                list(&self.hidden_tags),
-                colors.join(","),
-                list(&self.folders)
-            ),
-        )
+        let text = format!(
+            "{{\"favorites\":{},\"recent\":{},\"hiddenTags\":{},\"tagColors\":{{{}}},\"folders\":{}}}\n",
+            list(&self.favorites),
+            list(&self.recent),
+            list(&self.hidden_tags),
+            colors.join(","),
+            list(&self.folders)
+        );
+        if text.len() as u64 > MAX_FILE {
+            return Err("too many favorites, tags and folders to keep".to_owned()); // read_user would not take it back
+        }
+        super::write_atomically(&self.cache.join("user.json"), &text)
     }
 
     /// A type a package declares (RFC 0023 step 3), kept as Types/<package ID>/<type ID>.json and

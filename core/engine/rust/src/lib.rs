@@ -71,6 +71,7 @@ use route::Zones;
 use run::{Block, Control, HarmonySource, Run, Tap};
 use std::ffi::c_void;
 use std::ops::{Deref, Index, IndexMut};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
 
@@ -530,7 +531,7 @@ pub unsafe extern "C" fn rust_core_audio_finish(audio: *mut Audio, step: u32, fr
 
 /// # Safety
 /// `audio` is live, its block done; `gain` is writable.
-pub unsafe extern "C" fn rust_core_audio_lane_gain(audio: *const Audio, index: u32, gain: *mut f32) -> u32 {
+pub unsafe extern "C-unwind" fn rust_core_audio_lane_gain(audio: *const Audio, index: u32, gain: *mut f32) -> u32 {
     // SAFETY: the caller's contract.
     let Some((slot, now)) = (unsafe { &*audio }).lanes.nth(index as usize) else { return 0 };
     // SAFETY: the caller's contract.
@@ -587,7 +588,7 @@ impl oscairn_plugins {
     }
     /// A shared engine's context `c`'s parameters set since its last block, each to `emit`.
     pub fn parameters(&self, s: usize, c: usize, mut emit: &mut dyn FnMut(&Event) -> bool) {
-        unsafe extern "C" fn call(context: *mut c_void, e: *const Event) -> bool {
+        unsafe extern "C-unwind" fn call(context: *mut c_void, e: *const Event) -> bool {
             // SAFETY: the closure passed below, for this call; an event the host lends for the call.
             unsafe { (*context.cast::<&mut dyn FnMut(&Event) -> bool>())(&*e) }
         }
@@ -609,7 +610,7 @@ impl oscairn_plugins {
     /// The wave's `count` local steps rendered on the audio helpers and here (Run::render_local).
     pub fn helpers(&self, run: &Run, count: usize) {
         struct Job<'a>(&'a Run, &'a oscairn_plugins);
-        unsafe extern "C" fn job(context: *mut c_void, k: u32) {
+        unsafe extern "C-unwind" fn job(context: *mut c_void, k: u32) {
             // SAFETY: the Job below, alive and only read (atomics aside) while the helpers run.
             let Job(run, plugins) = unsafe { &*context.cast::<Job>() };
             run.render_local(plugins, k as usize);
@@ -693,7 +694,7 @@ pub unsafe extern "C" fn rust_core_run_free(run: *mut Run) {
 /// # Safety
 /// Two live, different runs, on the audio thread, nothing else using them or their notes and audio;
 /// `midi` holds Graph::maxMidiOut messages; `drops` is an atomic.
-pub unsafe extern "C" fn rust_core_run_adopt(
+pub unsafe extern "C-unwind" fn rust_core_run_adopt(
     next: *mut Run,
     current: *mut Run,
     ramp: bool,
@@ -715,7 +716,9 @@ pub unsafe extern "C" fn rust_core_run_adopt(
 
 /// # Safety
 /// A live run, its notes and audio used by nothing else; `block` and `plugins` as bindings.rs says.
-pub unsafe extern "C" fn rust_core_run_block(run: *mut Run, block: *const oscairn_run_block, plugins: *const oscairn_plugins) -> bool {
+///
+/// A panic in the block goes on to the caller, the run left able to play the next one (Run::abandon).
+pub unsafe extern "C-unwind" fn rust_core_run_block(run: *mut Run, block: *const oscairn_run_block, plugins: *const oscairn_plugins) -> bool {
     // SAFETY: the caller's contract, for each pointer and array.
     unsafe {
         let (run, b, plugins) = (&mut *run, &*block, &*plugins);
@@ -746,7 +749,11 @@ pub unsafe extern "C" fn rust_core_run_block(run: *mut Run, block: *const oscair
             midi: slice_mut(b.midi, 1024),
             midi_count: &mut *b.midi_count,
         };
-        run.block(&mut Routes(()), notes, audio, &mut block, plugins)
+        let played = catch_unwind(AssertUnwindSafe(|| run.block(&mut Routes(()), notes, audio, &mut block, plugins)));
+        played.unwrap_or_else(|panic| {
+            run.abandon(plugins);
+            resume_unwind(panic)
+        })
     }
 }
 

@@ -208,7 +208,7 @@ fn zone(rng: &mut Xor) -> Zone {
     }
 }
 
-unsafe extern "C" fn collect(context: *mut c_void, event: *const Event) -> bool {
+unsafe extern "C-unwind" fn collect(context: *mut c_void, event: *const Event) -> bool {
     // SAFETY: the context is the Vec the caller passed, the event live for the call.
     unsafe { (*context.cast::<Vec<Event>>()).push(*event) };
     true

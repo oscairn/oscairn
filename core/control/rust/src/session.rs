@@ -2901,8 +2901,10 @@ impl SessionAudio {
     /// Session::midiOutput (audio thread, after process): the block's MIDI for hardware outputs in time order; each
     /// message's ports are the output numbers in the session status's midiOutputs, a bit each.
     /// A block that ended part-way (a panic caught at the seam): silence in `outputs` for `frames` and no MIDI out, never
-    /// what the last block left there, as a block refused for its arguments.
+    /// what the last block left there, as a block refused for its arguments. The notes it was given may have reached some
+    /// plugins and not others, a note off among them: the next block lets go of everything, as `all_notes_off`.
     pub fn fail_block(&mut self, outputs: &[*mut f32], frames: u32) {
+        all_notes_off(&self.shared);
         self.graph.silence(outputs, frames);
         self.midi_out_count = 0;
     }
@@ -3330,5 +3332,8 @@ mod tests {
         audio.fail_block(&outs, 256);
         assert!(left.iter().chain(&right).all(|&x| x == 0.0), "its outputs are silent");
         assert!(audio.midi_output().is_empty(), "with no MIDI out");
+        assert!(session.shared.panic.load(Relaxed) && session.shared.all_off.load(Relaxed), "the next block releases every note");
+        assert!(audio.process(&outs, 256), "and plays on");
+        assert!(!session.shared.panic.load(Relaxed), "once");
     }
 }

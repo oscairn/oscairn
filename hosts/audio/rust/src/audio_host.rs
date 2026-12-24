@@ -18,6 +18,7 @@ mod usb;
 #[path = "audio_host/usb/none.rs"]
 mod usb;
 
+pub use callback::contain_callback_panics;
 pub use devices::Backend;
 
 use crate::channel_map::{AudioConfiguration, AudioLayout, ChannelMap, ChannelMapError};
@@ -176,6 +177,10 @@ impl AudioEngine {
             let mut devices = lock(&self.devices);
             devices.service();
             devices.settle(&mut self.session);
+        }
+        if let Some(at) = callback::callback_panic() {
+            let level = if std::env::var_os("OSCAIRN_LOG_DIR").is_some() { "<3>" } else { "" }; // an error to the log reader (RFC 0038)
+            eprintln!("{level}oscairn: an internal error in the audio callback at {at}: its block is silent and every note was let go; it plays on");
         }
         self.moves.play(&mut self.session);
         let worked = self.session.service();

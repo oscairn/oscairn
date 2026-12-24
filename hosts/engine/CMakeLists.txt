@@ -11,9 +11,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     list(GET _sp_triples 0 triple)
     set(web_rpc_rust "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/oscairn-web-rpc")
 endif()
-# ALSA by this build's pkg-config, as hosts/audio-device.
+# ALSA by this build's pkg-config, as hosts/audio-device. Panics unwind, so that one in a block costs that block and not the
+# engine; rust/src/main.rs refuses to build otherwise. The plugin workers abort: the engine starts them again.
 oscairn_core_program(oscairn-engine oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine${CMAKE_EXECUTABLE_SUFFIX}" NO_TESTS FEATURES ${shell_features} ENV
     PKG_CONFIG_ALLOW_CROSS=1
+    CARGO_PROFILE_RELEASE_PANIC=unwind
     OSCAIRN_VERSION=${PROJECT_VERSION}
     OSCAIRN_PLUGIN_DIR=$<TARGET_FILE_DIR:oscairn_basic_synth>
     OSCAIRN_PLUGIN_WORKER_PATH=$<TARGET_FILE:oscairn-plugin-worker>

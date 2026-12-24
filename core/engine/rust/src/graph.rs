@@ -32,6 +32,7 @@ use crate::worker_host::GroupRoute;
 use oscairn_clap_host::{oscairn_clap_assets, TransportWatch};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, OnceLock};
@@ -2001,7 +2002,7 @@ fn calls<'a>(c: *mut c_void) -> &'a Calls<'a> {
     unsafe { &*c.cast::<Calls>() }
 }
 // An in-process plugin as PluginHost's defaults and ClapHost answer for it.
-unsafe extern "C" fn p_sent(c: *mut c_void, s: u32, n: *mut u32) -> *const oscairn_event {
+unsafe extern "C-unwind" fn p_sent(c: *mut c_void, s: u32, n: *mut u32) -> *const oscairn_event {
     let events = step(c, s).map_or(&[][..], |st| st.host.output_events());
     // SAFETY: the core's count, writable.
     unsafe { *n = events.len() as u32 };
@@ -2010,7 +2011,7 @@ unsafe extern "C" fn p_sent(c: *mut c_void, s: u32, n: *mut u32) -> *const oscai
 /// A step's block handed to its worker, to be taken by p_finish; false where it renders in p_render, on this thread.
 /// RFC 0045's plugin groups: a step rendered in its sources' round trip, handed its routes with the block's live gain
 /// products, as the core's mix takes them.
-unsafe extern "C" fn p_start(c: *mut c_void, s: u32, e: *const oscairn_event, n: u32) -> bool {
+unsafe extern "C-unwind" fn p_start(c: *mut c_void, s: u32, e: *const oscairn_event, n: u32) -> bool {
     let (Some(st), cx) = (step(c, s), calls(c)) else { return false };
     if st.fused.is_empty() {
         // SAFETY: the step's buffers in the plan's audio, kept until p_finish; the core's events and the block's transport.
@@ -2039,45 +2040,45 @@ unsafe extern "C" fn p_start(c: *mut c_void, s: u32, e: *const oscairn_event, n:
     // SAFETY: as above; each route's source a worker the plan holds.
     unsafe { st.host.start_grouped(routes.get(..count).unwrap_or_default(), st.buffers_in.cast(), st.inputs, st.buffers_out, st.outputs, cx.frames, e.cast(), n, cx.transport) }
 }
-unsafe extern "C" fn p_finish(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_finish(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.finish_process())
 }
-unsafe extern "C" fn p_late(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_late(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.one_block_late())
 }
-unsafe extern "C" fn p_kept(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_kept(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.events_kept())
 }
-unsafe extern "C" fn p_render(c: *mut c_void, s: u32, e: *const oscairn_event, n: u32) -> bool {
+unsafe extern "C-unwind" fn p_render(c: *mut c_void, s: u32, e: *const oscairn_event, n: u32) -> bool {
     let (Some(st), cx) = (step(c, s), calls(c)) else { return false };
     // SAFETY: the step's buffers in the plan's audio, the core's events for the call, the block's transport; this thread
     // is the plugin's audio thread.
     unsafe { st.host.process(st.buffers_in.cast(), st.inputs, st.buffers_out, st.outputs, cx.frames, e.cast(), n, cx.transport) }
 }
-unsafe extern "C" fn p_panic(c: *mut c_void, s: u32) {
+unsafe extern "C-unwind" fn p_panic(c: *mut c_void, s: u32) {
     if let Some(st) = step(c, s) {
         st.host.panic();
     }
 }
-unsafe extern "C" fn p_was_reset(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_was_reset(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.was_reset())
 }
-unsafe extern "C" fn p_asleep(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_asleep(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.asleep())
 }
-unsafe extern "C" fn p_own_voices(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_own_voices(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.voice_budget())
 }
-unsafe extern "C" fn p_honors_volume(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_honors_volume(c: *mut c_void, s: u32) -> bool {
     step(c, s).is_some_and(|st| st.host.honors_volume())
 }
-unsafe extern "C" fn p_missed(c: *mut c_void, s: u32) -> u64 {
+unsafe extern "C-unwind" fn p_missed(c: *mut c_void, s: u32) -> u64 {
     step(c, s).map_or(0, |st| st.host.missed_blocks())
 }
-unsafe extern "C" fn p_took(c: *mut c_void, s: u32) -> f64 {
+unsafe extern "C-unwind" fn p_took(c: *mut c_void, s: u32) -> f64 {
     step(c, s).map_or(0.0, |st| st.host.block_microseconds())
 }
-unsafe extern "C" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mut *const oscairn_voice_budget_note_t, count: *mut u32) -> u32 {
+unsafe extern "C-unwind" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mut *const oscairn_voice_budget_note_t, count: *mut u32) -> u32 {
     let Some(st) = step(c, s) else { return 0 };
     let (voices, c_, n, k) = st.host.voice_report();
     // SAFETY: the core's out-parameters, writable.
@@ -2088,26 +2089,26 @@ unsafe extern "C" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mu
     }
     voices
 }
-unsafe extern "C" fn p_importance(c: *mut c_void, s: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32 {
+unsafe extern "C-unwind" fn p_importance(c: *mut c_void, s: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32 {
     let Some(st) = step(c, s) else { return 0 };
     let (l, n) = st.host.importance_report();
     // SAFETY: as p_voices.
     unsafe { *lists = l.cast() };
     n
 }
-unsafe extern "C" fn p_set_limits(c: *mut c_void, s: u32, limit: u32, contexts: *const oscairn_voice_budget_context_t, n: u32) {
+unsafe extern "C-unwind" fn p_set_limits(c: *mut c_void, s: u32, limit: u32, contexts: *const oscairn_voice_budget_context_t, n: u32) {
     if let Some(st) = step(c, s) {
         // SAFETY: the core's `n` contexts, readable during the call.
         st.host.set_voice_limits(limit, unsafe { edit::slice(contexts.cast(), n) });
     }
 }
-unsafe extern "C" fn p_sound(c: *mut c_void, s: u32, k: u32) -> u32 {
+unsafe extern "C-unwind" fn p_sound(c: *mut c_void, s: u32, k: u32) -> u32 {
     step(c, s)
         .and_then(|st| st.contexts.get(k as usize))
         .and_then(|cx| cx.host.context_ref())
         .map_or(0, |context| context.sound())
 }
-unsafe extern "C" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_emit, event_context: *mut c_void) {
+unsafe extern "C-unwind" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_emit, event_context: *mut c_void) {
     let (Some(st), Some(emit)) = (step(c, s), emit) else { return };
     let Some(cx) = st.contexts.get(k as usize) else { return };
     let Some(context) = cx.host.context_ref() else { return };
@@ -2116,7 +2117,7 @@ unsafe extern "C" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_
         unsafe { emit(event_context, event as *const Event as *const oscairn_event) }
     });
 }
-unsafe extern "C" fn p_listen(c: *mut c_void, node: u32, events: *const oscairn_event, count: u32, sent: bool) {
+unsafe extern "C-unwind" fn p_listen(c: *mut c_void, node: u32, events: *const oscairn_event, count: u32, sent: bool) {
     if count == 0 || events.is_null() {
         return;
     }
@@ -2129,14 +2130,14 @@ unsafe extern "C" fn p_listen(c: *mut c_void, node: u32, events: *const oscairn_
         listener.events(node, slice, sent);
     }
 }
-unsafe extern "C" fn p_now(_: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn p_now(_: *mut c_void) -> i64 {
     now()
 }
 /// realtime.h's workerDeadline for this wave's workers, on the calling audio thread.
-unsafe extern "C" fn p_deadline(_: *mut c_void, at: i64, only: bool) {
+unsafe extern "C-unwind" fn p_deadline(_: *mut c_void, at: i64, only: bool) {
     crate::worker_host::face::set_worker_deadline(at, only);
 }
-unsafe extern "C" fn p_helpers(_: *mut c_void, count: u32, job: oscairn_job, context: *mut c_void) {
+unsafe extern "C-unwind" fn p_helpers(_: *mut c_void, count: u32, job: oscairn_job, context: *mut c_void) {
     if let Some(job) = job {
         for k in 0..count {
             // SAFETY: the core's job and its context, for each of its `count` steps.
@@ -2146,14 +2147,14 @@ unsafe extern "C" fn p_helpers(_: *mut c_void, count: u32, job: oscairn_job, con
 }
 /// PluginHost::rest (an in-process plugin is never rested); never while a source was handed this block: its input in
 /// the engine is not that block's yet.
-unsafe extern "C" fn p_rest(c: *mut c_void, s: u32, frames: u32) -> bool {
+unsafe extern "C-unwind" fn p_rest(c: *mut c_void, s: u32, frames: u32) -> bool {
     let Some(st) = step(c, s) else { return false };
     // SAFETY: the block's plan.
     let plan = unsafe { &*calls(c).plan };
     let handed = st.fused.iter().any(|f| plan.steps.get(f.source).is_some_and(|x| x.host.handed()));
     !handed && st.host.rest(frames)
 }
-unsafe extern "C" fn p_waited(c: *mut c_void, s: u32, cpu: *mut f32) -> f32 {
+unsafe extern "C-unwind" fn p_waited(c: *mut c_void, s: u32, cpu: *mut f32) -> f32 {
     let (c_, wait) = step(c, s).map_or((-1.0, -1.0), |st| st.host.block_times());
     // SAFETY: the core's out-parameter.
     unsafe { *cpu = c_ };
@@ -2224,9 +2225,10 @@ impl GraphAudio {
                 (*self.current).replacement != (*plan).replacement
             }
         };
+        let mut adopted = Ok(());
         if !self.current.is_null() {
             // SAFETY: two live plans, this thread's (Exchange's contract).
-            unsafe {
+            adopted = catch_unwind(AssertUnwindSafe(|| unsafe {
                 crate::rust_core_run_adopt(
                     (*plan).run,
                     (*self.current).run,
@@ -2236,13 +2238,16 @@ impl GraphAudio {
                     &mut self.midi_count,
                     x.drops.as_ptr(),
                 );
-            }
+            }));
             if let Some(slot) = x.retired.get(head % RETIRED) {
                 slot.store(self.current, Relaxed);
             }
             x.head.store(head + 1, Release);
         }
         self.current = plan;
+        if let Err(panic) = adopted {
+            resume_unwind(panic); // with the new plan playing and the old one handed back: neither is lost
+        }
         replacement
     }
 

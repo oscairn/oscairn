@@ -533,14 +533,14 @@ fn play(c: *mut c_void, s: u32, e: &[Event]) -> bool {
     !plan_of(c).lossy || r.below(10) != 0
 }
 
-unsafe extern "C" fn p_sent(c: *mut c_void, s: u32, n: *mut u32) -> *const Event {
+unsafe extern "C-unwind" fn p_sent(c: *mut c_void, s: u32, n: *mut u32) -> *const Event {
     log(c, 2, s, &[]);
     let x = side(c);
     // SAFETY: `n` is writable.
     unsafe { *n = x.sent[s as usize].len() as u32 };
     x.sent[s as usize].as_ptr()
 }
-unsafe extern "C" fn p_start(c: *mut c_void, s: u32, e: *const Event, n: u32) -> bool {
+unsafe extern "C-unwind" fn p_start(c: *mut c_void, s: u32, e: *const Event, n: u32) -> bool {
     let worker = plan_of(c).steps[s as usize].worker;
     log(c, 3, s, &[]);
     if worker {
@@ -548,49 +548,49 @@ unsafe extern "C" fn p_start(c: *mut c_void, s: u32, e: *const Event, n: u32) ->
     }
     worker
 }
-unsafe extern "C" fn p_render(c: *mut c_void, s: u32, e: *const Event, n: u32) -> bool {
+unsafe extern "C-unwind" fn p_render(c: *mut c_void, s: u32, e: *const Event, n: u32) -> bool {
     play(c, s, events_at(e, n))
 }
-unsafe extern "C" fn p_finish(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_finish(c: *mut c_void, s: u32) -> bool {
     log(c, 4, s, &[]);
     !plan_of(c).lossy || rng(c, s, 4).below(8) != 0
 }
-unsafe extern "C" fn p_late(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_late(c: *mut c_void, s: u32) -> bool {
     log(c, 5, s, &[]);
     plan_of(c).steps[s as usize].late
 }
-unsafe extern "C" fn p_panic(c: *mut c_void, s: u32) {
+unsafe extern "C-unwind" fn p_panic(c: *mut c_void, s: u32) {
     log(c, 6, s, &[]);
 }
-unsafe extern "C" fn p_kept(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_kept(c: *mut c_void, s: u32) -> bool {
     log(c, 7, s, &[]);
     rng(c, s, 7).below(2) != 0
 }
-unsafe extern "C" fn p_was_reset(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_was_reset(c: *mut c_void, s: u32) -> bool {
     log(c, 8, s, &[]);
     plan_of(c).lossy && rng(c, s, 8).below(20) == 0
 }
-unsafe extern "C" fn p_asleep(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_asleep(c: *mut c_void, s: u32) -> bool {
     log(c, 9, s, &[]);
     rng(c, s, 9).below(3) == 0
 }
-unsafe extern "C" fn p_own_voices(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_own_voices(c: *mut c_void, s: u32) -> bool {
     log(c, 10, s, &[]);
     plan_of(c).steps[s as usize].own_voices
 }
-unsafe extern "C" fn p_honors_volume(c: *mut c_void, s: u32) -> bool {
+unsafe extern "C-unwind" fn p_honors_volume(c: *mut c_void, s: u32) -> bool {
     log(c, 11, s, &[]);
     rng(c, s, 11).below(2) != 0
 }
-unsafe extern "C" fn p_missed(c: *mut c_void, s: u32) -> u64 {
+unsafe extern "C-unwind" fn p_missed(c: *mut c_void, s: u32) -> u64 {
     log(c, 12, s, &[]);
     0 // no missed blocks (the Rust core's guard alone reads them)
 }
-unsafe extern "C" fn p_took(c: *mut c_void, s: u32) -> f64 {
+unsafe extern "C-unwind" fn p_took(c: *mut c_void, s: u32) -> f64 {
     log(c, 13, s, &[]);
     5.0 + rng(c, s, 13).below(55) as f64 // under the deadline on every lane: its rule is the Rust core's alone
 }
-unsafe extern "C" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mut *const VoiceNote, n: *mut u32) -> u32 {
+unsafe extern "C-unwind" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mut *const VoiceNote, n: *mut u32) -> u32 {
     log(c, 14, s, &[]);
     let x = side(c);
     let mut r = rng(c, s, 14);
@@ -605,7 +605,7 @@ unsafe extern "C" fn p_voices(c: *mut c_void, s: u32, cost: *mut f64, notes: *mu
     }
     r.below(20)
 }
-unsafe extern "C" fn p_importance(c: *mut c_void, s: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32 {
+unsafe extern "C-unwind" fn p_importance(c: *mut c_void, s: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32 {
     // draft 2's report (RFC 0046): a list per context, by sound ID 7 and up
     log(c, 24, s, &[]);
     let x = side(c);
@@ -629,17 +629,17 @@ unsafe extern "C" fn p_importance(c: *mut c_void, s: u32, lists: *mut *const osc
     unsafe { *lists = x.importance.as_ptr() };
     n
 }
-unsafe extern "C" fn p_set_limits(c: *mut c_void, s: u32, limit: u32, p: *const oscairn_voice_budget_context_t, n: u32) {
+unsafe extern "C-unwind" fn p_set_limits(c: *mut c_void, s: u32, limit: u32, p: *const oscairn_voice_budget_context_t, n: u32) {
     // SAFETY: `n` contexts, as the core says.
     let contexts = unsafe { slice(p, n) };
     log(c, 15, s, &context_bytes(contexts));
     log(c, 15, s, &limit.to_ne_bytes());
 }
-unsafe extern "C" fn p_sound(c: *mut c_void, s: u32, k: u32) -> u32 {
+unsafe extern "C-unwind" fn p_sound(c: *mut c_void, s: u32, k: u32) -> u32 {
     log(c, 16, s, &k.to_ne_bytes());
     7 + k
 }
-unsafe extern "C" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_emit, e: *mut c_void) {
+unsafe extern "C-unwind" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_emit, e: *mut c_void) {
     log(c, 17, s, &k.to_ne_bytes());
     let mut r = rng(c, s, 17 + k);
     let m = r.below(3);
@@ -651,23 +651,23 @@ unsafe extern "C" fn p_parameters(c: *mut c_void, s: u32, k: u32, emit: oscairn_
         unsafe { emit.expect("emit")(e, &p) };
     }
 }
-unsafe extern "C" fn p_listen(c: *mut c_void, node: u32, e: *const Event, n: u32, sent: bool) {
+unsafe extern "C-unwind" fn p_listen(c: *mut c_void, node: u32, e: *const Event, n: u32, sent: bool) {
     log(c, 18 + sent as u64, node, &bytes_of(events_at(e, n)));
 }
-unsafe extern "C" fn p_now(c: *mut c_void) -> i64 {
+unsafe extern "C-unwind" fn p_now(c: *mut c_void) -> i64 {
     side(c).clock
 }
-unsafe extern "C" fn p_deadline(c: *mut c_void, at: i64, only: bool) {
+unsafe extern "C-unwind" fn p_deadline(c: *mut c_void, at: i64, only: bool) {
     log(c, 20 + only as u64, 0, &at.to_ne_bytes());
 }
-unsafe extern "C" fn p_helpers(c: *mut c_void, n: u32, job: oscairn_job, context: *mut c_void) {
+unsafe extern "C-unwind" fn p_helpers(c: *mut c_void, n: u32, job: oscairn_job, context: *mut c_void) {
     log(c, 22, n, &[]);
     for i in 0..n {
         // SAFETY: the core's job and its context, for this call.
         unsafe { job.expect("job")(context, i) };
     }
 }
-unsafe extern "C" fn p_rest(c: *mut c_void, s: u32, frames: u32) -> bool {
+unsafe extern "C-unwind" fn p_rest(c: *mut c_void, s: u32, frames: u32) -> bool {
     assert!(plan_of(c).steps[s as usize].host % 3 != 0, "rest asked of step {s}, which may not rest (no rest check, no input scan)");
     log(c, 23, s, &frames.to_ne_bytes());
     let slept = rng(c, s, 23).below(3) == 0;

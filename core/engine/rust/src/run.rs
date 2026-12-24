@@ -121,6 +121,7 @@ pub struct Step {
     pub processed: AtomicBool, // written on the audio helpers too
     pub cost: F32,             // the microseconds its last rendering took here, or its worker's round trip
     started: bool,
+    in_flight: bool, // started and not yet finished: a block that ends in a panic finishes it (abandon)
     handed: i64,
     missed: u64,
     voice_limits: [VoiceContext; MAX_CONTEXTS],
@@ -145,6 +146,7 @@ pub struct Run {
     pub local: Vec<u32>,
     after: Vec<f32>,
     keys: Vec<Key>,
+    failed: bool, // the last block ended in a panic: the taps let go of what they hold (abandon)
 }
 
 /// The harmony the held keys read as (oscairn::recognizeChord): the bass's reading first, else the
@@ -281,6 +283,7 @@ impl Run {
                 processed: AtomicBool::new(false),
                 cost: F32::default(),
                 started: false,
+                in_flight: false,
                 handed: 0,
                 missed: 0,
                 voice_limits: [NO_LIMITS; MAX_CONTEXTS],
@@ -302,6 +305,7 @@ impl Run {
             local: vec![0; n],
             after: vec![0.0; waves.len()],
             keys: Vec::with_capacity(MAX_PROCESS_EVENTS),
+            failed: false,
         }
     }
 
@@ -353,6 +357,7 @@ impl Run {
                 step.releases.push(choke);
             }
         }
+        self.failed |= was.failed;
         // A tap gone: note offs for the notes it holds, and its pedals released.
         for t in was.taps.iter().filter(|t| !self.taps.iter().any(|n| n.route == t.route)) {
             rs[t.route].let_go(&mut |e| {
@@ -421,7 +426,6 @@ impl Run {
         }
         let less = |after: f32| ends - after as i64 * 1000;
         let micros = |ns: i64| ns as f32 / 1000.0; // duration<float, std::micro> of steady_clock's nanoseconds
-        let waves = std::mem::take(&mut self.waves);
         if !b.parallel {
             for s in 0..self.steps.len() {
                 self.prepare(s, rs, notes, audio, b, p);
@@ -435,7 +439,8 @@ impl Run {
             }
         } else {
             let mut first = 0;
-            for (wave, &end) in waves.iter().enumerate() {
+            for wave in 0..self.waves.len() {
+                let end = self.waves[wave]; // read in place: a panic leaves the plan its waves
                 // A wave: each plugin in a worker starts as soon as its inputs are ready; the others
                 // render meanwhile, here and on the audio helpers; then every one finishes, in plan order.
                 let (first_, end_) = (first as usize, end as usize);
@@ -453,6 +458,7 @@ impl Run {
                     self.steps[s].handed = p.now();
                     let m = self.steps[s].merged();
                     self.steps[s].started = p.start(s, m.as_ptr(), m.len() as u32);
+                    self.steps[s].in_flight = self.steps[s].started;
                     if !self.steps[s].started {
                         self.local[locals] = s as u32;
                         locals += 1;
@@ -477,6 +483,7 @@ impl Run {
                         if late && ends != 0 {
                             p.deadline(less(self.after[wave]), deadlines);
                         }
+                        self.steps[s].in_flight = false;
                         let processed = p.finish(s);
                         let step = &self.steps[s];
                         step.processed.store(processed, Relaxed);
@@ -495,12 +502,20 @@ impl Run {
                 first = end;
             }
         }
-        self.waves = waves;
         p.deadline(0, false);
         // MIDI for external outputs (setMidiTaps), from the input or a node's note outputs.
+        let failed = std::mem::take(&mut self.failed);
         for t in &self.taps {
             let (list, tags) = if t.step < 0 { (b.events, b.tags.unwrap_or(&[])) } else { (p.sent(t.step as usize), &[][..]) };
             let (midi, count, drops) = (&mut *b.midi, &mut *b.midi_count, b.drops);
+            if failed {
+                rs[t.route].let_go(&mut |e| {
+                    if let Some(m) = to_midi(e, t.channel) {
+                        midi_out(midi, count, drops, Midi { ports: t.ports, ..m });
+                    }
+                    true
+                });
+            }
             route::route_events(
                 rs,
                 t.route,
@@ -529,6 +544,23 @@ impl Run {
         notes.time_lanes(|s| p.waited(s));
         notes.end(rs, if ends != 0 { micros(ends - p.now()) } else { f32::NAN });
         ok
+    }
+
+    /// After a block that ended in a panic, part-way: the workers' blocks still in flight are taken back, so that a restart
+    /// can wait for them, and nothing meant for that block plays in the next. A plugin that still had releases to come is
+    /// reset instead. The caller releases the notes (Graph::panicNotes), the taps' here in the next block.
+    pub fn abandon(&mut self, p: &Plugins) {
+        for s in 0..self.steps.len() {
+            if std::mem::take(&mut self.steps[s].in_flight) {
+                p.finish(s);
+            }
+            let step = &mut self.steps[s];
+            step.release_overflow |= !step.releases.is_empty();
+            step.releases.clear();
+            step.lanes.clear();
+        }
+        self.failed = true;
+        p.deadline(0, false);
     }
 
     /// RFC 0045, sleeping plugins: a block its plugin would sleep through, not called (no core events for it, its
@@ -837,53 +869,53 @@ mod tests {
         // SAFETY: the test's World, alive for every call it is passed to.
         unsafe { &*c.cast::<World>() }
     }
-    extern "C" fn sent(c: *mut c_void, _: u32, n: *mut u32) -> *const Event {
+    extern "C-unwind" fn sent(c: *mut c_void, _: u32, n: *mut u32) -> *const Event {
         let w = world(c);
         // SAFETY: the run's count to write.
         unsafe { *n = w.sent.len() as u32 };
         w.sent.as_ptr()
     }
-    extern "C" fn yes(_: *mut c_void, s: u32) -> bool {
+    extern "C-unwind" fn yes(_: *mut c_void, s: u32) -> bool {
         s.is_multiple_of(2)
     }
-    extern "C" fn play(_: *mut c_void, _: u32, _: *const Event, _: u32) -> bool {
+    extern "C-unwind" fn play(_: *mut c_void, _: u32, _: *const Event, _: u32) -> bool {
         true
     }
-    extern "C" fn nothing(_: *mut c_void, _: u32) {}
-    extern "C" fn zero(_: *mut c_void, _: u32) -> u64 {
+    extern "C-unwind" fn nothing(_: *mut c_void, _: u32) {}
+    extern "C-unwind" fn zero(_: *mut c_void, _: u32) -> u64 {
         0
     }
-    extern "C" fn took(_: *mut c_void, _: u32) -> f64 {
+    extern "C-unwind" fn took(_: *mut c_void, _: u32) -> f64 {
         30.0
     }
-    extern "C" fn voices(_: *mut c_void, _: u32, cost: *mut f64, _: *mut *const VoiceNote, n: *mut u32) -> u32 {
+    extern "C-unwind" fn voices(_: *mut c_void, _: u32, cost: *mut f64, _: *mut *const VoiceNote, n: *mut u32) -> u32 {
         // SAFETY: the run's places to write.
         unsafe { (*cost, *n) = (10.0, 0) };
         3
     }
-    extern "C" fn importance(_: *mut c_void, _: u32, _: *mut *const crate::bindings::oscairn_voice_budget_importance_t) -> u32 {
+    extern "C-unwind" fn importance(_: *mut c_void, _: u32, _: *mut *const crate::bindings::oscairn_voice_budget_importance_t) -> u32 {
         0
     }
-    extern "C" fn limits(_: *mut c_void, _: u32, _: u32, _: *const VoiceContext, _: u32) {}
-    extern "C" fn sound(_: *mut c_void, _: u32, c: u32) -> u32 {
+    extern "C-unwind" fn limits(_: *mut c_void, _: u32, _: u32, _: *const VoiceContext, _: u32) {}
+    extern "C-unwind" fn sound(_: *mut c_void, _: u32, c: u32) -> u32 {
         c
     }
-    extern "C" fn parameters(_: *mut c_void, _: u32, _: u32, emit: Emit, e: *mut c_void) {
+    extern "C-unwind" fn parameters(_: *mut c_void, _: u32, _: u32, emit: Emit, e: *mut c_void) {
         let p = Event::header(PARAM_SIZE, 0, CORE_SPACE, PARAM_VALUE, 0);
         // SAFETY: the run's callback and its context, for this call.
         unsafe { emit.expect("emit")(e, &p) };
     }
-    extern "C" fn listen(_: *mut c_void, _: u32, _: *const Event, _: u32, _: bool) {}
-    extern "C" fn now(c: *mut c_void) -> i64 {
+    extern "C-unwind" fn listen(_: *mut c_void, _: u32, _: *const Event, _: u32, _: bool) {}
+    extern "C-unwind" fn now(c: *mut c_void) -> i64 {
         let w = world(c);
         w.clock.set(w.clock.get() + 20_000);
         w.clock.get()
     }
-    extern "C" fn deadline(_: *mut c_void, _: i64, _: bool) {}
-    extern "C" fn rest(_: *mut c_void, s: u32, _: u32) -> bool {
+    extern "C-unwind" fn deadline(_: *mut c_void, _: i64, _: bool) {}
+    extern "C-unwind" fn rest(_: *mut c_void, s: u32, _: u32) -> bool {
         s == 1
     }
-    extern "C" fn helpers(_: *mut c_void, n: u32, job: oscairn_job, context: *mut c_void) {
+    extern "C-unwind" fn helpers(_: *mut c_void, n: u32, job: oscairn_job, context: *mut c_void) {
         // SAFETY: the run's job and its context, for this call.
         (0..n).for_each(|i| unsafe { job.expect("job")(context, i) });
     }
@@ -1058,6 +1090,33 @@ mod tests {
         }
     }
 
+    // A block that ended in a panic part-way: a worker's block still in flight is taken back, once (else its worker stays busy,
+    // and a restart waits for it for good), and what was meant for that block is not in the next, its plugin reset instead.
+    #[test]
+    fn an_abandoned_block_leaves_no_worker_busy_and_nothing_for_the_next() {
+        thread_local!(static FINISHED: Cell<[u32; 2]> = const { Cell::new([0; 2]) });
+        extern "C-unwind" fn finished(_: *mut c_void, s: u32) -> bool {
+            FINISHED.with(|f| {
+                let mut n = f.get();
+                n[s as usize] += 1;
+                f.set(n);
+            });
+            true
+        }
+        let step = |host| StepIn { host, id: 0, harmony: -1, routes: vec![], lanes_in: true, budgeted: false, may_rest: false };
+        let mut run = Run::new(NonNull::dangling(), NonNull::dangling(), vec![step(1), step(2)], &[2], vec![], vec![], vec![], |_| 0);
+        run.steps[1].in_flight = true;
+        run.steps[0].releases.push(Event::note(false, 60, 0.0, 0, 0, 0));
+        run.steps[1].lanes.push((Event::default(), -1));
+        // SAFETY: a table of optional calls and a pointer, all of which may be zero.
+        let plugins = oscairn_plugins { finish: Some(finished), deadline: Some(deadline), ..unsafe { std::mem::zeroed() } };
+        run.abandon(&plugins);
+        run.abandon(&plugins);
+        assert_eq!(FINISHED.get(), [0, 1]);
+        assert!(run.failed && run.steps.iter().all(|s| s.releases.is_empty() && s.lanes.is_empty()));
+        assert_eq!([0, 1].map(|s| run.steps[s].release_overflow), [true, false]);
+    }
+
     // engine-cost-budget-core: the core's work per block at rest and with keys held, counted (crate::work, and the calls
     // into the C++ here), held to recorded budgets (docs/developer-guide.md, "Per-block cost budgets"): a change that adds
     // per-block work fails on any machine. Eight instruments on lanes of their own that give up their own voices (the
@@ -1071,13 +1130,13 @@ mod tests {
             c.set(v);
         });
     }
-    extern "C" fn always(_: *mut c_void, _: u32) -> bool {
+    extern "C-unwind" fn always(_: *mut c_void, _: u32) -> bool {
         true
     }
-    extern "C" fn never(_: *mut c_void, _: u32) -> bool {
+    extern "C-unwind" fn never(_: *mut c_void, _: u32) -> bool {
         false
     }
-    extern "C" fn counted_voices(_: *mut c_void, _: u32, cost: *mut f64, _: *mut *const VoiceNote, n: *mut u32) -> u32 {
+    extern "C-unwind" fn counted_voices(_: *mut c_void, _: u32, cost: *mut f64, _: *mut *const VoiceNote, n: *mut u32) -> u32 {
         call(0);
         // SAFETY: the run's places to write.
         unsafe { (*cost, *n) = (2.0, 0) };
@@ -1087,7 +1146,7 @@ mod tests {
             0
         }
     }
-    extern "C" fn counted_importance(_: *mut c_void, s: u32, lists: *mut *const crate::bindings::oscairn_voice_budget_importance_t) -> u32 {
+    extern "C-unwind" fn counted_importance(_: *mut c_void, s: u32, lists: *mut *const crate::bindings::oscairn_voice_budget_importance_t) -> u32 {
         call(1);
         thread_local!(static LIST: crate::bindings::oscairn_voice_budget_importance_t = {
             // SAFETY: a plain C struct, all zeros a valid value.
@@ -1105,16 +1164,16 @@ mod tests {
         LIST.with(|l| unsafe { *lists = l });
         1
     }
-    extern "C" fn counted_waited(_: *mut c_void, _: u32, cpu: *mut f32) -> f32 {
+    extern "C-unwind" fn counted_waited(_: *mut c_void, _: u32, cpu: *mut f32) -> f32 {
         call(2);
         // SAFETY: the run's place to write.
         unsafe { *cpu = 20.0 };
         5.0
     }
-    extern "C" fn counted_limits(_: *mut c_void, _: u32, _: u32, _: *const VoiceContext, _: u32) {
+    extern "C-unwind" fn counted_limits(_: *mut c_void, _: u32, _: u32, _: *const VoiceContext, _: u32) {
         call(3);
     }
-    extern "C" fn counted_took(_: *mut c_void, _: u32) -> f64 {
+    extern "C-unwind" fn counted_took(_: *mut c_void, _: u32) -> f64 {
         call(4);
         30.0
     }
@@ -1291,7 +1350,7 @@ mod tests {
             assert!(held[i] <= HELD_BUDGET[i], "keys held, {name} per block: {} over its budget {}", held[i], HELD_BUDGET[i]);
         }
     }
-    extern "C" fn never_rest(_: *mut c_void, _: u32, _: u32) -> bool {
+    extern "C-unwind" fn never_rest(_: *mut c_void, _: u32, _: u32) -> bool {
         false
     }
 

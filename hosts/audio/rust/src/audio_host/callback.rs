@@ -13,14 +13,56 @@ use oscairn_control::session::{ControllerMidi, MidiClockEvent, SessionAudio, MAX
 use oscairn_engine_core::device_thread::EngineAudio;
 use oscairn_engine_core::process::steady_ns;
 use oscairn_engine_core::Event;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::*};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
+// This thread's next callback panics outside the Session's block (the tests, below).
+#[cfg(test)]
+thread_local!(static PANIC_IN_CALLBACK: Cell<bool> = const { Cell::new(false) });
 /// `realtime.h`'s `mixingReserve`: the part of a callback no worker is waited for in.
 const MIXING_RESERVE: f64 = 0.15;
 const CHANNELS: usize = MAX_AUDIO_CHANNELS as usize;
+
+thread_local!(static IN_CALLBACK: Cell<bool> = const { Cell::new(false) });
+/// Where the audio callback's last panic was, until `callback_panic` takes it: the file's end and the line.
+static PANICKED: Mutex<([u8; 64], usize, u32)> = Mutex::new(([0; 64], 0, 0));
+
+/// The engine's panic rule, set by its main: a panic in the audio callback costs its block (`Player`), which needs a build that
+/// unwinds; one on any other thread is said and ends the engine, as in a build that aborts, for its supervisor to start again.
+/// In the callback it prints nothing and waits for no lock: the control thread says it (`callback_panic`).
+pub fn contain_callback_panics() {
+    let said = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !IN_CALLBACK.get() {
+            said(info);
+            std::process::abort();
+        }
+        note_panic(info);
+    }));
+}
+
+fn note_panic(info: &std::panic::PanicHookInfo) {
+    let mut noted = match PANICKED.try_lock() {
+        Ok(noted) => noted,
+        Err(TryLockError::Poisoned(noted)) => noted.into_inner(),
+        Err(TryLockError::WouldBlock) => return,
+    };
+    let Some(at) = info.location() else { return };
+    let (file, (end, size, line)) = (at.file().as_bytes(), &mut *noted);
+    let tail = &file[file.len().saturating_sub(end.len())..];
+    end[..tail.len()].copy_from_slice(tail);
+    (*size, *line) = (tail.len(), at.line());
+}
+
+/// The control thread's: where the callback's last panic was, once.
+pub(super) fn callback_panic() -> Option<String> {
+    let mut noted = PANICKED.lock().unwrap_or_else(PoisonError::into_inner);
+    let (end, size, line) = *noted;
+    noted.2 = 0;
+    (line > 0).then(|| format!("{}:{line}", String::from_utf8_lossy(&end[..size])))
+}
 
 /// An f64 one thread sets and others read.
 #[derive(Default)]
@@ -233,7 +275,21 @@ fn converted(event: BlockEvent) -> Event {
 }
 
 impl AudioSink for Player {
+    /// The device's thread runs the system's own code around this: no panic leaves it.
     fn process(&self, inputs: &[Vec<f32>], outputs: &mut [Vec<f32>], frames: u32) {
+        let outside = IN_CALLBACK.replace(true);
+        if catch_unwind(AssertUnwindSafe(|| self.play(inputs, outputs, frames))).is_err() {
+            silence(outputs);
+            if let Some(session) = self.enter().as_mut().and_then(|entered| entered.state().session.as_mut()) {
+                session.fail_block(&[], 0); // its messages are lost: what they held is let go
+            }
+        }
+        IN_CALLBACK.set(outside);
+    }
+}
+
+impl Player {
+    fn play(&self, inputs: &[Vec<f32>], outputs: &mut [Vec<f32>], frames: u32) {
         if frames == 0 {
             return;
         }
@@ -257,6 +313,8 @@ impl AudioSink for Player {
             shared.late.fetch_add(1, Relaxed);
         }
         state.last = start;
+        #[cfg(test)]
+        assert!(!PANIC_IN_CALLBACK.replace(false), "a callback's panic, for the tests");
         let Some(session) = state.session.as_mut().filter(|_| started) else { return silence(outputs) };
 
         // Notes play now; a clock message keeps its time, in the block before this one.
@@ -442,6 +500,50 @@ mod tests {
         player.shared.captures.store(true, Release);
         quiet(&inputs, 3);
         assert!(!quiet(&inputs, 3), "and is once it is there");
+        Ok(())
+    }
+
+    /// A panic in the callback itself, outside the Session's block: it never reaches the device's thread, and the next plays.
+    #[test]
+    fn a_panic_in_the_callback_costs_that_callback() -> Result<(), String> {
+        let (_session, player) = through()?;
+        player.shared.started.store(true, Relaxed);
+        let play = || {
+            let mut outputs = [vec![9.0; 128], vec![9.0; 128], vec![9.0; 128]];
+            player.process(&[vec![0.5; 128], vec![0.5; 128]], &mut outputs, 128);
+            outputs[2].iter().fold(0f32, |most, x| most.max(x.abs()))
+        };
+        (0..50).for_each(|_| _ = play());
+        assert!(play() > 0.1);
+        PANIC_IN_CALLBACK.set(true);
+        assert_eq!(play(), 0.0, "silent, and no panic");
+        (0..50).for_each(|_| _ = play());
+        assert!(play() > 0.1, "it plays on");
+        Ok(())
+    }
+
+    /// The engine's panic rule in a process of its own, as main sets it: this test again, told to be that process.
+    #[test]
+    fn a_panic_is_contained_in_the_callback_alone() -> Result<(), String> {
+        const CHILD: &str = "OSCAIRN_TEST_PANIC_RULE";
+        if std::env::var_os(CHILD).is_none() {
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let ran = std::process::Command::new(me).args(["--exact", "audio_host::callback::tests::a_panic_is_contained_in_the_callback_alone", "--nocapture"]).env(CHILD, "1").output();
+            let ran = ran.map_err(|e| e.to_string())?;
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(said.contains("CONTAINED") && said.contains("callback.rs:"), "the callback's was contained, and where it was is told: {said}");
+            assert!(!said.contains("a callback's panic") && said.contains("another thread's"), "the callback printed nothing, the other thread did: {said}");
+            assert!(!ran.status.success() && !said.contains("WENT ON"), "another thread's ends the engine: {said}");
+            return Ok(());
+        }
+        let (_session, player) = through()?;
+        player.shared.started.store(true, Relaxed);
+        contain_callback_panics();
+        PANIC_IN_CALLBACK.set(true);
+        player.process(&[vec![0.5; 128], vec![0.5; 128]], &mut [vec![0.0; 128], vec![0.0; 128], vec![0.0; 128]], 128);
+        eprintln!("CONTAINED {:?} then {:?}", callback_panic(), callback_panic());
+        let _ = std::thread::spawn(|| panic!("another thread's")).join();
+        eprintln!("WENT ON");
         Ok(())
     }
 

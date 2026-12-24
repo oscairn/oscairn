@@ -141,7 +141,7 @@ const _: () = {
     ["Offset of field: oscairn_voice_budget_importance::least"][::core::mem::offset_of!(oscairn_voice_budget_importance, least) - 12usize];
 };
 pub type oscairn_voice_budget_importance_t = oscairn_voice_budget_importance;
-pub type oscairn_emit = ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, event: *const oscairn_event) -> bool>;
+pub type oscairn_emit = ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, event: *const oscairn_event) -> bool>;
 /// A note connection into a step: its ledger, zones (copied), the routes sharing its part's note limit (itself among
 /// them; none: it counts alone), the MIDI channel of the shared engine's context it plays (else -1), whether it is
 /// draining (RFC 0021), and the step its events come from (-1: the graph's input).
@@ -500,7 +500,7 @@ const _: () = {
     ["Offset of field: oscairn_param::node"][::core::mem::offset_of!(oscairn_param, node) - 0usize];
     ["Offset of field: oscairn_param::event"][::core::mem::offset_of!(oscairn_param, event) - 8usize];
 };
-pub type oscairn_job = ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, index: u32)>;
+pub type oscairn_job = ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, index: u32)>;
 /// The plugins, for the run: each call names a step; `context` is passed back. Graph::process's calls on PluginHost, a
 /// SoundContext and the Listener, one each, the clock (steady_clock nanoseconds), the worker deadline (realtime.h), and
 /// the audio helpers (render runs on them; nothing else does).
@@ -508,21 +508,21 @@ pub type oscairn_job = ::core::option::Option<unsafe extern "C" fn(context: *mut
 #[derive(Copy, Clone, PartialEq)]
 pub struct oscairn_plugins {
     pub context: *mut ::core::ffi::c_void,
-    pub sent: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, count: *mut u32) -> *const oscairn_event>,
-    pub start: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, events: *const oscairn_event, count: u32) -> bool>,
-    pub render: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, events: *const oscairn_event, count: u32) -> bool>,
-    pub finish: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub late: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub panic: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32)>,
-    pub kept: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub was_reset: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub asleep: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub own_voices: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub honors_volume: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
-    pub missed: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> u64>,
-    pub took: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32) -> f64>,
+    pub sent: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, count: *mut u32) -> *const oscairn_event>,
+    pub start: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, events: *const oscairn_event, count: u32) -> bool>,
+    pub render: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, events: *const oscairn_event, count: u32) -> bool>,
+    pub finish: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub late: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub panic: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32)>,
+    pub kept: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub was_reset: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub asleep: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub own_voices: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub honors_volume: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> bool>,
+    pub missed: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> u64>,
+    pub took: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32) -> f64>,
     pub voices: ::core::option::Option<
-        unsafe extern "C" fn(
+        unsafe extern "C-unwind" fn(
             context: *mut ::core::ffi::c_void,
             step: u32,
             cost: *mut f64,
@@ -532,24 +532,24 @@ pub struct oscairn_plugins {
     >,
     /// PluginHost::importanceReport
     pub importance:
-        ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32>,
+        ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, lists: *mut *const oscairn_voice_budget_importance_t) -> u32>,
     pub set_limits: ::core::option::Option<
-        unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, limit: u32, contexts: *const oscairn_voice_budget_context_t, count: u32),
+        unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, limit: u32, contexts: *const oscairn_voice_budget_context_t, count: u32),
     >,
-    pub sound: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, context_index: u32) -> u32>,
+    pub sound: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, context_index: u32) -> u32>,
     pub parameters: ::core::option::Option<
-        unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, context_index: u32, emit: oscairn_emit, emit_context: *mut ::core::ffi::c_void),
+        unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, context_index: u32, emit: oscairn_emit, emit_context: *mut ::core::ffi::c_void),
     >,
     pub listen:
-        ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, node: u32, events: *const oscairn_event, count: u32, sent: bool)>,
-    pub now: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void) -> i64>,
-    pub deadline: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, at: i64, only: bool)>,
+        ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, node: u32, events: *const oscairn_event, count: u32, sent: bool)>,
+    pub now: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void) -> i64>,
+    pub deadline: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, at: i64, only: bool)>,
     pub helpers:
-        ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, count: u32, job: oscairn_job, job_context: *mut ::core::ffi::c_void)>,
+        ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, count: u32, job: oscairn_job, job_context: *mut ::core::ffi::c_void)>,
     /// PluginHost::rest: slept through uncalled
-    pub rest: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, frames: u32) -> bool>,
+    pub rest: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, frames: u32) -> bool>,
     /// PluginHost::blockTimes: its wait to run, its CPU time (us, 0 or below unknown)
-    pub waited: ::core::option::Option<unsafe extern "C" fn(context: *mut ::core::ffi::c_void, step: u32, cpu: *mut f32) -> f32>,
+    pub waited: ::core::option::Option<unsafe extern "C-unwind" fn(context: *mut ::core::ffi::c_void, step: u32, cpu: *mut f32) -> f32>,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {

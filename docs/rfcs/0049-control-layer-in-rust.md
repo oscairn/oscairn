@@ -356,9 +356,11 @@ These are the C++ rules (README "Threads and failures"), written down for the Ru
   denies `unwrap`, `expect`, indexing and `panic!` in audio-thread modules. Telemetry stays
   per-field atomics, as now.
 - **Control thread**: one owner. `Session` is `Send`, not `Sync`. It is the CLAP main thread for
-  in-process plugins, which bind to the first thread that controls them. The release profile is
-  `panic = "abort"`, so a panic on the control thread ends the engine and its audio: the control
-  crate gets the same lints, and every failure is a `Result` that becomes the same JSON-RPC error
+  in-process plugins, which bind to the first thread that controls them. A panic on the control
+  thread ends the engine and its audio (the engine is built to unwind only for its audio callback,
+  where a panic costs one block, silent, and lets go of every note; its panic hook aborts for any
+  other thread, and the plugin workers are built with `panic = "abort"`): the control crate gets
+  the same lints, and every failure is a `Result` that becomes the same JSON-RPC error
   as today. Nothing a tick asks a worker may escape `service()` (learning "switch stress: hosts
   connection lost").
 - **Job threads** (installs, repository lists, version moves): own their data, report through

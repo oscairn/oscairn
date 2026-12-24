@@ -209,6 +209,25 @@ pub fn drop_spare_workers() {
 pub fn set_plugin_cost(id: &str, share: f64) {
     super::set_plugin_cost(id.as_bytes(), share);
 }
+/// pluginHosts(): one worker process of the pool or of one plugin's own, with the plugins it holds.
+pub struct PluginHostInfo {
+    pub pid: i64,
+    pub pooled: bool,
+    pub cost: f64,
+    pub plugins: Vec<String>,
+}
+/// Every plugin worker alive or down (pid 0), as pluginHosts() lists them.
+pub fn plugin_hosts() -> Vec<PluginHostInfo> {
+    super::pool::all()
+        .iter()
+        .map(|p| PluginHostInfo {
+            pid: i64::from(p.live_pid()),
+            pooled: p.pooled.load(std::sync::atomic::Ordering::SeqCst),
+            cost: super::cost(&super::lock(&super::pool::HOSTS), p),
+            plugins: super::lock(&p.nodes).iter().map(|n| String::from_utf8_lossy(n.get().id()).into_owned()).collect(),
+        })
+        .collect()
+}
 /// ReplyBound: for its scope on this thread, a request to a worker waits for its reply only while the worker makes progress.
 pub struct ReplyBound(u64);
 impl ReplyBound {

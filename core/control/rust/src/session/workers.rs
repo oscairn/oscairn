@@ -294,6 +294,18 @@ impl SessionStatus {
 }
 
 impl Session {
+    /// Each node whose worker ever failed: how often, its name, and why the last time, also when it plays again since. Nodes
+    /// that share a worker fail together.
+    pub fn worker_failures(&self) -> BTreeMap<u32, (u64, WorkerFailure)> {
+        let failed = |(&node, name): (&u32, &String)| {
+            let host = &self.graph.node(node)?.host;
+            let all: Vec<_> = host.workers().iter().map(|w| w.failures()).filter(|f| f.0 != 0).collect();
+            let reason = all.last()?.1.clone();
+            Some((node, (all.iter().map(|f| f.0).sum(), WorkerFailure { node, name: name.clone(), reason })))
+        };
+        self.nodes.iter().filter_map(failed).collect()
+    }
+
     /// budget.cpp's measure: with no CPU budget RFC 0045's load guard, notes giving way before a block is missed; with one
     /// RFC 0018's shared budget, notes stolen within the budget's share of the block.
     // shortcut: guard_load(), not measure(), sets the voice budget every service tick.

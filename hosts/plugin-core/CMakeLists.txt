@@ -45,9 +45,13 @@ set_target_properties(oscairn-plugin-core-asset-synth PROPERTIES PREFIX "" SUFFI
 add_library(oscairn-plugin-core-edited-synth MODULE tests/edited_synth.cpp)
 target_link_libraries(oscairn-plugin-core-edited-synth PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-plugin-core-edited-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+# A sampler as far as loading goes, for the samples instances share and those that are missing (#303, #300).
+add_library(oscairn-plugin-core-sampling-synth MODULE tests/sampling_synth.cpp)
+target_link_libraries(oscairn-plugin-core-sampling-synth PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-plugin-core-sampling-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 set(run "${plugin_core_test}" $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-plugin-core-asset-synth>
     $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_transpose> $<TARGET_FILE:oscairn-plugin-core-edited-synth>
-    $<TARGET_FILE:oscairn-voice-fixture>)
+    $<TARGET_FILE:oscairn-voice-fixture> $<TARGET_FILE:oscairn-plugin-core-sampling-synth>)
 add_test(NAME plugin-core-rust COMMAND ${run})
 add_test(NAME plugin-core-workers-rust COMMAND ${run} $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-core-rust plugin-core-workers-rust PROPERTIES TIMEOUT 120)

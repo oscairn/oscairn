@@ -251,6 +251,35 @@ unsafe fn end_notes(events: *const clap_input_events, out: *const clap_output_ev
     }
 }
 
+/// The worker program that ships beside this module's own binary, in its bundle or folder (#303); empty: none there, so
+/// plugins run in the DAW's process.
+#[cfg(unix)]
+fn worker_beside() -> String {
+    #[repr(C)]
+    struct Found {
+        file: *const c_char,
+        base: *const c_void,
+        name: *const c_char,
+        at: *const c_void,
+    }
+    unsafe extern "C" {
+        fn dladdr(at: *const c_void, found: *mut Found) -> std::ffi::c_int;
+    }
+    let mut found = Found { file: null(), base: null(), name: null(), at: null() };
+    // SAFETY: an address in this module, and the struct dladdr fills.
+    if unsafe { dladdr(std::ptr::from_ref(&DESCRIPTOR).cast(), &mut found) } == 0 || found.file.is_null() {
+        return String::new();
+    }
+    // SAFETY: the loader's own string, as long as the module is loaded.
+    let file = std::path::PathBuf::from(unsafe { CStr::from_ptr(found.file) }.to_string_lossy().into_owned());
+    let beside = std::fs::canonicalize(file).ok().and_then(|f| Some(f.parent()?.join("oscairn-plugin-worker")));
+    beside.filter(|w| w.is_file()).and_then(|w| w.to_str().map(str::to_owned)).unwrap_or_default()
+}
+#[cfg(not(unix))]
+fn worker_beside() -> String {
+    String::new() // the plugin is not built there yet (RFC 0041)
+}
+
 unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
     // SAFETY: the host's plugin, its host alive as long.
     let s = unsafe { shell(p) };
@@ -258,13 +287,15 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
         // SAFETY: as above.
         let host_params = unsafe { (*s.host).get_extension.map_or(null(), |get| get(s.host, CLAP_EXT_PARAMS.as_ptr())) }.cast();
         let bundled_plugins = std::env::var_os("OSCAIRN_BUNDLED_PLUGINS").unwrap_or_default().into();
+        // Set, the engine takes it from there; set but empty, plugins run in the DAW's process.
+        let worker = if std::env::var_os("OSCAIRN_PLUGIN_WORKER").is_some() { String::new() } else { worker_beside() };
         let changed = Arc::new(AtomicBool::new(false));
         let (host, news) = (Callback(s.host), changed.clone());
         let tell = move || {
             news.store(true, Release);
             host.request();
         };
-        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, changed: Some(Box::new(tell)), ..Config::default() })?;
+        let instance = Instance::new(Config { max_frames: SLICE, bundled_plugins, worker, changed: Some(Box::new(tell)), ..Config::default() })?;
         if let Some(id) = std::env::var("OSCAIRN_CLAP_PERFORMANCE").ok().filter(|id| !id.is_empty()) {
             instance.pick(&id);
         }

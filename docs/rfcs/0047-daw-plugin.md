@@ -22,7 +22,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 8. Project state save and collect (#300)
 - [ ] 9. Offline render without shedding (#301): built and tested in the Rust core and CLAP shell, and through VST3's and AU's own offline flags on macOS; a bounce in a real host is left
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
-- [ ] 11. Out-of-process workers and shared samples (#303)
+- [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
 - [ ] 12. Embedded UI (#304)
 - [ ] 13. Host tempo and transport (#305): built and tested in the Rust core and CLAP shell; the C++ ones, which ship until RFC 0049's flip, do not follow the host; a run in a real host is left
 - [ ] 14. CI and release builds of the formats (#306): the macOS dmg and the Linux tarballs carry them, each checked ([releasing](../releasing.md#the-daw-plugin)); signing and notarization are written and wait for the owner's secrets, so not tried; Windows waits for the core's port (RFC 0041), the installer is #292
@@ -97,9 +97,9 @@ When the DAW renders faster than real time, voice shedding and load limits are o
 sounds like playback on a machine that is not loaded.
 
 The host says so in each format's own way: CLAP's render extension, VST3's process mode, AU's OfflineRender. Until it
-says real time again, the voice budget and the load guard are off, the plugins are told they render offline, in the DAW's process and in workers, and a block waits for what it needs: a Performance still
-loading, a value the DAW just moved, a slow plugin. The change of mode cuts what sounds at that moment. An LV2
-plugin keeps the mode it was loaded in.
+says real time again, the voice budget and the load guard are off, the plugins are told they render offline, in the
+DAW's process and in workers, and a block waits for what it needs: a Performance still loading, a value the DAW just
+moved, a slow plugin. The change of mode cuts what sounds at that moment. An LV2 plugin keeps the mode it was loaded in.
 
 ### Outputs
 
@@ -114,8 +114,13 @@ saved in the plugin and opened on the device, plays to the first one, and the lo
 
 ### Inside the DAW's process
 
-- Plugin workers stay out of process, so a crashing plugin cannot take the DAW down.
-- Sample loading is shared between instances, to save memory.
+- Plugin workers stay out of process, so a crashing plugin cannot take the DAW down. The worker program ships beside
+  the plugin's own binary; where it is not there, the plugins run in the DAW's process. A worker that fails is silent and
+  started again by itself, and the instance's status names its plugins and why.
+- Sample loading is shared between instances, to save memory: the instruments of one plugin and version that use the same
+  sample libraries or samples run in one worker process, whichever instance loaded them, and its cache holds each sample
+  once. They share that worker's audio thread and its crash too; the one that crashed it gets a worker of its own. With
+  no worker the plugin's own cache in the DAW's process does it.
 - The plugin follows the host's tempo and transport. Every plugin of the Performance gets the
   host's tempo, time signature, position and play state in place of the Performance's own, from
   the frame the host gives them at; between two of them the position moves on at the tempo. A

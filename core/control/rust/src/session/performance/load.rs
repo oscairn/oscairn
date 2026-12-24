@@ -1069,8 +1069,11 @@ fn engine_build(engine: &Engine, current: impl FnOnce() -> String) -> String {
 
 /// documentPlacement: RFC 0045's plugin groups, the group each node of a document is placed in, decided from its audio
 /// wires before any plugin loads (a part's instrument alone, its inserts together, each bus and the master their own);
-/// each load of a document its own groups.
-pub(super) fn document_placement(nodes: &[Value], wires: &[Value]) -> Result<BTreeMap<String, oscairn_engine_core::PlacementGroup>, String> {
+/// each load of a document its own groups. `share`: an instrument with sound assets goes with those of any load that are the
+/// same plugin with the same libraries, and the same samples that are in none (PlacementPolicy::share_samples).
+// shortcut: those of several instances in a DAW then share one worker's audio thread too, and shed together past its time;
+// when that is heard, share the samples' memory between workers instead.
+pub(super) fn document_placement(nodes: &[Value], wires: &[Value], share: bool) -> Result<BTreeMap<String, oscairn_engine_core::PlacementGroup>, String> {
     static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let keys = nodes.iter().map(|n| text(n.member("key")).map(str::to_owned)).collect::<Result<Vec<_>, _>>()?;
     let mut audio = Vec::new();
@@ -1080,7 +1083,28 @@ pub(super) fn document_placement(nodes: &[Value], wires: &[Value]) -> Result<BTr
         }
     }
     let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-    Ok(oscairn_engine_core::placement_groups(&keys, &audio, &format!("load-{load}/")))
+    let mut groups = oscairn_engine_core::placement_groups(&keys, &audio, &format!("load-{load}/"));
+    for node in nodes.iter().filter(|_| share) {
+        let Some(group) = groups.get_mut(text(node.member("key"))?).filter(|g| g.alone) else { continue };
+        let Some(assets) = node.member("assets") else { continue };
+        let mut samples = BTreeSet::new();
+        for a in array(assets, 65536)? {
+            let (library, path) = (text(a.member("library"))?, text(a.member("path"))?);
+            if !library.is_empty() {
+                samples.insert((library, ""));
+            } else if path.starts_with("sample:") || path.starts_with("waveform:") {
+                samples.insert(("", path)); // by its content's ID; the rest are model items, no samples
+            }
+        }
+        if !samples.is_empty() {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::hash::DefaultHasher::new(); // of a list that can be long; two that meet share a worker for no gain
+            samples.hash(&mut hash);
+            let plugin = field(node, "plugin")?;
+            group.key = format!("samples/{}/{}/{:016x}", text(plugin.member("id"))?, text(plugin.member("version"))?, hash.finish());
+        }
+    }
+    Ok(groups)
 }
 /// standIn: a node's plugin that is not here, or refused its state, standing in its place (unavailable_plugin.h): its
 /// saved identity, ports, and the parameters the document (`refs`) and its saved snapshot name.
@@ -1889,7 +1913,7 @@ impl Session {
         holds.retain(|_, n| fed.contains(n));
         let mut holders = fed;
         // RFC 0045's plugin groups: the group each node's plugin loads in (compute.workers).
-        let placed = document_placement(nodes, array(field(d, "wires")?, MAX_AUDIO_CONNECTIONS)?)?;
+        let placed = document_placement(nodes, array(field(d, "wires")?, MAX_AUDIO_CONNECTIONS)?, self.placement_policy().share_samples)?;
         // The worker processes its loads may start, started together now instead of each at its load; as many fewer as
         // there are instances to take over. Those no load takes are ended with the read.
         struct Spares;
@@ -4141,6 +4165,27 @@ mod tests {
         let pad = r#"{"note":36,"channel":-1,"velocity":0,"pressure":"none"}"#;
         let bank = format!("[{}]", vec![pad; 16].join(","));
         format!(r#"{{"bank":0,"banks":[{}]}}"#, vec![bank; 8].join(","))
+    }
+    #[test]
+    fn instruments_with_the_same_samples_are_placed_together() {
+        let key = |id: &str, assets: &str, share: bool| {
+            let node = format!(r#"[{{"key":"node-1","plugin":{{"id":"{id}","version":"1"}}{assets}}}]"#);
+            let nodes = json::parse(node.as_bytes()).unwrap();
+            let placed = document_placement(array(&nodes, 1).unwrap(), &[], share).unwrap();
+            assert!(placed["node-1"].alone);
+            placed["node-1"].key.clone()
+        };
+        let library = |id: &str, path: &str| format!(r#","assets":[{{"library":"{id}","path":"{path}"}}]"#);
+        let same = |a: &str, b: &str| key("synth", a, true) == key("synth", b, true);
+        assert!(same(&library("piano", "a.wav"), &library("piano", "b.wav")), "one library, whichever of its files");
+        assert!(!same(&library("piano", "a.wav"), &library("drums", "a.wav")));
+        assert!(same(&library("", "sample:1"), &library("", "sample:1")), "a sample by its content's ID");
+        assert!(!same(&library("", "sample:1"), &library("", "sample:2")));
+        assert!(!same(&library("", "org.example.model:m"), &library("", "org.example.model:m")), "a model item is no sample");
+        assert!(!same("", "") && !same(r#","assets":[]"#, r#","assets":[]"#), "with no samples each load has its own");
+        let piano = library("piano", "a.wav");
+        assert_ne!(key("synth", &piano, true), key("other", &piano, true));
+        assert_ne!(key("synth", &piano, false), key("synth", &piano, false), "only where asked for");
     }
     #[test]
     fn shared_group_identity_uses_the_saved_root_path() {

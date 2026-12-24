@@ -12,6 +12,7 @@ function(oscairn_shell_module target) # a static library, its clap_entry asked f
     target_link_options(${target} PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-u$<COMMA>_clap_entry,-Wl$<COMMA>-u$<COMMA>clap_entry>
         $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
     set_target_properties(${target} PROPERTIES LINKER_LANGUAGE CXX) # libm and the unwinder come with the C++ runtime
+    add_dependencies(${target} oscairn-plugin-worker) # ships with it (tools/release-daw-plugins.sh)
 endfunction()
 oscairn_shell_module(oscairn_clap)
 target_compile_options(oscairn_clap PRIVATE -Wall -Wextra)
@@ -31,7 +32,7 @@ endif()
 # It follows the DAW's transport (#305), plays every event of a dense block and resets (#813).
 add_test(NAME plugin-clap-transport COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:oscairn_clap>
     $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn-test-delay>
-    $<TARGET_FILE:oscairn-plugin-core-edited-synth>)
+    $<TARGET_FILE:oscairn-plugin-core-edited-synth> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
 # As a host: the descriptor, ports, parameters, notes at many block sizes, automation, state
 add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:oscairn_clap> $<TARGET_FILE:oscairn_basic_synth>)

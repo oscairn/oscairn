@@ -711,6 +711,9 @@ impl Node {
     pub fn failure(&self) -> String {
         self.process().failure()
     }
+    pub fn failures(&self) -> (u64, String) {
+        self.process().failures()
+    }
 
     /// Like the in-engine host's, never fails: a worker that fails here is the supervisor's to handle, and failing would stop
     /// the graph servicing its other nodes.

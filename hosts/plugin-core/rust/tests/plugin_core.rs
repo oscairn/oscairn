@@ -6,7 +6,7 @@
 //! values no transport has. A reset cuts voices and tails, picks one on another are told once, and a scratch folder that is
 //! another user's is no hindrance. Every block and reset is played under the allocation guard.
 //!
-//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap [oscairn-plugin-worker]
+//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap sampling-synth.clap [oscairn-plugin-worker]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use oscairn_control::files::library::LibraryQuery;
@@ -208,7 +208,7 @@ fn two_parts(mut s: Session, synth: &str) -> Session {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [synth, delay, asset_synth, sequencer, transpose, edited, voices, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap [oscairn-plugin-worker]") };
+    let [synth, delay, asset_synth, sequencer, transpose, edited, voices, sampling, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap voice-fixture.clap sampling-synth.clap [oscairn-plugin-worker]") };
     let worker = worker.first().cloned().unwrap_or_default();
     let home = std::env::temp_dir().join(format!("oscairn-plugin-core-rust-test-{}", std::process::id()));
     std::fs::create_dir_all(home.join("assets")).unwrap();
@@ -217,13 +217,14 @@ fn main() {
     // The plugins bundled, copied: a Performance's plugin loads from there, the store or a build this process added (#646).
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
-    for plugin in [synth, delay, asset_synth, sequencer, transpose, edited, voices] {
+    for plugin in [synth, delay, asset_synth, sequencer, transpose, edited, voices, sampling] {
         std::fs::copy(plugin, bundle.join(Path::new(plugin).file_name().unwrap())).unwrap();
     }
     // What the instances shared a folder under once, here someone else's: a file, which even root makes no folder in.
     std::fs::write(home.join("oscairn-plugin"), "").unwrap();
     let scratch = || std::fs::read_dir(&home).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("oscairn-plugin-")).collect::<Vec<_>>();
     let lib = library(&home, [synth, delay, asset_synth, sequencer, transpose, edited, voices]);
+    let samples = sampled(&home, sampling);
     let told = Arc::new(AtomicU32::new(0)); // by any instance, that its learned slots changed
     let new = || {
         let (bundled_plugins, told) = (bundle.clone(), told.clone());
@@ -244,6 +245,7 @@ fn main() {
     switches(&new(), &new(), &lib, &project, &told);
     fewer_outputs(&home, synth);
     offline(&new(), &new(), &lib);
+    shared(&home, &new, &samples, &worker);
 
     let i = new();
     let mine = scratch();
@@ -777,6 +779,84 @@ fn offline(i: &Instance, reference: &Instance, lib: &Library) {
     i.pick(&lib.edited_too);
     i.set_offline(true).unwrap();
     assert!((level() / real_time - 0.5).abs() < 0.01, "offline from the first block");
+}
+
+/// A Performance of the Sampling Synth, with its sample's library installed.
+fn sampled(home: &Path, sampling: &str) -> String {
+    let samples = home.join("samples");
+    std::fs::create_dir_all(&samples).unwrap();
+    std::fs::write(samples.join("kick.txt"), "kick").unwrap();
+    std::fs::write(home.join("assets/libraries.tsv"), format!("sampling-test\t\t{}\tKicks\n", samples.display())).unwrap();
+    std::env::set_var("OSCAIRN_SAMPLING_REPORT", home.join("loaded"));
+    let mut s = Session::new(RATE, MAX as u32).unwrap();
+    let part = s.add_part("Kick", PartInput::default(), None).unwrap();
+    let node = s.add("Kick", sampling, "").unwrap();
+    s.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    s.save_performance_to_library("DAW Samples", true).unwrap()
+}
+/// Two instances with the same samples hold them once (#303); a worker killed takes neither them nor the host down, and each
+/// says which plugin it was.
+fn shared(home: &Path, new: &dyn Fn() -> Instance, samples: &str, worker: &str) {
+    let (a, b) = (new(), new());
+    let (on, off) = ([note(true, 60, 0)], [note(false, 60, 0)]);
+    let heard = |all: &[&Instance], what: &str| {
+        for i in all {
+            let until = Instant::now() + Duration::from_secs(60);
+            // No matter what a block returns: false when its plugin's worker is late, or gone.
+            while (0..4).map(|n| block(i, 480, if n == 0 { &on } else { &[] })).fold(0.0, f32::max) < 0.01 {
+                assert!(Instant::now() < until, "{what}: heard, {:?}", i.status());
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            block(i, 480, &off);
+        }
+    };
+    for i in [&a, &b] {
+        i.pick(samples);
+        ready(i, "the sampled Performance loads");
+    }
+    heard(&[&a, &b], "with its sample");
+    let loaded = || std::fs::read_to_string(home.join("loaded")).unwrap();
+    assert_eq!(loaded().lines().count(), 1, "one load for both: {}", loaded());
+    if worker.is_empty() {
+        return;
+    }
+    let pid = loaded().trim().to_owned();
+    assert!(pid != std::process::id().to_string() && workers() == 1, "in one worker for both");
+    assert!(a.status().crashed.is_empty() && b.status().crashed.is_empty());
+    assert!(std::process::Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+    let until = Instant::now() + Duration::from_secs(30);
+    while a.status().crashed.is_empty() || b.status().crashed.is_empty() {
+        assert!(Instant::now() < until, "the DAW plays on, and is told");
+        block(&a, 128, &[]);
+        block(&b, 128, &[]);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for i in [&a, &b] {
+        let s = i.status();
+        assert!(s.load == Load::Ready && s.crashed.len() == 1 && s.crashed[0].starts_with("Kick: Plugin worker crashed (signal 9)"), "{s:?}");
+    }
+    heard(&[&a, &b], "started again");
+    // One that comes to the same worker later was not there when it failed.
+    let c = new();
+    c.pick(samples);
+    ready(&c, "a third");
+    ticks(&c);
+    assert!(c.status().crashed.is_empty() && workers() == 1, "{:?}", c.status());
+    // Its own plugin crashes their worker, and all are told; in a worker of its own from then on, its next crash is its alone.
+    for told in [[2, 2, 1], [2, 2, 2]] {
+        block(&c, 480, &[note(true, 127, 0)]);
+        let until = Instant::now() + Duration::from_secs(30);
+        while [&a, &b, &c].iter().map(|i| i.status().crashed.len()).ne(told) {
+            assert!(Instant::now() < until, "each is told: {:?}", [&a, &b, &c].map(|i| i.status().crashed));
+            for i in [&a, &b, &c] {
+                block(i, 128, &[]);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        heard(&[&a, &b, &c], "after a crash");
+        assert_eq!(workers(), 2);
+    }
 }
 
 /// Picks one on another: loading until the last is there, which is the one told of.

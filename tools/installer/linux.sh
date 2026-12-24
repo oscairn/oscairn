@@ -55,6 +55,11 @@ main() {
 		{ grep -v '^Exec=' "$app/share/applications/oscairn.desktop"; echo "Exec=\"$app/bin/oscairn-ui\""; } > "$entry"
 		echo "Oscairn is in $app and in the desktop's menu; $link starts it."
 	fi
+	worker=$app/daw-plugins/oscairn-plugin-worker # Oscairn.clap's, a file, so beside it (the VST3 has its own inside)
+	case " $formats " in
+		*" clap "*) [ ! -e "$worker" ] || put "$worker" "$HOME/.clap/oscairn-plugin-worker" ;;
+		*) rm -f "$HOME/.clap/oscairn-plugin-worker" ;;
+	esac
 	for format in clap vst3; do
 		plugin=$HOME/.$format/Oscairn.$format
 		case " $formats " in

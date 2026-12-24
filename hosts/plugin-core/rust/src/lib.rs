@@ -42,7 +42,8 @@ pub struct Config {
     pub bundled_plugins: PathBuf,
     /// The oscairn-plugin-worker executable: plugins run in worker processes, as on the device (RFC 0010). Empty: as
     /// OSCAIRN_PLUGIN_WORKER says, else in the DAW's process. Placement is process-wide: the first instance to give one
-    /// sets it for every instance in the process (#303 takes this further).
+    /// sets it for every instance in the process, and instruments with the same sample libraries, of any of them, share a
+    /// worker, so its cache holds the samples once (#303).
     pub worker: String,
     /// Called when the learned slots' names or values changed by themselves, so that the shell has its DAW read them again.
     /// From the instance's control thread, so it only passes the word on.
@@ -132,6 +133,9 @@ pub struct Status {
     pub performance: Performance,
     pub error: String,
     pub missing: Vec<String>,
+    /// The plugins whose worker process failed since the load, each with why. Such a plugin is silent until it is started
+    /// again, by itself, up to three times a minute; the others and the DAW play on (#303).
+    pub crashed: Vec<String>,
 }
 
 // The universal logical controls as the DAW's parameters, and the panel control each plays (its identity, as
@@ -259,6 +263,8 @@ struct Control {
     learned: BTreeMap<u32, u32>, // the learned slots whose plugin is here, and its node
     touched: BTreeSet<(u32, u32)>, // the parameters a plugin's editor holds, by node
     heard: u64,          // the Session's last change followed
+    failures: u64,       // the workers' that failed in this process, when last looked at
+    failed: BTreeMap<u32, u64>, // and of those of this Performance, by node
 }
 type Task = Box<dyn FnOnce(&mut Control) + Send>;
 
@@ -278,10 +284,11 @@ impl Control {
         let outputs = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
         let mut session = Session::with_layout(config.sample_rate, config.max_frames, Vec::new(), outputs)?;
         let mut policy = session.placement_policy();
-        if !config.worker.is_empty() && policy.worker.is_empty() {
+        if policy.worker.is_empty() {
             policy.worker.clone_from(&config.worker);
-            session.set_placement_policy(policy);
         }
+        (policy.chain, policy.share_samples) = (true, true);
+        session.set_placement_policy(policy);
         session.use_own_assets();
         session.set_controllers(panel(), Vec::new())?;
         if !config.bundled_plugins.as_os_str().is_empty() {
@@ -300,6 +307,8 @@ impl Control {
             learned: BTreeMap::new(),
             touched: BTreeSet::new(),
             heard: 0,
+            failures: 0,
+            failed: BTreeMap::new(),
         };
         Ok((control, audio))
     }
@@ -331,7 +340,20 @@ impl Control {
         self.play()?;
         self.session.service()?;
         self.follow();
+        let failures = oscairn_engine_core::worker_failures();
+        if failures != std::mem::replace(&mut self.failures, failures) {
+            let crashed = self.crashed();
+            self.shared.status().0.crashed.extend(crashed);
+        }
         Ok(())
+    }
+    /// The plugins whose worker failed since the last call.
+    fn crashed(&mut self) -> Vec<String> {
+        let now = self.session.worker_failures();
+        let news = now.values().filter(|(n, f)| self.failed.get(&f.node).is_none_or(|before| n > before));
+        let news = news.map(|(_, f)| format!("{}: {}", f.name, f.reason)).collect();
+        self.failed = now.into_iter().map(|(node, (n, _))| (node, n)).collect();
+        news
     }
 
     /// The parameters the DAW moved since the last tick, played as their panel controls, and the learned ones.
@@ -480,6 +502,7 @@ impl Control {
         // crashed) are the session's status, not this report.
         s.missing.extend(now.failures.iter().map(|f| format!("{}: {}", f.name, f.reason)));
         s.missing.extend(now.notices.into_iter().skip(notices));
+        self.crashed(); // a worker shared with another instance may have failed before
         if s.performance.name.is_empty() {
             s.performance.name = self.session.performance_info().name;
         }
@@ -659,7 +682,8 @@ impl Instance {
     /// Audio thread: no locks, no allocation, but offline (`set_offline`). `events` sorted by frame, frames within the block; `buses` left and right of the
     /// main out, then of each other out (`OUTPUTS`), written whole. The main one must be there; another that is not, or is null,
     /// is one the DAW does not take: what plays to it is not heard. False for a block it could not play (no frames or more than
-    /// `max_frames`, no main bus, or not active), which then is silence where there is a bus to write.
+    /// `max_frames`, no main bus, or not active), which then is silence where there is a bus to write, and for one a plugin missed
+    /// (its worker late or crashed), where the others play.
     ///
     /// # Safety
     /// One call at a time, `set_transport`'s too, and none during the drop; each channel is null or holds `frames` writable samples,

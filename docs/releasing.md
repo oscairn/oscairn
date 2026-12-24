@@ -441,7 +441,7 @@ is put:
 bin/oscairn-ui, oscairn-engine, oscairn-plugin-worker, oscairn-plugin-scan
 bin/plugins/       the bundled plugins (.clap)
 bin/themes/        the built-in themes
-daw-plugins/       the DAW plugin: Oscairn.clap, Oscairn.vst3, README.txt
+daw-plugins/       the DAW plugin: Oscairn.clap and its oscairn-plugin-worker, Oscairn.vst3, README.txt
 share/applications/oscairn.desktop, share/icons/hicolor/1024x1024/apps/oscairn.png
 Licenses/          as in the dmg
 LICENSE, README.txt  (README.txt names the packages it needs to run)
@@ -487,7 +487,10 @@ validator on its VST3, and put it in the release with
 The script fails the release when a format is missing, needs a library the system does not have, has a
 library search path, or lost an entry point its host looks for; on macOS also when a bundle has another version
 than the project or the Audio Unit's `Info.plist` does not name it. It signs each bundle on macOS as the
-app is signed (no entitlements: those are the DAW's), and strips them on Linux. The macOS job then runs
+app is signed (no entitlements: those are the DAW's), and strips them on Linux. With each goes
+`oscairn-plugin-worker`, the process the Performance's plugins run in, beside the format's own binary (on Linux
+`Oscairn.clap` is a file, so beside that); on macOS it has the app's entitlements, since it loads other developers'
+plugins. The macOS job then runs
 `auval` on the signed Audio Unit; the script does not, since `auval` sees installed units only. CI's
 `daw-formats` job runs the same script on each change's bundles, so a break shows before a release.
 

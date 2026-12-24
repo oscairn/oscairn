@@ -388,7 +388,7 @@ impl Session {
         let nodes = array(field(d, "nodes")?, 256)?;
         // RFC 0045's plugin groups: each plugin placed with those its audio would be rendered with, so a policy grouping
         // them (compute.workers) puts them in one process.
-        let placed = super::load::document_placement(nodes, array(field(d, "wires")?, super::load::MAX_AUDIO_CONNECTIONS)?)?;
+        let placed = super::load::document_placement(nodes, array(field(d, "wires")?, super::load::MAX_AUDIO_CONNECTIONS)?, self.placement_policy().share_samples)?;
         let mut keep = only.cloned().unwrap_or_default();
         if only.is_some() {
             for node in nodes {

@@ -5,7 +5,7 @@
 //! Delay, what a DAW counts on to end notes: blocks with more events than the core takes at once, and a reset (#813). Last, a part
 //! routed to one of the 16 optional outs (#302), and a project whose slots were learned, as the host is told of them (#298).
 //!
-//!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap
+//!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap oscairn-plugin-worker
 //!   clap_transport Oscairn.clap's-binary test-fixture.lv2    LV2 plugins in a Performance (#23), in a build with them
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
@@ -187,18 +187,6 @@ fn host() -> clap_host {
         request_callback: Some(callback),
     }
 }
-/// The factory of the module at `clap`.
-fn factory(clap: &str) -> *const clap_plugin_factory {
-    let path = CString::new(clap).unwrap();
-    // SAFETY: the plugin's own entry and factory.
-    unsafe {
-        let library = dlopen(path.as_ptr(), 2); // RTLD_NOW
-        assert!(!library.is_null(), "{clap} loads");
-        let entry = dlsym(library, c"clap_entry".as_ptr()).cast::<clap_plugin_entry>().as_ref().unwrap();
-        assert!(entry.init.unwrap()(path.as_ptr()));
-        entry.get_factory.unwrap()(CLAP_PLUGIN_FACTORY_ID.as_ptr()).cast::<clap_plugin_factory>()
-    }
-}
 
 /// LV2 plugins in a Performance (#23): the test bundle's synth with LV2 state, a held note's level times its gain, into its
 /// effect, which takes its input times its own. The synth's gain is its saved state's, the effect's the default, 0.5.
@@ -225,7 +213,7 @@ fn lv2(clap: &str, bundle: &str) {
     drop(s);
 
     let host = host();
-    let p = Plugin::new(factory(clap), &host);
+    let p = Plugin::new(opened(Path::new(clap)), &host);
     let until = Instant::now() + Duration::from_secs(60);
     while p.midi(FRAMES, &[midi(0, [0x90, 60, 100])]).iter().all(|&x| x == 0.0) {
         assert!(Instant::now() < until, "the Performance loads, and its LV2 plugins play");
@@ -248,7 +236,7 @@ fn main() {
     if let [clap, bundle] = args.as_slice() {
         return lv2(clap, bundle);
     }
-    let [clap, synth, sequencer, delay, edited] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap, or Oscairn.clap's-binary test-fixture.lv2") };
+    let [clap, synth, sequencer, delay, edited, worker] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap oscairn-plugin-worker, or Oscairn.clap's-binary test-fixture.lv2") };
     let home = std::env::temp_dir().join(format!("oscairn-clap-transport-test-{}", std::process::id()));
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
@@ -291,7 +279,7 @@ fn main() {
 
     let project = learned_project(edited, &bundle);
 
-    let (host, factory) = (host(), factory(clap));
+    let (host, factory) = (host(), opened(Path::new(clap)));
     let p = Plugin::new(factory, &host);
     let until = Instant::now() + Duration::from_secs(60);
     while p.block(Some(playing(0, 0.0, 120.0)), vec![]).iter().all(|x| x.abs() < 0.05) {
@@ -344,7 +332,7 @@ fn main() {
 
     p.destroy();
 
-    std::env::set_var("OSCAIRN_CLAP_PERFORMANCE", notes_performance);
+    std::env::set_var("OSCAIRN_CLAP_PERFORMANCE", &notes_performance);
     let p = Plugin::new(factory, &host);
     notes(&p);
     p.destroy();
@@ -358,8 +346,39 @@ fn main() {
     let p = Plugin::new(factory, &host);
     slots(&p, project);
     p.destroy();
+
+    // As it ships, with the worker beside its binary (#303): its plugins run there.
+    let children = || std::process::Command::new("pgrep").args(["-P", &std::process::id().to_string(), "oscairn-plugin"]).output().unwrap().stdout;
+    assert!(children().is_empty(), "with none beside it they run in the DAW");
+    let shipped = home.join("shipped");
+    std::fs::create_dir(&shipped).unwrap();
+    std::fs::copy(clap, shipped.join("Oscairn.clap")).unwrap();
+    std::fs::copy(worker, shipped.join("oscairn-plugin-worker")).unwrap();
+    std::env::set_var("OSCAIRN_WORKER_BUDGET_US", "50000"); // blocks as fast as they come, on a busy machine
+    std::env::set_var("OSCAIRN_CLAP_PERFORMANCE", &notes_performance);
+    let p = Plugin::new(opened(&shipped.join("Oscairn.clap")), &host);
+    let until = Instant::now() + Duration::from_secs(60);
+    while p.midi(FRAMES, &[midi(0, [0x90, 60, 100])]).iter().all(|x| x.abs() < 0.01) {
+        assert!(Instant::now() < until, "the Performance loads, and plays");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!children().is_empty(), "in a worker process");
+    p.destroy();
     std::fs::remove_dir_all(&home).unwrap();
     println!("Oscairn.clap follows the DAW's transport, ends its notes, resets, plays its outs and names its slots");
+}
+
+/// The plugin's factory, from the binary a host loads.
+fn opened(clap: &Path) -> *const clap_plugin_factory {
+    let path = CString::new(clap.to_str().unwrap()).unwrap();
+    // SAFETY: the plugin's own entry and factory.
+    unsafe {
+        let library = dlopen(path.as_ptr(), 2); // RTLD_NOW
+        assert!(!library.is_null(), "{} loads", clap.display());
+        let entry = dlsym(library, c"clap_entry".as_ptr()).cast::<clap_plugin_entry>().as_ref().unwrap();
+        assert!(entry.init.unwrap()(path.as_ptr()));
+        entry.get_factory.unwrap()(CLAP_PLUGIN_FACTORY_ID.as_ptr()).cast::<clap_plugin_factory>()
+    }
 }
 
 /// A project of the Edited Synth whose Level was learned, as the plugin's core saves it (no editor of the shell's turns

@@ -152,5 +152,17 @@ with tempfile.TemporaryDirectory(prefix="oscairn-image-") as temporary:
                         "--profile", str(t / "pedal.json")], capture_output=True, text=True)
     expect(r.returncode == 1 and "MISMATCH" in r.stdout, "the command exits 1 on a mismatch")
 
+# A product image's kernel has its hash here (os/README.md "Known vulnerabilities"): downloads are hash-checked, so a
+# version moved without it fails only deep in the image build.
+patches = here.parent / "buildroot/board/common/patches"
+for defconfig in sorted((here.parent / "buildroot/configs").glob("oscairn_*_defconfig")):
+    text = defconfig.read_text()
+    for line in text.splitlines():
+        if line.startswith("BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="):
+            tarball = "  linux-" + line.split('"')[1] + ".tar.xz\n"
+            expect("$(BR2_EXTERNAL_OSCAIRN_PATH)/board/common/patches" in text
+                   and all(tarball in (patches / p / (p + ".hash")).read_text() for p in ("linux", "linux-headers")),
+                   f"{defconfig.name}: board/common/patches holds the hash of {tarball.strip()}, for linux and linux-headers")
+
 print("FAIL" if failures else "PASS")
 sys.exit(1 if failures else 0)

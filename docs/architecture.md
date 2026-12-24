@@ -24,7 +24,7 @@ Backward compatibility is required from the first public product release onward.
 | Isolated CLAP/LV2 browser, generic parameter/preset editor and atomic slot replacement; installable shared themes | Custom plugin pages, arbitrary graph editor and managed package installation |
 | Offline renderer; desktop app with live audio, MIDI input and panel layouts, starting at Home ([RFC 0030](rfcs/0030-system-shell-launcher-and-navigation.md)); device profiles and resource budgets, in part ([RFC 0024](rfcs/0024-device-profiles.md), [RFC 0025](rfcs/0025-resource-budgets.md)) | Hardware-services interface; the platform as a DAW plugin |
 | A Linux image (Buildroot) that boots into Oscairn, tested in QEMU; a bundle that runs it in a chroot on a FANTOM-07 ([running on a FANTOM-0](fantom-0.md)) | An image of Oscairn's own for real hardware |
-| Plugins in worker processes, the desktop app's default, with restarts and memory limits ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)); memory declared before activating (`oscairn.memory`, [RFC 0025](rfcs/0025-resource-budgets.md)) | LV2 in workers; sandboxing plugins (on Linux a root engine's workers run as users of their own) |
+| Plugins in worker processes, the desktop app's default, with restarts and memory limits ([RFC 0010](rfcs/0010-plugin-worker-isolation.md)); memory declared before activating (`oscairn.memory`, [RFC 0025](rfcs/0025-resource-budgets.md)) | LV2 in workers; sandboxing plugins on macOS and Windows (on Linux workers are sandboxed) |
 | Archives carrying every platform's CLAP builds into a plugin store, signatures and a trust store, stand-ins for missing plugins ([RFC 0006](rfcs/0006-packages-and-portability.md)); installing packages from signed repositories, with the official one live ([RFC 0031](rfcs/0031-package-repository-and-distribution.md)) | Project manifests and lockfiles, shared dependencies ([developer guide](developer-guide.md#planned)) |
 
 ## Core idea
@@ -907,7 +907,7 @@ does not establish package portability.
   Oscairn cannot stop a vendor shipping a plugin with its own licensing, but it does not
   manage or bypass that activation. Such plugins are external dependencies; planned
   sandboxing does not make their installation or licensing portable. Plugins run in worker
-  processes, but are not sandboxed yet (see Isolation, below). Packages
+  processes, sandboxed on Linux only (see Isolation, below). Packages
   can be signed, which shows who published a package and that it has not been altered:
   authenticity, not copy protection. License terms ("do not redistribute") are stated in
   the manifest, not enforced. Paid packs are just files.
@@ -949,7 +949,7 @@ neither has to move with the other:
   alone suffice only when the destination already has those exact assets. When a plugin
   cannot enumerate its dependencies, include its complete permitted library or report the
   gap; the host cannot infer hidden file references from an opaque preset.
-- **The host gives plugins their samples.** Once plugins run sandboxed (not yet, see
+- **The host gives plugins their samples.** Once plugins see only their own files (not yet, see
   [#648](https://github.com/oscairn/oscairn/issues/648)), a sampler cannot read arbitrary
   files: it asks the host for an asset by ID and gets it read-only, memory-mapped
   from the store. Cooperating instances can share immutable mappings and stream large
@@ -1020,10 +1020,14 @@ share them, and not be able to break each other or the host.
   other group, and a temporary folder of its own. A plugin can then read its bundle and the
   asset and item libraries, but not the Performances, settings or keys in the data folder,
   nor another worker's files; the engine copies its state in and out.
-  That is not a sandbox yet: the engine itself is still root on the devices; a worker still
-  has the network, every system call and whatever files the system lets every user read;
-  on desktops it runs as the engine's user with that user's access; and LV2 plugins run
-  inside the engine. The rest is [#648](https://github.com/oscairn/oscairn/issues/648).
+  On Linux, devices and desktops, workers and the scan helper are also sandboxed: no network,
+  no reach to other processes, no write outside the worker's temporary folder, a cleaned
+  environment, and no read of the user's Performances, settings, keys or hidden home folders
+  (the last three need Landlock, Linux 5.13; the FANTOM-0's kernel is older, so files there rest
+  on the worker's user). Not covered: a plugin still reads the user's other files; the engine
+  itself is still root on the devices; macOS and Windows have no sandbox; and LV2 plugins run
+  inside the engine, so packages may not carry them. The rest is
+  [#648](https://github.com/oscairn/oscairn/issues/648).
 - **Distribution:** a package carries available target builds, licenses/notices and exact
   source/build provenance where available. First-party packages ship source/build recipes;
   third-party redistributions preserve their applicable source and notice requirements.

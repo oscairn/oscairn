@@ -27,7 +27,7 @@ fn session(rest: Option<&str>) -> Res<(Vec<u8>, String)> {
     let Some([worker, fixture, snapshots, follower]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_TEST_SNAPSHOTS", "OSCAIRN_TEST_FOLLOWER"]) else { return Ok((Vec::new(), String::new())) };
     let _home = Home::new("worker-rest-diff")?;
     let resting = rest.is_none() || rest == Some("all");
-    for (name, value) in [("KICK_FIXTURE_EFFECT_SLEEP", "1"), ("KICK_FIXTURE_SELF_WAKE", "1"), ("FOLLOWER_SLEEPS", "1")] {
+    for (name, value) in [("KICK_FIXTURE_EFFECT_SLEEP", "1"), ("KICK_FIXTURE_SELF_WAKE", "1"), ("OSCAIRN_FOLLOWER_SLEEPS", "1")] {
         fixture_env(name, Some(value)); // the workers inherit them
     }
     place(&worker, 0);
@@ -142,7 +142,7 @@ fn session(rest: Option<&str>) -> Res<(Vec<u8>, String)> {
     check(notes_called == notes, format!("each note's own block called the instrument: {notes_called} of {notes}"));
     let lost: u64 = hosts.iter().map(|h| h.worker_statistics()).map(|s| s.lateBlocks + s.silentBlocks).sum();
     check(lost == 0, format!("no block lost: {lost}"));
-    for name in ["KICK_FIXTURE_EFFECT_SLEEP", "KICK_FIXTURE_SELF_WAKE", "FOLLOWER_SLEEPS"] {
+    for name in ["KICK_FIXTURE_EFFECT_SLEEP", "KICK_FIXTURE_SELF_WAKE", "OSCAIRN_FOLLOWER_SLEEPS"] {
         fixture_env(name, None);
     }
     if !failures.is_empty() {

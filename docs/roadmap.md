@@ -325,7 +325,7 @@ Decided 2026-11-08, from what the milestone test found:
      workers, with sound assets across the boundary and a placement policy with per-plugin
      overrides ([status](rfcs/0010-plugin-worker-isolation.md#step-5-status))
    - [ ] step 6: memory and CPU limits, sandboxing (limits done, with CPU time and memory per
-     worker in `session.status`; sandboxing not started)
+     worker in `session.status`; sandboxed on Linux; macOS and Windows not)
      ([status](rfcs/0010-plugin-worker-isolation.md#step-6-status))
    - [ ] step 7: LV2 in workers
    - [ ] measurements on native Linux and the target; workers by default in the app (workers

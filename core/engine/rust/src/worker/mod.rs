@@ -1611,7 +1611,7 @@ fn run<const H: u8>(socket: Socket, slot: i32, audio_thread: fn(Arc<Audio>)) -> 
 
 /// oscairn-plugin-worker FD [MEMORY_LIMIT [SLOT [USER FOLDER]]]: hosts plugins for an engine connected on socket FD (RFC
 /// 0010); on Windows (RFC 0041) FD is the path the engine listens at for this worker instead. worker_main.cpp's main. A root
-/// engine gives the ID of the USER to run as and that user's FOLDER, its home and temporary folder (#648). `sanitized`: the
+/// engine gives the ID of the USER to run as, any other its own; FOLDER is the worker's home and temporary folder (Linux, #648). `sanitized`: the
 /// program runs under a sanitizer, which needs its address space unbounded.
 ///
 /// # Safety
@@ -1681,19 +1681,34 @@ unsafe fn main<const H: u8>(argc: c_int, argv: *const *const c_char, sanitized: 
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
         eprintln!("oscairn-plugin-worker: {missed}");
     }
-    // Last of what root may do, before a plugin is loaded or a thread started: from here on the worker's own user.
+    // Last of what root may do, before a plugin is loaded or a thread started: from here on the worker's own user, sandboxed.
     #[cfg(target_os = "linux")]
     if argc == 6 {
-        let user = number(&arg(4)) as u32;
-        if !oscairn_clap_host::isolated::PLUGIN_USERS.contains(&user) {
+        use oscairn_clap_host::isolated;
+        extern "C" {
+            fn geteuid() -> u32;
+        }
+        let (user, folder) = (number(&arg(4)) as u32, arg(5));
+        // SAFETY: no arguments. Root's plugins get a user of their own, any other engine's keep its.
+        let engine = unsafe { geteuid() };
+        if if engine == 0 { !isolated::PLUGIN_USERS.contains(&user) } else { user != engine } {
             return 2;
         }
-        if let Err(e) = oscairn_clap_host::isolated::drop_root(user, sys::AUDIO_PRIORITY as u64) {
+        // A sanitizer's runtime needs calls the sandbox refuses (ptrace, for its leaks), and writes its report.
+        let confined = if sanitized {
+            isolated::drop_root(user, sys::AUDIO_PRIORITY as u64)
+        } else {
+            isolated::sandbox(user, sys::AUDIO_PRIORITY as u64, &[], Some(folder.as_ref()))
+        };
+        if let Err(e) = confined {
             eprintln!("oscairn-plugin-worker: {e}");
             return 2;
         }
+        if let Some(home) = std::env::var_os("HOME").filter(|_| std::env::var_os("XAUTHORITY").is_none()) {
+            std::env::set_var("XAUTHORITY", std::path::Path::new(&home).join(".Xauthority")); // where Xlib looks, for a plugin's window
+        }
         for name in ["HOME", "TMPDIR"] {
-            std::env::set_var(name, arg(5));
+            std::env::set_var(name, &folder);
         }
         for name in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
             std::env::remove_var(name); // root's

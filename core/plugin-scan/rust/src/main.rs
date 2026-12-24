@@ -67,12 +67,12 @@ fn answer(args: &[OsString]) -> Result<Vec<u8>, (u8, String)> {
         Extract(String, PathBuf),
         Scan(&'a Path, bool),
     }
-    let job = match args {
-        [flag, extractor, file] if flag == "--extract" => Job::Extract(extractor.to_string_lossy().into_owned(), reachable(file)),
-        [flag, plugin] if flag == "--worker" || flag == "--presets" => Job::Scan(Path::new(plugin), flag == "--presets"),
+    let (job, read) = match args {
+        [flag, extractor, file] if flag == "--extract" => (Job::Extract(extractor.to_string_lossy().into_owned(), reachable(file)), Path::new(file)),
+        [flag, plugin] if flag == "--worker" || flag == "--presets" => (Job::Scan(Path::new(plugin), flag == "--presets"), Path::new(plugin)),
         _ => return Err((2, String::new())),
     };
-    isolated::drop_root_as_helper().map_err(|e| (3, e))?;
+    isolated::sandbox_helper(&[read]).map_err(|e| (3, e))?;
     isolated::watch_parent_pipe(); // ends this helper if the launcher dies while a provider hangs
     if !confine() {
         return Err((3, "cannot limit scanner memory".into()));

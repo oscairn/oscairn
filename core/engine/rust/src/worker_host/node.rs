@@ -493,8 +493,8 @@ impl Node {
         self.ask(&w)
     }
 
-    /// A request that reads the state in `directory`, its last argument. A worker of another user than the engine's reads a
-    /// copy, its group's alone, in a folder it cannot change: what a Performance keeps is closed to it. Under control.
+    /// A request that reads the state in `directory`, its last argument. A sandboxed worker (Linux) reads a copy in a folder it
+    /// cannot change, under a root engine its group's alone: what a Performance keeps is closed to it. Under control.
     fn ask_loaded(&self, mut w: Writer, directory: &[u8]) -> R<Reader> {
         #[cfg(target_os = "linux")]
         if self.process().user != 0 {
@@ -505,21 +505,23 @@ impl Node {
                     let _ = std::fs::remove_dir_all(&self.0);
                 }
             }
-            let lent = Lent(state::temporary_folder(&std::env::temp_dir()).ok_or("Cannot create state working directory")?);
+            let p = self.process();
+            let lent = Lent(state::temporary_folder(super::outer(p.user, &p.records)).ok_or("Cannot create state working directory")?);
             // A recovery record is in the worker's own folder: only its own files, no link of root's that it put there.
-            let owner = path_of(directory).starts_with(&self.process().records).then_some(self.process().user);
+            let owner = path_of(directory).starts_with(&p.records).then_some(p.user);
             state::copy_bundle(path_of(directory), &lent.0, owner).map_err(state_error)?;
-            let shared =
-                chown(&lent.0, None, Some(self.process().user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
-            shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
+            if oscairn_clap_host::isolated::PLUGIN_USERS.contains(&p.user) {
+                let shared = chown(&lent.0, None, Some(p.user)).and_then(|()| std::fs::set_permissions(&lent.0, std::fs::Permissions::from_mode(0o750)));
+                shared.map_err(|e| format!("Cannot hand a plugin worker its state: {e}"))?;
+            }
             w.str(path_bytes(&lent.0));
             return self.ask(&w);
         }
         w.str(directory);
         self.ask(&w)
     }
-    /// A request that saves to `directory`, its last argument. A worker of another user than the engine's saves into its own
-    /// folder, and the engine publishes a copy of what it finds there. Under control.
+    /// A request that saves to `directory`, its last argument. A sandboxed worker (Linux) saves into its own folder,
+    /// and the engine publishes a copy of what it finds there. Under control.
     fn ask_saved(&self, mut w: Writer, directory: &[u8]) -> R<()> {
         #[cfg(target_os = "linux")]
         if self.process().user != 0 {

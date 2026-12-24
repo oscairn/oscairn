@@ -408,8 +408,8 @@ pub(crate) struct Process {
     pub restarted: AtomicU64,
     pub gave_up: AtomicBool,
     log_name: Arc<LogName>,        // its ring's: its first plugin's, once it loads one
-    records: PathBuf,              // recovery records of this worker's nodes; an unprivileged worker's home
-    pub user: u32,                 // the user the worker runs as; 0: the engine's (os::worker_user)
+    records: PathBuf,              // recovery records of this worker's nodes; on Linux its home
+    pub user: u32,                 // the user the worker runs as (os::worker_user); 0: the engine's, with no sandbox
     supervision: Mutex<Supervision>,
     wake_supervisor: Condvar,
     supervisor: Mutex<Option<std::thread::JoinHandle<()>>>, // off the audio path: a ServiceThread's 512 KiB stack
@@ -451,11 +451,12 @@ fn say(line: &str) {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
     }
 }
-/// What goes with a worker's folder: root's around it, where it has one (os::worker_user).
+/// What goes with a worker's folder: the engine's around it, where it has one (os::worker_user), which the worker reads and never
+/// writes.
 fn outer(user: u32, records: &std::path::Path) -> &std::path::Path {
     if user != 0 { records.parent().unwrap_or(records) } else { records }
 }
-/// A worker's folder goes with a start that fails after it was made (Linux as root makes one): only a Process, which
+/// A worker's folder goes with a start that fails after it was made (Linux makes one): only a Process, which
 /// there is none of yet, removes it (issue 876).
 fn home_or_none<T, E>(folder: &std::path::Path, made: Result<T, E>) -> Result<T, E> {
     if made.is_err() {

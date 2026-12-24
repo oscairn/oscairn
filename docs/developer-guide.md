@@ -619,16 +619,25 @@ the placement policy puts them in worker processes ([RFC 0010](rfcs/0010-plugin-
 where a crash, hang or overrun silences only that plugin, which is restarted. The desktop app
 runs every CLAP plugin in a worker; `oscairn-render` runs
 them in the engine unless `OSCAIRN_PLUGIN_WORKER` names the worker. LV2 plugins always run in
-the engine.
-On the devices, where the engine is root, a worker and the scan helper run as users of their
-own with no privileges. A plugin there can read its bundle and the files the host gives it, and
-has a temporary folder of its own to write to: `HOME` and `TMPDIR` both name it, the `XDG_*_HOME` variables
-are unset, it starts empty and it goes with the worker, so keep nothing there that must last;
-save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote. A
-plugin's bundle or an asset folder that is outside the data folder must be one every user may read.
-A process a plugin starts ends with its worker, and a worker with the engine.
-Workers are not a sandbox: a plugin keeps its user's file and network access, which on a
-desktop is the person's own. In the engine,
+the engine. A process a plugin starts ends with its worker, and a worker with the engine.
+On Linux a worker and the scan helper are sandboxed, on the devices, where the engine is root, as
+users of their own too. A plugin in a worker:
+
+- writes only in a temporary folder of its own: `HOME` and `TMPDIR` both name it, the `XDG_*_HOME`
+  variables are unset, it starts empty and it goes with the worker, so keep nothing there that must
+  last; save it in the plugin's state. A file handed to `oscairn.assets` must be one the plugin wrote.
+  The scan helper may write nowhere;
+- reads its bundle, the files the host gives it and what else its user may, but not the home folder's
+  hidden entries, nor the Performances, settings and keys in the data folder. A bundle in a hidden
+  folder is found only in `~/.clap` or a folder in `CLAP_PATH`. On the devices, a plugin's bundle or an
+  asset folder that is outside the data folder must be one every user may read;
+- opens no network connection (`socket` fails with `EAFNOSUPPORT`), and cannot signal, trace or limit
+  another process;
+- sees of the engine's environment only what a plugin needs (`isolated::environment` in
+  `core/clap-host/rust/src/isolated.rs`): `OSCAIRN_*`, the language, the display, the search paths.
+
+[RFC 0010](rfcs/0010-plugin-worker-isolation.md#step-6-status) has the whole list. On macOS and Windows a
+worker is not a sandbox: a plugin keeps the person's own file and network access. In the engine,
 a native plugin memory fault can kill it. Do not describe the scanner
 or render error checks as a security sandbox. Public APIs are still evolving; pin the
 Oscairn revision you build/test against and state your supported platforms and limits.

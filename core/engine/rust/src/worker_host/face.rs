@@ -288,6 +288,10 @@ fn read_parameters(r: &mut Reader) -> R<Vec<Parameter>> {
     for _ in 0..n {
         let (id, name, module) = (r.u32()?, text(r.str()?), text(r.str()?));
         let (minimum, maximum, default_value) = (r.f64()?, r.f64()?, r.f64()?);
+        // The host in the worker refuses these too, but the plugin there can write to the engine itself, and clamp panics on them.
+        if !(minimum.is_finite() && maximum.is_finite() && default_value.is_finite() && minimum <= maximum) {
+            return Err("Worker sent an invalid parameter range".into());
+        }
         let (flags, widget, priority, range_high, group, role) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?, r.u32()?);
         let (view, field, index) = (r.u32()?, r.u32()?, r.u32()?);
         let routings = r.u32()?;
@@ -901,6 +905,23 @@ mod tests {
         assert_eq!(at("bus"), PlacementGroup { key: "load-1/bus".into(), alone: false }, "two groups: its own");
         assert!(!at("x").alone && !at("y").alone);
         assert_eq!(g.len(), nodes.len());
+    }
+
+    /// f64::clamp panics on such a range, which would end the engine at the next parameter set.
+    #[test]
+    fn a_parameter_range_no_clamp_takes_is_refused() {
+        let blob = |minimum: f64, maximum: f64, default: f64| {
+            let mut w = crate::worker::wire::Writer::default();
+            w.u32(1).u32(7).str(b"Cutoff").str(b"").f64(minimum).f64(maximum).f64(default);
+            (0..11).for_each(|_| {
+                w.u32(0);
+            });
+            Reader::new(w.0)
+        };
+        assert!(read_parameters(&mut blob(0.0, 1.0, 0.5)).is_ok_and(|p| p.len() == 1));
+        for (low, high, default) in [(f64::NAN, 1.0, 0.5), (0.0, f64::NAN, 0.5), (1.0, 0.0, 0.5), (0.0, f64::INFINITY, 0.5), (0.0, 1.0, f64::NAN)] {
+            assert!(read_parameters(&mut blob(low, high, default)).is_err(), "{low}..{high}");
+        }
     }
 
     #[test]

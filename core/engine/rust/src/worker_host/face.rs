@@ -80,10 +80,23 @@ unsafe extern "C" fn answer(
         }
     }
 }
+#[cfg(feature = "cost-counters")]
+unsafe extern "C" fn count(t: *mut c_void, which: u32, n: u64) {
+    // SAFETY: as record.
+    if let Some(t) = unsafe { t.cast::<WorkerTiming>().as_ref() } {
+        if let Some(c) = t.counted.get(which as usize) {
+            c.fetch_add(n, Relaxed);
+        }
+    }
+}
 // One process has one face: the C++ one (rust_worker_host.cpp) or this one, whichever loads first; the Rust Session's
 // engine loads only through this one.
+#[cfg(feature = "cost-counters")]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = Some(count);
+#[cfg(not(feature = "cost-counters"))]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = None;
 fn init() {
-    super::set_calls(Calls { record: Some(record), starts: Some(starts), warm_up: Some(warm_up), count: None, answer: Some(answer) });
+    super::set_calls(Calls { record: Some(record), starts: Some(starts), warm_up: Some(warm_up), count: COUNT, answer: Some(answer) });
 }
 
 // ---- The placement policy (plugin_host.cpp's placementPolicy) and this thread's group (PlacementScope) ----

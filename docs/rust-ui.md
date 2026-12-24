@@ -1021,9 +1021,10 @@ An installed app ([RFC 0022](rfcs/0022-apps-and-requests.md)) has a tile among t
 with its own name and icon (`apps/icon.rs`: up to 64 KB of plain SVG shapes, colored by the theme; anything else in the file and
 the shell draws its own app icon). While Home shows, the engine's package records (`packages.json`) are looked at once a second and
 read only when they changed, so a tile comes when an install finishes and goes when the package is removed. An app that draws only
-elsewhere (its `surfaces` without this product's, `desktop` or `panel`) has none. Opening one starts it, or asks the running one to come forward (`app.open`). On a
+elsewhere (its `surfaces` without this product's, `desktop` or `panel`) has none. Opening one starts it, or asks the running one to come forward (`app.open`), and
+under the compositor shows the window it has. On a
 device that needs [the compositor](#the-devices-compositor): where it does not run (the FANTOM by default), the tile says the app
-cannot be shown on this instrument yet, and nothing is started. An app that is
+cannot be shown on this instrument yet, and nothing is started, by the Library's requests to apps (*Add to setlist*) neither. An app that is
 damaged, has no program for this system or did not start keeps its tile, marked with a quiet "!", and opening it says why.
 
 Home's own menu (the top bar's "More") has:
@@ -1155,7 +1156,9 @@ by the same option as the UI.
   [app switcher](#the-app-switcher) open. The panel's other navigation reaches the app in front as keys.
 - **What the UI and it say to each other** goes over a private socket the UI inherits
   (`OSCAIRN_COMPOSITOR_FD`, JSON, `ui/compositor/src/control.rs`): the top bar's height, the frame rate,
-  which window is in front, a key; and back, the open windows. No app has it.
+  which window is in front, a key; and back, the open windows, each with the process that opened it (as the kernel
+  says, not the app). By that, in the process group the UI started an app in, an installed app's own tile brings its
+  window to the front. No app has the socket.
 - **Clients are not trusted.** At most 32 windows and 32 clients; a client that breaks the protocol or cuts
   its shared memory short is ended, and the rest run on. Of a hidden window's requests for a next frame the
   latest 32 wait for it to be shown; older ones are answered at once, so none pile up.

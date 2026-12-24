@@ -54,6 +54,8 @@ impl ClientData for ClientState {
 struct Window {
     id: u32,
     top: ToplevelSurface,
+    /// The process at the other end of its connection, 0: unknown.
+    pid: i32,
     /// The picture it last committed, held until the next: any part of it may have to be painted again.
     buffer: Option<WlBuffer>,
     /// Frame callbacks to answer once the picture they came with has been shown.
@@ -125,7 +127,9 @@ impl XdgShellHandler for Server {
     }
 
     fn new_toplevel(&mut self, top: ToplevelSurface) {
-        let ui = top.wl_surface().client().is_some_and(|c| c.get_data::<ClientState>().is_some_and(|d| d.ui));
+        let client = top.wl_surface().client();
+        let ui = client.as_ref().is_some_and(|c| c.get_data::<ClientState>().is_some_and(|d| d.ui));
+        let pid = client.and_then(|c| c.get_credentials(&self.display).ok()).map_or(0, |c| c.pid);
         let id = if ui { UI } else { self.last_id.wrapping_add(1).max(1) };
         // The UI has one window; an app over the count gets none (its surface is told to close and never configured).
         if self.windows.iter().any(|w| w.id == id) || self.windows.len() > MOST {
@@ -136,7 +140,7 @@ impl XdgShellHandler for Server {
         } else {
             self.last_id = id;
         }
-        self.windows.push(Window { id, top, buffer: None, callbacks: vec![] });
+        self.windows.push(Window { id, top, pid, buffer: None, callbacks: vec![] });
     }
 
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
@@ -368,7 +372,7 @@ impl Server {
     /// Tells the UI what is in front and the apps there are, when that changed.
     fn tell(&mut self) {
         let Some(control) = &self.control else { return };
-        let apps: Vec<(u32, String)> = self
+        let apps: Vec<(u32, String, i32)> = self
             .windows
             .iter()
             .filter(|w| w.id != UI && w.buffer.is_some())
@@ -377,7 +381,7 @@ impl Server {
                     let data = s.data_map.get::<XdgToplevelSurfaceData>()?;
                     data.lock().unwrap_or_else(|e| e.into_inner()).title.clone()
                 });
-                (w.id, control::title(title.as_deref().unwrap_or_default()))
+                (w.id, control::title(title.as_deref().unwrap_or_default()), w.pid)
             })
             .collect();
         let message = control::apps(self.front, &apps);

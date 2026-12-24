@@ -307,7 +307,7 @@ fn an_app_shows_below_the_bar_and_goes_when_it_ends() {
     assert_eq!(app.seen.size, (W, H - BAR), "an app has what the bar leaves");
     c.shows(&[(0, BAR - 1, RED), (0, BAR, GREEN), (W - 1, H - 1, GREEN)]);
     assert_eq!(c.heard(), json!({"front": 0, "apps": []}));
-    assert_eq!(c.heard(), json!({"front": 1, "apps": [{"id": 1, "title": "Stepper"}]}));
+    assert_eq!(c.heard(), json!({"front": 1, "apps": [{"id": 1, "title": "Stepper", "pid": std::process::id()}]}));
     // The UI draws on beneath: only its bar is seen.
     ui.fill(BLUE);
     c.shows(&[(0, BAR - 1, BLUE), (0, BAR, GREEN)]);

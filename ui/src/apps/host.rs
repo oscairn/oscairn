@@ -167,8 +167,9 @@ enum Pending {
     Launch(String),
     Connect(String),
     Request(To),
-    /// A running app asked to come forward (OPEN): answered as soon as it is asked, whatever the app then says.
-    Opened(To),
+    /// A running app asked to come forward (OPEN): answered, with its process group, as soon as it is asked, whatever the
+    /// app then says.
+    Opened(To, u32),
     Fire,
     /// An update's first start told the engine: a refusal is said on stderr, never lost.
     Told(String),
@@ -461,7 +462,10 @@ impl Worker {
     }
 
     fn request(&mut self, app: &str, action: String, argument: String, to: To) {
-        let pending = if action == super::OPEN { Pending::Opened(to) } else { Pending::Request(to) };
+        let pending = match self.children.get(app) {
+            Some(p) if action == super::OPEN => Pending::Opened(to, p.child.id()),
+            _ => Pending::Request(to),
+        };
         if let Err(e) = self.send("apps.request", json!({"app": app, "action": action, "argument": argument}), pending) {
             self.answer(to, Err(e));
         }
@@ -515,7 +519,7 @@ impl Worker {
                 }
                 (e, _) => self.answer(to, Err(e.unwrap_or_else(|| "the engine's answer has no request".into()))),
             },
-            Pending::Opened(to) => self.answer(to, error.map_or(Ok(String::new()), Err)),
+            Pending::Opened(to, group) => self.answer(to, error.map_or(Ok(group.to_string()), Err)),
             Pending::Launch(app) => self.launched(&app, error, &doc["result"]),
             Pending::Connect(app) => {
                 // Only a reply that made a connection carries one: a refusal takes none, so the next app's is not
@@ -528,10 +532,11 @@ impl Worker {
                     (None, Some(fd)) => match self.spawn(&manifest, fd) {
                         Ok(mut proc) => {
                             proc.connection = doc["result"]["connection"].as_u64();
+                            let group = proc.child.id();
                             self.children.insert(app.clone(), proc);
                             for (action, argument, to) in self.waiting.remove(&app).unwrap_or_default() {
                                 if action == super::OPEN {
-                                    self.answer(to, Ok(String::new())); // started: it opens its own window
+                                    self.answer(to, Ok(group.to_string())); // started: it opens its own window
                                     continue;
                                 }
                                 self.request(&app, action, argument, to);

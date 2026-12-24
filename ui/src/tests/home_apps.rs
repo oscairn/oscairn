@@ -329,6 +329,77 @@ fn a_device_with_its_compositor_opens_an_installed_app() {
     assert_eq!((request["method"].as_str(), &request["params"]["app"]), (Some("memory.launch"), &json!("com.example.gig")));
 }
 
+// An installed app that runs comes forward from its own tile (#859): the compositor is told to show the window of the app's
+// process group, the last it opened, and never another program's or one whose process is not known.
+#[cfg(unix)]
+#[test]
+fn a_running_apps_tile_brings_its_window_forward() {
+    let place = Place::new("forward");
+    place.unpack("com.example.gig", "Gig", json!({}));
+    place.record(&["com.example.gig"]);
+    let f = shell_on("home-forward", Some("fantom-07"));
+    let ui = &f.screen.ui;
+    let (ours, theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    theirs.set_nonblocking(true).unwrap();
+    shell::attach_compositor(ours, 30).unwrap();
+    let said = || {
+        let mut message = [0; 1024];
+        let n = theirs.recv(&mut message).ok()?;
+        Some(serde_json::from_slice::<serde_json::Value>(&message[..n]).unwrap())
+    };
+    while said().is_some() {} // the frame rate and the bar
+    let tell = |method: &str, params: serde_json::Value| shell::dispatch(Event::Notification { method: method.into(), params });
+    // SAFETY: getpgrp only reads.
+    let (me, group) = (std::process::id(), unsafe { libc::getpgrp() });
+    // The host's answer to the tile's nth request: the group of the app's process, here this test's.
+    let mut token = 1u64 << 63;
+    let mut chosen = |group: i32| {
+        ui.global::<HomeState>().invoke_tapped(tile_of(ui, "Gig"));
+        token += 1;
+        tell("oscairn.app.answered", json!({"token": token, "result": group.to_string()}));
+    };
+    let title = |id: u32, pid: u32| json!({"id": id, "title": "Gig window", "pid": pid});
+    tell("oscairn.app.surfaces", json!({"front": 0, "apps": [title(3, me), title(5, me), title(6, 1), title(7, 0), {"id": 8, "title": "Gig window"}]}));
+    chosen(group);
+    assert_eq!(said(), Some(json!({"front": 5})));
+    // No window of its own yet, or none said: nothing is asked of the compositor.
+    tell("oscairn.app.surfaces", json!({"front": 0, "apps": [title(6, 1), title(7, 0), {"id": 8, "title": "Gig window"}]}));
+    chosen(group);
+    chosen(0);
+    chosen(-1);
+    assert_eq!(said(), None);
+}
+
+// The Library's request starts no app that cannot be seen (#859): not on a device without its compositor, nor one that draws
+// only elsewhere; it says so. With the compositor the app is started.
+#[cfg(unix)]
+#[test]
+fn the_library_starts_no_app_that_cannot_be_shown() {
+    let f = shell_on("library-unseen", Some("fantom-07"));
+    shell::goto(shell::Screen::Library);
+    let app = |name: &str, surfaces: &[&str]| crate::apps::Manifest {
+        id: format!("com.example.{}", name.to_lowercase()),
+        name: name.into(),
+        executable: Some("/bin/sh".into()),
+        surfaces: surfaces.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    let line = || super::library::footer(&f.screen.ui).0;
+    f._listener.set_nonblocking(true).unwrap();
+    shell::library_asks(app("Gig", &["panel"]));
+    assert_eq!(line(), "Gig: it cannot be shown here");
+    let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    shell::attach_compositor(ours, 30).unwrap();
+    shell::library_asks(app("Desk", &["desktop"]));
+    assert_eq!(line(), "Desk: it cannot be shown here");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(f._listener.accept().is_err(), "no app's host was started");
+    f._listener.set_nonblocking(false).unwrap();
+    shell::library_asks(app("Gig", &["panel"]));
+    let request = FakeEngine::new(f._listener.accept().unwrap().0).request();
+    assert_eq!((request["method"].as_str(), &request["params"]["app"]), (Some("memory.launch"), &json!("com.example.gig")));
+}
+
 /// Nothing of the person's own folders is read by a test that says no folders.
 #[test]
 fn a_test_without_folders_has_only_the_shells_own_apps() {

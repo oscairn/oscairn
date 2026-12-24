@@ -26,6 +26,8 @@ pub struct Compositor {
     socket: Option<UnixDatagram>,
     /// The app surface in front, 0: this UI.
     pub front: u32,
+    /// Each app surface open and the process it is of, in the order they came.
+    pub windows: Vec<(u32, i32)>,
     /// The height of the top bar as last told, in the display's pixels.
     bar: i32,
 }
@@ -81,6 +83,12 @@ impl Compositor {
         self.say(json!({ "front": id }));
     }
 
+    /// The window opened last by the process group `group`, which an app and what it starts are in (apps/host.rs).
+    pub fn window_of(&self, group: i32) -> Option<u32> {
+        // SAFETY: getpgid only reads; for a process that is gone it is -1, no app's group.
+        self.windows.iter().rev().find(|w| group > 0 && unsafe { libc::getpgid(w.1) } == group).map(|w| w.0)
+    }
+
     /// The panel's navigation while an app is in front: Cancel comes back to this UI (the app stays open, a tile on
     /// Home); the rest are the app's, as keys.
     pub fn act(&mut self, action: Action) {
@@ -101,6 +109,12 @@ impl Compositor {
             self.say(json!({ "key": key }));
         }
     }
+}
+
+/// The surfaces a message of the compositor's names, each with its process; none for one whose process is not known.
+pub fn windows(message: &Value) -> Vec<(u32, i32)> {
+    let list = message["apps"].as_array().into_iter().flatten();
+    list.filter_map(|a| Some((u32::try_from(a["id"].as_u64()?).ok().filter(|&id| id != 0)?, i32::try_from(a["pid"].as_u64()?).ok().filter(|&pid| pid != 0)?))).collect()
 }
 
 /// The apps a message of the compositor's names: each surface's number and title.

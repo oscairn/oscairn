@@ -100,9 +100,12 @@ fn the_host_starts_the_app_chosen_and_relays_requests_both_ways() {
     // Its tile chosen on Home: it is started and asked nothing. Chosen again while it runs: asked to come forward, which is
     // done once asked, whatever the app says of it (this one says nothing).
     host.ask(gig.clone(), OPEN, "", 10);
-    assert_eq!(answer(&rx, || log("com.example.gig")), (10, Ok(String::new())));
+    let first = answer(&rx, || log("com.example.gig"));
+    let group = first.1.clone().unwrap();
+    assert!(group.parse::<i32>().is_ok_and(|g| g > 1), "its process group: {group}");
+    assert_eq!(first, (10, Ok(group.clone())));
     host.ask(gig.clone(), OPEN, "", 11);
-    assert_eq!(answer(&rx, || log("com.example.gig")), (11, Ok(String::new())));
+    assert_eq!(answer(&rx, || log("com.example.gig")), (11, Ok(group)), "the same process group");
     // The shell's own request: the app answers on the connection it was started with.
     host.ask(gig.clone(), SEND_PERFORMANCE, "p1", 1);
     assert_eq!(answer(&rx, || log("com.example.gig")), (1, Ok("Gig".into())));

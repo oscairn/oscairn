@@ -1029,6 +1029,12 @@ pub fn recorder_start_dir(dir: PathBuf) {
     with_app(0, |a| a.recorder.set_start(dir))
 }
 
+/// Tests: the Library asks `app` to take a Performance.
+#[cfg(test)]
+pub fn library_asks(app: crate::apps::Manifest) {
+    with_app(0, |a| a.on_library(|l| l.ask_test(app)))
+}
+
 /// Tests: the folder the Library's file chooser starts in.
 #[cfg(test)]
 pub fn library_files_dir(dir: PathBuf) {

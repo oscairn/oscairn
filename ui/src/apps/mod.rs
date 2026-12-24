@@ -49,7 +49,7 @@ pub const SETLIST: &str = "oscairn.setlist";
 /// What the shell asks an app that is already running when its tile on Home is chosen: its window brought forward. One
 /// that is not running is started, and asked nothing.
 pub const OPEN: &str = "app.open";
-/// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is empty.
+/// The answer to OPEN when the person chose not to open it after all (host.rs, let_next_go); any other is its process group's number.
 pub const CANCELED: &str = "canceled";
 
 /// The actions the shell's own apps answer, by app, with its name: only those the shell routes through the choice (a
@@ -88,6 +88,13 @@ pub struct Manifest {
     pub icon: Option<PathBuf>,
     /// Where it draws (`desktop`, `panel`); empty: it does not say.
     pub surfaces: Vec<String>,
+}
+
+impl Manifest {
+    /// Whether it can be shown on `surface`: one that says where it draws and does not name it cannot.
+    pub fn draws_on(&self, surface: &str) -> bool {
+        self.surfaces.is_empty() || self.surfaces.iter().any(|s| s == surface)
+    }
 }
 
 /// An installed app that cannot be opened: its package is damaged. Home keeps its tile and says why.

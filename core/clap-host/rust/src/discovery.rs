@@ -854,6 +854,7 @@ mod exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::Table;
     fn sample() -> Scan {
         let preset = Preset { name: "Quiet".into(), kind: CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, location: String::new(), load_key: "quiet".into() };
         let plugin = Plugin {
@@ -899,5 +900,154 @@ mod tests {
     fn a_missing_binary_is_a_failure() {
         let scan = inspect(Path::new("/nonexistent/x.clap"), true, None);
         assert!(scan.plugins.is_empty() && scan.failures.len() == 1 && scan.failures[0].path == "/nonexistent/x.clap");
+    }
+
+    // A preset provider of this test's own, in the modes the index's limits are checked in (RFC 0005, Presets).
+    use std::ffi::CString as C;
+    use std::sync::atomic::{AtomicU8, AtomicUsize};
+    use std::sync::Mutex;
+    const FILES: u8 = 0;
+    const MANY: u8 = 1;
+    const BAD: u8 = 2;
+    const PLUGIN: &CStr = c"org.oscairn.test.cartridges";
+    static MODE: AtomicU8 = AtomicU8::new(FILES);
+    static FOLDER: Mutex<String> = Mutex::new(String::new());
+    static SKIPPED: AtomicUsize = AtomicUsize::new(0);
+    static DESCRIPTOR: Table<clap_preset_discovery_provider_descriptor> =
+        Table(clap_preset_discovery_provider_descriptor { clap_version: CLAP_VERSION, id: c"org.oscairn.test.presets".as_ptr(), name: c"Test presets".as_ptr(), vendor: c"Oscairn".as_ptr() });
+    static PROVIDER: Table<clap_preset_discovery_provider> = Table(clap_preset_discovery_provider {
+        desc: &DESCRIPTOR.0,
+        provider_data: std::ptr::null_mut(),
+        init: Some(provider_init),
+        destroy: Some(provider_destroy),
+        get_metadata: Some(provider_metadata),
+        get_extension: None,
+    });
+    static FACTORY: Table<clap_preset_discovery_factory> = Table(clap_preset_discovery_factory { count: Some(factory_count), get_descriptor: Some(factory_descriptor), create: Some(factory_create) });
+    static INDEXER: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn factory_count(_: *const clap_preset_discovery_factory) -> u32 {
+        1
+    }
+    unsafe extern "C" fn factory_descriptor(_: *const clap_preset_discovery_factory, _: u32) -> *const clap_preset_discovery_provider_descriptor {
+        &DESCRIPTOR.0
+    }
+    unsafe extern "C" fn factory_create(_: *const clap_preset_discovery_factory, indexer: *const clap_preset_discovery_indexer, _: *const c_char) -> *const clap_preset_discovery_provider {
+        INDEXER.store(indexer as usize, Relaxed);
+        &PROVIDER.0
+    }
+    unsafe extern "C" fn provider_destroy(_: *const clap_preset_discovery_provider) {}
+    unsafe extern "C" fn provider_init(_: *const clap_preset_discovery_provider) -> bool {
+        // SAFETY: the indexer index_presets gave factory_create, alive while the provider is.
+        let indexer = unsafe { &*(INDEXER.load(Relaxed) as *const clap_preset_discovery_indexer) };
+        let (declare_location, declare_filetype) = (indexer.declare_location.unwrap(), indexer.declare_filetype.unwrap());
+        let place = |kind: u32, location: *const c_char| {
+            let l = clap_preset_discovery_location { flags: 0, name: c"Place".as_ptr(), kind, location };
+            // SAFETY: the indexer's call, the location copied during it.
+            assert!(unsafe { declare_location(indexer, &l) });
+        };
+        if MODE.load(Relaxed) != FILES {
+            place(CLAP_PRESET_DISCOVERY_LOCATION_PLUGIN, std::ptr::null());
+            return true;
+        }
+        for extension in [c"cart", c"one"] {
+            let t = clap_preset_discovery_filetype { name: c"Type".as_ptr(), description: c"".as_ptr(), file_extension: extension.as_ptr() };
+            // SAFETY: as above.
+            assert!(unsafe { declare_filetype(indexer, &t) });
+        }
+        let folder = FOLDER.lock().unwrap().clone();
+        for part in ["Carts", "Patches"] {
+            place(CLAP_PRESET_DISCOVERY_LOCATION_FILE, C::new(format!("{folder}/{part}")).unwrap().as_ptr());
+        }
+        true
+    }
+    /// One preset to the receiver, named for the test plugin; whether the receiver took it.
+    unsafe fn offer(r: &clap_preset_discovery_metadata_receiver, name: Option<&str>, key: Option<&str>) -> bool {
+        let (name, key) = (name.map(|n| C::new(n).unwrap()), key.map(|k| C::new(k).unwrap()));
+        let pointer = |c: &Option<C>| c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        // SAFETY: the receiver's calls with strings that outlive them.
+        let took = unsafe { (r.begin_preset.unwrap())(r, pointer(&name), pointer(&key)) };
+        let id = clap_universal_plugin_id { abi: c"clap".as_ptr(), id: PLUGIN.as_ptr() };
+        if took {
+            // SAFETY: as above.
+            unsafe { (r.add_plugin_id.unwrap())(r, &id) };
+        }
+        took
+    }
+    unsafe extern "C" fn provider_metadata(_: *const clap_preset_discovery_provider, kind: u32, location: *const c_char, receiver: *const clap_preset_discovery_metadata_receiver) -> bool {
+        // SAFETY: the receiver index_presets made, and the location it was told of.
+        let (r, location) = unsafe { (&*receiver, string(location)) };
+        // SAFETY: offers to the receiver, as above.
+        unsafe {
+            match MODE.load(Relaxed) {
+                MANY => {
+                    for i in 0..5000 {
+                        if !offer(r, Some(&format!("P{i}")), Some(&i.to_string())) {
+                            SKIPPED.store(i, Relaxed);
+                            break;
+                        }
+                    }
+                }
+                BAD => {
+                    offer(r, Some(&"n".repeat(256)), Some("long")); // a name over 255 bytes
+                    offer(r, Some("No key"), None); // inside the plugin, without a load key
+                    offer(r, Some("Kept"), Some("kept"));
+                }
+                _ if kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE => {
+                    if location.ends_with(".one") {
+                        offer(r, None, None); // a file that is one preset: named after itself
+                    } else {
+                        let stem = Path::new(&location).file_stem().unwrap().to_string_lossy().into_owned();
+                        for i in 0..3 {
+                            offer(r, Some(&format!("{stem} {}", i + 1)), Some(&i.to_string()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+    unsafe extern "C" fn entry_init(_: *const c_char) -> bool {
+        true
+    }
+    unsafe extern "C" fn entry_deinit() {}
+    unsafe extern "C" fn entry_factory(id: *const c_char) -> *const c_void {
+        // SAFETY: the id index_presets asks with.
+        if unsafe { CStr::from_ptr(id) } == CLAP_PRESET_DISCOVERY_FACTORY_ID {
+            std::ptr::from_ref(&FACTORY.0).cast()
+        } else {
+            std::ptr::null()
+        }
+    }
+    #[test]
+    fn the_index_lists_cartridges_by_load_key_and_stops_at_its_limits() {
+        let entry = clap_plugin_entry { clap_version: CLAP_VERSION, init: Some(entry_init), deinit: Some(entry_deinit), get_factory: Some(entry_factory) };
+        let root = std::env::temp_dir().join(format!("oscairn-preset-index-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Carts/Bank")).unwrap();
+        std::fs::create_dir_all(root.join("Patches")).unwrap();
+        for file in ["Carts/Bank/Brass.cart", "Patches/Lead.one", "Patches/Notes.txt"] {
+            std::fs::write(root.join(file), b"x").unwrap();
+        }
+        *FOLDER.lock().unwrap() = root.to_string_lossy().into_owned();
+        let id = PLUGIN.to_string_lossy().into_owned();
+        let minute = Duration::from_secs(60);
+        MODE.store(FILES, Relaxed);
+        let index = index_presets(&entry, &[id.clone(), "org.oscairn.test.other".into()], minute, None);
+        let mut names: Vec<String> = index.presets[&id].iter().map(|p| format!("{}@{}", p.name, p.load_key)).collect();
+        names.sort();
+        assert_eq!(names, ["Brass 1@0", "Brass 2@1", "Brass 3@2", "Lead@"], "cartridges by load key, a single-preset file named after itself, other files ignored");
+        assert!(!index.presets.contains_key("org.oscairn.test.other") && index.problems.is_empty(), "only for the plugin they name");
+        let first = &index.presets[&id][0];
+        assert!(first.kind == CLAP_PRESET_DISCOVERY_LOCATION_FILE && Path::new(&first.location).parent().unwrap().file_name().unwrap() == "Bank", "a file preset's location is its file, in a subfolder");
+        MODE.store(MANY, Relaxed);
+        let index = index_presets(&entry, std::slice::from_ref(&id), minute, None);
+        assert!(index.presets[&id].len() == MAX_PRESETS && index.problems == [format!("Presets: stopped at {MAX_PRESETS}")], "at most 4096 presets, noted");
+        assert_eq!(SKIPPED.load(Relaxed), MAX_PRESETS, "the receiver refused the first preset past the limit");
+        MODE.store(BAD, Relaxed);
+        let index = index_presets(&entry, std::slice::from_ref(&id), minute, None);
+        assert!(index.presets[&id].len() == 1 && index.presets[&id][0].name == "Kept" && index.problems.is_empty(), "a name too long, or a preset inside the plugin without a key, is skipped");
+        let index = index_presets(&entry, std::slice::from_ref(&id), Duration::ZERO, None);
+        assert!(index.presets.get(&id).is_none_or(Vec::is_empty) && index.problems == ["Presets: stopped after 0 s"], "the time budget stops the index, noted");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

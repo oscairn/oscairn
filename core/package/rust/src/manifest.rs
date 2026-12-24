@@ -51,7 +51,7 @@ pub struct Build {
     pub format: String,
     pub id: String,
     pub version: String,
-    /// The bundle within the part: one `.clap` or `.lv2` file or folder.
+    /// The bundle within the part: one `.clap` file or folder.
     pub path: String,
     /// Its digest, bundleDigest, as a Performance's lock records it.
     pub sha256: String,
@@ -347,7 +347,10 @@ fn plugin(e: &Value, before: &[Plugin]) -> Result<Plugin> {
         sound_changes: o.opt_str("soundChanges")?.unwrap_or_default().to_owned(),
         assets: Vec::new(),
     };
-    if !matches!(p.format.as_str(), "clap" | "lv2") || !plain_token(&p.id) || p.id.len() > 256 || !plain_token(&p.version) || p.version.len() > 128 {
+    if p.format == "lv2" {
+        return Err(refused(format!("an LV2 plugin, which would run inside the engine and not in a sandbox; install it on the device by hand: {}", p.id)));
+    }
+    if p.format != "clap" || !plain_token(&p.id) || p.id.len() > 256 || !plain_token(&p.version) || p.version.len() > 128 {
         return Err(refused("a plugin's format, ID or version is wrong (an ID or version is empty or holds whitespace or a control character)"));
     }
     if !name_ok(&p.name) {
@@ -568,10 +571,9 @@ fn build(e: &Value, platform: &str, plugins: &[Plugin]) -> Result<Build> {
     if !plugins.iter().any(|p| (&p.format, &p.id, &p.version) == (&b.format, &b.id, &b.version)) {
         return Err(refused(format!("a build of a plugin the manifest does not list: {} {}", b.id, b.version)));
     }
-    // The store installs the bundle by its name and finds .clap and .lv2 bundles only.
-    let suffix = if b.format == "lv2" { ".lv2" } else { ".clap" };
-    if !safe_path(&b.path) || b.path.contains('/') || !b.path.ends_with(suffix) || b.path.len() == suffix.len() {
-        return Err(refused(format!("a build is not one {suffix} bundle at the part's root: {}", b.path)));
+    // The store installs the bundle by its name and finds it by its extension.
+    if !safe_path(&b.path) || b.path.contains('/') || !b.path.ends_with(".clap") || b.path.len() == ".clap".len() {
+        return Err(refused(format!("a build is not one .clap bundle at the part's root: {}", b.path)));
     }
     if !is_sha256(&b.sha256) {
         return Err(refused(format!("a build's digest is not a SHA-256: {}", b.path)));

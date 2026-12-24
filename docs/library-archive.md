@@ -539,7 +539,8 @@ nothing behind:
   whose document's ID is not the one listed, or a plugin build not under `Plugins/`, not there
   when it is for this device's platform (below), or for a platform other than `linux-arm64`,
   `linux-x86_64`, `macos-arm64`, `macos-x86_64` and `windows-x86_64`, or whose path is not a
-  `.clap` or `.lv2` bundle (the store finds builds by that extension);
+  `.clap` bundle (the store finds builds by that extension), or a plugin whose format is not `clap`: an LV2 plugin runs
+  inside the engine, not in a sandboxed worker, so it is installed on each device by hand;
 - a file whose SHA-256 is not the one `files` lists, a file `files` does not list or one it
   lists that is not there (but under an absent build, below), and a plugin build whose digest is
   not its own;
@@ -774,7 +775,7 @@ bytes its files take, which must be the sum of its listing's sizes):
 
 | Kind | Its own fields |
 | --- | --- |
-| `build` | `platform` (one of the five), `license?` and `source?` (its own, [below](#license-and-source)), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` or `.lv2` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
+| `build` | `platform` (one of the five), `license?` and `source?` (its own, [below](#license-and-source)), `builds`: 1 to 64 entries, one per plugin the bundle holds, each `{format, id, version, path, sha256, signatures?, estimate?}`. `path` is the one `.clap` bundle at the part's root; `sha256` is its `bundleDigest`, which the reader computes from the listing and compares; each signature is over `oscairn-build-1\0` and the build's format, ID, version, platform and digest |
 | `assets` | `id`, `version`, `name`, `license`, `source?` (its own, else the manifest's) |
 | `library` | `id`, `version`, `name`, `license?` (its own, or none) and `source?` (its own, else the manifest's), `items`: each `{kind, id, name, path, signatures?}`, `path` being `<type folder>/<folder>` holding at least one of the part's files |
 | `licenses` | none |

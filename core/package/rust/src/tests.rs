@@ -443,6 +443,16 @@ fn every_manifest_rule_refuses() {
                 m["plugins"][0]["soundChanges"] = json!("brighter");
             }),
         ),
+        (
+            "an LV2 plugin",
+            change(|m| {
+                m["plugins"][0]["format"] = json!("lv2");
+                for part in 0..2 {
+                    m["parts"][part]["builds"][0]["format"] = json!("lv2");
+                    m["parts"][part]["builds"][0]["path"] = json!("test.lv2");
+                }
+            }),
+        ),
         ("dotted numbers", change(|m| m["plugins"][0]["opensStateFrom"] = json!("1.0-beta"))),
         ("newer than its version", change(|m| m["plugins"][0]["opensStateFrom"] = json!("1.3"))),
         ("soundChanges is empty", change(|m| m["plugins"][0]["soundChanges"] = json!(""))),

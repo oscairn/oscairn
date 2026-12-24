@@ -35,6 +35,7 @@ mod repositories;
 mod scenes;
 mod trust;
 mod versions;
+pub(crate) use recording::ExportJobs;
 pub use apps::AppRelay;
 pub(crate) use controls::curve_from;
 pub(crate) use assignments::host_controllers;

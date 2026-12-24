@@ -4,5 +4,3 @@ race:ld-linux
 # A real lock-order inversion in SQLite 3.51.0 and 3.51.1 (libsqlite3-sys 0.36.0 bundles 3.51.1), fixed in 3.51.2:
 # remove this line with the update.
 deadlock:unixIsSharingShmNode
-# A finished export's thread, joined by a later export (at most 16 are kept) and not at exit.
-thread:oscairn_control::rpc::recording::recording

@@ -771,7 +771,19 @@ fn the_record_protocol_start_status_notifications_takes_and_export() -> Res {
     assert!(call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow))).contains(r#""reason":"busy""#), "a second export of the take is refused while one runs");
     assert!(call(&mut rpc, &mut r.s, "record.exportCancel", &format!(r#"{{"job":{job}}}"#)).contains(r#""accepted":true"#), "record.exportCancel");
     assert!(wait_for(&mut r, &mut rpc, job, "cancelled").contains(r#""state":"cancelled""#), "the job ends cancelled");
-    assert!(fs::read_dir(&slow).is_ok_and(|mut d| d.next().is_none()), "a cancelled export leaves nothing on the drive");
+    let empty = || fs::read_dir(&slow).is_ok_and(|mut d| d.next().is_none());
+    assert!(empty(), "a cancelled export leaves nothing on the drive");
+    // The Session going cancels an export and waits for it.
+    std::env::set_var("OSCAIRN_EXPORT_DELAY_MS", "300");
+    let began = call(&mut rpc, &mut r.s, "record.export", &format!(r#"{{"take":1,"folder":{}}}"#, folder_arg(&slow)));
+    std::env::remove_var("OSCAIRN_EXPORT_DELAY_MS");
+    let copying = Instant::now();
+    while empty() && copying.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!empty(), "the copy has begun: {began}");
+    drop(r);
+    assert!(empty(), "once the Session is gone its export has ended, with nothing left on the drive");
     Ok(())
 }
 

@@ -743,6 +743,7 @@ pub struct Session {
     // What oscairn.assets draft 5's list answers plugins from (RFC 0052): never freed, since copies of the asset table may
     // outlive the session (a version move's workers); emptied when it drops.
     item_listing: &'static crate::files::library::ItemListing,
+    pub(crate) exports: crate::rpc::ExportJobs,
     repositories: repositories::State,
     packages_install: packages_install::State,
     budget: budget::State,
@@ -1047,6 +1048,7 @@ impl Session {
             trust: trust::State::default(),
             library: None,
             item_listing: Box::leak(Box::default()),
+            exports: Default::default(),
             repositories: repositories::State::default(),
             packages_install: packages_install::State::default(),
             budget: budget::State::default(),

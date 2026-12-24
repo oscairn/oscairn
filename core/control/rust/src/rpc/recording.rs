@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -32,14 +32,21 @@ struct ExportJob {
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
-struct ExportJobs {
+/// A Session's exports: when it goes, those still copying are canceled and waited for, so none leaves a part of a copy behind.
+#[derive(Default)]
+pub(crate) struct ExportJobs {
     jobs: BTreeMap<u32, Arc<ExportJob>>,
-    next: u32,
+    last: u32,
 }
-
-fn export_jobs() -> &'static Mutex<ExportJobs> {
-    static JOBS: OnceLock<Mutex<ExportJobs>> = OnceLock::new();
-    JOBS.get_or_init(|| Mutex::new(ExportJobs { jobs: BTreeMap::new(), next: 1 }))
+impl Drop for ExportJobs {
+    fn drop(&mut self) {
+        self.jobs.values().for_each(|job| job.cancel.store(true, Ordering::Relaxed)); // all of them first: they end together
+        for job in self.jobs.values() {
+            if let Some(worker) = lock_unpoisoned(&job.worker).take() {
+                let _ = worker.join();
+            }
+        }
+    }
 }
 
 fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -410,7 +417,7 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
             if to.exists() {
                 return Err(Failure::new(-32005, "a folder of that name is already there"));
             }
-            let mut jobs = lock_unpoisoned(export_jobs());
+            let jobs = &mut session.exports;
             let mut finished_to_remove = Vec::new();
             for (&id, existing) in &jobs.jobs {
                 let running = lock_unpoisoned(&existing.inner).state == "running";
@@ -429,8 +436,8 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
                 }
             }
             let total = dir_regular_bytes(&from);
-            let id = jobs.next;
-            jobs.next = jobs.next.wrapping_add(1);
+            jobs.last = jobs.last.wrapping_add(1);
+            let id = jobs.last;
             let job = Arc::new(ExportJob {
                 take,
                 cancel: AtomicBool::new(false),
@@ -450,7 +457,7 @@ pub(super) fn recording(session: &mut Session, method: &str, p: &Value) -> Resul
         "record.exportJob" | "record.exportCancel" => {
             fields(p, &["job"])?;
             let id = integer(p.member("job"), u32::MAX)?;
-            let job = lock_unpoisoned(export_jobs()).jobs.get(&id).cloned().ok_or_else(|| Failure::new(-32602, "no such export"))?;
+            let job = session.exports.jobs.get(&id).cloned().ok_or_else(|| Failure::new(-32602, "no such export"))?;
             if method == "record.exportCancel" {
                 let _guard = lock_unpoisoned(&job.inner);
                 job.cancel.store(true, Ordering::Relaxed);

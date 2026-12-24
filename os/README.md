@@ -1,7 +1,7 @@
 # Oscairn OS images
 
 Linux images that boot straight into Oscairn, built with
-[Buildroot](https://buildroot.org) 2026.08.1 as an external tree (`os/buildroot`), so
+[Buildroot](https://buildroot.org) 2026.08.3 as an external tree (`os/buildroot`), so
 Buildroot itself stays unmodified and easy to upgrade.
 
 | Image | Defconfig | Status |
@@ -189,9 +189,15 @@ runs it for the images every Monday. It cannot see inside the `oscairn` package:
 workflow: `cargo audit` holds each `Cargo.lock` against the RustSec database and fails on an advisory. One
 that cannot reach us goes in `.cargo/audit.toml` with the reason. By hand: `cargo audit --file core/Cargo.lock`.
 
-A CVE that a patch fixes, or that cannot apply, goes in the package's `<PKG>_IGNORE_CVES` with the
-reason in a comment. What counts is what is reachable: the kernel's USB, the TLS library, and whatever
-parses files a player imports come first.
+It also sees only what the NVD has analyzed, which can be weeks behind a library's own advisories: Mbed
+TLS 3.6.8's 21 fixes of 2026-11-16 were not in it on 2026-12-24. The TLS library's releases and curl's
+are read by hand (#820).
+
+A CVE that a patch fixes, or that cannot apply, goes in the package's `<PKG>_IGNORE_CVES` in
+`buildroot/external.mk` with the reason in a comment (a test holds that each has one). The NVD's version
+ranges are often wrong for a fix carried back to an older branch, so check the package's own history
+before believing a match or ruling it out. What counts is what is reachable: the kernel's USB, the
+TLS library, and whatever parses files a player imports come first.
 
 Versions ([RFC 0035](../docs/rfcs/0035-system-base.md#versions)): the kernel stays on a longterm series
 and takes its newest point release in each security image; Buildroot follows its quarterly releases until

@@ -107,4 +107,20 @@ text = cve.report(sbom, "image")
 assert "On the device: 2" in text and "build's tools: 1" in text and "CVE-3" not in text, text
 assert text.index("| critical | curl | 7.1 | [CVE-2]") < text.index("| low | curl | 7.1 | [CVE-1]"), "the worst first"
 assert "On the device: 0" in cve.report({}, "image")
+
+# A vulnerability ruled out says why (os/README.md "Known vulnerabilities"): a comment right above it, or above the
+# entries it follows; and none is named twice for a package.
+ruled_out, reasoned = set(), False
+for line in (here.parent / "buildroot/external.mk").read_text().splitlines():
+    entry = re.fullmatch(r"(\w+)_IGNORE_CVES \+= (.+)", line)
+    if entry:
+        assert reasoned, f"external.mk: no reason above {line}"
+        for name in entry[2].split():
+            assert re.fullmatch(r"CVE-\d{4}-\d{4,}", name), f"external.mk: {name} in {line}"
+            assert (entry[1], name) not in ruled_out, f"external.mk: {name} twice for {entry[1]}"
+            ruled_out.add((entry[1], name))
+    else:
+        assert "_IGNORE_CVES" not in line or line.startswith("#"), f"external.mk: {line} is not `<PKG>_IGNORE_CVES += CVE-...`"
+        reasoned = line.startswith("#")
+assert ruled_out, "external.mk: the entries were not read"
 print("ok")

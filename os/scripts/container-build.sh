@@ -4,11 +4,15 @@
 set -eu
 defconfig=$1
 shift
-BUILDROOT_VERSION=2026.08.1
+BUILDROOT_VERSION=2026.08.3
 
 cd /work
 if [ ! -d buildroot ]; then
 	git clone -q --depth 1 --branch "$BUILDROOT_VERSION" https://gitlab.com/buildroot.org/buildroot.git buildroot
+elif [ "$(git -C buildroot describe --tags --exact-match 2> /dev/null)" != "$BUILDROOT_VERSION" ]; then
+	# A volume from before the version moved: without this it would go on building the old Buildroot.
+	git -C buildroot fetch -q --depth 1 origin tag "$BUILDROOT_VERSION"
+	git -C buildroot checkout -q "$BUILDROOT_VERSION"
 fi
 
 # Snapshot the files git knows about (committed or not, ignoring build output), so the
@@ -26,7 +30,15 @@ fi
 
 out=/work/output/$defconfig
 export BR2_DL_DIR=/work/dl BR2_CCACHE_DIR=/work/ccache
+# Buildroot does not build a package again when its version moves under an output (its manual: a full rebuild), so
+# an output another Buildroot made would mix the two in one image: it goes, and the downloads and ccache stay.
+# (The licenses' output is collected again by itself: this file is in its stamp.)
+if [ -d "$out/build" ] && [ "$(cat "$out/.buildroot-version" 2> /dev/null)" != "$BUILDROOT_VERSION" ]; then
+	echo "container-build: $out was not built by Buildroot $BUILDROOT_VERSION; removed, to be built again" >&2
+	rm -rf "$out"
+fi
 make -C buildroot O="$out" BR2_EXTERNAL=/work/src/os/buildroot "$defconfig"
+echo "$BUILDROOT_VERSION" > "$out/.buildroot-version"
 
 # OSCAIRN_BASE_MODE=base (os/base-image.sh): build the base, everything the configuration builds but Oscairn's own
 # packages and the root filesystem, and prune the output to what a later build of those needs (docs/releasing.md,

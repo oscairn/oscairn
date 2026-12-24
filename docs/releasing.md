@@ -241,7 +241,7 @@ tarball holds `install.sh`: [Desktop installers](desktop-installer.md).
 ## The FANTOM-0 bundle
 
 The `fantom-0` job runs `os/fantom-bundle.sh` ([the bundle](fantom-0.md#running-in-a-chroot-on-rolands-linux)):
-Buildroot 2026.08.1 in the builder container (`os/docker/Dockerfile`, built on the runner each time),
+Buildroot 2026.08.3 in the builder container (`os/docker/Dockerfile`, built on the runner each time),
 in a folder (`OSCAIRN_OS_VOLUME` as a path, in place of the Docker volume `os/build.sh` uses by default).
 The result is the root filesystem tarball, the one copied to the unit by USB memory and unpacked there.
 

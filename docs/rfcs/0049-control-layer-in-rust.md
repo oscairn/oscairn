@@ -22,10 +22,9 @@ Checked when built and tested; the sections below say how.
     `audioOutputs`). The budget and import gaps of #819 are closed;
   - the DAW plugin: LV2 plugins, which its Rust build leaves out.
 
-  What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
-  `core/test-support/recorded.rs`, `core/control/tests/vectors`), the C++-only tests moved, a sanitizer build of the Rust, and
-  the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, but is not the default yet
-  and lacks Windows' stop event and transport.
+  What step 5 waits for besides: the control answers recorded for Windows too (`core/control/tests/vectors`; the crates' records,
+  `core/test-support/recorded.rs`, are replayed there), the C++-only tests moved, a sanitizer build of the Rust, and
+  the engine shell's own uses of the C++ (`hosts/audio`, `hosts/common`): the Rust shell has none, but is not the default yet.
 
   The slices, one PR each, each with its transcripts 0-diff:
   1. A C seam over the Rust `Session` and `LocalServer` (the calls above), and `oscairn-engine` built with

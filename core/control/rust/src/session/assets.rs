@@ -908,14 +908,12 @@ fn import(root: &Path, file: &str) -> Result<ImportedAsset, String> {
 }
 
 /// `Store::maxCreatedBytes`: a plugin's file is hashed and copied on the control thread, so its size bounds how long that takes.
-#[cfg(unix)]
 const MAX_CREATED: u64 = 512 << 20;
 
 /// The store as plugins ask for it (oscairn.assets, src/asset_store.rs): `assets::Store`'s calls on the data folder.
-#[cfg(unix)]
 pub(crate) mod store {
     use super::*;
-    use std::os::unix::fs::FileExt;
+    use std::io::Read;
 
     pub fn resolve(library: &str, path: &str, sha256: &str) -> Result<(String, String), String> {
         resolve_ref(&assets_root()?, library, path, sha256)
@@ -952,12 +950,12 @@ pub(crate) mod store {
         }
         import(root, file)
     }
-    /// `Store::createOpened`: a worker's file by its descriptor, hashed as it is copied, never past the size it had: a file
-    /// that changes while it is read is refused.
+    /// `Store::createOpened`: a worker's file by its descriptor, just opened (read from where it is), hashed as it is copied,
+    /// never past the size it had: a file that changes while it is read is refused.
     pub fn create_opened(file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
         create_opened_at(&assets_root()?, file, name)
     }
-    pub(super) fn create_opened_at(root: &Path, file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
+    pub(super) fn create_opened_at(root: &Path, mut file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
         if name.is_empty() || !plain(name) || name.len() > 255 || name.contains('/') {
             return Err(format!("unsupported file name: {name}"));
         }
@@ -982,7 +980,7 @@ pub(crate) mod store {
             while at < size {
                 let want = (size - at).min(buffer.len() as u64) as usize;
                 let chunk = buffer.get_mut(..want).unwrap_or_default();
-                file.read_exact_at(chunk, at).map_err(|_| changed())?;
+                file.read_exact(chunk).map_err(|_| changed())?;
                 if length() != Some(size) {
                     return Err(changed());
                 }
@@ -990,7 +988,7 @@ pub(crate) mod store {
                 out.write_all(chunk).map_err(cannot)?;
                 at += want as u64;
             }
-            if file.read_at(&mut [0], size).ok() != Some(0) {
+            if file.read(&mut [0]).ok() != Some(0) {
                 return Err(changed());
             }
             let sha: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -1023,7 +1021,6 @@ impl Session {
     }
     /// The data folder's store in Rust (src/asset_store.rs) for the session's plugins, in this process and in workers, where
     /// no host lends a C++ one: a process that is Rust alone, as the DAW plugin.
-    #[cfg(unix)]
     pub fn use_own_assets(&mut self) {
         oscairn_engine_core::set_answer(crate::asset_store::answer);
         self.set_assets(Some(crate::asset_store::TABLE.0));
@@ -1031,7 +1028,6 @@ impl Session {
     /// assets_.resolve: where a sound asset of a document is, or why it is not there; through the store the host lent
     /// (set_assets), or with none (a Rust-only process, as the replay) or its own the data folder's store read here.
     pub(super) fn resolve_asset(&self, library: &str, path: &str, sha256: &str) -> Result<String, String> {
-        #[cfg(unix)]
         if self.graph.assets().is_some_and(|a| a.context == crate::asset_store::TABLE.0.context) {
             return resolve_here(library, path, sha256);
         }
@@ -1194,7 +1190,7 @@ impl Session {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
@@ -1221,7 +1217,8 @@ mod tests {
         assert_eq!((std::fs::read(file).unwrap(), hash), (b"made".to_vec(), sha));
         assert_eq!(std::fs::read_dir(root.join("store")).unwrap().count(), 0, "no partial copy left");
         assert!(store::create_opened_at(&root, &opened, "../made.wav").is_err());
-        assert!(store::create_opened_at(&root, &std::fs::File::open(&home).unwrap(), "folder").is_err());
+        // Windows does not open a folder as a file at all.
+        assert!(std::fs::File::open(&home).map_or(cfg!(windows), |folder| store::create_opened_at(&root, &folder, "folder").is_err()));
 
         let inside = store::create_at(&root, &library.join("a/tone.txt").to_string_lossy()).unwrap();
         assert_eq!((inside.library.as_str(), inside.path.as_str()), ("tones", "a/tone.txt"));

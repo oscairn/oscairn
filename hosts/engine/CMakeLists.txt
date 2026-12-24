@@ -69,14 +69,14 @@ if(NOT OSCAIRN_ENGINE_SHELL MATCHES "^(cpp|rust)$")
 endif()
 # Not under a sanitizer, whose runtime its workers' programs have, not it. A device's build has it only where it is chosen.
 set(engine_shell_rust OFF)
-if(OSCAIRN_CONTROL STREQUAL "rust" AND OSCAIRN_POSIX_HOST AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize" AND (NOT CMAKE_CROSSCOMPILING OR OSCAIRN_ENGINE_SHELL STREQUAL "rust"))
+if(OSCAIRN_CONTROL STREQUAL "rust" AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize" AND (NOT CMAKE_CROSSCOMPILING OR OSCAIRN_ENGINE_SHELL STREQUAL "rust"))
     set(engine_shell_rust ON)
     set(shell_features shell)
     if(OSCAIRN_ROLAND_FANTOM0)
         list(APPEND shell_features roland-fantom0)
     endif()
     # ALSA by this build's pkg-config, as hosts/audio-device.
-    oscairn_core_program(oscairn-engine-rust oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine-rust" FEATURES ${shell_features} ENV
+    oscairn_core_program(oscairn-engine-rust oscairn-engine-host "${CMAKE_CURRENT_BINARY_DIR}/oscairn-engine-rust${CMAKE_EXECUTABLE_SUFFIX}" FEATURES ${shell_features} ENV
         PKG_CONFIG_ALLOW_CROSS=1
         OSCAIRN_VERSION=${PROJECT_VERSION}
         OSCAIRN_PLUGIN_DIR=$<TARGET_FILE_DIR:oscairn_step_sequencer>
@@ -87,12 +87,12 @@ if(OSCAIRN_CONTROL STREQUAL "rust" AND OSCAIRN_POSIX_HOST AND NOT CMAKE_CXX_FLAG
 endif()
 if(OSCAIRN_ENGINE_SHELL STREQUAL "rust")
     if(NOT engine_shell_rust)
-        message(FATAL_ERROR "OSCAIRN_ENGINE_SHELL=rust needs OSCAIRN_CONTROL=rust, no sanitizer, and Linux or macOS")
+        message(FATAL_ERROR "OSCAIRN_ENGINE_SHELL=rust needs OSCAIRN_CONTROL=rust and no sanitizer")
     endif()
     if(NOT OSCAIRN_AUDIO_BUFFER_FRAMES EQUAL 128)
         message(FATAL_ERROR "The Rust engine shell's default buffer is 128 frames: OSCAIRN_AUDIO_BUFFER_FRAMES=${OSCAIRN_AUDIO_BUFFER_FRAMES} is the C++ one's (a device's image passes --buffer-frames)")
     endif()
-    install(PROGRAMS $<TARGET_FILE:oscairn-engine-rust> DESTINATION bin RENAME oscairn-engine)
+    install(PROGRAMS $<TARGET_FILE:oscairn-engine-rust> DESTINATION bin RENAME oscairn-engine${CMAKE_EXECUTABLE_SUFFIX})
     set_property(GLOBAL PROPERTY OSCAIRN_ENGINE_PROGRAM oscairn-engine-rust)
 else()
     install(TARGETS oscairn_engine_host RUNTIME DESTINATION bin)

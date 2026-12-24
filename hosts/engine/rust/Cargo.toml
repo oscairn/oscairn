@@ -22,6 +22,7 @@ oscairn-control = { path = "../../../core/control/rust" }
 oscairn-engine-core = { path = "../../../core/engine/rust" }
 oscairn-audio-host = { path = "../../audio/rust", default-features = false, features = ["session"] }
 oscairn-hosts-common = { path = "../../common/rust" }
+libc = "0.2" # signals, Windows' C runtime's too; the lease
 
 # The engine core's features, as core/CMakeLists.txt builds its staticlib (engine_core_features): with OSCAIRN_CONTROL=rust the
 # engine host links this crate's staticlib first and the engine core's after it, so this one must hold every engine core symbol the
@@ -36,8 +37,8 @@ shell = ["oscairn-audio-host/host"]
 # CMake's OSCAIRN_ROLAND_FANTOM0: the shell reads a FANTOM-0's panel and keys.
 roland-fantom0 = ["shell", "oscairn-audio-host/roland-fantom0", "oscairn-hosts-common/roland-fantom0"]
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] } # the stop event
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

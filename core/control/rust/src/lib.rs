@@ -2,7 +2,6 @@
 //! The control layer in Rust (RFC 0049 step 4), grown beside the C++ one in core/control/src and
 //! checked against it on the control transcripts (core/control/tests/replay.py).
 
-#[cfg(unix)]
 mod asset_store;
 pub mod capi;
 pub mod files;

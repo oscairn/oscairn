@@ -56,4 +56,16 @@ if(Python3_Interpreter_FOUND AND OSCAIRN_UI AND NOT CMAKE_CROSSCOMPILING)
     add_test(NAME desktop-rust-ui COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_rust_ui.py"
         "${app_programs}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_CURRENT_BINARY_DIR}/rust-ui")
     set_tests_properties(desktop-rust-ui PROPERTIES TIMEOUT 300)
+    # The same with the Rust engine shell, where hosts/engine's own tests of it (engine-shell-*, POSIX's) do not run.
+    if(WIN32 AND TARGET oscairn-engine-rust AND NOT engine_program STREQUAL "oscairn-engine-rust")
+        set(rust_shell_app "${CMAKE_CURRENT_BINARY_DIR}/app-engine-rust")
+        add_dependencies(oscairn_standalone oscairn-engine-rust)
+        add_custom_command(TARGET oscairn_standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${app_programs}" "${rust_shell_app}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:oscairn-engine-rust> "${rust_shell_app}/oscairn-engine${CMAKE_EXECUTABLE_SUFFIX}"
+            VERBATIM)
+        add_test(NAME desktop-rust-ui-engine-shell COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_rust_ui.py"
+            "${rust_shell_app}/oscairn-ui${CMAKE_EXECUTABLE_SUFFIX}" "${CMAKE_CURRENT_BINARY_DIR}/rust-ui-engine-shell")
+        set_tests_properties(desktop-rust-ui-engine-shell PROPERTIES TIMEOUT 300)
+    endif()
 endif()

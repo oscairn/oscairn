@@ -922,6 +922,7 @@ dependencies = [
  "oscairn-control",
  "oscairn-engine-core",
  "oscairn-hosts-common",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

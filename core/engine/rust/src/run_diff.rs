@@ -191,6 +191,8 @@ fn random_plan(rng: &mut Xor, routes: &mut u32) -> Plan {
                         low: -60.0 + rng.unit() * 20.0,
                         high: rng.unit() * 6.0 - 6.0,
                         exponent: 0.5 + rng.unit() * 3.0,
+                        points: std::ptr::null(), // a table curve is newer than these vectors
+                        point_count: 0,
                     });
                 }
                 r.control = p.paths.len() as i32;

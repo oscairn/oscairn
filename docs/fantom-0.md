@@ -1260,7 +1260,8 @@ process is gone with it.
 attaches to the holder and reads its stream on a thread of its own, polling with a 100 ms
 timeout, so it never blocks the audio or message thread and stops within that. It never opens
 the device. Where no holder answers, it says so once and tries again each second; when the
-holder ends, it attaches again a second later. A byte with bit 7 set starts a message; bytes
+holder ends, it lets go of the switches held (a pad, a button: their release may never come;
+the analog controls keep their last value) and attaches again a second later. A byte with bit 7 set starts a message; bytes
 before one are skipped and a message cut short by the next one's first byte is dropped, so it
 finds its place again after garbage or a lost byte, and messages split across reads join up.
 Each message is decoded through the **panel map** and handed to the engine, which plays the

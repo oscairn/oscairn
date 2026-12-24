@@ -311,9 +311,9 @@ fi
 rm -f "$state/run/stopped" # not stopped on purpose (oscairn-fantom-stop's mark)
 # How this start began, for oscairn-fantom-boot's and oscairn-fantom-restart's starts after it.
 if [ -z "$dry" ]; then if [ -n "$cold" ]; then : > "$state/run/cold"; else rm -f "$state/run/cold"; fi; fi
-# Touch turned with the picture, for the Rust UI's libinput (the X server has its own matrix in
-# xorg.conf): a udev rule at run time, not kept past a power-on. The matrix for 90 degrees is the
-# one the bundle's X server uses; 180 and 270 follow from it. OSCAIRN_UDEV_RULES stands in for a test.
+# Touch turned with the picture, for the Rust UI's libinput: a udev rule at run time, not kept past
+# a power-on. The matrix for 90 degrees is the one the bundle's X server used (the bundle has none
+# now); 180 and 270 follow from it. OSCAIRN_UDEV_RULES stands in for a test.
 rules=${OSCAIRN_UDEV_RULES:-/run/udev/rules.d}
 case "$rotation" in
 90) matrix="0 1 0 -1 0 1" ;;

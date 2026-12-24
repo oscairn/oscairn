@@ -3,10 +3,6 @@
 set -eu
 target=$1
 
-# The Rust UI draws straight to the display (/usr/libexec/oscairn-session); Buildroot's
-# X.org package would start an X server on it at boot.
-rm -f "$target/etc/init.d/S40xorg"
-
 # What the Licenses screen shows (os/scripts/container-build.sh collects it when the whole image is made).
 licenses=$BASE_DIR-legal/device
 if [ ! -f "$licenses/index.json" ]; then

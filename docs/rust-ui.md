@@ -66,7 +66,8 @@ How (a) works:
   `oscairn` package with `BR2_PACKAGE_OSCAIRN_UI` (on in `oscairn_fantom_bundle_defconfig`). It
   links the bundle's own `libxkbcommon` (Buildroot's package, MIT/X11, new to the bundle, which
   the option selects), opens `libwayland-client` (MIT, selected too) in the compositor, and links `libinput` (MIT), `libudev` (eudev, LGPL-2.1+) and `fontconfig` (the
-  fontconfig license), already in the bundle for X, and nothing of a GPU.
+  fontconfig license), and nothing of a GPU or of X.org; the keymaps it reads are `xkeyboard-config`'s
+  (MIT), which the option selects too.
   Its crates are the `oscairn-ui-crates` package: every crate `ui/Cargo.lock` and the other
   locks the image builds from name (`ui/compositor`, `hosts/audio-device`, `core`, the MIDI monitor; 618), each a Buildroot extra download from crates.io checked
   against the lock's own checksum in the package's `.hash`, unpacked as a cargo directory source;

@@ -41,6 +41,11 @@ checked, problems = check.check_defconfigs(str(here.parent / "buildroot/configs/
 problems = [p for p in problems if ": display " in p]
 expect(len(checked) == 3 and not problems, f"every experiment's image has what its screen needs ({problems})")
 
+# No image configuration names anything of X.org (#871): the server, its drivers, its tools.
+named = [f"{path.name}: {line}" for path in sorted((here.parent / "buildroot/configs").rglob("*_defconfig"))
+         for line in path.read_text().splitlines() if line.startswith(("BR2_PACKAGE_XORG7", "BR2_PACKAGE_XSERVER", "BR2_PACKAGE_XDRIVER", "BR2_PACKAGE_XAPP"))]
+expect(not named, f"no image configuration names X.org ({named})")
+
 # Every profile present, each feature read from it without an error.
 for path in sorted((here.parents[1] / "hosts/common/profiles").glob("*.json")):
     profile = json.loads(path.read_text())
@@ -65,9 +70,10 @@ with tempfile.TemporaryDirectory(prefix="oscairn-image-") as temporary:
         expect(len(problems) == 1 and needle in problems[0], f"{what} fails ({problems})")
 
     fails("the app without a screen", br2={"BR2_PACKAGE_OSCAIRN_STANDALONE": "y"}, needle="BR2_PACKAGE_OSCAIRN_STANDALONE")
-    fails("X without a screen", br2={"BR2_PACKAGE_XORG7": "y"}, needle="BR2_PACKAGE_XORG7")
+    fails("X.org without a screen", br2={"BR2_PACKAGE_XORG7": "y"}, needle="BR2_PACKAGE_XORG7")
     fails("DRM without a screen", kernel_extra={"CONFIG_DRM": "m"}, needle="CONFIG_DRM=m")
     fails("libX11 left in the image", files=[("usr/lib/libX11.so.6", b"")], needle="/usr/lib/libX11.so.6")
+    fails("an X server left in the image", files=[("usr/bin/Xorg", b"")], needle="/usr/bin/Xorg")
     fails("a program linked to libX11", files=[("usr/bin/tool", b"\x7fELF libX11.so.6\0")], needle="names libX11.so")
     fails("Bluetooth in the kernel", kernel_extra={"CONFIG_BT": "y"}, needle="CONFIG_BT=y")
     fails("BlueZ in the image", br2={"BR2_PACKAGE_BLUEZ5_UTILS": "y"}, needle="BR2_PACKAGE_BLUEZ5_UTILS")
@@ -107,15 +113,23 @@ with tempfile.TemporaryDirectory(prefix="oscairn-image-") as temporary:
           needle="BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0 is not set")
     fails("FANTOM keys without the reader", profile={**pedal, "keyboard": {"protocol": "roland-bmc-stock", "device": "/dev/ttyGS0"}},
           needle="BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0 is not set")
-    fails("a screen without the app", profile={**pedal, "screens": [{"width": 800, "height": 480, "surface": "panel", "layout": "x"}]},
-          br2={"BR2_PACKAGE_OSCAIRN_UI": "y"},
-          kernel_extra={"CONFIG_DRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CONFIG_FB_DEVICE": "y"}, needle="BR2_PACKAGE_OSCAIRN_STANDALONE is not set")
-    fails("a screen without the Rust UI", profile={**pedal, "screens": [{"width": 800, "height": 480, "surface": "panel", "layout": "x"}]},
-          br2={"BR2_PACKAGE_OSCAIRN_STANDALONE": "y"},
-          kernel_extra={"CONFIG_DRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CONFIG_FB_DEVICE": "y"}, needle="BR2_PACKAGE_OSCAIRN_UI is not set")
+    screen = {**pedal, "screens": [{"width": 800, "height": 480, "surface": "panel", "layout": "x"}]}
+    app = {"BR2_PACKAGE_OSCAIRN_STANDALONE": "y", "BR2_PACKAGE_OSCAIRN_UI": "y"}
+    drm = {"CONFIG_DRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CONFIG_FB_DEVICE": "y"}
+    keymaps = [(check.KEYMAPS, b"")]
+    with tempfile.TemporaryDirectory(prefix="oscairn-image-") as case:
+        (Path(case) / check.KEYMAPS).parent.mkdir(parents=True)
+        (Path(case) / check.KEYMAPS).write_bytes(b"")
+        expect(check.check("pedal", {**base, **app}, screen, {**kernel, **drm}, case) == [], "a screen with the UI, the kernel's display and the keymaps passes")
+    fails("a screen without the app", profile=screen, br2={"BR2_PACKAGE_OSCAIRN_UI": "y"}, kernel_extra=drm, files=keymaps,
+          needle="BR2_PACKAGE_OSCAIRN_STANDALONE is not set")
+    fails("a screen without the Rust UI", profile=screen, br2={"BR2_PACKAGE_OSCAIRN_STANDALONE": "y"}, kernel_extra=drm, files=keymaps,
+          needle="BR2_PACKAGE_OSCAIRN_UI is not set")
+    fails("a screen without the keymaps the UI reads", profile=screen, br2=app, kernel_extra=drm, needle="lacks /usr/share/X11/xkb/rules/evdev")
+    fails("X.org with a screen", profile=screen, br2={**app, "BR2_PACKAGE_XORG7": "y"}, kernel_extra=drm, files=keymaps, needle="BR2_PACKAGE_XORG7")
+    fails("an X server in an image with a screen", profile=screen, br2=app, kernel_extra=drm, files=keymaps + [("usr/bin/Xorg", b"")], needle="/usr/bin/Xorg")
     fails("a touch screen without touch input", profile={**pedal, "screens": [{"width": 800, "height": 480, "touch": True, "surface": "panel", "layout": "x"}]},
-          br2={"BR2_PACKAGE_OSCAIRN_STANDALONE": "y", "BR2_PACKAGE_OSCAIRN_UI": "y"}, kernel_extra={"CONFIG_DRM": "y", "CONFIG_DRM_FBDEV_EMULATION": "y", "CONFIG_FB_DEVICE": "y"},
-          needle="lacks CONFIG_INPUT_TOUCHSCREEN")
+          br2=app, kernel_extra=drm, files=keymaps, needle="lacks CONFIG_INPUT_TOUCHSCREEN")
     fails("Bluetooth declared, not built", profile={**pedal, "bluetooth": {"midi": True}}, kernel_extra={"CONFIG_BT": "y"},
           needle="BR2_PACKAGE_OSCAIRN_BLUETOOTH is not set")
     fails("Wi-Fi declared, not in the kernel", profile={**pedal, "network": {"wifi": True}}, needle="lacks CONFIG_CFG80211")

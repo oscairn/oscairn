@@ -29,7 +29,8 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
 - Oscairn: the core, the CLAP plugins in `/usr/lib/clap`, `oscairn-render`, the engine as
   `/usr/bin/oscairn-engine` (`BR2_PACKAGE_OSCAIRN_ENGINE`: the audio device library (cpal, midir) on ALSA, no X11); the desktop app
   is `oscairn-ui` alone (it starts an engine only on a computer, never on an image), and
-  `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine, the themes and X.org.
+  `BR2_PACKAGE_OSCAIRN_STANDALONE` brings the engine and the themes. No image has X.org: the UI draws
+  without it, and the keymaps it reads (`xkeyboard-config`'s, in `/usr/share/X11/xkb`) come with `BR2_PACKAGE_OSCAIRN_UI`.
 - The session (`board/common/session`): at boot, `/etc/init.d/S95oscairn` starts
   `/usr/libexec/oscairn-session`, which raises the locked-memory limit (`RLIMIT_MEMLOCK`) to
   unlimited for the engine and its workers, starts the engine (restarted if it exits) and the
@@ -72,7 +73,7 @@ and the panel). MIDI inputs and the panel play it as they would under the app; n
 shown. A display that appears later is not picked up: the app starts only when the session does
 (`/etc/init.d/S95oscairn restart`, or a reboot).
 
-A profile with no screen leaves X and the app out of the image altogether
+A profile with no screen leaves the app out of the image altogether
 (`check-image-profile.py`), so `BR2_PACKAGE_OSCAIRN_ENGINE` without
 `BR2_PACKAGE_OSCAIRN_STANDALONE` gives the engine on its own.
 
@@ -90,8 +91,8 @@ has run headless: whether the EVK's HDMI bridge reports no monitor as `disconnec
 ## Changing the UI later
 
 The images' UI is the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`, started by the session in the
-`board/common/session` overlay). X11 is confined to the `BR2_PACKAGE_OSCAIRN_STANDALONE` option
-(its X11, ALSA and font dependencies), which no session uses now.
+`board/common/session` overlay). No image has X11: the server, its drivers and its libraries are out of
+every configuration, and the image check fails one that brings them back.
 
 A device UI built another way (for example Qt or Slint drawing directly to the display
 through DRM/KMS) is a new package and a new session overlay; the core, plugins, kernel and
@@ -241,7 +242,7 @@ build, so a mismatch fails the build. For each feature, from the profile:
 
 | Feature | Declared by | Declared: the image must have | Not declared: the image must not have |
 | --- | --- | --- | --- |
-| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb` | those options, X.org; DRM, framebuffers; `Oscairn`, `Xorg`, `libX11`, the themes, `oscairn-ui`, `oscairn-compositor`, any file naming `libX11.so` |
+| Display | `screens` | `BR2_PACKAGE_OSCAIRN_STANDALONE`, the Rust UI (`BR2_PACKAGE_OSCAIRN_UI`); DRM, fbdev emulation, `/dev/fb`; the keymaps the UI reads (`/usr/share/X11/xkb`) | those options; DRM, framebuffers; the themes, `oscairn-ui`, `oscairn-compositor`, any file naming `libX11.so` |
 | Touch | a screen's `touch` | `CONFIG_INPUT_TOUCHSCREEN` | the same |
 | Bluetooth | `bluetooth` (RFC 0036) | `BR2_PACKAGE_OSCAIRN_BLUETOOTH` (not built yet), `CONFIG_BT` | BlueZ, BlueALSA; `CONFIG_BT`; `bluetoothd`, BlueALSA's files, `libbluetooth`, Bluetooth firmware, any file naming `libbluetooth.so` |
 | Wi-Fi | `network.wifi` | `CONFIG_CFG80211` | `wpa_supplicant`, iwd, hostapd, iw, wireless tools, the regulatory database; `cfg80211`, `mac80211`; their files and Wi-Fi firmware |
@@ -251,6 +252,9 @@ build, so a mismatch fails the build. For each feature, from the profile:
 | USB host | `midi.usbHost` | `CONFIG_USB`, USB audio and MIDI | `CONFIG_USB` |
 | Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-key-held`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
 | Camera | `camera` (none yet) | `CONFIG_MEDIA_SUPPORT` | the media subsystem, libcamera, libv4l |
+
+No image, with a screen or without, may have X.org: `BR2_PACKAGE_XORG7` or an X server set, or `Xorg` or
+`libX11` in the target, fails the check.
 
 At build time it reads Buildroot's `.config`, the kernel's resolved `.config` and the target
 folder. An image without a kernel of its own (a root filesystem for a chroot on another system's

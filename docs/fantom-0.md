@@ -539,7 +539,7 @@ So Oscairn brings its own userland and leaves Roland's kernel, boot chain and ro
 they are: no flashing and no boot change. The bundle is a root filesystem tree, with no kernel,
 bootloader or device tree, unpacked in a directory on the unit (for example
 `/home/root/oscairn`) and entered with `chroot`. It holds glibc, libstdc++, ALSA's library,
-BusyBox, the X server the image's session uses, and Oscairn: `oscairn-engine`, the app
+BusyBox and Oscairn: `oscairn-engine`, the app
 (`Oscairn`), the CLAP plugins in `/usr/lib/clap`, `oscairn-panel-holder`, `oscairn-panel-dump`
 and the panel map in `/usr/share/oscairn/panels`, `oscairn-engine-timing` and `cyclictest`, with the `fantom-07` profile built in; and, in
 its top folder beside `start-chroot.sh`, `oscairn-fantom-start` and `oscairn-fantom-stop`
@@ -594,9 +594,10 @@ memory locked, at the profile's `instrument` reliability) and its three plugin w
 together. On 4.19 the engine can have no memory pressure trigger (PSI is Linux 4.20 and later):
 it then logs that it has none and goes on without. Until November 13 the app showed
 on the FANTOM's screen as one more X11 client of Roland's Xwayland on `:0`, whose abstract socket
-a chroot does not hide (seen on the unit on November 12: [The screen](#what-oscairn-has)); since
-then `oscairn-fantom-start` puts it on the bundle's own X server instead ([The display](#the-display)).
-`start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where the X server's
+a chroot does not hide (seen on the unit on November 12: [The screen](#what-oscairn-has)); then
+`oscairn-fantom-start` put it on the bundle's own X server ([The display](#the-display)), until the
+Rust UI took the display with no X server at all.
+`start-chroot.sh` also binds the system's `/run/udev` on the bundle's, where
 libinput reads the touch screen's properties (without it libinput refused the device: "udev
 device never initialized").
 
@@ -693,7 +694,7 @@ Roland's app had run needs none, and the panel's start word did not revive a pan
 silent.
 
 `oscairn-fantom-stop` stops the app (which stops its engine) and any engine left, puts the
-governors back, stops the bundle's X server, starts Roland's Weston again (`systemctl start
+governors back, starts Roland's Weston again (`systemctl start
 weston.service`, when it is not active), and unmounts the chroot. Before stopping them it leaves `var/oscairn/run/stopped`, which says the stop was on purpose, for
 `oscairn-fantom-boot` ([Starting at power-on](#starting-at-power-on)). It
 does not turn Local Switch back on: a power cycle does. It
@@ -730,6 +731,12 @@ Swapping to another bundle: `oscairn-fantom-stop` in the running one, then the o
 
 ## The display
 
+The bundle has no X server now: the Rust UI draws straight on the display
+([The Rust UI on the display without X](#the-rust-ui-on-the-display-without-x-not-yet-run-on-a-unit)), and the
+server, its drivers, its `xorg.conf` and the X tools (`xwd`, `xwininfo`, `xprop`) were taken out of the bundle
+in December 2026. What follows, down to that heading, is the record of the X server the bundle ran from
+November 13 until then, kept for what was measured with it.
+
 Oscairn owns the display while it runs (the owner's decision, November 13). Under Roland's
 `weston.service` (`/usr/bin/weston --xwayland --use-g2d=1`, the GPU's 2D renderer through the
 vendor driver `galcore`) the audio threads stalled whenever the app drew: ST Final's recorded
@@ -738,8 +745,7 @@ server, and 10 s of scripted Library scrolling 509 against 339 (one run each, No
 
 What `oscairn-fantom-start` runs instead, for the app only (`--engine-only` leaves the display
 alone): `systemctl stop weston.service`, then the bundle's `/usr/bin/Xorg :0 vt7 -novtswitch
--nolisten tcp -noreset -nocursor` with the bundle's `/etc/X11/xorg.conf`
-([source](../os/buildroot/board/fantom-bundle/overlay/etc/X11/xorg.conf)), logged to
+-nolisten tcp -noreset -nocursor` with the bundle's `/etc/X11/xorg.conf`, logged to
 `var/oscairn/log/Xorg.log`. Nothing of Roland's is changed: `oscairn-fantom-stop` stops this
 X server and runs `systemctl start weston.service`, after which the screen is Weston's again
 (checked on the unit: Weston active and `:0` served again after each stop). `weston-term.service`
@@ -857,7 +863,7 @@ the screen's `"ui"` option and `OSCAIRN_UI` are gone) makes
   a 10 s scroll where the same scroll under X missed about 650 (November 14).
 - **Touch** turned with the picture: libinput reads `LIBINPUT_CALIBRATION_MATRIX` from udev, so
   the start script writes `/run/udev/rules.d/99-oscairn-touch.rules` (the matrix `0 1 0 -1 0 1` for
-  90 degrees, the one the bundle's `xorg.conf` gives the X server) and runs `udevadm trigger`. It is
+  90 degrees, the one the bundle's `xorg.conf` gave the X server) and runs `udevadm trigger`. It is
   in `/run`, gone at the next power-on; `oscairn-fantom-stop` removes it. Not checked: that
   Roland's udev reads `/run/udev/rules.d` and that a tap lands where it is drawn.
 - The panel moves the Rust UI's cursors as it does the JUCE app's ([the panel in lists](#the-panel-in-lists)):

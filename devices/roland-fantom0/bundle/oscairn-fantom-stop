@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stops what oscairn-fantom-start started (docs/fantom-0.md, "Starting Oscairn on the unit"):
 # the app and its engine, or the engine alone, the CPUs' governors and the kernel's console log
-# level as they were, the bundle's X server, Roland's display server (weston.service) started
+# level as they were, Roland's display server (weston.service) started
 # again, then the chroot's mounts. Run by hand, as root, from outside the chroot.
 #
 # The panel holder is left running unless --panel is given: the panel only keeps reporting while
@@ -99,13 +99,7 @@ if [ -f "$state/run/printk" ]; then
 	else cat "$state/run/printk" > "$proc/sys/kernel/printk" && say "the kernel's console log level: $(cat "$state/run/printk") again"; rm -f "$state/run/printk"; fi
 fi
 
-# The display back to Roland's: the bundle's X server ended (oscairn-fantom-start's keeper, finding
-# the mark above, does not start it again), then Roland's Weston started, as at power-on.
-xorg=$(for p in $(named Xorg); do [ "$(readlink "$proc/$p/root")" = "$root" ] && echo "$p"; done)
-if [ -n "$xorg" ]; then
-	say "stopping the bundle's X server (pid $(echo $xorg))"
-	end 50 $xorg
-fi
+# The display back to Roland's: Roland's Weston started, as at power-on.
 if [ -n "$dry" ]; then
 	say "would run: systemctl start weston.service (when it is not active)"
 elif command -v systemctl > /dev/null 2>&1 && ! systemctl is-active --quiet weston.service; then

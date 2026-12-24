@@ -116,6 +116,9 @@ fn a_listed_plugin_sounds_one_block_late_sample_for_sample() -> Res {
     let energy: f64 = expected.iter().flat_map(|b| &b.l).map(|&x| f64::from(x) * f64::from(x)).sum();
     assert!(energy > 0.0, "the comparison covers sound");
     assert!(effect_same, "a plugin not listed renders each block in that block");
+    // The blocks handed to the worker (WorkerHost.cpp counted them where a block is started, which the delayed path reaches through
+    // its own hand-over): one for each block, delayed or not.
+    assert_eq!((stats(&delayed).calledBlocks, stats(&effect).calledBlocks), (40, 40), "each block handed to the worker once, delayed or not");
     assert!(expected[9].l[4] != 0.0 && expected[9].l[5] == 0.0, "the note ends where it was released (block 9, frame 5)");
     if !relaxed() {
         let s = stats(&delayed);

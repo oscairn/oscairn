@@ -598,8 +598,8 @@ fn intersect_zones(first: &[NoteZone], then: &[NoteZone]) -> Vec<NoteZone> {
                     continue;
                 }
             } else {
-                z.low_velocity = a.low_velocity.max(b.low_velocity.powf(1.0 / a.curve));
-                z.high_velocity = a.high_velocity.min(b.high_velocity.powf(1.0 / a.curve));
+                z.low_velocity = a.low_velocity.max(oscairn_engine_core::math::pow(b.low_velocity, 1.0 / a.curve));
+                z.high_velocity = a.high_velocity.min(oscairn_engine_core::math::pow(b.high_velocity, 1.0 / a.curve));
             }
             z.channels = a.channels & b.channels;
             z.sources = a.sources & b.sources;
@@ -611,7 +611,7 @@ fn intersect_zones(first: &[NoteZone], then: &[NoteZone]) -> Vec<NoteZone> {
             if b.fixed_velocity > 0.0 {
                 z.fixed_velocity = b.fixed_velocity;
             } else if a.fixed_velocity > 0.0 {
-                z.fixed_velocity = a.fixed_velocity.powf(b.curve);
+                z.fixed_velocity = oscairn_engine_core::math::pow(a.fixed_velocity, b.curve);
             } else {
                 z.curve = (a.curve * b.curve).min(16.0); // the steepest one zone holds
             }

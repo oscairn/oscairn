@@ -515,6 +515,14 @@ fn built_in_profiles_match_cpp() {
     assert_eq!((all, refused), (9, 0));
 }
 
+/// The size class of the windows over the screen (#356): its three words, and what is not one.
+#[test]
+fn sub_windows_match_cpp() {
+    let with = |value: &str| FULL.replace("\"frameRate\": 30", &format!("\"frameRate\": 30, \"subWindows\": {value}"));
+    let (all, refused) = compare(&["\"small\"", "\"medium\"", "\"large\"", "\"huge\"", "\"\"", "2", "null"].map(with));
+    assert_eq!((all, refused), (7, 4));
+}
+
 #[test]
 fn each_mistake_is_refused_as_in_cpp() {
     let mut documents = mistakes(FULL);

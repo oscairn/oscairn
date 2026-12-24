@@ -371,12 +371,17 @@ impl Fixture {
 
     /// As `on`, for a test that already holds `ROUTING_FILE` while it rewrites a file the shell reads as it starts.
     fn on_held(name: &str, profile: Option<&str>) -> Fixture {
+        Fixture::with(name, &crate::profile::Profile::load(profile).unwrap())
+    }
+
+    /// The shell on a profile no built-in is.
+    fn with(name: &str, profile: &crate::profile::Profile) -> Fixture {
         let screen = Screen::new();
         let path = std::env::temp_dir().join(format!("oscairn-ui-shell-{name}-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path).unwrap();
         let (tx, events) = mpsc::channel();
-        shell::start(0, &screen.ui, path, &crate::profile::Profile::load(profile).unwrap(), move |e| {
+        shell::start(0, &screen.ui, path, profile, move |e| {
             let _ = tx.send(e);
         })
         .unwrap();
@@ -1900,6 +1905,7 @@ mod search;
 mod shots;
 mod loading;
 mod overlays;
+mod sub_windows;
 // shortcut: POSIX only (its proxy, guard and engine helpers use Unix sockets, modes and process groups); port with the
 // Windows real-engine runs (RFC 0041). The RealEngine tests above run on Windows.
 #[cfg(unix)]

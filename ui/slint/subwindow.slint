@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A window over the screen (#356): a menu, a question, a short form, a picker. What it holds is laid out once; whether it
+// is a panel over the screen behind or takes the whole screen follows the screen's size and what kind it is, not each
+// window's own choice (docs/design-language.md, "Sub windows"). Taking the screen, the top bar says its title and Back
+// closes it (shell.rs `sub_title`), so it draws no title and no Close of its own.
+
+import { Theme, Section } from "theme.slint";
+
+export global SubWindows {
+    // The profile's screens[0].subWindows: 1 small, 2 medium, 3 large; 0: by the window's size.
+    in property <int> screen;
+    // The size class: small, medium, large. A menu or a question takes the screen on a small one only, a picker on a
+    // medium one too; on a large one everything is a panel. In layout units, so the same on any density.
+    public pure function class(width: length, height: length) -> int {
+        return root.screen > 0 ? root.screen : min(width, height) >= 640px ? 3 : min(width, height) >= 360px ? 2 : 1;
+    }
+}
+
+export component SubWindow inherits Rectangle {
+    in property <bool> full; // it takes the whole screen
+    in property <length> panel-width; // the panel's size when it does not
+    in property <length> panel-height;
+    // The room its contents have: the panel, or the whole screen. (`parent` in a sub window's own children is the whole area.)
+    out property <length> inner-width: root.full ? root.width : root.panel-width;
+    out property <length> inner-height: root.full ? root.height : root.panel-height;
+    callback close(); // a tap beside the panel (full, the panel covers this)
+    background: root.full ? Theme.background : Theme.scrim;
+    TouchArea {
+        clicked => { root.close(); }
+    }
+    Rectangle {
+        x: root.full ? 0px : (root.width - self.width) / 2;
+        y: root.full ? 0px : (root.height - self.height) / 2;
+        width: root.inner-width;
+        height: root.inner-height;
+        if !root.full: Section {
+            fill: Theme.raised;
+        }
+        // A tap on the panel is the panel's own.
+        TouchArea { }
+        @children
+    }
+}

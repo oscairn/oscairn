@@ -399,7 +399,8 @@ sidebar and no footer.
   last one the cursor or a tap was on in the bank shown (a bank turn leaves it behind). ENTER on a filled slot goes on to the
   editor bar; the dial down past the last slot reaches it too. EXIT leaves one step at a time: the banks screen, an armed Move
   or Copy, editor mode.
-- **The Performance picker**: an empty slot chosen in editor mode opens the Library as a panel over the Setlist
+- **The Performance picker**: an empty slot chosen in editor mode opens the Library over the Setlist, a
+  [sub window](design-language.md#sub-windows) that takes a medium screen whole and is a panel on a large one
   (`library/mod.rs` `pick_for_slot`, `LibraryState.popup`): its list, search, Details and sidebar (Favorites, Recent, the
   libraries, the tags) as they are, the Performances alone, none of its own actions, and a press chooses. The slot takes the one
   chosen; Back, EXIT and a tap beside the panel leave it empty. The bank and editor mode stay, and the Library's own tab is
@@ -834,9 +835,9 @@ press; Del, Left and Right repeat while held. Where the profile's `screens[].tex
 `keyboard` (the default, a computer) the rows of keys are left out and typed keys, Backspace, the
 arrows, Return and Escape do the typing. Added for use without touch: a border cursor on a key
 (the dial or left knob steps along the keys, the arrows move across and down, End finds Done, a
-press types), the right knob moves the caret. Changed from the JUCE one: keys are as tall as the
-screen allows (up to twice a touch target) and the text, Cancel and Done are in the first row
-as proportions of the width, not fixed pixels.
+press types), the right knob moves the caret. Changed from the JUCE one: the text, Cancel
+and Done are in the first row as proportions of the width, not fixed pixels. With a typing keyboard the field
+is a short form, a [sub window](design-language.md#sub-windows); the on-screen keys are along the foot.
 - **Missing from the engine:** nothing found that the JUCE page uses in process and has no
   request: every setting above has one. (The sound picker and plugin insertion go through the
   JUCE app's own scanner and library views, not tried here.)

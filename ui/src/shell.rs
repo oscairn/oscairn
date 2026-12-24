@@ -324,6 +324,8 @@ pub struct App {
     /// The top bar's actions as shown, and the stop the cursor is on (the Performance's name is
     /// stop 0 when shown, then each action): None while the screen has the cursor.
     bar_list: Vec<topbar::Act>,
+    /// The title of the sub window that takes the whole screen, as the bar has it (`show_sub`); None: none does.
+    sub_shown: Option<String>,
     /// The title's options as last set on the bar.
     shown_path: Vec<String>,
     bar_at: Option<usize>,
@@ -395,13 +397,14 @@ pub fn probe_edit(plugin: &str, page: Option<i32>) -> Option<u64> {
     opened
 }
 
-/// Runs `f` on window `id`'s app, if it is made, and then shows the bar of what the screen's knobs do
-/// (issue #473) as the screen now stands.
+/// Runs `f` on window `id`'s app, if it is made, and then shows the title of a window over the screen that takes all of it
+/// (issue #356) and the bar of what the screen's knobs do (issue #473) as they now stand.
 pub(crate) fn with_app(id: usize, f: impl FnOnce(&mut App)) {
     APPS.with(|a| {
         if let Some(app) = a[id].borrow_mut().as_mut() {
             let before = CURRENT.replace(id);
             f(app);
+            app.show_sub();
             app.show_knobs();
             CURRENT.set(before);
         }
@@ -787,6 +790,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             performance_id: String::new(),
             performance_name: String::new(),
             history: topbar::History::default(),
+            sub_shown: None,
             bar_list: vec![],
             shown_path: vec![],
             bar_at: None,
@@ -810,6 +814,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
         // The bar of what the screen's knobs do (issue #473): the profile's count and edge, and the
         // labels the first screen gives them.
         let knobs = ui.global::<crate::ScreenKnobs>();
+        ui.global::<crate::SubWindows>().set_screen(profile.sub_windows);
         knobs.set_count(profile.screen_knobs.map_or(0, |k| k.count as i32));
         knobs.set_edge(if profile.screen_knobs.is_some_and(|k| k.edge == crate::profile::Edge::Right) { crate::KnobEdge::Right } else { crate::KnobEdge::Bottom });
         knobs.set_labels(app.knobs.clone().into());
@@ -962,6 +967,12 @@ pub fn wait_limits(long: Duration, no_answer: Duration) {
 #[cfg(test)]
 pub fn ask(title: &str, message: &str, choices: &[&str]) {
     with_app(0, |a| a.open_notice(a.screen, title, message, choices))
+}
+
+/// Tests: the keyboard opened as a screen asking for a text does.
+#[cfg(test)]
+pub fn prompt(title: &str, text: &str) {
+    with_app(0, |a| a.open_keyboard(a.screen, title, text))
 }
 
 /// Tests: the memory the shell tells the engine it holds.
@@ -2055,9 +2066,43 @@ impl App {
         self.screen == Screen::Play && !self.shown.performance.is_empty()
     }
 
-    /// Whether the bar has a Back button: every screen but Home has somewhere to go back to, and Home while its apps are moved.
+    /// Whether the bar has a Back button: every screen but Home has somewhere to go back to, and so has Home while its apps are
+    /// moved, and a sub window that takes the whole screen.
     fn back_shown(&self) -> bool {
-        self.screen != Screen::Home || self.home.arranging
+        self.screen != Screen::Home || self.home.arranging || self.sub_shown.is_some()
+    }
+
+    /// The title of the window over the screen, when one is open and takes the whole of it (subwindow.slint, #356): the
+    /// bar's title then, over the one the actions reach (`act`'s order).
+    fn sub_title(&self) -> Option<String> {
+        let ui = self.ui()?;
+        let title = if self.keyboard.is_some() {
+            let keys = ui.global::<crate::KeyboardState>();
+            if keys.get_keys_shown() {
+                return None; // docked along the foot, the screen above it
+            }
+            keys.get_title()
+        } else if self.piano.is_some() {
+            return None;
+        } else if self.question.is_some() {
+            ui.global::<crate::NoticeState>().get_title()
+        } else if self.menu.is_some() {
+            ui.global::<MenuState>().get_title()
+        } else if self.switcher.is_some() {
+            "Open apps".into()
+        } else {
+            return None;
+        };
+        ui.invoke_takes_screen(false).then(|| title.to_string())
+    }
+
+    /// The bar follows a sub window that takes the whole screen: its title and Back, none of the screen's own actions.
+    fn show_sub(&mut self) {
+        let title = self.sub_title();
+        if title != self.sub_shown {
+            self.sub_shown = title;
+            self.show_bar();
+        }
     }
 
     /// The stops before the actions: Back, the open apps, then the Performance's name.
@@ -2087,6 +2132,9 @@ impl App {
         let part = |s: &mut Vec<String>, name: &str| s.push(if name.is_empty() { "Part".to_string() } else { name.to_string() });
         let ui = self.ui();
         let mut parts: Vec<String> = Vec::new();
+        if let Some(title) = &self.sub_shown {
+            return vec![title.clone()];
+        }
         match self.screen {
             Screen::Home => {
                 parts.push("Home".into());
@@ -2179,7 +2227,8 @@ impl App {
         }
         self.bar_list = list;
         let path = topbar::path_options(&self.path());
-        let (back, field, home) = (self.back_shown(), self.screen == Screen::Play, self.screen != Screen::Home);
+        let sub = self.sub_shown.is_some();
+        let (back, field, home) = (self.back_shown(), self.screen == Screen::Play && !sub, self.screen != Screen::Home);
         let Some(ui) = self.ui() else { return };
         self.bar_more = ui.global::<Bar>().get_more() && !self.bar_list.is_empty();
         if self.bar_at.is_some_and(|a| a >= self.bar_stops()) {
@@ -2191,7 +2240,7 @@ impl App {
             .bar_list
             .iter()
             .enumerate()
-            .filter(|(_, a)| !a.menu_only)
+            .filter(|(_, a)| !a.menu_only && !sub)
             .map(|(i, a)| BarAction {
                 label: a.label.as_str().into(),
                 enabled: a.enabled,
@@ -2222,7 +2271,7 @@ impl App {
         if bar.get_home_button() != home {
             bar.set_home_button(home);
         }
-        let extra = self.bar_extra();
+        let extra = self.bar_extra() && !sub;
         if bar.get_extra() != extra {
             bar.set_extra(extra);
         }
@@ -2354,6 +2403,10 @@ impl App {
     /// Back on the bar, by touch or the dial: what the device's back button does too.
     fn bar_back(&mut self) {
         self.bar_at = None;
+        // Back of a sub window that takes the whole screen is its Cancel: the screen behind is as it was left.
+        if self.sub_shown.is_some() {
+            return self.act(Action::Cancel(None));
+        }
         self.go_back();
         self.show_bar();
     }

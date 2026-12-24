@@ -6,6 +6,7 @@
 
 import { Theme, Section, Button, Cursor } from "theme.slint";
 import { ScrollBar } from "part.slint";
+import { SubWindow } from "subwindow.slint";
 
 export global NoticeState {
     in property <bool> open;
@@ -31,16 +32,17 @@ export global NoticeState {
     callback close();
 }
 
-export component Notice inherits Rectangle {
+export component Notice inherits SubWindow {
     property <length> gap: Theme.gap-between(Theme.gap);
-    property <length> panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
+    panel-width: min(Theme.overlay-width, self.width - 2 * Theme.margin);
+    panel-height: min(root.height - 2 * Theme.margin, layout.preferred-height);
     property <length> pitch: Theme.touch + root.gap;
     // The room under the title (measured): the scrolled view of the message and the choices.
-    property <length> room: root.height - 2 * Theme.margin - head-measure.preferred-height - root.gap;
+    property <length> room: root.height - (root.full ? 0px : 2 * Theme.margin) - head-measure.preferred-height - root.gap;
     // How many rows fit in the room: the scroll bar's per-view.
     property <int> per: max(1, floor(root.room / root.pitch));
     // The message's rows, measured at the width it is drawn (the lane kept for a bar, so the measure needs no bar).
-    property <length> text-w: root.panel-width - 2 * Theme.pad - Theme.scroll-lane - Theme.scroll-gap;
+    property <length> text-w: root.inner-width - 2 * Theme.pad - Theme.scroll-lane - Theme.scroll-gap;
     property <int> lead: NoticeState.message == "" ? 0 : ceil((message-measure.preferred-height + root.gap) / root.pitch);
     property <int> rows: root.lead + NoticeState.total;
     // The view: the message and every choice while they fit, else all the room, scrolled continuously through it.
@@ -65,118 +67,109 @@ export component Notice inherits Rectangle {
     changed lead => { NoticeState.lead = lead; NoticeState.resized(); }
     changed view => { NoticeState.rows-view = view; NoticeState.resized(); }
     init => { NoticeState.per-view = per; NoticeState.rows-view = view; NoticeState.lead = lead; NoticeState.resized(); }
-    background: Theme.scrim;
-    // A tap outside the panel closes it; one inside is the panel's own.
-    TouchArea {
-        clicked => { NoticeState.close(); }
+    close => { NoticeState.close(); }
+    bar := ScrollBar {
+        visible: root.long;
+        x: root.inner-width - Theme.scroll-lane - Theme.pad;
+        y: scroller.y;
+        width: Theme.scroll-lane;
+        height: root.view-h;
+        total: root.rows;
+        offset: NoticeState.first * 1000 + NoticeState.shift;
+        view: root.view;
+        scrolled(to) => { NoticeState.scrolled(to); }
     }
-    panel := Section {
-        width: root.panel-width;
-        height: min(root.height - 2 * Theme.margin, layout.preferred-height);
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        fill: Theme.raised;
-        clip: true;
-        TouchArea { }
-        bar := ScrollBar {
-            visible: root.long;
-            x: parent.width - Theme.scroll-lane - Theme.pad;
-            y: scroller.y;
-            width: Theme.scroll-lane;
-            height: root.view-h;
-            total: root.rows;
-            offset: NoticeState.first * 1000 + NoticeState.shift;
-            view: root.view;
-            scrolled(to) => { NoticeState.scrolled(to); }
+    layout := VerticalLayout {
+        // At the top whatever the height: taking the screen, the choices follow the question.
+        y: 0;
+        width: root.inner-width;
+        height: min(root.inner-height, self.preferred-height);
+        padding: Theme.pad;
+        spacing: root.gap;
+        Text {
+            text: NoticeState.title;
+            color: Theme.text;
+            font-size: Theme.body;
+            font-weight: 700;
+            wrap: word-wrap;
         }
-        layout := VerticalLayout {
-            padding: Theme.pad;
-            spacing: root.gap;
-            Text {
-                text: NoticeState.title;
-                color: Theme.text;
-                font-size: Theme.body;
-                font-weight: 700;
-                wrap: word-wrap;
-            }
-            if NoticeState.warning != "": Text {
-                text: NoticeState.warning;
-                color: Theme.danger;
+        if NoticeState.warning != "": Text {
+            text: NoticeState.warning;
+            color: Theme.danger;
+            font-size: Theme.small;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        scroller := Rectangle {
+            height: root.view-h;
+            clip: true;
+            if NoticeState.message != "": Text {
+                x: 0;
+                y: -root.off;
+                width: root.text-w;
+                height: root.lead * root.pitch - root.gap;
+                vertical-alignment: top;
+                text: NoticeState.message;
+                color: Theme.muted;
                 font-size: Theme.small;
-                font-weight: 700;
                 wrap: word-wrap;
+                // A finger drag on the message scrolls the notice too.
+                TouchArea {
+                    property <length> press-y: 0px;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            self.press-y = self.absolute-position.y + self.mouse-y;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            root.dz-end();
+                        }
+                    }
+                    moved => { root.dz-move(self.absolute-position.y + self.mouse-y - self.press-y); }
+                }
             }
-            scroller := Rectangle {
-                height: root.view-h;
-                clip: true;
-                if NoticeState.message != "": Text {
-                    x: 0;
-                    y: -root.off;
-                    width: root.text-w;
-                    height: root.lead * root.pitch - root.gap;
-                    vertical-alignment: top;
-                    text: NoticeState.message;
-                    color: Theme.muted;
-                    font-size: Theme.small;
-                    wrap: word-wrap;
-                    // A finger drag on the message scrolls the notice too.
-                    TouchArea {
-                        property <length> press-y: 0px;
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) {
-                                self.press-y = self.absolute-position.y + self.mouse-y;
-                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                                root.dz-end();
+            for choice[i] in NoticeState.choices: Rectangle {
+                // Placed by the pixel offset under the message's rows, cut at the view's edges.
+                x: 0;
+                y: (root.lead + i) * root.pitch - root.off;
+                height: Theme.touch;
+                width: parent.width - root.lane;
+                property <length> press-y: 0px;
+                property <bool> armed: false;
+                property <bool> dragging: false;
+                Button {
+                    text: choice;
+                    clicked => { NoticeState.tapped(i); }
+                }
+                TouchArea {
+                    pointer-event(e) => {
+                        if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                            parent.press-y = self.absolute-position.y + self.mouse-y;
+                            parent.armed = true;
+                            parent.dragging = false;
+                        } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                            if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
+                                NoticeState.tapped(i);
+                            }
+                            parent.armed = false;
+                            parent.dragging = false;
+                            root.dz-end();
+                        }
+                    }
+                    moved => {
+                        if (parent.armed && !parent.dragging) {
+                            let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
+                            if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
+                                parent.dragging = true;
                             }
                         }
-                        moved => { root.dz-move(self.absolute-position.y + self.mouse-y - self.press-y); }
+                        if (parent.dragging) {
+                            root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
+                        }
                     }
                 }
-                for choice[i] in NoticeState.choices: Rectangle {
-                    // Placed by the pixel offset under the message's rows, cut at the view's edges.
-                    x: 0;
-                    y: (root.lead + i) * root.pitch - root.off;
-                    height: Theme.touch;
-                    width: parent.width - root.lane;
-                    property <length> press-y: 0px;
-                    property <bool> armed: false;
-                    property <bool> dragging: false;
-                    Button {
-                        text: choice;
-                        clicked => { NoticeState.tapped(i); }
-                    }
-                    TouchArea {
-                        pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                parent.press-y = self.absolute-position.y + self.mouse-y;
-                                parent.armed = true;
-                                parent.dragging = false;
-                            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
-                                if (parent.armed && !parent.dragging && e.kind == PointerEventKind.up) {
-                                    NoticeState.tapped(i);
-                                }
-                                parent.armed = false;
-                                parent.dragging = false;
-                                root.dz-end();
-                            }
-                        }
-                        moved => {
-                            if (parent.armed && !parent.dragging) {
-                                let dy = self.absolute-position.y + self.mouse-y - parent.press-y;
-                                if (dy < -Theme.scroll-drag-threshold || dy > Theme.scroll-drag-threshold) {
-                                    parent.dragging = true;
-                                }
-                            }
-                            if (parent.dragging) {
-                                root.dz-move(self.absolute-position.y + self.mouse-y - parent.press-y);
-                            }
-                        }
-                    }
-                    Cursor {
-                        shown: NoticeState.cursor == i;
-                        always: true;
-                        corner: Theme.button-radius(parent.height);
-                    }
+                Cursor {
+                    shown: NoticeState.cursor == i;
+                    always: true;
+                    corner: Theme.button-radius(parent.height);
                 }
             }
         }
@@ -185,7 +178,7 @@ export component Notice inherits Rectangle {
     // hidden, they only lay out.
     head-measure := VerticalLayout {
         visible: false;
-        width: root.panel-width;
+        width: root.inner-width;
         padding: Theme.pad;
         spacing: root.gap;
         Text {

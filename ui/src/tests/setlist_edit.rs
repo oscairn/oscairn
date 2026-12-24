@@ -339,6 +339,31 @@ fn the_editor_is_reached_with_the_dial_and_buttons() {
     assert_eq!(title(&f.screen.ui), "Setlist › Choose a Performance");
 }
 
+// The picker is a large sub window (issue #356): a medium screen it takes whole, its title in the bar; a large one it is a
+// panel over. Back closes it with the setlist as it was.
+#[test]
+fn the_picker_takes_a_medium_screen_and_is_a_panel_on_a_large_one() {
+    let mut f = fixture("edit-picker-size");
+    let mut e = picking(&mut f, "edit-picker-size-1");
+    let open = |f: &Fixture| f.screen.ui.get_screen() == shell::Screen::Library as i32;
+    for (scale, whole) in [(1.55, true), (1.0, false)] {
+        f.screen.resize(1280, 720);
+        f.screen.set_scale(scale);
+        f.screen.frame();
+        if !open(&f) {
+            tap(&f, 4);
+            serve(&mut f, &mut e);
+        }
+        assert_eq!(title(&f.screen.ui), "Setlist › Choose a Performance", "at {scale}");
+        super::sub_windows::tap_beside(&mut f);
+        assert_eq!(open(&f), whole, "at {scale}: a panel is closed by a tap beside it, a whole screen has no beside");
+        if whole {
+            f.screen.ui.global::<Bar>().invoke_back_tapped();
+        }
+        assert!(!open(&f) && state(&f).get_editing() && slots(&f).iter().filter(|s| s.empty).count() == 1, "closed, the editor as it was");
+    }
+}
+
 // Copy armed, then another slot: an empty target takes a copy and the original stays; a taken target is replaced only after
 // a question; EXIT leaves an armed Copy first.
 #[test]

@@ -46,6 +46,9 @@ pub struct Profile {
     /// screens[0].textEntry is `onScreen`: no typing keyboard, so text is typed on the on-screen
     /// keyboard's keys (the JUCE app's TextKeyboard); otherwise (the default) a typing keyboard does it.
     pub text_on_screen: bool,
+    /// screens[0].subWindows: the size class the windows over the screen take (subwindow.slint): 1 small, 2 medium, 3
+    /// large; 0, the default: by the screen's size.
+    pub sub_windows: i32,
     /// The screen is touch and the device has no knobs, encoders or jog of its own: touch is how it is used, so rows keep a touch
     /// target's height (Theme.touch-primary). A computer (no profile) and a device with knobs, like the FANTOM-07, are not.
     pub touch_primary: bool,
@@ -106,6 +109,7 @@ impl Profile {
             memory: doc["compute"]["memory"].as_u64().unwrap_or(0).min(1 << 24) << 20,
             apps: doc["apps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect(),
             text_on_screen: screen["textEntry"] == "onScreen",
+            sub_windows: ["small", "medium", "large"].iter().position(|c| screen["subWindows"] == *c).map_or(0, |i| i as i32 + 1),
             touch_primary: screen["touch"] == true && !doc["controls"].as_array().is_some_and(|c| c.iter().any(|c| ["knobs", "encoders", "jog"].contains(&c["kind"].as_str().unwrap_or_default()))),
             on_screen_keyboard: doc["onScreenKeyboard"].as_bool().unwrap_or_else(|| !doc["controls"].as_array().is_some_and(|c| c.iter().any(|c| c["kind"] == "keys" && c["role"] == "notes"))),
             panel_map: doc["panel"]["map"].as_str().unwrap_or_default().into(),
@@ -220,6 +224,10 @@ mod tests {
         assert!(Profile::parse(r#"{"format":"oscairn.profile","screens":[{"textEntry":"onScreen"}]}"#).unwrap().text_on_screen);
         assert!(!Profile::parse(r#"{"format":"oscairn.profile","screens":[{"textEntry":"external"}]}"#).unwrap().text_on_screen);
         assert!(!Profile::parse(r#"{"format":"oscairn.profile","screens":[{"textEntry":1}]}"#).unwrap().text_on_screen);
+        // The windows over the screen: a class by name, else by the screen's size.
+        for (said, class) in [(r#""small""#, 1), (r#""medium""#, 2), (r#""large""#, 3), (r#""huge""#, 0), ("2", 0)] {
+            assert_eq!(Profile::parse(&format!(r#"{{"format":"oscairn.profile","screens":[{{"subWindows":{said}}}]}}"#)).unwrap().sub_windows, class, "{said}");
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub mod recorder;
 mod route;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod importance_tests;
 mod run;
 #[cfg(test)]
 mod samples;
@@ -49,7 +51,7 @@ mod work;
 mod worker;
 mod worker_host;
 pub use worker_host::face::{
-    check_workers, drop_spare_workers, placement_group, placement_groups, placement_policy, prestart_workers, set_placement_policy, set_plugin_cost,
+    check_workers, drop_spare_workers, placement_group, placement_groups, placement_policy, plugin_hosts, PluginHostInfo, prestart_workers, set_placement_policy, set_plugin_cost,
     set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker,
 };
 pub use worker_host::{PlacementMode, PlacementPolicy};

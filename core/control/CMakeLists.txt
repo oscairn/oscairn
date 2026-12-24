@@ -415,6 +415,8 @@ if(NOT CMAKE_CROSSCOMPILING)
             OSCAIRN_TEST_SEQUENCER=$<TARGET_FILE:oscairn_step_sequencer> OSCAIRN_TEST_LFO=$<TARGET_FILE:oscairn_lfo> OSCAIRN_TEST_MOTION=$<TARGET_FILE:oscairn_motion_sequencer> OSCAIRN_TEST_NOTE_CRASH=$<TARGET_FILE:kick-clap-fixture-note_crash>)
         list(APPEND control_rust_env OSCAIRN_TEST_LIFECYCLE=$<TARGET_FILE:oscairn-lifecycle-fixture> OSCAIRN_TEST_MIDI_DELAY=$<TARGET_FILE:oscairn_midi_delay>
             OSCAIRN_TEST_AUDIO_MIDI=$<$<TARGET_EXISTS:oscairn-audio-midi-fixture>:$<TARGET_FILE:oscairn-audio-midi-fixture>>) # for graph_*.rs
+        list(APPEND control_rust_env OSCAIRN_TEST_SIZE_HOSTILE=$<TARGET_FILE:oscairn-size-hostile-worker>) # for worker_host.rs
+        list(APPEND control_rust_env OSCAIRN_TEST_SCAN_HANG=$<$<TARGET_EXISTS:kick-clap-fixture-hang>:$<TARGET_FILE:kick-clap-fixture-hang>>) # for worker_unprivileged.rs
     endif()
     # Every test program, past one that fails: one CI run shows them all.
     add_test(NAME control-rust COMMAND ${control_rust_env} ${control_cargo} --offline --no-fail-fast WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
@@ -431,9 +433,19 @@ if(NOT CMAKE_CROSSCOMPILING)
         if(worker_timing)
             list(APPEND control_timing_env CI=1)
         endif()
-        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced -- --include-ignored
+        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host --test voice_budget -- --include-ignored
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-timing PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+        # The engine side's per-block cost counters (the engine crate's cost-counters feature) are built into this test's engine alone.
+        add_test(NAME control-rust-cost-budget COMMAND ${control_rust_env} ${control_cargo} --offline --features cost-counters --test cost_budget
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+        set_tests_properties(control-rust-cost-budget PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
+        # A root engine's plugins as users of their own (#648): the test does nothing unless root, so CI runs it again under sudo (Linux).
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME control-rust-unprivileged COMMAND ${control_rust_env} ${control_cargo} --offline --test worker_unprivileged
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
+            set_tests_properties(control-rust-unprivileged PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE)
+        endif()
     endif()
     if(OSCAIRN_CONTROL STREQUAL "rust")
         set(control_replay_driver "${oscairn_replay_rust}")

@@ -80,10 +80,23 @@ unsafe extern "C" fn answer(
         }
     }
 }
+#[cfg(feature = "cost-counters")]
+unsafe extern "C" fn count(t: *mut c_void, which: u32, n: u64) {
+    // SAFETY: as record.
+    if let Some(t) = unsafe { t.cast::<WorkerTiming>().as_ref() } {
+        if let Some(c) = t.counted.get(which as usize) {
+            c.fetch_add(n, Relaxed);
+        }
+    }
+}
 // One process has one face: the C++ one (rust_worker_host.cpp) or this one, whichever loads first; the Rust Session's
 // engine loads only through this one.
+#[cfg(feature = "cost-counters")]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = Some(count);
+#[cfg(not(feature = "cost-counters"))]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = None;
 fn init() {
-    super::set_calls(Calls { record: Some(record), starts: Some(starts), warm_up: Some(warm_up), count: None, answer: Some(answer) });
+    super::set_calls(Calls { record: Some(record), starts: Some(starts), warm_up: Some(warm_up), count: COUNT, answer: Some(answer) });
 }
 
 // ---- The placement policy (plugin_host.cpp's placementPolicy) and this thread's group (PlacementScope) ----
@@ -208,6 +221,25 @@ pub fn drop_spare_workers() {
 /// RFC 0045: a plugin's measured cost, a share of a block's time, by which its later instances are placed (setPluginCost).
 pub fn set_plugin_cost(id: &str, share: f64) {
     super::set_plugin_cost(id.as_bytes(), share);
+}
+/// pluginHosts(): one worker process of the pool or of one plugin's own, with the plugins it holds.
+pub struct PluginHostInfo {
+    pub pid: i64,
+    pub pooled: bool,
+    pub cost: f64,
+    pub plugins: Vec<String>,
+}
+/// Every plugin worker alive or down (pid 0), as pluginHosts() lists them.
+pub fn plugin_hosts() -> Vec<PluginHostInfo> {
+    super::pool::all()
+        .iter()
+        .map(|p| PluginHostInfo {
+            pid: i64::from(p.live_pid()),
+            pooled: p.pooled.load(std::sync::atomic::Ordering::SeqCst),
+            cost: super::cost(&super::lock(&super::pool::HOSTS), p),
+            plugins: super::lock(&p.nodes).iter().map(|n| String::from_utf8_lossy(n.get().id()).into_owned()).collect(),
+        })
+        .collect()
 }
 /// ReplyBound: for its scope on this thread, a request to a worker waits for its reply only while the worker makes progress.
 pub struct ReplyBound(u64);
@@ -706,6 +738,11 @@ impl WorkerPlugin {
     }
     pub fn set_voice_limits(&self, limit: u32, contexts: &[oscairn_voice_budget_context_t]) {
         self.node.set_voice_limits(limit, contexts.as_ptr().cast(), contexts.len() as u32);
+    }
+    /// The limit and each context (context, limit, reserve, priority) last given the plugin.
+    pub fn voice_limits_given(&self) -> (u32, Vec<(u32, u32, u32, u8)>) {
+        let (limit, given) = self.node.voice_limits_given();
+        (limit, given.iter().map(|c| (c.context, c.limit, c.reserve, c.priority)).collect())
     }
     pub fn voice_report(&self) -> (u32, f64, *const oscairn_voice_budget_note_t, u32) {
         self.node.voice_report()

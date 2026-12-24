@@ -236,7 +236,7 @@ jobs:
       - name: Test the plugin workers as root
         if: runner.os == 'Linux' && matrix.shard == 0
         run: |
-          sudo ctest --test-dir build -R '^worker-unprivileged$' --no-tests=error --output-on-failure
+          sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME ctest --test-dir build -R '^(worker|control-rust)-unprivileged$' --no-tests=error --output-on-failure
           sudo chown -R "$(id -u):$(id -g)" build
 
       - name: Check core/clap-ext against its pinned oscairn-clap commit

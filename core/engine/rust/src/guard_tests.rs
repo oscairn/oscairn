@@ -178,3 +178,240 @@ fn a_chain_that_cannot_fit_holds_at_one_voice_and_is_counted() {
     assert!(*r.voices.last().unwrap() == 1 && least == 1, "down to one voice and held there: {}", r.voices.last().unwrap());
     assert!(r.unfit > 0, "the chain that cannot fit is counted");
 }
+
+/// core_pool.cpp (RFC 0045): the voices a part keeps when every plugin of a Performance renders in one worker (one lane for all) against
+/// a worker each. Sick tines' shape: one shared instrument (no voice budget: the host fades its notes) of three sounds, 20 effects
+/// after it and a master, the effects `effect` us a block each, the instrument 80 us and 40 us a voice. The sustain pedal down on each
+/// sound's channel, six keys struck, then each sound strikes a key again every 375 blocks (1 s), so notes pile up under the pedal.
+struct Pool {
+    voices: Vec<u32>,
+    least: Vec<u32>,
+}
+/// Three sounds' keys under the sustain pedal (core_pool and core_recovery's chain): the pedal down on each sound's channel and six keys
+/// struck at block 0, then each sound strikes a key again every 375 blocks (1 s), staggered; with each event's source.
+fn pedalled_input(b: u32) -> (Vec<Event>, Vec<i16>) {
+    use clap_sys::events::{clap_event_midi, CLAP_EVENT_MIDI};
+    let (mut input, mut src) = (Vec::new(), Vec::new());
+    for c in 0..3i16 {
+        if b == 0 {
+            let header = clap_event_header { size: size_of::<clap_event_midi>() as u32, time: 0, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_MIDI, flags: 0 };
+            input.push(from(&clap_event_midi { header, port_index: 0, data: [0xb0 | c as u8, 64, 127] }));
+            for k in 0..6 {
+                input.push(note(CLAP_EVENT_NOTE_ON, 48 + k, c, 0.8));
+                input.push(note(CLAP_EVENT_NOTE_OFF, 48 + k, c, 0.8));
+            }
+        } else if (b + 125 * c as u32).is_multiple_of(375) {
+            let k = 48 + (b / 375 % 6) as i16;
+            input.push(note(CLAP_EVENT_NOTE_OFF, k, c, 0.8));
+            input.push(note(CLAP_EVENT_NOTE_ON, k, c, 0.8));
+            input.push(note(CLAP_EVENT_NOTE_OFF, k, c, 0.8));
+        }
+        while src.len() < input.len() {
+            src.push(c);
+        }
+    }
+    (input, src)
+}
+/// one_worker: every effect in the instrument's worker (one lane), else a worker each.
+fn pool(blocks: u32, one_worker: bool, effect: f32) -> Pool {
+    use clap_sys::events::{CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END};
+    const EFFECTS: u32 = 21;
+    const CONTEXTS: usize = 3;
+    let act: Vec<Activity> = (0..1 + EFFECTS as usize + CONTEXTS).map(|_| Activity::default()).collect();
+    act[0].seed_rest.set(80.0);
+    act[0].seed_note.set(40.0);
+    (0..EFFECTS as usize).for_each(|e| act[1 + e].seed_rest.set(effect));
+    let ptr = |i: usize| std::ptr::from_ref(&act[i]).cast_mut();
+    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    unsafe {
+        let zones = Zones::default();
+        let routes: Vec<_> = (0..CONTEXTS).map(|_| rust_core_route_new(1, 1, 256)).collect();
+        let sources: Vec<_> = (0..CONTEXTS)
+            .map(|c| oscairn_source { route: routes[c], zones: &zones, peers: std::ptr::null(), peer_count: 0, channel: c as i16, draining: false, from: 0 })
+            .collect();
+        let contexts: Vec<_> = (0..CONTEXTS).map(|c| oscairn_context { channel: c as i16, activity: ptr(1 + EFFECTS as usize + c), id: 0 }).collect();
+        let link = oscairn_link { step: 1, gain: 1.0 };
+        let links: Vec<_> = (0..EFFECTS).map(|e| oscairn_link { step: e + 2, gain: 1.0 }).collect();
+        let step = |activity, sources: *const oscairn_source, source_count, contexts: *const oscairn_context, context_count, lane, next: *const oscairn_link, next_count| oscairn_step {
+            activity,
+            sources,
+            source_count,
+            contexts,
+            context_count,
+            lane,
+            in_process: false,
+            late_lane: false,
+            next,
+            next_count,
+            host: std::ptr::null(),
+            id: 0,
+            harmony: 0,
+            lane_routes: std::ptr::null(),
+            lane_route_count: 0,
+            lanes_in: false,
+            may_rest: false,
+        };
+        let mut steps = vec![step(ptr(0), sources.as_ptr(), CONTEXTS as u32, contexts.as_ptr(), CONTEXTS as u32, 0, &link, 1)];
+        for (e, link) in links.iter().enumerate() {
+            let more = e + 1 < EFFECTS as usize;
+            let next = if more { link as *const oscairn_link } else { std::ptr::null() };
+            steps.push(step(ptr(1 + e), std::ptr::null(), 0, std::ptr::null(), 0, if one_worker { 0 } else { 1 + e as u32 }, next, u32::from(more)));
+        }
+        let mut flags = [false; 64];
+        let notes = rust_core_notes_new(steps.as_ptr(), steps.len() as u32, if one_worker { 1 } else { 1 + EFFECTS }, flags.as_mut_ptr());
+        let timing = Timing { budget: -1.0, period: 2666.67, deadline: 2266.67, allowance: 1333.33, cores: 3.0, quiet_after: 96000, low_slack: 0.0 };
+        let mut merged = vec![Event::default(); MAX_PROCESS_EVENTS];
+        let mut heard = vec![0i16; merged.len()];
+        let (mut id, mut r, mut ends) = (0u32, Pool { voices: Vec::new(), least: Vec::new() }, Vec::<Event>::new());
+        for b in 0..blocks {
+            rust_core_notes_begin(notes, &timing);
+            let (input, src) = pedalled_input(b);
+            let mut keys = keys_of(&input, &src);
+            let mut overflow = false;
+            let n = rust_core_notes_route(notes, 0, keys.as_mut_ptr(), keys.len() as u32, FRAMES, &mut id, merged.as_mut_ptr(), merged.len() as u32, heard.as_mut_ptr(), &mut overflow);
+            let due = std::mem::take(&mut ends);
+            for e in &merged[..n as usize] {
+                let mut x: clap_event_note = std::ptr::read_unaligned(e.0.as_ptr().cast());
+                if x.header.space_id == CLAP_CORE_EVENT_SPACE_ID && x.header.size == size_of::<clap_event_note>() as u32 && x.header.type_ == CLAP_EVENT_NOTE_CHOKE {
+                    x.header.type_ = CLAP_EVENT_NOTE_END;
+                    ends.push(from(&x));
+                }
+            }
+            let live: Vec<u32> = routes.iter().map(|&rt| rust_core_route_live(rt)).collect();
+            let voices: u32 = live.iter().sum();
+            let took = 80.0 + 40.0 * voices as f32;
+            let mut played = finish(took, false, true, false, 0, 0.0);
+            played.sent = due.as_ptr();
+            played.sent_count = due.len() as u32;
+            rust_core_notes_finish(notes, 0, &played);
+            for e in 0..EFFECTS {
+                let mut none = false;
+                rust_core_notes_route(notes, 1 + e, std::ptr::null_mut(), 0, FRAMES, &mut id, merged.as_mut_ptr(), merged.len() as u32, std::ptr::null_mut(), &mut none);
+                rust_core_notes_finish(notes, 1 + e, &finish(effect, false, false, false, 0, 0.0));
+            }
+            rust_core_notes_end(notes, 2266.67 - took - effect * EFFECTS as f32 / if one_worker { 1.0 } else { EFFECTS as f32 });
+            r.voices.push(voices);
+            r.least.push(live.into_iter().min().unwrap());
+        }
+        rust_core_notes_free(notes);
+        routes.into_iter().for_each(|rt| rust_core_route_free(rt));
+        r
+    }
+}
+
+/// The time of the effects beside the instrument in its worker is not its notes' to give up: the voices a part keeps with one worker
+/// for everything are fewer as they cost more, and never none (the first second's sustain pedal aside, every sound holds a voice at
+/// every block), where a worker each leaves them what the instrument alone fits.
+#[test]
+fn effects_in_the_instruments_worker_never_leave_a_sound_without_a_voice() {
+    let mut before = u32::MAX;
+    for effect in [7.0f32, 20.0, 40.0] {
+        let (each, one) = (pool(3750, false, effect), pool(3750, true, effect));
+        let fewest = one.least[375..3750].iter().copied().min().unwrap();
+        assert!(fewest >= 1, "with every effect in one worker (each {effect} us) a sound is never left without a voice: {fewest}");
+        // The comment's other half (not asserted by the C++ test): they are fewer as the effects cost more, and fewer than a worker each.
+        assert!(one.voices[3000] < before.min(each.voices[3000]), "one worker leaves fewer voices as the effects cost more ({effect} us): {} after {before}", one.voices[3000]);
+        before = one.voices[3000];
+        assert!(each.voices[3000] >= 21, "a worker each leaves the instrument its voices (effects {effect} us): {}", each.voices[3000]);
+    }
+}
+
+/// core_recovery.cpp's chain(): three sounds on one shared instrument (a plugin without oscairn.voice-budget: the host fades its notes) on
+/// lane 0, into an effect on lane 1, as Sick tines' five parts on one FM instance into the effect workers. The callback's time is the
+/// instrument's block (20 us and 30 us a voice) and the effects' (`effects` us a block, by block); with less than 150 us of its deadline
+/// left the effect loses a block, by a chance of the shortfall over 600 us (a fixed seed): the losses on the downstream lane, the voices
+/// on the upstream one.
+struct Chain {
+    voices: Vec<u32>,
+    lost: Vec<bool>,
+}
+fn chain(blocks: u32, effects: impl Fn(u32) -> f32) -> Chain {
+    use clap_sys::events::{CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END};
+    let act: Vec<Activity> = (0..5).map(|_| Activity::default()).collect(); // the instrument, the effect, three contexts'
+    act[0].seed_rest.set(20.0);
+    act[0].seed_note.set(30.0);
+    act[1].seed_rest.set(300.0);
+    let ptr = |i: usize| std::ptr::from_ref(&act[i]).cast_mut();
+    // SAFETY: the calls below follow engine_core.h: one at a time, every pointer live for the notes' life.
+    unsafe {
+        let zones = Zones::default();
+        let routes: Vec<_> = (0..3).map(|_| rust_core_route_new(1, 1, 256)).collect();
+        let sources: Vec<_> = (0..3).map(|c| oscairn_source { route: routes[c], zones: &zones, peers: std::ptr::null(), peer_count: 0, channel: c as i16, draining: false, from: 0 }).collect();
+        let contexts: Vec<_> = (0..3).map(|c| oscairn_context { channel: c as i16, activity: ptr(2 + c), id: 0 }).collect();
+        let link = oscairn_link { step: 1, gain: 1.0 };
+        let step = |activity, sources: *const oscairn_source, source_count, contexts: *const oscairn_context, context_count, lane, next: *const oscairn_link, next_count| oscairn_step {
+            activity,
+            sources,
+            source_count,
+            contexts,
+            context_count,
+            lane,
+            in_process: false,
+            late_lane: false,
+            next,
+            next_count,
+            host: std::ptr::null(),
+            id: 0,
+            harmony: 0,
+            lane_routes: std::ptr::null(),
+            lane_route_count: 0,
+            lanes_in: false,
+            may_rest: false,
+        };
+        let steps = [step(ptr(0), sources.as_ptr(), 3, contexts.as_ptr(), 3, 0, &link, 1), step(ptr(1), std::ptr::null(), 0, std::ptr::null(), 0, 1, std::ptr::null(), 0)];
+        let mut flags = [false; 2];
+        let notes = rust_core_notes_new(steps.as_ptr(), 2, 2, flags.as_mut_ptr());
+        let timing = Timing { budget: -1.0, period: 2666.67, deadline: 2266.67, allowance: 1333.33, cores: 2.0, quiet_after: 96000, low_slack: 0.0 };
+        let mut merged = vec![Event::default(); MAX_PROCESS_EVENTS];
+        let mut heard = vec![0i16; merged.len()];
+        let (mut id, mut seed, mut r, mut ends) = (0u32, 12345u64, Chain { voices: Vec::new(), lost: Vec::new() }, Vec::<Event>::new());
+        let mut chance = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for b in 0..blocks {
+            rust_core_notes_begin(notes, &timing);
+            let (input, src) = pedalled_input(b);
+            let mut keys = keys_of(&input, &src);
+            let mut overflow = false;
+            let n = rust_core_notes_route(notes, 0, keys.as_mut_ptr(), keys.len() as u32, FRAMES, &mut id, merged.as_mut_ptr(), merged.len() as u32, heard.as_mut_ptr(), &mut overflow);
+            // The plugin: a note choked (a fade's end) ends the next block; every other note sounds on under the pedal.
+            let due = std::mem::take(&mut ends);
+            for e in &merged[..n as usize] {
+                let mut x: clap_event_note = std::ptr::read_unaligned(e.0.as_ptr().cast());
+                if x.header.space_id == CLAP_CORE_EVENT_SPACE_ID && x.header.size == size_of::<clap_event_note>() as u32 && x.header.type_ == CLAP_EVENT_NOTE_CHOKE {
+                    x.header.type_ = CLAP_EVENT_NOTE_END;
+                    ends.push(from(&x));
+                }
+            }
+            let voices: u32 = routes.iter().map(|&rt| rust_core_route_live(rt)).sum();
+            let took = 20.0 + 30.0 * voices as f32;
+            let mut played = finish(took, false, true, false, 0, 0.0);
+            played.sent = due.as_ptr();
+            played.sent_count = due.len() as u32;
+            rust_core_notes_finish(notes, 0, &played);
+            let mut none = false;
+            rust_core_notes_route(notes, 1, std::ptr::null_mut(), 0, FRAMES, &mut id, merged.as_mut_ptr(), merged.len() as u32, std::ptr::null_mut(), &mut none);
+            let slack = 2266.67 - took - effects(b);
+            let lost = slack < 150.0 && chance() < f64::from((150.0 - slack) / 600.0);
+            rust_core_notes_finish(notes, 1, &finish(effects(b), false, false, lost, 0, 0.0));
+            rust_core_notes_end(notes, slack);
+            r.voices.push(voices);
+            r.lost.push(lost);
+        }
+        rust_core_notes_free(notes);
+        routes.into_iter().for_each(|rt| rust_core_route_free(rt));
+        r
+    }
+}
+
+/// The pedalled chain: effects of 1,900 us leave room for 6 voices across three sounds, for 75 s; then 500 us for 25 s. Settled within 15 s,
+/// then 60 s with keys struck again and no block lost; and the voices come back when the effects' load falls.
+#[test]
+fn a_pedalled_chain_settles_and_gets_its_voices_back_when_the_effects_ease() {
+    let r = chain(37500, |b| if b < 28125 { 1900.0 } else { 500.0 });
+    let settled = (0..28125).rev().find(|&b| r.lost[b]).unwrap_or(0);
+    eprintln!("chain: last block lost {settled} ({:.1} s), voices at 75 s {}, at the end {}", settled as f64 / 375.0, r.voices[28124], r.voices.last().unwrap());
+    assert!(settled < 5625, "settled within 15 s, then 60 s with keys struck again and no block lost: last lost at {settled}");
+    assert!(r.voices.last().unwrap() > &(r.voices[28124] + 5), "and voices come back when the effects' load falls: {}", r.voices.last().unwrap());
+}

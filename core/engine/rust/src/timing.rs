@@ -180,6 +180,10 @@ pub struct WorkerTiming {
     pub cpu: BlockTiming,
     /// warm_up()s: its node's blocks late from here are its start's, not "too slow".
     pub starts: AtomicU32,
+    /// Only with the cost-counters feature: the blocks handed to the worker, the bytes copied between the engine and the shared block, and
+    /// the system calls made for them (a doorbell's wake, a sleep on the block's end). One writer, the node's audio thread.
+    #[cfg(feature = "cost-counters")]
+    pub counted: [AtomicU64; 4],
 }
 impl WorkerTiming {
     /// The worker host's measurement `which` (0 round trip, 1 collect, 2 wake, 3 run, 4 cpu).

@@ -165,12 +165,13 @@ fn a_full_host_output_queue_drops_events_and_the_next_notes_still_pair() -> Res 
 #[test]
 fn a_parameter_round_trips_through_the_saved_state() -> Res {
     let Some([transpose, delay]) = fixtures(["OSCAIRN_TEST_TRANSPOSE", "OSCAIRN_TEST_MIDI_DELAY"]) else { return Ok(()) };
-    let home = Home::new("graph-midi-effects-state")?;
-    for (i, path) in [transpose, delay].iter().enumerate() {
+    let home = Home::new("midi-state")?;
+    for path in [transpose, delay].iter() {
         let mut a = Runner::new(path)?;
         a.run(&[param_event(1, 7.0, 0)])?;
         a.d.0.service();
-        let dir = home.path(&format!("state{i}"));
+        let dir = home.0.to_string_lossy().into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
         a.d.0.save_state(&dir).map_err(|f| f.message)?;
         let b = Runner::new(path)?;
         b.d.0.load_state(&dir).map_err(|f| f.message)?;

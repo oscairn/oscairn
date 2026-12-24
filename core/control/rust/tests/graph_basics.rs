@@ -125,7 +125,7 @@ fn eighty_commits_while_another_thread_renders_fail_no_block() -> Res {
     route(&mut g, syn, GRAPH_OUTPUT)?;
     commit(&mut g)?;
     let (running, failed, blocks, last_peak) = (AtomicBool::new(true), AtomicBool::new(false), AtomicU32::new(0), AtomicU32::new(0));
-    let GraphRig { mut audio, mut graph, mut transport } = g;
+    let GraphRig { mut audio, mut graph, mut transport, .. } = g;
     std::thread::scope(|scope| -> Res {
         scope.spawn(|| {
             let (mut l, mut r) = (vec![0f32; BLOCK], vec![0f32; BLOCK]);

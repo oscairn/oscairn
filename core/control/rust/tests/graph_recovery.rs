@@ -29,6 +29,7 @@ struct Player {
 impl Player {
     fn new(path: &str, id: &str) -> Res<Player> {
         let mut g = GraphRig::new(RATE, FRAMES as u32)?;
+        g.sends = Some(None);
         let node = g.graph.add(path, id)?;
         g.feed(node, None)?;
         g.wire(node, OUT)?;
@@ -59,7 +60,7 @@ fn value(id: u32, value: f64) -> Value {
     Value { id, value }
 }
 fn setup(plugin_worker: &str) -> Res<Home> {
-    let home = Home::new("recovery")?;
+    let home = Home::new("recovery-data")?;
     place(plugin_worker, 0);
     fixture_env("OSCAIRN_WORKER_BUDGET_US", Some("50000"));
     Ok(home)
@@ -75,7 +76,7 @@ fn kill_workers() -> usize {
 fn a_crashed_sound_comes_back_with_its_state_and_the_others_play_on() -> Res {
     let Some([crash, worker, ..]) = fixtures(["OSCAIRN_TEST_NOTE_CRASH", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = setup(&worker)?;
-    let directory = std::env::temp_dir().join(format!("oscairn-recovery-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("oscairn-recovery-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory); // the state's folder is made by saving it
     let dir = directory.to_string_lossy().into_owned();
     // A saved state with gain .6, for a sound prepared from state rather than parameters.
@@ -211,7 +212,7 @@ fn the_pedal_is_still_down_after_a_restart() -> Res {
 fn a_late_reply_is_not_read_as_the_next_requests() -> Res {
     let Some([crash, worker]) = fixtures(["OSCAIRN_TEST_NOTE_CRASH", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = setup(&worker)?;
-    let directory = std::env::temp_dir().join(format!("oscairn-recovery-slow-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("oscairn-recovery-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let (state, marker) = (directory.join("slow-state"), directory.join("slow-once"));
@@ -335,7 +336,7 @@ fn the_basic_synth_comes_back_whole_with_its_sounds_and_selections() -> Res {
 fn a_snapshots_sounds_beside_the_playing_ones_come_back_and_the_limits_outlast_restarts() -> Res {
     let Some([synth, worker]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = setup(&worker)?;
-    let directory = std::env::temp_dir().join(format!("oscairn-recovery-snapshot-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("oscairn-recovery-test-{}/natives", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let snapshot = directory.join("beside").to_string_lossy().into_owned();
@@ -397,7 +398,7 @@ fn a_snapshots_sounds_beside_the_playing_ones_come_back_and_the_limits_outlast_r
     p.play(&[Event::note(true, 60, 0.5, 0, 0, 0), note(true, 70, 1), note(true, 72, 1), note(true, 74, 1)]);
     settle(&mut p);
     assert_eq!(voices(&p), "1 and 0", "Basic Synth: the limits outlast a restart");
-    let _ = std::fs::remove_dir_all(&directory);
+    let _ = std::fs::remove_dir_all(directory.parent().unwrap_or(&directory));
     Ok(())
 }
 

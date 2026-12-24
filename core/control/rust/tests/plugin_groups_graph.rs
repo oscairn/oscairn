@@ -530,7 +530,8 @@ impl Tines {
         self.instrument = host.workers().first().map_or(0, |x| x.worker_pid());
         for p in 0..5usize {
             // Each part its own sound (its Output bus is the sound's), as a Session prepares them.
-            let values = [SoundValue { id: 1, value: 0.3 + 0.1 * p as f64 }, SoundValue { id: 4, value: 1.0 }, SoundValue { id: 5, value: (3 + p) as f64 }];
+            let sustain = if cfg!(target_arch = "aarch64") { 0.1f64.mul_add(p as f64, 0.3) } else { 0.3 + 0.1 * p as f64 }; // as the C++ compilers rounded it: to the recorded vectors' bit
+            let values = [SoundValue { id: 1, value: sustain }, SoundValue { id: 4, value: 1.0 }, SoundValue { id: 5, value: (3 + p) as f64 }];
             let sound = host.prepare_sound(&format!("Part {p}"), &values, "", "", "", "", "").map_err(|f| f.message).unwrap();
             let context = SoundContext::new(engine.clone(), p as u16, p as u32, Some(sound), false).unwrap();
             let node = w.graph.add_host(Arc::new(Host::Context(context))).unwrap();

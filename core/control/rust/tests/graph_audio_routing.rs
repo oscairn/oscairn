@@ -30,7 +30,7 @@ fn layout() -> Res<GraphRig> {
         vec![port(MASTER, 2), port(CUE, 2), port(RECORD, 1)],
     )
     .map_err(|r| r.0.to_owned())?;
-    Ok(GraphRig { audio, graph, transport: Transport::new(RATE, 120.0) })
+    Ok(GraphRig { audio, graph, transport: Transport::new(RATE, 120.0), sends: None })
 }
 fn route(from: (u32, u32, u32), to: (u32, u32, u32), channels: u32, gain: f64) -> Connection {
     Connection { from, to, channels, gain, live: [0; 4] }
@@ -207,7 +207,7 @@ fn routes_edited_while_another_thread_renders_are_always_whole() -> Res {
     commit(&mut g, false)?;
     let live = route((GRAPH_INPUT, DECK_A, 0), (GRAPH_OUTPUT, CUE, 0), 2, 1.0);
     let (stop, valid) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(true));
-    let GraphRig { graph, audio, transport } = &mut g;
+    let GraphRig { graph, audio, transport, .. } = &mut g;
     let _ = transport;
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -265,7 +265,7 @@ fn a_connection_past_the_capacity_leaves_no_partial_edit() -> Res {
     let _home = Home::new("graph-audio-routing-capacity")?;
     place("", 0);
     let (graph, audio) = oscairn_engine_core::graph::Graph::with_layout(RATE, 64, vec![port(0, 1), port(1, 255)], vec![port(0, 2), port(1, 254)]).map_err(|r| r.0.to_owned())?;
-    let mut g = GraphRig { audio, graph, transport: Transport::new(RATE, 120.0) };
+    let mut g = GraphRig { audio, graph, transport: Transport::new(RATE, 120.0), sends: None };
     for i in 0..4095 {
         connect(&mut g, route((GRAPH_INPUT, 1, i / 254), (GRAPH_OUTPUT, 1, i % 254), 1, 1.0))?;
     }

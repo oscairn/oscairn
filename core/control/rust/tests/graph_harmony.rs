@@ -5,7 +5,8 @@
 //! the code (engine run.rs).
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
-use common::{fixtures, place, placements, GraphRig, Home, Res};
+use clap_sys::events::CLAP_TRANSPORT_HAS_TEMPO;
+use common::{fixtures, place, placements, still_transport, GraphRig, Home, Res};
 use oscairn_engine_core::graph::{Harmony, Zone};
 use oscairn_engine_core::Event;
 
@@ -28,7 +29,7 @@ fn part(key: u32, nodes: Vec<u32>, input: bool, zones: Vec<Zone>, root: u8, scal
 type Saved = (u8, u16, [u8; 3], [u64; 2]);
 
 fn read_state(g: &GraphRig, node: u32, home: &Home) -> Res<Option<Saved>> {
-    let dir = home.path("harmony-state");
+    let dir = home.0.to_string_lossy().into_owned();
     let _ = std::fs::remove_dir_all(&dir);
     g.host(node).save_state(&dir).map_err(|f| f.message)?;
     let bytes = std::fs::read(std::path::Path::new(&dir).join("state.clap")).unwrap_or_default();
@@ -44,7 +45,7 @@ fn read_state(g: &GraphRig, node: u32, home: &Home) -> Res<Option<Saved>> {
 #[test]
 fn key_scale_and_chord_changes_reach_a_plugin_at_their_samples() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FOLLOWER"]) else { return Ok(()) };
-    let home = Home::new("graph-harmony")?;
+    let home = Home::new("harmony")?;
     for (name, worker, hosts) in placements().into_iter().filter(|p| p.2 == 0) {
         place(&worker, hosts);
         for block in [256usize, 37] {
@@ -56,7 +57,9 @@ fn key_scale_and_chord_changes_reach_a_plugin_at_their_samples() -> Res {
             g.graph.commit(false).map_err(|r| r.0.to_owned())?;
             // Keys pressed: C E G at 100 (D major after the zone), E released at 300 (D5), E flat at 500 (D minor). The transport stays stopped.
             let presses = [(100usize, true, 60i16), (100, true, 64), (100, true, 67), (300, false, 64), (500, true, 63)];
-            g.transport.set_playing(false);
+            let mut stopped = still_transport();
+            (stopped.flags, stopped.tempo) = (CLAP_TRANSPORT_HAS_TEMPO, 120.0);
+            g.sends = Some(Some(stopped));
             let (mut chords, mut scales) = (Vec::new(), Vec::new());
             for pos in (0..1024).step_by(block) {
                 let events: Vec<Event> = presses.iter().filter(|p| (pos..pos + block).contains(&p.0)).map(|p| Event::note(p.1, p.2, 0.8, (p.0 - pos) as u32, 0, 0)).collect();
@@ -90,10 +93,11 @@ fn key_scale_and_chord_changes_reach_a_plugin_at_their_samples() -> Res {
 #[test]
 fn the_harmony_follows_the_plugins_part() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FOLLOWER"]) else { return Ok(()) };
-    let home = Home::new("graph-harmony-leaving")?;
+    let home = Home::new("harmony-leaving")?;
     for (name, worker, hosts) in placements().into_iter().filter(|p| p.2 == 0) {
         place(&worker, hosts);
         let mut g = GraphRig::new(48000.0, 256)?;
+        g.sends = Some(None);
         g.graph.set_offline();
         let f = g.graph.add(&fixture, "")?;
         let read = |g: &mut GraphRig| -> Res<Option<(u8, u16)>> {

@@ -124,10 +124,10 @@ fn compare(worker: &str, path: &str, dir: &std::path::Path) -> Res {
     transport.tsig_denom = 4;
     for block in 0..300u32 {
         for i in 0..FRAMES as usize {
-            phase += 1;
             for (c, ch) in input.iter_mut().enumerate() {
                 ch[i] = (0.01 * phase as f64 * (c + 1) as f64).sin() as f32;
             }
+            phase += 1;
         }
         let mut ev = Vec::new();
         match block {
@@ -165,11 +165,10 @@ fn compare(worker: &str, path: &str, dir: &std::path::Path) -> Res {
         assert!(local.parameter_text(w.id, w.default_value) == remote.parameter_text(w.id, w.default_value), "{name}: parameter text");
     }
     if remote.supports_state() {
-        let state = dir.join(format!("state-{name}"));
-        let _ = std::fs::remove_dir_all(&state);
-        remote.save_state(state.to_str().unwrap()).map_err(|f| f.message)?;
-        local.load_state(state.to_str().unwrap()).map_err(|f| f.message)?;
-        assert!(state.join("state.clap").exists(), "{name}: worker saved state");
+        let _ = std::fs::remove_dir_all(dir);
+        remote.save_state(dir.to_str().unwrap()).map_err(|f| f.message)?;
+        local.load_state(dir.to_str().unwrap()).map_err(|f| f.message)?;
+        assert!(dir.join("state.clap").exists(), "{name}: worker saved state");
     }
     remote.panic();
     let (r, l) = (run(&remote, &input, &mut b, FRAMES, &[], None), run(&local, &input, &mut a, FRAMES, &[], None));
@@ -197,7 +196,7 @@ fn a_plugin_in_a_worker_renders_what_it_renders_in_the_engine() -> Res {
     ]) else {
         return Ok(());
     };
-    let home = Home::new("worker-host-compare")?;
+    let home = Home::new("worker-state")?;
     place("", 0);
     for path in [&a, &b, &c, &d, &e, &f] {
         compare(&worker, path, &home.0)?;
@@ -469,11 +468,12 @@ fn the_render_mode_reaches_the_plugin() -> Res {
 #[test]
 fn library_root_answers_a_plugin_in_a_worker_as_in_the_engine() -> Res {
     let Some([worker, fixture]) = fixtures(["OSCAIRN_VERSIONS_WORKER", "OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
-    let home = Home::new("worker-host-library-root")?;
+    let home = Home::new("library-root")?;
+    std::env::set_var("OSCAIRN_DATA_HOME", home.0.join("data")); // the folder the recorded transcripts name
     place("", 0);
     oscairn_engine_core::set_answer(oscairn_control::asset_store::answer);
     // An installed library: its folder under AssetLibraries, one folder a version (the data folder's layout).
-    let installed = home.0.join("home/AssetLibraries/org.kick.test.factory/1.2");
+    let installed = home.0.join("data/AssetLibraries/org.kick.test.factory/1.2");
     std::fs::create_dir_all(&installed).map_err(|e| e.to_string())?;
     let installed = installed.to_string_lossy().into_owned();
     let answer = |host: &Plugin, library: &str, min_version: &str| -> Res<String> {

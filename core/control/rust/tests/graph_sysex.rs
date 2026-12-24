@@ -4,7 +4,7 @@
 //! engine and in workers.
 #![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod common;
-use common::{fixtures, place, placements, GraphRig, Home, Res};
+use common::{fixtures, place, placements, still_transport, GraphRig, Home, Res};
 use oscairn_engine_core::graph::Listener;
 use oscairn_engine_core::Event;
 
@@ -62,6 +62,7 @@ fn sysex_arrives_in_order_byte_for_byte_at_its_sample_and_over_limit_messages_ar
             let at = format!("{name}, {block}-sample blocks: ");
             let mut g = GraphRig::new(48000.0, block as u32)?;
             g.graph.set_offline();
+            g.sends = Some(Some(still_transport()));
             let (source, echo) = (g.graph.add(&fixture, "org.oscairn.test.sysex-source")?, g.graph.add(&fixture, "org.oscairn.test.sysex-echo")?);
             assert!([source, echo].iter().all(|n| g.host(*n).takes_sysex() && g.host(*n).emits_sysex()), "{at}plugins with MIDI note ports take and send SysEx");
             g.graph.connect_notes(source, echo, &[]).map_err(|r| r.0.to_owned())?;

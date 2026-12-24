@@ -303,18 +303,23 @@ pub struct GraphRig {
     pub audio: oscairn_engine_core::graph::GraphAudio,
     pub graph: oscairn_engine_core::graph::Graph,
     pub transport: oscairn_engine_core::transport::Transport,
+    /// What its blocks carry instead of the transport's place: a transport event that stays as it is, or none.
+    pub sends: Option<Option<clap_sys::events::clap_event_transport>>,
 }
 impl GraphRig {
+    fn now(&self) -> Option<clap_sys::events::clap_event_transport> {
+        self.sends.unwrap_or_else(|| Some(self.transport.current()))
+    }
     pub fn new(rate: f64, block: u32) -> Res<GraphRig> {
         let (graph, audio) = oscairn_engine_core::graph::Graph::new(rate, block).map_err(|r| r.0.to_owned())?;
-        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0) })
+        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0), sends: None })
     }
     /// One block with `events`, at the transport's place, which goes on: whether it rendered, and the two channels.
     pub fn block(&mut self, frames: usize, events: &[oscairn_engine_core::Event]) -> (bool, Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-        let now = self.transport.current();
+        let now = self.now();
         self.audio.begin_block();
-        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None);
+        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None);
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
@@ -418,9 +423,9 @@ impl GraphRig {
     /// As `block`, with the sources the events came from (one each), as devices tag them.
     pub fn block_tagged(&mut self, frames: usize, events: &[oscairn_engine_core::Event], tags: &[u8]) -> bool {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-        let now = self.transport.current();
+        let now = self.now();
         self.audio.begin_block();
-        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, if tags.is_empty() { None } else { Some(tags) });
+        let ok = self.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, if tags.is_empty() { None } else { Some(tags) });
         self.transport.advance(frames as u32);
         ok
     }
@@ -428,35 +433,35 @@ impl GraphRig {
     pub fn with_input(rate: f64, block: u32, channels: u32) -> Res<GraphRig> {
         use oscairn_engine_core::graph::Port;
         let (graph, audio) = oscairn_engine_core::graph::Graph::with_layout(rate, block, vec![Port { id: 0, channels }], vec![Port { id: 0, channels: 2 }]).map_err(|r| r.0.to_owned())?;
-        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0) })
+        Ok(GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(rate, 120.0), sends: None })
     }
     /// One block with `inputs` (the layout's input channels) and no events: whether it rendered, and the two channels.
     pub fn block_in(&mut self, inputs: &[Vec<f32>]) -> (bool, Vec<f32>, Vec<f32>) {
         let frames = inputs[0].len();
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-        let now = self.transport.current();
+        let now = self.now();
         let ins: Vec<*const f32> = inputs.iter().map(|c| c.as_ptr()).collect();
         self.audio.begin_block();
-        let ok = self.audio.process_with_listener(&ins, &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), &[], None, None);
+        let ok = self.audio.process_with_listener(&ins, &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), &[], None, None);
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
     /// As `block`, with `listener` told every node's incoming and emitted note events.
     pub fn block_listening(&mut self, frames: usize, events: &[oscairn_engine_core::Event], listener: &mut dyn oscairn_engine_core::graph::Listener) -> (bool, Vec<f32>, Vec<f32>) {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-        let now = self.transport.current();
+        let now = self.now();
         self.audio.begin_block();
-        let ok = self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None, Some(listener));
+        let ok = self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, Some(listener));
         self.transport.advance(frames as u32);
         (ok, l, r)
     }
     /// One block with `events`, and the MIDI the graph's taps sent to hardware (first byte, ports) during it.
     pub fn block_midi(&mut self, frames: usize, events: &[oscairn_engine_core::Event]) -> Vec<(u8, u64)> {
         let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
-        let now = self.transport.current();
+        let now = self.now();
         self.audio.clear_midi_out();
         self.audio.begin_block();
-        assert!(self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, Some(&now), events, None, None));
+        assert!(self.audio.process_with_listener(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, now.as_ref(), events, None, None));
         self.transport.advance(frames as u32);
         self.audio.midi_out().iter().map(|m| (m.bytes[0], m.ports)).collect()
     }
@@ -540,5 +545,12 @@ pub fn bare_transport(playing: bool) -> clap_sys::events::clap_event_transport {
     // SAFETY: every field of a transport event is a number; all zeros is valid.
     let mut t: clap_sys::events::clap_event_transport = unsafe { std::mem::zeroed() };
     t.flags = if playing { clap_sys::events::CLAP_TRANSPORT_IS_PLAYING } else { 0 };
+    t
+}
+/// One that stands still, with its header filled in and nothing else, as a graph's blocks carry it.
+pub fn still_transport() -> clap_sys::events::clap_event_transport {
+    let mut t = bare_transport(false);
+    t.header.size = size_of_val(&t) as u32;
+    t.header.type_ = clap_sys::events::CLAP_EVENT_TRANSPORT;
     t
 }

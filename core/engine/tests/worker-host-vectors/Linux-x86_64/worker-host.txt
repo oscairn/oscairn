@@ -2,7 +2,6 @@
 0 0 deterministic 0 bca3a201ef6f421a bca3a201ef6f421a -
 0 1 deterministic 0 98c4ca5bbb9f1b41 98c4ca5bbb9f1b41 -
 0 2 deterministic 1 17b1119223a5b734 17b1119223a5b734 -
-0 3 deterministic 0 9db9cbe66299fd8b fa7a510a7bacf6f5 0:64:57ff8a03
 0 4 deterministic 0 59a2a143b90f7f4f fa7a510a7bacf6f5 0:64:
 0 5 deterministic 1 0fa6609fd0c3d336 3660f6dad8778b8b 0:1,128,256:
 0 6 deterministic 1 cbc8174de7433cc8 3660f6dad8778b8b 0:128:

@@ -7,17 +7,20 @@ worker tests (OSCAIRN_WORKER_TRANSCRIPT; the transcripts worker/replay.rs reads)
     worker_transcripts.py record VECTORS RUN... [build=B] [source=S] [tmp=T]
     worker_transcripts.py check VECTORS RUN [build=B] [source=S] [tmp=T]
 
-Each RUN folder holds one run of one test (ctest -j1): a test process's transcripts are named PID-N.wt, so the processes pair
-up by the order of their PIDs, and each process's transcripts by N. A transcript whose recorded runs are the same once
-temporary paths and PIDs are blanked is deterministic (hand-driven or offline blocks): a check's must be byte for byte the
-same, but for a real-time worker's, whose runs can agree by chance (a CI runner's timing), which may instead be equal as a
-paced one. A transcript that does not hold to the recorded one in its place may hold to another of its process's (workers
-started at once begin their transcripts in either order). Any other (paced by the clock) is compared by its request
-sequence (services left out, as their number follows the clock), its shared blocks, and each node's block fields: the
-events it was handed, in order, without their times (one run's may stop short of the other's, where the test's end is the
-clock's), and the block lengths it saw. A transcript whose recorded runs differ
-even so (a restart's timing deciding what it restores) is unstable, counted and not compared. check exits 1 on any
-difference."""
+Each RUN folder holds one run of one test: a test process's transcripts are named PID-N.wt. A transcript whose recorded runs
+are the same once temporary paths and PIDs are blanked is deterministic (hand-driven or offline blocks): a check needs one that
+is byte for byte the same, or, for a real-time worker's, whose runs can agree by chance (a CI runner's timing), one equal as a
+paced one. Any other (paced by the clock) is compared by its request sequence (services left out, as their number follows the
+clock), its shared blocks, and each node's block fields: the events it was handed, in order, without their times (one run's may
+stop short of the other's, where the test's end is the clock's), and the block lengths it saw. A transcript whose recorded runs
+differ even so (a restart's timing deciding what it restores) is unstable and not compared.
+
+The vectors were recorded from the C++ tests, which are deleted; the Rust ports (core/control/rust/tests) make the
+transcripts now, in another order and with more of their own, so a check holds when each recorded one is among the run's, and
+says how many more the run has. The recorded transcripts that no port drives went with the C++ tests: 8 of each plugin-
+groups', 11 of worker-recovery's (7 were unstable on macOS), 1 of worker-host's and of voice-extension-workers', and all of
+midi-effects-hosts, shared-engine-hosts, voice-budget-workers and Windows (whose ports are for POSIX so far). check exits 1
+on any difference."""
 import hashlib
 import os
 import re
@@ -113,7 +116,10 @@ def records(data):
             at += 4 + used
             planes = u32()
             at += 4 + planes * 4 * f[0]
-            out.append((kind, node, f, events, data[start:at]))
+            block = bytearray(data[start:at])
+            if f[2]:
+                block[56 + 20:56 + 24] = bytes(4)  # the transport's padding after its flags: 0 from the C++, any value from Rust
+            out.append((kind, node, f, events, bytes(block)))
         else:
             raise ValueError(f'unknown record {kind!r} at byte {at - 1}')
     return out
@@ -227,46 +233,26 @@ def judge(entry, v):
 
 
 def check(vectors, run):
-    """One run of a test against its recorded vectors. Exit 1 on any difference."""
-    want = {}
+    """One run of a test against its recorded vectors: a transcript of its own for each. Exit 1 on any that has none."""
     with open(vectors) as f:
-        for line in f:
-            if not line.startswith('#'):
-                want.setdefault(int(line.split()[0]), []).append(line.split()[1:])
-    got = processes(run)
-    if len(got) != len(want):
-        print(f'processes: {len(want)} recorded, {len(got)} now')
-        return 1
-    counts = {'deterministic': 0, 'by chance': 0, 'paced': 0, 'unstable': 0, 'out of order': 0}
+        want = [line.split() for line in f if not line.startswith('#')]
+    want = [w for w in want if w[1] != '*' and w[2] != 'unstable']
+    left = [view(records(t), t) for ts in processes(run) for t in ts]
+    counts = {'deterministic': 0, 'by chance': 0, 'paced': 0}
     differ = 0
-    for i, ts in enumerate(got):
-        if want[i][0][0] == '*':
-            counts['unstable'] += len(ts)
-            continue
-        entries = [e[1:] for e in want[i]]
-        if len(ts) != len(entries):
-            print(f'process {i}: {len(entries)} transcripts recorded, {len(ts)} now')
-            differ += 1
-            continue
-        used = set()
-        for k, t in enumerate(ts):
-            v = view(records(t), t)
-            kind, why = judge(entries[k], v)
-            if why:
-                # Workers started at once (a restart on its supervisor beside a load) may begin their transcripts in either
-                # order: the transcript held to whichever recorded one, not yet matched, it is equal to.
-                other = next((j for j in range(len(entries)) if j != k and j not in used and entries[j][0] != 'unstable' and not judge(entries[j], v)[1]), None)
-                if other is not None:
-                    used.add(other)
-                    counts['out of order'] += 1
-                    continue
-                print(f'process {i} transcript {k} ({kind}): its {why} differ')
-                differ += 1
-                continue
-            used.add(k)
-            counts[kind] += 1
+    # The byte for byte ones first: a paced one must not take what a deterministic one needs.
+    for exact in (True, False):
+        for w in list(want):
+            i = next((i for i, v in enumerate(left) if (v[0] == w[4] if exact else judge(w[2:], v)[1] is None)), None)
+            if i is not None:
+                counts[judge(w[2:], left.pop(i))[0]] += 1
+                want.remove(w)
+    for w in want:
+        near = next((v for v in left if v[1] == w[5]), None)
+        print(f"process {w[0]} transcript {w[1]} ({w[2]}): {'the ' + judge(w[2:], near)[1] + ' differ' if near else 'no transcript has its requests'}")
+        differ += 1
     print(f"transcripts: {counts['deterministic']} deterministic, {counts['by chance']} real time equal as paced (their recorded runs agreed by chance), "
-          f"{counts['paced']} paced, {counts['unstable']} unstable, {counts['out of order']} matched out of order; {differ} differ")
+          f"{counts['paced']} paced, {len(left)} more of the run's own; {differ} differ")
     return 1 if differ else 0
 
 

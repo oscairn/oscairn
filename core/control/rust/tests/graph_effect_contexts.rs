@@ -263,7 +263,7 @@ fn a_shared_send_equals_one_summed_input() -> Res {
     use oscairn_engine_core::graph::Port;
     let (graph, audio) = oscairn_engine_core::graph::Graph::with_layout(RATE, FRAMES as u32, vec![Port { id: 0, channels: 2 }, Port { id: 1, channels: 2 }], vec![Port { id: 0, channels: 2 }])
         .map_err(|r| r.0.to_owned())?;
-    let mut g = GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(RATE, 120.0) };
+    let mut g = GraphRig { audio, graph, transport: oscairn_engine_core::transport::Transport::new(RATE, 120.0), sends: None };
     let node = g.graph.add(&delay, "")?;
     for port in [0, 1] {
         g.graph.connect_audio(&Connection { from: (GRAPH_INPUT, port, 0), to: (node, 0, 0), channels: 2, gain: 1.0, live: [0; 4] }).map_err(|r| r.0.to_owned())?;

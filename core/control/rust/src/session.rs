@@ -2318,7 +2318,9 @@ impl Session {
             }
             let down = self.shared.held_pedals.get(source as usize).map_or(0, |word| word.load(Relaxed));
             for bit in (0..48u8).filter(|bit| down >> bit & 1 != 0) {
-                self.enqueue(&Event::midi(0xb0 | bit % 16, PEDALS[usize::from(bit / 16)], 0, 0), source);
+                if let Some(&pedal) = PEDALS.get(usize::from(bit / 16)) {
+                    self.enqueue(&Event::midi(0xb0 | (bit % 16), pedal, 0, 0), source);
+                }
             }
         }
     }

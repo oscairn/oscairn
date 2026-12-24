@@ -221,6 +221,22 @@ impl Host {
             0.0
         }
     }
+    /// `parameter_value` with the control thread's sets no block has taken yet, for that thread's save. It only reads, so a
+    /// save silences nothing.
+    pub fn saved_value(&self, id: clap_id) -> f64 {
+        let tail = self.tail.load(Ordering::Acquire);
+        crate::tsan::acquire(&self.tail);
+        let mut at = self.head.load(Ordering::Relaxed); // this thread's own
+        while at != tail {
+            at = at.wrapping_sub(1);
+            // SAFETY: only this thread writes a slot; the gate's holder reads it at most.
+            let set: clap_event_param_value_t = unsafe { &*self.commands[at % MAX_EVENTS].get() }.get();
+            if set.param_id == id {
+                return set.value;
+            }
+        }
+        self.parameter_value(id)
+    }
     pub fn parameter_text(&self, _id: clap_id, value: f64) -> String {
         let mut buffer = [0u8; 512];
         unsafe {

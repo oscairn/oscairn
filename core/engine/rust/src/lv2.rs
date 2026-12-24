@@ -202,7 +202,7 @@ impl Lv2Plugin {
     }
     pub fn save_snapshot(&self, directory: &str) -> Result<(), Failure> {
         let save = self.supports_state().then_some(|d: &str| self.save_state(d));
-        state::save_snapshot(directory, &self.parameters, |id| self.parameter_value(id), save)
+        state::save_snapshot(directory, &self.parameters, |id| self.host.saved_value(id), save)
     }
     pub fn load_snapshot(&self, directory: &str) -> Result<(), Failure> {
         state::load_snapshot(directory, &self.parameters, false, |d| self.load_state(d), |id, value| self.set_parameter(id, value))

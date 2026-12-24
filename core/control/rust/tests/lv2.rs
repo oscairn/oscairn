@@ -217,6 +217,53 @@ fn a_performance_saved_while_it_plays_opens_again() -> Res {
     Ok(())
 }
 
+/// A plugin without LV2 state saves its parameters: the ones set last, no block having played them yet (#839).
+#[test]
+fn a_save_takes_in_the_sets_no_block_has_played() -> Res {
+    let Some([bundle]) = fixtures(["OSCAIRN_TEST_LV2"]) else { return Ok(()) };
+    let home = Home::new("lv2-queued")?;
+    place("", 0);
+    let (mut rig, n) = alone(&bundle, "urn:oscairn:test:synth")?;
+    assert!(!lv2(&rig.s, n)?.supports_state(), "the plugin has no LV2 state");
+    let save = |s: &Session| -> Res<String> {
+        let saved = home.path("saved");
+        lv2(s, n)?.save_snapshot(&saved).map_err(|f| f.message)?;
+        let text = std::fs::read_to_string(std::path::Path::new(&saved).join("snapshot"));
+        std::fs::remove_dir_all(&saved).map_err(|e| e.to_string())?; // a save replaces none
+        text.map_err(|e| e.to_string())
+    };
+    // No block at all: each parameter's last set, held to its range and steps as a block would take it.
+    assert_eq!(save(&rig.s)?, "parameters 1\n0 0.5\n8 0\n");
+    let set = |s: &Session, id: u32, value: f64| -> Res<bool> { Ok(lv2(s, n)?.set_parameter(id, value)) };
+    assert!(set(&rig.s, 0, 0.75)? && set(&rig.s, 0, 9.0)? && set(&rig.s, 8, 2.7)?);
+    assert_eq!(save(&rig.s)?, "parameters 1\n0 2\n8 2\n");
+    assert!(set(&rig.s, 8, 0.0)? && set(&rig.s, 0, 0.25)?);
+    assert_eq!(save(&rig.s)?, "parameters 1\n0 0.25\n8 0\n");
+    let performance = home.path("performance");
+    rig.s.save_performance(&performance)?;
+    let mut opened = session(FRAMES)?;
+    opened.s.load_performance(&performance, false)?;
+    let again = node(&opened.s, "lv2")?;
+    blocks(&mut opened, FRAMES, 2)?;
+    assert_eq!(opened.s.parameter(again, 0)?, 0.25, "the Performance opens with the gain set last");
+
+    // While it plays, each save has the set just made, whether a block is taking it or not, and silences no block.
+    play(&mut rig, &[], |s, _| {
+        for i in 0..20000 {
+            let gain = f64::from(i % 64 + 1) / 64.0;
+            while !set(s, 0, gain)? {
+                std::thread::yield_now(); // the queue is full
+            }
+            if i % 10 == 0 {
+                assert_eq!(save(s)?, format!("parameters 1\n0 {gain}\n8 0\n"), "the save after set {i}");
+            }
+        }
+        Ok(())
+    })?;
+    assert_eq!(lv2(&rig.s, n)?.statistics().control_silences, 0, "a save silences no block");
+    Ok(())
+}
+
 /// The block's events and the sound it makes: `frames` frames of what a test plays, its events at their own frame.
 fn play_block(rig: &mut Rig, frames: usize, events: &[Event]) -> Res<(Vec<f32>, Vec<f32>)> {
     rig.s.service()?;

@@ -1409,12 +1409,13 @@ controls' names are as sure as the rest of the map; what each does on the unit i
 | EXIT | `exit` | drops the cursors; with none, goes back as the shell's Back does |
 | DEC and INC | `dec`, `inc` | step one back and forward (`step`): on the Setlist the bank before or after; elsewhere they move the cursor one back and forward |
 | CURSOR UP and DOWN | `cursorUp`, `cursorDown` | move it one back and forward |
+| CURSOR LEFT and RIGHT | `cursorLeft`, `cursorRight` | go to the top bar, LEFT at its last action and RIGHT at its first, and along it (`move`, pane 2), the list's cursor staying on its row for the bar's actions on it (Rename, Remove, Options); past the last, back to the list |
 | The numbered buttons 1 to 16 | `tone1` to `tone16` | on any screen, open that slot of the bank shown in the open setlist ([quick access](rust-ui.md#quick-access)) |
 | BANK | `bank` | the next numbered button is a bank's, and shows it |
 
 E2 to E5 have no `navigate`: on Play and the editors they play the page's parameters as before.
 With one list on screen both E1 and E6 move it. The VALUE dial has no push of its own on the
-panel map (ENTER is its push); CURSOR LEFT and RIGHT have none yet.
+panel map (ENTER is its push).
 
 How it reaches the app: the panel reader decodes a message, finds its control's `navigate` and
 hands both to the engine. The engine counts

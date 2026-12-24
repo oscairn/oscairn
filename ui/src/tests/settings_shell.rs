@@ -750,6 +750,41 @@ fn installed_and_available_reachable_from_home_by_panel_moves() {
     assert_eq!(value_of(&ui, "Delta Pack"), "Samples 3.0.0  ·  Installed");
 }
 
+// Remove in Installed and Install in Available on a row that is not the first, with only what the FANTOM's panel can
+// send (#856).
+#[test]
+fn the_panel_alone_removes_and_installs_any_row() {
+    let official = "https://packages.oscairn.org".to_string();
+    let mut e = Fake::new();
+    e.installed_packages = vec![inst_pkg("org.alpha", "Alpha Pack", "1.0.0", "asset", &official, &[]), inst_pkg("org.beta", "Beta Pack", "1.0.0", "asset", &official, &[])];
+    e.sources = vec![(official.clone(), super::settings_fake::Reads::Done("Oscairn".into(), "6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841".into()))];
+    let offer = |id: &str, name: &str| offered_pkg(id, name, "3.0.0", json!({"oscairn.asset": 1}));
+    e.offers = vec![(official, vec![offer("org.delta", "Delta Pack"), offer("org.gamma", "Gamma Pack")])];
+    let mut s = Shelf::on("settings-panel", Some("fantom-07"), e);
+    let ui = s.ui();
+    let state = ui.global::<crate::SettingsState>();
+    let mut keys = super::panel_keys::Keys::new(|totals| {
+        s.f.navigation(totals);
+        s.serve();
+    });
+    keys.open(&ui, "Settings");
+    tall(&ui);
+    for (page, row, action, asked) in [("Installed", "Beta Pack", "Remove...", "Remove Beta Pack?"), ("Available", "Gamma Pack", "Install", "Install Gamma Pack 3.0.0?")] {
+        keys.dial(-1, || state.get_page_cursor() >= 0);
+        let at = state.get_pages().iter().position(|p| p == page).unwrap() as i32;
+        keys.dial(if state.get_page_cursor() < at { 1 } else { -1 }, || state.get_page_cursor() == at);
+        keys.press("enter");
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == row));
+        assert_ne!(labels(&ui)[0], row);
+        keys.action(&ui, action);
+        assert_eq!(ui.global::<NoticeState>().get_title(), asked);
+        keys.press("exit");
+        assert!(!ui.global::<NoticeState>().get_open());
+        keys.press("cursorRight"); // past the bar's last stop, or on along it, to the list
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor) && !super::bar::on_the_bar(&ui));
+    }
+}
+
 // A no-touch walk of the Signing keys page: from Home by the panel's moves alone, then every action the page
 // offers is walked by the dial and pressed, the count taken from the page's own rows (never a hard-coded one); a
 // press on a key asks nothing but the panel follows the cursor with that key's fingerprint, and the Make row's

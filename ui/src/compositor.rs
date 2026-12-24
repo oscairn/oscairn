@@ -86,6 +86,8 @@ impl Compositor {
     pub fn act(&mut self, action: Action) {
         let (key, times) = match action {
             Action::Cancel(_) => return self.show(0),
+            // The top bar's pane, moved by a panel's left and right buttons.
+            Action::Move { pane: Some(2..), by } => (if by < 0 { "left" } else { "right" }, by.unsigned_abs()),
             Action::Move { by, .. } => (if by < 0 { "up" } else { "down" }, by.unsigned_abs()),
             Action::Arrow { dx, dy: 0 } => (if dx < 0 { "left" } else { "right" }, dx.unsigned_abs()),
             Action::Arrow { dy, .. } => (if dy < 0 { "up" } else { "down" }, dy.unsigned_abs()),

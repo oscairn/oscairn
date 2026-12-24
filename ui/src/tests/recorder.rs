@@ -335,6 +335,43 @@ fn delete_a_take_after_asking() {
     assert_eq!(r.e.calls("record.storage").len(), 2, "the storage was read again after it");
 }
 
+// The bar's actions on a take that is not the first, with only what the FANTOM's panel can send (#856).
+#[test]
+fn the_panel_alone_renames_deletes_and_exports_any_take() {
+    for action in ["Rename", "Delete", "Export"] {
+        let mut r = Rig::on(&format!("recorder-panel-{action}"), Some("fantom-07"));
+        let ui = r.ui();
+        let drive = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("oscairn-recorder-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&drive).unwrap();
+        r.e.drives = vec![drive.display().to_string()];
+        shell::recorder_start_dir(drive.clone());
+        let mut keys = super::panel_keys::Keys::new(|totals| {
+            r.f.navigation(totals);
+            r.serve();
+        });
+        keys.open(&ui, "Recordings");
+        keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Rehearsal"));
+        assert_ne!(labels(&ui)[0], "Rehearsal");
+        keys.action(&ui, action);
+        match action {
+            "Rename" => assert_eq!(ui.global::<KeyboardState>().get_title().as_str(), "Rename Rehearsal"),
+            "Delete" => {
+                keys.dial(1, || ui.global::<NoticeState>().get_cursor() == 0);
+                keys.press("enter");
+                drop(keys);
+                assert_eq!(r.e.calls("record.delete"), [json!({"take": 2})]);
+            }
+            _ => {
+                keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Choose this folder"));
+                keys.press("enter");
+                drop(keys);
+                assert_eq!(r.e.calls("record.export"), [json!({"take": 2, "folder": drive.display().to_string()})]);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&drive);
+    }
+}
+
 // Export: the file chooser picks a folder (a drive's), the engine copies the take there; a refusal is the line.
 #[test]
 fn export_a_take_to_a_folder() {

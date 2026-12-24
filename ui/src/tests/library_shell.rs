@@ -332,6 +332,30 @@ fn a_package_is_chosen_installed_and_canceled_by_the_dial() {
     assert!(bar().iter().all(|a| a.0 != "Cancel install"), "gone with the install: {:?}", bar());
 }
 
+// The options of a Performance and of a tag that are not the first, with only what the FANTOM's panel can send (#856).
+#[test]
+fn the_panel_alone_opens_the_options_of_any_row() {
+    let mut s = Shelf::new("library-panel");
+    let ui = s.ui();
+    let mut keys = super::panel_keys::Keys::new(|totals| {
+        s.f.navigation(totals);
+        s.serve();
+    });
+    keys.open(&ui, "Library");
+    keys.dial(1, || rows(&ui).iter().any(|r| r.cursor && r.label == "Glass Choir"));
+    assert_ne!(labels(&ui)[0], "Glass Choir");
+    keys.action(&ui, "Options");
+    let menu = ui.global::<crate::MenuState>();
+    assert!(menu.get_open());
+    assert_eq!(menu.get_title(), "Glass Choir");
+    keys.press("exit");
+    // E1 is the sidebar's.
+    let side = ui.global::<crate::LibraryState>();
+    keys.turn("screen:1", 1, || side.get_side_rows().iter().any(|r| r.cursor && r.label == "warm"));
+    keys.action(&ui, "Options");
+    assert_eq!(menu.get_title(), "warm");
+}
+
 // The setlist chooser imports through the Library's one flow (RFC 0006), by the dial and buttons alone: the file, then
 // what to bring in. Closed with nothing installed, at either page, it is the Setlist app again; after an install the
 // Library says what came of it and Back is the Setlist app.

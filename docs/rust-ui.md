@@ -164,7 +164,8 @@ area, directly left of the meters, in the cursor's same order (after the title);
 Without touch: Back is the bar's first cursor stop and the open apps the second, and Cancel (Escape; a device's back button, `cancel` in its panel
 map, which the engine counts in `controllers`' `navigation`) is Back in one step from anywhere on a screen, whatever the
 screen's cursor or a value being changed is doing; a menu, a keyboard or a dropdown over the screen takes the Cancel
-first. Back goes one step up the path: out of a screen to the one it was opened from, up a level of the chain or the
+first. The bar is entered with the list's cursor left on its row, for the actions on that row, by the third pane's control
+(the FANTOM's CURSOR LEFT, at the last stop, and RIGHT, at the first) or Tab; moving up out of the top of a list enters it too. Back goes one step up the path: out of a screen to the one it was opened from, up a level of the chain or the
 sound chooser, closing the Part's list of devices. Each screen has the old header row's height (a touch target and a gap)
 for its content.
 

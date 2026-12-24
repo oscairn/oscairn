@@ -77,6 +77,8 @@ fn an_open_app_is_a_tile_reached_and_left_by_the_panel() {
     s.panel(json!({"move": 2, "confirm": 1, "cancel": 0}));
     assert_eq!([s.heard(), s.heard(), s.heard()], [json!({"key": "down"}), json!({"key": "down"}), json!({"key": "ok"})]);
     assert!(s.tiles().iter().all(|(_, cursor)| !cursor));
+    s.panel(json!({"move": 2, "move:2": -1, "confirm": 1, "cancel": 0}));
+    assert_eq!(s.heard(), json!({"key": "left"}));
     // EXIT comes back, and the panel is the UI's again.
     s.panel(json!({"move": 2, "confirm": 1, "cancel": 1}));
     assert_eq!(s.heard(), json!({"front": 0}));

@@ -1733,7 +1733,7 @@ load only what every image carries and need no newer glibc or libstdc++ than the
 `oscairn-sign plugin-package` refuses a build that breaks any of these, reading each ELF file
 itself (no `readelf`); `oscairn-sign verify` lists each problem as an `outside` line, which the
 package repository's checks refuse, and `oscairn-plugin-check` reports it. The libraries and
-the newest versions are in `core/control/src/libraries.cpp`, tested by `control-libraries`;
+the newest versions are in `core/package/rust/src/libraries.rs`, tested by `package-rust`;
 raise the versions with the image's Buildroot, never ahead of it.
 
 ## The Rust SDK
@@ -1792,12 +1792,12 @@ ready-made note handling. A host extension without a method is reached through `
 
 Copy the reference plugins' tests in `core/engine/tests/` and `plugins/`: deterministic
 offline rendering with `oscairn-render`, rendering that never allocates, state round trips,
-and the same tests with the plugin in a worker process (the `*-workers` tests). Run them
+and the same tests with the plugin in a worker process (`control-rust-in-workers`). Run them
 under AddressSanitizer and ThreadSanitizer. Two checks run on a plugin as built, without
 writing tests:
 
 - `oscairn-plugin-check PLUGIN ID synth|effect [--param ID=VALUE] [--state FILE] [--asset NAME=FILE]` (built as
-  `build/core/control/oscairn-plugin-check`): the path a musician's sound takes. The plugin
+  `build/control-cargo/release/oscairn-plugin-check`): the path a musician's sound takes. The plugin
   plays in a part, is saved to the library and opened again with every parameter as saved, is
   exported in an archive with its build, and is installed on a fresh device, where it opens
   from the plugin store and plays the same. `--juce-state NAME=VALUE` sets an attribute in a

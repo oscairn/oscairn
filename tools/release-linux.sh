@@ -78,7 +78,7 @@ https://github.com/oscairn/oscairn/tree/$commit
 EOF
 
 # The packages that come with the release (RFC 0031, docs/releasing.md), beside the programs where the
-# engine looks (hosts/audio/PreinstalledFolder.h): the official repository's signed root and index, and
+# engine looks (hosts/audio/rust/src/preinstalled_folder.rs): the official repository's signed root and index, and
 # the archives tools/preinstalled.txt lists, each checked here and again by the engine when it installs
 # them at its first start; their licenses beside the others.
 python3 -I "$here/preinstall-fetch.py" --oscairn-sign "$build/package-cargo/release/oscairn-sign" --platform linux-$arch \

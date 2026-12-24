@@ -1,15 +1,11 @@
 # CLAP host
 
-Oscairn's CLAP host is Rust (`rust/`, one crate in the engine core's workspace, `core/Cargo.toml`). Its C++ API keeps
-the `kick::clap` namespace and the `kick-clap-*` tool names from the KICK host imported with its history: the types and
-limits in [`kick_clap/Host.h`](../plugin-host/include/kick_clap/Host.h) and discovery in
-[`kick_clap/Discovery.h`](../plugin-host/include/kick_clap/Discovery.h), both in `core/plugin-host`, over the C interface
-[`clap_host.h`](../plugin-host/src/clap_host.h). The C++ host it replaced (`src/Host.cpp`) is deleted;
-what it did with the test fixtures is kept in `tests/vectors`, which `clap-host-rust-replay` holds the Rust host to. The
-host's own windows for plugins' editors are Rust too (`rust/src/window.rs`: Cocoa on macOS through the Objective-C
-runtime, X11 on Linux through libxcb opened at run time, Win32 on Windows); the C++ left here is the test fixtures. It has no device or JUCE dependency.
-The [shared PluginHost](../plugin-host/include/oscairn/plugin_host.h) and graph build on it;
-new plugin authors should start with the [developer guide](../../docs/developer-guide.md).
+Oscairn's CLAP host is Rust (`rust/`, one crate in the engine core's workspace, `core/Cargo.toml`). The `kick-clap-*` tool
+names are from the KICK host imported with its history. The C++ host it replaced is deleted; what it did with the test
+fixtures is kept in `tests/vectors`, which `clap-host-vectors-rust` holds the Rust host to. The host's own windows for
+plugins' editors are in `rust/src/window.rs` (Cocoa on macOS through the Objective-C runtime, X11 on Linux through libxcb opened
+at run time, Win32 on Windows); the C++ left here is the test fixtures. It has no device or JUCE dependency. The engine core's
+graph (`core/engine/rust`) builds on it; new plugin authors should start with the [developer guide](../../docs/developer-guide.md).
 The vendored CLAP SDK revision is in `third_party/clap/upstream.json`.
 
 ## Build and use
@@ -140,15 +136,15 @@ fault can terminate the engine. Error statuses and nonfinite audio fault/silence
 
 ## Verification
 
-The host's CTest targets (`kick-clap-host`, `clap-host-rust-replay`, the crate's own in `engine-core-cargo`) use shared-library fixtures for lifecycle/thread checks,
+The host's CTest targets (`clap-host-fixtures-rust`, `clap-host-vectors-rust`, `clap-host-window-rust`, `plugin-host-discovery-rust`, the crate's own in `engine-core-cargo`) use shared-library fixtures for lifecycle/thread checks,
 native/MIDI note conversion, sample offsets, ports, parameters, state, idle sleep/wake,
 concurrent rendering, overflow recovery, and plugin failures. Scanner fixtures deliberately
 crash/hang in child processes. Oscairn's separate engine tests exercise graph ownership,
 channel routing and native/pooled sound switching above the raw adapter.
 
-Enable `-DKICK_CLAP_SANITIZE=ON` for ASan/UBSan on the core, consumers and fixture modules.
 The [CI workflow](../../.github/workflows/ci.yml) runs the Oscairn suite on Linux and
-macOS, plus Linux ThreadSanitizer. Production LV2 probes are documented separately in
+macOS, plus the engine core and control layer under ThreadSanitizer and AddressSanitizer on Linux
+(`-DOSCAIRN_RUST_SANITIZER=thread` or `address`). Production LV2 probes are documented separately in
 [their test guide](../lv2-host/tests/production/README.md).
 
 Hardware boot, round-trip latency, xruns and sustained plugin performance must be measured

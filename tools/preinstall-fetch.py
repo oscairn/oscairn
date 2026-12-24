@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 OFFICIAL = 'https://packages.oscairn.org'
-OFFICIAL_KEY = '6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841'  # official in core/control/src/packages.cpp
+OFFICIAL_KEY = '6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841'  # official in core/package/rust/src/signing.rs
 REPOSITORY, ROOT_KEY = OFFICIAL, OFFICIAL_KEY
 
 

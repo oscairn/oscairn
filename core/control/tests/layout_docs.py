@@ -6,7 +6,7 @@ The elements table in the document names every element the schema's enum has, so
 one and not the other fails here. A layout using a stepper and a range validates; a stepper without a
 parameter and a range without its high end do not. What the schema cannot know -- that a range's ends
 are of one kind, or that a stepper's parameter is a whole number -- is the check's job
-(core/control/src/layout.cpp, tested by layout_check.cpp)."""
+(core/layout/rust, tested by core/control/rust/tests/layout_check.rs)."""
 import json
 import os
 import re

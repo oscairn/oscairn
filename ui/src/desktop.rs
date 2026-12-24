@@ -13,7 +13,7 @@
 //!
 //! Windows (RFC 0041): the runtime folder is %LOCALAPPDATA%\Oscairn\run, made with a DACL for the user and SYSTEM; the
 //! socket is Winsock's AF_UNIX; the lock is LockFileEx (std's `try_lock`, flock elsewhere); and with no signals, a process
-//! is asked to stop through its event `Local\oscairn-stop-PID` (hosts/engine/main.cpp makes the engine's).
+//! is asked to stop through its event `Local\oscairn-stop-PID` (hosts/engine/rust/src/main.rs makes the engine's).
 
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The engine's options this program passes on from its own command line (hosts/audio/AudioConfiguration.h's, and `--plugins`),
+/// The engine's options this program passes on from its own command line (hosts/engine/rust/src/options.rs's, and `--plugins`),
 /// each with a value; and the flags it takes.
 const VALUED: [&str; 16] = [
     "--plugins", "--audio-inputs", "--audio-outputs", "--input-device", "--output-device", "--buffer-frames", "--device-channels", "--sample-rate",
@@ -179,7 +179,7 @@ fn private_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Made with a DACL for the user and SYSTEM, as the engine's own private folders (core/control/src/local_transport.cpp).
+/// Made with a DACL for the user and SYSTEM, as the engine's own private folders (core/control/rust/src/local_transport.rs).
 /// shortcut: a folder already there is not checked here; the engine refuses one that is not private, so it ends and is
 /// given up with the reason in its log. Check it here (GetNamedSecurityInfoW) if that message proves too far away.
 #[cfg(windows)]
@@ -367,7 +367,7 @@ pub mod windows {
         text.encode_wide().chain(Some(0)).collect()
     }
 
-    /// The name hosts/engine/main.cpp gives its stop event.
+    /// The name hosts/engine/rust/src/main.rs gives its stop event.
     fn stop_name(pid: u32) -> Vec<u16> {
         wide(format!("Local\\oscairn-stop-{pid}").as_ref())
     }

@@ -358,7 +358,7 @@ record whose `source` or `license` is not the archive's.
 
 Specified 2026-11-11 ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-repository-hint)).
 **Not built:** no reader takes it yet. Today's archive reader looks up only the manifest fields it
-knows and passes over others (`core/control/src/package.cpp`), so an archive carrying it installs,
+knows and passes over others (`core/package/rust/src/manifest.rs`), so an archive carrying it installs,
 and nothing reads it.
 
 `pluginRepositories` names, for each plugin the archive's items use, the package repository it is
@@ -406,7 +406,7 @@ A converter writing libraries that use published, signed packages:
 - Copy `key` from the repository's own `repository.json` (`rootKey`) after checking it against the
   key the repository's owner publishes, or from `packages.repositories` on a device that uses it.
 - Do **not** write it in `performance.json` or `sound.json` yet. Those readers refuse a field they
-  do not know (`fields()` in `core/control/src/performance.cpp`), so a version 13 Performance or
+  do not know (`core/control/rust/src/session/performance.rs`), so a version 13 Performance or
   version 8 Sound carrying it does not open. It goes there from Performance version 14 and Sound
   version 9, when built.
 - Do not write an `http://` address, a folder path, a mirror or blob base instead of the
@@ -798,11 +798,10 @@ part must be there. The first break refuses the package, and nothing staged is k
 Not yet read by the Rust reader: each item type's own rules (the item's document in its folder, item
 signatures over the content hash, setlists naming the Performances they hold, declared item types) and
 the rule that a required library names no item only an optional one holds. The installer checks them on
-each staged library part (`libraryPart` and `stageParts` in `core/control/src/package4.cpp`) until they
+each staged library part (`core/control/rust/src/session/packages_install.rs`) until they
 come with the item types' port (RFC 0049 step 2).
 
-**Installing.** The installer (`Session::installParts`, `core/control/src/performance.cpp`) reaches the
-reader through one C call into the engine's Rust library (`core/engine/rust/src/package.rs`), from a
+**Installing.** The installer (`core/control/rust/src/session/packages_install.rs`) calls the reader for a
 file (`library.install`) or a repository whose index is version 2 (`packages.install`), and installs
 each part by its kind's rule: an `assets` part as an asset library (shared, the first signer's, never
 downgraded), the build parts into the plugin store with the licenses part beside them, each `library`

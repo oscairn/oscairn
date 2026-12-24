@@ -237,7 +237,7 @@ What is in place:
 - **Control** (`core/control`): a session owns the graph, transport, library and packages, and
   clients drive it over JSON-RPC on a local socket, with parameter coalescing, ordered gestures and
   notifications ([control protocol](docs/control-protocol.md)). The UI is such a client; the engine is a
-  process of its own (`oscairn-engine`). The layer is moving from C++ to Rust
+  process of its own (`oscairn-engine`). The layer is Rust
   ([RFC 0049](docs/rfcs/0049-control-layer-in-rust.md)).
 - **UI** (`ui`): Oscairn's own screens, in Rust with Slint, sharing one
   [design language](docs/design-language.md) and installable themes (data plus their own fonts).

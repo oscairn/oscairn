@@ -39,7 +39,7 @@ jobs:
     # A change that touches only Markdown, notes/, .trail/ or docs/images/ cannot change what a build or a test
     # does (tools/ci-skippable.sh says which paths): the build jobs are skipped, and "CI result" at the end still
     # passes, so it is the one check a branch rule can require. The ui-rust job runs when ui/, the profiles and
-    # themes it embeds, or the workflows change, and not for a change to the C++ alone.
+    # themes it embeds, or the workflows change, and not otherwise.
     runs-on: ubuntu-24.04
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -112,7 +112,7 @@ jobs:
 
       - name: Install Ninja (Linux)
         if: runner.os == 'Linux'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ccache ninja-build liblilv-dev lv2-dev lv2-examples libsndfile1-dev libsamplerate0-dev x42-plugins samplv1-lv2 python3-jsonschema
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ccache ninja-build liblilv-dev lv2-dev lv2-examples libsndfile1-dev libsamplerate0-dev x42-plugins python3-jsonschema
 
       - name: Check out pinned upstream LV2 examples (Linux)
         if: runner.os == 'Linux'
@@ -186,7 +186,7 @@ jobs:
 
       - name: Install the test tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y liblilv-dev lv2-dev lv2-examples libsndfile1-dev libsamplerate0-dev x42-plugins samplv1-lv2 python3-jsonschema
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y liblilv-dev lv2-dev lv2-examples libsndfile1-dev libsamplerate0-dev x42-plugins python3-jsonschema
 
       - name: Check out pinned upstream LV2 examples (Linux)
         if: runner.os == 'Linux'
@@ -227,7 +227,7 @@ jobs:
       - name: Clippy (core Rust workspace)
         if: runner.os == 'Linux' && matrix.shard == 0
         working-directory: core
-        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -p oscairn-factory-reset -- -D warnings
+        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -p oscairn-factory-reset -p oscairn-plugin-scan -- -D warnings
 
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
@@ -236,7 +236,7 @@ jobs:
       - name: Test the plugin workers as root
         if: runner.os == 'Linux' && matrix.shard == 0
         run: |
-          sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME ctest --test-dir build -R '^(worker|control-rust)-unprivileged$' --no-tests=error --output-on-failure
+          sudo --preserve-env=PATH,HOME,CARGO_HOME,RUSTUP_HOME ctest --test-dir build -R '^control-rust-unprivileged$' --no-tests=error --output-on-failure
           sudo chown -R "$(id -u):$(id -g)" build
 
       - name: Check core/clap-ext against its pinned oscairn-clap commit
@@ -272,19 +272,11 @@ jobs:
         if: matrix.shard == 0
         run: |
           python3 core/lv2-host/tests/production/build_mod_mda.py upstream-mod-mda build/production-lv2 --mod-data upstream-mod-data
-          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --prepared-probe build/core/oscairn-prepared-instances-test --renderer build/hosts/oscairn-render --sequencer build/test-plugins/oscairn-test-sequencer.clap
+          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --renderer build/hosts/oscairn-render --sequencer build/test-plugins/oscairn-test-sequencer.clap
 
       - name: Test production x42 EQ with larger Atom buffers (Linux)
         if: runner.os == 'Linux' && matrix.shard == 0
         run: python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/x42-production-results --system-root /usr/lib/lv2 --only x42-fil4-stereo
-
-      - name: Test production sampler patch and portable state (Linux)
-        if: runner.os == 'Linux' && matrix.shard == 0
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          dpkg-query -W samplv1-lv2
-          build/core/lv2-host/tests/oscairn-lv2-sampler-state-test /usr/lib/lv2/samplv1.lv2
 
       - name: Upload production test measurements
         if: always() && matrix.shard == 0
@@ -404,107 +396,10 @@ jobs:
           test -x "$OSCAIRN_SIGN"
           OSCAIRN_ENGINE="$OSCAIRN_ENGINE" OSCAIRN_SIGN="$OSCAIRN_SIGN" cargo test --locked apps
 
-  thread-sanitizer-build:
-    name: thread-sanitizer build
-    needs: changes
-    if: needs.changes.outputs.build == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ccache ninja-build liblilv-dev lv2-dev libsndfile1-dev libsamplerate0-dev
-      - name: Check out pinned upstream sampler
-        uses: actions/checkout@v4
-        with:
-          repository: lv2/lv2
-          ref: 0bcde338db1c63bbc503b4d1f6d7b55ed43154af
-          path: upstream-lv2
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-
-      - name: Restore the build caches
-        uses: ./.github/actions/cache-build
-        with:
-          phase: restore
-          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
-          name: ci-thread-sanitizer
-          variant: debug-tsan
-          ccache-size: 500M
-
-      - name: Configure
-        run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          -DOSCAIRN_LV2=ON
-          -DOSCAIRN_LV2_SOURCE_DIR="${{ github.workspace }}/upstream-lv2"
-          -DCMAKE_CXX_FLAGS="-fsanitize=thread -g"
-          -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
-          -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
-          -DCMAKE_MODULE_LINKER_FLAGS=-fsanitize=thread
-      - name: Build
-        run: cmake --build build
-
-      - name: Save the build caches
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/cache-build
-        with:
-          phase: save
-          enabled: ${{ github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off' }}
-          name: ci-thread-sanitizer
-          variant: debug-tsan
-
-      - name: Hand the build to the test jobs
-        uses: ./.github/actions/tree-handoff
-        with:
-          phase: pack
-          name: thread-sanitizer
-          dir: build
-
-  thread-sanitizer:
-    # The tests are nearly all of the job's time: ten shards, each alone on its own runner, on the one build above.
-    name: thread-sanitizer (shard ${{ matrix.shard }} of 10)
-    needs: thread-sanitizer-build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the test tools
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y liblilv-dev lv2-dev libsndfile1-dev libsamplerate0-dev
-      - name: Check out pinned upstream sampler
-        uses: actions/checkout@v4
-        with:
-          repository: lv2/lv2
-          ref: 0bcde338db1c63bbc503b4d1f6d7b55ed43154af
-          path: upstream-lv2
-      - name: Install Rust 1.95.0 (samplepack's pinned release)
-        run: tools/install-rust.sh
-
-      - name: Take the build from the build job
-        uses: ./.github/actions/tree-handoff
-        with:
-          phase: unpack
-          name: thread-sanitizer
-          dir: build
-
-      - name: Fetch the core workspace's crates
-        # The tests run cargo offline (engine-core-cargo, engine-core-bench, package-rust), and cargo resolves core/Cargo.lock's
-        # crates.io crates for every member; the build job fetched them on its own runner.
-        working-directory: core/engine/rust
-        run: cargo fetch --locked
-
-      - name: Test
-        # The scanner tests deliberately crash and hang plugins in child processes.
-        run: tools/ci-ctest-shard.sh build 10 ${{ matrix.shard }} "scanner|benchmark-cli" tools/ci-costs/tsan.txt
-
   rust-sanitizer:
     # The Rust control layer and engine core under ThreadSanitizer and AddressSanitizer (#23), std instrumented with them
     # (OSCAIRN_RUST_SANITIZER, core/CMakeLists.txt): their cargo tests, with the plugin worker they start, and the replay driver
-    # against the C++'s recorded answers. The C++ (test plugins, the scan helper) is a normal build: the thread-sanitizer jobs
-    # above cover the C++, until RFC 0049 step 5 deletes the C++ control layer.
+    # against the C++'s recorded answers. The C++ (test plugins) is a normal build.
     name: rust sanitizer (${{ matrix.sanitizer }})
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -583,17 +478,12 @@ jobs:
         run: tools/release-daw-plugins.sh build-formats build-formats/daw-plugins
 
   windows:
-    # RFC 0041 (#257): what builds with MSVC so far, then its tests. The Rust CLAP host (LoadLibraryExW), the plugin host and
-    # the engine build, with their in-process tests, the engine core's (engine-core-cargo among them) and the CLAP host's
-    # (kick-clap-host: isolated scans, plugin windows embedded by HWND). The plugin worker and the scan helper build and
-    # run (Job Objects, page-file mappings, events), with their own tests and the control tests that time the worker. The
-    # control library, its JSON layer and the control socket (LocalServer and LocalClient over Winsock's AF_UNIX) build
-    # too, with their tests. The desktop app (OSCAIRN_STANDALONE, OSCAIRN_ENGINE, OSCAIRN_UI):
-    # oscairn-ui (Slint on winit) starts and supervises oscairn-engine, which loads the audio device library (cpal's WASAPI,
-    # midir's WinMM); the UI's headless tests and desktop-rust-ui (the app on --audio null) run, and the app's folder is kept
-    # as a zip, unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the other tests that use the
-    # worker or POSIX processes, hosts/' POSIX tests, the CLAP tools, devices/); OSCAIRN_LV2 stays at its
-    # default, off. Each port moves a part out of OSCAIRN_POSIX_HOST; the list only shrinks.
+    # RFC 0041 (#257): the engine, the plugin worker, the scan helper and the desktop app (OSCAIRN_STANDALONE, OSCAIRN_ENGINE,
+    # OSCAIRN_UI) on MSVC, with the tests that run there: the engine core's (engine-core-cargo), the control layer's
+    # (control-rust), the UI's headless ones and desktop-rust-ui (the app on --audio null). The app's folder is kept as a zip,
+    # unsigned. Not ported yet, and switched off here: OSCAIRN_POSIX_HOST (the tests that use POSIX processes, hosts/' POSIX
+    # tests, the CLAP tools, devices/); OSCAIRN_LV2 stays at its default, off. Each port moves a part out of
+    # OSCAIRN_POSIX_HOST; the list only shrinks.
     name: windows (MSVC, partial)
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -661,15 +551,18 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target oscairn-clap-host-rust-test kick-clap-fixture-normal
+          cmake --build build --target oscairn-recording-fixture oscairn-voice-fixture kick-clap-fixture-normal
+      - name: Fetch the core workspace's crates # the test runs cargo offline
+        working-directory: core/engine/rust
+        run: cargo fetch --locked
       - name: Test
-        run: ctest --test-dir build --output-on-failure -R '^clap-host-rust'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^clap-host-vectors-rust$'
 
   worker-replay:
     # #23 stage 2: the plugin worker against the deleted C++ worker's recorded vectors (core/engine/tests/worker-vectors,
     # worker-vectors), with the worker host's transcript recorder built in (OSCAIRN_WORKER_TRANSCRIPT): the worker tests record,
     # and worker-vectors-record makes new vectors from them, kept as the artifact worker-vectors-<os> (for a reviewed change
-    # of behavior). Windows builds what the windows job does of the plugin host (OSCAIRN_POSIX_HOST off).
+    # of behavior). Windows replays the vectors alone: the tests that record are for POSIX.
     name: worker vectors (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.build == 'true'
@@ -704,18 +597,12 @@ jobs:
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF -DOSCAIRN_WORKER_TRANSCRIPT=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_POSIX_HOST=OFF
           cmake --build build
-      # macOS: only what this job is for (the vectors and the recorded tests they need), one at a time. Three at a time on
-      # the runner's three cores, the CPU-timing tests (control-residents-workers, control-estimates, voice-budget-workers,
-      # a switch test's timeout) failed by turns, the first and the last with the C++ worker host too; alone on a macos-15
-      # runner none failed in 50 runs with either host (#543). build-and-test runs them all on macOS one at a time.
+      # The vectors and the recorded tests they need (CTest's fixtures), one at a time: the CPU-timing tests fail by turns when
+      # three share the macOS runner's three cores (#543). build-and-test runs everything else.
       - name: Test
-        if: runner.os != 'macOS'
-        run: ctest --test-dir build --output-on-failure -j3 -R 'worker|workers|hosts|replay|plugin-groups|reset-notes|sample-rate|sysex|free-beat|harmony|guard|voice'
-      - name: Test (macOS)
-        if: runner.os == 'macOS'
-        run: ctest --test-dir build --output-on-failure -R '^worker-vectors'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^worker-vectors'
       - name: Keep the recorded worker vectors
         if: always()
         uses: actions/upload-artifact@v4
@@ -727,10 +614,8 @@ jobs:
       # (core/engine/tests/worker-host-vectors, tools/worker-host-vectors.sh): each recorded test run alone, its transcripts
       # held to the C++ host's.
       - name: Hold the worker host to the C++ host's vectors
-        shell: bash
-        run: |
-          [ "$RUNNER_OS" = Windows ] && export PYTHON=python
-          tools/worker-host-vectors.sh check build worker-host-check
+        if: runner.os != 'Windows'
+        run: tools/worker-host-vectors.sh check build worker-host-check
       - name: Keep the checked transcripts
         if: failure()
         uses: actions/upload-artifact@v4
@@ -740,17 +625,10 @@ jobs:
           if-no-files-found: ignore
 
   control-rust:
-    # RFC 0049 step 4: the engine and its tests (elsewhere only Windows runs any) on the Rust control layer: its link (its
-    # Rust staticlib before the engine core's, one engine core), the engine's tests on the Rust Session, engine-midi-rust and engine-rust-session among
-    # them, the Rust engine shell's own (audio-rust), and the control replay. And the same built on the C++ one
-    # (OSCAIRN_CONTROL=cpp), the way back until step 5 deletes it, with the DAW plugin's C++ shell. Linux only.
-    name: control layer in ${{ matrix.control }} (ubuntu-24.04)
+    # The engine and its tests (elsewhere only Windows runs any), the control replay and the DAW plugin's tests. Linux only.
+    name: engine and control layer (ubuntu-24.04)
     needs: changes
     if: needs.changes.outputs.build == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        control: [rust, cpp]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -760,17 +638,14 @@ jobs:
         run: tools/install-rust.sh
       - name: Build
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_CONTROL=${{ matrix.control }} -DOSCAIRN_ENGINE=ON
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_ENGINE=ON
           cmake --build build
       - name: Clippy (the Rust engine shell and its audio host, with the devices the core workspace's step leaves out)
-        if: matrix.control == 'rust'
         run: |
           cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path core/Cargo.toml -p oscairn-engine-host --features roland-fantom0 -- -D warnings
           cargo +1.95.0 clippy --locked --no-deps --all-targets --manifest-path hosts/audio/rust/Cargo.toml --features roland-fantom0 -- -D warnings
       - name: Test
-        # engine-midi and engine-midi-rust open ports through the ALSA sequencer, which a hosted runner lacks (no snd-seq
-        # module for its kernel); they run on macOS (CoreMIDI) and on the device.
-        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|plugin-clap)' -E '^engine-midi(-rust)?$'
+        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|plugin-clap)'
       - name: Trust a test authority
         # With it, the next step checks that a good certificate is accepted, and one expired or for another name refused (RFC 0039).
         run: |
@@ -780,15 +655,15 @@ jobs:
           sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/oscairn-test.crt && sudo update-ca-certificates
           echo "OSCAIRN_TEST_CA=$ca" >> "$GITHUB_ENV"
       - name: Test fetching over HTTPS
-        # No other job builds hosts/audio on Linux with its tests: the web transports, C++ and Rust.
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(control-repository-web|audio-rust)$'
+        # No other job builds hosts/audio on Linux with its tests: the web transport.
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^audio-rust$'
 
   result:
     # Passes when every job above passed or was skipped for a change that cannot matter to it; fails if one failed,
     # was cancelled or never ran for another reason. The one name a branch rule requires.
     name: CI result
     if: always()
-    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, thread-sanitizer-build, thread-sanitizer, rust-sanitizer, clap-host-replay-arm, worker-replay, control-rust]
+    needs: [changes, choose-macos-runner, ui-rust, build, build-and-test, windows, standalone-launch, daw-formats, rust-sanitizer, clap-host-replay-arm, worker-replay, control-rust]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job passed or was skipped
@@ -799,5 +674,5 @@ jobs:
           echo "$NEEDS" | grep '"result"'
           if echo "$NEEDS" | grep -q '"result": "\(failure\|cancelled\)"'; then echo "a job failed or was cancelled" >&2; exit 1; fi
           # skipped is right only for a change that skips the builds
-          # (ui-rust is skipped for a change to the C++ alone, whatever else)
+          # (ui-rust is skipped whenever nothing of its own changed)
           if [ "$BUILD" = true ] && echo "$NEEDS" | jq -e 'del(.["ui-rust"]) | [.[].result] | index("skipped")' > /dev/null; then echo "a job was skipped though the change builds" >&2; exit 1; fi

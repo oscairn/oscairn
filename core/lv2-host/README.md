@@ -135,10 +135,10 @@ and notifications have their own bounded queues, described below.
 
 ## Worker and offline rendering
 
-The [Worker implementation](Worker.cpp) adapts David Robillard's Jalv Worker design
+The [Worker implementation](rust/src/worker.rs) adapts David Robillard's Jalv Worker design
 under the ISC license. [Provenance](third_party/jalv/upstream.json) records the exact
 revision, upstream/local files and changes; [credits](../../CREDITS.md) name the authors.
-It uses C++ threads/semaphores and complete-packet SPSC queues instead of adding Zix.
+It uses a standard thread, a semaphore and complete-packet SPSC queues instead of adding Zix.
 
 Live processing enqueues copied work requests and wakes one background thread per
 Worker-capable instance. Plugin `work()` calls are serialized. Responses are delivered
@@ -270,52 +270,22 @@ x42 stereo EQ's initial Atom-buffer incompatibility and successful retest after 
 configurable sizing. CI repeats the six pinned MOD plugins on Linux and macOS and the
 packaged x42 stereo EQ on Linux; other packaged-plugin tests are opt-in.
 
-`lv2-host` uses a real native bundle with Turtle metadata, an instrument/effect, an atom
-MIDI echo, transport telemetry and intentionally malformed output. It checks exact-sample
+`lv2-host-rust` and `core/control/rust/tests/lv2.rs` (in `control-rust`) use a real native bundle with Turtle metadata, an instrument/effect, an atom
+MIDI echo, transport telemetry and intentionally malformed output. They check exact-sample
 notes/pressure/control edits, mixed CLAP/LV2 routing in both directions, parameter locks
 with 37- and 512-sample blocks, queue overflow, unsupported features/ports, the JSON
-control API, and concurrent control/render operation. Rendering runs under the existing
-allocation guard. The fixture exercises a bundle path containing a space.
+control API, and concurrent control/render operation. The bundle's path contains a space.
 
-`lv2-worker` checks copied/zero/maximum-sized messages, request and response saturation,
-callback errors, serialized background work, reentrant follow-up scheduling, response
-thread identity and draining shutdown. The host fixture verifies feature negotiation,
-live response application, sample-exact offline work, end-run calls across split blocks
-and block-size-independent offline graphs. Worker queue operations and live response
-delivery run under the allocation guard.
-
-The host tests also exercise unequal large buffers, alignment, actual per-port output
-capacity, the instance `sequenceSize` option, required-before-optional budgeting,
-configurable defaults/caps, malformed/overflowing metadata, and input/output bounds.
-A large opaque notification followed by MIDI verifies parsing beyond the old 16 KiB
-limit; malformed large output triggers the existing release/error policy. Rendering
-these cases runs under the allocation guard and Linux ASan/UBSan.
+The Worker's queues, the state bridge (`lv2-host-state-bridge-rust`), the URID map (`lv2-host-urids-rust`), port and buffer
+sizes and hostile messages are held to what the C++ host they replaced answered (`rust/tests/recorded`), and
+`plugin-clap-lv2` plays the fixture in the DAW plugin. CI enables LV2 on Linux and macOS. CLAP-only builds remain supported.
 
 For independent upstream examples, install `lv2-examples` and configure with
-`-DOSCAIRN_LV2_EXAMPLE_DIR=/usr/lib/lv2`. Additional tests check eg-amp at unity and eg-fifths
-with byte-identical 37/512-sample renders. CI enables LV2 on Linux and macOS and includes
-Linux ThreadSanitizer. CLAP-only builds remain supported.
-
-For an independent Worker implementation, configure
-`-DOSCAIRN_LV2_SOURCE_DIR=/path/to/lv2-source` with libsndfile and libsamplerate development
-packages installed. Linux CI checks out LV2 v1.18.10 at
-`0bcde338db1c63bbc503b4d1f6d7b55ed43154af` and compiles its unmodified eg-sampler.
-`lv2-worker-upstream` uses a direct plugin ABI harness with Oscairn's actual Worker,
-loads/replaces WAV samples through patch events, checks exact-sample offline output
-across 37/512 blocks and repeats, and tests live loading and pending-work shutdown.
-`plugin-state` additionally loads the unmodified sampler through the normal adapter:
-default state, patch sample replacement, relocation after deleting the original sample,
-shared CLAP state, live Worker/render exclusion, and two independent instances where
-preparing the incoming sound leaves the outgoing sample playing. This is not an automatic
-sound-switching test. No upstream sampler source is vendored.
-
-`lv2-state-contract` tests bundle presets, symbol-addressed controls, queued edits,
-save/restore failures and recovery, plugin identity, bounded property queues, typed
-values, Set/Put notifications and malformed nested atoms/strings. Worker tests include
-repeated quiesce/resume with synchronous follow-up work. These paths run under the live
-allocation guard and sanitizers. The optional production `oscairn-lv2-sampler-state-test`
-checks samplv1 sample loading, Get/Set notifications, audio, queued control state and
-relocation with owned assets; Linux CI runs it with Qt's offscreen backend.
+`-DOSCAIRN_LV2_EXAMPLE_DIR=/usr/lib/lv2`: the renderer's tests play eg-amp and eg-fifths. With
+`-DOSCAIRN_LV2_SOURCE_DIR=/path/to/lv2-source` and the libsndfile and libsamplerate development packages, the unmodified
+eg-sampler is built and `core/control/rust/tests/sound_assets.rs` plays it. The C++ host's direct Worker harness for it and
+its check of samplv1's sample state went with that host and have no Rust counterpart;
+[the production tests](tests/production/README.md) record their last results.
 
 The [prior-art audit](AUDIT.md) records the pinned Jalv, MOD mod-host, Carla and Ardour
 comparisons, fixes, remaining gaps and reuse decisions. [Credits](../../CREDITS.md)
@@ -325,9 +295,5 @@ Reference contracts: [LV2 core](https://lv2plug.in/ns/lv2core),
 [Atom](https://lv2plug.in/ns/ext/atom), [URID](https://lv2plug.in/ns/ext/urid),
 [buffer sizes](https://lv2plug.in/ns/ext/buf-size), [time](https://lv2plug.in/ns/ext/time).
 
-Local validation also covers Linux AddressSanitizer/UndefinedBehaviorSanitizer and macOS
-ThreadSanitizer, plus the muted managed-desktop lifecycle test. Native macOS ASan testing
-currently fails in CLAP module global registration/reloading; the existing CLAP graph test
-also reproduces a sanitizer global-registration failure on unchanged `main`. It is not
-counted as passing. No sanitizer suppression was added. The LV2-enabled Buildroot image
+The LV2-enabled Buildroot image
 and audible third-party LV2 testing on hardware remain unverified.

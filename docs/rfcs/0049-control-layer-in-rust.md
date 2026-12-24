@@ -11,23 +11,8 @@ Checked when built and tested; the sections below say how.
 - [x] 1. Graph planning in Rust (#23 stage 3: the rest of `graph.cpp`)
 - [ ] 2. Files, readers and signing in Rust
 - [ ] 3. Transcript recorder, replay harness, and the C++ tests moved onto it (no port)
-- [ ] 4. The Session core in Rust, grown behind `OSCAIRN_CONTROL` and made the default
-
-  `OSCAIRN_CONTROL` defaults to `rust` (2026-12-23): `oscairn-engine` (#23 stage 7's Rust shell on Linux and macOS, `OSCAIRN_ENGINE_SHELL`; the C++ shell on Windows), the DAW plugin in
-  every format and `control-replay` are on the Rust `Session`. `cpp` stays as a way back until step 5, and is still the
-  default in a C++ sanitizer build (`-fsanitize`), whose fixtures the Rust cannot load. The box is ticked when the flip's conditions below hold everywhere. Left:
-  - the FANTOM: the timing below, on the unit, and the owner playing it;
-  - the corpus and tests on Windows with the Rust `Session` in the engine;
-  - `graph.get`'s `audioInputs`, always empty, and an input's own name on its recording (#830).
-
-  The C++-only tests are moved (2026-12-23): what they alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`,
-  `control-rust-timing`, `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`, `devices-*-rust`). The Rust has
-  sanitizer builds of its own (`OSCAIRN_RUST_SANITIZER`, CI's `rust sanitizer` jobs), beside the C++'s.
-
-  What step 5 waits for besides: the C++'s outputs recorded on Windows too (they are on macOS and Linux:
-  `core/test-support/recorded.rs`, `core/control/tests/vectors`); the engine shell's own uses of the C++ (`hosts/audio`,
-  `hosts/common`): the Rust shell has none, and is the default but on Windows, whose stop event and transport it lacks; and the scan
-  helper, `oscairn-plugin-scan`, still a C++ program over the Rust library.
+- [ ] 4. The Session core in Rust, made the default (2026-12-23). The box is ticked when the flip's conditions below hold
+  everywhere. Left: the timing below on the FANTOM, and the owner playing it.
 
   The slices, one PR each, each with its transcripts 0-diff:
   1. A C seam over the Rust `Session` and `LocalServer` (the calls above), and `oscairn-engine` built with
@@ -54,7 +39,13 @@ Checked when built and tested; the sections below say how.
      transcripts for `apps.*` and `engine.*`.
   9. The C++-only tests moved onto transcripts or the harness.
   10. The DAW plugin core in Rust, the FANTOM timing gate, and the flip.
-- [ ] 5. The C++ control layer deleted; its behavior kept as recorded vectors
+- [x] 5. The C++ control layer, engine, plugin hosts and engine shell deleted, with their tests and build options (2026-12-24)
+
+  What the C++-only tests alone checked is a Rust test in the crate it is about, run by CTest (`control-rust`, `control-rust-timing`,
+  `control-rust-in-workers`, `-hosts` and `-chain`, `engine-core-cargo`, `audio-rust`, `engine-shell-rust`, `clap-host-*-rust`). The Rust has
+  sanitizer builds of its own (`OSCAIRN_RUST_SANITIZER`, CI's `rust sanitizer` jobs). The C++'s outputs are kept as records
+  (`core/test-support/recorded.rs`, `core/control/tests/vectors`, `core/engine/tests`), which every system replays. The C++ that
+  stays is plugins, the tests' fixture plugins and the C entry of the plugin worker.
 
 ## Problem
 

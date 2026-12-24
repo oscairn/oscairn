@@ -28,7 +28,7 @@ Reviewed existing hosts and instrument platforms (MOD, Zynthian, norns, the Delu
 community firmware, Carla, Sushi, Tracktion Engine, Ardour, Zrythm and others). None
 covers the core, so Oscairn has its own:
 
-- [x] a new core in C++20, with no JUCE in the core;
+- [x] a new core, with no JUCE in it (C++20 at first, now Rust);
 - [x] CLAP hosting seeded from Randy Chabot's host in KICK PR #13, imported with its history
   (the JUCE session, touchscreen panel, player and audio-device benchmark that came with it
   were removed as unused on 2026-11-12);

@@ -9,14 +9,11 @@ OSCAIRN_VERSION = local
 OSCAIRN_SITE = $(BR2_EXTERNAL_OSCAIRN_PATH)/../..
 OSCAIRN_SITE_METHOD = local
 OSCAIRN_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude '/build*' --exclude '/demo'
-# No apostrophe here: legal-info writes these to its manifest through a single-quoted shell string. json.h and SQLite
-# are in the public domain and have no license file to show.
-OSCAIRN_LICENSE = AGPL-3.0-or-later, MIT (CLAP), MIT (oscairn-clap headers), MIT or Apache-2.0 (clap-sys), MIT (miniz), \
-	BSD-2-Clause or CC0-1.0 (Monocypher), Unlicense (json.h), Public Domain (SQLite), \
+# No apostrophe here: legal-info writes these to its manifest through a single-quoted shell string.
+OSCAIRN_LICENSE = AGPL-3.0-or-later, MIT (CLAP), MIT (oscairn-clap headers), MIT or Apache-2.0 (clap-sys), \
 	MIT (samplepack: see oscairn-samplepack), the Rust crates of crates.io (see oscairn-ui-crates)
 OSCAIRN_LICENSE_FILES = LICENSE CREDITS.md core/clap-host/third_party/clap/LICENSE core/clap-ext/LICENSE \
-	core/clap-host/rust/vendor/clap-sys-0.5.0/LICENSE-MIT \
-	core/control/third_party/miniz/LICENSE core/control/third_party/monocypher/LICENCE.md
+	core/clap-host/rust/vendor/clap-sys-0.5.0/LICENSE-MIT
 OSCAIRN_DEPENDENCIES = host-pkgconf oscairn-samplepack oscairn-ui-crates
 # The crates.io crates every cargo build here takes, offline: the Rust UI's, the audio devices' and the core workspace's
 # (core/Cargo.lock: the package reader's, which cargo resolves for the engine core too), from the oscairn-ui-crates package.

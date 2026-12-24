@@ -123,7 +123,7 @@ timing still belongs in event plugins, and the UI is now several apps under one 
 
 - **An app is a native executable per platform:** a macOS build for the desktop, a Linux ARM64
   build for the devices (and others as RFC 0006's [platform builds](0006-packages-and-portability.md#platform-builds-and-hardware)
-  require). It is written in anything that can speak the control protocol; the C++ client
+  require). It is written in anything that can speak the control protocol; the client
   (`LocalClient`, and the desktop's `Engine` facade for JUCE apps) is what Oscairn's own use.
 - **The shell starts it** (Home's tile, an action, a product button), after the engine admits
   its memory reservation (RFC 0025's `memory.launch`, which the shell already asks). The shell

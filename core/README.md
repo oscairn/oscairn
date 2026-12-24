@@ -12,16 +12,14 @@ thread contract. The complete control API is not implemented (what remains is in
 [roadmap](../docs/roadmap.md)).
 
 `engine/` holds the graph and transport. The engine thread's core (note routing and the voice
-budget), the graph's audio (buffers, mixing, output guard, meters) and its run loop are Rust, in
-`engine/rust`, held to their C++ reference's recorded outputs (`engine/tests/vectors`). Everything else in
-`core/` is C++.
+budget), the graph's audio (buffers, mixing, output guard, meters) and its run loop are in
+`engine/rust`, held to their deleted C++ reference's recorded outputs (`engine/tests/vectors`). All of `core/` is Rust
+but the test plugins and the C entry of the plugin worker (`plugin-host/src/rust_worker_main.c`).
 
-`plugin-host/` is the graph's shared plugin-host interface. The CLAP adapter delegates to
-`clap-host/`, the CLAP host in Rust, through a C interface (`plugin-host/src/clap_host.h`); optional `lv2-host/` uses Lilv. Event and metadata structures retain the
-existing CLAP-shaped representation internally, translated at the LV2 boundary. See
+The CLAP host is `clap-host/`; the plugin workers and what the graph asks of any plugin are in `engine/rust`; optional
+`lv2-host/` uses Lilv. Event and metadata structures are CLAP-shaped, translated at the LV2 boundary. See
 [LV2 hosting](lv2-host/README.md) for the supported subset and build option.
 
-`Graph::add` wraps eligible ordinary instruments in an eight-instance sound pool;
-`loadPlugin` returns the raw format adapter. Native-context plugins bypass the pool.
+The graph wraps eligible ordinary instruments in an eight-instance sound pool; native-context plugins bypass the pool.
 The [developer guide](../docs/developer-guide.md) explains the distinction and links
 plugin, host, controller and hardware integration contracts.

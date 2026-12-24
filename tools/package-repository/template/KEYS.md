@@ -106,7 +106,7 @@ be replaced. Plan a new root key at once.
 Either way the only way on is a new root key, which is a new repository to every device:
 
 1. Hold the ceremony again.
-2. Change the key built into Oscairn: `official` in `core/control/src/packages.cpp` and in
+2. Change the key built into Oscairn: `official` in
    `core/control/rust/src/files/packages.rs`, `core/package/rust/src/signing.rs`, and
    `OFFICIAL_KEY` in `tools/preinstall-fetch.py` (search for the old key's first digits: tests, `live-check.py` and documents name it too).
    Release that, and a system image for every device.

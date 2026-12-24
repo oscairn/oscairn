@@ -2482,6 +2482,22 @@ impl Session {
     }
 }
 
+/// A key let go or choked, or the sustain pedal lifted.
+fn lets_go(event: &Event) -> bool {
+    use clap_sys::events::{CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_OFF};
+    if event.space() != CLAP_CORE_EVENT_SPACE_ID {
+        return false;
+    }
+    let kind = event.kind();
+    if kind == CLAP_EVENT_NOTE_OFF || kind == CLAP_EVENT_NOTE_CHOKE {
+        return true;
+    }
+    if kind != CLAP_EVENT_MIDI || event.size() != std::mem::size_of::<clap_sys::events::clap_event_midi>() as u32 {
+        return false;
+    }
+    let (_, [status, a, b]) = event.midi_bytes();
+    matches!((status & 0xf0, a, b), (0x80, _, _) | (0x90, _, 0) | (0xb0, 64, 0..=63))
+}
 /// Session::holdKeys (audio thread): a note entering the graph from a source, on or off in that source's keys; an
 /// untagged release (its input gone) lets go of the key on every source.
 fn hold_keys(held: &[AtomicU64; MAX_SOURCES * 2], pedals: &[AtomicU64; MAX_SOURCES], event: &Event, source: u8) {
@@ -2741,8 +2757,10 @@ impl SessionAudio {
         let ignored = s.ignored_sources.load(Acquire);
         for (i, event) in events.iter().enumerate() {
             let source = sources.get(i).copied().unwrap_or(UNTAGGED_SOURCE);
-            if (source as usize) < MAX_SOURCES && ignored >> source & 1 != 0 {
-                continue; // a duplicate input's (RFC 0024)
+            // A duplicate input's (RFC 0024). What lets go still passes: a key or pedal held when its input came to be
+            // ignored would never be released.
+            if (source as usize) < MAX_SOURCES && ignored >> source & 1 != 0 && !lets_go(event) {
+                continue;
             }
             if let (Some(to), Some(to_source)) = (self.merged.get_mut(count), self.merged_sources.get_mut(count)) {
                 (*to, *to_source) = (*event, source);
@@ -2967,6 +2985,28 @@ mod tests {
             session.note_from(false, 67, 0.0, 0, "Pad 4")?;
             assert!(render(&mut session, 400, &[], &[])? == 0.0, "nothing of the input gone hangs, by key or by pedal");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_key_and_pedal_held_on_an_input_since_ignored_are_still_let_go() -> Result<(), String> {
+        let mut session = Session::new(48000.0, 256)?;
+        let mut audio = session.take_audio().ok_or("no audio half")?;
+        session.set_midi_inputs(vec![MidiEndpoint { kind: EndpointKind::Usb, port: 1, name: "KeyLab".into(), source: 2 }]);
+        let mut play = |events: &[Event]| {
+            let (mut l, mut r) = ([0f32; 256], [0f32; 256]);
+            audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], 256, events, &[], &vec![2; events.len()])
+        };
+        assert!(play(&[Event::note(true, 60, 0.8, 0, 0, 0)]));
+        assert_eq!(session.held_notes(), [(2, vec![60])]);
+        session.ignore_midi_inputs(vec!["KeyLab".into()]);
+        assert!(play(&[Event::note(true, 64, 0.8, 0, 0, 0)]));
+        assert_eq!(session.held_notes(), [(2, vec![60])], "an ignored input's new key is not played");
+        assert!(play(&[Event::note(false, 60, 0.0, 0, 0, 0)]));
+        assert!(session.held_notes().is_empty(), "its key held from before is let go: {:?}", session.held_notes());
+        let midi = |bytes: [u8; 3]| Event::midi_at(bytes[0], bytes[1], bytes[2], 0, 0);
+        assert!(lets_go(&midi([0xb0, 64, 0])) && lets_go(&midi([0x90, 60, 0])) && lets_go(&midi([0x81, 60, 64])), "the pedal lifted, and MIDI note offs");
+        assert!(!lets_go(&midi([0xb0, 64, 127])) && !lets_go(&midi([0x90, 60, 1])) && !lets_go(&midi([0xb0, 1, 0])) && !lets_go(&midi([0xe0, 0, 0])));
         Ok(())
     }
 

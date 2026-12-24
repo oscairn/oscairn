@@ -445,6 +445,7 @@ fn opened_with_the_documents_state(g: &mut Rig, how: &str) -> Res {
 /// same, its plugins loaded afresh where it would have taken over the dead instances, with the document's state, it sounds,
 /// and a notice says which had stopped. Before, the restore into a dead instance threw "connection lost".
 #[test]
+#[cfg(unix)]
 fn a_switch_at_every_workers_death_opens() -> Res {
     let Some(fx) = fx("stress-kill")? else { return Ok(()) };
     for (name, worker, hosts) in placements().into_iter().filter(|p| !p.1.is_empty()) {

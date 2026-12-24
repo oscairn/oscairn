@@ -1264,6 +1264,7 @@ mod tests {
         write(&piano.join("piano.sfz"), "<region> sample=samples/C4.wav\n");
         write(&piano.join("samples/C4.wav"), "C4 audio");
         write(&dir.join("outside.wav"), "outside");
+        #[cfg(unix)] // making a link on Windows takes a privilege
         std::os::unix::fs::symlink(dir.join("outside.wav"), piano.join("samples/escape.wav")).unwrap();
         let id = register(&root, &piano, None, &[]).unwrap();
         assert_eq!(register(&root, &piano, None, &[]).unwrap(), id, "re-registering a folder keeps its ID");
@@ -1275,11 +1276,15 @@ mod tests {
 
         let (file, hash) = resolve_ref(&root, &id, "samples/C4.wav", "").unwrap();
         assert_eq!((Path::new(&file), hash.as_str()), (std::fs::canonicalize(piano.join("samples/C4.wav")).unwrap().as_path(), sha256_hex(b"C4 audio").as_str()), "resolve fills in the content hash");
-        write(&piano.join("samples/folder.name/file:part"), "colon");
-        register(&root, &piano, None, &[]).unwrap();
-        let colon = resolve_ref(&root, "", "samples/folder.name/file:part", &sha256_hex(b"colon")).unwrap().0;
-        assert_eq!(Path::new(&colon), std::fs::canonicalize(piano.join("samples/folder.name/file:part")).unwrap(), "an ordinary dotted-colon asset path still resolves");
+        #[cfg(unix)] // Windows allows no colon in a file name
+        {
+            write(&piano.join("samples/folder.name/file:part"), "colon");
+            register(&root, &piano, None, &[]).unwrap();
+            let colon = resolve_ref(&root, "", "samples/folder.name/file:part", &sha256_hex(b"colon")).unwrap().0;
+            assert_eq!(Path::new(&colon), std::fs::canonicalize(piano.join("samples/folder.name/file:part")).unwrap(), "an ordinary dotted-colon asset path still resolves");
+        }
         assert!(failure(&root, &id, "../outside.wav", "").contains("invalid asset path"), "paths cannot leave the library");
+        #[cfg(unix)]
         assert!(failure(&root, &id, "samples/escape.wav", "").contains("outside library"), "links cannot leave the library");
         assert!(failure(&root, &id, "samples/missing.wav", "").contains("not found in library"), "missing file reported");
         assert!(failure(&root, "0123456789abcdef", "x.wav", "").contains("is not registered"), "unknown library reported");
@@ -1308,12 +1313,15 @@ mod tests {
         let (file, _) = resolve_ref(&root, &imported.library, &imported.path, "").unwrap();
         assert!(file.ends_with("take 1.wav") && imported.library == "user", "imported file resolves after the original is deleted");
         // A data home reached through a link (macOS's /var is /private/var) still resolves.
-        std::fs::create_dir_all(dir.join("real home")).unwrap();
-        std::os::unix::fs::symlink(dir.join("real home"), dir.join("linked")).unwrap();
-        write(&dir.join("take 2.wav"), "take two");
-        let linked = dir.join("linked");
-        let second = import(&linked, &dir.join("take 2.wav").to_string_lossy()).unwrap();
-        assert!(resolve_ref(&linked, &second.library, &second.path, "").unwrap().0.ends_with("take 2.wav"), "the user library resolves through a linked data home");
+        #[cfg(unix)] // making a link on Windows takes a privilege
+        {
+            std::fs::create_dir_all(dir.join("real home")).unwrap();
+            std::os::unix::fs::symlink(dir.join("real home"), dir.join("linked")).unwrap();
+            write(&dir.join("take 2.wav"), "take two");
+            let linked = dir.join("linked");
+            let second = import(&linked, &dir.join("take 2.wav").to_string_lossy()).unwrap();
+            assert!(resolve_ref(&linked, &second.library, &second.path, "").unwrap().0.ends_with("take 2.wav"), "the user library resolves through a linked data home");
+        }
         // Registrations persist (every call reads them again) and two writers on one root keep each other's.
         write(&dir.join("A/a.wav"), "a");
         write(&dir.join("B/b.wav"), "b");

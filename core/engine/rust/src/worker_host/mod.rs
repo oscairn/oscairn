@@ -1321,17 +1321,22 @@ impl Process {
             self.say_failed(&self.failure());
             return;
         }
-        if split {
-            s.restarts.clear();
-        }
-        s.restarts.push(now);
         let _control = self.lock_control(); // the nodes stay as they are while restarting
         let mut list = self.listed();
         for n in &list {
             while n.get().busy() {
-                std::thread::sleep(Duration::from_millis(1)); // audio leaves its last block
+                // Audio leaves its last block. One it holds on to (the extra block's, while nothing plays) is waited for at the
+                // next checks, not here: a node that goes, and the session with it, needs the control lock.
+                if sys::steady_ns() - now > 100_000_000 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
             }
         }
+        if split {
+            s.restarts.clear();
+        }
+        s.restarts.push(now);
         for n in &list {
             n.get().capture();
         }

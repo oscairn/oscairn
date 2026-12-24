@@ -1351,4 +1351,16 @@ mod tests {
             assert!(agrees(&rigs[n].route), "after step {step}, the held keys kept match a rescan of the slots");
         }
     }
+
+    /// Which devices' pedals and controllers a part takes (parts.cpp's partPedals): sustain from none, sostenuto from every
+    /// device, soft from its own devices only; pitch bend from none, CC 1 from its own devices only, the rest from every device.
+    #[test]
+    fn a_zones_receive_settings_pick_the_devices_pedals_and_controllers() {
+        let zone = |pedals, functions| super::Zone::new([0, 127], [0.0, 1.0], 0xffff, 0, 1.0, 0.0).hearing(1 << 3, pedals, functions);
+        let pedals = super::Zones::of(&[zone(1 | 2 << 4, 0)]); // sustain none, soft own
+        assert!(!pedals.takes_pedal(0, 3) && pedals.takes_pedal(1, 7) && pedals.takes_pedal(2, 3) && !pedals.takes_pedal(2, 7), "pedal classes by device");
+        let functions = super::Zones::of(&[zone(0, 1 | 2 << 2)]); // pitch bend none, modulation own
+        assert!(!functions.takes_function(0, 3) && functions.takes_function(1, 3) && !functions.takes_function(1, 7), "pitch bend, CC 1");
+        assert!(functions.takes_function(6, 7) && functions.takes_function(-1, 7), "channel pressure and other controllers: every device");
+    }
 }

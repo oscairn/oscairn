@@ -1111,6 +1111,162 @@ mod tests {
         assert_eq!(bank(&resolve_controls(&source(false), &eight, 1, &[0, 0]), "knob:1"), "Assign 1\u{2013}8");
     }
 
+    /// A part of a note-playing synth and an effect, and what the layers below make of them (physical_controls.cpp's layers and roles).
+    fn synth_and_effect(synth: Vec<(u32, &str, &str)>, fx: Vec<(u32, &str, &str, bool)>) -> AssignmentSource {
+        let param = |id: u32, name: &str, role: &str, stepped: bool| AssignableParam { id, name: name.to_owned(), role: role.to_owned(), priority: 0, stepped };
+        let node = |node: u32, name: &str, effect: bool, params: Vec<AssignableParam>| AssignableNode {
+            node,
+            name: name.to_owned(),
+            effect,
+            instrument: !effect,
+            params,
+        };
+        let part = |id: u32, name: &str, chain: Vec<u32>| Part {
+            id,
+            name: name.to_owned(),
+            input: PartInput::default(),
+            chain,
+            splits: Vec::new(),
+            output: 0,
+            bus: 0,
+            level: 1.0,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            sends: Vec::new(),
+            from: Default::default(),
+            midi_out: Default::default(),
+            key: None,
+        };
+        AssignmentSource {
+            parts: vec![part(1, "Keys", vec![1, 2]), part(2, "Lead", Vec::new())],
+            nodes: [
+                (1, node(1, "synth", false, synth.into_iter().map(|(id, n, r)| param(id, n, r, false)).collect())),
+                (2, node(2, "fx", true, fx.into_iter().map(|(id, n, r, st)| param(id, n, r, st)).collect())),
+            ]
+            .into(),
+            ..AssignmentSource::default()
+        }
+    }
+    fn parameter_of(node: u32, param: u32) -> Assignment {
+        Assignment { kind: AssignmentKind::Parameter, node, param, id: 0 }
+    }
+
+    // The role banks as wide as the group (physical_controls.cpp's layers): a bank takes as many roles as the group is wide, a role the
+    // plugin lacks is blank and a bank with none of its roles is left out; the effects bank skips a stepped first parameter.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn role_banks_are_as_wide_as_the_group_and_leave_a_missing_role_blank() {
+        let roles = || synth_and_effect(vec![(7, "Gain", "resonance"), (99, "Velocity", "velocity")], vec![(1, "Wet", "", false)]);
+        let banks = knob_banks(&roles(), 1, 4);
+        let names: Vec<&str> = banks.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Filter", "Effects 1\u{2013}4"], "four wide: Filter, and Amp EG left out, its velocity past the fourth role");
+        assert!(
+            banks[0].slots[1].0 == parameter_of(1, 7) && banks[0].slots[0].0.kind == AssignmentKind::None && banks[0].layer == Layer::Role,
+            "resonance in the second slot"
+        );
+        assert_eq!(banks[1].layer, Layer::Effects);
+        let banks = knob_banks(&roles(), 1, 6);
+        let names: Vec<&str> = banks.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["Filter", "Amp EG", "Effects 1\u{2013}6"], "six wide: Amp EG joins");
+        assert!(
+            banks[1].slots.len() == 6 && banks[1].slots[5].0 == parameter_of(1, 99) && banks[1].slots[0].0.kind == AssignmentKind::None,
+            "Amp EG takes its sixth role, velocity"
+        );
+        // Nothing declared: Assign from the first parameters, then the effects bank with the first continuous parameter of a stepped-first effect.
+        let plain = synth_and_effect(vec![(7, "Gain", ""), (99, "Velocity", "")], vec![(1, "Mode", "", true), (2, "Depth", "", false)]);
+        let banks = knob_banks(&plain, 1, 4);
+        assert!(banks.len() == 2 && banks[0].name == "Assign 1\u{2013}4" && banks[0].layer == Layer::Role, "Assign from the sound's first parameters");
+        assert!(banks[0].slots[0].0 == parameter_of(1, 7) && banks[0].slots[0].1 == "synth: Gain" && banks[0].slots[1].0 == parameter_of(1, 99), "their names");
+        assert!(banks[0].slots[2].0.kind == AssignmentKind::None, "the rest blank");
+        assert!(
+            banks[1].layer == Layer::Effects && banks[1].slots[0].0 == parameter_of(2, 2),
+            "the effects bank skips a stepped first parameter for the first continuous one"
+        );
+    }
+
+    // The Basic Synth's declared roles through the banks, four and eight wide (physical_controls.cpp's roles): Filter with its cutoff and
+    // blanks, Amp EG's four stages (its level, the eighth, left out at four wide), the Delay's Wet in Effects.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn the_basic_synth_fills_the_filter_and_amp_eg_banks() {
+        let source = synth_and_effect(
+            vec![
+                (1, "Brightness", "cutoff"),
+                (2, "Level", "level"),
+                (3, "Detune", ""),
+                (4, "Attack", "attack"),
+                (5, "Decay", "decay"),
+                (6, "Sustain", "sustain"),
+                (7, "Release", "release"),
+            ],
+            vec![(1, "Wet", "mix", false)],
+        );
+        let banks = knob_banks(&source, 1, 4);
+        let stages = |b: &Bank| b.name == "Amp EG" && (0..4).all(|k| b.slots[k].0 == parameter_of(1, 4 + k as u32));
+        assert!(
+            banks.len() == 3
+                && banks[0].name == "Filter"
+                && banks[0].layer == Layer::Role
+                && banks[0].slots[0].0 == parameter_of(1, 1)
+                && banks[0].slots[0].1 == "synth: Brightness",
+            "Filter, its cutoff first: {}",
+            banks[0].name
+        );
+        assert!(
+            banks[0].slots[1].0.kind == AssignmentKind::None && banks[0].slots[3].0.kind == AssignmentKind::None,
+            "no resonance, envelope or key tracking: blank"
+        );
+        assert!(stages(&banks[1]) && banks[2].layer == Layer::Effects && banks[2].slots[0].0 == parameter_of(2, 1), "Amp EG's stages, and the Delay's Wet");
+        let banks = knob_banks(&source, 1, 8);
+        assert!(
+            banks.len() == 3 && stages(&banks[1]) && banks[1].slots[7].0 == parameter_of(1, 2) && banks[1].slots[4].0.kind == AssignmentKind::None,
+            "eight wide: the level, hold to key tracking blank"
+        );
+    }
+
+    // Aftertouch (channel pressure) and breath (CC 2) are sources like the wheels: passed through, or assigned by identity. Assignable
+    // switches are button:1 up whatever other buttons a device has; its scene and mute buttons count on from 101.
+    #[test]
+    fn aftertouch_breath_and_switches_are_numbered_and_resolve() {
+        let group = |kind: &str, count: u32| ControlGroup { kind: kind.to_owned(), count, ..ControlGroup::default() };
+        let (mut scenes, mut touch, mut breath, mut switches) = (group("buttons", 2), group("aftertouch", 1), group("breath", 1), group("buttons", 2));
+        scenes.scenes = true;
+        touch.functions = vec!["aftertouch".into()];
+        breath.functions = vec!["breath".into()];
+        switches.switches = true;
+        let mut source = synth_and_effect(vec![(7, "Gain", "")], Vec::new());
+        source.scenes = vec![(5, "Verse".to_owned())];
+        let expressive = [scenes.clone(), touch, breath, switches];
+        let find = |all: &[ResolvedControl], control: &str| all.iter().find(|r| r.control == control).cloned();
+        let r = resolve_controls(&source, &expressive, 1, &[]);
+        let (touch, breath) = (find(&r, "aftertouch:1"), find(&r, "breath:1"));
+        assert!(
+            touch.as_ref().is_some_and(|t| t.function == "aftertouch" && t.target.kind == AssignmentKind::None)
+                && breath.is_some_and(|b| b.function == "breath"),
+            "aftertouch and breath pass through with nothing assigned"
+        );
+        let (one, two) = (find(&r, "button:1"), find(&r, "button:2"));
+        let scene = Assignment { kind: AssignmentKind::Scene, id: 5, ..Assignment::default() };
+        assert!(
+            one.is_some_and(|b| b.group == 3 && b.target.kind == AssignmentKind::None)
+                && two.is_some_and(|b| b.index == 1)
+                && find(&r, "button:101").is_some_and(|b| b.target == scene),
+            "switches are button:1 and button:2, nothing until assigned; scene buttons count from 101"
+        );
+        let fewer = resolve_controls(&source, std::slice::from_ref(&scenes), 1, &[]);
+        assert!(
+            find(&fewer, "button:1").is_none() && find(&fewer, "button:101").is_some_and(|b| b.label == "Verse"),
+            "a device without switches has no button:1; its scene buttons keep their numbers"
+        );
+        let mute = Assignment { kind: AssignmentKind::PartMute, id: 2, ..Assignment::default() };
+        source.overrides = ["aftertouch:1", "breath:1", "button:1"]
+            .map(|control| AssignmentOverride { control: control.to_owned(), target: mute, part: 0, passes: false })
+            .to_vec();
+        let fewer = resolve_controls(&source, std::slice::from_ref(&scenes), 1, &[]);
+        assert!(find(&fewer, "button:101").is_some_and(|b| b.target == scene), "a switch override on a device without switches plays nothing else");
+    }
+
     #[test]
     fn a_filter_module_s_envelope_takes_the_filter_roles() {
         assert_eq!(role_from_name("Attack", "Voice/Filter Env"), "filterAttack");

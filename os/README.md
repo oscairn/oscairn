@@ -43,6 +43,9 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
   screen layout, starting at Home, and asks for 128-frame audio blocks). Logs: `/var/log/oscairn-engine.log` and
   `/var/log/oscairn-ui.log`, which lead to rings in RAM ([RFC 0038](../docs/rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file));
   warnings and errors are kept in `Logs/system.log` in the data folder. X.org is still built into the image, unused. Without a display it runs [headless](#headless).
+  F10 held at power-on puts the settings back ([RFC 0038](../docs/rfcs/0038-diagnostics-backup-and-reset.md#as-built)); a board names its own
+  key in `/etc/default/oscairn` (`OSCAIRN_RESET_KEY_DEVICE`, the input device's name, and `OSCAIRN_RESET_KEY`, the key's code) or has none.
+  One on GPIO needs `CONFIG_INPUT_KEYBOARD`, which `board/common/linux.fragment` turns off, and the kernel's `gpio-keys` driver.
 - HTTPS for package repositories: Mbed TLS, libcurl built against it, `ca-certificates`, and
   the `curl` tool for development ([RFC 0039](../docs/rfcs/0039-network-security.md#progress)).
 - Sound through ALSA. The QEMU image uses the kernel's dummy sound card, which plays
@@ -250,7 +253,7 @@ build, so a mismatch fails the build. For each feature, from the profile:
 | Battery | `power.battery` | `CONFIG_POWER_SUPPLY` | any `CONFIG_BATTERY_*` or `CONFIG_CHARGER_*` |
 | USB device | `midi.usbDevice` | `BR2_PACKAGE_OSCAIRN_USB_GADGET`; the gadget with configfs MIDI and UAC2 | that option; `CONFIG_USB_GADGET` |
 | USB host | `midi.usbHost` | `CONFIG_USB`, USB audio and MIDI | `CONFIG_USB` |
-| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-key-held`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
+| Roland panel and keys | `panel.protocol` `roland-i2c-slave` or `keyboard.protocol` `roland-bmc-stock` (the FANTOM-07) | `BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0` (CMake's `OSCAIRN_ROLAND_FANTOM0`) | that option; `oscairn-panel-holder`, `oscairn-panel-dump`, `/usr/share/oscairn/panels`, `oscairn-control-request`, `oscairn-tickgen-reset`, `oscairn-update`, `oscairn-fantom-start`, `-stop`, `-boot`, `-restart` and `-update` (all but `oscairn-update` from `devices/roland-fantom0/`) |
 | Camera | `camera` (none yet) | `CONFIG_MEDIA_SUPPORT` | the media subsystem, libcamera, libv4l |
 
 No image, with a screen or without, may have X.org: `BR2_PACKAGE_XORG7` or an X server set, or `Xorg` or

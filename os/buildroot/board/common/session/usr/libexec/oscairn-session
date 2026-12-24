@@ -134,6 +134,22 @@ read_log() {
 	[ -n "${OSCAIRN_LOG_DIR:-}" ] && [ -p "/run/oscairn/$1.out" ] || return 0
 	( /usr/bin/oscairn-log --log "$2" --pid "$3"; exec cat ) < "/run/oscairn/$1.out" > /dev/null 2>&1 &
 }
+# A settings reset at power-on (RFC 0038), for when the UI cannot start: the board's key (OSCAIRN_RESET_KEY, its code, on
+# the input device OSCAIRN_RESET_KEY_DEVICE names), down now and for the next 5 seconds, asks the engine for it, which does
+# it as it starts. Only the settings: everything is erased from Settings alone, where it is asked twice.
+reset_if_held() {
+	[ -n "${OSCAIRN_RESET_KEY:-}" ] || return 0
+	for i in 1 2 3 4 5 6; do
+		[ "$i" = 1 ] || sleep 1
+		/usr/bin/oscairn-key-held "$OSCAIRN_RESET_KEY_DEVICE" "$OSCAIRN_RESET_KEY" || return 0
+	done
+	data=${OSCAIRN_DATA_HOME:-$HOME/.local/share/oscairn}
+	# An erase already asked for stays: it resets the settings too.
+	if ! grep -qx everything "$data/factory-reset" 2> /dev/null; then
+		mkdir -p "$data" && echo settings > "$data/factory-reset" || { say "factory reset: cannot write $data"; return 0; }
+	fi
+	say "factory reset: asked for by the key held at power-on"
+}
 keep_engine() {
 	eval "set -- $OSCAIRN_ENGINE_ARGS"
 	while true; do
@@ -151,6 +167,7 @@ keep_engine() {
 	done
 }
 
+reset_if_held
 if [ -n "$headless" ]; then
 	say "headless: $headless; running the engine without the UI"
 	keep_engine

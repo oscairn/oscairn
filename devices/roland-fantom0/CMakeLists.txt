@@ -39,6 +39,7 @@ set_tests_properties(devices-tickgen-reset PROPERTIES TIMEOUT 30)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(oscairn-key-held tools/key_held.c)
     target_compile_options(oscairn-key-held PRIVATE -Wall -Wextra)
+    install(TARGETS oscairn-key-held RUNTIME DESTINATION bin) # every image's: oscairn-session reads the board's reset key with it
     # The scripts ask the engine for session.status with it (os/scripts/control-request.c).
     add_executable(oscairn-control-request ${PROJECT_SOURCE_DIR}/os/scripts/control-request.c)
     # Its slow sections (the boot decisions and the takeover, the crash restarts, the real start) are an entry each, so a
@@ -79,7 +80,7 @@ if(OSCAIRN_ROLAND_FANTOM0)
         BYPRODUCTS "${update_tool}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/package/rust" COMMENT "cargo build oscairn-update" VERBATIM)
     install(PROGRAMS "${update_tool}" DESTINATION bin)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        install(TARGETS oscairn-key-held oscairn-control-request oscairn-tickgen-reset RUNTIME DESTINATION bin)
+        install(TARGETS oscairn-control-request oscairn-tickgen-reset RUNTIME DESTINATION bin)
     endif()
     install(FILES panels/fantom-07.json DESTINATION share/oscairn/panels)
 endif()

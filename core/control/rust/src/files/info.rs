@@ -273,14 +273,14 @@ pub fn write_info(file: &Path, info: &Info) -> Result<(), String> {
     super::write_atomically_bytes(file, &out)
 }
 
-fn str(v: Option<&Value>) -> Result<String, String> {
+pub(crate) fn str(v: Option<&Value>) -> Result<String, String> {
     match v {
         Some(Value::String(s)) => Ok(s.clone()),
         _ => Err("expected a string".to_owned()),
     }
 }
 
-fn strings(v: Option<&Value>) -> Result<Vec<String>, String> {
+pub(crate) fn strings(v: Option<&Value>) -> Result<Vec<String>, String> {
     match v {
         Some(Value::Array(items)) => items.iter().map(|e| str(Some(e))).collect(),
         _ => Err("expected a list".to_owned()),

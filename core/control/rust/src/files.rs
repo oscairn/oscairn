@@ -55,22 +55,57 @@ pub(crate) fn plain_path(path: &str) -> String {
     }
 }
 
-/// How a path is written, to compare it: plain on Windows (build_paths.h's written).
-pub(crate) fn written(path: &Path) -> PathBuf {
+/// A path with `.` gone and each `..` taken against the name before it, without touching the disk (std::filesystem's lexically_normal).
+fn lexically_normal(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out: Vec<Component> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.last() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(c),
+            },
+            _ => out.push(c),
+        }
+    }
+    out.iter().collect()
+}
+
+/// How a path is written, to compare it: lexically normal, and plain on Windows (build_paths.h's written).
+pub fn written(path: &Path) -> PathBuf {
     if cfg!(windows) {
-        PathBuf::from(plain_path(&path.to_string_lossy()))
+        lexically_normal(Path::new(&plain_path(&path.to_string_lossy())))
     } else {
-        path.to_path_buf()
+        lexically_normal(path)
     }
 }
 
-/// Where a folder really is, to hold a loaded build's path against (build_paths.h's realFolder).
-pub(crate) fn real_folder(folder: &Path) -> PathBuf {
-    written(&std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()))
+/// Where a folder really is, to hold a loaded build's path against (build_paths.h's realFolder): the part that exists
+/// made real, the rest as it is (std::filesystem::weakly_canonical).
+pub fn real_folder(folder: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = lexically_normal(folder);
+    let real = loop {
+        if let Ok(real) = std::fs::canonicalize(&at) {
+            break real;
+        }
+        match (at.file_name().map(ToOwned::to_owned), at.parent().map(Path::to_path_buf)) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                at = parent;
+            }
+            _ => return written(folder),
+        }
+    };
+    written(&rest.iter().rev().fold(real, |p, name| p.join(name)))
 }
 
 /// Whether the build a host names is strictly inside `folder` (a `real_folder`).
-pub(crate) fn build_inside(build: &str, folder: &Path) -> bool {
+pub fn build_inside(build: &str, folder: &Path) -> bool {
     written(Path::new(build)).strip_prefix(folder).is_ok_and(|rest| rest.components().next().is_some())
 }
 
@@ -104,6 +139,7 @@ pub fn write_atomically_bytes(file: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     // The text alone, so every host checks it.
@@ -116,6 +152,25 @@ mod tests {
         assert_eq!(plain_path(drive), drive);
         assert_eq!(plain_path(r"\\?\UNC\server\share\a.clap"), r"\\server\share\a.clap");
         assert_eq!(plain_path(r"\\server\share\a.clap"), r"\\server\share\a.clap");
+    }
+
+    // A write that cannot finish reports it and leaves neither a temporary file nor a changed target.
+    #[test]
+    fn a_write_that_cannot_finish_fails_and_leaves_the_file_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("oscairn-write-failure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("state.json");
+        write_atomically(&file, "old").unwrap();
+        // The target is a folder, so the move over it fails after the temporary file was written.
+        let blocked = folder.join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        assert_eq!(write_atomically(&blocked, "new").unwrap_err(), format!("cannot write {}", blocked.display()));
+        assert!(!folder.join(".blocked.tmp").exists(), "the temporary file is removed");
+        // A parent that is a file cannot hold the file at all.
+        assert!(write_atomically_bytes(&file.join("inner"), b"x").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -131,5 +186,37 @@ mod tests {
             assert!(build_inside(r"\\?\C:\Oscairn\Plugins\x.clap", folder));
             assert!(build_inside("C:/Oscairn/Plugins/x.clap", folder));
         }
+    }
+
+    #[test]
+    fn a_path_that_climbs_out_of_the_folder_is_not_inside_it() {
+        let folder = PathBuf::from("a").join("Plugins");
+        let build = |parts: &[&str]| parts.iter().collect::<PathBuf>().to_string_lossy().into_owned();
+        assert!(!build_inside(&build(&["a", "Plugins", "..", "x.clap"]), &folder), "store/../a.clap");
+        assert!(build_inside(&build(&["a", "Plugins", ".", "b", "..", "x.clap"]), &folder), "a path that goes down and back stays inside");
+    }
+
+    #[test]
+    fn a_folder_written_through_a_link_is_held_where_it_really_is() -> Result<(), String> {
+        let root = std::env::temp_dir().join(format!("oscairn-build-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (store, build) = (root.join("Plugins"), root.join("Plugins").join("a.clap"));
+        std::fs::create_dir_all(&store).map_err(|e| e.to_string())?;
+        std::fs::write(&build, "a build").map_err(|e| e.to_string())?;
+        let real = std::fs::canonicalize(&build).map_err(|e| e.to_string())?;
+        let result = (|| {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&root, root.join("link")).map_err(|e| e.to_string())?;
+                assert!(build_inside(&real.to_string_lossy(), &real_folder(&root.join("link").join("Plugins"))), "a build is inside a folder written through a link");
+            }
+            assert!(build_inside(&real.to_string_lossy(), &real_folder(&store)), "a build is inside its folder");
+            assert!(!build_inside(&written(&store).to_string_lossy(), &real_folder(&store)), "a folder is not inside itself");
+            assert!(!build_inside(&root.join("Plugins-old").join("a.clap").to_string_lossy(), &real_folder(&store)));
+            assert!(!build_inside(&store.join("..").join("a.clap").to_string_lossy(), &real_folder(&store)), "nor a path that climbs out");
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&root);
+        result
     }
 }

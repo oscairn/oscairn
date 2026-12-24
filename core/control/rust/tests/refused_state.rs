@@ -210,6 +210,24 @@ fn taken_over(home: &Home, saved: &Saved) -> Res {
     assert_eq!(failures(&s), failed, "the rest plays on and the failed part stays as it was");
     Ok(())
 }
+/// In a worker: a state its plugin crashes on ends that worker, not the open: tried once more in a new one, then failed.
+fn crashing(home: &Home, saved: &Saved) -> Res {
+    let crash = home.path("crash");
+    std::fs::write(&crash, "x").map_err(|e| e.to_string())?;
+    let mut s = session(FRAMES)?;
+    s.load_performance(&saved.both, false).map_err(|e| format!("a Performance with a state its plugin crashes on opens: {e}"))?;
+    synth_failed(&s, "", "that part alone is failed");
+    node(&s, "bare")?;
+    let notices = s.session_status().notices;
+    assert!(matches!(notices.as_slice(), [one] if one.contains("silent")), "one notice, saying silent: {notices:?}");
+    let kept = home.path("crash-kept");
+    s.save_performance(&kept)?;
+    assert!(node_states(&kept)? == node_states(&saved.both)?, "and its state is kept byte for byte");
+    std::fs::remove_file(&crash).map_err(|e| e.to_string())?;
+    s.load_performance(&kept, false)?;
+    assert!(failures(&s).is_empty(), "it plays once the plugin takes the state: {}", failures(&s));
+    Ok(())
+}
 fn restarted(saved: &Saved) -> Res {
     refuse(&saved.refuse, None)?;
     let mut s = session(FRAMES)?;
@@ -230,6 +248,7 @@ fn a_refused_state_is_never_a_default_sound() -> Res {
     let Some([fixture]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1"]) else { return Ok(()) };
     let home = Home::new("refused-state")?;
     fixture_env("KICK_FIXTURE_REFUSE_STATE", Some(&home.path("refuse")));
+    fixture_env("KICK_FIXTURE_CRASH_STATE", Some(&home.path("crash"))); // set before any worker starts
     for (mode, worker, hosts) in placements().into_iter().filter(|p| p.2 == 0) {
         eprintln!("{mode}");
         place(&worker, hosts);
@@ -244,6 +263,11 @@ fn a_refused_state_is_never_a_default_sound() -> Res {
         sound(&fixture, &saved)?;
         change(&home, &saved)?;
         taken_over(&home, &saved)?;
+        if !worker.is_empty() {
+            refuse(&saved.refuse, None)?;
+            crashing(&home, &saved)?;
+            refuse(&saved.refuse, Some("x"))?;
+        }
         if cfg!(unix) && !worker.is_empty() {
             // finds the workers with pgrep
             restarted(&saved)?;

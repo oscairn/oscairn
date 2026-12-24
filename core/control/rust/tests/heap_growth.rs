@@ -5,28 +5,7 @@
 mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
-
-/// The bytes this process's Rust holds now. A plugin's own C++ heap is not in it.
-static LIVE: AtomicI64 = AtomicI64::new(0);
-struct Counted;
-#[allow(unsafe_code)] // the system's allocator, counted; the crate denies unsafe elsewhere
-// SAFETY: every call is the system allocator's own.
-unsafe impl GlobalAlloc for Counted {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        LIVE.fetch_add(l.size() as i64, Relaxed);
-        // SAFETY: the caller's.
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        LIVE.fetch_sub(l.size() as i64, Relaxed);
-        // SAFETY: the caller's.
-        unsafe { System.dealloc(p, l) }
-    }
-}
-#[global_allocator]
-static HEAP: Counted = Counted;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Performances opened in a round, each a folder of its own.
 const PERFORMANCES: usize = 8;

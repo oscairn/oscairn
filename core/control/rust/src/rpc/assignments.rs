@@ -2,7 +2,7 @@
 //! assignments.* (physical controls' overrides, RFC 0011, by the control's logical identity) and controllers.set with
 //! its control groups (json_rpc.cpp's controlGroup).
 
-use super::{array, boolean, fields, integer, invalid, join, node, number, string, Failure, Result};
+use super::{array, boolean, fields, integer, invalid, join, node, string, Failure, Result};
 use crate::json::{quote, Value};
 use crate::session::{bank_kind, Assignment, AssignmentKind, ControlGroup, ControllerPort, GroupRow, Session, ENCODINGS, GROUP_ROLES, MIDI_MESSAGES};
 
@@ -133,14 +133,7 @@ fn named<T: Copy>(names: &[(&str, T)], name: &str, message: &str) -> Result<T> {
 
 /// controlGroup: a control group of controllers.set (RFC 0024's control groups, as the app resolves them).
 fn control_group(v: &Value) -> Result<ControlGroup> {
-    control_group_of(v, false)
-}
-
-/// A group as controllers.set takes it; with `host`, a host profile's "jump", "follows" and "rest" too (rest's null: unsprung).
-pub(super) fn control_group_of(v: &Value, host: bool) -> Result<ControlGroup> {
-    const APP: [&str; 11] = ["role", "kind", "count", "rows", "modes", "functions", "scenes", "paged", "switches", "panic", "midi"];
-    const HOST: [&str; 14] = ["role", "kind", "count", "rows", "modes", "functions", "scenes", "paged", "switches", "panic", "midi", "jump", "follows", "rest"];
-    fields(v, if host { &HOST } else { &APP })?;
+    fields(v, &["role", "kind", "count", "rows", "modes", "functions", "scenes", "paged", "switches", "panic", "midi"])?;
     let mut g = ControlGroup {
         role: named(&GROUP_ROLES, string(v.member("role"))?, "a group's role is notes, screen, assign or fixed")?,
         kind: string(v.member("kind"))?.to_owned(),
@@ -214,45 +207,7 @@ pub(super) fn control_group_of(v: &Value, host: bool) -> Result<ControlGroup> {
         x.latch = m.member("latch").is_some() && boolean(m.member("latch"))?;
         x.feedback = m.member("feedback").is_some() && boolean(m.member("feedback"))?;
     }
-    if host {
-        g.jump = v.member("jump").is_some() && boolean(v.member("jump"))?;
-        if v.member("follows").is_some() {
-            for f in array(v.member("follows"), 512, 0)? {
-                g.follows.push(string(Some(f))?.to_owned());
-            }
-        }
-        if v.member("rest").is_some() {
-            for r in array(v.member("rest"), 512, 0)? {
-                g.rest.push(if matches!(r, Value::Null) { f64::NAN } else { number(Some(r))? });
-            }
-        }
-    }
     Ok(g)
-}
-
-/// The host's control groups, ports and ignored inputs (capi's oscairn_session_set_controllers): controllers.set's
-/// parameters with each group's host fields, and "ignored".
-/// A host's groups, ports and ignored inputs.
-pub(crate) type HostControllers = (Vec<ControlGroup>, Vec<ControllerPort>, Vec<String>);
-pub(crate) fn host_controllers(text: &str) -> std::result::Result<HostControllers, String> {
-    let p = crate::json::parse(text.as_bytes()).ok_or("the controllers are not JSON")?;
-    let read = || -> Result<_> {
-        fields(&p, &["groups", "ports", "ignored"])?;
-        let groups = array(p.member("groups"), 64, 0)?.iter().map(|g| control_group_of(g, true)).collect::<Result<Vec<_>>>()?;
-        let mut ports = Vec::new();
-        for x in array(p.member("ports"), 64, 0)? {
-            fields(x, &["input", "device", "port"])?;
-            ports.push(ControllerPort { input: string(x.member("input"))?.to_owned(), device: string(x.member("device"))?.to_owned(), port: integer(x.member("port"), u32::MAX)? });
-        }
-        let mut ignored = Vec::new();
-        if p.member("ignored").is_some() {
-            for x in array(p.member("ignored"), 64, 0)? {
-                ignored.push(string(Some(x))?.to_owned());
-            }
-        }
-        Ok((groups, ports, ignored))
-    };
-    read().map_err(|f| f.message)
 }
 
 /// controllers.set: the device's control groups and the controllers' ports.

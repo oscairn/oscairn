@@ -1,20 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! cpal's devices and streams, as a Rust API (`list`, `describe`, `open`, `Stream`) and behind the C table: names as the engine's earlier JUCE layer listed them (an ALSA device by its description,
+//! cpal's devices and streams (`list`, `describe`, `open`, `Stream`): names as the engine's earlier JUCE layer listed them (an ALSA device by its description,
 //! or its address), a stream per direction opened stopped, errors counted for the engine to read.
 
 use crate::core::{block_frames, input_block, Core, Process, Ring, Sample, Stats, MAX_CHANNELS};
-use crate::{midi, put};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, Device, Error, ErrorKind, InputCallbackInfo, OutputCallbackInfo, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfigRange};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const RATES: [u32; 11] = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000];
 
-#[repr(C)]
 pub struct Caps {
     pub max_channels: u32,
     pub default_rate: u32,
@@ -46,33 +43,6 @@ pub struct Info {
     pub format: &'static str,
 }
 
-type CProcess = unsafe extern "C" fn(user: *mut c_void, inputs: *const *const f32, num_inputs: u32, outputs: *const *mut f32, num_outputs: u32, frames: u32);
-
-#[repr(C)]
-pub struct CRequest {
-    output: *const c_char,
-    input: *const c_char,
-    output_channels: u32,
-    input_channels: u32,
-    exact_channels: i32,
-    rate: u32,
-    frames: u32,
-    process: Option<CProcess>,
-    user: *mut c_void,
-}
-
-#[repr(C)]
-pub struct CInfo {
-    output: [c_char; 256],
-    input: [c_char; 256],
-    output_channels: u32,
-    input_channels: u32,
-    rate: u32,
-    frames: u32,
-    format: [c_char; 8],
-}
-
-#[repr(C)]
 pub struct StatsOut {
     pub callbacks: u64,
     /// -1: this host reports none.
@@ -81,7 +51,6 @@ pub struct StatsOut {
     pub errors: u64,
     pub latency_ns: u64,
     pub lost: i32,
-    reserved: i32,
 }
 
 /// An open stream. Dropping it waits for the callback to end.
@@ -111,7 +80,6 @@ impl Stream {
             errors: s.errors.load(Relaxed),
             latency_ns: s.latency_ns.load(Relaxed),
             lost: s.lost.load(Relaxed),
-            reserved: 0,
         }
     }
 
@@ -119,45 +87,6 @@ impl Stream {
     pub fn last_error(&self) -> String {
         self.error.lock().map(|e| e.clone()).unwrap_or_default()
     }
-}
-
-#[repr(C)]
-pub struct Api {
-    abi: u32,
-    list: unsafe extern "C" fn(i32, *mut c_char, u64) -> i32,
-    describe: unsafe extern "C" fn(*const c_char, i32, *mut Caps) -> i32,
-    open: unsafe extern "C" fn(*const CRequest, *mut CInfo, *mut c_char, u64) -> *mut Stream,
-    start: unsafe extern "C" fn(*mut Stream, *mut c_char, u64) -> i32,
-    stats: unsafe extern "C" fn(*mut Stream, *mut StatsOut),
-    close: unsafe extern "C" fn(*mut Stream),
-    generation: extern "C" fn() -> u64,
-    last_error: unsafe extern "C" fn(*mut Stream, *mut c_char, u64),
-    midi_list: unsafe extern "C" fn(i32, *mut c_char, u64) -> i32,
-    midi_open: unsafe extern "C" fn(i32, *const c_char, midi::Receive, *mut c_void, *mut c_char, u64) -> *mut midi::Port,
-    midi_send: unsafe extern "C" fn(*mut midi::Port, *const u8, u32) -> i32,
-    midi_close: unsafe extern "C" fn(*mut midi::Port),
-    midi_generation: extern "C" fn() -> u64,
-}
-
-static API: Api = Api {
-    abi: 2,
-    list: c_list,
-    describe: c_describe,
-    open: c_open,
-    start: c_start,
-    stats: c_stats,
-    close: c_close,
-    generation: c_generation,
-    last_error: c_last_error,
-    midi_list: c_midi_list,
-    midi_open: c_midi_open,
-    midi_send: c_midi_send,
-    midi_close: c_midi_close,
-    midi_generation: c_midi_generation,
-};
-
-pub fn api() -> *const Api {
-    &API
 }
 
 struct Entry {
@@ -358,33 +287,6 @@ fn device_caps(device: &Device, input: bool) -> Option<Caps> {
     Some(caps)
 }
 
-unsafe fn text(p: *const c_char) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    // SAFETY: the caller's C string.
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-}
-
-unsafe extern "C" fn c_list(input: i32, buffer: *mut c_char, size: u64) -> i32 {
-    let names = list(input != 0);
-    put(&names.join("\n"), buffer, size);
-    names.len() as i32
-}
-
-unsafe extern "C" fn c_describe(name: *const c_char, input: i32, caps: *mut Caps) -> i32 {
-    // SAFETY: the engine's C string.
-    let name = unsafe { text(name) };
-    match describe(&name, input != 0) {
-        Some(c) => {
-            // SAFETY: the engine's struct.
-            unsafe { caps.write(c) };
-            0
-        }
-        None => -1,
-    }
-}
-
 /// The channel count to open of those a device offers: exactly `want`, or not exactly: the most it has up to the request (a mono device
 /// folds), else the fewest above it (an 8-channel interface plays the request in its first channels and leaves the rest silent, as the
 /// engine's channel map does).
@@ -540,103 +442,6 @@ pub fn open(r: &Request, process: Process) -> Result<(Stream, Info), String> {
     Ok((Stream { _output: output_stream, _input: input_stream, stats, error }, info))
 }
 
-fn fill(target: &mut [c_char], text: &str) {
-    put(text, target.as_mut_ptr(), target.len() as u64);
-}
-
-/// The engine's C callback and the channel pointers it is handed, their room made once.
-struct CCallback {
-    process: CProcess,
-    user: *mut c_void,
-    inputs: Vec<*const f32>,
-    outputs: Vec<*mut f32>,
-}
-
-// SAFETY: the engine's callback state is made to be called from the device's thread; the pointers are set anew in each call.
-unsafe impl Send for CCallback {}
-
-impl CCallback {
-    fn call(&mut self, inputs: &[Vec<f32>], outputs: &mut [Vec<f32>], frames: u32) {
-        self.inputs.clear();
-        self.inputs.extend(inputs.iter().map(|c| c.as_ptr()));
-        self.outputs.clear();
-        self.outputs.extend(outputs.iter_mut().map(|c| c.as_mut_ptr()));
-        // SAFETY: each channel holds `frames` samples; the engine's callback is not re-entered (one device thread).
-        unsafe { (self.process)(self.user, self.inputs.as_ptr(), self.inputs.len() as u32, self.outputs.as_ptr(), self.outputs.len() as u32, frames) };
-    }
-}
-
-/// A C callback as the `Process` a stream takes.
-///
-/// # Safety
-/// `process` may be called with `user` from another thread for as long as the result lives.
-pub unsafe fn c_callback(process: CProcess, user: *mut c_void) -> Process {
-    let mut callback = CCallback { process, user, inputs: Vec::with_capacity(MAX_CHANNELS), outputs: Vec::with_capacity(MAX_CHANNELS) };
-    Box::new(move |inputs, outputs, frames| callback.call(inputs, outputs, frames))
-}
-
-unsafe extern "C" fn c_open(request: *const CRequest, info: *mut CInfo, error: *mut c_char, size: u64) -> *mut Stream {
-    // SAFETY: the engine's request.
-    let r = unsafe { &*request };
-    // SAFETY: the engine's C strings.
-    let (output, input) = unsafe { (text(r.output), text(r.input)) };
-    let opened = r.process.ok_or_else(|| "no callback".to_string()).and_then(|process| {
-        let request = Request {
-            output: &output,
-            input: &input,
-            output_channels: r.output_channels,
-            input_channels: r.input_channels,
-            exact_channels: r.exact_channels != 0,
-            rate: r.rate,
-            frames: r.frames,
-        };
-        // SAFETY: the engine's callback and its state, which outlives the stream.
-        open(&request, unsafe { c_callback(process, r.user) })
-    });
-    match opened {
-        Ok((stream, i)) => {
-            let mut c = CInfo { output: [0; 256], input: [0; 256], output_channels: i.output_channels, input_channels: i.input_channels, rate: i.rate, frames: i.frames, format: [0; 8] };
-            fill(&mut c.output, &i.output);
-            fill(&mut c.input, &i.input);
-            fill(&mut c.format, i.format);
-            // SAFETY: the engine's struct.
-            unsafe { info.write(c) };
-            Box::into_raw(Box::new(stream))
-        }
-        Err(e) => {
-            put(&e, error, size);
-            std::ptr::null_mut()
-        }
-    }
-}
-
-unsafe extern "C" fn c_start(stream: *mut Stream, error: *mut c_char, size: u64) -> i32 {
-    // SAFETY: a stream this library made and the engine has not closed.
-    match unsafe { &*stream }.start() {
-        Ok(()) => 0,
-        Err(e) => {
-            put(&e, error, size);
-            -1
-        }
-    }
-}
-
-unsafe extern "C" fn c_stats(stream: *mut Stream, out: *mut StatsOut) {
-    // SAFETY: a stream this library made and the engine has not closed; the engine's struct.
-    unsafe { out.write((*stream).stats()) };
-}
-
-unsafe extern "C" fn c_close(stream: *mut Stream) {
-    if !stream.is_null() {
-        // SAFETY: a stream this library made; closed once.
-        drop(unsafe { Box::from_raw(stream) });
-    }
-}
-
-unsafe extern "C" fn c_last_error(stream: *mut Stream, buffer: *mut c_char, size: u64) {
-    // SAFETY: a stream this library made and the engine has not closed.
-    put(&unsafe { &*stream }.last_error(), buffer, size);
-}
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -650,10 +455,6 @@ fn signature() -> String {
     names.push(String::new());
     names.extend(list(true));
     names.join("\n")
-}
-
-extern "C" fn c_generation() -> u64 {
-    generation()
 }
 
 /// Changes whenever the devices come or go: looked at once a second from a thread of the library's own, which starts with the first ask.
@@ -673,45 +474,6 @@ pub fn generation() -> u64 {
         });
     });
     GENERATION.load(Relaxed)
-}
-
-unsafe extern "C" fn c_midi_list(input: i32, buffer: *mut c_char, size: u64) -> i32 {
-    let ports = midi::ports(input != 0);
-    put(&ports.iter().map(|(id, name)| format!("{id}\t{name}")).collect::<Vec<_>>().join("\n"), buffer, size);
-    ports.len() as i32
-}
-
-unsafe extern "C" fn c_midi_open(input: i32, identifier: *const c_char, receive: midi::Receive, user: *mut c_void, error: *mut c_char, size: u64) -> *mut midi::Port {
-    // SAFETY: the engine's C string.
-    let id = unsafe { text(identifier) };
-    match midi::open(input != 0, &id, receive, user) {
-        Ok(port) => Box::into_raw(Box::new(port)),
-        Err(e) => {
-            put(&e, error, size);
-            std::ptr::null_mut()
-        }
-    }
-}
-
-unsafe extern "C" fn c_midi_send(port: *mut midi::Port, bytes: *const u8, size: u32) -> i32 {
-    // SAFETY: a port this library made and the engine has not closed; the engine's message.
-    let (port, bytes) = unsafe { (&*port, std::slice::from_raw_parts(bytes, size as usize)) };
-    if midi::send(port, bytes) {
-        0
-    } else {
-        -1
-    }
-}
-
-unsafe extern "C" fn c_midi_close(port: *mut midi::Port) {
-    if !port.is_null() {
-        // SAFETY: a port this library made; closed once.
-        drop(unsafe { Box::from_raw(port) });
-    }
-}
-
-extern "C" fn c_midi_generation() -> u64 {
-    midi::generation()
 }
 
 #[cfg(test)]

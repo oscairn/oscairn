@@ -85,7 +85,7 @@ python3 -I "$here/preinstall-fetch.py" --oscairn-sign "$build/package-cargo/rele
 # Nothing may come from the build tree or Homebrew: only the system's libraries, and no rpaths.
 find "$app" -type f | while read -r file; do
 	file -b "$file" | grep -q '^Mach-O' || continue
-	# otool -L lists a library's own name first (liboscairn_audio_device.dylib's, which the engine opens by path): not a link.
+	# otool -L lists a library's own name first: not a link.
 	foreign=$(otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -vxF "$(otool -D "$file" | tail -n +2)" | grep -vE '^/(usr/lib|System/Library)/' || true)
 	rpaths=$(otool -l "$file" | awk '$1 == "cmd" && $2 == "LC_RPATH" {getline; getline; print $2}')
 	[ -z "$foreign$rpaths" ] || fail "$file links outside the system: $foreign $rpaths"

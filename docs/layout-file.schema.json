@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "oscairn:layout-file:1",
   "title": "An Oscairn plugin layout file",
-  "description": "A plugin's screen as data (RFC 0048, docs/layout-file.md): one versioned file per screen mode, declaring pages of elements that bind the plugin's parameters by module, oscairn.ui field and index. The schema is strict: a field it does not define is refused. It covers the file's shape; resolving a parameter reference (and the {i} row templating), a table or row a visibility rule names, and a place fitting the grid need the plugin's real parameters or cross-checks, so the reference implementation core/control/src/layout.cpp enforces all of it at install.",
+  "description": "A plugin's screen as data (RFC 0048, docs/layout-file.md): one versioned file per screen mode, declaring pages of elements that bind the plugin's parameters by module, oscairn.ui field and index. The schema is strict: a field it does not define is refused. It covers the file's shape; resolving a parameter reference (and the {i} row templating), a table or row a visibility rule names, and a place fitting the grid need the plugin's real parameters or cross-checks, so the reference implementation core/layout/rust/src/lib.rs enforces all of it at install.",
   "type": "object",
   "additionalProperties": false,
   "required": [

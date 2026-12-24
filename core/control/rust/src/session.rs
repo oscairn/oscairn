@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Session (RFC 0049 step 4), grown section by section and proven on the transcripts against the C++ `Session`
-//! (core/control/src/session.cpp). So far its skeleton: the graph (oscairn_engine_core::graph), its nodes, the user
+//! it replaced. This file holds the graph (oscairn_engine_core::graph), its nodes, the user
 //! wires an engine starts with, the musical transport, the note queue and `process()`.
 //!
 //! Split by thread as the C++ is by convention: `Session` is the control thread's (one owner: Send, not Sync),
@@ -21,6 +21,7 @@ use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicU8, Order
 use std::sync::Arc;
 mod assets;
 mod samples;
+pub(crate) use samples::{adopt_pack, install_waveforms};
 mod assignments;
 mod audition;
 mod budget;
@@ -57,7 +58,6 @@ mod undo;
 mod versions;
 mod workers;
 pub use workers::{EngineTiming, InstanceTiming, WorkerFailure, WorkerStatus, WorkerTimingReport};
-#[cfg(unix)]
 pub(crate) use assets::store as asset_store;
 pub use assets::{AssetCollection, AssetFolder, AssetLibrary, ImportedAsset};
 pub use item_choice::{ChoiceError, ItemChoice};
@@ -103,7 +103,7 @@ pub use packages_lookup::{Candidate, Found, LookedIn, Lookup, WantedPlugin, MAX_
 pub use packages_read::{InstalledPackage, PackageDependent, PackagePart, PackagePartInfo, PackageRemoval, Preinstall, PreinstalledPackage};
 pub use packages_uninstall::{Archive, ArchiveItem, Signer};
 pub use parts::{
-    functions_from, pedals_from, pedals_json, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
+    functions_from, pedals_from, pedals_json, resolve_devices, ChainPlace, DeviceRule, EndpointKind, InputKind, Lane, MidiEndpoint, MusicalKey, NoteZone, Part, PartInput, PartMidiOut, PartSource, Send,
     Split, SplitKind, DEVICE_MATCHES, DEVICE_RULE_KINDS, PAD_SCALES, SPLIT_MARK,
 };
 pub(crate) use library::asset_items_of;
@@ -114,7 +114,7 @@ pub use recording::{Overrun, RecordError, RecordFrom, RecordTap, RecordUntil, Re
 pub use repositories::RepoError;
 pub use scenes::{LaneState, Launch, PartState, Scene, SceneCurve, WireMix, WireRef, SCENE_CURVES, SCENE_KINDS, SCENE_LAUNCHES};
 pub use trust::{SigningKey, TrustError, TrustedKey};
-pub use versions::{VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
+pub use versions::{MixedVersions, VersionChange, VersionError, VersionItem, VersionJob, VersionModel, VersionMove, VersionScope, VersionUndone, VersionUsed};
 
 
 /// RFC 0052 slice 8: a saved Performance or Sound named by a removal warning.
@@ -146,6 +146,7 @@ pub struct SessionStatus {
     pub refused_loads: u64,
     pub ring_out: performance::RingOut,
     pub refusal: String,
+    pub mixed_versions: Vec<MixedVersions>,
     /// The Performance being opened (issue #20), if one is.
     pub loading: Option<Loading>,
     pub graph_event_drops: u64,
@@ -228,6 +229,7 @@ impl Session {
             refused_loads: self.performance.refused_loads,
             ring_out: self.performance.ring_out,
             refusal: self.performance.refusal.clone(),
+            mixed_versions: self.mixed_versions(),
             loading: self.loading().cloned(),
             graph_event_drops: self.graph.event_drops(),
             midi_event_drops: h.midi_drops + self.midi_event_drops(),
@@ -279,9 +281,9 @@ const MAX_SOURCES: usize = 64; // note_zone.h's maxSources
 pub const MAX_INPUT_EVENTS: usize = 256; // Session::maxInputEvents
 pub const MAX_CLOCK_EVENTS: usize = 1024; // Session::maxClockEvents
 const MAX_MIDI_OUT: usize = 1024 + 8; // Graph::maxMidiOut and the clock's
-/// The next block panics once past its argument checks (capi.rs's test of the seam's guard).
+// This thread's next block panics once past its argument checks (a_failed_block_is_silent, below).
 #[cfg(test)]
-pub(crate) static PANIC_IN_BLOCK: AtomicBool = AtomicBool::new(false);
+thread_local!(static PANIC_IN_BLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 const MASTER_SLOTS: [u32; 2] = [1, 2]; // Session::masterSlots
 pub const COMMAND_CAPACITY: usize = 4096; // Session::commandCapacity
 const HISTORY_CAPACITY: usize = 4096; // Session::historyCapacity
@@ -638,6 +640,7 @@ pub struct Session {
     pub frames: u32,
     graph: Graph,
     // The host's AudioLayout port names, kept beside the engine core's nameless ports.
+    input_names: Vec<String>,
     output_names: Vec<String>,
     audio: Option<SessionAudio>,
     shared: Arc<Shared>,
@@ -748,6 +751,7 @@ pub struct Session {
     // What oscairn.assets draft 5's list answers plugins from (RFC 0052): never freed, since copies of the asset table may
     // outlive the session (a version move's workers); emptied when it drops.
     item_listing: &'static crate::files::library::ItemListing,
+    pub(crate) exports: crate::rpc::ExportJobs,
     repositories: repositories::State,
     packages_install: packages_install::State,
     budget: budget::State,
@@ -889,23 +893,25 @@ impl Session {
 
     /// Session::Session with an AudioLayout: the hardware's input ports (sent from GRAPH_INPUT) and output ports.
     pub fn with_layout(rate: f64, frames: u32, inputs: Vec<oscairn_engine_core::graph::Port>, outputs: Vec<oscairn_engine_core::graph::Port>) -> Result<Session, String> {
-        let output_names = outputs.iter().map(|_| "Main".to_owned()).collect();
-        Self::with_layout_named(rate, frames, inputs, outputs, output_names)
+        Self::with_layout_named(rate, frames, inputs, outputs, Vec::new(), Vec::new())
     }
 
-    /// The same layout with the host's output port names, as ChannelMap::layout supplies them to the C++ Session.
+    /// The same layout with the host's port names ("Input" and "Main" where it gives none), as ChannelMap::layout supplies them to the C++ Session.
     pub(crate) fn with_layout_named(
         rate: f64,
         frames: u32,
         inputs: Vec<oscairn_engine_core::graph::Port>,
         outputs: Vec<oscairn_engine_core::graph::Port>,
+        input_names: Vec<String>,
         output_names: Vec<String>,
     ) -> Result<Session, String> {
         if !rate.is_finite() || rate <= 0.0 || frames == 0 {
             return Err("session needs a positive sample rate and block size".into());
         }
         let _ = timing::now(); // initialize the monotonic origin before the audio thread starts
-        let output_names: Vec<String> = (0..outputs.len()).map(|i| output_names.get(i).cloned().unwrap_or_else(|| "Main".to_owned())).collect();
+        let names = |given: Vec<String>, count: usize, unnamed: &str| (0..count).map(|i| given.get(i).cloned().unwrap_or_else(|| unnamed.to_owned())).collect();
+        let input_names = names(input_names, inputs.len(), "Input");
+        let output_names = names(output_names, outputs.len(), "Main");
         let (graph, graph_audio) = Graph::with_layout(rate, frames, inputs, outputs).map_err(|r| r.0.to_owned())?;
         let shared = Arc::new(Shared {
             rate: AtomicF64::new(rate),
@@ -969,6 +975,7 @@ impl Session {
             rate,
             frames,
             graph,
+            input_names,
             output_names,
             audio: Some(audio),
             shared,
@@ -1050,6 +1057,7 @@ impl Session {
             trust: trust::State::default(),
             library: None,
             item_listing: Box::leak(Box::default()),
+            exports: Default::default(),
             repositories: repositories::State::default(),
             packages_install: packages_install::State::default(),
             budget: budget::State::default(),
@@ -1115,6 +1123,16 @@ impl Session {
         &self.graph
     }
 
+    /// ProcessingMode::Offline for the plugins this Session loads from now on (clap.render's mode).
+    pub fn set_offline(&mut self) {
+        self.graph.set_offline();
+    }
+
+    /// The host's name for an audio layout input port, as graph.get reports it.
+    pub(crate) fn input_port_name(&self, port: u32) -> Option<&str> {
+        let index = self.graph.input_ports().iter().position(|p| p.id == port)?;
+        self.input_names.get(index).map(String::as_str)
+    }
     /// The host's name for an audio layout output port, as graph.get and recording report it.
     pub(crate) fn output_port_name(&self, port: u32) -> Option<&str> {
         let index = self.graph.output_ports().iter().position(|p| p.id == port)?;
@@ -1979,7 +1997,7 @@ impl Session {
         if self.find_parameter(node, param)?.flags & CLAP_PARAM_IS_READONLY != 0 {
             return Err("parameter is read-only".into());
         }
-        Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, false))
+        Ok(self.queue(node, param, if begin { ChangeKind::GestureBegin } else { ChangeKind::GestureEnd }, 0.0, true))
     }
     /// Session::queue: a value replaces the one waiting last for its address; anything else waits after it.
     fn queue(&mut self, node: u32, param: u32, kind: ChangeKind, value: f64, bounded: bool) -> bool {
@@ -2596,8 +2614,8 @@ impl SessionAudio {
         }
         #[cfg(test)]
         #[allow(clippy::panic)]
-        if PANIC_IN_BLOCK.swap(false, Relaxed) {
-            panic!("a block's panic, for the seam's test");
+        if PANIC_IN_BLOCK.replace(false) {
+            panic!("a block's panic, for a_failed_block_is_silent");
         }
         // A new Performance: the transport starts again, and the clock messages of the last block were the last one's.
         let mut clocks = clocks;
@@ -2719,7 +2737,7 @@ impl SessionAudio {
         self.recorder.begin(frames_before, &t);
         self.recorder.graph_events(events);
         let ok = self.graph.process_with_listener(inputs, outputs, frames, Some(&t), events, tags, Some(&mut self.recorder));
-        self.recorder.end(&self.graph, outputs, frames);
+        self.recorder.end(&self.graph, inputs, outputs, frames);
         // MIDI for hardware outputs: the taps', then the clock's, in time order, each source's own order kept (an
         // insertion sort: no allocation, nearly sorted).
         let taps = self.graph.midi_out();
@@ -3065,5 +3083,19 @@ mod tests {
         assert!(rendered);
         assert_eq!(audio.transport.current().song_pos_beats, beat, "a paused block advanced the transport");
         assert_eq!(session.shared.frames_processed.load(Relaxed), frames, "a paused block advanced the frame counter");
+    }
+
+    /// A block that panics part-way leaves its outputs silent and sends no MIDI, not what was there before (as the hosts call it).
+    #[test]
+    fn a_failed_block_is_silent() {
+        let mut session = Session::new(48_000.0, 256).unwrap();
+        let mut audio = session.take_audio().unwrap();
+        let (mut left, mut right) = ([0.5f32; 256], [0.5f32; 256]);
+        let outs = [left.as_mut_ptr(), right.as_mut_ptr()];
+        PANIC_IN_BLOCK.set(true);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audio.process(&outs, 256))).unwrap_err();
+        audio.fail_block(&outs, 256);
+        assert!(left.iter().chain(&right).all(|&x| x == 0.0), "its outputs are silent");
+        assert!(audio.midi_output().is_empty(), "with no MIDI out");
     }
 }

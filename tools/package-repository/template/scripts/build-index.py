@@ -53,7 +53,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX128 = re.compile(r"^[0-9a-f]{128}$")
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MAX_TEXT = 4096  # bytes; a device refuses longer text
-MAX_MIRRORS = 8  # a device tries no more (core/control/src/packages.cpp, maxMirrors)
+MAX_MIRRORS = 8  # a device tries no more (core/control/rust/src/files/packages.rs, MAX_MIRRORS)
 # Each revocation list and the fields of its entries, beside `reason` and `date`, with their shapes.
 REVOCATIONS = {"keys": {"key": HEX64}, "versions": {"id": ID, "version": VERSION}, "builds": {"sha256": HEX64}}
 
@@ -681,7 +681,7 @@ def index_key(config):
 
 
 def read_revocations(path, config, problems):
-    """revoked.json, or None when anything in it is wrong. A device (core/control/src/repository.cpp,
+    """revoked.json, or None when anything in it is wrong. A device (core/control/rust/src/files/repository.rs,
     revocations()) refuses the whole repository over a list it cannot read: the format and version
     1, all three lists, each entry an object with its fields as text of at most 4096 bytes, a
     non-empty reason, a YYYY-MM-DD date, keys and digests 64 lowercase hex digits. This is

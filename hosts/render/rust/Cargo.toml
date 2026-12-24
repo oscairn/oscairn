@@ -12,6 +12,9 @@ workspace = "../../../core"
 oscairn-engine-core = { path = "../../../core/engine/rust" }
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
 
+[dev-dependencies]
+oscairn-clap-host = { path = "../../../core/clap-host/rust" } # its events, for examples/production_probe.rs
+
 # As core/CMakeLists.txt builds the engine core (engine_core_features).
 [features]
 lv2 = ["oscairn-engine-core/lv2"]

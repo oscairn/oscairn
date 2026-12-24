@@ -1,49 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Differential tests for the pure Mackie mapping in `control_surface.cpp`.
+//! Differential tests for the pure Mackie mapping: against what the C++ answered
+//! (tests/recorded/control_surface.txt).
 
 use oscairn_audio_host::control_surface::{mackie, Action, Assignment, Bank, KnobFeedback, MackieControl, MackieState, Part, ResolvedControl};
 use oscairn_audio_host::profile::{BankKind, ControlGroup, Encoding, GroupRow};
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/control_surface.txt"));
-
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).unwrap();
-    let out = target.join("control-surface-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-ffunction-sections", "-fdata-sections"]);
-    for include in [
-        "../../../core/control/include",
-        "../../../core/control/third_party",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/hardware/include",
-        "../../../core/clap-ext/include",
-        "../../../core/clap-host/third_party/clap/include",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg(manifest.join("../../../core/control/src/control_surface.cpp"));
-    build.arg(manifest.join("../control_surface_oracle.cpp"));
-    if cfg!(target_os = "macos") {
-        build.arg("-Wl,-dead_strip");
-    } else {
-        build.arg("-Wl,--gc-sections");
-    }
-    let built = build.arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 #[derive(Clone)]
 enum Op {
@@ -79,15 +45,9 @@ fn script(ops: &[Op]) -> String {
     out
 }
 fn run_cpp(ops: &[Op]) -> String {
-    CPP.text(script(ops), || ask_cpp(ops))
+    CPP.text(script(ops))
 }
-fn ask_cpp(ops: &[Op]) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(script(ops).as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap()
-}
+
 fn bits(value: f64) -> String {
     format!("{:016x}", value.to_bits())
 }

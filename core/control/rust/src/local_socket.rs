@@ -1984,7 +1984,7 @@ mod tests {
     use crate::local_transport::tests::{present, refused, Folder};
     use std::io::Write;
 
-    const SECOND: Duration = Duration::from_secs(1);
+    const SECOND: Duration = Duration::from_secs(if cfg!(feature = "sanitized") { 20 } else { 1 }); // slowed several times over
     const HELLO: &str = r#"{"jsonrpc":"2.0","id":1,"method":"session.hello"}"#;
 
     fn session() -> Session {

@@ -13,8 +13,7 @@ test = false
 
 [dependencies]
 # The Session plays the graph of the engine core (RFC 0049: Rust components call each other directly, not through C seams).
-# With the package reader's C call (engine/rust/src/package.rs): the engine host's staticlib has it in place of the engine core's (hosts/engine/rust).
-oscairn-engine-core = { path = "../../engine/rust", features = ["package"] }
+oscairn-engine-core = { path = "../../engine/rust" }
 oscairn-clap-host = { path = "../../clap-host/rust" }
 clap-sys = { path = "../../clap-host/rust/vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "../../clap-host/rust/vendor/oscairn-clap-sys" } # oscairn.assets draft 5's item (session/library.rs)
@@ -34,15 +33,15 @@ sha2 = { version = "0.10", default-features = false, features = ["std"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 # The library's index, index.sqlite (src/files/library.rs): SQLite built inside the crate (RFC 0049, "Replacements").
 rusqlite = { version = "0.38", features = ["bundled"] }
-# Sample packs and waveforms (src/session/samples.rs): the crate the C++ links through its C interface (vendor/README.md).
+# Sample packs and waveforms (src/session/samples.rs): built here (vendor/README.md).
 samplepack = { path = "vendor/samplepack" }
 
-# The engine core's features, which the engine host's staticlib passes on (hosts/engine/rust).
+# The engine core's features, and `sanitized`: a sanitizer's build (the package check accepts its runtime).
 [features]
-package = []
-sanitized = ["oscairn-engine-core/sanitized"]
+sanitized = ["oscairn-package/sanitized"]
 lv2 = ["oscairn-engine-core/lv2"]
 transcript = ["oscairn-engine-core/transcript"]
+cost-counters = ["oscairn-engine-core/cost-counters"]
 
 # The transport's system calls std does not make (poll, the user's ID, Windows' DACLs): src/sys.rs, the one module allowed unsafe code.
 [target.'cfg(unix)'.dependencies]

@@ -25,29 +25,26 @@ test = false
 name = "oscairn-session-bench"
 test = false
 
+[dev-dependencies]
+# The SDK's own voice-budget order (victim, Importance), which the importance tests' modeled plugins give their voices up by (RFC 0046).
+oscairn-plugin = { path = "../../../sdk/rust/oscairn-plugin" }
+
 [dependencies]
 oscairn-clap-host = { path = "../../clap-host/rust" }
 clap-sys = { path = "../../clap-host/rust/vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "../../clap-host/rust/vendor/oscairn-clap-sys" }
 # The workers' output and what goes wrong with them, in the logs (RFC 0038).
 oscairn-log = { path = "../../log/rust" }
-# Factory reset, for the C++ (src/reset.rs).
-oscairn-factory-reset = { path = "../../factory-reset/rust" }
-# The Rust LV2 host (core/lv2-host/rust), only with the lv2 feature (OSCAIRN_LV2=ON, OSCAIRN_LV2_HOST=rust).
+# The LV2 host (core/lv2-host/rust), only with the lv2 feature (OSCAIRN_LV2=ON).
 oscairn-lv2-host = { path = "../../lv2-host/rust", optional = true }
-# The package reader (src/package.rs), only with the package feature: the host's build has it, the engine's own tests do not compile its crates.
-oscairn-package = { path = "../../package/rust", optional = true }
-serde_json = { version = "1", default-features = false, features = ["std"], optional = true }
 
 [features]
 # The Rust worker host's transcript recorder (worker_host/transcript.rs), only for CMake's OSCAIRN_WORKER_TRANSCRIPT build.
 transcript = []
-# The Rust LV2 host's C ABI (core/lv2-host/rust/src/ffi.rs), only for CMake's OSCAIRN_LV2=ON + OSCAIRN_LV2_HOST=rust build.
+# The engine side's per-block cost counters (WorkerTiming's handed, copied, wakes, sleeps), for the cost-budget test alone: an engine without it counts nothing.
+cost-counters = []
+# The LV2 host, only for CMake's OSCAIRN_LV2=ON build.
 lv2 = ["dep:oscairn-lv2-host"]
-# The package reader's C call for the C++ installer (src/package.rs, RFC 0050).
-package = ["dep:oscairn-package", "dep:serde_json"]
-# A sanitizer build: the package check accepts the sanitizer's runtime (package/rust's feature).
-sanitized = ["oscairn-package?/sanitized"]
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

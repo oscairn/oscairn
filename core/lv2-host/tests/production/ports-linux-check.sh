@@ -13,5 +13,5 @@ python3 /oscairn/core/lv2-host/tests/production/run.py $B/core/lv2-host/tests/os
   --case "CAPS-ChorusI,$L/mod-caps-ChorusI.lv2,$C/ChorusI,effect,3,0.9"
 for c in "$O com.thewavewarden.odin2 synth 1489561359=0.3" "$L/tap-chorusflanger.lv2 $T/chorusflanger effect 2=20" \
          "$L/mod-caps-PhaserII.lv2 $C/PhaserII effect 2=0.2" "$L/mod-caps-ChorusI.lv2 $C/ChorusI effect 3=0.9"; do
-  set -- $c; echo "== check $2"; $B/core/control/oscairn-plugin-check $1 $2 $3 --param $4 2>&1 | grep -v "^oscairn:" | grep -E "FAIL|PASS|differs"
+  set -- $c; echo "== check $2"; $B/control-cargo/release/oscairn-plugin-check $1 $2 $3 --param $4 2>&1 | grep -v "^oscairn:" | grep -E "FAIL|PASS|differs"
 done

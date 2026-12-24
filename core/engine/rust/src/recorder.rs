@@ -1709,9 +1709,9 @@ impl RecorderAudio {
         self.events(GRAPH_INPUT, events, false);
     }
 
-    /// After the graph: copies the audio taps, then adds a playback to `outputs`.
+    /// After the graph: copies the audio taps (`inputs`: the graph's, which a `GRAPH_INPUT` tap records), then adds a playback to `outputs`.
     /// Real-time safe: allocates nothing and takes no locks.
-    pub fn end(&mut self, graph: &GraphAudio, outputs: &[*mut f32], frames: u32) {
+    pub fn end(&mut self, graph: &GraphAudio, inputs: &[*const f32], outputs: &[*mut f32], frames: u32) {
         let frames = frames.min(self.max_frames);
         let frames_usize = frames as usize;
         let max_f = self.max_frames as usize;
@@ -1734,6 +1734,11 @@ impl RecorderAudio {
                     let from_slice: Option<&[f32]> = if src.node == GRAPH_OUTPUT {
                         outputs.get(src.channel as usize).copied().filter(|p| !p.is_null()).map(|p| {
                             // SAFETY: caller's output buffer has at least `frames` floats.
+                            unsafe { std::slice::from_raw_parts(p, frames_usize) }
+                        })
+                    } else if src.node == GRAPH_INPUT {
+                        inputs.get(src.channel as usize).copied().filter(|p| !p.is_null()).map(|p| {
+                            // SAFETY: caller's input buffer has at least `frames` floats.
                             unsafe { std::slice::from_raw_parts(p, frames_usize) }
                         })
                     } else {
@@ -1944,7 +1949,7 @@ mod tests {
                 let ev = [Event::note(false, 60, 0.0, 5, 0, 0)];
                 ra.graph_events(&ev);
             }
-            ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         }
         rec.stop();
         assert_eq!(rec.recording(), 0);
@@ -1961,7 +1966,7 @@ mod tests {
         let mut left = [0.1_f32; 128];
         let mut right = [0.1_f32; 128];
         ra.begin(512, &tr);
-        ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         assert!((left[0] - 0.35).abs() < 1e-6);
         assert!((right[0] - (-0.4)).abs() < 1e-6);
         rec.play(0, None).unwrap();
@@ -1989,7 +1994,7 @@ mod tests {
             ra.begin(b * 128, &tr);
             ra.graph_events(&events);
             ra.events(99, &events, true);
-            ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         }
         let after = crate::tests::ALLOCATIONS.load(Ordering::Relaxed);
         crate::tests::COUNTING.with(|c| c.set(false));
@@ -2047,7 +2052,7 @@ mod tests {
             let mut l = [0.75_f32; 128];
             let mut r = [-0.75_f32; 128];
             ra.begin(t, &tr);
-            ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
             t += 128;
         }
         // Start an open-ended take
@@ -2072,7 +2077,7 @@ mod tests {
         let mut l = [0.0_f32; 128];
         let mut r = [0.0_f32; 128];
         ra.begin(t, &tr);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
         assert!((l[0] - 0.75).abs() < 1e-6);
         assert!((r[0] - (-0.75)).abs() < 1e-6);
         let _ = fs::remove_dir_all(&dir);
@@ -2096,10 +2101,11 @@ mod tests {
         let tr = transport(120.0, 0.0, false);
         let id = rec.start(&dir.join("ov"), &taps, "", Start::default()).unwrap();
         // Write 1024 frames (> 512 ring capacity) while writer is held
+        let signal = |frame: u64| (frame + 1) as f32 / 4096.0; // each frame its own value, to see the file aligned
         for b in 0..8_u64 {
-            let mut l = [1.0_f32; 128];
+            let mut l: [f32; 128] = std::array::from_fn(|i| signal(b * 128 + i as u64));
             ra.begin(b * 128, &tr);
-            ra.end(&ga, &[l.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[l.as_mut_ptr()], 128);
             if b == 0 {
                 // Give writer a moment to observe first frame and settle before lapping
                 thread::sleep(Duration::from_millis(10));
@@ -2110,7 +2116,14 @@ mod tests {
         let done = wait_done(&mut rec, id);
         assert_eq!(done.state, "done", "error: {}", done.error);
         assert_eq!(done.frames, 1024);
-        assert!(!done.overruns.is_empty(), "expected overrun when writer was held");
+        // Exactly the range lost: a ring (512 frames), less the block the audio thread may be writing (recording.cpp).
+        let lost = 1024 + 128 - 512;
+        assert_eq!(done.overruns, [Overrun { start: 0, frames: lost }], "one overrun, the exact range lost");
+        let (samples, channels, _) = read_wav(&dir.join("ov").join("Main.wav")).unwrap();
+        assert_eq!((samples.len(), channels), (1024, 1), "the file keeps every frame's place");
+        assert!(samples[..lost as usize].iter().all(|v| *v == 0.0), "the lost span is silence");
+        assert!((lost as usize..1024).all(|i| samples[i] == signal(i as u64)), "after the overrun, the file is the signal, aligned");
+        assert!(fs::read_to_string(dir.join("ov").join("take.json")).unwrap().contains(&format!("\"overruns\":[[0,{lost}]]")), "take.json lists the overrun");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2125,9 +2138,9 @@ mod tests {
         let mut r = [0.25_f32; 128];
         ra.begin(0, &tr);
         drop(rec);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
         ra.begin(128, &tr);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
     }
 
     #[test]
@@ -2149,11 +2162,13 @@ mod tests {
         let id = rec.start(&dir.join("full"), &taps, "", Start::default()).unwrap();
         let mut left = [0.5_f32; 128];
         ra.begin(0, &tr);
-        ra.end(&ga, &[left.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[left.as_mut_ptr()], 128);
         rec.stop();
         let done = wait_done(&mut rec, id);
         assert_eq!(done.state, "failed");
         assert_eq!(done.error, "diskFull");
+        let (samples, _, _) = read_wav(&dir.join("full").join("Main.wav")).expect("its file is still a valid WAV");
+        assert!(samples.is_empty(), "with no samples");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -275,3 +275,69 @@ fn instances_kept_warm_go_when_replaced_or_when_memory_is_short() -> Result<(), 
     std::env::remove_var("OSCAIRN_MEMINFO");
     Ok(())
 }
+
+/// RFC 0045: with memory classes, instances kept warm are bounded by the device's memory, least recently used first, their
+/// workers ending in the background; one in use never. The instrument is kept warm first, then the four; the third plays.
+#[test]
+fn instances_kept_warm_go_least_recently_used_first_when_the_device_is_short() -> Result<(), String> {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(saved) = saved()? else { return Ok(()) };
+    std::env::remove_var("OSCAIRN_MEMINFO");
+    let (mut s, mut audio) = warmed(&saved, &saved.one)?;
+    let (idle, used) = (instances(&mut s, false), instances(&mut s, true));
+    assert!(idle.len() == 2 && !used.is_empty(), "two plugins idle, the third's in use: {idle:?}");
+    let mut b = Budget { cpu: 64.0, device: 1 << 40, ..Budget::default() };
+    s.set_budget(b)?;
+    blocks(&mut s, &mut audio, 2)?;
+    let m = s.memory_state();
+    assert!(m.opportunistic > 0 && m.committed > 0, "the warm instances' memory and the playing one's measured: {} and {}", m.opportunistic, m.committed);
+    let before = workers()?;
+    // Short by half the least recently used one's memory: it goes, and only it (what the session holds reserved counts too).
+    let oldest = s.engine_timing(false).instances.iter().find(|i| !i.in_use && i.plugin == ONE).map_or(0, |i| i.memory);
+    b.device = m.reserved + m.committed + m.opportunistic - (oldest / 2).max(1);
+    s.set_budget(b)?;
+    let after = instances(&mut s, false);
+    assert!(after == BTreeMap::from([(FOUR.to_owned(), 4)]) && instances(&mut s, true) == used, "the least recently used goes, the one in use stays: {after:?}");
+    let end = Instant::now() + Duration::from_secs(1);
+    while workers()?.len() >= before.len() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(workers()?.len() < before.len(), "its worker ended in the background");
+    // No room at all: every instance kept warm goes, none in use.
+    b.device = m.committed;
+    s.set_budget(b)?;
+    assert!(instances(&mut s, false).is_empty() && instances(&mut s, true) == used, "no room: every instance kept warm goes, none in use");
+    drop((audio, s));
+
+    // Before a Performance is read, room for it: the instrument kept warm that it cannot take goes first, though newer, and
+    // the four it may take stay. The four are kept warm first, then the instrument; the load has room for all but the instrument.
+    let mut u = Session::new(RATE, FRAMES)?;
+    let mut audio = u.take_audio().ok_or("no audio half")?;
+    u.set_bundled_plugins(saved.folders.clone());
+    for performance in [&saved.four, &saved.one, &saved.playing] {
+        u.load_performance(performance, false)?;
+        quiet(&mut u, &mut audio)?;
+    }
+    assert_eq!(instances(&mut u, false).values().sum::<usize>(), 5, "the four, then the instrument, kept warm");
+    let (mut instrument_bytes, mut other_bytes) = (0, 0);
+    for i in u.engine_timing(false).instances.iter().filter(|i| !i.in_use) {
+        *(if i.plugin == ONE { &mut instrument_bytes } else { &mut other_bytes }) += i.memory;
+    }
+    let mut room = Budget { cpu: 64.0, device: 1 << 40, ..Budget::default() };
+    u.set_budget(room)?;
+    blocks(&mut u, &mut audio, 2)?;
+    let n = u.memory_state();
+    let estimate = u.estimate(&saved.four)?.memory;
+    let fresh = estimate - estimate.min(other_bytes);
+    if fresh <= instrument_bytes {
+        println!("not checked: the load needs no more new memory than the instrument holds");
+        return Ok(());
+    }
+    room.device = n.reserved + n.committed + fresh + n.opportunistic - instrument_bytes / 2;
+    u.set_budget(room)?;
+    assert_eq!(instances(&mut u, false).values().sum::<usize>(), 5, "all kept warm while nothing is opened");
+    u.load_performance(&saved.four, false)?;
+    let open = u.engine_timing(false).open;
+    assert!(open.loaded == 0 && open.reused == 4 && instances(&mut u, false).is_empty(), "the instrument let go before the read, the four taken over: {open:?}");
+    Ok(())
+}

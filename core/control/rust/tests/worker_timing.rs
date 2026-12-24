@@ -94,6 +94,9 @@ fn a_stall_is_told_from_work() -> Res {
         play(&mut s, 5)?;
         let after = only(&mut s, false)?;
         assert_eq!((after.busy, after.miss_panics, after.silent), (0, 0, 0), "counted from the reset");
+        if cfg!(target_os = "linux") {
+            assert!(after.minor_faults + after.major_faults < w.minor_faults + w.major_faults, "page faults counted from the reset"); // as the C++, Linux only
+        }
 
         let mut s = stalling(&fixture, "30:50000:0:1")?;
         play(&mut s, 120)?;

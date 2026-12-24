@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The data folder's sound asset store (session/assets.rs) as plugins reach it: oscairn.assets' table for the ones in this
-//! process (kick_clap.cpp's oscairn_clap_assets_of) and the answer to a worker's request (rust_worker_host.cpp's answer).
-//! Session::use_own_assets gives both, where no host lends the C++ store. Any thread; the store locks itself.
+//! process and the answer to a worker's request. Session::use_own_assets gives both. Any thread; the store locks itself.
 #![allow(unsafe_code)] // the CLAP host's C table: the plugins' ABI, which it calls past its own thread and argument checks
 
 use crate::session::{asset_store as store, ImportedAsset};
@@ -10,6 +9,7 @@ use oscairn_clap_host::oscairn_clap_assets;
 use oscairn_clap_sys::{oscairn_asset_ref_t, oscairn_sample_location_t};
 use oscairn_engine_core::wire::{self, Reader, Writer};
 use std::ffi::{c_char, c_void};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
@@ -27,6 +27,41 @@ pub static TABLE: Table = Table(oscairn_clap_assets {
     items_context: std::ptr::null_mut(),
     items: None, // the session's own (Session::set_assets)
 });
+
+/// The `items` call of the CLAP host's asset table for every plugin of the session (oscairn.assets draft 5, RFC 0052): `context` the session's
+/// ItemListing. Any thread; what the session's library last published, never the session itself.
+#[allow(clippy::unnecessary_cast)] // c_char is u8 on some targets
+pub(crate) unsafe extern "C" fn list_items(
+    context: *mut c_void,
+    type_id: *const c_char,
+    max_version: u32,
+    out: *mut oscairn_clap_sys::oscairn_item_t,
+    capacity: u32,
+) -> u32 {
+    // SAFETY: the session's listing, never freed (Session::with_layout); the host's checked type, NUL-terminated.
+    let (listing, type_id) = unsafe { (&*context.cast_const().cast::<crate::files::library::ItemListing>(), std::ffi::CStr::from_ptr(type_id)) };
+    let Some(listed) = type_id.to_str().ok().and_then(|_| listing.listed()) else { return 0 };
+    let Ok(found) = crate::session::asset_items_of(&listed.0, &listed.1, &type_id.to_string_lossy(), max_version) else { return 0 };
+    let mut n = 0;
+    for item in &found.items {
+        if n == capacity {
+            break;
+        }
+        let fields = [type_id.to_bytes(), item.id.as_bytes(), item.name.as_bytes(), item.hash.as_bytes(), item.library.as_bytes(), item.path.as_bytes()];
+        if fields.iter().any(|f| f.contains(&0)) {
+            continue; // does not fit: left out, never cut short
+        }
+        // SAFETY: the host's buffer of `capacity` items; plain old data, all zeros valid.
+        let to = unsafe { &mut *out.add(n as usize) };
+        *to = oscairn_clap_sys::oscairn_item_t::default();
+        for (slot, f) in [&mut to.type_[..], &mut to.id, &mut to.name, &mut to.sha256, &mut to.library, &mut to.path].into_iter().zip(fields) {
+            slot.iter_mut().zip(f).for_each(|(c, &b)| *c = b as c_char); // each fits with its NUL (asset_items_of)
+        }
+        to.version = item.version;
+        n += 1;
+    }
+    n
+}
 
 /// No panic crosses into the caller.
 fn guard<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -124,6 +159,9 @@ unsafe extern "C" fn resolve_sample(
 }
 
 /// A worker's asset request answered (oscairn_engine_core::Answer), `user` the one it runs as.
+///
+/// # Safety
+/// `request` points to `size` readable bytes; `keep` is called with `to` and the reply bytes.
 pub unsafe extern "C" fn answer(
     _: *mut c_void,
     user: u32,
@@ -181,6 +219,7 @@ fn normal(path: &Path) -> PathBuf {
 /// A file a worker made, opened: a plain one in the temporary folder, reached by no link, so that a worker, less trusted
 /// than this process, cannot have a file only this one may read copied into the library. With a `user` it is that user's own:
 /// not another worker's, nor one of root's linked in.
+#[cfg(unix)]
 fn made_by_worker(file: &str, user: u32) -> Result<(std::fs::File, String), String> {
     let asked = normal(Path::new(file));
     let name = asked.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -199,6 +238,16 @@ fn made_by_worker(file: &str, user: u32) -> Result<(std::fs::File, String), Stri
     }
     Err(format!("a plugin worker may make assets only of files in the temporary folder: {file}"))
 }
+/// The same on Windows, by where the opened file is, whatever case, short name or link it was asked by. Its workers have no
+/// user of their own.
+#[cfg(windows)]
+fn made_by_worker(file: &str, _user: u32) -> Result<(std::fs::File, String), String> {
+    let asked = normal(Path::new(file));
+    let name = asked.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let opened = sys::open_beneath(&std::env::temp_dir(), &asked)
+        .map_err(|e| format!("a plugin worker may make assets only of plain files it has closed, in the temporary folder: {file}: {e}"))?;
+    Ok((opened, name))
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -212,20 +261,49 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("oscairn-worker-asset-test-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("in")).unwrap();
         std::fs::write(folder.join("in/made.wav"), "made").unwrap();
-        std::os::unix::fs::symlink("/etc/hosts", folder.join("file-link")).unwrap();
-        std::os::unix::fs::symlink("/etc", folder.join("folder-link")).unwrap();
+        #[cfg(unix)]
+        let outside = {
+            std::os::unix::fs::symlink("/etc/hosts", folder.join("file-link")).unwrap();
+            std::os::unix::fs::symlink("/etc", folder.join("folder-link")).unwrap();
+            "/etc/hosts".to_owned()
+        };
+        #[cfg(windows)] // a link needs a right there that a user may not have: without it, a name that is not there is refused too
+        let outside = {
+            let hosts = PathBuf::from(std::env::var("SystemRoot").unwrap()).join("System32\\drivers\\etc\\hosts");
+            let _ = std::os::windows::fs::symlink_file(&hosts, folder.join("file-link"));
+            let _ = std::os::windows::fs::symlink_dir(hosts.parent().unwrap(), folder.join("folder-link"));
+            hosts.to_string_lossy().into_owned()
+        };
         let ask = |name: &str| made_by_worker(&folder.join(name).to_string_lossy(), 0).map(|(_, name)| name);
         assert_eq!(ask("in/made.wav").unwrap(), "made.wav");
         assert_eq!(ask("in/../in/./made.wav").unwrap(), "made.wav");
         for refused in ["in", "file-link", "folder-link/hosts", "missing", "../../../../../../../../etc/hosts"] {
             assert!(ask(refused).is_err(), "{refused}");
         }
-        assert!(made_by_worker("/etc/hosts", 0).is_err() && made_by_worker("", 0).is_err() && made_by_worker("/tmp", 0).is_err());
-        // A worker with a user of its own (#648): that user's files alone.
-        let made = folder.join("in/made.wav").to_string_lossy().into_owned();
-        let me = std::fs::metadata(&made).unwrap().uid();
-        assert!(made_by_worker(&made, me).is_ok());
-        assert!(made_by_worker(&made, me + 1).unwrap_err().contains("only of its own files"));
+        assert!(made_by_worker(&outside, 0).is_err() && made_by_worker("", 0).is_err() && made_by_worker("/tmp", 0).is_err());
+        #[cfg(unix)] // A worker with a user of its own (#648): that user's files alone.
+        {
+            let made = folder.join("in/made.wav").to_string_lossy().into_owned();
+            let me = std::fs::metadata(&made).unwrap().uid();
+            assert!(made_by_worker(&made, me).is_ok());
+            assert!(made_by_worker(&made, me + 1).unwrap_err().contains("only of its own files"));
+        }
+        // Beside the temporary folder, with its name as a start.
+        let beside = format!("{}-beside", std::env::temp_dir().display().to_string().trim_end_matches(std::path::is_separator));
+        if std::fs::write(&beside, "theirs").is_ok() {
+            let refused = made_by_worker(&beside, 0);
+            std::fs::remove_file(&beside).unwrap();
+            assert!(refused.is_err());
+        }
+        #[cfg(windows)]
+        {
+            assert!(ask("IN/MADE.WAV").is_ok(), "as Windows compares names");
+            let writer = std::fs::OpenOptions::new().append(true).open(folder.join("in/made.wav")).unwrap();
+            assert!(ask("in/made.wav").is_err(), "still being written");
+            drop(writer);
+            let (_held, _) = made_by_worker(&folder.join("in/made.wav").to_string_lossy(), 0).unwrap();
+            assert!(std::fs::write(folder.join("in/made.wav"), "changed").is_err(), "no one writes it while it is read");
+        }
         std::fs::remove_dir_all(&folder).unwrap();
 
         for request in [vec![], vec![wire::RESOLVE_ASSET, 255, 255, 255, 255], vec![wire::CREATE_ASSET, 3, 0], vec![wire::DONE]] {

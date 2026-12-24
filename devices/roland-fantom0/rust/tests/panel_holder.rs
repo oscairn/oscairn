@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The panel holder's Rust port (panel_reader.cpp's holdPanel) against the C++: the same seam
-// device, second-holder refusal, two readers, a broadcast, detach and stop through both, every
-// event field, log line and count compared. The C++ side is tests/panel_reader_oracle.cpp's
-// `holder` mode, built here once with the system C++ compiler; the device is a test seam (a
-// nonblocking socket of messages and a doorbell), never a real panel.
+// The panel holder's Rust port (panel_reader.cpp's holdPanel) against the C++: the same seam device, second-holder
+// refusal, two readers, a broadcast, detach and stop through both, every event field, log line and count compared.
+// The C++'s answers are recorded (tests/recorded/panel_holder.txt); the device is a test seam (a nonblocking
+// socket of messages and a doorbell), never a real panel.
 //
 // Its own test binary: holdPanel installs process-wide signal handlers, so it must not share a
 // process with the reader tests' threads.
@@ -14,36 +13,13 @@ use std::io::{Read, Write};
 use std::os::unix::io::IntoRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/panel_reader_oracle.cpp");
-    let reader = manifest.join("../src/panel_reader.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("panel-reader-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    for include in [
-        "../include",
-        "../../../core/control/include",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-        "../../../core/control/src",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg("-isystem").arg(manifest.join("../../../core/control/third_party"));
-    let built = build.arg(&source).arg(&reader).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered.
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/panel_holder.txt"));
 
 fn map_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../panels/fantom-07.json")
@@ -129,12 +105,6 @@ fn prefixed(tag: &str, events: &[PanelEvent], logs: &[String], stats: StreamStat
     out
 }
 
-fn run_oracle(socket: &str, device: &str) -> String {
-    let out = Command::new(&*ORACLE).arg("holder").arg(map_path()).arg(socket).arg(device).output().expect("runs the oracle");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
-}
-
 fn analog(id: i32, value: i32) -> [u8; 4] {
     [0x80 | 4, (id & 0x7F) as u8, (((value >> 7) << 2) | (id >> 7)) as u8, (value & 0x7F) as u8]
 }
@@ -188,15 +158,17 @@ fn compare(rust: &str, cpp: &str) {
 
 #[test]
 fn the_panel_holder_holds_the_same_device_as_the_cpp() {
-    let base = format!("oscairn-panel-holder-{}", std::process::id());
-    let socket_path = std::env::temp_dir().join(format!("{base}.sock"));
-    let device_path = std::env::temp_dir().join(format!("{base}.device"));
+    let folder = recorded::folder("panel-holder");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir(&folder).expect("makes the test's folder");
+    let (socket_path, device_path) = (folder.join("holder.sock"), folder.join("device"));
     let socket_text = socket_path.to_str().expect("UTF-8 socket path").to_string();
     let device_text = device_path.to_str().expect("UTF-8 device path").to_string();
-    let _ = std::fs::remove_file(&socket_path);
     std::fs::write(&device_path, b"").expect("writes the stand-in device file");
 
-    let cpp = run_oracle(&socket_text, &device_text);
+    // Opened O_RDWR | O_NOCTTY | O_CLOEXEC, whose number is the system's.
+    let flags = [(format!("read-write {}", if cfg!(target_os = "macos") { 0x102_0002 } else { 0o2_000_402 }), "read-write FLAGS")];
+    let cpp = recorded::unmarked(&CPP.text("holder"), &flags);
 
     let _ = std::fs::remove_file(&socket_path);
     let holder_logs = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -313,8 +285,7 @@ fn the_panel_holder_holds_the_same_device_as_the_cpp() {
     assert!(wait_log(&holder_logs, |l| count_log(l, "released ") == 1), "the holder releases the device");
     drop(data_write);
     drop(bell_write);
-    let _ = std::fs::remove_file(&socket_path);
-    let _ = std::fs::remove_file(&device_path);
+    let _ = std::fs::remove_dir_all(&folder);
 
     let mut rust = String::new();
     rust.push_str(&prefixed("r1", &events1.lock().unwrap(), &logs1.lock().unwrap(), stats1));

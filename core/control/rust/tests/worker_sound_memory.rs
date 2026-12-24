@@ -32,6 +32,7 @@ fn play(s: &mut Rig) -> Res<String> {
 }
 
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts against the worker's limit")]
 fn a_workers_limit_follows_its_sounds() -> Res {
     let Some([synth, worker]) = fixtures(["OSCAIRN_TEST_GROWING", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let home = Home::new("sound-memory")?;
@@ -86,6 +87,7 @@ fn a_workers_limit_follows_its_sounds() -> Res {
 }
 
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts against the worker's limit")]
 fn eight_parts_share_one_worker() -> Res {
     let Some([synth, worker]) = fixtures(["OSCAIRN_TEST_GROWING", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = Home::new("sound-memory-shared")?;
@@ -104,6 +106,7 @@ fn eight_parts_share_one_worker() -> Res {
 
 /// With an 80 MiB budget, parts share the instance until the next sound's 16 MiB do not fit.
 #[test]
+#[cfg_attr(feature = "sanitized", ignore = "a sanitizer's own memory counts against the worker's limit")]
 fn parts_share_an_instance_up_to_the_budget() -> Res {
     let Some([synth, worker]) = fixtures(["OSCAIRN_TEST_GROWING", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = Home::new("sound-memory-budget")?;

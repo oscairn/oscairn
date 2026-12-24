@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The control socket's messages (Worker.h): length-prefixed, each field little-endian as the machine lays it out, and
-//! the request and reply codes worker_shared.h defines.
+//! the request and reply codes the engine and the worker share.
 use super::sys::{self, Socket};
 
-// Requests (worker_shared.h's enum oscairn_worker_op).
+// Requests.
 pub const INIT: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_INIT as u8;
 pub const SERVICE: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_SERVICE as u8;
 pub const SET_PARAMETER: u8 = crate::bindings::oscairn_worker_op_OSCAIRN_WORKER_SET_PARAMETER as u8;
@@ -177,4 +177,23 @@ pub fn receive(socket: Socket) -> Wire<Vec<u8>> {
     let mut data = vec![0u8; n];
     sys::read_all(socket, &mut data)?;
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record count the rest of the reply cannot hold is refused before anything is sized by it.
+    #[test]
+    fn a_count_the_reply_cannot_hold_is_refused() {
+        let refused = |n: u32, records: usize| {
+            let mut w = Writer(Vec::new());
+            w.u32(n);
+            w.0.extend(std::iter::repeat_n(b'x', records * 16));
+            Reader::new(w.0).count(16).is_err()
+        };
+        assert!(refused(u32::MAX, 0), "the largest count was accepted");
+        assert!(refused(3, 2), "a count past the reply's end was accepted");
+        assert!(!refused(2, 2), "a count the reply holds was refused");
+    }
 }

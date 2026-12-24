@@ -1,59 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// ChannelMap and AudioConfiguration's channel parsing/validation against the C++ (hosts/audio/ChannelMap.h):
-// the same scripts through both, every return, callback input, output buffer bit and layout field compared.
-// The C++ side is ../channel_map_oracle.cpp, built here once with the system C++ compiler; nothing touches
-// an audio device.
+// ChannelMap and AudioConfiguration's channel parsing/validation against the C++ (hosts/audio/ChannelMap.h): the
+// same scripts through both, every return, callback input, output buffer bit and layout field compared. The C++'s
+// answers are recorded (tests/recorded/channel_map.txt); nothing touches an audio device.
 
 use oscairn_audio_host::channel_map::{AudioConfiguration, ChannelMap, ConfigError};
 use std::fmt::Write;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/channel_map.txt"));
 
-/// The oracle, built once: the C++ ChannelMap as a program reading commands from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../channel_map_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("channel-map-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0"]);
-    for include in [
-        "../",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/clap-host/third_party/clap/include",
-        "../../../core/clap-ext/include",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    let built = build.arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle(input: &[u8]) -> String {
-    CPP.text(input, || ask_cpp(input))
-}
-
-fn ask_cpp(input: &[u8]) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(input)
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

@@ -181,4 +181,40 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&folder);
     }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn a_key_id_is_the_hash_of_its_bytes_and_each_purpose_has_its_own_message() {
+        use oscairn_package::signing::{archive_message, build_message, index_message, item_message, key_id, verify};
+        let key = Key::from_seed(&oscairn_package::signing::unhex::<32>("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60").unwrap());
+        assert_eq!(key.public_key(), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        assert_eq!(key_id(&key.public_key()), "21fe31dfa154a261");
+        assert_eq!(key_id("xyz"), "", "a malformed key has no ID");
+
+        let build = build_message("clap", "com.example.synth", "1.0", "macos-arm64", &"a".repeat(64));
+        assert_eq!(build[..16], *b"oscairn-build-1\0");
+        assert_eq!(archive_message(b"{}"), b"oscairn-archive-1\0{}");
+        assert_eq!(item_message("ab"), b"oscairn-item-1\0ab");
+        assert_eq!(index_message(b"{}"), b"oscairn-index-1\0{}");
+
+        let other = Key::from_seed(&[7; 32]);
+        let s = key.sign(&build);
+        assert!(verify(&s, &build), "a build signature verifies");
+        assert!(!verify(&s, &build_message("clap", "com.example.synth", "1.1", "macos-arm64", &"a".repeat(64))), "not for another version");
+        assert!(!verify(&Signature { key: other.public_key(), signature: s.signature.clone() }, &build), "not under another key");
+        let item = key.sign(&item_message(&"a".repeat(64)));
+        assert!(!verify(&item, &archive_message("a".repeat(64).as_bytes())), "an item signature does not pass as an archive's");
+        let file = key.sign(&index_message(b"{}"));
+        assert!(!verify(&file, &archive_message(b"{}")), "a repository file's signature does not pass as an archive's");
+
+        let folder = std::env::temp_dir().join(format!("oscairn-sigfile-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let sig = folder.join("Synth.clap.sig");
+        write_signatures(&sig, &[s.clone(), item.clone()]).unwrap();
+        assert_eq!(read_signatures(&sig).unwrap(), [s, item], "a .sig file round-trips");
+        assert!(read_signatures(&folder.join("none.sig")).unwrap().is_empty(), "no .sig file is no signatures");
+        std::fs::write(folder.join("bad.sig"), r#"[{"key":"00","signature":"11"}]"#).unwrap();
+        assert!(read_signatures(&folder.join("bad.sig")).is_err(), "a malformed .sig file is refused");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

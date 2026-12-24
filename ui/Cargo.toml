@@ -48,7 +48,7 @@ i-slint-compiler = { version = "=1.18.1", default-features = false, optional = t
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"
 
-# Windows: the engine's control socket is Winsock's AF_UNIX (core/control/src/local_transport.h), which std does not wrap.
+# Windows: the engine's control socket is Winsock's AF_UNIX (core/control/rust/src/local_transport.rs), which std does not wrap.
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1"
 # Windows: the runtime folder's DACL and the stop events (src/desktop.rs), the widget check's memory limit (a job), at the version uds_windows already brings.

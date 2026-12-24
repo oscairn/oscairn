@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The LV2 host's Rust port (src/host.rs, load.rs, ports.rs, run.rs, events.rs, state.rs) against the
-// C++ host (core/lv2-host/Host.cpp): the same script through both, every output compared at full
-// precision. The C++ side is tests/host_oracle.cpp, built by CMake and named in OSCAIRN_LV2_HOST_ORACLE;
-// the fixture bundle is OSCAIRN_LV2_TEST_BUNDLE. Nothing opens a device.
+// The LV2 host's Rust port (src/host.rs, load.rs, ports.rs, run.rs, events.rs, state.rs) against the C++ host it
+// replaced: the same script's outputs, recorded from the C++ (tests/recorded/host.txt), every one compared at full
+// precision; the fixture bundle is OSCAIRN_LV2_TEST_BUNDLE. Nothing opens a device.
 
 use oscairn_lv2_host::clap::*;
 use oscairn_lv2_host::host::Host;
@@ -14,11 +13,10 @@ use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/host.txt"));
 
 fn hex(bytes: &[u8]) -> String {
@@ -272,7 +270,7 @@ fn rust_lines(script: &str, work: &Path) -> String {
                 let slot: usize = tokens[1].parse().unwrap();
                 let host = slots[slot].as_mut().expect("a loaded slot");
                 let mut list = host.presets();
-                // Same harness canonicalization as host_oracle.cpp: Lilv's related-node order is
+                // As the record was made: Lilv's related-node order is
                 // Sord hash order, which varies with the process's heap layout.
                 list.sort_by(|a, b| (&a.uri, &a.name).cmp(&(&b.uri, &b.name)));
                 writeln!(out, "presets {slot} {}", list.len()).unwrap();
@@ -650,14 +648,14 @@ fn scenario_rest(bundle: &str) -> String {
     s
 }
 
-/// A test's folder, with `cpp` and `rust` in it to run in and the fixture bundle at a path of one length in every run;
+/// A test's folder, with `rust` in it to run in and the fixture bundle at a path of one length in every run;
 /// none where no bundle is named: other ctests run `cargo test` without a filter, and only lv2-host-rust names it.
 fn work(tag: &str) -> Option<(PathBuf, String)> {
     let fixture = std::env::var_os("OSCAIRN_LV2_TEST_BUNDLE")?;
     let root = recorded::folder(&format!("lv2-host-{tag}"));
     let _ = fs::remove_dir_all(&root);
     let bundle = root.join("test fixture.lv2");
-    for dir in [&root.join("cpp"), &root.join("rust"), &bundle] {
+    for dir in [&root.join("rust"), &bundle] {
         fs::create_dir_all(dir).expect("a work directory");
     }
     for file in fs::read_dir(fixture).expect("the fixture bundle") {
@@ -667,29 +665,8 @@ fn work(tag: &str) -> Option<(PathBuf, String)> {
     Some((root, bundle.to_str().expect("a UTF-8 path").into()))
 }
 
-fn run_oracle(cwd: &Path, script: &str) -> String {
-    CPP.text(script, || ask_cpp(cwd, script))
-}
-
-fn ask_cpp(cwd: &Path, script: &str) -> String {
-    let oracle = std::env::var_os("OSCAIRN_LV2_HOST_ORACLE").expect("OSCAIRN_LV2_HOST_ORACLE, which ctest sets");
-    let mut child = Command::new(oracle)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("runs the C++ host oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = script.to_string();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(input.as_bytes())
-    });
-    let output = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(output.status.success(), "the oracle failed: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).expect("the oracle's output is UTF-8")
+fn run_oracle(script: &str) -> String {
+    CPP.text(script)
 }
 
 fn first_difference(expected: &str, actual: &str) -> String {
@@ -716,23 +693,21 @@ fn first_difference(expected: &str, actual: &str) -> String {
     "no differing line".to_string()
 }
 
-/// The whole host script through Host.cpp and the Rust port: every output at full precision.
+/// The whole host script, as the C++ host answered it, through the Rust port: every output at full precision.
 #[test]
 fn the_host_matches_the_cpp() {
     let Some((root, bundle)) = work("diff") else { return };
-    let (cpp, rust, empty) = (root.join("cpp"), root.join("rust"), root.join("empty.lv2"));
+    let (rust, empty) = (root.join("rust"), root.join("empty.lv2"));
     fs::create_dir_all(&empty).expect("an empty bundle");
-    for dir in [&cpp, &rust] {
-        fs::write(dir.join("asset-file.txt"), "3.25\n").expect("the resolved asset file");
-        fs::create_dir_all(dir.join("empty-state")).expect("an empty state directory");
-        fs::write(dir.join("empty-state/state.ttl"), b"").expect("an empty state file");
-        fs::create_dir_all(dir.join("oversized-state")).expect("an oversized state directory");
-        let file = fs::File::create(dir.join("oversized-state/state.ttl")).expect("an oversized state file");
-        file.set_len(MAX_STATE_BYTES + 1).expect("the oversized state file length");
-    }
+    fs::write(rust.join("asset-file.txt"), "3.25\n").expect("the resolved asset file");
+    fs::create_dir_all(rust.join("empty-state")).expect("an empty state directory");
+    fs::write(rust.join("empty-state/state.ttl"), b"").expect("an empty state file");
+    fs::create_dir_all(rust.join("oversized-state")).expect("an oversized state directory");
+    let file = fs::File::create(rust.join("oversized-state/state.ttl")).expect("an oversized state file");
+    file.set_len(MAX_STATE_BYTES + 1).expect("the oversized state file length");
     let mut script = scenario(&bundle, empty.to_str().expect("a UTF-8 path"));
     script.push_str(&scenario_rest(&bundle));
-    let expected = run_oracle(&cpp, &script);
+    let expected = run_oracle(&script);
     let actual = rust_lines(&script, &rust);
     assert!(expected == actual, "{}", first_difference(&expected, &actual));
     let lines = expected.lines().count();
@@ -749,7 +724,7 @@ fn the_host_matches_the_cpp() {
 }
 
 fn run_script_pair(root: &Path, script: &str) -> (String, String) {
-    let expected = run_oracle(&root.join("cpp"), script);
+    let expected = run_oracle(script);
     let actual = rust_lines(script, &root.join("rust"));
     let _ = fs::remove_dir_all(root);
     (expected, actual)

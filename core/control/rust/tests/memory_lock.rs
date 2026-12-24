@@ -5,7 +5,8 @@
 //! The host's own policy (its stacks, the libraries it unlocks) is hosts/engine's, still C++, and stays with the C++ test:
 //! here this process locks its memory itself, as that policy would. Linux only, where memory can be locked.
 //! Its own test binary: the environment, the placement policy and the lock are the process's.
-#![cfg(target_os = "linux")]
+//! Not sanitized: a sanitizer's shadow memory faults in as it is used.
+#![cfg(all(target_os = "linux", not(feature = "sanitized")))]
 #![allow(clippy::unwrap_used, unsafe_code)] // unsafe: the C calls that lock memory and count faults
 
 use oscairn_control::session::{ChainPlace, PartInput, Session};
@@ -17,6 +18,10 @@ extern "C" {
     fn mlockall(flags: c_int) -> c_int;
     fn getrusage(who: c_int, usage: *mut [i64; 18]) -> c_int;
     fn getrlimit(resource: c_int, limits: *mut [u64; 2]) -> c_int;
+    fn mmap(address: *mut u8, length: usize, protection: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut u8;
+    fn munmap(address: *mut u8, length: usize) -> c_int;
+    fn munlock(address: *const u8, length: usize) -> c_int;
+    fn mprotect(address: *mut u8, length: usize, protection: c_int) -> c_int;
 }
 
 /// The calling thread's page faults, minor and major.
@@ -42,6 +47,7 @@ fn children() -> Vec<String> {
 
 #[test]
 fn no_page_fault_on_the_audio_path() -> Result<(), String> {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let var = |name: &str| std::env::var(name).ok().filter(|p| !p.is_empty());
     let (Some(synth), Some(effect), Some(worker)) = (var("OSCAIRN_TEST_PLUGIN"), var("OSCAIRN_TEST_MEMORY"), var("OSCAIRN_VERSIONS_WORKER")) else {
         eprintln!("OSCAIRN_TEST_PLUGIN, OSCAIRN_TEST_MEMORY or OSCAIRN_VERSIONS_WORKER not set: skipped");
@@ -112,5 +118,84 @@ fn no_page_fault_on_the_audio_path() -> Result<(), String> {
     assert!(taken.iter().all(|w| w.1 == 0), "no page fault on a worker's audio thread: {taken:?}");
     drop(s);
     let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
+
+/// The mapping holding `at`: its Rss and Locked, in kB, from /proc/self/smaps.
+fn mapping_kb(at: usize) -> (u64, u64) {
+    let (mut inside, mut rss, mut locked) = (false, 0, 0);
+    for line in std::fs::read_to_string("/proc/self/smaps").unwrap().lines() {
+        let range = line.split(' ').next().and_then(|r| r.split_once('-'));
+        if let Some((from, to)) = range.and_then(|(f, t)| Some((usize::from_str_radix(f, 16).ok()?, usize::from_str_radix(t, 16).ok()?))) {
+            inside = at >= from && at < to;
+        } else if inside {
+            let number = |key: &str| line.strip_prefix(key).and_then(|r| r.split_whitespace().next()?.parse::<u64>().ok());
+            rss = number("Rss:").unwrap_or(rss);
+            locked = number("Locked:").unwrap_or(locked);
+        }
+    }
+    (rss, locked)
+}
+/// One test at a time: the locked memory is the process's.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The process's locked memory in kB.
+fn locked_kb() -> u64 {
+    std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmLck:")?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+}
+
+/// A large file read after the lock, as a plugin in a worker reads its samples (docs/plugin-porting.md, "Locked memory and large
+/// files"): mapped readable it is read in whole and locked at the mmap; read with pread through a buffer, or mapped PROT_NONE,
+/// unlocked and then made readable, none of it is locked.
+#[test]
+fn a_file_read_after_the_lock_is_locked_only_when_mapped_readable() -> Result<(), String> {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    use std::os::unix::fs::FileExt;
+    use std::os::unix::io::AsRawFd;
+    let mut memlock = [0u64; 2];
+    // SAFETY: RLIMIT_MEMLOCK (8), our limits; MCL_CURRENT | MCL_FUTURE.
+    if unsafe { getrlimit(8, &mut memlock) } != 0 || memlock[0] != u64::MAX || unsafe { mlockall(3) } != 0 {
+        eprintln!("memory cannot be locked here (RLIMIT_MEMLOCK {}): skipped", memlock[0]);
+        return Ok(());
+    }
+    const SIZE: usize = 32 << 20;
+    let file = std::env::temp_dir().join(format!("oscairn-memory-lock-samples-{}", std::process::id()));
+    std::fs::write(&file, vec![b'x'; SIZE]).map_err(|e| e.to_string())?;
+    let open = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+    let mut buffer = vec![0u8; 1 << 20];
+    let before = locked_kb();
+    let mut got = 0;
+    for at in (0..SIZE).step_by(buffer.len()) {
+        got += open.read_at(&mut buffer, at as u64).map_err(|e| e.to_string())?;
+    }
+    let read = locked_kb().saturating_sub(before);
+    // PROT_READ (1), PROT_NONE (0), MAP_SHARED (1).
+    // SAFETY: a private mapping of the file we opened, unmapped below.
+    let whole = unsafe { mmap(std::ptr::null_mut(), SIZE, 1, 1, open.as_raw_fd(), 0) };
+    let mapped = if whole as isize == -1 { (0, 0) } else { mapping_kb(whole as usize) };
+    if whole as isize != -1 {
+        // SAFETY: the mapping above.
+        unsafe { munmap(whole, SIZE) };
+    }
+    // SAFETY: as above; the pages are read only after they are made readable.
+    let lazy = unsafe { mmap(std::ptr::null_mut(), SIZE, 0, 1, open.as_raw_fd(), 0) };
+    // SAFETY: the mapping above.
+    let made = lazy as isize != -1 && unsafe { munlock(lazy, SIZE) } == 0 && unsafe { mprotect(lazy, SIZE, 1) } == 0;
+    let mut touched = 0;
+    if made {
+        for at in (0..SIZE).step_by(4096) {
+            // SAFETY: inside the mapping, readable now.
+            touched += usize::from(unsafe { lazy.add(at).read_volatile() } == b'x');
+        }
+    }
+    let unlocked = if made { mapping_kb(lazy as usize) } else { (0, 0) };
+    if lazy as isize != -1 {
+        // SAFETY: the mapping above.
+        unsafe { munmap(lazy, SIZE) };
+    }
+    let _ = std::fs::remove_file(&file);
+    eprintln!("a 32 MB file after the lock: read with pread, +{read} kB locked; mapped readable, {} kB resident, {} locked; mapped unlocked and read, {} resident, {} locked", mapped.0, mapped.1, unlocked.0, unlocked.1);
+    assert!(got == SIZE && read == 0, "a file read with pread locks nothing: +{read} kB");
+    assert!(mapped.1 * 1024 >= SIZE as u64, "a file mapped readable is read in and locked whole at the mmap: {} kB", mapped.1);
+    assert!(made && touched == SIZE / 4096 && unlocked.1 == 0, "a file mapped PROT_NONE, unlocked, then made readable is read as touched and not locked: {} kB", unlocked.1);
     Ok(())
 }

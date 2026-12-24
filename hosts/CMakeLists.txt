@@ -1,55 +1,3 @@
-# A Rust program of the core's workspace (core/Cargo.toml): `package`'s binary of its name built by cargo with the engine core's
-# flags and put at `output`; `name` is an imported executable, for tests and installs. ENV: more of cargo's environment. FEATURES: the package's.
-function(oscairn_core_program name package output)
-    cmake_parse_arguments(PARSE_ARGV 3 program "" "" "ENV;FEATURES")
-    set(env ${OSCAIRN_CORE_CARGO_ENV})
-    string(ASCII 31 us) # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f
-    set(flags "")
-    if(CMAKE_CROSSCOMPILING)
-        string(APPEND flags "${us}-Clinker=${CMAKE_C_COMPILER}")
-    elseif(CMAKE_CXX_FLAGS MATCHES "-fsanitize=([a-z,]+)")
-        # The plugins it loads are built with the sanitizer, whose runtime must be the program's: the C++ driver links it in.
-        string(APPEND flags "${us}-Clinker=${CMAKE_CXX_COMPILER}${us}-Cdefault-linker-libraries=yes${us}-Clink-arg=-fsanitize=${CMAKE_MATCH_1}")
-    elseif(MSVC)
-        string(APPEND flags "${us}-Clink-arg=/STACK:8388608") # Linux's 8 MiB main stack, as the C++ programs
-    endif()
-    list(TRANSFORM env APPEND "${flags}" REGEX "^CARGO_ENCODED_RUSTFLAGS=")
-    set(options "")
-    if(OSCAIRN_LV2) # the Rust LV2 host, whichever the C++ graph has (OSCAIRN_LV2_HOST)
-        set(options --features lv2)
-    endif()
-    foreach(feature IN LISTS program_FEATURES)
-        list(APPEND options --features ${feature})
-    endforeach()
-    set(built "")
-    set(commands "")
-    foreach(triple IN LISTS _sp_triples)
-        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E env ${env} ${program_ENV} ${SAMPLEPACK_CARGO} build --release --locked ${OSCAIRN_CORE_CARGO_SOURCE}
-            -p ${package} --bins ${options} --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/hosts-cargo")
-        list(APPEND built "${CMAKE_BINARY_DIR}/hosts-cargo/${triple}/release/${package}${CMAKE_EXECUTABLE_SUFFIX}")
-    endforeach()
-    list(LENGTH built architectures)
-    if(architectures GREATER 1) # several macOS architectures: one universal program
-        list(APPEND commands COMMAND lipo -create ${built} -output "${output}")
-    else()
-        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_if_different ${built} "${output}")
-    endif()
-    if(NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-        # Its unit tests, compiled with the build so that ctest only runs them, offline.
-        list(GET _sp_triples 0 triple)
-        set(test ${CMAKE_COMMAND} -E env ${env} ${program_ENV} ${SAMPLEPACK_CARGO} test --release --locked -p ${package} ${options}
-            --target ${triple} --target-dir "${CMAKE_BINARY_DIR}/hosts-cargo")
-        list(APPEND commands COMMAND ${test} ${OSCAIRN_CORE_CARGO_SOURCE} --no-run)
-        add_test(NAME ${name}-cargo COMMAND ${test} --offline WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/engine/rust")
-        set_tests_properties(${name}-cargo PROPERTIES TIMEOUT 300)
-    endif()
-    add_custom_target(${name}_build ALL ${commands} BYPRODUCTS "${output}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/core/engine/rust"
-        COMMENT "cargo build ${name} (${_sp_triples})" VERBATIM COMMAND_EXPAND_LISTS)
-    add_executable(${name} IMPORTED GLOBAL)
-    set_target_properties(${name} PROPERTIES IMPORTED_LOCATION "${output}")
-    add_dependencies(${name} ${name}_build)
-endfunction()
-
 oscairn_core_program(oscairn-render oscairn-render "${CMAKE_CURRENT_BINARY_DIR}/oscairn-render${CMAKE_EXECUTABLE_SUFFIX}")
 install(IMPORTED_RUNTIME_ARTIFACTS oscairn-render RUNTIME DESTINATION bin)
 
@@ -147,7 +95,6 @@ endif()
 if(UNIX)
     add_subdirectory(plugin-core)
     add_subdirectory(plugin-clap)
-    add_subdirectory(process)
 endif()
 
 if(OSCAIRN_STANDALONE OR OSCAIRN_ENGINE)

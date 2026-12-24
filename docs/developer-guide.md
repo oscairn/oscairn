@@ -44,7 +44,7 @@ It holds for this repository, the plugin repositories, package summaries and the
 | Sequencer or note processor | CLAP note output ports and transport; optional parameter-target events | [Step Sequencer](../plugins/step-sequencer/step_sequencer.cpp), [MIDI effects](../plugins/midi-effects/README.md), [RFC 0002](rfcs/0002-param-target.md) |
 | Native multitimbral instrument | CLAP plus `oscairn.sound-contexts/draft-5` | [Basic Synth](../plugins/basic-synth/basic_synth.cpp), [Test Sampler](../core/engine/tests/test_sampler.cpp), [shared contexts](../core/clap-ext/include/oscairn-clap/sound-contexts-plugin.hpp), [RFC 0005](rfcs/0005-sound-contexts.md) |
 | UI, editor or automation script | Typed `Control` or JSON-RPC over the local Unix socket | [Protocol and schema](control-protocol.md) |
-| New host/application | C++20 `Session` or `Graph`, supplied audio buffers and events | [Core](../core/README.md), [hosts](../hosts/README.md) |
+| New host/application | The Rust `Session` or `Graph`, supplied audio buffers and events | [Core](../core/README.md), [hosts](../hosts/README.md) |
 | Hardware panel | Device profiles today; timestamped hardware services are proposed | [profiles](rfcs/0024-device-profiles.md), [RFC 0004](rfcs/0004-hardware-services.md) |
 
 VST3 hosting, plugin GUI embedding, a distributable Oscairn SDK,
@@ -74,17 +74,13 @@ For LV2 add `-DOSCAIRN_LV2=ON` and install Lilv/LV2 development packages as desc
 the [LV2 guide](../core/lv2-host/README.md). No build needs JUCE.
 
 Every configuration needs Rust 1.95.0 through rustup (`tools/install-rust.sh`): the sample pack
-library and the engine core are built with cargo. The engine core, which holds the engine thread's
-note routing and voice budget and the graph's audio and run loop, is Rust (its C++ reference is gone;
-see [The engine core's vectors](#the-engine-cores-vectors)). The CLAP host is Rust (`core/clap-host/rust`); C++ callers reach it through
-`kick_clap/Host.h` and `Discovery.h` (`core/plugin-host`) and the C interface `plugin-host/src/clap_host.h`. What its C++
-reference (`kick::clap::Host`, now deleted) did with the test's fixtures is kept as recorded vectors, one file
-per target in `core/clap-host/tests/vectors` (Darwin-arm64, Linux-x86_64, Linux-aarch64), which `clap-host-rust-replay`
-and `clap-host-rust-null-importance-replay` hold the Rust host to (skipped on a target with no file). A deliberate change in the host's behavior, or to a fixture, records
-them again from the Rust host with the same target (then reconfigure), and the change in the file is reviewed as the
-change in behavior it is. The plugin worker's process is C++. Other options:
+library, the engine core, the control layer, the plugin hosts, the plugin worker and the engine are built with cargo.
+The C++ that remains is plugins and the tests' fixture plugins ([RFC 0049](rfcs/0049-control-layer-in-rust.md)). What the C++
+CLAP host did with those fixtures is kept as recorded vectors, one file per target in `core/clap-host/tests/vectors`
+(Darwin-arm64, Linux-x86_64, Linux-aarch64), which `clap-host-vectors-rust` holds the Rust host to (skipped on a target with
+no file). A deliberate change in the host's behavior, or to a fixture, records them again from the Rust host with the same
+target (then reconfigure), and the change in the file is reviewed as the change in behavior it is. Other options:
 `-DOSCAIRN_UI=ON` builds the Rust UI, `oscairn-ui` ([Rust UI](rust-ui.md)), with cargo;
-`-DOSCAIRN_AUDIO_O3=ON` compiles the audio path at `-O3` (the device image sets it);
 `-DOSCAIRN_ENGINE=ON` builds the separate engine helper, `oscairn-engine`.
 
 ### Run the tests
@@ -96,31 +92,32 @@ the top-level `CMakeLists.txt` runs every registered test with `HOME` set to the
 `OSCAIRN_CONFIG_HOME` under `build-dev/test-data/<test>/`. The `test-home-clear` fixture empties both
 before a run, and `test-home-empty` runs last and fails if anything appeared in `test-home`, so a
 test that unsets a folder variable or reaches for `~` is caught; restore a variable's old value
-instead of unsetting it. The `control-library-scale` test's full 50,000-item run, with its 50 ms search check, is for
+instead of unsetting it. The full 50,000-item run of `library_scale` (in `control-rust`), with its 50 ms search check, is for
 optimized builds (RelWithDebInfo, Release); a Debug build runs the same test on 5,000 items without the timing gate. The names
 group by area:
 
 | Names | What they cover | Built with |
 | --- | --- | --- |
-| `kick-clap-*` | The CLAP host: loading, state, the scanner, benchmarks | default |
-| `graph`, `graph-lifecycle`, `note-routing`, `audio-routing`, `param-target`, `sequencer-*`, `midi-*`, `transport-tempo`, `sound-contexts`, `effect-contexts`, `prepared-instances`, `choke-fade`, `wheels`, `pressure`, `sampler`, ... | The engine and the reference plugins | default |
-| `worker-host`, `worker-failures`, `worker-recovery`, `handoff-bench*`, `session-bench` | Plugin worker processes | default (the benches on Unix) |
-| `*-workers` | The same engine and control tests with every plugin in a worker (`OSCAIRN_PLUGIN_WORKER` set) | default |
-| `control-*` | The session, control API, library, Performances, archives, signing (`control-signing`, `control-archives`), budgets (`control-plugin-failures`), physical controls and control surfaces | default |
+| `clap-host-*`, `kick-clap-*`, `plugin-host-discovery-rust`, `oscairn-plugin-scan-cargo` | The CLAP host: loading, state, windows, the scanners, benchmarks | default |
+| `engine-core-cargo` | The engine core's unit tests, among them the replays of [the engine core's vectors](#the-engine-cores-vectors) and [the planner's](#the-graphs-planner-rfc-0049-step-1) | default |
+| `control-rust` | `core/control/rust/tests`: the graph and the Session, the library, Performances, archives, signing, plugin workers, physical controls and the reference plugins, one file a subject (`cargo test --test NAME` in `core/control/rust` runs one) | default |
+| `control-rust-timing` | The timed ones of those, alone on the machine | default |
+| `control-rust-in-workers`, `-in-hosts`, `-in-chain` | Many of the same tests with every plugin in a worker of its own, in three plugin hosts, and placed as on the FANTOM-07 | default |
+| `control-replay*`, `control-envelope-fuzz`, `worker-vectors` | The control API and the plugin worker held to the recorded answers of the C++ they replaced | default |
+| `control-plugin-check-*` | `oscairn-plugin-check` on the fixture plugins | default |
 | `render-*`, `oscairn-render-cargo` | `oscairn-render`: its output repeatable and independent of block size, its plugins told they render offline; its command line and WAV header | default |
-| `engine-process-*` | Starting and reconnecting to an engine process | default, on Unix |
-| `desktop-*`, `midi-monitor` | The desktop app's models and screens, the MIDI monitor | `OSCAIRN_STANDALONE` (`midi-monitor` also with `OSCAIRN_ENGINE`) |
-| `lv2-*`, `*-lv2`, `plugin-state` | LV2 hosting | `OSCAIRN_LV2` |
+| `engine-shell-*` | The engine process: its sessions, sounds, repositories, backup and factory reset, timing and memory | `OSCAIRN_ENGINE` |
+| `ui-rust`, `desktop-rust-ui` | The UI's models and screens | `OSCAIRN_UI` |
+| `midi-monitor` | The MIDI monitor | `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE` |
+| `lv2-*`, `*-lv2` | LV2 hosting | `OSCAIRN_LV2` |
 
 #### Timing tests
 
 Some tests read the clock: the load guard, the worker failure and extra-block tests, the pump. On a shared CI
-runner (GitHub sets `CI`) or in a sanitizer build the machine stalls and throttles them, and a failure there
-says nothing about the code. One helper, `core/test-support/relaxed.h` (`oscairn::test::relaxed()`, true when `CI`
-is set when the test runs, or in a sanitizer build), is the only meaning of "relaxed" and every test uses it; the
-`--no-timing` argument CMake passes (sanitizer builds only; `CI` is no longer read at configure time) and `relaxed()`
-both turn off a test's `timing` assertions, so a build behaves the same wherever it runs. Off CI nothing is
-relaxed: every assertion is exact, on a quiet machine.
+runner (GitHub sets `CI`) the machine stalls and throttles them, and a failure there says nothing about the code.
+`relaxed()` (`core/control/rust/tests/common/mod.rs`, true when `CI` is set as the test runs) is the only meaning of
+"relaxed". Off CI nothing is relaxed: every assertion is exact, on a quiet machine. The timed tests of the control layer are
+`#[ignore]`d with that reason and run by `control-rust-timing`, one at a time; the sanitizer builds leave that test out.
 
 The rule for an assertion that depends on wall time: where a slow machine can only add the failure, a measured
 premise decides whether that run's claim is checked; the other direction stays strict. The premise is something
@@ -129,30 +126,29 @@ involuntary context switches, a second session played block by block beside the 
 never a retry. A run whose premise fails says so on its output and does not check that claim. Not skipped under
 CI: what a slow machine cannot fake, the direction that shows the fault.
 
-| Test | Checked only when the premise holds | Always checked |
-| --- | --- | --- |
-| `load-guard` | no note given up with one or two held-up blocks, and none lost by the cheap lane: the guard counted no more lost blocks than the test held up and gave no note up for the callback's own time | a sustained overload gives notes up; notes give way in both parts; the other part loses none; the worker is not restarted (off CI, with the rest under `timing`) |
-| `guard-deadline` | none given up while within the deadline: no two of four blocks took as long as the time they had | notes give way when the deadline is reached; a profile's threshold gives notes up |
-| `worker-failures` | blocks past the period count as overruns when the machine did not take the processor from the process during them | sound identical to playing alone; each failure named and given up; allowance reported (overruns off CI only, with `timing`) |
-| `extra-block-paced` | the delayed blocks lost to the stall are counted within 10 calls of it, not across the run | stereo equal; the timing checks run off CI only |
-| `control-shared-costs` | a voice costs no less shared than alone (off CI) | a voice costs no more shared than alone (the fault is three times): both sessions are played block by block together |
-| `control-performance-switch-stress-hosts` | | its first Performance's workers are all given up before the next one opens, so none is a dead instance the supervisor has not seen yet |
-| `plugin-groups-*` (chain kill) | another part's silent block counts against the kill when no plugin on its path (the shared instrument, its chain) missed its deadline from the block before to the one after; part 3 as loud as before when none on its path missed one around the blocks compared | the other parts never silent off CI; part 3 goes silent and comes back; every insert of its chain restarted with its own gain |
-| `voice-importance-scenario` | the lead gives up nothing and keeps both keys (not checked in a sanitizer build: the machine's own time per call raises the lead's lane past its limit, #605), the piano loses nothing for the lead's own lane, no flapping over 2,000 blocks, and the unit's 43-keys claim: the guard counted no lost block on the part the claim is about; the piano's claim counts only what the rules that take across lanes (the device's, the losses', the deadline's) gave up, not what its own lane gave up for its own time (a slow machine's voices cost more than the fixture's figure), and only when no lane was held off its core and neither part lost a block; the unit's claim also requires, in a sanitizer build only, the intended chord's rest + per-note estimate within the lane limit (the estimate is the engine's own: elsewhere a wrong one fails the claim) | no part silent; every plugin kept to its caps (`importanceMismatch` 0); the piano's voices give way where they free what is short; the lead gives up its own for its own lane |
-| `voice-extension` (`-workers`, `-hosts`) | in a sanitizer build or on CI, that no note is given up while its elements are: at most two blocks took well past what their voices spend (the lane's time is the median of five) | the quietest elements give way: the budget is 600 µs for the voices beside the block's cost at rest, measured first, so their share is the same on every machine (#811) |
-| `control-performance-switch-steps` (`-workers`, `-hosts`) | each claim about the samples the audio thread rendered (a held note's level, a fade's width and largest step): no block in the stretch it reads was lost (`process()` false: a worker kept past its allowance), and every block is rendered, as `render` says, unless the session counted a missed deadline | the fade is never a cut of the audio that was rendered: the engine waits for two rendered blocks after the fade's gain reaches 0 before it takes the instances over; the notices, counts and what stays loaded |
-| `worker-service` | services shown at the interval at first and after a parameter is set, and ticks past it held back once quiet: the ticks came in time to show them | each tick serviced the worker only once due, and always once due, by the clock it ran at (the last service's tick bounds its ask) |
+What each test leaves out under `relaxed()`, and the premise it measures, stand beside the check and in the file's header
+(`grep -rn 'relaxed()' core/control/rust/tests hosts/engine/rust/tests`).
 
-Other tests with a `timing` flag (`guard-*` apart from `deadline`, `worker-timing`, `worker-extra-block`, `plugin-hosts`,
-`engine-pump`) still skip their `timing` assertions whole when relaxed, and have not yet been given a premise of their own;
-`control-worker-deadline` checks the slow case's upper bounds only when its near case is quiet, a measured premise.
-`worker-wake`, `control-performance-switch` and the local-socket test use `relaxed()` to repeat a timed scenario.
+#### Sanitizers
+
+On Linux, `-DOSCAIRN_RUST_SANITIZER=thread` (or `address`) builds the Rust control layer's and engine core's tests, the
+replay driver and the plugin worker those tests start with that sanitizer, the standard library too. It uses the pinned
+Rust release and needs its source once: `rustup component add rust-src --toolchain 1.95.0`. The plugins and the C++ stay a
+normal build, so a fault inside them is not seen. CI's `rust sanitizer` jobs run:
+
+```sh
+ctest --test-dir build-dev --output-on-failure -R '^(engine-core-cargo|control-rust(-socket)?|control-replay-(rust|socket)|control-envelope-fuzz)$'
+```
+
+`core/tsan.supp` and `core/lsan.supp` say why each report they hide is left. A test that a sanitizer's own memory or
+slowness would fail checks the crate's `sanitized` feature.
 
 #### The engine core's vectors
 
-`engine-core-diff`, `engine-audio-diff` and `engine-run-diff` drive the Rust engine core with random plans and event
+Three tests in `engine-core-cargo` (`core_diff.rs`, `audio_diff.rs` and `run_diff.rs` in `core/engine/rust/src`) drive the
+engine core with random plans and event
 streams (plan n from seed n; 60 plans of 3,000 blocks, 200 of 2,000 and 150 of 1,500) and compare every result bit for
-bit with recorded outputs in `core/engine/tests/vectors` (`vectors.h`: a running digest of every value compared, 16
+bit with recorded outputs in `core/engine/tests/vectors` (`vectors.rs`: a running digest of every value compared, 16
 bits of it per block and all 64 every 64th block). A mismatch names the plan and the first block that differs. The
 files hold the outputs of the C++ reference the core was ported from and proven against, recorded before it was
 deleted; each file's header names the reference's commit (`bd57eed7`), the seeds, the sizes and the
@@ -181,53 +177,31 @@ with that ramp taken out the other two did as well. `engine-core.vec` and `engin
 block has notes choked for it; `engine-audio.vec` replays unchanged, and with the start cost held at 0 the other two
 did as well.
 
-The conditions record and replay share: the core is always built `cargo --release`; the tests and `vectors_math.c`
-are built `-ffp-contract=off`; and the test executables define `exp`, `log1p` and `pow` themselves
-(`vectors_math.c`, IEEE arithmetic alone), which the core calls in place of the platform's libm, whose last bit
-differs between macOS and glibc. A control curve's shape, a zone's velocity curve and a tempo ramp use the core's
-own copy, `math.rs`, the same arithmetic, in the product too, so the diff tests no longer reach the libm's. So the vectors do not depend on the
-build type, the compiler or the libm. The generators draw each random number in its own statement (a call's
-arguments and an operator's operands are evaluated in an unspecified order: GCC on x86_64 goes right to left), and
-samples are digested with every NaN as one pattern (a NaN made from infinities has the CPU's sign: x86's is set).
+The vectors do not depend on the platform's libm, whose last bit differs between macOS and glibc: a control curve's shape, a
+zone's velocity curve and a tempo ramp use the core's own `exp`, `log1p` and `pow` (`math.rs`, IEEE arithmetic alone), in the
+product too. Samples are digested with every NaN as one pattern (a NaN made from infinities has the CPU's sign: x86's is set).
 
 The rule: a change to the core that changes what these tests see is a change to the core's behavior, and needs new
-vectors recorded from the Rust core itself (`oscairn-core-diff-test record FILE COMMIT`, likewise the other two,
-after which the header names `rust_core_` and that commit), with the reason in the commit and a review of that
+vectors recorded from the core itself (`OSCAIRN_VECTORS_RECORD=COMMIT cargo test --release --lib recorded_outputs` in
+`core/engine/rust`, after which the headers name that commit; put back a file whose data did not change), with the reason in the commit and a review of that
 reason. A change meant to keep the behavior keeps the vectors: if they fail, the change is wrong, not the vectors.
 
 #### The graph's planner (RFC 0049 step 1)
 
-`Graph::compile` gathers what it plans over (the staged topology and what the plugins say of themselves) into plain
-data (`core/engine/src/graph_plan.h`) and the Rust planner (`core/engine/rust/src/plan.rs`) turns it into the plan.
-The C++ planner it replaced was deleted; `engine-graph-diff` replays its answers against the Rust, byte for byte: on
-200,000 random graphs (their plans' digests in `core/engine/tests/graph-vectors/engine-graph-diff.digests`) and on the
-plans the test suite compiled, in `core/engine/tests/graph-vectors/suite.plans.tar.xz` (unpacked into the build folder
-when CMake configures). To record those again (after a change to the suite, or to `graph_plan.h`'s bytes), run the
-suite with `OSCAIRN_GRAPH_RECORD` naming an empty folder, then
-`oscairn-graph-diff-test merge suite.plans <folder>/*.plans`, which keeps each distinct input once with a 64-bit digest
-of its output, and `cmake -E tar cJf core/engine/tests/graph-vectors/suite.plans.tar.xz suite.plans`.
-
-The graph's staged audio routes and the checks of its edits (connections and their removal, ring-out, carried-over
-routes, fades, the checks of note connections, taps and harmonies, and which taps and harmonies keep their held
-notes) are behind the table in `core/engine/src/graph_edit.h`, in Rust (`core/engine/rust/src/edit.rs`), with the note
-side (`edit_notes.rs`) and the node table (`edit_nodes.rs`). The C++ they replaced was deleted after its answers were
-recorded: `engine-graph-edit-diff`, `engine-graph-notes-diff` and `engine-graph-nodes-diff` run the same seeded random
-edit sequences on the Rust and compare a digest of every answer and the whole state after every edit, per stretch of
-steps, with `core/engine/tests/graph-vectors/engine-graph-*-diff.digests`. A test's `record FILE` mode writes them;
-recording again needs the C++ back (`git show` before the deletion), since only it is the reference.
+The graph gathers what it plans over (the staged topology and what the plugins say of themselves) into plain data and the
+planner (`core/engine/rust/src/plan.rs`) turns it into the plan. `plan_diff.rs` holds it to what the C++ planner it replaced
+answered, byte for byte: on 200,000 random graphs (their plans' digests in
+`core/engine/tests/graph-vectors/engine-graph-diff.digests`) and on the plans the C++ test suite compiled
+(`suite.plans.tar.xz` beside it). The staged audio routes and the checks of the graph's edits (`edit.rs`), the note side
+(`edit_notes.rs`) and the node table (`edit_nodes.rs`) are held the same way: the tests `edit_diff.rs` and those in
+`edit_notes.rs` run seeded random edit sequences and compare a digest of every answer and the whole state after every
+edit, per stretch of steps, with `engine-graph-*-diff.digests`. These have no record mode: the C++ was the reference.
 
 The Rust ports outside the engine core (`core/hardware`, `core/lv2-host`, `core/package`, `core/clap-host`, the sample
 store, `hosts/common`, `hosts/audio`) are compared with what the C++ answered to each question, kept in
-`tests/recorded/` of each crate (`core/test-support/recorded.rs`). They need no C++ compiler. `OSCAIRN_ORACLE` changes that,
-for `ctest` and `cargo test` alike:
-
-- `live` also builds the C++ and asks it: it must still answer what the record holds, and the Rust what it answers.
-- `record` writes the records anew from the C++. Run whole test programs, and look at the diff. A file named for a system
-  or processor is recorded there; any other must come out the same on macOS and Linux.
-- On Windows nothing is recorded: the tests that run there still ask the C++. `replay` tries the records there.
-
-A question the record does not hold fails, so a changed test case needs `record`. Two answers are only held `live`: the
-computer's own cores and memory, and the order lilv gives a plugin's properties in.
+`tests/recorded/` of each crate (`core/test-support/recorded.rs`). The records are never written again: a question a record
+does not hold fails, so a new case gets a test of its own. Windows replays the same records; a test gives a path to the
+record with their separators (`recorded::slashes`).
 
 #### Per-block cost budgets
 
@@ -238,18 +212,17 @@ count the work a block does and fail when a count passes its recorded budget, on
 | Test | What it counts, per block | Budget at rest | Budget with keys held |
 | --- | --- | --- | --- |
 | `engine-cost-budget-core` (`core/engine/rust/src/run.rs`, `cost_budget`: eight instruments on lanes of their own that give up their own voices, the core bench's shape; held, 30 keys each and four of them listing their voices) | budget entries visited by a pass over them; note slots read (`NoteRoute::slot`); listed voices ranked; calls into the C++: `voices`, `importance`, `waited`, `set_limits`, `took` | 136, 0, 0; 16, 8, 0, 0, 8 | 232, 0, 0; 16, 8, 0, 0, 8 |
-| `engine-cost-budget` (`core/engine/tests/cost_budget.cpp`: five voice-fixture instruments each through an insert, chain placement, a sixth kept warm) | blocks handed to workers; bytes copied between the engine and the shared blocks; system calls for them (a doorbell's wake, a sleep on the block's end) | 10, 15,360, 20 | 10, 19,380, 20 |
+| `control-rust-cost-budget` (`core/control/rust/tests/cost_budget.rs`: five voice-fixture instruments each through an insert, chain placement, a sixth kept warm) | blocks handed to workers; bytes copied between the engine and the shared blocks; system calls for them (a doorbell's wake, a sleep on the block's end) | 10, 15,360, 20 | 10, 19,380, 20 |
 
 Both also hold the budget to giving nothing up while they count (a budget acting does more, on purpose), the system
 calls to at most a wake and a sleep a block handed, and the instance kept warm to no work at all. The core's counters
 (`core/engine/rust/src/work.rs`) are compiled in cargo's test build only (`cargo test`); the engine side's, four per
-node in `WorkerTiming` (`handed`, `copied`, `wakes`, `sleeps`), only in the copies of the plugin host and the engine
-the test is linked to (`oscairn_plugin_host_counted`, `oscairn_engine_counted`, built with `OSCAIRN_COST_COUNTERS`):
-the engine and the worker count nothing.
+node in `WorkerTiming` (`handed`, `copied`, `wakes`, `sleeps`), only with the engine crate's `cost-counters`
+feature, which the test alone builds: the engine and the worker count nothing.
 
 A budget is raised only on purpose: the commit that raises one says which, from what to what, and why that work is
 worth it per block; the budget is the constant beside the test's assertions (`REST`, `HELD_BUDGET` in `cost_budget`;
-`restBudget`, `heldBudget` in `cost_budget.cpp`) and the table above, changed together. A count that went down is
+`rest_budget`, `held_budget` in `cost_budget.rs`) and the table above, changed together. A count that went down is
 lowered in the same change, so the next rise shows.
 For the time a change costs, `oscairn-rest-bench` (`core/engine/rust/src/bench/rest.rs`; `oscairn-rest-bench WORKER VOICE_FIXTURE
 [PARTS] [SECONDS] [warm]`) prints the engine thread's CPU and user time, syscalls and context switches per block at
@@ -266,7 +239,7 @@ Programs in `tools/`, and the ones built beside the tests, for plugin work:
 | `kick-clap-scan` | `build-dev/clap-tools-cargo/*/release/kick-clap-scan` | List a CLAP module's plugins and why any fails |
 | `oscairn-render` | `build-dev/hosts/oscairn-render` | Render a chain of plugins offline to a WAV |
 | `oscairn-plugin-worker` | `build-dev/core/oscairn-plugin-worker` | The worker process that runs a plugin outside the engine |
-| `oscairn-plugin-check` | `build-dev/core/control/oscairn-plugin-check` | Check a plugin through the library, an archive and the plugin store ([below](#test-before-publishing-a-plugin)) |
+| `oscairn-plugin-check` | `build-dev/control-cargo/release/oscairn-plugin-check` | Check a plugin through the library, an archive and the plugin store ([below](#test-before-publishing-a-plugin)) |
 | `oscairn-sign` (`core/package/rust`) | `build-dev/package-cargo/release/oscairn-sign` | Make a signing key, sign a plugin build or an archive, verify an archive, sign and verify a package repository's files, make and check a system update ([RFC 0028](rfcs/0028-system-image-updates-boot-and-power.md#the-update-package)) ([below](#signing-keys-and-plugin-builds)) |
 | `oscairn-midi-monitor` (`tools/midi-monitor`) | with `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE` | Print what a MIDI controller sends, for writing its profile |
 | `oscairn-engine-timing` (`tools/engine-timing`) | with `OSCAIRN_STANDALONE` or `OSCAIRN_ENGINE`; installed beside the engine | `oscairn-engine-timing SOCKET [--seconds N] [--no-reset]`: reset a running engine's timing window (`engine.timing`), wait N seconds (10), and print the device callback's duration and lateness and each worker's block round trips, with their parts (when the engine came for the block, the worker's wake-up, its run and the CPU time its audio thread used in it): p50, p99, p99.9 and the maximum, steady and startup apart, a table of the steady histograms, and the deadline misses and underruns over the interval, with each worker's blocks played late and silenced, the silenced ones not handed over because it was busy, the panics after a miss, its audio thread's page faults and involuntary context switches, and its worst block: the run beside the CPU time of that same block and when it was in the window. The app's engine listens on `engine-*.sock` in `OSCAIRN_RUNTIME_DIR` (by default `$XDG_RUNTIME_DIR/oscairn` on Linux, else `/tmp/oscairn-UID`); a device image's headless engine on `/run/oscairn/engine.sock` |
@@ -301,7 +274,7 @@ and print its messages
 | `OSCAIRN_WORKER_SPIN_US` | How long, in whole microseconds, an audio thread waiting on a plugin worker spins before it sleeps ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#spinning-before-sleeping)), held to half the allowance: the engine's thread for each block's result, and each worker's audio thread around its next block's expected hand-over, both only while every worker's audio thread and the engine's have a core each. Unset or 0: none, both sleep at once. The app sets it from its profile's `compute.workerSpin` unless it is set already (200 on the FANTOM-07) |
 | `OSCAIRN_WORKER_REST` | Which plugin workers whose plugin is asleep with nothing for it are left uncalled, saving the round trip ([plugin porting](plugin-porting.md), "Asleep means not called"; the plugin skips its own work either way). Unset or `all` (the default since 2026-11-27): any worker, once asleep with nothing for it for 192 blocks in a row (0.5 s at 128 frames); the first block after it is a little dearer, the note's own block is always called. Workers of the extra block never rest. `disabled` (the earlier default): only one no note can reach in the Performance playing (every note connection into it off, from the input or from nodes that can be played, and no audio from the input or such a node: a part switched off by its scene or by turning off its wires), so a part that can be played is never cold; it is called again on the very block a change turns it on. `0`: none, every worker every block. Resting changes no sample: `worker-rest-diff` plays one session (notes after silence and at the hold's edge, a tail's end, parameter changes, a panic, a plugin waking itself, the transport) with each and compares the outputs. A diagnostic switch for the device, read once at the engine's start, settable in the bundle's `etc/default/oscairn-engine`. `engine.timing` gives each worker's `called`, `rested` and `asleep` |
 | `OSCAIRN_LOAD_GUARD` | `off`: a Session made with it set gives no notes up for load when no CPU budget is set ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md)'s load guard; a CPU budget set still steals as RFC 0018 says). A diagnostic and test setting, not a product mode: the tests that compare audio sample for sample use it. Unset, the guard is on |
-| `OSCAIRN_DEADLINE_MISSES` | `off`: plugin hosts do not count a block that ran past its period in wall time as a deadline miss (`session.status`'s `deadlineMisses`). A diagnostic and test setting, not a product mode: `oscairn-replay` and `oscairn-replay-rust` set it so transcripts replay equal under heavy load (`oscairn-replay` also sets `OSCAIRN_LOAD_GUARD=off`). Unset, misses are counted |
+| `OSCAIRN_DEADLINE_MISSES` | `off`: plugin hosts do not count a block that ran past its period in wall time as a deadline miss (`session.status`'s `deadlineMisses`). A diagnostic and test setting, not a product mode: `oscairn-replay-rust` sets it so transcripts replay equal under heavy load. Unset, misses are counted |
 | `OSCAIRN_SHARING` | RFC 0045's sharing. Unset or `cpu` (the default since 2026-11-17, every profile): the engine forms no shared instance on its own, so each part's instrument (the Sampler's five parts in ST Final, say) gets an instance and a worker of its own, at a core's time each and the memory of a process each (about 45 MB a Sampler instance with a piano on the FANTOM-07), and a Performance saved with parts sharing is split as it opens; one that apart would not fit the memory allowance and shared would opens shared, with a notice. `memory` or `balanced`: parts of one plugin share an instance where they can, as before, the same way on every load |
 | `OSCAIRN_PLUGIN_HOSTS` | RFC 0045's plugin hosts: a whole number, 0 to 64, of worker processes the plugins in workers share in real time, each holding plugins of any kind beside each other, with one audio thread and one doorbell; an instance goes, as it loads, to the host whose plugins cost least by the Session's measurements (a plugin not measured counts a tenth of the block). Hosts start as instances need them and stay for the engine's life. A crash takes down one host, which is restarted with its instances restored; a plugin a shared host's crash or hang is put down to gets a worker of its own from then on. Unset or 0: a worker per plugin instance, as before. The app sets it from its profile's `compute.pluginHosts` unless it is set already (none on the FANTOM-07: three hosts measured worse there) |
 | `OSCAIRN_OWN_HOST` | Plugin IDs, separated by commas, given a worker of their own even with plugin hosts (the profile's `compute.ownHost`); an entry ending in `.*` names a publisher (`com.example.*`: every ID starting `com.example.`) |
@@ -310,7 +283,7 @@ and print its messages
 | `OSCAIRN_WORKER_GROUPS` | `0`: nodes sharing a worker process each cross to it on their own. Otherwise (the default) nodes of one process whose audio flows between them render there in one round trip ([RFC 0045's plugin groups](rfcs/0045-audio-scheduling-on-small-devices.md#plugin-groups-2026-11-15)); with a worker per plugin instance nothing is grouped. Read as each plan is made |
 | `OSCAIRN_WORKER_EXTRA_BLOCK` | Experimental, off by default: plugin IDs, comma-separated (`org.oscairn.va,org.oscairn.sampler`). Each instance of a listed plugin in a worker, in real time, renders each block while the engine plays the one before: it is heard exactly one block late, and has its allowance plus a block's period for each block ([RFC 0045](rfcs/0045-audio-scheduling-on-small-devices.md#one-block-late-for-one-part)). Read as each instance loads, fixed for its life; nothing switches it automatically |
 | `OSCAIRN_WORKER_REPLY_SECONDS` | Tests: how long a control call waits for a worker |
-| `OSCAIRN_TRANSCRIPT` | A file every JSON-RPC client of the C++ control layer in the process writes its requests, responses, notifications and restrictions to, in order ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3; the format and the replay are in `core/control/tests/replay.py`). Read once, at the first message. Unset, nothing is written |
+| `OSCAIRN_TRANSCRIPT` | A file every JSON-RPC client in the process writes its requests, responses, notifications and restrictions to, in order ([RFC 0049](rfcs/0049-control-layer-in-rust.md) step 3; the format and the replay are in `core/control/tests/replay.py`). Read once, at the first message. Unset, nothing is written |
 | `OSCAIRN_REQUIRE_SOCKET_BIND` | Tests: fail, rather than skip, when local sockets cannot be bound |
 
 ## Make a first CLAP plugin
@@ -442,9 +415,7 @@ keys/sustained notes, not its private DSP voices. Plan CPU/RAM for all retained 
 Use [the protocol](control-protocol.md#prepared-sounds) for exact requests and error behavior.
 
 For persistent plugin data, implement the format's state extension. Parameter lists alone
-cannot reconstruct sample assets, modulation or arbitrary internal state. The C++
-`PluginHost` state API saves a **new** directory and reports failure rather than overwriting
-an existing bundle. Raw adapter restore can reset/silence that instance; graph-pooled
+cannot reconstruct sample assets, modulation or arbitrary internal state. Raw adapter restore can reset/silence that instance; graph-pooled
 instruments instead prepare and select a spare. State export, preset enumeration and typed LV2 patch-property methods also use the
 [control API](control-protocol.md#state-export-presets-and-patch-properties). Query capabilities
 and distinguish queued property acceptance from plugin-confirmed readback.
@@ -586,7 +557,7 @@ requests and queue pressure. `accepted` means queued, not rendered or audible. T
 [protocol](control-protocol.md) specifies socket framing, subscriptions, numeric units,
 errors, resource limits and routing. There is no WebSocket or gRPC endpoint today.
 
-A custom C++ host owns its device and threads. Construct/control/service `Session` on
+A custom host owns its device and threads. Construct/control/service `Session` on
 one control thread, call `process` on one audio thread, and stop processing before
 teardown. The core does not open ALSA/JACK/CoreAudio itself. The live hosts use the audio device library (cpal and midir, `hosts/audio-device`); Buildroot uses the Linux host. See [host configuration](../hosts/README.md)
 for rate, buffer and channel mapping and [OS instructions](../os/README.md) for the image.
@@ -607,24 +578,24 @@ No plugin currently gets automatic work on a DSP or auxiliary microcontroller co
 Start with the scanner and renderer above. Add a fixture or reference-audio test appropriate
 to the component, using the existing CMake test conventions. Useful executable examples:
 
-- [`sound_contexts.cpp`](../core/engine/tests/sound_contexts.cpp): native held-note switching,
+- [`graph_sound_contexts.rs`](../core/control/rust/tests/graph_sound_contexts.rs): native held-note switching,
   exact-sample expression, channel parts, sustain and concurrency.
-- [`prepared_instances.cpp`](../core/engine/tests/prepared_instances.cpp): ordinary CLAP/LV2
-  switching, state/presets, FIFO ownership, release tails and allocation-free rendering.
-- [`audio_routing.cpp`](../core/engine/tests/audio_routing.cpp): mono/stereo/multichannel ports,
+- [`prepared_instances.rs`](../core/control/rust/tests/prepared_instances.rs): ordinary CLAP/LV2
+  switching, state/presets, ownership and release tails.
+- [`graph_audio_routing.rs`](../core/control/rust/tests/graph_audio_routing.rs): mono/stereo/multichannel ports,
   independent buses, sidechains and route validation.
-- [`sequencer_timing.cpp`](../core/engine/tests/sequencer_timing.cpp): event timing across
+- [`graph_sequencer.rs`](../core/control/rust/tests/graph_sequencer.rs): event timing across
   uneven block sizes.
 - [Production LV2 checks](../core/lv2-host/tests/production/README.md): real instruments,
   effects, state assets and cross-platform measurements.
 
 Two checks run on a plugin as built, CLAP or LV2, without writing tests:
 
-- `build-dev/core/control/oscairn-plugin-check PLUGIN ID synth|effect [--param ID=VALUE]`
+- `build-dev/control-cargo/release/oscairn-plugin-check PLUGIN ID synth|effect [--param ID=VALUE]`
   plays the plugin in a part, saves it to the library and opens it again with every parameter
   as saved, exports it in an archive with its build, and installs that on a fresh device (a
   new `OSCAIRN_DATA_HOME`), where it must open from the plugin store and play the same. A note
-  effect must send notes on instead of making sound. An LV2 plugin stops after the export. `--juce-state NAME=VALUE` sets an attribute in a JUCE
+  effect must send notes on instead of making sound. An effect's side audio inputs are fed a signal of their own. An LV2 plugin stops after the export. `--juce-state NAME=VALUE` sets an attribute in a JUCE
   plugin's saved state; `--add-build PLATFORM=PATH --keep-archive FILE` carries another
   platform's build, and `--install FILE synth|effect` on that platform checks it there.
 - `core/lv2-host/tests/production/run.py PROBE OUT --case NAME,PATH,ID,synth|effect,PARAM,VALUE`
@@ -661,7 +632,7 @@ Oscairn revision you build/test against and state your supported platforms and l
 
 ## Discovery, generic editors and appearance
 
-`oscairn::scanPlugins` (`oscairn/discovery.h`) scans CLAP and optional LV2 bundles through
+`scan` (`core/clap-host/rust/src/discovery.rs`) scans CLAP and optional LV2 bundles through
 `oscairn-plugin-scan`, using the existing bounded worker protocol, per-bundle timeout and
 cancellation. The UI never loads libraries to inspect metadata. A descriptor's format plus
 CLAP ID/LV2 URI is its identity; the path locates the installed binary. Discovery is not an
@@ -670,7 +641,7 @@ supervised worker process when the [placement policy](rfcs/0010-plugin-worker-is
 puts them there.
 
 Expose complete parameter names, ranges, stepped/read-only flags, text formatting and
-presets to make the generated editor useful. `Control::replace` / `graph.replace` prepares
+presets to make the generated editor useful. `graph.replace` prepares
 a candidate and optional preset before publishing one replacement graph plan. The old
 node ID/name remains, and its wires move to the new plugin's ports in the same roles; wires
 that no longer fit are kept, marked unconnected, rather than the replacement being refused
@@ -690,7 +661,7 @@ plugin pages and managed theme packages are future work.
 The graph can connect an instrument through several effect nodes, fan its output into
 parallel chains, and sum several instruments into one shared effect. Per-route gain can
 serve as a send amount; route the dry and wet paths deliberately. These capabilities exist
-in typed/JSON controls; the initial desktop browser exposes only the demo instrument and
+in the control API; the initial desktop browser exposes only the demo instrument and
 effect slots, not a general rack/routing editor.
 
 A shared effect instance processes the summed input with one setting/state. Two effect
@@ -698,7 +669,7 @@ nodes with different settings need independent processing state, even if both re
 instrument. Each needs its own mutable DSP state (delay/reverb buffers, envelopes, filter
 history); executable code and explicitly shared immutable resources may be shared.
 The Test Delay implements [effect-contexts.h](../core/clap-ext/include/oscairn-clap/effect-contexts.h).
-Create a sibling using `Control::addEffectContext(name, source)` / `effects.create`, then
+Create a sibling using `effects.create`, then
 use ordinary graph routes, parameters and state saving. Each sibling is a distinct graph
 node and CLAP interface sharing native resources. Its engine/module survives removal of
 the originating node. Other plugins continue using separate instances unless they provide
@@ -716,8 +687,7 @@ records measured costs and validation; sharing Delay saves essentially no histor
 
 ## Saving a Performance
 
-Use the typed `savePerformance(directory)` / `loadPerformance(directory)` methods or
-`performance.save` / `performance.load` RPCs. The [Performance format and schema](performance-format.md)
+Use the `performance.save` / `performance.load` RPCs. The [Performance format and schema](performance-format.md)
 are the shared save/open/import/export contract. Native engines must snapshot all prepared
 contexts; ordinary hosted instruments are saved instance by instance. The app's Performance
 menu uses a control worker, so disk I/O and plugin preparation stay outside the UI/audio paths.

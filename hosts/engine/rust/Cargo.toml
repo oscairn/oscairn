@@ -3,41 +3,46 @@ name = "oscairn-engine-host"
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
-description = "The engine in Rust (RFC 0049): its shell on the Rust AudioEngine and Session, and what of it the C++ shell links"
+description = "The engine (RFC 0049): its shell on the audio host and the Session"
 publish = false
 # In the core's workspace: its lock, its profiles and the crates the device build vendors for it.
 workspace = "../../../core"
-
-# The C++ engine host's staticlib (src/lib.rs), and the Rust shell (src/main.rs).
-[lib]
-crate-type = ["staticlib", "rlib"]
 
 [[bin]]
 name = "oscairn-engine-host"
 path = "src/main.rs"
 required-features = ["shell"]
 
+# The control socket as the shell serves it (tests/pump.rs): ctest engine-shell-rust.
+[[test]]
+name = "pump"
+required-features = ["shell"]
+
+# For the tests that fetch from a web server (hosts/engine/CMakeLists.txt).
+[[bin]]
+name = "oscairn-web-rpc"
+path = "src/bin/oscairn-web-rpc.rs"
+test = false
+required-features = ["web-rpc"]
+
 [dependencies]
 oscairn-control = { path = "../../../core/control/rust" }
 oscairn-engine-core = { path = "../../../core/engine/rust" }
 oscairn-audio-host = { path = "../../audio/rust", default-features = false, features = ["session"] }
 oscairn-hosts-common = { path = "../../common/rust" }
+libc = "0.2" # signals, Windows' C runtime's too; the lease
 
-# The engine core's features, as core/CMakeLists.txt builds its staticlib (engine_core_features): with OSCAIRN_CONTROL=rust the
-# engine host links this crate's staticlib first and the engine core's after it, so this one must hold every engine core symbol the
-# other does; the linker then takes the engine core from here alone, and never an object of the other's (hosts/engine).
 [features]
-package = ["oscairn-control/package"]
-sanitized = ["oscairn-control/sanitized"]
 lv2 = ["oscairn-control/lv2"]
 transcript = ["oscairn-control/transcript"]
-# The Rust shell, with the devices it plays: the staticlib leaves them to the C++ host.
+# The shell, with the devices it plays.
 shell = ["oscairn-audio-host/host"]
+web-rpc = []
 # CMake's OSCAIRN_ROLAND_FANTOM0: the shell reads a FANTOM-0's panel and keys.
 roland-fantom0 = ["shell", "oscairn-audio-host/roland-fantom0", "oscairn-hosts-common/roland-fantom0"]
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] } # the stop event
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

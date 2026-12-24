@@ -15,6 +15,12 @@ use oscairn_lv2_host::{load_lv2_plugin, Host};
 use std::cell::Cell;
 use std::ffi::{c_char, CString};
 
+/// The plugins an LV2 bundle offers, as a scan lists them.
+pub fn inspect(bundle: &std::path::Path) -> Result<Vec<oscairn_clap_host::discovery::Plugin>, String> {
+    let listed = oscairn_lv2_host::discovery::inspect(bundle)?;
+    Ok(listed.into_iter().map(|p| oscairn_clap_host::discovery::Plugin { path: p.path, id: p.uri, name: p.name, vendor: p.vendor, features: vec![p.feature.into()], ..Default::default() }).collect())
+}
+
 pub struct Lv2Plugin {
     // Dropped before `assets`, which it points to.
     host: Box<Host>,
@@ -53,7 +59,7 @@ impl AssetResolver for StoreAssets {
         // SAFETY: plain C chars; all zero is every field empty.
         let mut r: oscairn_asset_ref_t = unsafe { std::mem::zeroed() };
         let mut why = vec![0 as c_char; 1024];
-        // SAFETY: the store's table (clap_host.h), a NUL-terminated file and a buffer of the size given.
+        // SAFETY: the store's table, a NUL-terminated file and a buffer of the size given.
         let ok = unsafe { create(self.0.context, file.as_ptr(), &mut r, why.as_mut_ptr(), why.len() as u32) };
         // A field's bytes up to its NUL, or all of it.
         let text = |b: &[c_char]| b.iter().take_while(|&&x| x != 0).map(|&x| x as u8).collect::<Vec<u8>>();

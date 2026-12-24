@@ -267,7 +267,8 @@ fn resolve_ref(root: &Path, library: &str, path: &str, sha256: &str) -> Result<(
             }
             let hash = hash_of(root, library, &base, path)?;
             if sha256.is_empty() || sha256 == hash {
-                return Ok((file.to_string_lossy().into_owned(), hash));
+                // Plain on Windows, as the C++ gave it: a plugin joins names to it with "/", which an extended-length path does not take.
+                return Ok((crate::files::written(&file).to_string_lossy().into_owned(), hash));
             }
         }
     }
@@ -908,14 +909,12 @@ fn import(root: &Path, file: &str) -> Result<ImportedAsset, String> {
 }
 
 /// `Store::maxCreatedBytes`: a plugin's file is hashed and copied on the control thread, so its size bounds how long that takes.
-#[cfg(unix)]
 const MAX_CREATED: u64 = 512 << 20;
 
 /// The store as plugins ask for it (oscairn.assets, src/asset_store.rs): `assets::Store`'s calls on the data folder.
-#[cfg(unix)]
 pub(crate) mod store {
     use super::*;
-    use std::os::unix::fs::FileExt;
+    use std::io::Read;
 
     pub fn resolve(library: &str, path: &str, sha256: &str) -> Result<(String, String), String> {
         resolve_ref(&assets_root()?, library, path, sha256)
@@ -952,12 +951,12 @@ pub(crate) mod store {
         }
         import(root, file)
     }
-    /// `Store::createOpened`: a worker's file by its descriptor, hashed as it is copied, never past the size it had: a file
-    /// that changes while it is read is refused.
+    /// `Store::createOpened`: a worker's file by its descriptor, just opened (read from where it is), hashed as it is copied,
+    /// never past the size it had: a file that changes while it is read is refused.
     pub fn create_opened(file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
         create_opened_at(&assets_root()?, file, name)
     }
-    pub(super) fn create_opened_at(root: &Path, file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
+    pub(super) fn create_opened_at(root: &Path, mut file: &std::fs::File, name: &str) -> Result<ImportedAsset, String> {
         if name.is_empty() || !plain(name) || name.len() > 255 || name.contains('/') {
             return Err(format!("unsupported file name: {name}"));
         }
@@ -982,7 +981,7 @@ pub(crate) mod store {
             while at < size {
                 let want = (size - at).min(buffer.len() as u64) as usize;
                 let chunk = buffer.get_mut(..want).unwrap_or_default();
-                file.read_exact_at(chunk, at).map_err(|_| changed())?;
+                file.read_exact(chunk).map_err(|_| changed())?;
                 if length() != Some(size) {
                     return Err(changed());
                 }
@@ -990,7 +989,7 @@ pub(crate) mod store {
                 out.write_all(chunk).map_err(cannot)?;
                 at += want as u64;
             }
-            if file.read_at(&mut [0], size).ok() != Some(0) {
+            if file.read(&mut [0]).ok() != Some(0) {
                 return Err(changed());
             }
             let sha: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -1018,12 +1017,11 @@ impl Session {
         let none = oscairn_clap_host::oscairn_clap_assets { context: null, resolve: None, library_root: None, create: None, resolve_sample: None, items_context: null, items: None };
         let mut table = assets.unwrap_or(none); // no store: each of its calls fails as with none
         table.items_context = std::ptr::from_ref(self.item_listing).cast_mut().cast();
-        table.items = Some(crate::capi::list_items);
+        table.items = Some(crate::asset_store::list_items);
         self.graph.set_assets(Some(table));
     }
     /// The data folder's store in Rust (src/asset_store.rs) for the session's plugins, in this process and in workers, where
     /// no host lends a C++ one: a process that is Rust alone, as the DAW plugin.
-    #[cfg(unix)]
     pub fn use_own_assets(&mut self) {
         oscairn_engine_core::set_answer(crate::asset_store::answer);
         self.set_assets(Some(crate::asset_store::TABLE.0));
@@ -1031,7 +1029,6 @@ impl Session {
     /// assets_.resolve: where a sound asset of a document is, or why it is not there; through the store the host lent
     /// (set_assets), or with none (a Rust-only process, as the replay) or its own the data folder's store read here.
     pub(super) fn resolve_asset(&self, library: &str, path: &str, sha256: &str) -> Result<String, String> {
-        #[cfg(unix)]
         if self.graph.assets().is_some_and(|a| a.context == crate::asset_store::TABLE.0.context) {
             return resolve_here(library, path, sha256);
         }
@@ -1194,8 +1191,8 @@ impl Session {
     }
 }
 
-#[cfg(all(test, unix))]
-#[allow(clippy::unwrap_used)]
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -1221,7 +1218,8 @@ mod tests {
         assert_eq!((std::fs::read(file).unwrap(), hash), (b"made".to_vec(), sha));
         assert_eq!(std::fs::read_dir(root.join("store")).unwrap().count(), 0, "no partial copy left");
         assert!(store::create_opened_at(&root, &opened, "../made.wav").is_err());
-        assert!(store::create_opened_at(&root, &std::fs::File::open(&home).unwrap(), "folder").is_err());
+        // Windows does not open a folder as a file at all.
+        assert!(std::fs::File::open(&home).map_or(cfg!(windows), |folder| store::create_opened_at(&root, &folder, "folder").is_err()));
 
         let inside = store::create_at(&root, &library.join("a/tone.txt").to_string_lossy()).unwrap();
         assert_eq!((inside.library.as_str(), inside.path.as_str()), ("tones", "a/tone.txt"));
@@ -1234,5 +1232,123 @@ mod tests {
         assert!(store::create_at(&root, &large.to_string_lossy()).unwrap_err().contains("over 512 MiB"));
         assert!(store::create_opened_at(&root, &std::fs::File::open(&large).unwrap(), "large.wav").unwrap_err().contains("over 512 MiB"));
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    fn write(file: &Path, text: &str) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    fn failure(root: &Path, library: &str, path: &str, sha: &str) -> String {
+        resolve_ref(root, library, path, sha).unwrap_err()
+    }
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oscairn-assets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    // FIPS 180-4 / NIST example vectors.
+    #[test]
+    fn sha256_gives_the_nist_example_digests() {
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        assert_eq!(sha256_hex(&vec![b'a'; 1_000_000]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    }
+
+    // A registered folder keeps its ID, resolves its files and the content hash, and refuses what leaves it or changed.
+    #[test]
+    fn a_registered_folder_resolves_by_path_and_by_content_and_refuses_what_leaves_it_or_changed() {
+        let dir = temp("registered");
+        let (piano, other, root) = (dir.join("Grand piano \u{fc}"), dir.join("Other copy"), dir.join("store"));
+        write(&piano.join("piano.sfz"), "<region> sample=samples/C4.wav\n");
+        write(&piano.join("samples/C4.wav"), "C4 audio");
+        write(&dir.join("outside.wav"), "outside");
+        #[cfg(unix)] // making a link on Windows takes a privilege
+        std::os::unix::fs::symlink(dir.join("outside.wav"), piano.join("samples/escape.wav")).unwrap();
+        let id = register(&root, &piano, None, &[]).unwrap();
+        assert_eq!(register(&root, &piano, None, &[]).unwrap(), id, "re-registering a folder keeps its ID");
+        let libraries = load_libraries(&root);
+        assert_eq!((libraries.len(), libraries[&id].name.as_str(), libraries[&id].fingerprint.len()), (1, "Grand piano \u{fc}", 64));
+        assert_eq!(load_index(&root, &id).len(), 2, "indexed without its links");
+        assert_eq!(locate(&root, &piano.join("samples")), Some(AssetFolder { library: id.clone(), directory: "samples".into() }), "locate a directory inside a library");
+        assert_eq!(locate(&root, &dir), None, "directories outside libraries are not located");
+
+        let (file, hash) = resolve_ref(&root, &id, "samples/C4.wav", "").unwrap();
+        assert_eq!((Path::new(&file), hash.as_str()), (crate::files::written(&std::fs::canonicalize(piano.join("samples/C4.wav")).unwrap()).as_path(), sha256_hex(b"C4 audio").as_str()), "resolve fills in the content hash");
+        #[cfg(unix)] // Windows allows no colon in a file name
+        {
+            write(&piano.join("samples/folder.name/file:part"), "colon");
+            register(&root, &piano, None, &[]).unwrap();
+            let colon = resolve_ref(&root, "", "samples/folder.name/file:part", &sha256_hex(b"colon")).unwrap().0;
+            assert_eq!(Path::new(&colon), std::fs::canonicalize(piano.join("samples/folder.name/file:part")).unwrap(), "an ordinary dotted-colon asset path still resolves");
+        }
+        assert!(failure(&root, &id, "../outside.wav", "").contains("invalid asset path"), "paths cannot leave the library");
+        #[cfg(unix)]
+        assert!(failure(&root, &id, "samples/escape.wav", "").contains("outside library"), "links cannot leave the library");
+        assert!(failure(&root, &id, "samples/missing.wav", "").contains("not found in library"), "missing file reported");
+        assert!(failure(&root, "0123456789abcdef", "x.wav", "").contains("is not registered"), "unknown library reported");
+
+        // Identical bytes in another library satisfy a reference with a known hash.
+        let saved = sha256_hex(b"C4 audio");
+        write(&other.join("C4 copy.wav"), "C4 audio");
+        register(&root, &other, None, &[]).unwrap();
+        std::fs::remove_file(piano.join("samples/C4.wav")).unwrap();
+        assert_eq!(Path::new(&resolve_ref(&root, &id, "samples/C4.wav", &saved).unwrap().0), crate::files::written(&std::fs::canonicalize(other.join("C4 copy.wav")).unwrap()), "content hash finds the same file in another library");
+        write(&piano.join("samples/C4.wav"), "edited audio");
+        std::fs::remove_file(other.join("C4 copy.wav")).unwrap();
+        assert!(failure(&root, &id, "samples/C4.wav", &saved).contains("changed since it was saved"), "an edited file does not satisfy the saved hash");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // An imported file lives in the user library and survives deleting the original, also through a linked data home; registrations persist and are
+    // shared by every store on one root.
+    #[test]
+    fn an_imported_file_outlives_its_original_and_registrations_persist_and_are_shared() {
+        let dir = temp("imported");
+        let root = dir.join("store");
+        write(&dir.join("Downloads/take 1.wav"), "take one");
+        let imported = import(&root, &dir.join("Downloads/take 1.wav").to_string_lossy()).unwrap();
+        std::fs::remove_dir_all(dir.join("Downloads")).unwrap();
+        let (file, _) = resolve_ref(&root, &imported.library, &imported.path, "").unwrap();
+        assert!(file.ends_with("take 1.wav") && imported.library == "user", "imported file resolves after the original is deleted");
+        // A data home reached through a link (macOS's /var is /private/var) still resolves.
+        #[cfg(unix)] // making a link on Windows takes a privilege
+        {
+            std::fs::create_dir_all(dir.join("real home")).unwrap();
+            std::os::unix::fs::symlink(dir.join("real home"), dir.join("linked")).unwrap();
+            write(&dir.join("take 2.wav"), "take two");
+            let linked = dir.join("linked");
+            let second = import(&linked, &dir.join("take 2.wav").to_string_lossy()).unwrap();
+            assert!(resolve_ref(&linked, &second.library, &second.path, "").unwrap().0.ends_with("take 2.wav"), "the user library resolves through a linked data home");
+        }
+        // Registrations persist (every call reads them again) and two writers on one root keep each other's.
+        write(&dir.join("A/a.wav"), "a");
+        write(&dir.join("B/b.wav"), "b");
+        let shared = dir.join("shared");
+        let (a, b) = std::thread::scope(|scope| {
+            let (a, b) = (scope.spawn(|| register(&shared, &dir.join("A"), None, &[]).unwrap()), scope.spawn(|| register(&shared, &dir.join("B"), None, &[]).unwrap()));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(load_libraries(&shared).keys().cloned().collect::<std::collections::BTreeSet<_>>(), [a.clone(), b].into(), "registrations from separate writers are both kept");
+        assert_eq!(resolve_ref(&shared, &a, "a.wav", "").unwrap().1.len(), 64, "a library registered by another writer resolves");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // An asset library staged and moved in whole is registered with the hashes it was given, and no file is read again: one given wrong shows.
+    #[test]
+    fn a_library_registered_with_its_hashes_given_is_not_read_again() {
+        let dir = temp("given");
+        let root = dir.join("data/assets");
+        write(&dir.join("unpacked/a.wav"), "a");
+        write(&dir.join("unpacked/sub/b.wav"), "b");
+        let given = sha256_hex(b"not b");
+        let files = [("a.wav".to_owned(), sha256_hex(b"a")), ("sub/b.wav".to_owned(), given.clone())];
+        register_library(&root, &dir.join("unpacked"), "org.test.staged", "Staged", &files).unwrap();
+        let index = load_index(&root, "org.test.staged");
+        assert_eq!(index["sub/b.wav"].sha256, given, "registered with the hashes given, no file read again");
+        assert_eq!(index["a.wav"].sha256, sha256_hex(b"a"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

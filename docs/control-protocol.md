@@ -63,7 +63,7 @@ External audio layouts are supplied when constructing Graph/Session and remain f
 that session. Limits are 256 input and 256 output channels per node or external endpoint
 set, and 4096 source/destination channel pairs per graph. Format-adapter limits also apply: CLAP currently
 allows 16 ports and 64 channels per direction. Existing 64-KiB wire-message limits still apply
-(no pagination yet); large topologies may require the C++ API until paged snapshots exist.
+(no pagination yet); large topologies may not fit until paged snapshots exist.
 Shared-host CLAP instances lock their loaded audio port IDs, order and channel counts.
 A later structural rescan fails that instance under its render gate and preserves the
 original port metadata; reload/reconnect the node to adopt a new layout. Names and flags
@@ -426,8 +426,7 @@ target its point in its range less a half, an absolute one its point less the ba
 to the range; `base` is the host's and is ignored in `controls.targets`. An editor sets either
 end of a target to its destination's present value with no call of its own: from `graph.get`
 and `params.get` it works out the point that gives that value with the other targets where
-they are (RFC 0011's "either end to the present value"), and sends it in `controls.targets`, as
-the C++ `setRangeToPresent` does over any `Control`. Setting a control sets its
+they are (RFC 0011's "either end to the present value"), and sends it in `controls.targets`, over any control. Setting a control sets its
 targets as parameter events, part faders or send levels (a send's live gain, ramped as a fader's, where it has one); a control target is set in turn, the one moved last
 setting it. A control with a `source` is also driven by that plugin lane ([RFC 0002](rfcs/0002-param-target.md)),
 in the audio thread at the lane's samples: a SET event's value becomes the control's, a
@@ -541,7 +540,7 @@ the first poll. Re-subscribing does not discard already unread changes.
   history wrapped, plugin control output overflowed, or pending commands were invalidated
   by a rescan. Refresh graph/parameter snapshots. `allChanges` cannot promise lossless
   recording if the client falls behind; gaps are explicit.
-- The C++ `LocalClient` keeps at most 128 unread notifications. When a busy client fills
+- `LocalClient` keeps at most 128 unread notifications. When a busy client fills
   that queue, it discards its queued notifications and inserts a local `session.resync` with
   `topic: "all"` instead of disconnecting; replies are never discarded. `RemoteControl`
   then rereads the graph, parameters, transport and status.
@@ -620,11 +619,8 @@ addresses, duplicate members, byte limits and nesting limits require checks beyo
 Schema validation. The socket transport enforces the byte limit while receiving, before
 accumulating a whole line.
 
-Parsing uses a vendored, unmodified [sheredom/json.h](https://github.com/sheredom/json.h)
-header under the Unlicense, with its source snapshot and SHA-256 recorded in
-[upstream.json](../core/control/third_party/sheredom/upstream.json). The adapter additionally
-checks input UTF-8, raw control characters and nesting depth. The build needs no JSON
-package or network download, and JSON types do not appear in the public `Control` API.
+Parsing is the control layer's own (`core/layout/rust/src/json.rs`): it accepts the grammar above and
+checks input UTF-8, raw control characters and nesting depth.
 
 ## Validation
 
@@ -658,7 +654,7 @@ socket activation and anonymous-stream tests without a pathname listener.
 
 On Windows (RFC 0041) the transport is the same: Winsock's `AF_UNIX` `SOCK_STREAM`
 (Windows 10 1803 and later), at an absolute path, with the same framing and limits
-(`core/control/src/local_transport.h`). In place of the modes, the parent directory must be
+(`core/control/rust/src/local_transport.rs`). In place of the modes, the parent directory must be
 owned by the current user with a DACL that allows only that user and `SYSTEM`, and the
 endpoint gets that DACL of its own, protected from inheritance. The same-user trust boundary
 holds. Not yet on Windows: `apps.connect`, which is refused there, since Windows has no
@@ -732,8 +728,7 @@ made), `plugins`, `opening` (all are in; the change itself), and last `done`, al
 it opened or was refused: the reply, `refusal` and `notices` say which. A `performance.reopen` is one
 load, and an audition of a Performance is told like any. A `performance.prepare` and a Performance whose
 document cannot be read send none.
-Only the Rust Session sends it so far; the C++ one does not, so a client shows a wait without a
-count until it hears one (issue #20).
+A client shows a wait without a count until it hears one.
 
 So a second long request during one is refused as busy, not queued: it is the client's to ask
 again, and for a setlist stepped twice during a load, only the slot chosen last is asked for
@@ -813,7 +808,7 @@ An app's connection may call only what its permissions give
 ([RFC 0022](rfcs/0022-apps-and-requests.md#permissions), by
 [RFC 0026](rfcs/0026-network-control-and-web-ui.md#permissions)'s namespaces); every other
 connection, the shell's and the engine's own included, is trusted and unaffected. The table is
-`appGrants()` in `core/control/src/json_rpc.cpp`, checked before a method runs; a method not in
+`GRANTS` in `core/control/rust/src/rpc.rs`, checked before a method runs; a method not in
 it is refused to apps whatever they were granted.
 
 | Permission | Methods and topics |
@@ -856,14 +851,14 @@ control thread and the helper that answers during a long request). Trusted clien
 A line costs one token per request in it (a batch, one each) from a bucket for every request,
 and expensive ones cost one from a second, smaller bucket too. Every method is expensive
 (plugin loading, Performances and takes, files read or written, graph commits, snapshots) but
-those listed as cheap (`cheapMethods` in `local_socket.cpp`: reading what is in memory, playing,
+those listed as cheap (`CHEAP_METHODS` in `core/control/rust/src/local_socket.rs`: reading what is in memory, playing,
 values, meters and the apps relay), so a method added later is held until it is listed. A request without room is answered at
 once with `-32010` ("this did not run") and `data.retryMs` (none for a batch with more expensive requests
 than the expensive bucket holds, which can never run), and is not run; a notification
 without room is dropped. An app refused continually for 3 seconds has every connection closed,
 which its shell treats as a crash. The figures are proposals, to be tuned on a device: 500
 requests a second with a burst of 500, and 4 expensive ones a second with a burst of 16
-(`appRate`, `appBurst`, `costlyRate`, `costlyBurst`, `appFlood` in `local_socket.cpp`).
+(`APP_RATE`, `APP_BURST`, `COSTLY_RATE`, `COSTLY_BURST`, `APP_FLOOD_NS` in `core/control/rust/src/local_socket.rs`).
 
 In each server poll, trusted clients are read before apps, and an app (all its connections together) runs at most one
 expensive request; its others wait for the next poll. After an app's long request made another client wait
@@ -1687,8 +1682,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `items` absent or empty means no items, so `items` `[]` and `programs` of one plugin installs that
   plugin alone. Both empty is `-32602`; an ID the archive does not hold is refused before anything is
   installed. A build part comes whole when one of its plugins is chosen. A later import of the same
-  package adds to its record, so one uninstall takes everything. The C++ control layer refuses
-  `programs`, and its format 4 install of `items` brings every plugin, app and asset library.
+  package adds to its record, so one uninstall takes everything.
   A build signed by a revoked key is never installed (noted; what uses it
   opens with a stand-in where it is not installed otherwise). Sounds, Performances and samples
   install whether signed or not. The archive is checked against the revocation list last kept
@@ -1856,8 +1850,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   index builder computes each library part's `typed` entries from the item documents and files.
 - `packages.lookup` takes optional `plugins` and `refresh`, with the `system` permission, and returns
   `{job}` like `packages.list` ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#finding-missing-plugins)):
-  a job that finds which package brings a plugin, and installs nothing. The Rust engine has it; the C++ one
-  answers "Method not found", so it is not in `hello`'s capabilities. `plugins` holds at most 4096, each
+  a job that finds which package brings a plugin, and installs nothing. It is not in `hello`'s capabilities. `plugins` holds at most 4096, each
   `{format,id,version}` and optional `sha256`, its build's digest for this platform; without it, the
   open Performance's plugins that are not here, with the digests its lock holds. The enabled repositories
   are looked in as last read, with no network; `refresh` `true` reads each again first (one that fails
@@ -2052,8 +2045,7 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   downloads: it is cleared once the install succeeds or is canceled, before another package's install, when the
   reader refuses what is in it (but not for want of room), and when nothing was added to it for 7 days (checked when the library is read and as an install starts). The Rust
   control layer fetches up to 4 blobs at once from the web (one from a folder), and copies a file or a chunk this device
-  has, in the asset store or in an installed part by its kept listing, instead of fetching it, checked by its hash; the
-  C++ one fetches one at a time and reuses only whole parts. Each part's listing is kept in `Parts/<sha256>.json`. A plugin's asset libraries
+  has, in the asset store or in an installed part by its kept listing, instead of fetching it, checked by its hash. Each part's listing is kept in `Parts/<sha256>.json`. A plugin's asset libraries
   that the package does not carry come from the newest stable release of a package in the same
   repository carrying them. `packages.list`'s versions gain `parts` (the assets and library parts, with
   `size`, without names or platforms; absent for a version 3 release). `packages.installed` lists such a

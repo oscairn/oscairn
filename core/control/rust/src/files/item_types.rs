@@ -324,4 +324,74 @@ mod tests {
         assert!(read_item_type(own("Sounds").as_bytes()).is_ok());
         assert!(read_item_type(own("Assets").as_bytes()).is_err(), "Assets is no type's folder");
     }
+
+    /// RFC 0023's manifest and each way core/control/tests/item_types.cpp has it refused.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn a_manifest_that_names_paths_reuses_a_kept_folder_or_claims_another_id_is_refused() {
+        let base = r#"{"format":"oscairn.type","version":1,"id":"org.example.pattern","name":"Pattern","plural":"Patterns","recognize":{"folder":".opattern","document":"pattern.json","format":"org.example.pattern","version":1},"storage":"managed","folder":"Items/org.example.pattern","identity":"id","fields":[{"id":"steps","name":"Steps","facet":true}]}"#;
+        let with = |key: &str, to: &str| base.replacen(key, to, 1);
+        let folder = |to: &str| with(r#""folder":"Items/org.example.pattern""#, &format!(r#""folder":"{to}""#));
+        assert!(read_item_type(base.as_bytes()).is_ok_and(|t| t.id == "org.example.pattern" && t.plural == "Patterns" && t.fields.len() == 1 && t.fields[0].facet && t.indexed()));
+        let refused = [
+            ("another format", with(r#""format":"oscairn.type""#, r#""format":"oscairn.app""#)),
+            ("another version", with(r#""version":1,"id""#, r#""version":2,"id""#)),
+            ("an ID that is not reverse-DNS", with(r#""id":"org.example.pattern""#, r#""id":"Pattern""#)),
+            ("an ID with capitals", with(r#""id":"org.example.pattern""#, r#""id":"org.Example.pattern""#)),
+            ("a folder that climbs out", folder("../Patterns")),
+            ("a folder path", folder("a/b")),
+            ("a hidden folder", folder(".Patterns")),
+            ("a folder Oscairn keeps", folder("Plugins")),
+            ("the Items root", folder("Items")),
+            ("another ID's Items folder", folder("Items/org.example.other")),
+            ("a plain folder name for a type not Oscairn's own", folder("Patterns")),
+            ("the name a library's owner is kept under", folder("signer")),
+            ("a folder suffix without its dot", with(r#""folder":".opattern""#, r#""folder":"opattern""#)),
+            ("a document path", with(r#""document":"pattern.json""#, r#""document":"../pattern.json""#)),
+            ("an unknown storage", with(r#""storage":"managed""#, r#""storage":"cloud""#)),
+            ("a managed type identified by its path", with(r#""identity":"id""#, r#""identity":"path""#)),
+            ("an unknown identity", with(r#""identity":"id""#, r#""identity":"name""#)),
+            (
+                "an extension without its dot",
+                r#"{"format":"oscairn.type","version":1,"id":"org.example.wave","name":"Wave","plural":"Waves","recognize":{"extensions":["wav"]},"storage":"content","folder":"Items/org.example.wave","identity":"content"}"#.into(),
+            ),
+        ];
+        for (what, manifest) in refused {
+            assert!(read_item_type(manifest.as_bytes()).is_err(), "{what} is refused");
+        }
+        let wave = r#"{"format":"oscairn.type","version":1,"id":"org.example.wave","name":"Wave","plural":"Waves","recognize":{"extensions":[".wav"]},"storage":"content","folder":"Items/org.example.wave","identity":"content"}"#;
+        assert!(read_item_type(wave.as_bytes()).is_ok(), "a type stored by content, recognized by extension");
+    }
+
+    #[test]
+    #[allow(clippy::panic)]
+    fn a_type_is_added_once_and_never_over_another_types_folder_in_any_case() {
+        let manifest = |id: &str| format!(r#"{{"format":"oscairn.type","version":1,"id":"{id}","name":"P","plural":"Ps","recognize":{{"folder":".op","document":"p.json","format":"{id}","version":1}},"storage":"managed","folder":"Items/{id}","identity":"id"}}"#);
+        let mut types = built_in();
+        let pattern = read_item_type(manifest("org.example.pattern").as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(add_item_type(&mut types, pattern.clone()).is_ok());
+        assert_eq!(types.len(), 4, "a type added is known");
+        assert!(item_type(&types, "org.example.pattern").is_some());
+        assert!(add_item_type(&mut types, pattern).is_err(), "a type added twice is refused");
+        let mut clash = read_item_type(manifest("org.example.other").as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        clash.folder = "sounds".into();
+        assert!(add_item_type(&mut types, clash).is_err(), "a folder another type has, in any letter case, is refused");
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_handler_is_one_oscairn_has_and_keeps_one_type_stored_by_content() {
+        let head = r#"{"format":"oscairn.type","version":1,"id":"com.example.other","name":"Other","plural":"Others","folder":"Items/com.example.other","fields":[],"#;
+        let with = |recognize: &str, handler: &str| format!(r#"{head}"recognize":{{"extensions":[{recognize}]}},"storage":"content","identity":"content","handler":"{handler}"}}"#);
+        let why = |manifest: String| read_item_type(manifest.as_bytes()).err().unwrap_or_default();
+        assert!(why(with(r#"".osp""#, "midi")).contains("not one Oscairn has"), "a handler Oscairn lacks is refused");
+        assert!(why(with(r#"".wav""#, "sample")).contains("stored and identified by content"), "a handler's type has its files' extension");
+        // Two types never name one handler: the sample types package declares the first.
+        let mut types = built_in();
+        let own = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../types/org.oscairn.sample-types/sample.json")).unwrap();
+        let sample = read_declared_type(&types, &own, "org.oscairn.sample-types").unwrap();
+        add_item_type(&mut types, sample).unwrap();
+        let second = read_item_type(with(r#"".osp""#, "sample").as_bytes()).unwrap();
+        assert!(add_item_type(&mut types, second).err().unwrap_or_default().contains("kept by its handler"), "two types never name one handler");
+    }
 }

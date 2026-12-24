@@ -450,7 +450,7 @@ A widget several plugins want can become part of the host's vocabulary. The proc
 1. Open an issue proposing it, with the widget and the plugins that would use it.
 2. Key it on standard `oscairn.ui` fields, never one plugin's parameters; add fields to `ui.h` in a new draft where needed.
 3. The host implements it as compiled Slint in `ui/slint/`, with tests, and adds its name to the `view` names (or a new
-   element kind) in `docs/layout-file.schema.json`, `core/control/src/layout.cpp` and `docs/layout-file.md`. The widget may
+   element kind) in `docs/layout-file.schema.json`, `core/layout/rust` and `docs/layout-file.md`. The widget may
    be the starting point only when its license allows; upstreaming needs a license compatible with the host's AGPL, or the
    author's permission.
 4. Plugins switch their layout to the vocabulary name in their next version and drop the widget file. A host too old to know

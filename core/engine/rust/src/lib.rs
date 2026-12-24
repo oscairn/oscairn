@@ -1,8 +1,10 @@
 //! The engine thread's core in Rust: note routing, the voice budget, the budget's per-block
-//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the C interface in core/engine/src/engine_core.h (names rust_core_*). The
-//! differential tests (core/engine/tests: core_diff.cpp, audio_diff.cpp, run_diff.cpp) hold it to the outputs its C++
-//! reference gave, recorded in core/engine/tests/vectors. All unsafe code is in this file, at that boundary, in package.rs (the package reader's C call) and in the plugin
-//! worker process (worker/), at its boundary with the system and the shared blocks.
+//! bookkeeping and the plan's audio (buffers, mixing, the output guard, meters), behind the rust_core_* functions. The differential
+//! tests (core_diff.rs, audio_diff.rs, run_diff.rs) hold it to the outputs its C++ reference gave, recorded in
+//! core/engine/tests/vectors. All unsafe code is in this file, at that boundary, and in the plugin worker process (worker/), at its boundary with the system and the shared blocks.
+
+#[macro_use(eprintln)]
+extern crate oscairn_clap_host;
 
 mod audio;
 #[rustfmt::skip]
@@ -11,8 +13,17 @@ pub mod context;
 mod budget;
 pub mod bench;
 pub mod device_thread;
+#[cfg(test)]
+mod digests;
+#[cfg(test)]
+mod core_diff;
+#[cfg(test)]
+mod run_diff;
+#[cfg(test)]
+mod audio_diff;
+#[cfg(test)]
+mod vectors;
 mod edit;
-mod edit_nodes;
 mod edit_notes;
 mod event;
 mod gain_lanes;
@@ -21,26 +32,25 @@ pub mod lv2;
 pub mod math;
 pub mod graph;
 mod notes;
-#[cfg(feature = "package")]
-mod package;
 mod plan;
 pub mod plugin;
 pub mod pool;
 pub mod process;
 pub mod recorder;
-mod reset;
 mod route;
-mod run;
 #[cfg(test)]
-mod samples;
+mod guard_tests;
+#[cfg(test)]
+mod importance_tests;
+mod run;
 pub mod timing;
 pub mod transport;
 mod work;
 mod worker;
 mod worker_host;
 pub use worker_host::face::{
-    check_workers, drop_spare_workers, order_memory, placement_group, placement_groups, placement_policy, prestart_workers, set_placement_policy, set_plugin_cost,
-    set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker,
+    check_workers, drop_spare_workers, order_memory, join_engine_cgroup, placement_group, placement_groups, placement_policy, plugin_hosts, PluginHostInfo, prestart_workers, set_placement_policy, set_plugin_cost,
+    set_answer, worker_failures, worker_requests, Answer, PlacementGroup, PlacementScope, ReplyBound, WorkerPlugin, load_in_worker, kill_worker,
 };
 pub use worker_host::{PlacementMode, PlacementPolicy};
 /// The window of a plugin placed in this process, for the engine's main loop each tick; a worker runs its own.
@@ -58,11 +68,9 @@ use std::ffi::c_void;
 use std::ops::{Deref, Index, IndexMut};
 use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
-// The CLAP host (core/clap-host/rust): its rust_clap_* functions go out in this crate's static library, the one the engine links.
-use oscairn_clap_host as _;
 
 /// An object the C++ owns and keeps alive, unmoved, for as long as the plan or call naming it
-/// (engine_core.h's contract); shared with other threads only through atomics.
+/// (the caller's contract); shared with other threads only through atomics.
 #[repr(transparent)]
 pub struct Shared<T>(NonNull<T>);
 impl<T> Clone for Shared<T> {
@@ -85,7 +93,7 @@ impl<T> Deref for Shared<T> {
     }
 }
 
-/// A route the C++ owns (engine_core.h's contract: alive while a plan or call names it).
+/// A route the C++ owns (the caller's contract: alive while a plan or call names it).
 #[derive(Clone, Copy, PartialEq)]
 pub struct Route(NonNull<NoteRoute>);
 
@@ -107,7 +115,7 @@ impl IndexMut<Route> for Routes {
 }
 
 /// A plan's audio buffers (audio.rs): one allocation, buffer k at k * stride. The C++ plugin hosts
-/// write them through pointers between calls into the core (engine_core.h: one call at a time on
+/// write them through pointers between calls into the core (one call at a time on
 /// the audio thread), so they are only ever reached through the raw pointer, never a lasting borrow.
 pub struct Buffers {
     base: NonNull<f32>,
@@ -170,7 +178,7 @@ impl Channels<'_> {
         self.0.len()
     }
     pub fn get(&self, c: usize, frames: usize) -> Option<&[f32]> {
-        // SAFETY: null, or `frames` samples the caller lends for the call (engine_core.h).
+        // SAFETY: null, or `frames` samples the caller lends for the call.
         self.0.get(c).filter(|p| !p.is_null()).map(|&p| unsafe { std::slice::from_raw_parts(p, frames) })
     }
     pub fn get_mut(&mut self, c: usize, frames: usize) -> Option<&mut [f32]> {
@@ -181,7 +189,7 @@ impl Channels<'_> {
 
 impl oscairn_audio_step {
     pub fn routes(&self) -> &[oscairn_audio_route] {
-        // SAFETY: the caller's array, readable during audio_new (engine_core.h).
+        // SAFETY: the caller's array, readable during audio_new.
         unsafe { slice(self.routes, self.route_count) }
     }
     pub fn buses(&self) -> &[Bus] {
@@ -224,14 +232,12 @@ unsafe fn slice_mut<'a, T>(p: *mut T, n: u32) -> &'a mut [T] {
     }
 }
 
-#[no_mangle]
 pub extern "C" fn rust_core_route_new(ports: u32, clap_ports: u16, fade_frames: u32) -> *mut NoteRoute {
     Box::into_raw(Box::new(NoteRoute::new(ports, clap_ports, fade_frames)))
 }
 
 /// # Safety
 /// `route` came from rust_core_route_new, or is null, and is not used again.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_free(route: *mut NoteRoute) {
     if !route.is_null() {
         // SAFETY: the box rust_core_route_new made, handed back once.
@@ -241,43 +247,20 @@ pub unsafe extern "C" fn rust_core_route_free(route: *mut NoteRoute) {
 
 /// # Safety
 /// `route` is a live route.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_live(route: *const NoteRoute) -> u32 {
-    // SAFETY: a live route (engine_core.h's contract).
+    // SAFETY: a live route (the caller's contract).
     unsafe { &*route }.live()
 }
 
-/// Graph::ControlCurve::shape, the one shape the C++ and the Rust both use (math.rs: the same on every platform).
-///
-/// # Safety
-/// `curve` is readable, its `points` holding `point_count` values.
-#[no_mangle]
-pub unsafe extern "C" fn rust_core_curve_shape(curve: *const oscairn_curve, value: f64) -> f64 {
-    // SAFETY: the caller's contract.
-    let (c, points) = unsafe { (&*curve, slice((*curve).points, (*curve).point_count)) };
-    graph::curve_shape(c.kind, c.low, c.high, c.exponent, points, value)
-}
 /// An oscairn_curve with its points copied.
 fn control_curve(c: &oscairn_curve) -> graph::ControlCurve {
-    // SAFETY: engine_core.h's contract: `points` holds `point_count` values.
+    // SAFETY: the caller's contract: `points` holds `point_count` values.
     let points = unsafe { slice(c.points, c.point_count) }.to_vec();
     graph::ControlCurve { kind: c.kind, start: c.start, end: c.end, shift: c.shift, low: c.low, high: c.high, exponent: c.exponent, points }
 }
 
-/// math.rs's pow and log for the C++ (note_zone.h's velocity curve, parts.cpp's zone intersection, transport.cpp's tempo ramp).
-#[no_mangle]
-pub extern "C" fn rust_core_pow(x: f64, y: f64) -> f64 {
-    math::pow(x, y)
-}
-
-#[no_mangle]
-pub extern "C" fn rust_core_log(x: f64) -> f64 {
-    math::log(x)
-}
-
 /// # Safety
 /// `route` is a live route; the others are writable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *mut u32, clap_ports: *mut u16, fade_frames: *mut u32) {
     // SAFETY: the caller's contract.
     unsafe { (*ports, *clap_ports, *fade_frames) = (*route).shape() };
@@ -285,7 +268,6 @@ pub unsafe extern "C" fn rust_core_route_shape(route: *const NoteRoute, ports: *
 
 /// # Safety
 /// `route` is a live route; `pedals` holds 256 bytes.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_pedals(route: *const NoteRoute, pedals: *mut [[u8; 16]; 16]) {
     // SAFETY: the caller's contract: a live route and 256 writable bytes.
     unsafe { *pedals = (*route).pedal };
@@ -293,7 +275,6 @@ pub unsafe extern "C" fn rust_core_route_pedals(route: *const NoteRoute, pedals:
 
 /// # Safety
 /// `route` is a live route; `keys` holds two words.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_held_keys(route: *const NoteRoute, keys: *mut [u64; 2]) {
     // SAFETY: the caller's contract: a live route and two writable words.
     unsafe { *keys = (*route).held_keys };
@@ -301,7 +282,6 @@ pub unsafe extern "C" fn rust_core_route_held_keys(route: *const NoteRoute, keys
 
 /// # Safety
 /// `route` is a live route; `remaining` holds 256 bytes; `emit` is a valid callback for `context`.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining: *const [[u8; 16]; 16], emit: Emit, context: *mut c_void) -> bool {
     // SAFETY: the caller's contract: a live route used by nothing else, 256 readable bytes.
     let (route, remaining) = unsafe { (&mut *route, &*remaining) };
@@ -310,16 +290,14 @@ pub unsafe extern "C" fn rust_core_route_retire(route: *mut NoteRoute, remaining
 
 /// # Safety
 /// `route` is a live route; `emit` is a valid callback for `context`.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_let_go(route: *mut NoteRoute, emit: Emit, context: *mut c_void) {
-    // SAFETY: a live route used by nothing else during the call (engine_core.h's contract).
+    // SAFETY: a live route used by nothing else during the call (the caller's contract).
     unsafe { &mut *route }.let_go(&mut emitter(emit, context));
 }
 
 /// # Safety
 /// `route` is a live route; `zones` a NoteZones; `events` holds `count` events, `tags` (or null)
 /// `count` bytes and `held` (or null) 2 * `count` words; `next_id` is writable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_route_events(
     route: *mut NoteRoute,
     zones: *const Zones,
@@ -339,9 +317,8 @@ pub unsafe extern "C" fn rust_core_route_events(
 }
 
 /// # Safety
-/// `steps` holds `count` steps as engine_core.h describes, every pointer in them live for the
+/// `steps` holds `count` steps as bindings.rs describes them, every pointer in them live for the
 /// notes' life; `budgeted` holds `count` bools.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_new(steps: *const oscairn_step, count: u32, lanes: u32, budgeted: *mut bool) -> *mut Notes {
     let handle = |p: *mut NoteRoute| NonNull::new(p).map(Route);
     let mut steps_out = Vec::new();
@@ -372,7 +349,6 @@ pub unsafe extern "C" fn rust_core_notes_new(steps: *const oscairn_step, count: 
 
 /// # Safety
 /// `notes` came from rust_core_notes_new, or is null, and is not used again.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_free(notes: *mut Notes) {
     if !notes.is_null() {
         // SAFETY: the box rust_core_notes_new made, handed back once.
@@ -382,7 +358,6 @@ pub unsafe extern "C" fn rust_core_notes_free(notes: *mut Notes) {
 
 /// # Safety
 /// `notes` is live and used by no other call; `block` is readable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_begin(notes: *mut Notes, block: *const Timing) {
     // SAFETY: the caller's contract.
     unsafe { (*notes).begin(*block) };
@@ -391,7 +366,6 @@ pub unsafe extern "C" fn rust_core_notes_begin(notes: *mut Notes, block: *const 
 /// # Safety
 /// `notes` is live and used by no other call; `keys` holds `count` keys, each event live; `merged`
 /// holds `capacity` events and `heard` (or null) `capacity` channels; `next_id` and `overflow` writable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_route(
     notes: *mut Notes,
     step: u32,
@@ -422,7 +396,6 @@ pub unsafe extern "C" fn rust_core_notes_route(
 
 /// # Safety
 /// `notes` is live and used by no other call; `finish` and its arrays are readable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_finish(notes: *mut Notes, step: u32, finish: *const oscairn_finish) {
     // SAFETY: the caller's contract: live notes used by nothing else, a readable finish and arrays.
     let (notes, f, voice_notes, sent, importance, contexts) = unsafe {
@@ -456,7 +429,6 @@ pub unsafe extern "C" fn rust_core_notes_finish(notes: *mut Notes, step: u32, fi
 
 /// # Safety
 /// `notes` is live.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_voice_limit(notes: *const Notes, step: u32, voices: u32, contexts: *mut u32, count: u32) -> u32 {
     // SAFETY: live notes and `count` writable limits (the caller's contract).
     unsafe { (&*notes).voice_limit(&Routes(()), step as usize, voices, slice_mut(contexts, count)) }
@@ -464,7 +436,6 @@ pub unsafe extern "C" fn rust_core_notes_voice_limit(notes: *const Notes, step: 
 
 /// # Safety
 /// `notes` is live and used by no other call.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_notes_end(notes: *mut Notes, slack: f32) {
     // SAFETY: live notes used by nothing else (the caller's contract).
     unsafe { &mut *notes }.end(&mut Routes(()), slack);
@@ -472,7 +443,6 @@ pub unsafe extern "C" fn rust_core_notes_end(notes: *mut Notes, slack: f32) {
 
 /// # Safety
 /// `steps` and `outputs` are readable arrays of `count` and `output_count`, their arrays readable too.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_new(
     steps: *const oscairn_audio_step,
     count: u32,
@@ -489,7 +459,6 @@ pub unsafe extern "C" fn rust_core_audio_new(
 
 /// # Safety
 /// `audio` came from rust_core_audio_new and is freed once.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_free(audio: *mut Audio) {
     // SAFETY: the caller's contract.
     drop(unsafe { Box::from_raw(audio) });
@@ -497,7 +466,6 @@ pub unsafe extern "C" fn rust_core_audio_free(audio: *mut Audio) {
 
 /// # Safety
 /// `audio` is live; `step` is -1 or one of its steps.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_buffers(audio: *mut Audio, step: i32, outputs: bool) -> *const *mut f32 {
     // SAFETY: live audio (the caller's contract).
     unsafe { &*audio }.pointers(usize::try_from(step).ok(), outputs).as_ptr()
@@ -505,7 +473,6 @@ pub unsafe extern "C" fn rust_core_audio_buffers(audio: *mut Audio, step: i32, o
 
 /// # Safety
 /// `next` and `current` are live, different, and used by no other call.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_carry(next: *mut Audio, current: *const Audio, ramp: u32) {
     // SAFETY: the caller's contract.
     unsafe { (*next).carry(&*current, ramp) }
@@ -514,7 +481,6 @@ pub unsafe extern "C" fn rust_core_audio_carry(next: *mut Audio, current: *const
 /// # Safety
 /// `audio` is live and used by no other call; `inputs` and `outputs` hold `ni` and `no` channels (each
 /// null or `frames` samples, outputs writable), and `frames` is at most the plan's max_frames.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_begin(audio: *mut Audio, inputs: *const *const f32, ni: u32, outputs: *const *mut f32, no: u32, frames: u32) {
     // SAFETY: the caller's contract.
     let (audio, inputs, mut outputs) = unsafe { (&mut *audio, Channels(slice(inputs.cast(), ni)), Channels(slice(outputs, no))) };
@@ -524,7 +490,6 @@ pub unsafe extern "C" fn rust_core_audio_begin(audio: *mut Audio, inputs: *const
 /// # Safety
 /// As rust_core_audio_begin, for the graph's outputs (step == its count) at least as many as it has; live_from
 /// and live_to hold Graph::liveGains gains each.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_mix(audio: *mut Audio, step: u32, outputs: *const *mut f32, frames: u32, live_from: *const f32, live_to: *const f32) {
     // SAFETY: the caller's contract.
     let (audio, live_from, live_to) = unsafe { (&mut *audio, slice(live_from, 256), slice(live_to, 256)) };
@@ -535,7 +500,6 @@ pub unsafe extern "C" fn rust_core_audio_mix(audio: *mut Audio, step: u32, outpu
 
 /// # Safety
 /// `audio` is live and used by no other call; `step` is one of its steps; `frames` as in rust_core_audio_begin.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_finish(audio: *mut Audio, step: u32, frames: u32, processed: bool, asleep: bool, fade: u32) {
     // SAFETY: the caller's contract.
     unsafe { &mut *audio }.finish(step as usize, frames as usize, processed, asleep, fade);
@@ -543,7 +507,6 @@ pub unsafe extern "C" fn rust_core_audio_finish(audio: *mut Audio, step: u32, fr
 
 /// # Safety
 /// `audio` is live, its block done; `gain` is writable.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_lane_gain(audio: *const Audio, index: u32, gain: *mut f32) -> u32 {
     // SAFETY: the caller's contract.
     let Some((slot, now)) = (unsafe { &*audio }).lanes.nth(index as usize) else { return 0 };
@@ -554,20 +517,19 @@ pub unsafe extern "C" fn rust_core_audio_lane_gain(audio: *const Audio, index: u
 
 /// # Safety
 /// `audio` is live, its block done; what is returned lasts until its next block.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_audio_lane_curve(audio: *const Audio, slot: u32) -> *const f32 {
     // SAFETY: the caller's contract.
     let lanes = unsafe { &(*audio).lanes };
     u8::try_from(slot).ok().and_then(|s| lanes.curve(s)).map_or(std::ptr::null(), <[f32]>::as_ptr)
 }
 
-// oscairn_plugins: the C++ plugin hosts' calls for the run (engine_core.h), every one set. What a call
+// oscairn_plugins: the plugin hosts' calls for the run, every one set. What a call
 // returns lives until that step renders again.
 macro_rules! calls {
     ($($name:ident($($a:ident: $t:ty),*) -> $r:ty;)*) => {
         impl oscairn_plugins {
             $(pub fn $name(&self, s: usize $(, $a: $t)*) -> $r {
-                // SAFETY: the C++'s callback (engine_core.h), called with its context and a step of the plan.
+                // SAFETY: the table's callback, called with its context and a step of the plan.
                 unsafe { (self.$name.expect(stringify!($name)))(self.context, s as u32 $(, $a)*) }
             })*
         }
@@ -595,7 +557,7 @@ impl oscairn_plugins {
     /// call knows neither).
     pub fn waited(&self, s: usize) -> (f32, f32) {
         let mut cpu = 0.0;
-        // SAFETY: the C++'s callback, called with its context and a step of the plan.
+        // SAFETY: the table's callback, called with its context and a step of the plan.
         let wait = self.waited.map_or(0.0, |w| unsafe { w(self.context, s as u32, &mut cpu) });
         (wait, cpu)
     }
@@ -644,9 +606,8 @@ impl oscairn_plugins {
 }
 
 /// # Safety
-/// As engine_core.h's run_new: `notes` and `audio` live and outliving the run, every array readable
+/// `notes` and `audio` live and outliving the run, every array readable
 /// with its count, every route and zones live for the run's life (zones are copied).
-#[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn rust_core_run_new(
     notes: *mut Notes,
@@ -709,7 +670,6 @@ pub unsafe extern "C" fn rust_core_run_new(
 
 /// # Safety
 /// `run` came from rust_core_run_new and is freed once.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_run_free(run: *mut Run) {
     // SAFETY: the caller's contract.
     drop(unsafe { Box::from_raw(run) });
@@ -718,7 +678,6 @@ pub unsafe extern "C" fn rust_core_run_free(run: *mut Run) {
 /// # Safety
 /// Two live, different runs, on the audio thread, nothing else using them or their notes and audio;
 /// `midi` holds Graph::maxMidiOut messages; `drops` is an atomic.
-#[no_mangle]
 pub unsafe extern "C" fn rust_core_run_adopt(
     next: *mut Run,
     current: *mut Run,
@@ -740,8 +699,7 @@ pub unsafe extern "C" fn rust_core_run_adopt(
 }
 
 /// # Safety
-/// A live run, its notes and audio used by nothing else; `block` and `plugins` as engine_core.h says.
-#[no_mangle]
+/// A live run, its notes and audio used by nothing else; `block` and `plugins` as bindings.rs says.
 pub unsafe extern "C" fn rust_core_run_block(run: *mut Run, block: *const oscairn_run_block, plugins: *const oscairn_plugins) -> bool {
     // SAFETY: the caller's contract, for each pointer and array.
     unsafe {
@@ -787,7 +745,7 @@ mod tests {
     use std::mem::{offset_of, size_of};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-    // The layouts the C++ shares (engine_core.h; graph.cpp asserts the C++ side).
+    // The layouts the shared blocks and the recorded vectors hold.
     #[test]
     fn layouts() {
         assert_eq!(size_of::<Event>(), 64);
@@ -797,19 +755,6 @@ mod tests {
         assert_eq!(size_of::<Zones>(), 8 * 72 + 8);
         assert_eq!(size_of::<VoiceNote>(), 20);
         assert_eq!(size_of::<Key>(), 24);
-    }
-
-    // bindings.rs was generated from these headers as they are (the engine core's and the engine-worker shared block's) (core/engine/rust/bindgen regenerates it).
-    #[test]
-    fn engine_core_h_unchanged() {
-        // Carriage returns left out: a Windows checkout may end the headers' lines with them.
-        let fnv = |b: &[u8]| b.iter().filter(|&&b| b != b'\r').fold(0xcbf29ce484222325u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-        let now = [
-            fnv(include_bytes!("../../src/engine_core.h")),
-            fnv(include_bytes!("../../../clap-ext/include/oscairn-clap/voice-budget.h")),
-            fnv(include_bytes!("../../../plugin-host/src/worker_shared.h")),
-        ];
-        assert_eq!(now, bindings::MADE_FROM, "engine_core.h, voice-budget.h or worker_shared.h changed: regenerate src/bindings.rs with core/engine/rust/bindgen");
     }
 
     /// Counts the allocations this thread makes while `COUNTING` is set.

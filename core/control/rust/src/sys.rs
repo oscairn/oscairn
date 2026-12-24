@@ -90,15 +90,6 @@ mod unix {
         socket.as_raw_fd()
     }
 
-    /// The stream of a socket made elsewhere, which it then closes.
-    ///
-    /// # Safety
-    /// `socket` is an open stream socket nothing else uses or closes.
-    pub unsafe fn from_raw(socket: Raw) -> UnixStream {
-        // SAFETY: the caller's.
-        unsafe { std::os::fd::FromRawFd::from_raw_fd(socket) }
-    }
-
     pub fn poll(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<usize> {
         // SAFETY: PollFd is laid out as pollfd (checked above) and the slice holds fds.len() of them.
         let n = unsafe { libc::poll(fds.as_mut_ptr().cast(), fds.len() as libc::nfds_t, timeout_ms) };
@@ -470,8 +461,9 @@ mod windows {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateDirectoryW, CreateFileW, FileAttributeTagInfo, FileDispositionInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+        GetFinalPathNameByHandleW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
     };
     use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READONLY};
     use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_AF_UNIX;
@@ -491,15 +483,6 @@ mod windows {
 
     pub fn raw(socket: &impl std::os::windows::io::AsRawSocket) -> Raw {
         socket.as_raw_socket() as Raw
-    }
-
-    /// The stream of a socket made elsewhere, which it then closes.
-    ///
-    /// # Safety
-    /// `socket` is an open stream socket nothing else uses or closes.
-    pub unsafe fn from_raw(socket: Raw) -> UnixStream {
-        // SAFETY: the caller's.
-        unsafe { std::os::windows::io::FromRawSocket::from_raw_socket(socket as std::os::windows::io::RawSocket) }
     }
 
     pub fn poll(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<usize> {
@@ -760,6 +743,35 @@ mod windows {
             return Err(io::Error::last_os_error());
         }
         Ok((available, capacity))
+    }
+
+    /// The plain file `asked`, for reading, if it is in the folder `base`: where the opened file is decides, not its name.
+    /// Shared for reading only, so while it is open no one writes, renames or deletes it.
+    pub fn open_beneath(base: &Path, asked: &Path) -> io::Result<std::fs::File> {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        let place = |file: &std::fs::File| -> io::Result<Vec<u16>> {
+            let mut path = vec![0u16; 32768];
+            // SAFETY: an open handle and a buffer of the size given.
+            let length = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), path.as_mut_ptr(), path.len() as u32, FILE_NAME_NORMALIZED) } as usize;
+            if length == 0 || length >= path.len() {
+                return Err(io::Error::last_os_error());
+            }
+            path.truncate(length);
+            Ok(path)
+        };
+        let folder = std::fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(base)?;
+        let mut inside = place(&folder)?;
+        if inside.last() != Some(&u16::from(b'\\')) {
+            inside.push(u16::from(b'\\'));
+        }
+        let file = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(asked)?;
+        let at = place(&file)?;
+        let plain = file.metadata()?.file_attributes() & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+        // Both are the file system's own spelling of the name, so equal text is the same folder.
+        if !plain || !at.starts_with(&inside) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(file)
     }
 
     /// Plain-file flag (not a directory or reparse point), hard link count, and byte size, without following links.

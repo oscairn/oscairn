@@ -1,41 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Differential for hosts/common/AppManifest.cpp, using its real C++ reader and real files.
-// The oracles are built with the system C++ compiler, which the Windows CI job runs without (as core/hardware/rust's).
-#![cfg(not(windows))]
+// The app manifest reader against what the C++ one answered (tests/recorded/app_manifest.txt), on real files.
 
 use oscairn_hosts_common::app_manifest::{self, AppManifest};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::LazyLock;
+use std::path::Path;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/app_manifest.txt"));
-
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest.join("../../..");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("hosts-common-manifest-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-I"])
-        .arg(manifest.join(".."))
-        .arg("-I")
-        .arg(root.join("core/control/include"))
-        .arg("-I")
-        .arg(root.join("core/control/third_party"))
-        .arg(manifest.join("tests/app_manifest_oracle.cpp"))
-        .arg(manifest.join("../AppManifest.cpp"))
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -49,20 +21,14 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 
 #[cfg(not(unix))]
 fn path_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().to_string_lossy().as_bytes().to_vec()
+    recorded::slashes(&path.to_string_lossy()).into_bytes()
 }
 
 /// What the C++ makes of `folder`, whose app.json files are `contents`.
 fn cpp(mode: &str, folder: &Path, contents: &[u8]) -> String {
     // The builds are named for the platform, which the answer does not tell.
     let contents = String::from_utf8_lossy(contents).replace(&app_manifest::platform(), "PLATFORM");
-    CPP.text([mode.as_bytes(), b" ", &path_bytes(folder), b"\n", contents.as_bytes()].concat(), || oracle(mode, folder))
-}
-
-fn oracle(mode: &str, folder: &Path) -> String {
-    let output = Command::new(&*ORACLE).arg(mode).arg(folder).output().expect("runs the C++ oracle");
-    assert!(output.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).expect("the oracle's output is ASCII")
+    CPP.text([mode.as_bytes(), b" ", &path_bytes(folder), b"\n", contents.as_bytes()].concat())
 }
 
 fn dump_ordered(manifest: &AppManifest) -> String {
@@ -94,6 +60,8 @@ fn dump_ordered(manifest: &AppManifest) -> String {
 fn actual_read(folder: &Path) -> String {
     match app_manifest::read_app_manifest(folder) {
         Ok(manifest) => dump_ordered(&manifest),
+        // The message names the folder.
+        Err(message) if cfg!(windows) => format!("error {}\nend\n", hex(recorded::slashes(&String::from_utf8(message).unwrap()).as_bytes())),
         Err(message) => format!("error {}\nend\n", hex(&message)),
     }
 }
@@ -181,23 +149,8 @@ fn find_apps_matches_cpp_order_and_skips() {
     std::fs::remove_dir_all(&root).expect("remove the find cases");
 }
 
-fn unhex(text: &str) -> Vec<u8> {
-    text.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let digit = |c: u8| match c {
-                b'0'..=b'9' => c - b'0',
-                b'a'..=b'f' => c - b'a' + 10,
-                _ => panic!("oracle hex"),
-            };
-            let [high, low] = pair else { panic!("oracle hex") };
-            digit(*high) << 4 | digit(*low)
-        })
-        .collect()
-}
-
 #[test]
-fn apps_folder_matches_cpp_layouts() {
+fn apps_folder_is_beside_the_program_or_shared() {
     let rust_exe = std::env::current_exe().expect("the Rust test executable");
     let rust_apps = rust_exe.parent().expect("the Rust executable folder").join("Apps");
     let _ = std::fs::remove_dir(&rust_apps); // an earlier run's
@@ -205,17 +158,4 @@ fn apps_folder_matches_cpp_layouts() {
     std::fs::create_dir(&rust_apps).expect("the Rust Apps folder");
     assert_eq!(app_manifest::apps_folder(), rust_apps);
     std::fs::remove_dir(&rust_apps).expect("remove the test Rust Apps folder");
-    if recorded::live() {
-        // The C++'s own: the same layouts, beside its program.
-        let apps = || {
-            let expected = oracle("apps", Path::new(""));
-            PathBuf::from(String::from_utf8(unhex(expected.lines().next().expect("the oracle path"))).expect("UTF-8"))
-        };
-        let cpp_apps = ORACLE.parent().expect("the oracle executable folder").join("Apps");
-        let _ = std::fs::remove_dir(&cpp_apps);
-        assert!(apps().ends_with("share/oscairn/apps"));
-        std::fs::create_dir(&cpp_apps).expect("the C++ Apps folder");
-        assert_eq!(apps(), cpp_apps);
-        std::fs::remove_dir(&cpp_apps).expect("remove the test C++ Apps folder");
-    }
 }

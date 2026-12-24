@@ -36,10 +36,8 @@ judge() { "${PYTHON:-python3}" -I "$here/core/engine/tests/worker_transcripts.py
 if [ "$mode" = record ]; then
 	runs=${1:-3}
 	mkdir -p "$out/$system"
-	for t in worker-host worker-service reset-notes sample-rate sysex free-beat harmony worker-recovery voice-budget-workers \
-		voice-importance-workers plugin-groups-rest-all plugin-groups-rest-0 midi-effects-workers midi-effects-hosts \
-		voice-extension-workers shared-engine-hosts; do
-		ctest --test-dir "$build" -N -R "^$t\$" | grep -q ": $t\$" || continue # Windows builds two of them so far
+	for t in worker-host worker-service reset-notes sample-rate sysex free-beat harmony worker-recovery \
+		voice-importance-workers plugin-groups-rest-all plugin-groups-rest-0 midi-effects-workers voice-extension-workers; do
 		folders=
 		n=1; while [ $n -le "$runs" ]; do run $n "$t" 2 || continue 2; folders="$folders $out/$n/$t"; n=$((n + 1)); done
 		judge record "$out/$system/$t.txt" $folders || rc=1

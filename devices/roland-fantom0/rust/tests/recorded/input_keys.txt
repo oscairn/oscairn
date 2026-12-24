@@ -1,0 +1,1604 @@
+# What the C++ answered (core/test-support/recorded.rs): `> HASH LENGTH` of a question, then the answer's bytes.
+> 1f73e2e45252fd9b 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+> 2268f35da7dbfbdb 841
+menu Switch 1
+menu Switch 0
+end
+end
+tempo Switch 0
+write Switch 1
+write Switch 0
+end
+end
+write Switch 1
+write Switch 0
+menu Switch 1
+menu Switch 0
+tempo Switch 1
+tempo Switch 0
+end
+menu Switch -1
+tempo Switch -2147483648
+end
+end
+end
+menu Switch 1
+end
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+end
+
+> 3d3556101e872f2c 297
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+end
+
+> 455fd3090cb5358d 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+> 7b27dd73d1d12b8d 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+> 824e0d53a5451801 841
+menu Switch 1
+menu Switch 0
+end
+end
+tempo Switch 0
+write Switch 1
+write Switch 0
+end
+end
+write Switch 1
+write Switch 0
+menu Switch 1
+menu Switch 0
+tempo Switch 1
+tempo Switch 0
+end
+menu Switch -1
+tempo Switch -2147483648
+end
+end
+end
+menu Switch 1
+end
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+end
+
+> 8c1e5a595e03a4fa 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+> c2167f9043b6a419 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+
+> c69795c88e558540 297
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+menu Switch 1
+write Switch 0
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+end
+
+> da85a19a6acf100c 841
+menu Switch 1
+menu Switch 0
+end
+end
+tempo Switch 0
+write Switch 1
+write Switch 0
+end
+end
+write Switch 1
+write Switch 0
+menu Switch 1
+menu Switch 0
+tempo Switch 1
+tempo Switch 0
+end
+menu Switch -1
+tempo Switch -2147483648
+end
+end
+end
+menu Switch 1
+end
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+end
+
+> e7f6a24e9fcf46ba 113
+no input device named gpio-keys in /tmp/private-oscairn-recorded-0000000000-input-keys; trying again each second
+
+> f1174df2d2e755b3 841
+menu Switch 1
+menu Switch 0
+end
+end
+tempo Switch 0
+write Switch 1
+write Switch 0
+end
+end
+write Switch 1
+write Switch 0
+menu Switch 1
+menu Switch 0
+tempo Switch 1
+tempo Switch 0
+end
+menu Switch -1
+tempo Switch -2147483648
+end
+end
+end
+menu Switch 1
+end
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+tempo Switch 0
+write Switch 1
+menu Switch 0
+tempo Switch 1
+write Switch 0
+menu Switch 1
+end
+
+> ffb49253e3d6a747 992
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+write Switch 0
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+tempo Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+menu Switch 0
+end
+end
+end
+end
+end
+end
+end
+end
+write Switch 1
+end
+end
+end
+end
+menu Switch 1
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+end
+

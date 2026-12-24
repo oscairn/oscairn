@@ -1,57 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Differential tests for `ControllerPorts.cpp`: the same profile files and command script go
-//! through the C++ class and the Rust class, and every listed/applied port and surface is compared.
+//! Differential tests for the controller ports: the same profile files and command script as the C++ class was
+//! recorded with (tests/recorded/controller_ports.txt), and every listed/applied port and surface is compared.
 
 use oscairn_audio_host::controller_ports::{read_profile, ControllerPorts, MidiPort};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/controller_ports.txt"));
-
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    let shim = target.join("controller-ports-profile-shim");
-    std::fs::create_dir_all(&shim).expect("the oracle shim directory");
-    // The oracle receives every profile as a file. An empty built-in table keeps the C++ and
-    // Rust profile sets identical without duplicating the shipped JSON in the test.
-    std::fs::write(shim.join("ProfileData.h"), "#pragma once\n#include <string_view>\nnamespace ProfileData { struct Profile { const char* name; std::string_view json; }; inline constexpr Profile all[] = {}; }\n").unwrap();
-    let out = target.join("controller-ports-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-ffunction-sections", "-fdata-sections"]);
-    for include in [
-        "../",
-        "../../../core/control/include",
-        "../../../core/control/third_party",
-        "../../../core/engine/include",
-        "../../../core/plugin-host/include",
-        "../../../core/hardware/include",
-        "../../../core/clap-ext/include",
-        "../../../core/clap-host/third_party/clap/include",
-    ] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    build.arg("-I").arg(&shim);
-    build.arg(manifest.join("../../common/Profile.cpp"));
-    build.arg(manifest.join("../ControllerPorts.cpp"));
-    build.arg(manifest.join("../controller_ports_oracle.cpp"));
-    if cfg!(target_os = "macos") {
-        build.arg("-Wl,-dead_strip");
-    } else {
-        build.arg("-Wl,--gc-sections");
-    }
-    let built = build.arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct TempDir(PathBuf);
@@ -239,26 +198,11 @@ fn rust_script(root: &TempDir, files: &[PathBuf], ops: &[Op]) -> String {
     }
     out
 }
-fn cpp_script(root: &TempDir, files: &[PathBuf], ops: &[Op]) -> String {
+fn cpp_script(_root: &TempDir, files: &[PathBuf], ops: &[Op]) -> String {
     let profiles = files.iter().map(|file| std::fs::read_to_string(file).unwrap());
-    CPP.text(profiles.chain([script(ops)]).collect::<Vec<_>>().join("\n"), || ask_cpp(root, files, ops))
+    CPP.text(profiles.chain([script(ops)]).collect::<Vec<_>>().join("\n"))
 }
-fn ask_cpp(root: &TempDir, files: &[PathBuf], ops: &[Op]) -> String {
-    let output = Command::new(&*ORACLE)
-        .args(files)
-        .env("OSCAIRN_DATA_HOME", root.path().join("cpp-data"))
-        .env("OSCAIRN_CONFIG_HOME", root.path().join("cpp-config"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("runs the oracle");
-    let mut child = output;
-    child.stdin.take().unwrap().write_all(script(ops).as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap()
-}
+
 fn check(root: &TempDir, files: &[PathBuf], ops: &[Op]) {
     let cpp = cpp_script(root, files, ops);
     let rust = rust_script(root, files, ops);

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The gpio keys' Rust port against the C++ (devices/roland-fantom0/src/InputKeys.cpp): the same byte
-// stream through both, every control played compared at full precision. The C++ side is
-// tests/input_keys_oracle.cpp, built here once with the system C++ compiler; nothing touches a
-// device.
+// The gpio keys' Rust port against the C++ (devices/roland-fantom0/src/InputKeys.cpp): the same byte stream
+// through both, every control played compared at full precision. The C++'s answers are recorded
+// (tests/recorded/input_keys.txt); nothing touches a device.
 //
 // The stream is records of a 4-byte big-endian length and that many bytes, as the other oracles
 // read. Each stream is fed in chunks (a chunk that splits a record is the case the reader must
@@ -12,47 +11,15 @@
 use oscairn_fantom_link::{ControlInput, InputKeys, InputKind, KeyReader, KEY_EVENT_SIZE as EVENT_SIZE};
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
-/// The oracle, built once: the C++ InputKeys as a program reading records from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/input_keys_oracle.cpp");
-    let keys = manifest.join("../src/InputKeys.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("input-keys-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let mut build = Command::new(cxx);
-    build.args(["-std=c++20", "-O0", "-pthread"]);
-    // InputKeys.h's own include, then the control, engine, plugin-host and clap headers it reaches
-    // (the same set the build gives InputKeys.cpp).
-    for include in ["../src", "../../../core/control/include", "../../../core/engine/include", "../../../core/plugin-host/include", "../../../core/clap-host/third_party/clap/include", "../../../core/clap-ext/include"] {
-        build.arg("-I").arg(manifest.join(include));
-    }
-    // InputKeys.cpp is Linux-only (<linux/input.h>); off Linux a minimal ABI stand-in is used, so the
-    // oracle builds and runs where the test runs. On Linux the system header is used.
-    if !cfg!(target_os = "linux") {
-        build.arg("-I").arg(manifest.join("../tests/keys_shim"));
-    }
-    let built = build.arg(&source).arg(&keys).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/input_keys.txt, core/test-support/recorded.rs).
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/input_keys.txt"));
 
 /// The oracle's output for `input` on stdin, fed in chunks of `chunk` bytes.
 fn run(input: &[u8], chunk: usize) -> String {
-    let mut child = Command::new(&*ORACLE).arg(chunk.to_string()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    // Written on its own thread: a large input's records fill the oracle's output pipe while it is still being written.
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([chunk.to_string().as_bytes(), b"\0", input].concat())
 }
 
 /// A record of `stream` for the oracle: a 4-byte big-endian length and the bytes.
@@ -222,11 +189,11 @@ fn a_waiting_reader_stops() {
 /// file that is no input device is passed over. (No test here has a real input device to find.)
 #[test]
 fn a_missing_device_is_said_as_the_cpp_says_it() {
-    let folder = std::env::temp_dir().join(format!("oscairn-input-{}", std::process::id()));
+    let folder = recorded::folder("input-keys");
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::write(folder.join("event0"), "gpio-keys").expect("a file");
     let folder_text = folder.to_str().expect("UTF-8");
-    let expected = Command::new(&*ORACLE).args(["find", folder_text]).output().expect("runs the oracle");
+    let expected = CPP.text(["find\0".as_bytes(), folder_text.as_bytes()].concat());
     let (send, said) = std::sync::mpsc::channel();
     let log = move |line: &str| send.send(format!("{line}\n")).expect("the test listens");
     let reader = InputKeys::open("gpio-keys", keys(), |_: &str, _: ControlInput| {}, log, folder_text);
@@ -234,6 +201,6 @@ fn a_missing_device_is_said_as_the_cpp_says_it() {
     drop(reader);
     std::fs::remove_dir_all(&folder).expect("removes the folder");
     let said: String = said.iter().collect();
-    assert_eq!(said, String::from_utf8_lossy(&expected.stdout));
+    assert_eq!(said, expected);
     assert_eq!(said.lines().count(), 1, "{said}");
 }

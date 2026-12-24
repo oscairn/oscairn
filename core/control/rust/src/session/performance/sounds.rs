@@ -282,12 +282,9 @@ impl Session {
             ("tempo", number(numeric(self.shared.tempo.load(SeqCst))?)),
             ("clockSource", string(clock)),
         ]);
-        let outputs = self
-            .graph
-            .output_ports()
-            .iter()
-            .map(|p| object(vec![("id", number(p.id)), ("channels", number(p.channels)), ("flags", number(0))]))
-            .collect();
+        let ports = |list: &[oscairn_engine_core::graph::Port]| {
+            Value::Array(list.iter().map(|p| object(vec![("id", number(p.id)), ("channels", number(p.channels)), ("flags", number(0))])).collect())
+        };
         let pads = json::parse(crate::rpc::pads_json(&self.pads).as_bytes()).ok_or_else(|| "internal pad map is invalid".to_owned())?;
         Ok(object(vec![
             ("format", string("oscairn.performance")),
@@ -296,8 +293,8 @@ impl Session {
             ("libraries", load::field(d, "libraries")?.clone()),
             ("dependencies", load::field(d, "dependencies")?.clone()),
             ("transport", transport),
-            ("audioInputs", constant("[]")?),
-            ("audioOutputs", Value::Array(outputs)),
+            ("audioInputs", ports(self.graph.input_ports())),
+            ("audioOutputs", ports(self.graph.output_ports())),
             ("nodes", load::field(d, "nodes")?.clone()),
             ("wires", Value::Array(wires)),
             ("parts", Value::Array(vec![part])),

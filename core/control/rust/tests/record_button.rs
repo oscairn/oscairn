@@ -46,3 +46,40 @@ fn the_record_button_toggles_a_take_and_its_lamp() -> Res {
     assert_eq!(lamps(), record(false), "and its end puts it out");
     Ok(())
 }
+
+/// The panel's PLAY and STOP buttons (the FANTOM-07's), by the names its panel reader gives: the press starts and stops
+/// the transport, a release plays nothing.
+#[test]
+fn the_transport_buttons_play_and_stop() -> Res {
+    let _home = Home::new("transport-buttons")?;
+    let mut s = session(FRAMES)?;
+    let switch = |value: f64| ControlInput { kind: ControlInputKind::Switch, value };
+    let playing = |s: &mut Rig| block(s, FRAMES).map(|_| s.transport_state().playing);
+    assert!(!playing(&mut s)?, "the transport is stopped at start");
+    assert!(s.controller_control("play", switch(1.0)) && playing(&mut s)?, "PLAY pressed starts the transport");
+    assert!(!s.controller_control("play", switch(0.0)) && playing(&mut s)?, "its release plays nothing and leaves it playing");
+    assert!(s.controller_control_with_navigation("stop", switch(1.0), Navigation::default()) && !playing(&mut s)?, "STOP pressed stops it, in list mode too");
+    assert!(!s.controller_control("stop", switch(0.0)) && !playing(&mut s)?, "and its release plays nothing");
+    Ok(())
+}
+
+/// A device with no "record" lamp: the host answers unknown for it and sends nothing; a take's start and stop pass whole.
+#[test]
+fn a_device_without_a_record_lamp_answers_unknown() -> Res {
+    let _home = Home::new("record-lamp-unknown")?;
+    let mut s = session(FRAMES)?;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    s.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
+        seen.lock().map_err(|e| e.to_string())?.extend(lamps.iter().map(|l| l.control.clone()));
+        Ok(Lamps { supported: true, sent: 0, unknown: vec!["record".into()] })
+    })));
+    block(&mut s, FRAMES)?; // the idle engine names the record lamp it keeps off too
+    let take = s.record_start(&[], "Take", Default::default()).map_err(|e| format!("{e:?}"))?;
+    block(&mut s, FRAMES)?;
+    s.record_stop(take).map_err(|e| format!("{e:?}"))?;
+    block(&mut s, FRAMES)?;
+    let asked = asked.lock().map_err(|e| e.to_string())?;
+    assert!(!asked.is_empty() && asked.iter().all(|c| c == "record"), "only the record lamp is asked for: {asked:?}");
+    Ok(())
+}

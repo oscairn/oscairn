@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The JSON-RPC adapter, as the C++ `JsonRpc` (core/control/src/json_rpc.cpp): limits, batches,
+//! The JSON-RPC adapter, as the C++ `JsonRpc` it replaced: limits, batches,
 //! requests and notifications, the error shape and codes, and an app's connection held to its
-//! grants. Methods answer here as their sections are ported (RFC 0049 step 4); until then a method
-//! answers "Method not found" (-32601) in the Rust control layer only.
+//! grants. An unknown method answers "Method not found" (-32601).
 
 use crate::json::{self, Value};
 use crate::session::{
@@ -35,9 +34,9 @@ mod repositories;
 mod scenes;
 mod trust;
 mod versions;
+pub(crate) use recording::ExportJobs;
 pub use apps::AppRelay;
 pub(crate) use controls::curve_from;
-pub(crate) use assignments::host_controllers;
 
 /// The largest message, its nesting and a batch's length (`JsonRpc::maxMessageBytes`, `maxDepth`, `maxBatch`).
 pub const MAX_MESSAGE_BYTES: usize = 65536;
@@ -1351,7 +1350,7 @@ fn parameter(session: &Session, node: u32, v: Option<&Value>) -> Result<u32> {
 fn widget_name(widget: u32) -> &'static str {
     ["auto", "slider", "knob", "buttons", "switch", "list", "range"].get(widget as usize).copied().unwrap_or("auto")
 }
-fn field_name(field: u32) -> String {
+pub fn field_name(field: u32) -> String {
     const STAGES: [&str; 6] = ["delay", "attack", "hold", "decay", "sustain", "release"];
     const MAPS: [&str; 11] = [
         "keyLow",
@@ -1532,15 +1531,18 @@ fn graph_json(session: &mut Session) -> String {
         ));
     }
     let wires: Vec<String> = session.wires().iter().map(wire_json).collect();
-    let outputs: Vec<String> = graph.output_ports().iter().map(|p| format!(r#"{{"id":{},"name":{},"channels":{},"flags":0}}"#, p.id, json::quote(session.output_port_name(p.id).unwrap_or("Main")), p.channels)).collect();
+    let port = |p: &oscairn_engine_core::graph::Port, name: Option<&str>| format!(r#"{{"id":{},"name":{},"channels":{},"flags":0}}"#, p.id, json::quote(name.unwrap_or_default()), p.channels);
+    let inputs: Vec<String> = graph.input_ports().iter().map(|p| port(p, session.input_port_name(p.id))).collect();
+    let outputs: Vec<String> = graph.output_ports().iter().map(|p| port(p, session.output_port_name(p.id))).collect();
     let mappings: Vec<String> =
         graph.mappings().iter().map(|m| format!(r#"{{"from":{},"lane":{},"to":{},"param":{}}}"#, m.source, m.lane, m.target, m.param)).collect();
     format!(
-        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":[],"audioOutputs":{},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
+        r#"{{"revision":{},"staged":{},"input":{},"output":{},"audioInputs":{},"audioOutputs":{},"nodes":{},"connections":{},"mappings":{},"parts":{},"wires":{}{}}}"#,
         session.revision(),
         session.staged(),
         crate::session::GRAPH_INPUT,
         crate::session::GRAPH_OUTPUT,
+        join(&inputs),
         join(&outputs),
         join(&nodes),
         join(&connections),
@@ -2815,63 +2817,6 @@ impl JsonRpc {
     }
 }
 
-/// The host's answer to audio.devices or audio.set (capi's audio host), in audio.devices' own JSON.
-pub(crate) fn audio_devices_from(v: &Value) -> std::result::Result<crate::session::AudioDevices, String> {
-    let read = || -> Result<crate::session::AudioDevices> {
-        let list = |l: Option<&Value>| -> Result<Vec<crate::session::AudioDevice>> {
-            let mut out = Vec::new();
-            for d in array(l, 1024, 0)? {
-                let mut a = crate::session::AudioDevice { name: string(d.member("name"))?.to_owned(), ..Default::default() };
-                for r in array(d.member("sampleRates"), 64, 0)? {
-                    a.sample_rates.push(number(Some(r))?);
-                }
-                for b in array(d.member("bufferSizes"), 64, 0)? {
-                    a.buffer_sizes.push(integer(Some(b), u32::MAX)?);
-                }
-                out.push(a);
-            }
-            Ok(out)
-        };
-        Ok(crate::session::AudioDevices {
-            outputs: list(v.member("outputs"))?,
-            inputs: list(v.member("inputs"))?,
-            output: string(v.member("output"))?.to_owned(),
-            input: string(v.member("input"))?.to_owned(),
-            sample_rate: number(v.member("sampleRate"))?,
-            buffer_size: integer(v.member("bufferSize"), u32::MAX)?,
-            source: string(v.member("source"))?.to_owned(),
-            notice: string(v.member("notice"))?.to_owned(),
-            fixed: boolean(v.member("fixed"))?,
-        })
-    };
-    read().map_err(|f| format!("the host's audio devices: {}", f.message))
-}
-
-/// The host's MIDI ports as controllers.inputs lists them ({"inputs":[...]}), for capi's controller host.
-pub(crate) fn midi_ports_from(v: &Value) -> std::result::Result<Vec<crate::session::MidiPort>, String> {
-    let read = || -> Result<Vec<crate::session::MidiPort>> {
-        let names = |l: Option<&Value>| -> Result<Vec<String>> { array(l, 1024, 0)?.iter().map(|x| string(Some(x)).map(str::to_owned)).collect() };
-        let mut out = Vec::new();
-        for p in array(v.member("inputs"), 1024, 0)? {
-            let mut profiles = Vec::new();
-            for f in array(p.member("profiles"), 1024, 0)? {
-                profiles.push(crate::session::ControllerProfile { id: string(f.member("id"))?.to_owned(), name: string(f.member("name"))?.to_owned() });
-            }
-            out.push(crate::session::MidiPort {
-                name: string(p.member("name"))?.to_owned(),
-                profiles,
-                automatic: boolean(p.member("automatic"))?,
-                chosen: names(p.member("chosen"))?,
-                playing: names(p.member("playing"))?,
-                use_kind: string(p.member("use"))?.to_owned(),
-                ignored: boolean(p.member("ignored"))?,
-            });
-        }
-        Ok(out)
-    };
-    read().map_err(|f| format!("the host's MIDI ports: {}", f.message))
-}
-
 fn session_status_json(session: &Session) -> String {
     let s = session.session_status();
     let channels = |list: &[crate::session::DeviceChannel]| {
@@ -2895,6 +2840,14 @@ fn session_status_json(session: &Session) -> String {
         format!("[{}]", items.join(","))
     };
     let notices: Vec<String> = s.notices.iter().map(|n| json::quote(n)).collect();
+    let mixed: Vec<String> = s
+        .mixed_versions
+        .iter()
+        .map(|m| {
+            let versions: Vec<String> = m.versions.iter().map(|v| json::quote(v)).collect();
+            format!(r#"{{"format":{},"id":{},"versions":[{}]}}"#, json::quote(&m.format), json::quote(&m.id), versions.join(","))
+        })
+        .collect();
     let failures: Vec<String> =
         s.failures.iter().map(|f| format!(r#"{{"node":{},"name":{},"reason":{}}}"#, f.node, json::quote(&f.name), json::quote(&f.reason))).collect();
     let workers: Vec<String> = s
@@ -2923,7 +2876,7 @@ fn session_status_json(session: &Session) -> String {
     // Only while one opens: absent at rest, as in the C++ Session, which does not tell it.
     let loading = s.loading.as_ref().map(|l| format!(r#","loading":{}"#, l.json())).unwrap_or_default();
     format!(
-        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}]{loading}}}"#,
+        r#"{{"audioReady":{},"audioInputs":{},"audioOutputs":{},"audioDevice":{},"midiInputs":{},"midiOutputs":{},"sampleRate":{},"bufferSize":{},"cpuLoad":{},"deadlineMisses":{},"lateBlocks":{},"silentBlocks":{},"badOutputBlocks":{},"audioUnderruns":{},"audioDeviceList":{},"midiPortList":{},"refusedLoads":{},"refusal":{},"mixedVersions":[{}],"ringOut":{{"cut":{},"faded":{},"chokedOlder":{},"partial":{},"panicEnded":{},"limitEnded":{},"fadeEnded":{},"kept":{},"releasedSilent":{},"releasedFaded":{}}},"graphEventDrops":{},"midiEventDrops":{},"failures":[{}],"notices":[{}],"workers":[{}],"heldNotes":[{}]{loading}}}"#,
         s.audio_ready,
         channels(&s.audio_inputs),
         channels(&s.audio_outputs),
@@ -2942,6 +2895,7 @@ fn session_status_json(session: &Session) -> String {
         s.midi_port_list,
         s.refused_loads,
         json::quote(&s.refusal),
+        mixed.join(","),
         s.ring_out.cut,
         s.ring_out.faded,
         s.ring_out.choked_older,
@@ -2965,40 +2919,6 @@ fn session_status_json(session: &Session) -> String {
 #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
-
-    /// GRANTS is the C++ `appGrants` entry for entry (json_rpc.cpp): a method opened to apps on one side, or a grant
-    /// changed, fails here (`apps.started` given to every app was such a change no test saw).
-    #[test]
-    fn grants_are_the_cpp_tables() {
-        let cpp = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/json_rpc.cpp")).unwrap();
-        let start = cpp.find("appGrants()").unwrap();
-        let table = &cpp[start..start + cpp[start..].find("return table;").unwrap()];
-        let bits = |names: &str| {
-            names.split('|').map(|n| match n.trim() {
-                "Any" => 0,
-                "Play" => PLAY,
-                "Edit" => EDIT,
-                "Library" => LIBRARY,
-                "System" => SYSTEM,
-                other => {
-                    assert_eq!(other, "", "unknown grant {other}");
-                    0
-                }
-            }).fold(0, |a, b| a | b)
-        };
-        let mut found = Vec::new();
-        for entry in table.split("{\"").skip(1) {
-            let (name, rest) = entry.split_once("\",").unwrap();
-            found.push((name.to_string(), bits(&rest[..rest.find('}').unwrap()])));
-        }
-        let ours: Vec<(String, u32)> = GRANTS.iter().map(|(n, b)| (n.to_string(), *b)).collect();
-        let (mut a, mut b) = (found.clone(), ours);
-        a.sort();
-        b.sort();
-        assert_eq!(a, b);
-        assert_eq!(grant("apps.started"), Some(SYSTEM));
-        assert_eq!(grant("apps.failed"), Some(SYSTEM));
-    }
 
     fn call(rpc: &mut JsonRpc, message: &str) -> Option<String> {
         rpc.dispatch(&mut Session::new(48000.0, 512).unwrap(), message.as_bytes())
@@ -3108,7 +3028,7 @@ mod tests {
     }
 
     #[test]
-    fn output_names_follow_the_audio_layout() {
+    fn port_names_follow_the_audio_layout() {
         let mut rpc = JsonRpc::new();
         let mut replay = Session::new(48_000.0, 128).unwrap();
         let answer = rpc.dispatch(&mut replay, br#"{"jsonrpc":"2.0","id":1,"method":"graph.get"}"#).unwrap();
@@ -3117,13 +3037,14 @@ mod tests {
         let mut engine = Session::with_layout_named(
             48_000.0,
             128,
-            Vec::new(),
+            vec![oscairn_engine_core::graph::Port { id: 0, channels: 4 }],
             vec![oscairn_engine_core::graph::Port { id: 0, channels: 2 }],
+            vec!["Device inputs".to_owned()],
             vec!["Device outputs".to_owned()],
         )
         .unwrap();
         let answer = rpc.dispatch(&mut engine, br#"{"jsonrpc":"2.0","id":2,"method":"graph.get"}"#).unwrap();
-        assert!(answer.contains(r#""audioOutputs":[{"id":0,"name":"Device outputs""#), "{answer}");
+        assert!(answer.contains(r#""audioInputs":[{"id":0,"name":"Device inputs","channels":4,"flags":0}],"audioOutputs":[{"id":0,"name":"Device outputs""#), "{answer}");
     }
     #[test]
     fn save_sound_returned_id_feeds_from_sound() {

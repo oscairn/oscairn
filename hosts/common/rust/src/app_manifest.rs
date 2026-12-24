@@ -2,7 +2,7 @@
 //! App manifests from hosts/common/AppManifest.{h,cpp}.
 
 use crate::json;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
@@ -127,8 +127,10 @@ pub fn read_app_manifest(folder: &Path) -> Result<AppManifest, Error> {
         let build = doc.get("builds").get(&platform()).to_bytes();
         if !build.is_empty() {
             let build_path = path_from_bytes(&build);
-            // AppManifest.cpp:47: no absolute paths, leading '~', or '..' anywhere in the string.
-            if build_path.is_absolute() || build.first() == Some(&b'~') || build.windows(2).any(|pair| pair == b"..") {
+            // AppManifest.cpp:47: no absolute paths, leading '~', or '..' anywhere in the string. Nor "/a" and "C:a", which
+            // are not absolute on Windows but leave the folder too.
+            let rooted = matches!(build_path.components().next(), Some(Component::Prefix(_) | Component::RootDir));
+            if rooted || build.first() == Some(&b'~') || build.windows(2).any(|pair| pair == b"..") {
                 return Err(error("an app's build is a path within its folder"));
             }
             manifest.executable = folder.join(build_path);

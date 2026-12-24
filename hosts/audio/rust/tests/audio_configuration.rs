@@ -1,46 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// AudioConfiguration against hosts/audio/AudioConfiguration.h. The C++ oracle is built once;
-// every option, validation result, argument and dumped field is compared.
+// AudioConfiguration against what the C++ one answered (tests/recorded/audio_configuration.txt): every option,
+// validation result, argument and dumped field is compared.
 use oscairn_audio_host::channel_map::{AudioConfiguration, ConfigError};
 use std::ffi::OsStr;
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/audio_configuration.txt"));
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../audio_configuration_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("audio-configuration-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built =
-        Command::new(cxx).args(["-std=c++20", "-O0", "-I"]).arg(manifest.join("../")).arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle(input: &[u8]) -> String {
-    CPP.text(input, || ask_cpp(input))
-}
-
-fn ask_cpp(input: &[u8]) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(input)
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -62,7 +34,9 @@ fn os_hex(value: &OsStr) -> String {
     }
     #[cfg(not(unix))]
     {
-        hex_encode(value.to_string_lossy().as_bytes())
+        // As recorded: a path from the root has no drive.
+        let path = recorded::slashes(&value.to_string_lossy());
+        hex_encode(path.find(":/tmp/").map_or(path.as_str(), |drive| &path[drive + 1..]).as_bytes())
     }
 }
 

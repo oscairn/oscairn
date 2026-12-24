@@ -72,7 +72,7 @@ users can add their own or port a DAW.
 
 Code for one device family's own hardware (a panel or keys that do not speak MIDI) lives in
 `devices/`, one folder per family, and depends on the core and the host's interfaces, never the
-other way: the engine reaches it through `hosts/audio/DeviceReaders.h`, and an image whose profile
+other way: the engine reaches it through `hosts/audio/rust/src/audio_host/readers.rs`, and an image whose profile
 has no such hardware builds none of it. `devices/roland-fantom0/` is the FANTOM-0's
 ([running on a FANTOM-0](fantom-0.md)).
 
@@ -456,8 +456,7 @@ prepared outside the audio callback, with explicit mono/stereo mapping policies.
 
 **Current implementation:** the graph now allocates each plugin's actual channels and
 routes explicit port IDs/channel ranges, including external inputs and independent
-output buses. Connections can fan out, sum and apply explicit gains. The C++ Control,
-JSON-RPC and RemoteControl interfaces expose the routes and external port metadata.
+output buses. Connections can fan out, sum and apply explicit gains. JSON-RPC exposes the routes and external port metadata.
 The desktop/helper maps logical channels to selected device channels at startup and
 reports availability. Existing node-only connections retain their first-stereo-pair
 behavior, including centered mono; the default demo still opens no inputs and two outputs.
@@ -470,6 +469,10 @@ configurations, dynamic ports and automatic LV2 port-group interpretation remain
 work. Structural CLAP port changes fail the instance until reloaded, preserving existing
 route identities. See [the control contract](control-protocol.md#audio-routing) and
 [device selection](../hosts/README.md#audio-device-channels).
+
+An effect's side input (sidechain) is one of these routes: Part Edit's Sidechain wires a device input
+or another part into it, kept in the Performance as a user wire. An audio input port a device adds
+later (USB audio, #438) shows there with the others.
 
 ### Physical controls, takeover and direct position access (planned)
 

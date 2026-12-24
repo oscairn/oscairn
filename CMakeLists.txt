@@ -11,14 +11,11 @@ if(OSCAIRN_PRERELEASE)
 endif()
 # The commit a release is built from (tools/release-macos.sh sets it), for About; empty: a development build.
 set(OSCAIRN_SOURCE_COMMIT "" CACHE STRING "The commit this build's source is, for a release; empty for a development build")
-if(APPLE)
-    enable_language(OBJCXX) # the CLAP host's plugin windows (core/clap-host/src/Window.mm)
-endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON) # the static core libraries link into Oscairn.clap, a shared module (thread_local needs it)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # The desktop app's programs and the audio/MIDI engine. Off by default: they need platform device
@@ -30,10 +27,6 @@ option(OSCAIRN_LV2 "Enable LV2 hosting (requires Lilv and LV2 development packag
 # panel of protocol roland-i2c-slave (the FANTOM-0), which the engine then reads; the reader is
 # built for its test either way, but linked into nothing else.
 option(OSCAIRN_ROLAND_FANTOM0 "Read a Roland FANTOM-0's panel and keys in the engine: the FANTOM-06, -07 and -08 (Linux)" OFF)
-# The audio path (core, hosts/audio, hosts/engine: the engine, the plugin worker and what they link) at -O3
-# over the toolchain's -O2: the device's cores run the engine thread's code about 2.4 times faster. The app's
-# own sources and the plugins keep the build's level; no floating-point option changes.
-option(OSCAIRN_AUDIO_O3 "Compile the audio path at -O3" OFF)
 # Everything that still needs POSIX (RFC 0041): the control tests that use the plugin worker or POSIX processes, the CLAP
 # tools, hosts/' POSIX tests, the Rust SDK's and devices/. Off, the build is what builds with MSVC so far, as the Windows CI
 # job builds it (.github/workflows/ci.yml lists it). On by default; off only until RFC 0041 ports these.

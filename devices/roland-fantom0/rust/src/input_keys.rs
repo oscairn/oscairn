@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //!
 //! The FANTOM-0's gpio keys (WRITE, MENU, TEMPO) read from a Linux input device as `struct
-//! input_event` records, ported from devices/roland-fantom0/src/InputKeys.cpp. The C++ stays in the
-//! engine (DeviceReaders.cpp calls it); tests/input_keys.rs feeds the same byte stream to both
-//! (tests/input_keys_oracle.cpp) and compares every control played.
+//! input_event` records, ported from devices/roland-fantom0/src/InputKeys.cpp, since deleted;
+//! tests/input_keys.rs holds every control played to the C++'s recorded answers.
 //!
 //! `Reader` touches no device or thread: it is fed byte slices as a pipe gives them, and plays each
 //! key through a callback. The record reassembly, the `EV_KEY`/value filter and the key-code map are

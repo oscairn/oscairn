@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! oscairn-engine in Rust (hosts/engine/main.cpp and its Pump.h, RFC 0049): the command line, the lease, the control socket
-//! and the main loop around `AudioEngine` on the Rust Session. OSCAIRN_ENGINE_SHELL chooses it or the C++ shell to install.
-// shortcut: POSIX's (signals, the lease, the socket pair); Windows needs its stop event and transport here before it can use it.
-// shortcut: no waiting factory reset (rust_reset_apply) or restore (applyRestore) carried out, nor a cgroup of its own; port each
-// before this shell is the one installed by default.
+//! oscairn-engine (RFC 0049): the command line, the lease, the control socket and the main loop around `AudioEngine` on the Session.
+// shortcut: the lease (--managed, flock) is POSIX's; the desktop app does not use it. Port it with LockFileEx when one does.
 
+#[macro_use(eprintln)]
+extern crate oscairn_control;
+
+#[cfg(unix)]
 mod lease;
 mod options;
 
+#[cfg(unix)]
 use lease::EngineLease;
 use options::{Options, HELP};
 use oscairn_audio_host::audio_host::AudioEngine;
@@ -15,9 +17,10 @@ use oscairn_audio_host::channel_map::{AudioLayout, AudioPort};
 use oscairn_audio_host::{preinstalled_folder::preinstalled_folder, web_transport};
 use oscairn_control::local_transport::{socket_pair, UnixStream};
 use oscairn_control::session::RecordError;
+use oscairn_control::start::finish_reset_and_restore;
 use oscairn_control::{repository, LocalServer, Session};
 use oscairn_engine_core::graph::Port;
-use oscairn_engine_core::{placement_policy, process, set_placement_policy};
+use oscairn_engine_core::{join_engine_cgroup, placement_policy, process, set_placement_policy};
 use oscairn_hosts_common::executable::executable_file;
 use oscairn_hosts_common::profile::{read_profile, Profile};
 use oscairn_hosts_common::session_setup::{apply_device_profile, configuration_folder, read_capture_seconds, set_up_session};
@@ -52,12 +55,23 @@ fn main() -> ExitCode {
         }
     };
     stop_on_signals();
+    #[cfg(windows)]
+    {
+        if let Err(e) = stop_on_event() {
+            eprintln!("oscairn-engine: no stop event; only Ctrl-C ends it: {e}");
+        }
+        if options.managed {
+            eprintln!("oscairn-engine: --managed is not supported on Windows yet");
+            return ExitCode::from(2);
+        }
+    }
     process::disable_transparent_huge_pages("oscairn-engine"); // the workers it starts inherit it
     // RFC 0035: on the audio cores before any thread or worker starts, so all of them are there.
     let missed = process::apply_cpu_policy();
     if !missed.is_empty() {
         eprintln!("oscairn-engine: {missed}");
     }
+    join_engine_cgroup();
     // RFC 0025: at instrument and above, locked and last in the out-of-memory order (not -1000: it may be the leak).
     let missed = process::apply_memory_policy(-999);
     if !missed.is_empty() && std::env::var_os("OSCAIRN_RELIABILITY").is_some() {
@@ -67,7 +81,8 @@ fn main() -> ExitCode {
     match run(options, profile.as_ref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("oscairn-engine: {e}");
+            let level = if std::env::var_os("OSCAIRN_LOG_DIR").is_some() { "<3>" } else { "" }; // an error to the log reader (RFC 0038)
+            eprintln!("{level}oscairn-engine: {e}");
             ExitCode::FAILURE
         }
     }
@@ -93,9 +108,32 @@ fn stop_on_signals() {
     }
 }
 
-/// A file beside this program, else where it was built.
+/// No SIGTERM on Windows: the desktop app asks this process to stop through its event (ui/src/desktop.rs, ask_to_stop).
+#[cfg(windows)]
+fn stop_on_event() -> std::io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+    let name: Vec<u16> = format!("Local\\oscairn-stop-{}\0", std::process::id()).encode_utf16().collect();
+    // SAFETY: a NUL-ended name that outlives the call; a manual-reset event, not yet set.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if event.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: just made, no one else's.
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    std::thread::Builder::new().name("stop event".into()).spawn(move || {
+        // SAFETY: the event, open for as long as this thread waits on it.
+        if unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+            STOPPING.store(true, SeqCst); // the main loop sees it at its next 5 ms tick
+        }
+    })?;
+    Ok(())
+}
+
+/// A program beside this one, else where it was built.
 fn helper(name: &str, built: Option<&str>) -> Option<PathBuf> {
-    let beside = executable_file().with_file_name(name);
+    let beside = executable_file().with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     [Some(beside), built.map(PathBuf::from)].into_iter().flatten().find(|p| p.is_file())
 }
 
@@ -138,8 +176,8 @@ fn message(e: RecordError) -> String {
 /// The Session on the device's rate and channels: the startup Performance, and what the profile sets up.
 fn session(rate: f64, frames: u32, layout: &AudioLayout, plugins: &Path, profile: Option<&Profile>) -> Result<Session, String> {
     let ports = |ports: &[AudioPort]| ports.iter().map(|p| Port { id: p.id, channels: p.channels }).collect();
-    let names = layout.outputs.iter().map(|p| p.name.clone()).collect();
-    let mut session = Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names, plugins).map_err(|e| format!("the session did not start: {e}"))?;
+    let names = |ports: &[AudioPort]| ports.iter().map(|p| p.name.clone()).collect();
+    let mut session = Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names(&layout.inputs), names(&layout.outputs), plugins).map_err(|e| format!("the session did not start: {e}"))?;
     session.use_own_assets();
     if let Some(profile) = profile {
         // The setup that holds whichever UI runs: the budget, memory classes, repositories and capture, from the profile and
@@ -156,7 +194,11 @@ fn session(rate: f64, frames: u32, layout: &AudioLayout, plugins: &Path, profile
 fn run(options: Options, profile: Option<&Profile>) -> Result<(), String> {
     let Options { socket, plugins, managed, startup, play, audio } = options;
     let endpoint = Path::new(&socket);
+    #[cfg(unix)]
     let _lease = managed.then(|| EngineLease::new(endpoint)).transpose()?;
+    for said in finish_reset_and_restore(&configuration_folder()?)? {
+        eprintln!("oscairn-engine: {said}");
+    }
     repository::set_transport(web_transport::transport());
     let plugins = plugin_folder(&plugins);
     let mut engine = AudioEngine::new(audio, profile.map(|p| &p.base), None, |rate, frames, layout| session(rate, frames, layout, &plugins, profile))?;
@@ -202,4 +244,86 @@ fn reopen_last(server: &mut LocalServer) -> Option<UnixStream> {
         eprintln!("oscairn-engine: the last Performance is not reopened: {e}");
         None
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use oscairn_audio_host::audio_host::AudioEngine;
+    use oscairn_control::session::{ControlInput, ControlInputKind};
+    use oscairn_control::JsonRpc;
+    use std::time::{Duration, Instant};
+
+    /// panel_startup_test: the engine started as `oscairn-fantom-start` starts it, on the null device and the startup Performance, with or
+    /// without --device-profile fantom-07: its control groups and what slider 1's messages (analog 9, 0 to 127) play, as the panel's
+    /// sink plays them (`controller_control`, by identity).
+    fn started(profile: Option<&str>, plugins: &Path) -> (usize, usize, f64) {
+        let mut args = vec!["--socket", "unused.sock", "--audio", "null"];
+        args.extend(profile.map(|p| ["--device-profile", p]).into_iter().flatten());
+        let mut options = Options::parse(args.into_iter().map(Into::into)).unwrap().unwrap();
+        let profile = device_profile(&mut options).unwrap();
+        let mut engine = AudioEngine::new(options.audio, profile.as_ref().map(|p| &p.base), None, |rate, frames, layout| {
+            session(rate, frames, layout, plugins, profile.as_ref())
+        })
+        .unwrap();
+        let until = Instant::now() + Duration::from_millis(50);
+        engine.run(|| Instant::now() >= until, |_| {});
+        let got = engine.with_session(|s| JsonRpc::new().dispatch(s, br#"{"jsonrpc":"2.0","id":1,"method":"controllers.get","params":{}}"#)).unwrap_or_default();
+        let list = got.split("\"positions\":[").nth(1).and_then(|r| r.split(']').next()).unwrap_or_default();
+        let groups = if list.is_empty() { 0 } else { list.split(',').count() };
+        // Slider 1 bottom to top and back to the middle, as the owner moved it.
+        let sweep: Vec<i32> = (0..=127).step_by(8).chain([127]).chain((64..=120).rev().step_by(8)).collect();
+        let played = engine.with_session(|s| sweep.iter().filter(|&&v| s.controller_control("fader:1", ControlInput { kind: ControlInputKind::Absolute, value: f64::from(v) / 127.0 })).count());
+        let until = Instant::now() + Duration::from_millis(100);
+        engine.run(|| Instant::now() >= until, |_| {});
+        let level = engine.with_session(|s| s.parts().iter().find(|p| p.name == "Synth").map_or(-1.0, |p| p.level));
+        (groups, played, level)
+    }
+
+    #[test]
+    fn the_engine_alone_plays_slider_1_on_the_synth_parts_level_only_with_its_profile() {
+        let Some(plugins) = std::env::var_os("OSCAIRN_TEST_PLUGINS").filter(|p| !p.is_empty()) else {
+            eprintln!("OSCAIRN_TEST_PLUGINS not set: skipped");
+            return;
+        };
+        let folder = std::env::temp_dir().join(format!("oscairn-panel-startup-{}", std::process::id()));
+        oscairn_control::local_transport::make_private_directory(&folder).unwrap();
+        std::env::set_var("OSCAIRN_DATA_HOME", &folder);
+        std::env::set_var("OSCAIRN_CONFIG_HOME", &folder);
+        let before = started(None, Path::new(&plugins));
+        assert_eq!((before.0, before.1), (0, 0), "started without the app, the engine had no control groups, so fader:1 played nothing");
+        assert!((before.2 - 1.0).abs() < 1e-9, "and the Synth part stayed at {}", before.2);
+        let after = started(Some("fantom-07"), Path::new(&plugins));
+        assert_eq!(after.0, 18, "with --device-profile fantom-07, the profile's 18 groups");
+        assert!(after.1 > 0 && (after.2 - 64.0 / 127.0).abs() < 1e-6, "slider 1 picked up at the top and plays the Synth part's level, down to 64 of 127: {} ({} moves played)", after.2, after.1);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The way this system's desktop app asks: SIGTERM, or on Windows the event it opens by this process's number.
+    #[test]
+    fn stops_when_it_is_asked() {
+        stop_on_signals();
+        #[cfg(windows)]
+        stop_on_event().unwrap();
+        assert!(!STOPPING.load(SeqCst));
+        #[cfg(unix)]
+        // SAFETY: a signal whose handler was just set.
+        assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+            let name: Vec<u16> = format!("Local\\oscairn-stop-{}\0", std::process::id()).encode_utf16().collect();
+            // SAFETY: a NUL-ended name that outlives the call.
+            let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+            assert!(!event.is_null(), "{}", std::io::Error::last_os_error());
+            // SAFETY: just opened; the test's end closes it.
+            assert_ne!(unsafe { SetEvent(event) }, 0);
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !STOPPING.load(SeqCst) {
+            assert!(std::time::Instant::now() < until, "asked to stop, it goes on");
+            std::thread::yield_now();
+        }
+    }
 }

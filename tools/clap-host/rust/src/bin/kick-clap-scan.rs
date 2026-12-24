@@ -10,7 +10,7 @@ use std::time::Duration;
 
 /// Third-party code runs in the helper: 1 GiB of address space, so a runaway scan cannot starve the device. macOS does
 /// not enforce such a limit; there only the scan's timeout applies.
-#[cfg(all(target_os = "linux", not(feature = "sanitized")))]
+#[cfg(target_os = "linux")]
 fn limit_memory() -> bool {
     extern "C" {
         fn setrlimit(resource: std::ffi::c_int, limits: *const [u64; 2]) -> std::ffi::c_int;
@@ -18,7 +18,7 @@ fn limit_memory() -> bool {
     // SAFETY: RLIMIT_AS (9), the soft and hard limits.
     unsafe { setrlimit(9, &[1 << 30, 1 << 30]) == 0 }
 }
-#[cfg(not(all(target_os = "linux", not(feature = "sanitized"))))]
+#[cfg(not(target_os = "linux"))]
 fn limit_memory() -> bool {
     true
 }

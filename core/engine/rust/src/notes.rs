@@ -297,7 +297,7 @@ impl Notes {
         }
     }
 
-    /// One step's events, sorted and routed into `out` (see notes_route in engine_core.h).
+    /// One step's events, sorted and routed into `out` (see rust_core_notes_route).
     #[allow(clippy::too_many_arguments)]
     pub fn route(
         &mut self,
@@ -528,7 +528,7 @@ impl Notes {
         self.steps.get(s).map_or(0, |x| x.contexts.len())
     }
 
-    /// See notes_voice_limit (engine_core.h): the instance's limit and each sound context's, a context's the
+    /// See rust_core_notes_voice_limit: the instance's limit and each sound context's, a context's the
     /// voices of its admitted notes and its share of the instance's room (or of its excess, over it), 0 for a
     /// context holding none (no limit of its own).
     pub fn voice_limit(&self, rs: &Routes, s: usize, voices: u32, contexts: &mut [u32]) -> u32 {

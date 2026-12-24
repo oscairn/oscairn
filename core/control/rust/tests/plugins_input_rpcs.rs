@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![allow(clippy::indexing_slicing)]
 //! Integration tests for `plugins.*`, `pads.play`/`pads.pressure`, `panel.lamps`, `midi.ignore`,
 //! `graph.replace`, `instruments.share`, `notes.controller` with `input`, and `transport.set`/`get`
 //! `clockOutputs` (#23).
@@ -365,5 +366,114 @@ fn graph_replace_and_instruments_share_validation() -> Result<(), String> {
         Some(-32602)
     );
 
+    Ok(())
+}
+
+/// json_rpc.cpp's panel.lamps: a lamp number out of range, a level and a color the host receives unchanged, the forms refused,
+/// the host's own unknown names, and its refusal as -32005.
+#[test]
+fn panel_lamps_levels_colors_and_refusals() -> Result<(), String> {
+    let mut session = Session::new(48000.0, 256)?;
+    let mut rpc = JsonRpc::new();
+    let seen: Arc<Mutex<Vec<Lamp>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_cb = seen.clone();
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refuse_cb = refuse.clone();
+    session.set_lamp_host(Some(Box::new(move |lamps: &[Lamp]| {
+        if refuse_cb.load(Ordering::Relaxed) {
+            return Err("Too many lamp changes".into());
+        }
+        *seen_cb.lock().map_err(|e| e.to_string())? = lamps.to_vec();
+        Ok(Lamps { supported: true, sent: 1, unknown: vec!["dec".into()] })
+    })));
+    let mut ask = |params: &str| call(&mut session, &mut rpc, "panel.lamps", params);
+    let last = || seen.lock().map(|l| l.clone()).unwrap_or_default();
+
+    let both = ask(r#"{"set":[{"control":"dec","on":true},{"lamp":55,"on":false}]}"#)?;
+    let result = both.member("result");
+    assert_eq!(result.and_then(|r| r.member("sent")), Some(&Value::Number("1".into())));
+    assert_eq!(result.and_then(|r| r.member("unknown")), Some(&Value::Array(vec![Value::String("dec".into())])), "the host's unknown names are the answer");
+    let lamps = last();
+    assert!(lamps.len() == 2 && lamps[0].control == "dec" && lamps[0].on && lamps[0].number.is_none() && lamps[1].number == Some(55) && !lamps[1].on, "the lamps reached the host");
+    for bad in [r#"{"set":[{"lamp":1024,"on":true}]}"#, r#"{"set":[{"control":"dec","lamp":5,"on":true}]}"#, r#"{"set":[{"control":"dec"}]}"#, r#"{"set":[]}"#] {
+        assert_eq!(error_code(&ask(bad)?), Some(-32602), "panel.lamps took {bad}");
+    }
+
+    // A level and a color reach the host unchanged, and on/off stays the form it was.
+    ask(r#"{"set":[{"control":"dec","level":60}]}"#)?;
+    let l = last();
+    assert!(l.len() == 1 && l[0].control == "dec" && !l[0].on && l[0].number.is_none() && l[0].level == Some(60) && l[0].color.is_none(), "a lamp level reaches the host unchanged");
+    assert!(ask(r#"{"set":[{"lamp":55,"level":7}]}"#)?.member("error").is_none());
+    let l = last();
+    assert!(l.len() == 1 && l[0].number == Some(55) && !l[0].on && l[0].level == Some(7) && l[0].control.is_empty(), "a lamp number's level reaches the host unchanged");
+    ask(r#"{"set":[{"control":"pad:1","color":[12,34,56]}]}"#)?;
+    let l = last();
+    assert!(l.len() == 1 && l[0].control == "pad:1" && !l[0].on && l[0].level.is_none() && l[0].color == Some([12, 34, 56]), "a control's color reaches the host unchanged");
+    ask(r#"{"set":[{"control":"dec","on":true}]}"#)?;
+    let l = last();
+    assert!(l.len() == 1 && l[0].control == "dec" && l[0].on && l[0].level.is_none() && l[0].color.is_none() && l[0].number.is_none(), "the on/off form is unchanged");
+    for bad in [
+        r#"{"set":[{"control":"dec","on":true,"level":5}]}"#,
+        r#"{"set":[{"control":"dec","level":256}]}"#,
+        r#"{"set":[{"control":"dec","level":3.5}]}"#,
+        r#"{"set":[{"lamp":55,"color":[1,2,3]}]}"#,
+        r#"{"set":[{"control":"pad:1","color":[1,2]}]}"#,
+        r#"{"set":[{"control":"pad:1","color":[1,2,300]}]}"#,
+        r#"{"set":[{"control":"pad:1","color":["a","b","c"]}]}"#,
+    ] {
+        assert_eq!(error_code(&ask(bad)?), Some(-32602), "panel.lamps took {bad}");
+    }
+    refuse.store(true, Ordering::Relaxed);
+    assert_eq!(error_code(&ask(r#"{"set":[{"lamp":1,"on":true}]}"#)?), Some(-32005), "a host's refusal is -32005");
+    Ok(())
+}
+
+/// json_rpc.cpp's sources: a zone limited to one input's notes is silent for the built-in source, a note sent as that input plays
+/// it, each source's held keys are listed, an input that is not there is refused, and the release for an input gone still lets go.
+#[test]
+fn a_zone_limited_to_one_input_plays_its_notes_only() -> Result<(), String> {
+    let Ok(plugin) = std::env::var("OSCAIRN_TEST_FIXTURE_V1") else { return Ok(()) };
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _home = TempHome::new("sources")?;
+    let mut session = Session::new(48000.0, 64)?;
+    let mut audio = session.take_audio().ok_or("no audio half")?;
+    let mut rpc = JsonRpc::new();
+    let synth = session.add("synth", &plugin, "org.kick.test.synth")?;
+    session.connect_notes(oscairn_control::session::GRAPH_INPUT, synth)?;
+    session.connect_audio(synth, oscairn_control::session::GRAPH_OUTPUT)?;
+    session.commit()?;
+    let endpoint = MidiEndpoint { kind: EndpointKind::Usb, port: 3, name: "KeyLab 61".into(), source: 3 };
+    session.set_midi_inputs(vec![endpoint.clone(), MidiEndpoint { port: 4, name: "Other".into(), source: 4, ..endpoint.clone() }]);
+    let wire = session.wires().iter().find(|w| w.from == oscairn_control::session::GRAPH_INPUT && w.to == synth).map(|w| w.id).ok_or("no wire")?;
+    session.set_zones(wire, vec![oscairn_control::session::NoteZone { sources: 1 << 3, ..Default::default() }])?; // the KeyLab's notes only
+    session.commit()?;
+    let mut energy = |session: &mut Session, blocks: usize| -> Result<f64, String> {
+        let (mut l, mut r) = (vec![0f32; 64], vec![0f32; 64]);
+        let mut e = 0.0;
+        for _ in 0..blocks {
+            session.service()?;
+            assert!(audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 64), "render");
+            e += l.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>();
+        }
+        Ok(e)
+    };
+    let held = |session: &Session| session.session_status().held_notes.iter().map(|(s, keys)| format!("{s}:{keys:?}")).collect::<String>();
+    energy(&mut session, 4)?;
+    call(&mut session, &mut rpc, "notes.send", r#"{"on":true,"key":60,"velocity":0.8}"#)?;
+    assert!(energy(&mut session, 40)? <= 1e-9, "A built-in note played a zone limited to the KeyLab");
+    assert_eq!(held(&session), "0:[60]", "The built-in source's held key is listed");
+    call(&mut session, &mut rpc, "notes.send", r#"{"on":false,"key":60}"#)?;
+    call(&mut session, &mut rpc, "notes.send", r#"{"on":true,"key":62,"velocity":0.8,"input":"KeyLab 61"}"#)?;
+    assert!(energy(&mut session, 40)? >= 1e-3, "A note sent as the KeyLab missed its zone");
+    assert_eq!(held(&session), "3:[62]", "The KeyLab's held key is listed");
+    let status = call(&mut session, &mut rpc, "session.status", "{}")?;
+    assert!(format!("{status:?}").contains("heldNotes"), "session.status lists heldNotes: {status:?}");
+    for bad in [r#"{"on":true,"key":64,"input":"Nope"}"#, r#"{"on":true,"key":64,"input":""}"#, r#"{"on":true,"key":64,"input":3}"#] {
+        assert_eq!(error_code(&call(&mut session, &mut rpc, "notes.send", bad)?), Some(-32602), "notes.send took {bad}");
+    }
+    session.set_midi_inputs(Vec::new()); // the KeyLab unplugged with its key held: the release still reaches the zone
+    call(&mut session, &mut rpc, "notes.send", r#"{"on":false,"key":62,"input":"KeyLab 61"}"#)?;
+    energy(&mut session, 400)?;
+    assert!(held(&session).is_empty(), "A release for an input gone let go: {}", held(&session));
     Ok(())
 }

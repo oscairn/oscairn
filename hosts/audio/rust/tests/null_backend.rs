@@ -1,42 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// NullBackend against hosts/audio/NullBackend.h. The same in-memory scenario is run through both;
-// capabilities, errors, stream info, statistics, MIDI and every rendered float are compared.
+// NullBackend against the C++ one: the same in-memory scenario, its C++ answers recorded
+// (tests/recorded/null_backend.txt); capabilities, errors, stream info, statistics, MIDI and every rendered float
+// are compared.
 use oscairn_audio_host::channel_map::MAX_AUDIO_CHANNELS;
 use oscairn_audio_host::null_backend::{
     AudioCaps, AudioSink, Device, MidiPortInfo, MidiReceive, NullBackend, NullStream, PlayingStream, StreamInfo, StreamRequest, StreamStats,
 };
 use std::fmt::Write as _;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 #[path = "../../../../core/test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/null_backend.txt"));
 
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../null_backend_oracle.cpp");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("null-backend-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built =
-        Command::new(cxx).args(["-std=c++20", "-O0", "-I"]).arg(manifest.join("../")).arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle() -> String {
-    CPP.text("", ask_cpp)
-}
-
-fn ask_cpp() -> String {
-    let out = Command::new(&*ORACLE).output().expect("runs the oracle");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text("")
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

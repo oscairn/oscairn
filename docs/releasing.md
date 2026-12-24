@@ -94,8 +94,7 @@ two things in the Actions cache between runs, through one composite action, `.gi
 - **ccache** for the C++ (`CMAKE_{C,CXX,OBJC,OBJCXX}_COMPILER_LAUNCHER=ccache`, set in the job's environment, so the
   release scripts need no change). ccache keys each object on the compiler's bytes, its flags and every header it
   reads, so a hit is the object the compiler would have made. The cache entry's own key names the job, the OS and
-  CPU, the compiler's version and the build's variant (build type, sanitizer, the C++ CLAP host): the
-  thread-sanitizer job's cache is its own and shares nothing with another job's.
+  CPU, the compiler's version and the build's variant: a job's cache is its own and shares nothing with another job's.
 - **cargo**, for the jobs that build `oscairn-ui` (the desktop releases; no CI job builds it): the registry and
   download folders (`~/.cargo/registry/{index,cache}`, `~/.cargo/git/db`) and the build folder's target folders
   (`ui-cargo`, `engine-core-cargo`, `samplepack-cargo`). Only `ui/` has crates from crates.io (531 in
@@ -126,10 +125,13 @@ from `main`'s; an entry nobody restores is the first GitHub evicts. GitHub also 
 entries unused for seven days. The workflows have `actions: write` for the deletion; a token without it (a pull
 request from a fork) only skips that step.
 
+The sizes and times below were measured while CI still built the C++ engine and its thread sanitizer; those jobs went
+with that C++ on 2026-12-24 (RFC 0049 step 5), and nothing here has been measured since.
+
 **Sizes**, compressed, as the first runs on `pipeline-cache` saved them: ccache 17 MB (Linux build-and-test,
 cpp-reference-host), 22 MB (macOS build-and-test), 83 MB (standalone-launch), 130 MB (thread-sanitizer), 26 to 30 MB
 (the three releases); cargo 441 MB and 449 MB (the two Linux releases). The limits (`ccache-size` in the workflows)
-are 300 MB a job, 500 MB for standalone-launch and the thread sanitizer: 2.8 GB if every one filled, against 0.35 GB
+were 300 MB a job, 500 MB for standalone-launch and the thread sanitizer: 2.8 GB if every one filled, against 0.35 GB
 measured. With the cargo entries and the FANTOM-0 job's existing 1.2 GB entry, `main`'s share is 2.4 GB measured and
 4.9 GB at the limits, inside GitHub's 10 GB a repository. Over the limit GitHub evicts the least recently used
 first: the entries of branches and pull requests nobody restores, then `main`'s older keys; `main`'s current entries
@@ -164,11 +166,9 @@ run built cold (ccache 39% hits, Build 7 min); the next run on `main` restored i
 remaining time was the tests. The roughly 100 misses of every warm run are `core/control`'s sources, which each
 commit touches.
 
-**CI test shards.** `ci.yml` builds each tree once (`build`, `thread-sanitizer-build`, `cpp-reference-host-build`: the
-only jobs that restore and save the ccache) and packs the build folder as an artifact (`.github/actions/tree-handoff`:
+**CI test shards.** `ci.yml` builds its tree once an OS (`build`) and packs the build folder as an artifact (`.github/actions/tree-handoff`:
 a zstd tarball without the object files, kept a day; the folder holds absolute paths of the runner's workspace, which are the same on every
-runner of an OS). The test jobs unpack it into the same path and run one shard each: the thread sanitizer 10, Linux 4,
-macOS 4, the C++ host 2. `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
+runner of an OS). The test jobs unpack it into the same path and run one shard each: Linux 4, macOS 4. `tools/ci-ctest-shard.sh BUILD_DIR SHARDS SHARD EXCLUDE [COSTS [INCLUDE]]` deals the tests out
 by cost, longest first to the shard with the least so far (`tools/ci-costs/*.txt`: seconds per test of 3 s or more, from
 CI logs; a test not named counts 1 s; the costs decide only the balance, never which tests run), and runs the shard's
 tests by exact name. Before it runs, it lists every shard's tests with `ctest -N` and fails the job if a test of the
@@ -177,8 +177,7 @@ cheap fixture setup tests (`test-home-*`) run in every shard. Shard 0 of an OS a
 but no test (the clap-ext check, the production LV2 tests). To change a count, change the matrix and the number in the
 script's arguments together; refresh a costs file from a CI log when the balance drifts (the slowest shard's minutes
 show it). The limit on concurrent jobs: GitHub's documentation gives a Free organization 20 concurrent jobs, 5 of them
-macOS (not verified for this organization; the API reports the plan "free"), so one run's 16 Linux test jobs (and up to 3 builds) and 4
-macOS ones fit, and several runs at once queue.
+macOS (not verified for this organization; the API reports the plan "free"), so several runs at once queue.
 
 `ci.yml` sets `CARGO_PROFILE_RELEASE_LTO=off` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` for all its jobs, so its
 cargo release builds skip the manifests' full LTO, all but samplepack's static library, which does not link beside the
@@ -442,15 +441,15 @@ LICENSE, README.txt  (README.txt names the packages it needs to run)
 `oscairn-engine` and `oscairn-plugin-worker`, so it is not a file of its own.
 
 This is the layout the build leaves beside the program, and the one the app looks in first
-(`ui/src/desktop.rs`, `AudioEngine.cpp`): it finds all of it from its own
-file (`Executable.h`), however it was started. The binaries are stripped, and the script fails
+(`ui/src/desktop.rs`, `hosts/engine/rust`): it finds all of it from its own
+file (`hosts/common/rust/src/executable.rs`), however it was started. The binaries are stripped, and the script fails
 when one needs a library the machine lacks or has a path into the build tree. Unlike the dmg,
 the program links the system's libraries (ALSA, libcurl, FreeType, fontconfig, X11), which
 `README.txt` lists as packages; the build must be on the oldest system the release is to run
 on, which the GitHub runners' Ubuntu 24.04 sets.
 
 Each tarball has the preinstalled packages ([below](#preinstalled-packages)) in `bin/Preinstalled`,
-where the engine looks beside the programs (`hosts/audio/PreinstalledFolder.h`), and their licenses in
+where the engine looks beside the programs (`hosts/audio/rust/src/preinstalled_folder.rs`), and their licenses in
 `Licenses/Packages/`; the script fetches them for `linux-<arch>`, so every package in
 `tools/preinstalled.txt` needs a build for both Linux CPUs, or the release fails ("has no build
 for linux-x86_64").
@@ -548,10 +547,9 @@ dmg they are in. None of the secrets is set yet, and neither path has been tried
 
 `Licenses/` (in the dmg, and in the app's `Contents/Resources/Licenses`) holds Oscairn's
 AGPL-3.0, `CREDITS.md`, `SOURCE.txt` (where the source of this exact commit is), and the
-notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), miniz (MIT),
-Monocypher (BSD-2-Clause or CC0), Lucide (ISC), Inter (OFL 1.1, also in each theme's
+notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), Lucide (ISC), Inter (OFL 1.1, also in each theme's
 `fonts/`), and, for the DAW plugin, clap-wrapper (MIT), the VST 3 SDK (MIT) and, on
-macOS, AudioUnitSDK (Apache-2.0). sheredom's json.h is public domain and needs none.
+macOS, AudioUnitSDK (Apache-2.0).
 The preinstalled packages' own licenses go in `Licenses/Packages/<package ID>/`: each package's
 license texts and notices as it carries them, and `PACKAGE.txt` with its license expression and
 its source's address and revision, which `SOURCE.txt` points to; under the GPL that is the

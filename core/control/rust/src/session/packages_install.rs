@@ -2130,7 +2130,15 @@ impl Session {
                     if !replace || bundle_digest(existing).ok().as_deref() == Some(build.sha256.as_str()) {
                         continue;
                     }
-                    // shortcut: check open Performance node host paths once Session exposes host descriptor paths.
+                    // Never under the open Performance, as plugins.remove refuses.
+                    let here = store_folder(&plugin.format, &plugin.id, &plugin.version)?.join(&this_platform);
+                    if build.platform == this_platform && self.plays_build(&crate::files::real_folder(&here)) {
+                        return Err(bad(format!(
+                            "the open Performance plays {} {}; remove it from the Performance or open another before replacing its build",
+                            plugin.name, plugin.version
+                        ))
+                        .into());
+                    }
                     replaced.insert((plugin.id.clone(), build.platform.clone()));
                 }
                 let what = format!("{} {} ({})", plugin.name, plugin.version, build.platform);
@@ -2291,6 +2299,20 @@ impl Session {
         for i in &part.items {
             if chosen.is_empty() || wanted.contains(&i.id) {
                 items.push(i);
+            }
+        }
+        // A setlist chosen brings the Performances its slots name (installUnpacked's).
+        let mut n = 0;
+        while let Some(&item) = items.get(n) {
+            n += 1;
+            if item.kind != "setlist" {
+                continue;
+            }
+            let bytes = read_bounded(&unit.root.join(&item.path).join("setlist.json"), 1 << 20)?;
+            for id in setlist::setlist_performances(&setlist::read_setlist(&bytes, &all_types)?) {
+                if let (false, Some(at)) = (items.iter().any(|i| i.id == id), part.items.iter().find(|i| i.id == id)) {
+                    items.push(at);
+                }
             }
         }
         // The model items they name, for install_archive's missing_items once everything is in (RFC 0052).

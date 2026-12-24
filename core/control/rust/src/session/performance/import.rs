@@ -60,13 +60,17 @@ fn next_free(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
-    let mut n = 2u32;
+    // "Verse" gives "Verse 2", "Scene 3" gives "Scene 4": a name that ends in a number goes on from it (performance.cpp's nextFree).
+    let (base, mut n) = match name.rsplit_once(' ') {
+        Some((base, tail)) if !tail.is_empty() && tail.len() <= 8 && tail.bytes().all(|c| c.is_ascii_digit()) => (base, tail.parse::<u32>().unwrap_or(1)),
+        _ => (name, 1),
+    };
     loop {
-        let candidate = format!("{name} {n}");
+        n = n.saturating_add(1);
+        let candidate = format!("{base} {n}");
         if !taken(&candidate) {
             return candidate;
         }
-        n = n.saturating_add(1);
     }
 }
 
@@ -660,14 +664,18 @@ impl Session {
             }
             fields(p, &["id", "name", "input", "chain", "splits", "output", "bus", "sends", "level", "pan", "mute", "solo", "midiOut", "key", "from"])?;
             let name = text(Some(field(p, "name")?))?.to_owned();
-            let input = input_from(field(p, "input")?)?;
+            let mut input = input_from(field(p, "input")?)?;
             let midi_out = midi_out_from(field(p, "midiOut")?)?;
             let key = match field(p, "key")? {
                 Value::Null => None,
                 k => Some(key_from(k)?),
             };
-            if input.kind == InputKind::Audio {
-                return Err(bad(format!("{name} listens to an audio input this device does not have")));
+            if input.kind == InputKind::Audio && !self.graph.input_ports().iter().any(|p| p.id == input.port) {
+                let Some(first) = self.graph.input_ports().first() else {
+                    return Err(bad(format!("{name} listens to an audio input this device does not have")));
+                };
+                notes.push(format!("{name} listens to the first audio input: this device has no input {}", input.port));
+                input.port = first.id;
             }
             let mut output = integer(field(p, "output")?, u32::MAX)?;
             if !outputs.contains(&output) {

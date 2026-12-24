@@ -273,8 +273,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap();
         let ui = read("ui/src/settings.rs");
-        let code: String = ["ui/src/settings_look.rs", "ui/src/windows.rs", "ui/src/apps/mod.rs", "ui/src/apps/host.rs", "ui/src/shell/home_glue.rs", "hosts/audio/AudioEngine.cpp", "hosts/audio/ControllerPorts.cpp", "hosts/common/SessionSetup.cpp",
-            "core/control/src/session.cpp", "core/control/rust/src/session/recording.rs", "core/control/rust/src/session/performance.rs", "core/control/rust/src/session/performance/prepare.rs", "core/control/rust/src/session/budget.rs"]
+        let code: String = ["ui/src/settings_look.rs", "ui/src/windows.rs", "ui/src/apps/mod.rs", "ui/src/apps/host.rs", "ui/src/shell/home_glue.rs", "hosts/audio/rust/src/audio_host/devices.rs", "hosts/audio/rust/src/controller_ports.rs", "hosts/common/rust/src/session_setup.rs",
+            "core/control/rust/src/session/assignments.rs", "core/control/rust/src/session/recording.rs", "core/control/rust/src/session/performance.rs", "core/control/rust/src/session/performance/prepare.rs", "core/control/rust/src/session/budget.rs"]
             .iter().map(|f| read(f)).collect::<String>() + &ui;
         for name in SETTINGS {
             let file = name.rsplit('/').next().unwrap();

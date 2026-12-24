@@ -1,0 +1,316 @@
+# What the C++ answered (core/test-support/recorded.rs): `> HASH LENGTH` of a question, then the answer's bytes.
+> 0ab38d0fb5deee47 75
+event 8405087f 2 5 383 0 0.37438905180840665 0 0 0 0 wheel:1
+counts 1 11 0
+
+> 1022b7b12896259b 75
+event 84050400 2 5 128 0 0.12512218963831867 0 0 0 0 wheel:1
+counts 1 12 0
+
+> 1eabc01444226b94 196
+event 84050010 2 5 16 0 0.015640273704789834 0 0 0 0 wheel:1
+event 8405007e 2 5 126 0 0.12316715542521994 0 0 0 0 wheel:1
+event 8405007f 2 5 127 0 0.12414467253176931 0 0 0 0 wheel:1
+counts 3 3 0
+
+> 283a1ff02b9f850f 135
+event 8405047e 2 5 254 0 0.24828934506353861 0 0 0 0 wheel:1
+event 8405047f 2 5 255 1 0.24926686217008798 0 0 0 0 wheel:1
+counts 2 7 0
+
+> 2ab7a815781ccb14 195
+event 84051010 2 5 528 0 0.5161290322580645 0 0 0 0 wheel:1
+event 8405107e 2 5 638 0 0.62365591397849462 0 0 0 0 wheel:1
+event 8405107f 2 5 639 0 0.62463343108504399 0 0 0 0 wheel:1
+counts 3 3 0
+
+> 2ea2d8dae9a85717 521
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+event 8300780f 1 0 -1 0 -0.0078740000000000008 1 0 0 -1 screen:1
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+event 8300780f 1 0 -1 0 -0.0078740000000000008 1 0 0 -1 screen:1
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+event 8300780f 1 0 -1 0 -0.0078740000000000008 1 0 0 -1 screen:1
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+event 8300780f 1 0 -1 0 -0.0078740000000000008 1 0 0 -1 screen:1
+counts 8 0 0
+
+> 49aace1f56c0dc74 54
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+counts 1 0 0
+
+> 49c6221f56d832e8 73
+event 8405082c 2 5 300 0 0.2932551319648094 0 0 0 0 wheel:1
+counts 1 0 0
+
+> 6ba0ec1067419323 257
+event 84051000 2 5 512 0 0.50048875855327468 0 0 0 0 wheel:1
+event 84051001 2 5 513 1 0.50146627565982405 0 0 0 0 wheel:1
+event 84051002 2 5 514 0 0.50244379276637341 0 0 0 0 wheel:1
+event 8405100f 2 5 527 0 0.51515151515151514 0 0 0 0 wheel:1
+counts 4 0 0
+
+> 6bfae736cbfa7e0c 56
+event 81560000 4 86 0 0 0 0 0 0 0 button:1
+counts 1 0 0
+
+> 6cf367593b57009b 257
+event 84051401 2 5 641 0 0.62658846529814272 0 0 0 0 wheel:1
+event 84051402 2 5 642 1 0.62756598240469208 0 0 0 0 wheel:1
+event 8405140f 2 5 655 0 0.64027370478983381 0 0 0 0 wheel:1
+event 84051410 2 5 656 0 0.64125122189638317 0 0 0 0 wheel:1
+counts 4 0 0
+
+> 75b708e117584ce9 257
+event 84050c0f 2 5 399 0 0.39002932551319647 0 0 0 0 wheel:1
+event 84050c10 2 5 400 1 0.39100684261974583 0 0 0 0 wheel:1
+event 84050c7e 2 5 510 0 0.49853372434017595 0 0 0 0 wheel:1
+event 84050c7f 2 5 511 0 0.49951124144672532 0 0 0 0 wheel:1
+counts 4 0 0
+
+> 8228b09a90e7789c 404
+event 84050064 2 5 100 0 0.097751710654936458 0 0 0 0 wheel:1
+event 84050448 2 5 200 0 0.19550342130987292 0 0 0 0 wheel:1
+event 84050447 2 5 199 1 0.19452590420332355 0 0 0 0 wheel:1
+event 84050445 2 5 197 0 0.19257086999022482 0 0 0 0 wheel:1
+event 84050445 2 5 197 1 0.19257086999022482 0 0 0 0 wheel:1
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+event 84051c7f 2 5 1023 0 1 0 0 0 0 wheel:1
+counts 7 0 0
+
+> 83d7fdde526cca6f 196
+event 84050c00 2 5 384 0 0.37536656891495601 0 0 0 0 wheel:1
+event 84050c01 2 5 385 1 0.37634408602150538 0 0 0 0 wheel:1
+event 84050c02 2 5 386 0 0.37732160312805474 0 0 0 0 wheel:1
+counts 3 4 0
+
+> 8fe2d0eef01d002f 134
+event 84050800 2 5 256 0 0.25024437927663734 0 0 0 0 wheel:1
+event 84050801 2 5 257 1 0.2512218963831867 0 0 0 0 wheel:1
+counts 2 8 0
+
+> 91ebb510f167fb43 237
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+event 84050001 2 5 1 1 0.00097751710654936461 0 0 0 0 wheel:1
+event 84050002 2 5 2 0 0.0019550342130987292 0 0 0 0 wheel:1
+event 8405000f 2 5 15 0 0.01466275659824047 0 0 0 0 wheel:1
+counts 4 0 0
+
+> a9a05915811f502b 13
+counts 0 4 0
+
+> a9cb812eaf0d180f 54
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+counts 1 3 0
+
+> ae2dc74eab847c8b 4309
+kind bytes 0 bits 8 shift 0 mask 31 sign 0
+kinds 3 4 2 1
+analog parts 2:0:2 1:0:7 sign 0
+id parts 2:0:3 1:0:7 sign 0
+value parts 2:2:5 3:0:7 sign 0
+delta parts 2:3:4 3:0:4 sign 1
+analogmax 1023
+encoderstep 4575692673744690597
+analogdeadband 1
+control 1 2 5 1023 0 0 wheel:1
+control 1 2 6 1023 0 1 wheel:2
+control 1 2 7 1023 0 0 lever:1
+control 1 2 8 1023 0 0 lever:2
+control 1 2 17 127 0 0 knob:1
+control 1 2 18 127 0 0 knob:2
+control 1 2 19 127 0 0 knob:3
+control 1 2 20 127 0 0 knob:4
+control 1 2 21 127 0 0 knob:5
+control 1 2 22 127 0 0 knob:6
+control 1 2 23 127 0 0 knob:7
+control 1 2 24 127 0 0 knob:8
+control 1 2 9 127 0 0 fader:1
+control 1 2 10 127 0 0 fader:2
+control 1 2 11 127 0 0 fader:3
+control 1 2 12 127 0 0 fader:4
+control 1 2 13 127 0 0 fader:5
+control 1 2 14 127 0 0 fader:6
+control 1 2 15 127 0 0 fader:7
+control 1 2 16 127 0 0 fader:8
+control 1 2 0 1023 0 0 knob:9
+control 1 2 1 1023 0 0 knob:10
+control 1 2 3 0 0 0 pedal:1
+control 1 2 4 0 0 0 pedal:2
+control 1 2 2 127 0 0 footswitch:1
+control 1 1 0 0 0 0 nav 0 0 1 screen:1
+control 1 1 1 0 0 0 screen:2
+control 1 1 2 0 0 0 screen:3
+control 1 1 3 0 0 0 screen:4
+control 1 1 4 0 0 0 screen:5
+control 1 1 5 0 0 0 nav 0 1 1 screen:6
+control 1 1 6 0 0 0 nav 0 -1 1 data
+control 1 3 86 0 0 0 button:1
+control 1 3 87 0 0 0 button:2
+control 1 3 64 0 0 0 button:101
+control 1 3 65 0 0 0 button:102
+control 1 3 66 0 0 0 button:103
+control 1 3 67 0 0 0 button:104
+control 1 3 68 0 0 0 button:105
+control 1 3 69 0 0 0 button:106
+control 1 3 70 0 0 0 button:107
+control 1 3 71 0 0 0 button:108
+control 1 3 82 0 0 0 zone9to16
+control 1 3 74 0 0 0 zoneSelect
+control 1 3 80 0 0 0 panLevel
+control 1 3 72 0 0 0 ctrl
+control 1 3 73 0 0 0 assign
+control 1 3 79 0 0 0 split
+control 1 3 83 0 0 0 chordMemory
+control 1 3 75 0 0 0 arpeggio
+control 1 3 78 0 0 0 transpose
+control 1 3 77 0 0 0 octaveDown
+control 1 3 76 0 0 0 octaveUp
+control 1 3 42 0 0 0 masterFx
+control 1 3 50 0 0 0 motionalPad
+control 1 3 43 0 0 0 dawCtrl
+control 1 3 59 0 0 0 nav 3 -1 -1 dec
+control 1 3 58 0 0 0 nav 3 -1 1 inc
+control 1 3 46 0 0 0 nav 0 -1 -1 cursorUp
+control 1 3 47 0 0 0 nav 0 -1 1 cursorDown
+control 1 3 60 0 0 0 cursorLeft
+control 1 3 61 0 0 0 cursorRight
+control 1 3 54 0 0 0 shift
+control 1 3 55 0 0 0 nav 2 -1 1 exit
+control 1 3 62 0 0 0 nav 1 -1 1 enter
+control 1 3 40 0 0 0 nav 1 0 1 pushE1
+control 1 3 41 0 0 0 pushE2
+control 1 3 48 0 0 0 pushE3
+control 1 3 49 0 0 0 pushE4
+control 1 3 56 0 0 0 pushE5
+control 1 3 57 0 0 0 nav 1 1 1 pushE6
+control 1 3 44 0 0 0 sceneSelect
+control 1 3 52 0 0 0 sceneChain
+control 1 3 45 0 0 0 zoneView
+control 1 3 53 0 0 0 singleTone
+control 1 3 34 0 0 0 osc
+control 1 3 33 0 0 0 filterType
+control 0 3 0 0 0 0 lpf
+control 0 3 0 0 0 0 hpf
+control 0 3 0 0 0 0 bpf
+control 0 3 0 0 0 0 pkg
+control 0 3 0 0 0 0 tempo
+control 0 3 0 0 0 0 write
+control 0 3 0 0 0 0 menu
+control 1 3 32 0 0 0 param
+control 1 3 26 0 0 0 amp
+control 1 3 27 0 0 0 fx
+control 1 3 28 0 0 0 lfo
+control 1 3 25 0 0 0 pattern
+control 1 3 31 0 0 0 group
+control 1 3 29 0 0 0 song
+control 1 3 24 0 0 0 trRec
+control 1 3 30 0 0 0 rhythmPattern
+control 1 3 16 0 0 0 stop
+control 1 3 17 0 0 0 play
+control 1 3 18 0 0 0 record
+control 1 3 0 0 0 0 tone1
+control 1 3 1 0 0 0 tone2
+control 1 3 2 0 0 0 tone3
+control 1 3 3 0 0 0 tone4
+control 1 3 4 0 0 0 tone5
+control 1 3 5 0 0 0 tone6
+control 1 3 6 0 0 0 tone7
+control 1 3 7 0 0 0 tone8
+control 1 3 8 0 0 0 tone9
+control 1 3 9 0 0 0 tone10
+control 1 3 10 0 0 0 tone11
+control 1 3 11 0 0 0 tone12
+control 1 3 12 0 0 0 tone13
+control 1 3 13 0 0 0 tone14
+control 1 3 14 0 0 0 tone15
+control 1 3 15 0 0 0 tone16
+control 1 3 23 0 0 0 sampling
+control 1 3 22 0 0 0 padMode
+control 1 3 21 0 0 0 clipBoard
+control 1 3 20 0 0 0 bank
+control 1 3 101 0 0 0 pad:1
+control 1 3 103 0 0 0 pad:2
+control 1 3 102 0 0 0 pad:3
+control 1 3 100 0 0 0 pad:4
+control 1 3 98 0 0 0 pad:5
+control 1 3 97 0 0 0 pad:6
+control 1 3 96 0 0 0 pad:7
+control 1 3 99 0 0 0 pad:8
+control 1 3 92 0 0 0 pad:9
+control 1 3 94 0 0 0 pad:10
+control 1 3 95 0 0 0 pad:11
+control 1 3 93 0 0 0 pad:12
+control 1 3 91 0 0 0 pad:13
+control 1 3 88 0 0 0 pad:14
+control 1 3 89 0 0 0 pad:15
+control 1 3 90 0 0 0 pad:16
+control 1 3 35 0 0 0 ctrl1Sense
+control 1 3 36 0 0 0 ctrl2Sense
+control 1 3 37 0 0 0 ctrl1Ring
+control 1 3 38 0 0 0 ctrl2Ring
+control 1 3 19 0 0 0 hold
+
+> b6ddd8e9ac3961cf 14
+counts 0 15 0
+
+> b984f05cf52a659b 75
+event 84051400 2 5 640 0 0.62561094819159335 0 0 0 0 wheel:1
+counts 1 12 0
+
+> c1f78b3b68a870c2 487
+event 847f0000 2 127 0 0 0 0 0 0 0 
+event 847f0100 2 255 0 0 0 0 0 0 0 
+event 847f0200 2 383 0 0 0 0 0 0 0 
+event 847f0300 2 511 0 0 0 0 0 0 0 
+event 847f0400 2 127 128 0 0 0 0 0 0 
+log unknown message 84 7f 00 00 (analog, id 127, value 0)
+log unknown message 84 7f 01 00 (analog, id 255, value 0)
+log unknown message 84 7f 02 00 (analog, id 383, value 0)
+log unknown message 84 7f 03 00 (analog, id 511, value 0)
+log unknown message 84 7f 04 00 (analog, id 127, value 128)
+counts 5 0 5
+
+> cfa90a279e3e9eb7 75
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+counts 1 0 0
+
+> d68a013c4c7a0f02 256
+event 84050802 2 5 258 0 0.25219941348973607 0 0 0 0 wheel:1
+event 8405080f 2 5 271 0 0.2649071358748778 0 0 0 0 wheel:1
+event 84050810 2 5 272 0 0.26588465298142716 0 0 0 0 wheel:1
+event 8405087e 2 5 382 0 0.37341153470185728 0 0 0 0 wheel:1
+counts 4 0 0
+
+> d8a2150274460430 99
+event 82560000 3 86 0 0 1 0 0 0 0 button:1
+event 81560000 4 86 0 0 0 0 0 0 0 button:1
+counts 2 0 0
+
+> db71e330c28421a3 56
+event 82560000 3 86 0 0 1 0 0 0 0 button:1
+counts 1 0 0
+
+> dce15f67a46b3abb 256
+event 84050401 2 5 129 0 0.12609970674486803 0 0 0 0 wheel:1
+event 84050402 2 5 130 1 0.1270772238514174 0 0 0 0 wheel:1
+event 8405040f 2 5 143 0 0.13978494623655913 0 0 0 0 wheel:1
+event 84050410 2 5 144 0 0.14076246334310852 0 0 0 0 wheel:1
+counts 4 0 0
+
+> e3144552b8fb3a0c 54
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+counts 1 2 0
+
+> ebac16cfa68d5e47 13
+counts 0 0 0
+
+> fa988762d669cd27 137
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 1 screen:1
+event 83000001 1 0 1 0 0.0078740000000000008 1 0 0 4 screen:1
+counts 2 0 0
+
+> fbbcce7b0a3a597c 54
+event 84050000 2 5 0 0 0 0 0 0 0 wheel:1
+counts 1 3 0
+

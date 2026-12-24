@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A profile's hardware section (docs/profile.schema.json, RFC 0024), read into capability records:
-//! the Rust port of `core/hardware/src/capabilities.cpp` (#23 stage 9). The C++ stays, because
-//! hosts/common/Profile.cpp calls it (and so do core/hardware/tests/service.cpp and plugin.cpp).
+//! the Rust port of `core/hardware/src/capabilities.cpp` (#23 stage 9), since deleted.
 //!
 //! The JSON is read by the small reader in `json` below, which accepts and refuses what the C++'s
 //! sheredom/json.h does: the first of two equal keys is the one `member` returns, there is no depth

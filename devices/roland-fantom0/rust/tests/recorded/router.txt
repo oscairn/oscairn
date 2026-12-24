@@ -1,0 +1,43 @@
+# What the C++ answered (core/test-support/recorded.rs): `> HASH LENGTH` of a question, then the answer's bytes.
+> e8a6cf369c1cd832 1082
+message 0 903c64
+message 0 803c28
+message 0 903c00
+message 0 903d01
+message 0 903e7f
+message 0 803d7f
+message 0 803f00
+message 1 b0407f
+message 4 b0403f
+message 5 b04040
+message 1 b04000
+message 1 b00763
+message 2 b10763
+message 3 b20763
+message 4 b30763
+message 5 b40763
+message 1 904001
+message 3 804200
+message 4 c005
+message 5 d007
+message 0 904150
+message 0 90435a
+message 1 b0407f
+message 0 803e00
+message 0 804100
+message 0 804300
+message 1 804000
+message 1 b04000
+message 5 b04000
+log unknown long frame, 112 bytes: 13 02 60 09 10 20 30 40 00 00 00 00 70 00 00 00
+log unknown frame: 06 a1 61 00 0a 91 41 7f 00 00 00 04
+log unknown frame: 06 75 61 00 0b b0 07 63 00 00 00 04
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+log unknown frame: 0a 02 60 00 01 02 00 00 00 00 00 02
+counts 29 0 13
+

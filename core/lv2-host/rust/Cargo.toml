@@ -1,6 +1,5 @@
-# The LV2 host (core/lv2-host's Host.cpp, Patch.h, StateBridge.h, Urids.h and Worker.cpp) in Rust, over lilv, which build.rs
-# links. No crates. The engine core has it with its lv2 feature only: no other build needs lilv. The C++ stays beside it;
-# tests/ run the same scripts through both.
+# The LV2 host, over lilv, which build.rs links. No crates. The engine core has it with its lv2 feature only: no other build
+# needs lilv. tests/ hold it to what the C++ one it replaced answered.
 [package]
 name = "oscairn-lv2-host"
 version = "0.1.0"

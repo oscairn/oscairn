@@ -16,6 +16,9 @@ crate-type = ["staticlib"]
 oscairn-plugin-core = { path = "../../plugin-core/rust" }
 clap-sys = { path = "../../../core/clap-host/rust/vendor/clap-sys-0.5.0" }
 
+[features]
+lv2 = ["oscairn-plugin-core/lv2"] # LV2 plugins in a Performance, as in the engine (CMake's OSCAIRN_LV2); links lilv
+
 [dev-dependencies]
 oscairn-control = { path = "../../../core/control/rust" } # the Performance the test host plays
 
@@ -23,6 +26,11 @@ oscairn-control = { path = "../../../core/control/rust" } # the Performance the 
 [[example]]
 name = "clap_transport"
 path = "tests/clap_transport.rs"
+
+# A host's calls on the built Oscairn.clap (ctest plugin-clap-shell-rust).
+[[example]]
+name = "clap_shell"
+path = "tests/clap_shell.rs"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

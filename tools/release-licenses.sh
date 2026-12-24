@@ -8,8 +8,6 @@ copy_licenses() {
 	cp CREDITS.md "$licenses/CREDITS.md"
 	cp core/clap-host/third_party/clap/LICENSE "$licenses/CLAP-MIT.txt"
 	cp core/clap-ext/LICENSE "$licenses/oscairn-clap-MIT.txt"
-	cp core/control/third_party/miniz/LICENSE "$licenses/miniz-MIT.txt"
-	cp core/control/third_party/monocypher/LICENCE.md "$licenses/Monocypher-BSD-2-Clause-or-CC0.md"
 	cp hosts/standalone/icons/LICENSE "$licenses/Lucide-ISC.txt"
 	cp hosts/common/themes/oscairn-dark/fonts/OFL.txt "$licenses/Inter-OFL-1.1.txt"
 	cp "$deps/samplepack-src/LICENSE" "$licenses/samplepack-MIT.txt"

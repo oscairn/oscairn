@@ -40,10 +40,10 @@ authoritative.
   unchanged with their history from his KICK firmware fork. The plugin is moving to a repository
   of its own ([#441](https://github.com/oscairn/oscairn/issues/441)); until then its source is in
   [plugins/modular](plugins/modular/README.md), and Oscairn does not build it.
-- **Pad layouts:** the in-key pad fills (rows continuing, up a fourth or up a third, in key or
-  chromatic) in [core/control/src/pads.cpp](core/control/src/pads.cpp) follow chillbeast's
-  `PadLayout` in the same fork (`kick_pad_layout.h`, AGPL-3.0-or-later). The per-pad note,
-  channel, velocity and pressure settings follow the stock KICK firmware's MIDI Control mode.
+- **Pad layouts:** the C++ control layer's in-key pad fills (rows continuing, up a fourth or up a third), gone with it,
+  followed chillbeast's `PadLayout` in the same fork (`kick_pad_layout.h`, AGPL-3.0-or-later); the scales
+  (`PAD_SCALES`, [core/control/rust/src/session/parts.rs](core/control/rust/src/session/parts.rs)) come from that file. The per-pad note, channel, velocity and pressure settings
+  ([core/control/rust/src/session.rs](core/control/rust/src/session.rs)) follow the stock KICK firmware's MIDI Control mode.
 
 ## Interface font
 
@@ -101,43 +101,11 @@ authoritative.
   fetched when Oscairn is configured, and from the `oscairn-samplepack` package in the OS image.
   The Rust control layer builds the same source from a copy in `core/control/rust/vendor`.
 
-## Archives
-
-- **miniz:** Rich Geldreich, RAD Game Tools and Valve Software
-  ([richgel999/miniz](https://github.com/richgel999/miniz), MIT). The unmodified 3.0.2
-  `miniz.c` and `miniz.h` are vendored to read and write library and export archives
-  (RFC 0021), with their [license](core/control/third_party/miniz/LICENSE) and
-  [pinned provenance](core/control/third_party/miniz/upstream.json).
-
 ## The library's index
 
-- **SQLite:** D. Richard Hipp and the SQLite developers ([sqlite.org](https://www.sqlite.org),
-  public domain). The unmodified 3.46.1 amalgamation's `sqlite3.c` and `sqlite3.h` are vendored
-  for the library's index (RFC 0023), with their
-  [pinned provenance](core/control/third_party/sqlite/upstream.json). Archive
-  `sqlite-amalgamation-3460100.zip` SHA-256
-  `77823cb110929c2bcb0f5d48e4833b5c59a8a6e40cdea3936b99e199dbbe5784`; `sqlite3.c` SHA3-256
-  `186a1baa476b6d546de155160ca6d30ff7b7e6ee375f0bb6445e1a3d180a7dad`, as its release log gives it.
-- **SQLite, bundled in libsqlite3-sys:** the Rust port of the library (`core/control/rust`, RFC 0049
-  step 2) reads the same index through **rusqlite** with its `bundled` feature, which compiles the
-  SQLite amalgamation that **libsqlite3-sys** carries (public domain) at the version `core/Cargo.lock`
-  pins. It is built for the desktop tests only; the device image does not build the Rust control
-  layer yet.
-
-## Signatures
-
-- **Monocypher:** Loup Vaillant, Michael Savage, Fabio Scotoni and the Monocypher contributors
-  ([monocypher.org](https://monocypher.org), BSD-2-Clause or CC0-1.0, either). The unmodified
-  4.0.2 `monocypher.c` and `monocypher.h`, and the optional `monocypher-ed25519.c` and
-  `monocypher-ed25519.h` (Ed25519 with SHA-512; Monocypher's own EdDSA uses BLAKE2b), are
-  vendored to sign and check packages (RFC 0006), with their
-  [license](core/control/third_party/monocypher/LICENCE.md) and
-  [pinned provenance](core/control/third_party/monocypher/upstream.json). Release tarball
-  `monocypher-4.0.2.tar.gz` SHA-256 `38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c`;
-  `monocypher.c` `afe2b098c8569577a84488e0b98d276d1fba6506adea68bb9241a52111734c59`,
-  `monocypher.h` `f78bb31255cfb7beba66afd2137f5194c8a025cf40488b6cc1e295234d43f374`,
-  `monocypher-ed25519.c` `7c9b16056cbd27521919e8a6f56a228808b9e718afc42e3d33f28c08e5abdee2`,
-  `monocypher-ed25519.h` `bd546edcd468d64e28caa3dbf4b1d6bfad7435c0ce994723fd81aae26405121b`.
+- **SQLite:** D. Richard Hipp and the SQLite developers ([sqlite.org](https://www.sqlite.org), public domain). The library's
+  index (RFC 0023) is read and written through **rusqlite** with its `bundled` feature, which compiles the SQLite
+  amalgamation that **libsqlite3-sys** carries at the version `core/Cargo.lock` pins.
 
 ## The package reader in Rust
 
@@ -169,9 +137,8 @@ that audit.
 
 ## Adapted Worker implementation
 
-Following that audit, [Worker.cpp](core/lv2-host/Worker.cpp) and
-[Worker.h](core/lv2-host/Worker.h) adapt **David Robillard's Jalv Worker design** into
-Oscairn's C++ host. They retain ISC notices, with the full
+Following that audit, [worker.rs](core/lv2-host/rust/src/worker.rs) adapts **David Robillard's Jalv Worker design** into
+Oscairn's LV2 host. It retains the ISC notice, with the full
 [license](core/lv2-host/third_party/jalv/ISC.txt) and
 [source revision/path/modification record](core/lv2-host/third_party/jalv/upstream.json).
 The adaptation replaces Zix infrastructure, bounds packet/response work, and changes

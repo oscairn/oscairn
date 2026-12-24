@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The engine built with OSCAIRN_CONTROL=rust (RFC 0049 step 4) runs the Rust Session: oscairn-engine on the null device in
+"""The engine runs the Session: oscairn-engine on the null device in
 fresh data and home folders saves its startup Performance, loads it, and plays a note into a take; the take's Device outputs.wav holds
 the note and Notes.mid its events, and engine.timing the synth's worker's load guard.
 
@@ -95,4 +95,23 @@ with tempfile.TemporaryDirectory() as home:
         output = log.read()
         if sys.exc_info()[0]:
             print(output)
+# Its output a log reader's pipe (RFC 0038) and the reader gone before the first line: the engine starts, plays and stops all the same.
+with tempfile.TemporaryDirectory() as home:
+    path = os.path.join(home, 'engine.sock')
+    env = {**os.environ, 'HOME': home, 'OSCAIRN_DATA_HOME': os.path.join(home, 'data'), 'OSCAIRN_CONFIG_HOME': os.path.join(home, 'config'), 'OSCAIRN_WORKERS': 'none such'}
+    reader, writer = os.pipe()
+    os.close(reader)
+    process = subprocess.Popen([engine, '--socket', path, '--audio', 'null', '--buffer-frames', '128', '--startup-performance'], env=env, stdout=writer, stderr=writer)
+    os.close(writer)
+    try:
+        for _ in range(300):
+            if os.path.exists(path) or process.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert process.poll() is None, 'the engine ended with its log reader gone: %s' % process.poll()
+        assert 'synth' in {n['name'] for n in rpc(path, 'graph.get')['nodes']}, 'the engine answers with its log reader gone'
+    finally:
+        process.terminate()
+        code = process.wait(30)
+    assert code == 0, 'the engine stops cleanly with its log reader gone: %s' % code
 print('ok: the engine on the Rust Session saves, loads and plays a Performance over its socket')

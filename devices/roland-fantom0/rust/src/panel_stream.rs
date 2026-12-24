@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The panel's byte stream cut into messages (panel_reader.cpp's `PanelReader::bytes`), ported from
-// devices/roland-fantom0/src/panel_reader.cpp. The C++ stays in the engine (DeviceReaders.cpp calls
-// it); tests/stream.rs feeds the same map and byte streams to both (tests/panel_stream_oracle.cpp).
+// devices/roland-fantom0/src/panel_reader.cpp, since deleted; tests/stream.rs holds it to the
+// C++'s recorded answers.
 // Nothing here touches a device: a message is four bytes and the clock is the caller's.
 
 use std::collections::HashMap;

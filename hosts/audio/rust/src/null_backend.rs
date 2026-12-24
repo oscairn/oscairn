@@ -118,6 +118,7 @@ struct BackendState {
     outputs: Vec<Device>,
     inputs: Vec<Device>,
     refuse: Option<Refuse>,
+    rate_override: Option<f64>,
     midi_inputs: Vec<MidiPortInfo>,
     midi_outputs: Vec<MidiPortInfo>,
     receivers: HashMap<String, MidiReceive>,
@@ -153,6 +154,7 @@ impl NullBackend {
                     outputs,
                     inputs,
                     refuse: None,
+                    rate_override: None,
                     midi_inputs: Vec::new(),
                     midi_outputs: Vec::new(),
                     receivers: HashMap::new(),
@@ -172,6 +174,11 @@ impl NullBackend {
         F: Fn(&str) -> String + Send + Sync + 'static,
     {
         lock_unpoison(&self.inner.state).refuse = Some(Arc::new(refuse));
+    }
+
+    /// Tests: a device that opens at this rate whatever rate was asked for (RateOverrideBackend of midi_engine_test).
+    pub fn set_rate_override(&self, rate: Option<f64>) {
+        lock_unpoison(&self.inner.state).rate_override = rate;
     }
 
     pub fn clear_refuse(&self) {
@@ -245,7 +252,7 @@ impl NullBackend {
 
     /// Opens a stream, returning the C++ backend's error text on failure.
     pub fn open(&self, request: &StreamRequest, sink: Arc<dyn AudioSink>) -> Result<NullStream, String> {
-        let (out, input, refuse) = {
+        let (out, input, refuse, rate_override) = {
             let state = lock_unpoison(&self.inner.state);
             let Some(out) = find_device(&state.outputs, &request.output).cloned() else {
                 return Err(format!("no audio output device is named {}", request.output));
@@ -258,7 +265,7 @@ impl NullBackend {
             } else {
                 Device::default()
             };
-            (out, input, state.refuse.clone())
+            (out, input, state.refuse.clone(), state.rate_override)
         };
         if let Some(refuse) = refuse {
             let why = refuse(&out.name);
@@ -274,7 +281,7 @@ impl NullBackend {
             input: if request.input_channels != 0 { input.name.clone() } else { String::new() },
             output_channels: out.channels,
             input_channels: input.channels.min(request.input_channels),
-            rate: if request.rate > 0.0 { request.rate } else { out.rates.first().copied().unwrap_or(0.0) },
+            rate: rate_override.unwrap_or(if request.rate > 0.0 { request.rate } else { out.rates.first().copied().unwrap_or(0.0) }),
             frames: if request.frames > 0 { request.frames } else { out.sizes.first().copied().unwrap_or(0) },
         };
         NullStream::new(self.clone(), info, self.inner.paced, sink)

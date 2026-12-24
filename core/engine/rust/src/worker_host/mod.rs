@@ -5,9 +5,6 @@
 //! events. Control calls travel over the worker's socket. A failed worker is restarted, and each node gets back its state,
 //! prepared sounds and parameter values.
 //!
-//! While the engine and the Session are C++, the graph reaches a node through a thin C++ PluginHost face
-//! (plugin-host/src/rust_worker_host.cpp) over the calls in ffi.rs; the Rust Session will call it directly.
-//!
 //! Fields documented "under control" are read and written only while the process's control lock is held, as in the C++;
 //! "audio thread" ones only by the thread rendering the node. They sit in UnsafeCells, the lock they are under said where
 //! they are declared, so the code keeps the C++'s shape.
@@ -15,7 +12,6 @@
 mod audio;
 pub mod face;
 pub(crate) use audio::GroupRoute;
-pub mod ffi;
 mod node;
 #[cfg(unix)]
 pub(crate) mod os;
@@ -255,7 +251,7 @@ pub(crate) fn service_interval_ms() -> i64 {
     }
 }
 
-/// What the C++ face lends the Rust host (ffi.rs's oscairn_worker_host_calls): a node's WorkerTiming, its counters (only in
+/// What the face (face.rs) lends the host: a node's WorkerTiming, its counters (only in
 /// the engine-cost-budget build of the face), and the answer to a worker's asset request from an AssetResolver.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -276,14 +272,14 @@ pub struct Calls {
 }
 pub(crate) static CALLS: Mutex<Option<Calls>> = Mutex::new(None);
 static CALLS_SET: AtomicPtr<Calls> = AtomicPtr::new(std::ptr::null_mut());
-/// The control layer's list of library items (clap_host.h's items and items_context), for a worker's item_count.
+/// The control layer's list of library items (oscairn_clap_assets' items and items_context), for a worker's item_count.
 #[derive(Clone, Copy)]
 pub struct Items(pub Option<unsafe extern "C" fn(*mut c_void, *const std::ffi::c_char, u32, *mut oscairn_clap_sys::oscairn_item_t, u32) -> u32>, pub *mut c_void);
-// SAFETY: the control layer's call answers from any thread (clap_host.h), its context alive while plugins are.
+// SAFETY: the control layer's call answers from any thread, its context alive while plugins are.
 unsafe impl Send for Items {}
 /// The face's calls, for the audio thread: set once, before the first node, never freed.
 pub(crate) fn calls() -> Option<&'static Calls> {
-    // SAFETY: a leaked Box, set once (ffi.rs's init) and never changed after.
+    // SAFETY: a leaked Box, set once and never changed after.
     unsafe { CALLS_SET.load(Acquire).as_ref() }
 }
 pub(crate) fn set_calls(c: Calls) {
@@ -304,6 +300,15 @@ fn worker_allowance(frames: u32, rate: f64, override_us: Option<&str>) -> i64 {
 /// OSCAIRN_WORKER_SPIN_US as spinWindow reads it: whole microseconds above 0, at most a second; else none.
 fn spin_us(v: Option<&str>) -> i64 {
     v.and_then(|v| v.parse::<i64>().ok()).filter(|us| (1..=1_000_000).contains(us)).unwrap_or(0)
+}
+
+/// The spin window in nanoseconds: `us` microseconds held to half the allowance; none for 0.
+fn spin_ns(us: i64, allowance: i64) -> i64 {
+    if us > 0 {
+        (us * 1000).min(allowance / 2)
+    } else {
+        0
+    }
 }
 
 /// A plugin loaded into a worker and the effect contexts made from it: what a restarted worker loads again to make them,
@@ -429,6 +434,9 @@ const MIB64: u64 = 64 << 20;
 
 impl Process {
     pub fn new(program: &str, rate: f64, frames: u32, offline: bool, memory_limit: u64) -> R<Arc<Process>> {
+        // What the audio thread reads of these is read here first: reading a setting allocates (on Windows also one not set).
+        LazyLock::force(&WORKER_REST);
+        LazyLock::force(&CORES);
         // Read here, on the creating thread: OSCAIRN_WORKER_REPLY_SECONDS shortens it for tests; a day at most, so the
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));
@@ -551,7 +559,7 @@ impl Process {
         let budget = if o != 0 { o } else { worker_allowance(n, self.rate(), None) };
         self.budget_ns.store(budget, SeqCst);
         let us = self.spin_us.load(Relaxed);
-        self.spin_ns.store(if us > 0 { (us * 1000).min(budget / 2) } else { 0 }, SeqCst);
+        self.spin_ns.store(spin_ns(us, budget), SeqCst);
     }
     /// The audio thread, with each block's length: one that comes twice in a row is the running length (the odd tail of a
     /// callback longer than the engine's block does not move it); none longer than `frames` counts.
@@ -855,7 +863,7 @@ impl Process {
         };
         let Items(items, context) = *lock(&self.items);
         let mut out = vec![oscairn_clap_sys::oscairn_item_t::default(); oscairn_clap_sys::OSCAIRN_ITEMS_MAX as usize];
-        // SAFETY: the control layer's call (clap_host.h), any thread, given the buffer of the capacity it is told.
+        // SAFETY: the control layer's call, any thread, given the buffer of the capacity it is told.
         let n = items.map_or(0, |f| unsafe { f(context, type_id.as_ptr(), max_version, out.as_mut_ptr(), oscairn_clap_sys::OSCAIRN_ITEMS_MAX) });
         let text = |b: &[std::ffi::c_char]| b.iter().map(|&c| c as u8).take_while(|&c| c != 0).collect::<Vec<u8>>();
         let mut w = Writer::default();
@@ -1851,4 +1859,44 @@ pub(crate) fn plugin_processes() -> Vec<i32> {
 /// The plugin host pool's cost of a process: its plugins' costs, a tenth of the block each one not measured yet. Under HOSTS.
 pub(crate) fn cost(h: &pool::Hosts, p: &Process) -> f64 {
     lock(&p.nodes).iter().map(|n| h.costs.get(n.get().id()).copied().unwrap_or(0.1)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn allowance_is_half_the_period_or_a_valid_override() {
+        assert_eq!(worker_allowance(128, 48000.0, None), 1_333_333, "half the block's period");
+        assert_eq!(worker_allowance(256, 48000.0, Some("")), 2_666_666);
+        assert_eq!(worker_allowance(64, 44100.0, None), 725_623);
+        assert_eq!(worker_allowance(128, 48000.0, Some("2000")), 2_000_000, "an override in microseconds");
+        assert_eq!(worker_allowance(128, 48000.0, Some("50000")), 50_000_000);
+        for bad in ["0", "-5", "1.5", "abc", "99999999999"] {
+            assert_eq!(worker_allowance(128, 48000.0, Some(bad)), 1_333_333, "{bad} leaves the derived allowance");
+        }
+    }
+    #[test]
+    fn spin_window_is_held_to_half_the_allowance() {
+        let allowed = 1_333_333;
+        assert_eq!(spin_ns(spin_us(Some("200")), allowed), 200_000, "a spin window within half the allowance");
+        assert_eq!(spin_ns(spin_us(Some("5000")), allowed), allowed / 2, "clamped to half the allowance");
+        for none in [None, Some(""), Some("0"), Some("-3"), Some("1.5"), Some("2000000")] {
+            assert_eq!(spin_ns(spin_us(none), allowed), 0, "{none:?}: none");
+        }
+    }
+
+    /// OSCAIRN_WORKER_MEMORY_MB is a worker's memory limit in MiB; what is not a whole number leaves the default (4096). One test
+    /// for the three values, as the environment is the process's.
+    #[test]
+    fn the_memory_limit_comes_from_the_environment() {
+        let limit = |value: &str| {
+            std::env::set_var("OSCAIRN_WORKER_MEMORY_MB", value);
+            PlacementPolicy::from_env().memory_limit
+        };
+        let (a, b, c) = (limit("512"), limit("abc"), limit("-5"));
+        std::env::remove_var("OSCAIRN_WORKER_MEMORY_MB");
+        assert_eq!(a, 512 << 20, "512 gives 512 MiB");
+        assert_eq!(b, 4096 << 20, "abc leaves the default");
+        assert_eq!(c, 4096 << 20, "-5 leaves the default");
+    }
 }

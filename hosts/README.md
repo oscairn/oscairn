@@ -3,63 +3,42 @@
 Programs built on the core: a file renderer, a live audio/MIDI engine and a desktop UI.
 
 - `render/`: `oscairn-render`, the headless file renderer used in CI, in Rust (`render/rust`) on the Rust graph.
-- `engine/rust/`: the engine's shell in Rust, `oscairn-engine-rust`: all the C++ shell does (command line, device profile,
-  managed lease, control socket, main loop, audio devices, MIDI, controllers, panel and keyboard) on the Rust `Session`. Built with
-  `OSCAIRN_CONTROL=rust` (below), and held to the C++ shell's own tests and answers (`engine-shell-*`).
-  `-DOSCAIRN_ENGINE_SHELL=rust` installs it as `oscairn-engine`; the default is still `cpp`. Linux and macOS: Windows needs its
-  stop event and transport here first.
-  Its library (`src/lib.rs`, `engine/RustHost.h`) is the Rust that C++ shell links: the `Session` and its socket server, and
-  around them web repositories, a profile's session setup, preinstalled packages and Mackie surfaces.
-- `audio/`: shared audio/MIDI adapter. It opens the audio output (cpal, through `audio-device/`,
-  behind the `AudioBackend` interface of `AudioBackend.h`) and all MIDI inputs and outputs (midir through the
-  same library, on the desktops, and ALSA raw MIDI where a Linux kernel has no sequencer),
-  converts arrival timestamps, and services the JUCE-free core `Session` from its own main loop
-  (`ControlLoop.h`: it sleeps until a request wakes it or the next 5 ms tick).
-- `audio-device/`: the audio devices on Rust's cpal, a shared library (`liboscairn_audio_device`)
-  the engine loads from beside the program (`CpalBackend.cpp`; an `OSCAIRN_AUDIO_DEVICE_LIB` path
-  overrides it). A C table (`include/oscairn_audio_device.h`) lists devices (names as the hint
-  describes them, or an ALSA address), asks what a device offers, opens a stream stopped and counts its
-  xruns; the device thread converts the engine's planar floats to the device's format (f32, i32 or i16)
-  with everything allocated when the stream opens, and a duplex stream's input crosses a lock-free ring.
-  MIDI ports, by identifier and name, are listed, opened as a receiving callback or a sending connection, and
-  noticed coming and going by a poll of the library's own. Its tests (`audio-device-cargo`) run without a device, with a counting allocator proving a callback
-  allocates nothing. The table is a thin layer over the crate's Rust API, which the Rust engine shell's
-  `CpalBackend` (`audio/rust/src/cpal_backend.rs`) calls directly; on Linux that crate's `cpal_live` test plays real
-  cpal streams on ALSA's `file` and `null` plugins and compares each answer with `CpalBackend.cpp`'s.
-  Its own `Cargo.lock`; the device bundle builds it offline from `oscairn-ui-crates`.
-  On Linux without the ALSA sequencer it reads ALSA raw MIDI devices itself (`RawMidi.h`,
-  parsed by `MidiStream.h`) into the same path.
+- `engine/`: `oscairn-engine` (`engine/rust`), a console process that owns the audio/MIDI adapter below and a local JSON-RPC
+  server on the control layer's `Session` (`core/control/rust`): command line, device profile, managed lease, control socket,
+  main loop, audio devices, MIDI, controllers, panel and keyboard. On Windows it ends on its stop event
+  (`Local\oscairn-stop-PID`) and refuses `--managed`. Closing a connected controller does not close the audio engine or
+  reset its transport/held notes. Its tests are `engine-shell-*`.
+- `audio/rust`: the audio/MIDI adapter, `AudioEngine` (`src/audio_host.rs`). It opens the audio output (cpal, through
+  `audio-device/`, behind the `AudioBackend` trait) and all MIDI inputs and outputs (midir through the
+  same crate, on the desktops, and ALSA raw MIDI, `src/raw_midi.rs`, where a Linux kernel has no sequencer),
+  converts arrival timestamps, and services the `Session` from its own main loop
+  (`src/control_loop.rs`: it sleeps until a request wakes it or the next 5 ms tick).
   The startup Performance has two parts: Synth (the keys play the Basic Synth)
   and Sequencer (the step sequencer, also playing that synth). Its nodes are named
   `sequencer` and `synth`, which the panel layouts bind to. The step sequencer is moving to a
   repository of its own (#441): when its file is not in the plugins folder there is no Sequencer part.
   MIDI notes, polyphonic/channel pressure, sustain (CC64), emergency releases (CC120/123)
   and optional MIDI clock enter here.
-  `rust/` is its Rust port (RFC 0049), beside it until step 5 deletes it: the parts, their tests against the C++, and
-  `AudioEngine` (`rust/src/audio_host.rs`), the same adapter on the Rust `Session`, which the Rust shell above runs.
-- `engine/`: `oscairn-engine`, a console process that owns that audio/MIDI adapter and a
-  local JSON-RPC server, on the Rust `Session` (`RustSession.h`, `RustEngine.h`). `-DOSCAIRN_CONTROL=cpp` builds it, the DAW
-  plugin and `control-replay` on the C++ one instead, until [RFC 0049](../docs/rfcs/0049-control-layer-in-rust.md)'s step 5
-  deletes that; it is still the default in a sanitizer build. A build folder configured before the default
-  changed keeps `cpp` in its cache. No JUCE GUI modules are linked. Closing a connected controller
-  does not close the audio engine or reset its transport/held notes.
-- `plugin-core/`: the DAW plugin's core ([RFC 0047](../docs/rfcs/0047-daw-plugin.md) step 1),
+- `audio-device/`: the audio devices on Rust's cpal, a crate the engine is built with. It lists devices (names as the hint
+  describes them, or an ALSA address), says what a device offers, opens a stream stopped and counts its
+  xruns; the device thread converts the engine's planar floats to the device's format (f32, i32 or i16)
+  with everything allocated when the stream opens, and a duplex stream's input crosses a lock-free ring.
+  MIDI ports, by identifier and name, are listed, opened as a receiving callback or a sending connection, and
+  noticed coming and going by a poll of the crate's own. Its tests (`audio-device-cargo`) run without a device, with a counting
+  allocator proving a callback allocates nothing; on Linux the adapter's `cpal_live` test plays real cpal streams on ALSA's
+  `file` and `null` plugins. Its own `Cargo.lock`; the device bundle builds it offline from `oscairn-ui-crates`.
+- `plugin-core/rust/`: the DAW plugin's core ([RFC 0047](../docs/rfcs/0047-daw-plugin.md) step 1),
   a library every plugin format wraps: one Performance per instance, picked from the library and
   loaded on a control thread of its own while the DAW's blocks keep playing, its state the whole
   Performance as the engine saves it. No device layer: the DAW's blocks are the clock.
-- `plugin-core/rust/` and `plugin-clap/rust/`: the same core and its CLAP shell in Rust on the Rust `Session`
-  ([RFC 0049](../docs/rfcs/0049-control-layer-in-rust.md)), which make `Oscairn.clap` and the VST3 and AU around it (`plugin-core-rust`,
-  `plugin-core-workers-rust`, `plugin-clap`, and with `OSCAIRN_DAW_FORMATS` `plugin-vst3-host` and `plugin-auv2-host`). They alone
-  follow the DAW's tempo and transport, play every event of a dense block and reset (`plugin-clap-transport`). With
-  `OSCAIRN_CONTROL=cpp` those are the C++ core's and shell's, and the Rust ones are built and tested beside them, their tests'
-  names ending in `-rust`.
-- `process/`: process startup and lifetime locks for the engine, independent of JUCE (`EngineLease` for a `--managed`
-  engine, `spawnChild`). The desktop app's own start and supervision of the engine is in the Rust UI (`ui/src/desktop.rs`).
+- `plugin-clap/rust/`: its CLAP shell, which makes `Oscairn.clap` and the VST3 and AU around it (`plugin-core-rust`,
+  `plugin-core-workers-rust`, `plugin-clap-shell-rust`, and with `OSCAIRN_DAW_FORMATS` `plugin-vst3-host` and
+  `plugin-auv2-host`). It follows the DAW's tempo and transport, plays every event of a dense block and resets
+  (`plugin-clap-transport`).
 - The Rust UI, `oscairn-ui`, is in [`ui/`](../ui) and is not built by default ([Rust UI](../docs/rust-ui.md)).
-- `common/`: what the engine and the apps share, apart from any UI: device profiles (`Profile`, `profiles/`),
-  session setup (`SessionSetup`), app manifests (`AppManifest`), `Executable.h`, the built-in themes (`themes/`,
-  which the Rust UI embeds) and their tests (`common-profile`, `common-executable-file`). They use the core's JSON and `std::filesystem`, no JUCE.
-  `common/rust` is their Rust port (#23), checked against the C++ by `common-rust-differential`; the C++ engine still uses the C++.
+- `common/`: what the engine and the apps share, apart from any UI, in `common/rust`: device profiles (`profile.rs`, `profiles/`),
+  session setup (`session_setup.rs`), app manifests (`app_manifest.rs`), `executable.rs`, the built-in themes (`themes/`,
+  which the Rust UI embeds) and their tests (`common-rust-differential`, held to the deleted C++'s recorded answers).
 - `standalone/`: the desktop app's build: no program of its own. `oscairn-ui` ([Rust UI](../docs/rust-ui.md), "On a computer")
   is the app; it starts `oscairn-engine` from beside it, restarts it when it ends, and stops it on quit. The folder holds
   the CMake target that puts them together (the macOS bundle `Oscairn.app`, or a folder), the bundle's `Info.plist.in`, the
@@ -240,9 +219,9 @@ app opens there.
 
 RFC 0022's apps that run as programs of their own have no built-in instance any more: the JUCE Setlist
 and Settings app processes, their supervisor (`AppProcesses`) and their manifests are gone (#285), the Rust
-UI having both screens. The engine still reads app manifests (`common/AppManifest.h`: `Apps/` beside the
+UI having both screens. The engine still reads app manifests (`common/rust/src/app_manifest.rs`: `Apps/` beside the
 program, else `share/oscairn/apps`) for the memory an always-available app reserves
-(`SessionSetup.cpp`); none ships.
+(`common/rust/src/session_setup.rs`); none ships.
 
 The Rust UI is their host (`ui/src/apps/`, RFC 0022 step 3). It reads the manifests in `OSCAIRN_APPS`, else the same
 folders, and starts an app when it is asked for something: on a connection of its own to the engine it asks for the
@@ -337,6 +316,12 @@ maximum are split with the same mapping, using preallocated storage. On macOS, e
 inputs may require system microphone/audio-input permission; usage descriptions are
 included in both the helper and desktop app. Default launches do not request capture.
 
+Where the audio input does not open, or lacks a channel asked for, the Rust audio host
+(`hosts/audio/rust`) opens the output alone: the graph's input is silent, `session.status` lists its
+channels as unavailable and `audio.devices` says why in its `notice`. It is tried again when the
+device is next opened (`audio.set`, or a device that stopped); an input chosen with `audio.set` must open, or
+the device plays as it did before.
+
 `session.status` reports selected physical channel names/indices/availability and
 `audioReady`; the desktop shows unavailable audio when the device changes incompatibly.
 Sample-rate, device identity or channel-name changes suspend rendering rather than
@@ -360,7 +345,7 @@ For example, the FANTOM-07's profile gives
 `--output-device hw:1,0 --audio-outputs 0,1 --device-channels 6 --sample-rate 48000`.
 
 `--audio null`, on the desktop or `oscairn-engine`, opens the null device instead of any real one
-(`NullBackend.h`): a thread of its own plays the engine's callback at the pace of its rate and
+(`null_backend.rs`): a thread of its own plays the engine's callback at the pace of its rate and
 buffer (48 kHz unless `--sample-rate` says; the buffer as `--buffer-frames` or the profile asks),
 and the sound goes nowhere, so meters, the transport, workers and deadlines run as on a device. It
 opens no MIDI input or output either (its controllers' Mackie Control and feedback ports
@@ -406,7 +391,7 @@ process crash and reconnect, without using an audio device; the live GUI/listeni
 is still separate.
 
 
-The engine's main thread runs `AudioEngine::run` (`ControlLoop.h`), no JUCE loop: on macOS a
+The engine's main thread runs `AudioEngine::run` (`control_loop.rs`), no JUCE loop: on macOS a
 console program has no `NSApplication`, which the loop JUCE gave it needed. Screenshots also check that reopened tempo controls display the engine's
 current tempo. The smoke test is silent; it does not establish perceptual audio quality
 or test physical MIDI inputs.
@@ -462,9 +447,13 @@ Add `-DOSCAIRN_LV2=ON` when configuring either the renderer or the desktop/helpe
 use the same graph adapter. `oscairn-render` accepts `bundle.lv2#plugin-uri` alongside
 CLAP paths; `graph.add` accepts a bundle path plus the URI in `pluginId`. See
 [LV2 hosting](../core/lv2-host/README.md). The desktop layout and default CLAP demo are
-unchanged; the sound picker works with the loaded instrument. LV2-enabled macOS builds
+unchanged; the sound picker works with the loaded instrument. LV2-enabled builds
 currently link to the installed Lilv libraries; packaging those dependencies for another
-Mac is separate from the existing helper/plugin copying step.
+computer is separate from the existing helper/plugin copying step.
+
+The DAW plugin built from the Rust layer plays a Performance's LV2 plugins too, in every format
+(`plugin-clap-lv2`). It links to the installed Lilv in the same way, so it does not load on a computer without
+that. The release builds leave LV2 off.
 
 ## Plugin browser and appearance
 

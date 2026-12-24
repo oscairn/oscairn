@@ -27,7 +27,7 @@ pub const PERMISSIONS: [(&str, &str, &str); 10] = [
 /// Asked one by one after the list, each its own yes (RFC 0022).
 pub const ALONE: [&str; 3] = ["system", "network", "background"];
 
-/// The engine's machine-readable reason in a code refusal's `data.reason` (performance.cpp `installParts`): code
+/// The engine's machine-readable reason in a code refusal's `data.reason` (the control layer's session/packages_install.rs): code
 /// from an unknown source waits for the unsigned-code question, or an app waits for the install prompt's permissions.
 pub const REASON_UNKNOWN_SOURCE: &str = "unknown-source";
 pub const REASON_PERMISSIONS: &str = "permissions";
@@ -346,10 +346,10 @@ mod tests {
         assert_eq!(merged(&Value::Null, json!({"a": 1})), json!({"a": 1}));
     }
 
-    /// The docs list the words as the table has them, and the table names every permission the engine's grant tables know
-    /// (json_rpc.cpp `permissionNames`, performance.cpp `appPermissions`, rpc.rs `PERMISSION_NAMES`) and no other.
+    /// The docs list the words as the table has them, and the table names every permission the engine's grant table knows
+    /// (rpc.rs `PERMISSION_NAMES`) and no other.
     #[test]
-    fn the_words_match_the_docs_and_the_engines_permission_lists() {
+    fn the_words_match_the_docs_and_the_engines_permission_list() {
         let read = |path: &str| std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)).unwrap();
         let docs = read("docs/control-protocol.md");
         let (_, section) = docs.split_once("| Permission | Heading | In the install prompt, it may |").expect("the docs list the prompt's words");
@@ -358,15 +358,13 @@ mod tests {
         assert_eq!(rows, ours, "docs/control-protocol.md's install prompt table");
         let mut names: Vec<&str> = PERMISSIONS.iter().map(|p| p.0).collect();
         names.sort_unstable();
-        for (path, marker) in [("core/control/src/json_rpc.cpp", "permissionNames{"), ("core/control/src/performance.cpp", "appPermissions{"), ("core/control/rust/src/rpc.rs", "PERMISSION_NAMES: [&str; 10] = [")] {
-            let text = read(path);
-            let line = text.lines().find(|l| l.contains(marker)).unwrap_or_else(|| panic!("{path} has its list"));
-            let list = &line[line.find(marker).unwrap() + marker.len()..];
-            let list = &list[..list.find(['}', ']']).unwrap()];
-            let mut theirs: Vec<&str> = list.split(',').map(|x| x.trim().trim_matches('"')).collect();
-            theirs.sort_unstable();
-            assert_eq!(theirs, names, "{path}");
-        }
+        let (path, marker) = ("core/control/rust/src/rpc.rs", "PERMISSION_NAMES: [&str; 10] = [");
+        let text = read(path);
+        let (_, list) = text.split_once(marker).unwrap_or_else(|| panic!("{path} has its list"));
+        let list = &list[..list.find(']').unwrap()];
+        let mut theirs: Vec<&str> = list.split(',').map(|x| x.trim().trim_matches('"')).collect();
+        theirs.sort_unstable();
+        assert_eq!(theirs, names, "{path}");
     }
 
     #[test]
@@ -378,7 +376,7 @@ mod tests {
     }
 
     /// Each permission's plain words beside the exact methods (and subscription topics) it opens, recorded from
-    /// `appGrants()` in core/control/src/json_rpc.cpp and `GRANTS` in core/control/rust/src/rpc.rs (#720). Moving or
+    /// `GRANTS` in core/control/rust/src/rpc.rs (#720). Moving or
     /// adding a method under a permission fails the test below until these words are reviewed with it.
     const OPENED: [(&str, &str, &[&str]); 4] = [
         ("play", "play notes, start and stop the transport, change scenes and move the Performance's controls", &[
@@ -454,45 +452,20 @@ mod tests {
         ]),
     ];
 
-    fn grant_mask(expr: &str, rust: bool) -> u32 {
+    fn grant_mask(expr: &str) -> u32 {
         expr.split('|').map(str::trim).filter(|t| !t.is_empty()).fold(0, |mask, token| {
-            mask | match (rust, token) {
-                (false, "Any") | (true, "0") => 0,
-                (_, "Play") | (_, "PLAY") => 1,
-                (_, "Edit") | (_, "EDIT") => 2,
-                (_, "Library") | (_, "LIBRARY") => 4,
-                (_, "System") | (_, "SYSTEM") => 8,
+            mask | match token {
+                "0" => 0,
+                "PLAY" => 1,
+                "EDIT" => 2,
+                "LIBRARY" => 4,
+                "SYSTEM" => 8,
                 _ => panic!("unknown grant token {token:?} in {expr:?}"),
             }
         })
     }
 
-    fn cpp_grants() -> BTreeMap<String, u32> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/control/src/json_rpc.cpp");
-        let text = std::fs::read_to_string(path).unwrap();
-        let marker = "const std::map<std::string_view,uint32_t>& appGrants()";
-        let start = text.find(marker).expect("json_rpc.cpp has appGrants");
-        let open = start + text[start..].find("table{").expect("appGrants has a table") + "table{".len();
-        let end = open + text[open..].find("};").expect("appGrants table ends");
-        let mut rest = &text[open..end];
-        let mut grants = BTreeMap::new();
-        while let Some(at) = rest.find("{\"") {
-            let after = &rest[at + 2..];
-            let name_end = after.find('"').expect("a method name closes");
-            let name = &after[..name_end];
-            let after = &after[name_end + 1..];
-            let comma = after.find(',').expect("a method has a mask");
-            let after = &after[comma + 1..];
-            let close = after.find('}').expect("a grant entry closes");
-            let mask = grant_mask(after[..close].trim(), false);
-            assert!(grants.insert(name.to_string(), mask).is_none(), "duplicate method {name} in json_rpc.cpp appGrants");
-            rest = &after[close + 1..];
-        }
-        assert!(!grants.is_empty(), "json_rpc.cpp appGrants has entries");
-        grants
-    }
-
-    fn rust_grants() -> BTreeMap<String, u32> {
+    fn grants() -> BTreeMap<String, u32> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/control/rust/src/rpc.rs");
         let text = std::fs::read_to_string(path).unwrap();
         let marker = "const GRANTS: &[(&str, u32)] = &[";
@@ -508,7 +481,7 @@ mod tests {
             let comma = after.find(',').expect("a method has a mask");
             let after = &after[comma + 1..];
             let close = after.find(')').expect("a grant entry closes");
-            let mask = grant_mask(after[..close].trim(), true);
+            let mask = grant_mask(after[..close].trim());
             assert!(grants.insert(name.to_string(), mask).is_none(), "duplicate method {name} in rpc.rs GRANTS");
             rest = &after[close + 1..];
         }
@@ -518,22 +491,20 @@ mod tests {
 
     #[test]
     fn each_permissions_words_cover_exactly_the_methods_it_opens() {
-        let cpp = cpp_grants();
-        let rust = rust_grants();
-        assert_eq!(rust, cpp, "core/control/rust/src/rpc.rs GRANTS matches core/control/src/json_rpc.cpp appGrants() entry for entry");
+        let grants = grants();
         let mut covered = BTreeSet::new();
         for (name, words, recorded) in OPENED {
             let plain = PERMISSIONS.iter().find(|p| p.0 == name).map(|p| p.2).unwrap_or_else(|| panic!("PERMISSIONS names {name}"));
             assert_eq!(plain, words, "the plain words for {name} match the reviewed description; review this list and the docs when they change");
             let bit = match name { "play" => 1, "edit" => 2, "library" => 4, "system" => 8, _ => panic!("unknown permission {name}") };
-            let mut opened: Vec<&str> = cpp.iter().filter(|(_, mask)| **mask & bit != 0).map(|(method, _)| method.as_str()).collect();
+            let mut opened: Vec<&str> = grants.iter().filter(|(_, mask)| **mask & bit != 0).map(|(method, _)| method.as_str()).collect();
             opened.sort_unstable();
             let mut listed: Vec<&str> = recorded.to_vec();
             listed.sort_unstable();
-            assert_eq!(listed, opened, "the methods {name} opens in json_rpc.cpp appGrants() and rpc.rs GRANTS; review the plain words and docs when this set changes");
+            assert_eq!(listed, opened, "the methods {name} opens in rpc.rs GRANTS; review the plain words and docs when this set changes");
             covered.extend(listed);
         }
-        let all: BTreeSet<&str> = cpp.iter().filter(|(_, mask)| **mask != 0).map(|(method, _)| method.as_str()).collect();
+        let all: BTreeSet<&str> = grants.iter().filter(|(_, mask)| **mask != 0).map(|(method, _)| method.as_str()).collect();
         assert_eq!(covered, all, "the recorded lists cover every method a permission opens");
     }
 }

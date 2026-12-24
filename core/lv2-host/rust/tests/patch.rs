@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The Patch's Rust port (core/lv2-host/rust/src/patch.rs) against the C++ class
-// (core/lv2-host/Patch.h): the same script through both, every result compared. The C++ side is
-// tests/patch_oracle.cpp, built once here with the system C++ compiler and lilv's include
-// directories in OSCAIRN_LV2_INCLUDE (separated by |; ctest sets it) and lilv's library directory in
-// OSCAIRN_LV2_LIB, else the include's parent; nothing opens a device.
+// The Patch's Rust port (core/lv2-host/rust/src/patch.rs) against the C++ class it replaced: the same script's
+// results, recorded from the C++ (tests/recorded/patch.txt), every one compared; nothing opens a device.
 //
-// The oracle loads the bundle the test writes from tests/manifest.ttl.in and tests/fixture.ttl, so
-// the properties are the fixture's two writable ones, in the C++ constructor's order. The Rust side
-// builds `Patch::new` from the oracle's own `properties` output, so both map the same URIs in the
-// same order and the forged bytes are comparable.
+// The oracle (the C++, when it was recorded) loaded the bundle the test writes from tests/manifest.ttl.in and
+// tests/fixture.ttl, so the properties are the fixture's two writable ones, in the C++ constructor's order. The
+// Rust side builds `Patch::new` from the oracle's own `properties` output, so both map the same URIs in the same
+// order and the forged bytes are comparable.
 
 use oscairn_lv2_host::patch::{FilePath, Packet, Patch, PropertyInfo, PropertyType, PropertyValue};
 use oscairn_lv2_host::Urids;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 /// The IDs the C++ constructor's map assigns before the properties: the 18 `lv2_atom_forge_init`
@@ -37,62 +33,10 @@ const DOUBLE: u32 = 4;
 const STRING: u32 = 14;
 const PATH: u32 = 10;
 
-/// How the oracle links lilv: OSCAIRN_LV2_LIBS (the build's own link libraries, separated by |; ctest sets it,
-/// and a distribution may name the library liblilv-0), else `-L<lib> -llilv`.
-fn link_args(lib: &str) -> Vec<String> {
-    match std::env::var("OSCAIRN_LV2_LIBS") {
-        Ok(libs) if !libs.is_empty() => libs.split('|').filter(|l| !l.is_empty()).map(String::from).collect(),
-        _ => vec![format!("-L{lib}"), "-llilv".into()],
-    }
-}
-
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/patch.txt"));
-
-/// The oracle, built once: the C++ Patch as a program reading a script from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/patch_oracle.cpp");
-    let lv2 = manifest.join(".."); // Patch.h and Urids.h
-    let host = manifest.join("../../plugin-host/include"); // oscairn/plugin_host.h
-    let clap = manifest.join("../../clap-host/third_party/clap/include"); // clap/clap.h, which plugin_host.h includes
-    let ext = manifest.join("../../clap-ext/include"); // oscairn-clap/sound-contexts.h, which plugin_host.h includes
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("patch-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let include = std::env::var("OSCAIRN_LV2_INCLUDE").unwrap_or_default();
-    let lib = std::env::var_os("OSCAIRN_LV2_LIB").map_or_else(
-        || {
-            include
-                .split('|')
-                .find(|dir| !dir.is_empty())
-                .map_or_else(String::new, |dir| PathBuf::from(dir).parent().unwrap().join("lib").to_string_lossy().into_owned())
-        },
-        |lib| lib.to_string_lossy().into_owned(),
-    );
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread"])
-        .args(include.split('|').filter(|dir| !dir.is_empty()).map(|dir| format!("-I{dir}")))
-        .arg("-I")
-        .arg(&lv2)
-        .arg("-I")
-        .arg(&host)
-        .arg("-I")
-        .arg(&clap)
-        .arg("-I")
-        .arg(&ext)
-        .arg(&source)
-        .args(link_args(&lib))
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
 
 /// A bundle the oracle loads: tests/manifest.ttl.in with its @-variables filled as
 /// tests/CMakeLists.txt fills them, and tests/fixture.ttl with `extra` appended. The default bundle
@@ -126,21 +70,7 @@ fn run_oracle(bundle: &std::path::Path, script: &str) -> String {
     let file = |name: &str| std::fs::read_to_string(bundle.join(name)).expect("the bundle's file");
     let question = [&file("fixture.ttl"), &file("manifest.ttl"), script].join("\n");
     // lilv gives the properties in the order of its nodes' addresses, which changes from process to process, and the IDs with it.
-    CPP.changing(question, || ask_cpp(bundle, script))
-}
-
-fn ask_cpp(bundle: &std::path::Path, script: &str) -> String {
-    let mut child = Command::new(&*ORACLE).arg(bundle).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let script = script.to_string();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(script.as_bytes())
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(question)
 }
 
 /// The properties the oracle printed, in its order.

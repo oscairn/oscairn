@@ -363,9 +363,8 @@ pub fn input_name(input: usize) -> String {
 }
 
 // The panel's own messages (panel_reader.h's `PanelMap`, `PanelEvent`, `decode` and
-// `TurnAcceleration`), ported from devices/roland-fantom0/src/panel_reader.cpp. The C++ stays in the
-// engine (DeviceReaders.cpp calls it); tests/panel.rs feeds the same map and messages to both
-// (tests/panel_oracle.cpp), and tests/map.rs the same JSON to both parsers. Nothing here touches a
+// `TurnAcceleration`), ported from devices/roland-fantom0/src/panel_reader.cpp, since deleted;
+// tests/panel.rs and tests/map.rs hold them to the C++'s recorded answers. Nothing here touches a
 // device: a message is four bytes.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1330,8 +1329,7 @@ mod panel_reader;
 pub use panel_reader::{connect_panel_holder, hold_panel, processes_holding, PanelDevice, PanelReader, PANEL_HOLDER_SOCKET};
 
 // The gpio keys' reader (InputKeys.h's `InputKeys`), ported from devices/roland-fantom0/src/
-// InputKeys.cpp. The C++ stays in the engine (DeviceReaders.cpp calls it); tests/input_keys.rs feeds
-// the same byte stream to both (tests/input_keys_oracle.cpp).
+// InputKeys.cpp, since deleted; tests/input_keys.rs holds it to the C++'s recorded answers.
 mod input_keys;
 pub use input_keys::{InputKeys, Reader as KeyReader, EVENT_SIZE as KEY_EVENT_SIZE};
 
@@ -1340,10 +1338,9 @@ mod device_readers;
 pub use device_readers::open_input_keys;
 pub use device_readers::{open_keyboard, open_panel, panel_lamps, LampsSet};
 
-// The engine's device readers (devices/roland-fantom0/src/DeviceReaders.cpp), the logic the C++ still
-// runs (DeviceReaders.cpp calls the link, the panel and the map ported above): the keyboard's inputs and
-// the panel lamps' resolution. device_readers.rs opens the readers around them; tests/device_readers.rs
-// feeds the same inputs to both (tests/device_readers_oracle.cpp). Nothing here touches a device.
+// The engine's device readers (devices/roland-fantom0/src/DeviceReaders.cpp, since deleted): the
+// keyboard's inputs and the panel lamps' resolution. device_readers.rs opens the readers around them;
+// tests/device_readers.rs holds them to the C++'s recorded answers. Nothing here touches a device.
 
 /// The keyboard's MIDI inputs, in order (DeviceReaders.cpp's `keyboardInputs`): each one's name
 /// (`input_name`) and the key its source number is kept by, "bmc:%x" as the C++'s `snprintf`.

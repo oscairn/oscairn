@@ -78,12 +78,50 @@ pub struct Tile {
     pub row: usize,
     pub x: f32,
     pub w: f32,
+    /// Its side audio inputs, which nothing feeds until a source is chosen (#830): empty on a tile without any.
+    pub sidechains: Vec<Side>,
+}
+
+/// A side audio input of a plugin: a port besides its main one (a compressor's key, a vocoder's modulator).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
+    pub port: u64,
+    pub name: String,
+    pub channels: u64,
+}
+
+/// The ports of `graph.get`'s `audioInputs` without CLAP's main flag (bit 0). Where no port says it is the main one, the first is.
+fn sidechains(node: &Value) -> Vec<Side> {
+    let ports = node["audioInputs"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let is_main = |p: &Value| p["flags"].as_u64().unwrap_or(0) & 1 != 0;
+    let main = ports.iter().position(is_main).unwrap_or(0);
+    ports
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| *i != main && !is_main(p) && p["channels"].as_u64().unwrap_or(0) > 0)
+        .map(|(_, p)| Side { port: p["id"].as_u64().unwrap_or(0), name: p["name"].as_str().unwrap_or_default().into(), channels: p["channels"].as_u64().unwrap_or(0) })
+        .collect()
+}
+
+/// A wire that brings a source to a side input: from node and port, and its channel pairs (none: the engine's own rule).
+type Tap = (u64, u64, Vec<(u64, u64)>);
+
+/// The channel pairs from channels `from..from + count` of a port of `of` to a side input of `to` channels: none where the
+/// engine pairs the whole port itself, one channel to every channel, else channel by channel as far as both go.
+fn taps(from: u64, count: u64, of: u64, to: u64) -> Vec<(u64, u64)> {
+    if count == of && (of == to || (of == 1 && to == 2) || (of == 2 && to == 1)) {
+        return vec![];
+    }
+    if count == 1 {
+        return (0..to).map(|c| (from, c)).collect();
+    }
+    (0..count.min(to)).map(|c| (from + c, c)).collect()
 }
 
 impl Tile {
     /// A tile that is not a plugin: PART, a zone's header, a send or Add.
     fn plain(name: String, kind: Kind, row: usize) -> Tile {
-        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send), row, x: 0., w: 1. }
+        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send), row, x: 0., w: 1., sidechains: vec![] }
     }
 
     /// A plugin tile: a plugin moves, PART, a send and Add never do.
@@ -194,7 +232,7 @@ impl Walk<'_> {
                     _ => Kind::Other,
                 };
                 let name = node["name"].as_str().unwrap_or("a plugin").into();
-                self.out.push(Tile { node: n, name, kind, look: look(node), branch: at.branch.clone(), split: at.split, lane: at.lane, index, count: entries.len(), audio: audio(node), row: self.row, x: at.x, w: at.w });
+                self.out.push(Tile { node: n, name, kind, look: look(node), branch: at.branch.clone(), split: at.split, lane: at.lane, index, count: entries.len(), audio: audio(node), row: self.row, x: at.x, w: at.w, sidechains: sidechains(node) });
                 self.row += 1;
             } else if let Some(s) = self.part["splits"].as_array().and_then(|s| s.iter().find(|s| s["id"] == e["split"])).filter(|_| at.depth < 8) {
                 self.split(s, &at);
@@ -262,6 +300,8 @@ pub enum Add {
     Zone { from: Option<i64>, plugin: crate::scan::Plugin },
     /// A send to a bus.
     Send(u64),
+    /// A side input's source (#830): the wires it had taken out, then those of the source put in (`wires.connect`'s parameters).
+    Sidechain { disconnect: Vec<u64>, connect: Vec<Value> },
 }
 
 impl Column {
@@ -306,15 +346,20 @@ impl Column {
     }
 
     /// The bar's own actions: Routing, then Move up and Move down for the chosen plugin (#531), greyed at the ends
-    /// of its chain and on PART, a send and "+ Add". On the bar, so Confirm on a tile still opens its editor.
+    /// of its chain and on PART, a send and "+ Add"; and Sidechain for a plugin with a side input (#830). On the bar,
+    /// so Confirm on a tile still opens its editor.
     pub fn bar_tools(&self) -> Vec<crate::topbar::Tool> {
         use crate::topbar::Tool;
         let t = self.chosen().filter(|t| t.moves());
-        vec![
+        let mut tools = vec![
             Tool::new("Routing"),
             Tool { enabled: t.is_some_and(|t| t.index > 0), ..Tool::new("Move up") },
             Tool { enabled: t.is_some_and(|t| t.index + 1 < t.count), ..Tool::new("Move down") },
-        ]
+        ];
+        if t.is_some_and(|t| !t.sidechains.is_empty()) {
+            tools.push(Tool::new("Sidechain"));
+        }
+        tools
     }
 
     /// `parts.move` for the chosen plugin one place up or down its chain, as the chain screen sends it (with the
@@ -421,6 +466,104 @@ impl Column {
             items.push(Item::sub("Send", buses));
         }
         (items, adds)
+    }
+
+    /// The Sidechain menu (#830): what feeds the chosen plugin's side input, one of None, the device's audio inputs (each
+    /// pair, and each channel for a microphone on one jack) and the other parts and buses before their faders; a submenu per
+    /// input when the plugin has several. The choice is wires as Routing makes them, saved with the Performance. What the
+    /// plugin itself feeds is left out: the engine refuses a loop. A source made elsewhere shows as it is.
+    pub fn sidechain_menu(&self, graph: &Value) -> (Vec<crate::menu::Item>, Vec<Add>) {
+        use crate::menu::Item;
+        let mut adds = Vec::new();
+        let Some(t) = self.chosen() else { return (vec![], adds) };
+        let mut menus: Vec<(String, Vec<Item>)> = t.sidechains.iter().map(|s| (s.name.clone(), self.sources(graph, t.node, s, &mut adds))).collect();
+        if menus.len() == 1 {
+            return (menus.remove(0).1, adds);
+        }
+        let named = |i: usize, name: String| if name.is_empty() { format!("Sidechain {}", i + 1) } else { name };
+        (menus.into_iter().enumerate().map(|(i, (name, items))| Item::sub(named(i, name), items)).collect(), adds)
+    }
+
+    fn sources(&self, graph: &Value, node: u64, side: &Side, adds: &mut Vec<Add>) -> Vec<crate::menu::Item> {
+        use crate::menu::Item;
+        use crate::wires::GRAPH_INPUT;
+        let list = |key: &str| graph[key].as_array().map(Vec::as_slice).unwrap_or_default();
+        let wires: Vec<&Value> = list("wires").iter().filter(|w| w["kind"] != "notes").collect();
+        let id = |w: &Value, key: &str| w[key].as_u64().unwrap_or(0);
+        // What the plugin feeds, notes and all, itself included.
+        let mut fed = vec![node];
+        let mut i = 0;
+        while let Some(&from) = fed.get(i) {
+            for to in list("wires").iter().filter(|w| id(w, "from") == from).map(|w| id(w, "to")) {
+                if !fed.contains(&to) {
+                    fed.push(to);
+                }
+            }
+            i += 1;
+        }
+        let mut sources: Vec<(String, Vec<Tap>)> = vec![("None".into(), vec![])];
+        for p in list("audioInputs") {
+            let (port, of) = (id(p, "id"), id(p, "channels"));
+            let name = p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Audio in");
+            for first in (0..of).step_by(2) {
+                let pair = (of - first).min(2);
+                if pair == 2 && (side.channels > 1 || of == 2) {
+                    let label = if of == 2 { name.to_string() } else { format!("{name} {}-{}", first + 1, first + 2) };
+                    sources.push((label, vec![(GRAPH_INPUT, port, taps(first, 2, of, side.channels))]));
+                }
+                for c in first..first + pair {
+                    let label = if of == 1 { name.to_string() } else { format!("{name} {}", c + 1) };
+                    sources.push((label, vec![(GRAPH_INPUT, port, taps(c, 1, of, side.channels))]));
+                }
+            }
+        }
+        for p in list("parts").iter().filter(|p| p["id"].as_u64() != Some(self.part as u64)) {
+            // Where the part's sound leaves its chain, before its fader: the wires the fader is on.
+            let mut ends: Vec<Tap> = vec![];
+            for w in wires.iter().filter(|w| w["owner"] == "part" && w["part"] == p["id"] && w["fader"] == true) {
+                let (from, port) = (id(w, "from"), id(w, "fromPort"));
+                let of = list("nodes").iter().find(|n| id(n, "id") == from).and_then(|n| n["audioOutputs"].as_array()).and_then(|o| o.iter().find(|o| id(o, "id") == port)).map_or(0, |o| id(o, "channels"));
+                let tap = (from, port, taps(0, of, of, side.channels));
+                if of > 0 && !ends.contains(&tap) {
+                    ends.push(tap);
+                }
+            }
+            if !ends.is_empty() && !ends.iter().any(|(from, ..)| fed.contains(from)) {
+                sources.push((p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("A part").into(), ends));
+            }
+        }
+        // What feeds it now: the source all of whose wires, and no others, are there.
+        let now: Vec<&Value> = wires.into_iter().filter(|w| w["owner"] != "part" && id(w, "to") == node && id(w, "toPort") == side.port).collect();
+        let tap = |w: &Value| -> Tap { (id(w, "from"), id(w, "fromPort"), w["channels"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_u64()?, c[1].as_u64()?))).collect()) };
+        let on = sources.iter().position(|(_, taps)| taps.len() == now.len() && now.iter().all(|w| taps.contains(&tap(w))));
+        let disconnect: Vec<u64> = now.iter().map(|w| id(w, "id")).collect();
+        let mut items = Vec::new();
+        for (i, (label, taps)) in sources.into_iter().enumerate() {
+            let connect = taps.into_iter().map(|(from, port, pairs)| {
+                let mut wire = json!({"kind": "audio", "from": from, "to": node, "fromPort": port, "toPort": side.port});
+                if !pairs.is_empty() {
+                    wire["channels"] = json!(pairs);
+                }
+                wire
+            });
+            // The one it has already changes nothing.
+            adds.push(if on == Some(i) { Add::Sidechain { disconnect: vec![], connect: vec![] } } else { Add::Sidechain { disconnect: disconnect.clone(), connect: connect.collect() } });
+            items.push(Item::ticked(label, adds.len() - 1, on == Some(i)));
+        }
+        if on.is_none() {
+            // Made on the Routing screen, or its input is not on this device.
+            let mut from: Vec<&str> = now
+                .iter()
+                .map(|w| match id(w, "from") {
+                    GRAPH_INPUT if w["connected"] == false => "An audio input that is not there",
+                    GRAPH_INPUT => "Audio inputs",
+                    n => list("nodes").iter().find(|x| id(x, "id") == n).and_then(|x| x["name"].as_str()).unwrap_or("a plugin"),
+                })
+                .collect();
+            from.dedup();
+            items.insert(1, Item { tick: Some(true), ..Item::choice(from.join(", "), usize::MAX).off() });
+        }
+        items
     }
 
     /// "Part N · name": N the part's place in the Performance.

@@ -1,4 +1,4 @@
-//! A plan's audio on the engine thread (engine_core.h's oscairn_audio): its buffers, the audio
+//! A plan's audio on the engine thread (bindings.rs's oscairn_audio_*): its buffers, the audio
 //! connections into its steps and the graph's outputs, the output guard, meters and the activity a
 //! step's sound keeps. Laid out for a memory-bound core: every buffer in one allocation in run order
 //! (the external input, then each step's inputs and outputs), every connection in one array in run
@@ -164,7 +164,7 @@ impl Audio {
     }
 
     /// A played change: each connection in both plans ramps from the gain it has in `was` to its own, and one new
-    /// into a step in both from 0 (one taken out is in this plan at gain 0 a while, graph_edit.h's end_routes).
+    /// into a step in both from 0 (one taken out is in this plan at gain 0 a while, edit.rs's end_routes).
     pub fn carry(&mut self, was: &Audio, ramp: u32) {
         let host = |a: &Audio, s: i32| if s < 0 { 0 } else { a.steps[s as usize].host };
         let carry = |now: Range<u32>, then: Range<u32>, steps: &[Step], routes: &mut [Route]| {

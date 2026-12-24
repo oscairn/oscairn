@@ -131,7 +131,7 @@ impl Transport {
         self.rate = rate;
         self.interval_count = 0;
         self.interval_next = 0;
-        self.ramping = false;
+        self.end_ramp(); // the ramp's length was in seconds or beats at the old rate: it lands on its target
     }
 
     fn beats_now(&self) -> f64 {
@@ -475,6 +475,107 @@ mod tests {
                 let c = t.current();
                 assert!(c.song_pos_beats != i64::MAX && c.song_pos_beats != i64::MIN && c.bar_start <= c.song_pos_beats, "{beats}");
             }
+        }
+    }
+
+    /// A rewind keeps the absolute MIDI timestamp domain: a clock started after it counts from the stream's own times.
+    #[test]
+    fn a_rewind_then_midi_clock_moves_on() {
+        let mut t = Transport::new(48000.0, 120.0);
+        t.set_playing(true);
+        t.advance(48000);
+        t.rewind();
+        assert_eq!((t.position, t.current().song_pos_beats), (0, 0));
+        t.set_clock_source(ClockSource::MidiClock);
+        t.midi_clock(0xfa, 48000, 0);
+        t.midi_clock(0xf8, 48000, 0);
+        t.advance(1000);
+        assert!(t.current().song_pos_beats > CLAP_BEATTIME_FACTOR / 25, "{}", t.current().song_pos_beats);
+    }
+
+    // transport_tempo_ramp.cpp: blocks of 480 at 48 kHz, the tempo and tempo_inc a plugin would be handed.
+    const RATE: f64 = 48000.0;
+    const BLOCK: u32 = 480;
+    fn stepped(t: &mut Transport, blocks: usize) {
+        (0..blocks).for_each(|_| t.advance(BLOCK));
+    }
+    fn beats(t: &Transport) -> f64 {
+        t.current().song_pos_beats as f64 / CLAP_BEATTIME_FACTOR as f64
+    }
+    fn ramping(curve: TempoCurve, blocks: usize) -> Transport {
+        let mut t = Transport::new(RATE, 120.0);
+        t.set_playing(true);
+        t.ramp_tempo(240.0, 1.0, curve);
+        stepped(&mut t, blocks);
+        t
+    }
+
+    #[test]
+    fn tempo_inc_is_the_rise_per_sample_along_each_curve() {
+        let near = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol;
+        // A linear ramp over one second from 120 to 240: it ends on 240 with no rise; half way it is 180 rising (240 - 120) / rate.
+        let end = ramping(TempoCurve::Linear, 100).current();
+        assert!(near(end.tempo, 240.0, 1e-6) && near(end.tempo_inc, 0.0, 1e-9), "{} {}", end.tempo, end.tempo_inc);
+        let half = ramping(TempoCurve::Linear, 50).current();
+        assert!(near(half.tempo, 180.0, 1e-6) && near(half.tempo_inc, 120.0 / RATE, 1e-12), "{} {}", half.tempo, half.tempo_inc);
+        // Exponential: 120 * sqrt(2) half way, rising by its slope there.
+        let half = ramping(TempoCurve::Exponential, 50).current();
+        let (tempo, inc) = (120.0 * 2f64.sqrt(), 120.0 * 2f64.sqrt() * 2f64.ln() / RATE);
+        assert!(near(half.tempo, tempo, 1e-6) && near(half.tempo_inc, inc, 1e-12), "{} {}", half.tempo, half.tempo_inc);
+        // S-curve: half way it is 180, at its steepest slope.
+        let half = ramping(TempoCurve::SCurve, 50).current();
+        assert!(near(half.tempo, 180.0, 1e-6) && near(half.tempo_inc, 120.0 * 6.0 * 0.5 * 0.5 / RATE, 1e-12), "{} {}", half.tempo, half.tempo_inc);
+    }
+
+    #[test]
+    fn a_ramp_over_beats_ends_after_that_many_beats_and_a_clock_switches_it_off() {
+        let mut t = Transport::new(RATE, 120.0);
+        t.set_playing(true);
+        t.ramp_tempo_beats(240.0, 6.0, TempoCurve::Linear);
+        let mut blocks = 0;
+        while t.current().tempo_inc != 0.0 && blocks < 1000 {
+            stepped(&mut t, 1);
+            blocks += 1;
+        }
+        assert!((beats(&t) - 6.0).abs() <= 0.05 && (t.tempo() - 240.0).abs() <= 1e-6, "{} beats, {} BPM", beats(&t), t.tempo());
+        // With MIDI clock as the source a ramp is off: the tempo stays where it was and tempo_inc is 0.
+        let mut t = Transport::new(RATE, 120.0);
+        t.set_clock_source(ClockSource::MidiClock);
+        t.ramp_tempo(240.0, 1.0, TempoCurve::Linear);
+        stepped(&mut t, 100);
+        assert!((t.tempo() - 120.0).abs() <= 1e-9 && t.current().tempo_inc.abs() <= 1e-12, "{} {}", t.tempo(), t.current().tempo_inc);
+    }
+
+    #[test]
+    fn a_ramp_started_mid_song_keeps_the_beats_played_and_one_cut_short_lands_on_its_target() {
+        let mut t = Transport::new(RATE, 120.0);
+        t.set_playing(true);
+        stepped(&mut t, 200);
+        t.ramp_tempo(240.0, 1.0, TempoCurve::Linear);
+        stepped(&mut t, 1);
+        assert!((beats(&t) - (4.0 + f64::from(BLOCK) / RATE * 2.0)).abs() <= 1e-6, "a ramp started at beat 4 moved the position to {}", beats(&t));
+        // Once it ends it stays at the target and the beats move on at it.
+        stepped(&mut t, 200);
+        let before = beats(&t);
+        stepped(&mut t, 1);
+        assert!((t.tempo() - 240.0).abs() <= 1e-9 && t.current().tempo_inc.abs() <= 1e-12, "{} {}", t.tempo(), t.current().tempo_inc);
+        assert!((beats(&t) - before - f64::from(BLOCK) / RATE * 4.0).abs() <= 1e-6, "{} beats a block", beats(&t) - before);
+        // A ramp cut short (a new Performance's rewind, a clock source or sample rate change) lands on its target.
+        for cut in 0..3 {
+            let mut t = Transport::new(RATE, 120.0);
+            t.set_playing(true);
+            t.ramp_tempo(240.0, 10.0, TempoCurve::Linear);
+            stepped(&mut t, 100);
+            match cut {
+                0 => t.rewind(),
+                1 => {
+                    t.set_clock_source(ClockSource::MidiClock);
+                    t.set_clock_source(ClockSource::Internal);
+                }
+                _ => t.set_sample_rate(44100.0),
+            }
+            stepped(&mut t, 10);
+            assert!((t.tempo() - 240.0).abs() <= 1e-9 && t.current().tempo_inc.abs() <= 1e-12, "a ramp cut short ({cut}) is {} BPM with tempo_inc {}", t.tempo(), t.current().tempo_inc);
         }
     }
 }

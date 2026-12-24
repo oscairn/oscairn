@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The worker host's face for Rust callers (plugin-host/src/rust_worker_host.cpp, and plugin_host.cpp's placement, in Rust):
+//! The worker host's face for its callers:
 //! a node as a plugin the graph plays, with the description the worker gave kept in the CLAP host's types and its
 //! WorkerTiming; the placement policy and this thread's placement group; and the module's free functions the Session calls
-//! (loadPluginInWorker, prestartWorkers, checkWorkers, ReplyBound and the rest). The Rust Session's engine uses it; the C++
-//! one keeps rust_worker_host.cpp.
+//! (loadPluginInWorker, prestartWorkers, checkWorkers, ReplyBound and the rest).
 use super::audio::GroupRoute;
 use super::node::Node;
 use super::{Calls, Error, Placement, PlacementMode, PlacementPolicy, R};
@@ -28,7 +27,7 @@ fn failure(e: Error) -> Failure {
     }
 }
 
-// ---- What the Rust host is lent: the node's WorkerTiming (rust_worker_host.cpp's calls, over timing.rs's) ----
+// ---- What the Rust host is lent: the node's WorkerTiming (over timing.rs's) ----
 
 unsafe extern "C" fn record(t: *mut c_void, which: u32, ns: i64, at: i64, cpu: i64) {
     // SAFETY: null, or the WorkerTiming a WorkerPlugin bound to its node, alive as long as the node.
@@ -54,7 +53,7 @@ pub type Answer = unsafe extern "C" fn(
 );
 static ANSWER: OnceLock<Answer> = OnceLock::new();
 /// The call that answers a worker's asset requests from the resolver given with set_assets (the host's store's: the
-/// C++ AssetResolver's, rust_worker_host.cpp's answer). The process's first holds.
+/// C++ AssetResolver's). The process's first holds.
 pub fn set_answer(answer: Answer) {
     let _ = ANSWER.set(answer);
 }
@@ -76,10 +75,21 @@ unsafe extern "C" fn answer(
         }
     }
 }
-// One process has one face: the C++ one (rust_worker_host.cpp) or this one, whichever loads first; the Rust Session's
-// engine loads only through this one.
+#[cfg(feature = "cost-counters")]
+unsafe extern "C" fn count(t: *mut c_void, which: u32, n: u64) {
+    // SAFETY: as record.
+    if let Some(t) = unsafe { t.cast::<WorkerTiming>().as_ref() } {
+        if let Some(c) = t.counted.get(which as usize) {
+            c.fetch_add(n, Relaxed);
+        }
+    }
+}
+#[cfg(feature = "cost-counters")]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = Some(count);
+#[cfg(not(feature = "cost-counters"))]
+const COUNT: Option<unsafe extern "C" fn(*mut c_void, u32, u64)> = None;
 fn init() {
-    super::set_calls(Calls { record: Some(record), warm_up: Some(warm_up), count: None, answer: Some(answer) });
+    super::set_calls(Calls { record: Some(record), warm_up: Some(warm_up), count: COUNT, answer: Some(answer) });
 }
 
 // ---- The placement policy (plugin_host.cpp's placementPolicy) and this thread's group (PlacementScope) ----
@@ -187,6 +197,11 @@ pub fn worker_failures() -> u64 {
 pub fn check_workers() -> usize {
     super::check_workers()
 }
+/// RFC 0025, Linux: with a delegated cgroup v2 subtree (OSCAIRN_CGROUP), the engine moves itself into its engine/, before it
+/// allocates much: memory stays charged where it was first touched. Said on stderr where it cannot.
+pub fn join_engine_cgroup() {
+    super::join_engine_cgroup();
+}
 /// orderMemory: the kernel told which workers (Host::lane) hold only opportunistic plugins, and what the engine holds.
 pub fn order_memory(opportunistic: &[*const c_void]) {
     super::order_memory(opportunistic);
@@ -208,6 +223,25 @@ pub fn drop_spare_workers() {
 /// RFC 0045: a plugin's measured cost, a share of a block's time, by which its later instances are placed (setPluginCost).
 pub fn set_plugin_cost(id: &str, share: f64) {
     super::set_plugin_cost(id.as_bytes(), share);
+}
+/// pluginHosts(): one worker process of the pool or of one plugin's own, with the plugins it holds.
+pub struct PluginHostInfo {
+    pub pid: i64,
+    pub pooled: bool,
+    pub cost: f64,
+    pub plugins: Vec<String>,
+}
+/// Every plugin worker alive or down (pid 0), as pluginHosts() lists them.
+pub fn plugin_hosts() -> Vec<PluginHostInfo> {
+    super::pool::all()
+        .iter()
+        .map(|p| PluginHostInfo {
+            pid: i64::from(p.live_pid()),
+            pooled: p.pooled.load(std::sync::atomic::Ordering::SeqCst),
+            cost: super::cost(&super::lock(&super::pool::HOSTS), p),
+            plugins: super::lock(&p.nodes).iter().map(|n| String::from_utf8_lossy(n.get().id()).into_owned()).collect(),
+        })
+        .collect()
 }
 /// ReplyBound: for its scope on this thread, a request to a worker waits for its reply only while the worker makes progress.
 pub struct ReplyBound(u64);
@@ -356,6 +390,13 @@ pub fn load_in_worker(
     let node = super::load_plugin(&policy.worker, path.as_bytes(), id.as_bytes(), rate, frames, offline, policy.memory_limit, memory_room, &place, assets)
         .map_err(failure)?;
     WorkerPlugin::new(node).map_err(failure)
+}
+
+/// Ends a worker of this process at once, by its WorkerPlugin::worker_pid (0: none): a request waiting on it fails.
+pub fn kill_worker(pid: i64) {
+    if let Ok(pid @ 1..) = super::os::Pid::try_from(pid) {
+        super::os::kill_process(pid, super::os::SIGKILL);
+    }
 }
 
 impl WorkerPlugin {
@@ -543,6 +584,10 @@ impl WorkerPlugin {
     pub fn parameter_text(&self, id: u32, value: f64) -> Vec<u8> {
         self.node.parameter_text(id, value).unwrap_or_default()
     }
+    /// parameter_text with the failure of the request, as its caller's exception was.
+    pub fn try_parameter_text(&self, id: u32, value: f64) -> Result<Vec<u8>, Failure> {
+        self.node.parameter_text(id, value).map_err(failure)
+    }
     pub fn set_parameter(&self, id: u32, value: f64) -> bool {
         self.node.set_parameter(id, value)
     }
@@ -652,13 +697,35 @@ impl WorkerPlugin {
     pub fn timing(&self) -> &WorkerTiming {
         &self.timing
     }
-    /// Every field kick::clap::Statistics has (oscairn_worker_host_statistics).
+    /// Every field of the plugin's counters, the worker's and the host's.
     pub fn worker_statistics(&self) -> oscairn_clap_statistics {
-        // SAFETY: plain old data, all zeros valid; filled by the call.
-        let mut s: oscairn_clap_statistics = unsafe { std::mem::zeroed() };
-        // SAFETY: this face's node, alive; `s` writable.
-        unsafe { super::ffi::oscairn_worker_host_statistics(&*self.node, &mut s) };
-        s
+        let n = &*self.node;
+        let s = n.shared();
+        let f = |a: &std::sync::atomic::AtomicU64| f64::from_bits(a.load(Relaxed));
+        let late = n.late.load(Relaxed);
+        let silent = n.silent.load(Relaxed);
+        oscairn_clap_statistics {
+            blocks: s.blocks.load(SeqCst),
+            droppedEvents: s.droppedEvents.load(SeqCst) + n.sysex_drops.load(Relaxed) + n.carry_drops.load(Relaxed),
+            processErrors: s.processErrors.load(SeqCst),
+            lastMicroseconds: f(&s.lastMicroseconds),
+            maximumMicroseconds: f(&s.maximumMicroseconds),
+            deadlineMisses: n.deadline_misses(),
+            controlSilences: s.controlSilences.load(SeqCst),
+            idleBlocks: s.idleBlocks.load(SeqCst),
+            restarts: n.process().restarted.load(Relaxed),
+            lateBlocks: late,
+            silentBlocks: silent,
+            allowanceMicroseconds: n.process().budget() as f64 / 1e3,
+            busyBlocks: n.busy_blocks.load(Relaxed),
+            missPanics: n.miss_panics.load(Relaxed),
+            minorFaults: s.minorFaults.load(Relaxed),
+            majorFaults: s.majorFaults.load(Relaxed),
+            involuntarySwitches: s.involuntarySwitches.load(Relaxed),
+            calledBlocks: n.called.load(Relaxed),
+            restedBlocks: n.rested.load(Relaxed),
+            cpuMicroseconds: f(&s.cpuMicroseconds),
+        }
     }
     pub fn statistics(&self) -> Statistics {
         let s = self.worker_statistics();
@@ -721,6 +788,11 @@ impl WorkerPlugin {
     }
     pub fn set_voice_limits(&self, limit: u32, contexts: &[oscairn_voice_budget_context_t]) {
         self.node.set_voice_limits(limit, contexts.as_ptr().cast(), contexts.len() as u32);
+    }
+    /// The limit and each context (context, limit, reserve, priority) last given the plugin.
+    pub fn voice_limits_given(&self) -> (u32, Vec<(u32, u32, u32, u8)>) {
+        let (limit, given) = self.node.voice_limits_given();
+        (limit, given.iter().map(|c| (c.context, c.limit, c.reserve, c.priority)).collect())
     }
     pub fn voice_report(&self) -> (u32, f64, *const oscairn_voice_budget_note_t, u32) {
         self.node.voice_report()

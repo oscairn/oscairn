@@ -117,13 +117,13 @@ profile, through one shared function; only what is a UI's own is sent by that UI
 
 | What (request) | From | Where it lives now |
 | --- | --- | --- |
-| The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `setUpSession` (hosts/common/SessionSetup.cpp), applied by the engine at start with `--device-profile` (hosts/audio/AudioEngine.cpp) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
-| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/AppManifest.cpp; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285), or nothing for an app inside the UI, whose memory is `memory.shell`'s (#12) | the same |
+| The budget: `budget.set` with `cpu` (the reliability level's share, 0.75 at `instrument`), `memory` (80% of `compute.memory`), `available` (`compute.availableMemory`) and the memory classes (`device`, `system` = `osMemory`, `floor` = `performanceMemory`, `margin` 5%), off when they do not fit | the profile's `reliability` and `compute` | `set_up_session` (hosts/common/rust/src/session_setup.rs), applied by the engine at start with `--device-profile` (hosts/audio/rust) and by the JUCE app to an engine it starts (hosts/standalone/Main.cpp); before, Main.cpp's `started()` alone |
+| The always-available apps: `memory.alwaysAvailable` | the profile's `alwaysAvailable` (default `oscairn.performance`, `oscairn.library`), each at its manifest's `memory.reserve` (the Apps folder, hosts/common/rust/src/app_manifest.rs; no built-in app has a manifest since the JUCE Setlist and Settings apps were removed, #285), or nothing for an app inside the UI, whose memory is `memory.shell`'s (#12) | the same |
 | The device's package repositories: `packages.setDeviceRepositories` | the profile's `repositories`, `hideOfficial` | the same |
-| Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`readCaptureSeconds`, SessionSetup.cpp) | the engine at start (AudioEngine.cpp); the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
+| Capture's buffer: `record.retro` | the configuration folder's `capture` (Settings' choice), else `compute.captureSeconds`, else 120 or 600 s by memory (`read_capture_seconds`, session_setup.rs) | the engine at start; the JUCE app for its own engine (Main.cpp, not for `--snapshot`) |
 | The UI's own memory: `memory.shell` (new) | the UI process's resident memory | each UI, on connecting: the JUCE app with its setup (it was part of `budget.set`'s `system`), the Rust shell (ui/src/shell.rs) |
-| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/main.cpp); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
-| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them (AudioEngine.cpp), and it plays external controllers (ControllerPorts.cpp) and Mackie Control (ControllerSurfaces.cpp, from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
+| The Performance last open: `performance.reopen` | the engine's own record | the engine itself at its start, not managed nor with `--startup-performance` (hosts/engine/rust/src/main.rs); each UI too (Main.cpp with a separate engine, not `--play`; shell.rs), which keeps what an engine that asked already opened |
+| The device's control groups: `controllers.set` | the profile's controls | the engine with `--device-profile` already took them, and it plays external controllers and Mackie Control (from the engine's MIDI inputs, feedback to its outputs) whatever UI runs; choosing a controller is `controllers.choose` |
 | What the screen shows: `controllers.view` | the UI's lists, part and page | each UI (Engine.cpp; the Rust shell's `lists`) |
 | The engine's options and environment: the audio device, panel, keys, keyboard (`Profile::configureAudio`, Main.cpp), `OSCAIRN_RELIABILITY`, the audio cores and worker settings (Main.cpp) | the profile | the JUCE app for the engine it starts; for the engine alone, os/scripts/engine-args.py and the start script, as before |
 | On reconnecting (`Engine::attach`, Engine.cpp): `engine.attach` (a managed engine), `record.retro` when the length differs, `controllers.set`, `controllers.view` | the app's own state | the JUCE app; the budget, classes and repositories were never sent again, which an engine started with the profile now applies itself |
@@ -295,7 +295,7 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
   (docs/control-protocol.md, "Long requests") gives the last two loads their name.
 - **How far it is:** the same notification counts the plugins loaded, and the chip's bar fills with them. It sweeps while none
   is in yet, while the player's own choice waits behind another client's load (the chip names the player's, the count is the
-  other's), and with an engine that tells no count (the C++ Session). The Setlist slot's and the Library row's bars sweep.
+  other's), and with an engine that tells no count (an older one). The Setlist slot's and the Library row's bars sweep.
 - **Busy answers** during a load are never errors: reads and steps are asked again as before (after `client::BUSY_RETRY`,
   100 ms, the Library's and the Setlist's alike: the Setlist's refused load stays "opening" meanwhile), and a screen that shows a refusal
   says "Still opening a Performance. Try again in a moment." (`client::refusal`), not the engine's text. An edit refused during a
@@ -480,7 +480,7 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
 - **The knob row** (`row.rs`, `knobs.rs`, drawn by the grid's tiles: `grid::row_layout`, `TileRow`): a
   tile for each knob of the profile's screen group (else the first assign group, else a computer's
   four), showing what the engine plays on it. The engine has no request that returns that, so the
-  shell resolves it as `core/control/src/physical_controls.cpp` does (`knobs.rs`: the banks, roles from
+  shell resolves it as `core/control/rust/src/session/controller_input.rs` does (`knobs.rs`: the banks, roles from
   names, overrides) from `graph.get`, `params.list` (only the plugins of the part whose own controls
   the knobs follow) and, for a group that is not a screen group, `assignments.get`; the part and the
   group's page are published with `controllers.view` (`part`, `positions`), as the JUCE `Engine::
@@ -591,7 +591,7 @@ By scene swaps the rows for a table of every mapping against every scene.
 - **Requests** (none new): `controls.set` (live), `controls.add`, `controls.name`, `controls.remove`,
   `controls.targets` (the control's whole list again, as `setTargets` sends it), `params.list` (names and the
   + Target menu), `params.get` (Now...). The JUCE page sends no `graph.commit` after these, and neither does
-  this. Now... is a port of `setRangeToPresent` (core/control/src/parts.cpp).
+  this. Now... is a port of `setRangeToPresent` (the C++ control layer's, since deleted).
 
 ## Routing
 
@@ -707,7 +707,11 @@ and the dial in its settings; Back goes from the pane to the column (the dial th
 following, and Confirm goes back in), and from the column to where the part was opened from. The bar's Move up and
 Move down (in More where the bar folds) move the chosen plugin one place along its chain: `parts.move` (with the split
 and lane inside one) then `graph.commit`, the moved tile kept chosen; the first plugin's Move up and the last one's
-Move down are greyed, as both are on PART, the sends and "+ Add". A plugin's Parameters on the chain screen open Part Edit on that plugin, and Back returns
+Move down are greyed, as both are on PART, the sends and "+ Add". A plugin with a side audio input (#830) has Sidechain
+there too: a menu of what feeds that input (`edit::Column::sidechain_menu`), ticked at what does now: None, each audio
+input of the device (a pair, or one channel of it) and each other part or bus before its fader, those the plugin feeds
+left out. The choice is `wires.disconnect` of what fed it and `wires.connect`, then one `graph.commit`; a source made in
+Routing, or an input this device lacks, shows as it is. A plugin's Parameters on the chain screen open Part Edit on that plugin, and Back returns
 to the chain. The top bar is "Part N · name" (then the plugin's name), with Routing
 (no part switcher: parts are chosen from Play or the Parts list). The pane is the theme's `Pane` (`theme.slint`): it starts on the pixel after the splitter, its content
 keeps the margin, and a bar docked to its bottom spans its full width. Tests: `src/tests/part_edit.rs` and
@@ -762,7 +766,7 @@ panel; `Nav` turns an action into a press, a dial step, the right knob or back).
   beside the program run once per plugin file (`--worker FILE`, 5 s, 4 MiB) over `--plugins DIR`
   (else `plugins` beside the program, else `../lib/clap`), CLAP then LV2, started the first time the
   chain is opened, its wire format read with every length checked. It is a helper process, not an
-  engine call: no control request. A timed-out helper is killed with its process group, as the C++ one does.
+  engine call: no control request. A timed-out helper is killed with its process group.
 - **Parameter pages** (`params.rs` on the grid, `grid.rs`, `slint/grid.slint`; ui/GRID.md): host-drawn
   from the plugin's own layout data in `params.list` (widget, priority, group, range, views), as the
   JUCE ParameterGrid: a page per top-level module (the first level of a two-level family of tabs, ui/TABS.md), tabs on a page of more than 24, headings, tiles in
@@ -983,7 +987,7 @@ of its command line (`--plugins`, `--play`, `--startup-performance` and the audi
 read into `log/engine.log` beside the socket by a log reader (`logs.rs`, `oscairn-ui --log engine`; [RFC 0038](rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file)), and this
 program's own stderr into `log/shell.log`. The engine does what the JUCE host did in process: `--device-profile desktop` is the computer's
 profile (cores, memory, desktop reliability, every app; no screen, which the UI sizes itself), so the engine applies the session's
-setup, the capture length and the compute environment as it does on a device (`applyDeviceProfile`, `setUpSession`), finds the
+setup, the capture length and the compute environment as it does on a device (`applyDeviceProfile`, `set_up_session`), finds the
 plugins beside itself (`plugins/`, else `../lib/clap`) and reopens the last Performance (`--play` plays the startup instrument
 instead). Slint's winit backend takes the window's scale from the OS.
 The engine is watched by the boot supervisor's rules: one that ends unexpectedly is started again (after half a second), and a

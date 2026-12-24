@@ -18,6 +18,7 @@ use super::super::budget::Sharing;
 use super::super::parts::{bus_ways, split_paths, BUS_VISITS, RELEASE_SLOT, RETIRING_SLOT, SPLIT_VISITS};
 use super::super::export::{bundle_name, lexically_normal};
 use super::{bad, weakly_canonical, check_item_dependencies, check_info, item_dependency, item_load_notices, lv2_path, saved_item_dependencies, validate_tree, LockEntry, PerformanceInfo};
+use crate::files::info::{str, strings};
 use crate::json::{self, Value};
 use crate::rpc;
 use crate::transport::ClockSource;
@@ -652,18 +653,18 @@ pub(super) fn parameter_refs(d: &Value) -> Result<BTreeMap<String, BTreeSet<u32>
 pub(super) fn has_param(graph: &Graph, node: u32, param: u32) -> bool {
     graph.node(node).is_some_and(|n| n.host.parameters(|ps| ps.iter().any(|p| p.id == param)))
 }
-/// A port list as the document has it: each port's ID, channels and flags (checkPorts).
-fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String> {
-    let entries = array(list, MAX_AUDIO_CHANNELS)?;
-    if entries.len() != expected.len() {
-        return Err(bad("audio port layout changed"));
-    }
-    for (e, &(id, channels, flags)) in entries.iter().zip(expected) {
+/// A port list as the document has it: each port's ID, channels and flags.
+fn read_ports(list: &Value) -> Result<Vec<(u32, u32, u32)>, String> {
+    let port = |e: &Value| -> Result<_, String> {
         fields(e, &["id", "channels", "flags"])?;
-        if integer(field(e, "id")?, u32::MAX)? != id || integer(field(e, "channels")?, u32::MAX)? != channels || integer(field(e, "flags")?, u32::MAX)? != flags
-        {
-            return Err(bad("audio port layout changed"));
-        }
+        Ok((integer(field(e, "id")?, u32::MAX)?, integer(field(e, "channels")?, u32::MAX)?, integer(field(e, "flags")?, u32::MAX)?))
+    };
+    array(list, MAX_AUDIO_CHANNELS)?.iter().map(port).collect()
+}
+/// checkPorts: the document's ports are those here.
+fn check_ports(list: &Value, expected: &[(u32, u32, u32)]) -> Result<(), String> {
+    if array(list, MAX_AUDIO_CHANNELS)?.len() != expected.len() || read_ports(list)? != expected {
+        return Err(bad("audio port layout changed"));
     }
     Ok(())
 }
@@ -907,24 +908,21 @@ pub(super) fn read_lock(d: &Value) -> Result<Vec<LockEntry>, String> {
 /// library.cpp's readInfo over the document already parsed.
 pub(super) fn read_info(d: &Value) -> Result<PerformanceInfo, String> {
     let info = d.member("info").filter(|i| matches!(i, Value::Object(_))).ok_or("no info block")?;
-    let s = |v: Option<&Value>| if let Some(Value::String(s)) = v { s.clone() } else { String::new() };
     let mut out = PerformanceInfo {
-        id: s(info.member("id")),
-        name: s(info.member("name")),
-        description: s(info.member("description")),
-        color: s(info.member("color")),
-        revision: s(info.member("revision")),
-        parent: s(info.member("parent")),
-        hash: s(info.member("hash")),
+        id: str(info.member("id"))?,
+        name: str(info.member("name"))?,
+        description: str(info.member("description"))?,
+        tags: strings(info.member("tags"))?,
+        color: str(info.member("color"))?,
+        revision: str(info.member("revision"))?,
+        parent: str(info.member("parent"))?,
+        hash: str(info.member("hash"))?,
         ..Default::default()
     };
-    if let Some(Value::Array(tags)) = info.member("tags") {
-        out.tags = tags.iter().map(|t| s(Some(t))).collect();
-    }
     if let Some(o) = info.member("origin").filter(|o| !matches!(o, Value::Null)) {
-        out.origin = super::Origin { library: s(o.member("library")), item: s(o.member("item")), hash: s(o.member("hash")) };
+        out.origin = super::Origin { library: str(o.member("library"))?, item: str(o.member("item"))?, hash: str(o.member("hash"))? };
     }
-    if out.id.len() > 64 || check_info(&out).is_err() {
+    if out.id.is_empty() || out.id.len() > 64 || check_info(&out).is_err() {
         return Err("invalid info".into());
     }
     Ok(out)
@@ -1291,6 +1289,8 @@ impl Session {
                 prepared = Some(self.performance.prepared_more.swap_remove(pos));
             }
         }
+        // The rest of the further entries were prepared for the open that was: they go, and the UI names the new neighbors.
+        self.performance.prepared_more.clear();
         // One that keeps a playing instance as it is (issue 330) no longer may once something changed that instance since.
         let changed = |n: &u32| self.unsaved() || self.performance.edited.contains(n) || !self.nodes.contains_key(n);
         prepared = prepared.filter(|p| !p.held.iter().any(|(was, _)| changed(was)));
@@ -1677,8 +1677,10 @@ impl Session {
         if !(1.0..=1000.0).contains(&tempo) || (clock != "internal" && clock != "midi") {
             return Err(bad("invalid transport"));
         }
-        check_ports(field(d, "audioInputs")?, &[])?;
-        // shortcut: the default audio layout only, whose outputs have no flags (as the save writes them).
+        // The audio inputs of where it was saved need not be here: a wire from one that is missing stays, silent and not
+        // connected, until the Performance is opened where the input is.
+        read_ports(field(d, "audioInputs")?)?;
+        // The outputs have no flags (as the save writes them).
         let outputs: Vec<(u32, u32, u32)> = self.graph.output_ports().iter().map(|p| (p.id, p.channels, 0)).collect();
         check_ports(field(d, "audioOutputs")?, &outputs)?;
         // Every required sound asset must resolve before any plugin loads; report all that do not. An optional one missing

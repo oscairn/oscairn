@@ -60,7 +60,7 @@ const BUILT_IN: [(&str, &str, &str); 1] = [(SETLIST, "Setlist", SEND_PERFORMANCE
 const MAX_MANIFEST: u64 = 256 * 1024;
 const MAX_LIST: usize = 64;
 
-/// An app's manifest, as much of it as the shell uses (RFC 0022, "The manifest"; hosts/common/AppManifest.cpp reads
+/// An app's manifest, as much of it as the shell uses (RFC 0022, "The manifest"; hosts/common/rust/src/app_manifest.rs reads
 /// the same for the engine's memory reservations).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Manifest {
@@ -225,7 +225,7 @@ pub fn find(folder: &Path) -> Vec<Manifest> {
     out
 }
 
-/// Whether version `a` is older than `b`, as the engine compares them (core/plugin-host/src/assets.cpp's `older`): by
+/// Whether version `a` is older than `b`, as the engine compares them (core/control/rust/src/files/repository.rs's `older`): by
 /// the parts between dots, hyphens and pluses, numbers by value and before words, a missing part as 0.
 fn older(a: &str, b: &str) -> bool {
     let (x, y): (Vec<&str>, Vec<&str>) = (a.split(['.', '-', '+']).collect(), b.split(['.', '-', '+']).collect());
@@ -313,7 +313,7 @@ pub fn installed(data: &Path) -> (Vec<Manifest>, Vec<Fault>) {
 }
 
 /// Where apps are looked for: `OSCAIRN_APPS` when set (tests, a developer's folder), else `Apps/` beside this program,
-/// else `share/oscairn/apps` beside its `bin`, as hosts/common/AppManifest.cpp's `appsFolder`.
+/// else `share/oscairn/apps` beside its `bin`, as hosts/common/rust/src/app_manifest.rs's `apps_folder`.
 pub fn folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OSCAIRN_APPS").filter(|d| !d.is_empty()) {
         return Some(dir.into());

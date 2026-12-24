@@ -1,0 +1,33 @@
+[package]
+name = "oscairn-plugin-scan"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "The helper that lists a plugin file's plugins and presets, or reads an item's metadata, in a process of its own"
+publish = false
+# In the core's workspace: its lock, its profiles and the crates the device build vendors for it.
+workspace = "../.."
+
+[dependencies]
+oscairn-clap-host = { path = "../../clap-host/rust" }
+oscairn-control = { path = "../../control/rust" }
+oscairn-engine-core = { path = "../../engine/rust" }
+oscairn-package = { path = "../../package/rust" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# As core/CMakeLists.txt builds the engine core (engine_core_features).
+[features]
+lv2 = ["oscairn-engine-core/lv2", "oscairn-control/lv2"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+todo = "deny"

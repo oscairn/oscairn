@@ -1824,7 +1824,8 @@ impl PreparedInstrument {
             let rendered = unsafe {
                 s.host.process(null(), 0, sa.outputs.as_ptr(), sa.outputs.len() as u32, frames, sa.events.as_ptr().cast(), sa.count, transport)
             };
-            let lost = !rendered;
+            // A worker's late or busy block lost nothing (events_kept, RFC 0045): its notes go on.
+            let lost = !rendered && !s.host.events_kept();
             if lost {
                 s.host.panic();
             }

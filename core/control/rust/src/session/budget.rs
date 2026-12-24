@@ -1351,6 +1351,12 @@ impl Session {
         }
     }
 
+    /// `Session::saveMeasurementsNow`: the figures to the data folder now, not at the next 30 seconds or the end.
+    pub fn save_measurements_now(&mut self) {
+        self.budget.measurements_changed = true;
+        self.save_measurements();
+    }
+
     /// `Session::saveMeasurements`.
     pub(super) fn save_measurements(&mut self) {
         if !self.budget.measurements_changed {
@@ -1996,6 +2002,10 @@ impl Session {
             return Ok(());
         }
         let mut let_go = String::new();
+        let mut recent = self.budget.recent.clone(); // let go for room, not closed by the player: they stay listed, marked
+        for r in &mut recent {
+            r.let_go |= go.contains(&r.app);
+        }
         for app in go {
             self.let_go_app(&app, false)?;
             if !let_go.is_empty() {
@@ -2003,6 +2013,7 @@ impl Session {
             }
             let_go.push_str(&app);
         }
+        self.budget.recent = recent;
         self.performance.app_notices.push(format!("{let_go} let go to make room for this Performance"));
         *shares = planned;
         self.wait_for_app_exit(shares.estimate.memory.saturating_add(recording));
@@ -2642,6 +2653,35 @@ mod tests {
         Ok(())
     }
 
+    /// admission.cpp's: ticks of 8 blocks at 5 %. A spike of two ticks at the whole block moves the busiest load not at all; one
+    /// of three by at most their blocks' weight (24 of FAST_BLOCKS of the difference).
+    #[test]
+    fn busiest_load_follows_the_median_of_its_ticks() {
+        let mut b = BusiestLoad::default();
+        for _ in 0..2000 {
+            b.add(0.05, 8);
+        }
+        let steady = b.fast;
+        let mut most = 0f64;
+        for _ in 0..2 {
+            b.add(1.0, 8);
+        }
+        for _ in 0..500 {
+            b.add(0.05, 8);
+            most = most.max(b.fast);
+        }
+        assert!((steady - 0.05).abs() < 1e-9 && most <= steady + 1e-12, "a spike of two ticks: {steady} then {most}");
+        for _ in 0..3 {
+            b.add(1.0, 8);
+        }
+        most = 0.0;
+        for _ in 0..500 {
+            b.add(0.05, 8);
+            most = most.max(b.fast);
+        }
+        assert!(most <= 0.05 + 0.95 * 24.0 / BusiestLoad::FAST_BLOCKS + 1e-9, "a spike of three ticks: {most}");
+    }
+
     #[test]
     fn busiest_load_ignores_short_spike() {
         let mut bl = BusiestLoad::default();
@@ -2822,6 +2862,10 @@ mod tests {
         assert_eq!(after.cpu, 0.0);
         assert_eq!(after.memory, 32 * MIB);
         assert_eq!(after.declared, 200);
+        // And the file written then keeps the memory and no CPU (estimates.cpp reads it back).
+        let written = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let own = written.split("\"org.test.synth@1.0.0#200\":").nth(1).ok_or("no record")?;
+        assert!(own.starts_with(&format!(r#"{{"cpu":0,"rest":0,"voice":0,"voices":0,"memory":{},"#, 32 * MIB)), "{own}");
         let _ = fs::remove_file(&path);
         Ok(())
     }

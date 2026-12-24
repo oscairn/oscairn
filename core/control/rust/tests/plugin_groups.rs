@@ -25,7 +25,7 @@ fn chain_inserts_render_in_one_round_trip() -> Result<(), String> {
     let file = home.join("chains").to_string_lossy().into_owned();
     let mut s = Session::new(48000.0, 128)?;
     let mut policy = s.placement_policy();
-    (policy.worker, policy.hosts, policy.chain) = (worker, 0, true);
+    (policy.worker, policy.hosts, policy.chain) = (worker.clone(), 0, true);
     s.set_placement_policy(policy);
     for p in 0..PARTS {
         let n = s.add(&format!("instrument {p}"), &instrument, "")?;
@@ -62,6 +62,59 @@ fn chain_inserts_render_in_one_round_trip() -> Result<(), String> {
         }
     }
     drop(s);
+
+    // Without `chain` (chain_placement.cpp's plugin placement): one worker process for each plugin.
+    let mut s = Session::new(48000.0, 128)?;
+    let mut policy = s.placement_policy();
+    (policy.worker, policy.hosts, policy.chain) = (worker.clone(), 0, false);
+    s.set_placement_policy(policy);
+    let folders: BTreeSet<PathBuf> = [&instrument, &effect].iter().filter_map(|p| PathBuf::from(p).parent().map(PathBuf::from)).collect();
+    s.set_bundled_plugins(folders.iter().cloned().collect());
+    s.load_performance(&file, false)?;
+    let t = s.engine_timing(false);
+    let workers: BTreeSet<&str> = t.instances.iter().map(|i| i.worker.as_str()).collect();
+    assert_eq!(workers.len(), usize::from(PARTS) * (1 + INSERTS as usize), "plugin: one worker for each of the plugins: {workers:?}");
+    drop(s);
+
+    // Three stacked parts of a plugin that can share an instance: saved with an instance each, an instance each and a worker
+    // each when opened by default, one instance in one worker with OSCAIRN_SHARING=memory, under either placement.
+    std::env::set_var("OSCAIRN_SHARING", "cpu");
+    let stacked = home.join("stacked").to_string_lossy().into_owned();
+    let mut t = Session::new(48000.0, 128)?;
+    t.set_bundled_plugins(folders.iter().cloned().collect());
+    for p in 0..PARTS {
+        let part = t.add_part(&format!("Layer {p}"), PartInput::default(), None)?;
+        let n = t.add(&format!("layer {p}"), &instrument, "")?;
+        t.insert_into_part(part, 0, n, ChainPlace::default())?;
+        t.commit()?;
+    }
+    t.save_performance(&stacked)?;
+    drop(t);
+    for chain in [true, false] {
+        for bias in ["", "memory"] {
+            if bias.is_empty() {
+                std::env::remove_var("OSCAIRN_SHARING");
+            } else {
+                std::env::set_var("OSCAIRN_SHARING", bias);
+            }
+            let mut t = Session::new(48000.0, 128)?;
+            let mut policy = t.placement_policy();
+            (policy.worker, policy.hosts, policy.chain) = (worker.clone(), 0, chain);
+            t.set_placement_policy(policy);
+            t.set_bundled_plugins(folders.iter().cloned().collect());
+            t.load_performance(&stacked, false)?;
+            let timing = t.engine_timing(false);
+            let w: BTreeSet<&str> = timing.instances.iter().map(|i| i.worker.as_str()).collect();
+            let shared = t.graph().nodes().filter(|(_, n)| n.host.context_ref().is_some()).count();
+            let want = if bias.is_empty() { usize::from(PARTS) } else { 1 };
+            assert_eq!(
+                (timing.instances.len(), w.len(), shared),
+                (want, want, if bias.is_empty() { 0 } else { usize::from(PARTS) }),
+                "OSCAIRN_SHARING={bias}, chain {chain}: instances, workers and nodes on a shared instance"
+            );
+        }
+    }
+    std::env::remove_var("OSCAIRN_SHARING");
     let _ = std::fs::remove_dir_all(&home);
     Ok(())
 }

@@ -3,10 +3,12 @@
 #include <clap/ext/audio-ports.h>
 #include <clap/ext/audio-ports-activation.h>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 namespace {
 const char* features[]{CLAP_PLUGIN_FEATURE_AUDIO_EFFECT,nullptr};
 const clap_plugin_descriptor_t descriptor{CLAP_VERSION,"org.oscairn.test.audio-ports","Audio ports fixture","Oscairn","","","","1","Stereo main and mono sidechain/aux",features};
+const clap_plugin_descriptor_t vocoderDescriptor{CLAP_VERSION,"org.oscairn.test.vocoder","Vocoder fixture","Oscairn","","","","1","Stereo carrier times the level of a stereo modulator: silent without either",features};
 const clap_plugin_descriptor_t manyDescriptor{CLAP_VERSION,"org.oscairn.test.many-ports","Many buses fixture","Oscairn","","","","1","Main plus 16 stereo auxiliary buses",features};
 const clap_plugin_descriptor_t excessiveDescriptor{CLAP_VERSION,"org.oscairn.test.excessive-ports","Excessive channels fixture","Oscairn","","","","1","33 stereo buses exceeds channel budget",features};
 struct Plugin {
@@ -50,6 +52,34 @@ struct Plugin {
                 }};
             return std::strcmp(id,CLAP_EXT_AUDIO_PORTS)?nullptr:&ports;
         };api.on_main_thread=[](const clap_plugin_t* p){auto& self=*static_cast<Plugin*>(p->plugin_data);if(self.requested){self.changed=true;self.host->request_restart(self.host);}};
+    }
+};
+// All wet, as a vocoder: carrier (main, ID 10) times the modulator's level (side input, ID 20), channel by channel.
+struct Vocoder {
+    clap_plugin_t api{};
+    Vocoder(){
+        api.desc=&vocoderDescriptor;api.plugin_data=this;
+        api.init=[](const clap_plugin_t*){return true;};
+        api.destroy=[](const clap_plugin_t* p){delete static_cast<Vocoder*>(p->plugin_data);};
+        api.activate=[](const clap_plugin_t*,double,uint32_t,uint32_t){return true;};
+        api.deactivate=[](const clap_plugin_t*){};api.start_processing=[](const clap_plugin_t*){return true;};
+        api.stop_processing=[](const clap_plugin_t*){};api.reset=[](const clap_plugin_t*){};
+        api.process=[](const clap_plugin_t*,const clap_process_t* b)->clap_process_status{
+            if(b->audio_inputs_count!=2 || b->audio_outputs_count!=1)return CLAP_PROCESS_ERROR;
+            for(uint32_t c=0;c<2;++c)for(uint32_t i=0;i<b->frames_count;++i)
+                b->audio_outputs[0].data32[c][i]=b->audio_inputs[0].data32[c][i]*std::fabs(b->audio_inputs[1].data32[c][i]);
+            return CLAP_PROCESS_CONTINUE;
+        };
+        api.get_extension=[](const clap_plugin_t*,const char* id)->const void*{
+            static const clap_plugin_audio_ports_t ports{
+                [](const clap_plugin_t*,bool input)->uint32_t{return input?2:1;},
+                [](const clap_plugin_t*,uint32_t i,bool input,clap_audio_port_info_t* p)->bool{
+                    if(i>=(input?2u:1u))return false;*p={};p->id=(input?10:30)+i*10;p->channel_count=2;p->flags=i?0:CLAP_AUDIO_PORT_IS_MAIN;
+                    std::strcpy(p->name,!input?"Main":i?"Modulator":"Carrier");p->port_type=CLAP_PORT_STEREO;p->in_place_pair=CLAP_INVALID_ID;return true;
+                }};
+            return std::strcmp(id,CLAP_EXT_AUDIO_PORTS)?nullptr:&ports;
+        };
+        api.on_main_thread=[](const clap_plugin_t*){};
     }
 };
 // A generator as an instrument whose elements go to insertion A, insertion B or past both, as the
@@ -98,9 +128,10 @@ struct Elements {
     }
 };
 const clap_plugin_factory_t factory{
-    [](const clap_plugin_factory_t*)->uint32_t{return 4;},
-    [](const clap_plugin_factory_t*,uint32_t i){return i==0?&descriptor:i==1?&manyDescriptor:i==2?&excessiveDescriptor:i==3?&elementsDescriptor:nullptr;},
+    [](const clap_plugin_factory_t*)->uint32_t{return 5;},
+    [](const clap_plugin_factory_t*,uint32_t i){return i==0?&descriptor:i==1?&manyDescriptor:i==2?&excessiveDescriptor:i==3?&elementsDescriptor:i==4?&vocoderDescriptor:nullptr;},
     [](const clap_plugin_factory_t*,const clap_host_t* h,const char* id)->const clap_plugin_t*{
+        if(!std::strcmp(id,vocoderDescriptor.id))return &(new Vocoder)->api;
         if(!std::strcmp(id,elementsDescriptor.id))return &(new Elements)->api;
         if(!std::strcmp(id,manyDescriptor.id))return &(new Plugin(h,17))->api;if(!std::strcmp(id,excessiveDescriptor.id))return &(new Plugin(h,33))->api;return std::strcmp(id,descriptor.id)?nullptr:&(new Plugin(h))->api;}};
 }

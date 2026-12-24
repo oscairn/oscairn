@@ -1535,7 +1535,7 @@ impl Graph {
                         }
                     }
                 },
-                // A played change's ramp keeps only the nodes it reaches out of plugin groups (graph_edit.h's ramping).
+                // A played change's ramp keeps only the nodes it reaches out of plugin groups (edit.rs's ramping).
                 // SAFETY: this graph's table.
                 groupable: node.host.groupable() && !unsafe { edit::ramping(self.routes, id) },
                 late: node.host.one_block_late(),
@@ -1911,7 +1911,7 @@ unsafe extern "C" fn fact_ports(c: *mut c_void, id: u32, outputs: bool, out: *mu
     let Some(n) = graph_of(c).hosts.get(&id) else { return 0 };
     n.host.ports(!outputs, |p| {
         for (i, port) in p.iter().take(capacity as usize).enumerate() {
-            // SAFETY: room for `capacity` ports (graph_edit.h's contract).
+            // SAFETY: room for `capacity` ports (slice's contract).
             unsafe { *out.add(i) = Port { id: port.id, channels: port.channels } };
         }
         p.len() as u32

@@ -27,7 +27,7 @@ fn instrument(s: &mut Rig, synth: &str) -> Res<u32> {
 }
 fn render(s: &mut Rig, frames: usize, events: &[Event], clocks: &[MidiClockEvent]) -> (bool, Vec<f32>, Vec<f32>) {
     let (mut l, mut r) = (vec![1f32; frames], vec![1f32; frames]);
-    let ok = s.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, events, clocks, &[]);
+    let ok = forbid_allocation(|| s.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, events, clocks, &[]));
     (ok, l, r)
 }
 /// A block's largest sample.
@@ -146,7 +146,7 @@ fn it_renders_as_the_graph_alone() -> Res {
         let (ok, l, r) = render(&mut s, frames, &events, &[]);
         let (mut el, mut er) = (vec![0f32; frames], vec![0f32; frames]);
         audio.begin_block();
-        assert!(ok && audio.process(&[el.as_mut_ptr(), er.as_mut_ptr()], frames as u32, Some(&now), &by_hand, None), "both render");
+        assert!(ok && forbid_allocation(|| audio.process(&[el.as_mut_ptr(), er.as_mut_ptr()], frames as u32, Some(&now), &by_hand, None)), "both render");
         assert!(l == el && r == er, "block {n} is the graph's own, to the sample");
         energy += l.iter().map(|v| v * v).sum::<f32>();
         let state = s.transport_state();
@@ -267,7 +267,7 @@ fn control_runs_beside_the_audio_thread() -> Res {
             let mut good = true;
             while run.load(SeqCst) {
                 let (mut l, mut r) = ([0f32; 64], [0f32; 64]);
-                good &= audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 64) && l.iter().chain(&r).all(|v| v.is_finite());
+                good &= forbid_allocation(|| audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], 64)) && l.iter().chain(&r).all(|v| v.is_finite());
                 blocks.fetch_add(1, SeqCst);
             }
             good
@@ -281,6 +281,9 @@ fn control_runs_beside_the_audio_thread() -> Res {
             s.set_parameter(id, 1, f64::from(i % 100) / 100.0)?;
             s.note(i % 2 == 0, 60, 0.8, 0)?;
             s.transport_state();
+            if i % 50 == 0 {
+                s.commit()?; // a new plan, handed to the audio thread as it plays
+            }
             s.service()
         });
         run.store(false, SeqCst);

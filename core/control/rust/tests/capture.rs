@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Saved capture-buffer choices: only a parsed, allowed value replaces the default.
 
+mod common;
+use common::{ask, Home, Res};
+use oscairn_control::session::Budget;
 use oscairn_control::{JsonRpc, Session};
 use std::ffi::OsString;
 use std::fs;
@@ -25,6 +28,7 @@ fn capture_response(rpc: &mut JsonRpc, session: &mut Session) -> String {
 #[test]
 #[allow(clippy::panic)]
 fn saved_capture_buffer_defaults_and_allowed_choices() {
+    let _turn = Home::new("capture-saved").unwrap_or_else(|e| panic!("{e}")); // one test at a time owns the data folder
     let root = std::env::temp_dir().join(format!("oscairn-rust-capture-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     assert!(fs::create_dir_all(&root).is_ok());
@@ -75,4 +79,19 @@ fn saved_capture_buffer_defaults_and_allowed_choices() {
     }
 
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A length that does not fit the memory budget beside the Performance is refused, and the buffer there is kept (RFC 0025).
+#[test]
+fn a_buffer_past_the_budget_is_refused_and_the_old_one_kept() -> Res {
+    let _home = Home::new("capture-fit")?;
+    let mut s = Session::new(48_000.0, 256)?;
+    s.set_budget(Budget { cpu: 0.9, memory: 1 << 25, ..Budget::default() })?; // 32 MiB: 10 s fits, 120 s does not
+    let mut rpc = JsonRpc::new();
+    assert!(ask(&mut rpc, &mut s, "capture.buffer", r#"{"seconds":10}"#).contains(r#""accepted":true"#), "10 s fits the budget");
+    let big = ask(&mut rpc, &mut s, "capture.buffer", r#"{"seconds":120}"#);
+    assert!(big.contains(r#""code":-32007"#) && big.contains(r#""reason":"memory""#), "a buffer past the budget is -32007 memory: {big}");
+    let got = ask(&mut rpc, &mut s, "record.get", "{}");
+    assert!(got.contains(r#""retro":{"seconds":10"#), "the buffer that fits is kept: {got}");
+    Ok(())
 }

@@ -159,11 +159,15 @@ impl Packs {
         Ok(())
     }
 
+    /// The next pack's file.
+    fn next(&self) -> PathBuf {
+        let number = |p: &Held| p.path.file_name()?.to_str()?.get(5..11)?.parse::<u32>().ok();
+        self.folder.join(format!("pack-{:06}.osp", self.held.iter().filter_map(number).max().unwrap_or(0).saturating_add(1)))
+    }
+
     /// `SamplePacks::create`: a new empty pack, its header alone, made whole under another name and renamed into place.
     fn create(&mut self) -> Result<(), String> {
-        let number = |p: &Held| p.path.file_name()?.to_str()?.get(5..11)?.parse::<u32>().ok();
-        let name = format!("pack-{:06}.osp", self.held.iter().filter_map(number).max().unwrap_or(0).saturating_add(1));
-        let (path, mut header) = (self.folder.join(&name), [0; PAGE]);
+        let (path, mut header) = (self.next(), [0; PAGE]);
         pack::write_pack_header(&mut header).map_err(|e| status(e.code()))?;
         write_atomically_bytes(&path, &header)?; // beside it as .pack-000001.osp.tmp, which refresh clears
         self.held.push(Held { path, length: PAGE as u64, index: Arc::default() });
@@ -245,6 +249,13 @@ pub fn locate(root: &Path, id: &str) -> Result<Option<Location>, String> {
     Ok(packs.find(&key))
 }
 
+/// Full verification of a pack that opens: every record's checksums and ID.
+fn verify_all(pack: &Pack, scratch: &mut VerifyScratch) -> Result<(), pack::Error> {
+    // Its records and tombstones, for the table it needs; at most one a page.
+    let entries = pack.rebuild_index(&mut []).unwrap_or_else(|(_, n)| n);
+    pack::verify_pack(pack, scratch, &mut vec![IndexEntry::default(); entries.max(1)]).map(|_| ())
+}
+
 /// The one record of an archive's sample, verified: `file` opens as it is (never recovered), holds one live record, which
 /// passes full verification, and is named by its id.
 fn verified(file: &Path, scratch: &mut VerifyScratch) -> Result<IndexEntry, String> {
@@ -256,10 +267,8 @@ fn verified(file: &Path, scratch: &mut VerifyScratch) -> Result<IndexEntry, Stri
     if pack.records() != 1 {
         return Err(refused(format!("it holds {} samples, not one", pack.records())));
     }
-    // Its records and tombstones, for the table full verification needs; at most one a page.
-    let entries = pack.rebuild_index(&mut []).unwrap_or_else(|(_, n)| n);
     let failed = |e: pack::Error| refused(format!("it does not pass verification: {}", status(e.code())));
-    pack::verify_pack(&pack, scratch, &mut vec![IndexEntry::default(); entries.max(1)]).map_err(failed)?;
+    verify_all(&pack, scratch).map_err(failed)?;
     index_of(&pack).map_err(failed)?.first().copied().filter(|e| e.id == id).ok_or_else(|| refused("its record's id is not its name".into()))
 }
 
@@ -292,6 +301,33 @@ pub fn install_samples(root: &Path, files: &[PathBuf]) -> Result<usize, String> 
         end += e.length;
     }
     Ok(added + packs.append(&pending)?)
+}
+
+/// A whole pack of another folder like this one, of any number of samples (a backup's), moved in as the next pack once every
+/// record passes full verification; one that does not is refused, naming it. Whether it held a sample that was not here;
+/// when not, it stays where it is.
+pub fn adopt_pack(root: &Path, file: &Path) -> Result<bool, String> {
+    let refused = |why: String| format!("the sample pack {} is refused: {why}", file.file_name().unwrap_or_default().to_string_lossy());
+    let (length, index) = {
+        let bytes = map(file)?;
+        let pack = Pack::open(&bytes).map_err(|e| refused(format!("it is not a whole sample pack: {}", status(e.code()))))?;
+        let failed = |e: pack::Error| refused(format!("it does not pass verification: {}", status(e.code())));
+        verify_all(&pack, &mut Box::new(VerifyScratch::new())).map_err(failed)?;
+        (bytes.len() as u64, index_of(&pack).map_err(failed)?)
+    }; // the mapping goes before the move: Windows moves no mapped file
+    let folder = root.join("samples");
+    let mut packs = PACKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let _turn = take_turn(&folder)?;
+    packs.refresh(&folder)?;
+    if index.iter().all(|e| packs.find(&e.id).is_some()) {
+        return Ok(false);
+    }
+    let path = packs.next();
+    fs::rename(file, &path).map_err(|e| format!("cannot move {} to {}: {e}", file.display(), path.display()))?;
+    #[cfg(unix)]
+    let _ = File::open(&folder).and_then(|f| f.sync_all());
+    packs.held.push(Held { path, length, index: Arc::new(index) });
+    Ok(true)
 }
 
 /// `SamplePacks::exportSample`: a pack of one record, byte for byte the device's, as the new file `to`.
@@ -387,6 +423,7 @@ pub fn resolve(root: &Path, handler: &str, id: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use crate::session::assets;
@@ -497,6 +534,32 @@ mod tests {
         Ok(())
     }
 
+    // A whole pack from another store (a backup's) is moved in as the next pack; one with nothing new stays where it is, one that does
+    // not verify is refused, and neither stops the others being found.
+    #[test]
+    fn a_whole_pack_is_adopted_as_the_next_one() -> Result<(), String> {
+        let (root, other) = (TestDir::new()?, TestDir::new()?);
+        install_samples(&root.0, &[write(&root.0, &format!("in/{A}.osp"), &pack_file(PACK_PARTS))?])?;
+        install_samples(&other.0, &[write(&other.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?])?;
+        let theirs = other.0.join("samples/pack-000001.osp");
+        let bytes = fs::read(&theirs).map_err(|e| e.to_string())?;
+        let again = write(&other.0, "again.osp", &bytes)?;
+        let bad = write(&other.0, "bad.osp", &bytes.iter().enumerate().map(|(i, b)| if i == 8197 { b ^ 1 } else { *b }).collect::<Vec<_>>())?;
+        let refused = adopt_pack(&root.0, &bad);
+        assert!(refused.as_ref().is_err_and(|e| e.contains("bad.osp is refused: it does not pass verification")) && bad.exists(), "{refused:?}");
+        assert!(adopt_pack(&root.0, &theirs)? && !theirs.exists(), "moved in");
+        assert_eq!(packs(&root.0), ["pack-000001.osp", "pack-000002.osp"], "as the next one");
+        assert!(!adopt_pack(&root.0, &again)? && again.exists(), "one whose samples are all here is not");
+        assert!(locate(&root.0, B)?.is_some_and(|l| l.pack.ends_with("pack-000002.osp")), "found at once");
+        // And by a process that has not seen the folder.
+        let fresh = TestDir::new()?;
+        fs::rename(root.0.join("samples"), fresh.0.join("samples")).map_err(|e| e.to_string())?;
+        for (id, file) in [(A, "pack-000001.osp"), (B, "pack-000002.osp")] {
+            assert!(locate(&fresh.0, id)?.is_some_and(|l| l.pack.ends_with(file)), "every sample is found");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_waveform_is_checked_before_it_is_kept() -> Result<(), String> {
         let root = TestDir::new()?;
@@ -507,6 +570,52 @@ mod tests {
         assert!(check_waveforms(&[good, renamed]).is_err_and(|e| e == format!("the waveform {A}.owf is refused: its id is not its name")));
         let cut = write(&root.0, &format!("in/{B}.owf"), b"OPWF")?;
         assert!(check_waveforms(&[cut]).is_err_and(|e| e.contains("it is not a valid waveform: SP_ERR_WF_LENGTH (67)")));
+        Ok(())
+    }
+
+    // A process stopped in the middle of an append, after its records or after half its trailer: the earlier records stay whole, its own are cut
+    // away at the next start, and the sample installs afterwards.
+    #[test]
+    fn an_append_stopped_after_its_records_or_half_its_trailer_is_cut_back_and_installs_afterwards() -> Result<(), String> {
+        for point in ["records", "trailer"] {
+            let root = TestDir::new()?;
+            let (a, b) = (write(&root.0, &format!("in/{A}.osp"), &pack_file(PACK_PARTS))?, write(&root.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?);
+            install_samples(&root.0, std::slice::from_ref(&a))?;
+            let file = root.0.join("samples/pack-000001.osp");
+            let before = fs::read(&file).map_err(|e| e.to_string())?;
+            install_samples(&root.0, std::slice::from_ref(&b))?;
+            let after = fs::read(&file).map_err(|e| e.to_string())?;
+            let trailer = pack::trailer_len(2).map_err(|e| status(e.code()))?;
+            assert!(after.len() > before.len() + trailer, "the append wrote its records and a trailer");
+            // What SIGKILL leaves, in a folder no process has read yet.
+            let killed = TestDir::new()?;
+            let torn = after.len() - if point == "records" { trailer } else { trailer / 2 };
+            let torn_file = write(&killed.0, "samples/pack-000001.osp", &after[..torn])?;
+            assert!(torn_file.metadata().is_ok_and(|m| m.len() as usize > before.len()), "it left a torn tail after its {point}");
+            assert_eq!(locate(&killed.0, B)?, None, "the killed append's sample is not there after its {point}");
+            assert!(locate(&killed.0, A)?.is_some(), "the earlier records are whole");
+            assert!(fs::read(&torn_file).is_ok_and(|b| b == before), "the torn tail is cut back to the last commit");
+            let b = write(&killed.0, &format!("in/{B}.osp"), &pack_file(B_PARTS))?;
+            assert_eq!(install_samples(&killed.0, &[b])?, 1, "and the sample installs after that");
+            assert!(locate(&killed.0, B)?.is_some());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_waveform_installs_once_and_one_failing_its_check_inside_is_refused() -> Result<(), String> {
+        let root = TestDir::new()?;
+        let good = write(&root.0, &format!("in/{WAVE}.owf"), &from_hex(WAVE_BYTES))?;
+        install_waveforms(&root.0, std::slice::from_ref(&good))?;
+        let kept = root.0.join(format!("waveforms/{WAVE}.owf"));
+        fs::write(&kept, b"already here").map_err(|e| e.to_string())?;
+        install_waveforms(&root.0, std::slice::from_ref(&good))?;
+        assert_eq!(fs::read(&kept).map_err(|e| e.to_string())?, b"already here", "a second install adds nothing");
+        let mut bytes = from_hex(WAVE_BYTES);
+        bytes[22] = 0x7f;
+        let broken = write(&root.0, &format!("in2/{WAVE}.owf"), &bytes)?;
+        let refused = check_waveforms(&[broken]);
+        assert!(refused.as_ref().is_err_and(|e| e.contains("not a valid waveform")), "{refused:?}");
         Ok(())
     }
 }

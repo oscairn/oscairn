@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The message link reader (BmcLink.cpp's `BmcLinkReader`) in Rust against the C++ on a pty in place
-// of /dev/ttyGS0: the same streams through both readers, every message, log line and count compared,
-// and the writes each makes at open (Local Switch off, a cold start's words) and through `send`. The
-// C++ side is tests/bmc_link_reader_oracle.cpp, built here once with the system C++ compiler;
-// nothing touches a device.
+// The message link reader (BmcLink.cpp's `BmcLinkReader`) in Rust against the C++ on a pty in place of
+// /dev/ttyGS0: the same streams through both readers, every message, log line and count compared, and the writes
+// each makes at open (Local Switch off, a cold start's words) and through `send`. The C++'s answers are recorded
+// (tests/recorded/reader.txt); nothing touches a device.
 
 #![cfg(unix)]
 
@@ -14,9 +13,8 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -171,42 +169,14 @@ impl Pty {
     }
 }
 
-/// The oracle, built once: the real C++ reader on a pty, reading commands and records from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("../tests/bmc_link_reader_oracle.cpp");
-    let link = manifest.join("../src/BmcLink.cpp");
-    let include = manifest.join("../src");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("bmc-link-reader-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread", "-I"])
-        .arg(&include)
-        .arg(&source)
-        .arg(&link)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
+#[path = "../../../../core/test-support/recorded.rs"]
+mod recorded;
+/// What the C++ answered (tests/recorded/reader.txt, core/test-support/recorded.rs).
+static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/reader.txt"));
 
 /// The oracle's output for `args` with `input` on stdin.
 fn run_oracle(args: &[String], input: &[u8]) -> String {
-    let mut child = {
-        let _guard = FORK_LOCK.lock().unwrap();
-        Command::new(&*ORACLE).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle")
-    };
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let input = input.to_vec();
-    let writer = thread::spawn(move || stdin.write_all(&input));
-    let out = child.wait_with_output().expect("waits for the oracle");
-    writer.join().expect("writes the oracle's stdin").expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text([args.join("\0").as_bytes(), b"\0\0", input].concat())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -521,10 +491,8 @@ fn readerfail_rust(path: &str) -> String {
     out
 }
 
-static NEXT_PATH: AtomicUsize = AtomicUsize::new(0);
-
 fn temp_path(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("oscairn-bmc-reader-{label}-{}-{}", std::process::id(), NEXT_PATH.fetch_add(1, Ordering::SeqCst)))
+    recorded::folder(&format!("bmc-reader-{label}"))
 }
 
 /// A path that cannot be opened and a plain file that cannot be made raw: the C++'s log line, once,
@@ -608,6 +576,49 @@ fn the_reader_stops_promptly_in_its_pause() {
     drop(reader);
     let elapsed = started.elapsed();
     assert!(elapsed < Duration::from_millis(300), "stopping took {elapsed:?}, not woken from its pause");
+}
+
+/// CPU seconds this process has used.
+fn cpu_seconds() -> f64 {
+    #[repr(C)]
+    struct Usage {
+        user: [i64; 2],
+        system: [i64; 2],
+        rest: [i64; 14],
+    }
+    extern "C" {
+        fn getrusage(who: i32, usage: *mut Usage) -> i32;
+    }
+    let mut usage = Usage { user: [0; 2], system: [0; 2], rest: [0; 14] };
+    assert_eq!(unsafe { getrusage(0, &mut usage) }, 0, "getrusage");
+    let seconds = |t: [i64; 2]| t[0] as f64 + t[1] as f64 / 1e6;
+    seconds(usage.user) + seconds(usage.system)
+}
+
+/// The reader does not spin while the device is gone (the C++ test's CPU check). It is measured in a process of its own, as
+/// the other tests' threads would count in this one's CPU.
+#[test]
+fn the_reader_does_not_spin_while_the_device_is_gone() {
+    if std::env::var_os("OSCAIRN_NO_SPIN_CHILD").is_none() {
+        let me = std::env::current_exe().expect("this test program");
+        let out = Command::new(me)
+            .args(["--exact", "the_reader_does_not_spin_while_the_device_is_gone", "--nocapture"])
+            .env("OSCAIRN_NO_SPIN_CHILD", "1")
+            .output()
+            .expect("runs itself");
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    let mut pty = Pty::open();
+    let reader = LinkReader::new(pty.path.clone(), |_, _| {}, |_| {}, Duration::ZERO, false, None);
+    wait_open(&reader);
+    pty.close();
+    sleep_ms(100);
+    let before = cpu_seconds();
+    sleep_ms(1500);
+    let used = cpu_seconds() - before;
+    assert!(used < 0.2, "the reader used {used} s of CPU in 1.5 s with the device gone");
+    drop(reader);
 }
 
 /// The panel's lamps over the keyboard's link, as an engine host opens both: the cases of

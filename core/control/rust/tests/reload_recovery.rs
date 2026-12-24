@@ -56,6 +56,7 @@ fn dearest(s: &mut Session, performance: &str) -> Res<f64> {
 fn a_reloads_slow_first_blocks_fail_nothing() -> Res {
     let Some([voices, worker]) = fixtures(["OSCAIRN_TEST_VOICES", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let home = Home::new("reload-recovery")?;
+    std::env::remove_var("OSCAIRN_WORKER_BUDGET_US"); // the default allowance, which the slow blocks pass (control-rust has a longer one)
     place(&worker, 0);
     let (three, empty) = (home.path("three"), home.path("empty"));
     save(&voices, &three, 3)?;

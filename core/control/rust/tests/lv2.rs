@@ -7,37 +7,11 @@ mod common;
 use common::*;
 use oscairn_control::session::{ChainPlace, PartInput, GRAPH_INPUT, GRAPH_OUTPUT};
 use oscairn_control::Session;
+use oscairn_engine_core::graph::Connection;
 use oscairn_engine_core::lv2::{Lv2Plugin, PropertyValue};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use oscairn_engine_core::Event;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
-
-/// Counts what a thread allocates and frees while COUNTING is set.
-struct Counting;
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-thread_local!(static COUNTING: Cell<bool> = const { Cell::new(false) });
-fn count() {
-    if COUNTING.with(Cell::get) {
-        ALLOCATIONS.fetch_add(1, SeqCst);
-    }
-}
-#[allow(unsafe_code)] // an allocator is unsafe to write; the crate denies it elsewhere
-// SAFETY: System's allocator, unchanged; only counted.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count();
-        // SAFETY: the caller's layout, passed on.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
-        count();
-        // SAFETY: memory System.alloc gave, with its layout.
-        unsafe { System.dealloc(p, layout) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
 
 /// What the audio thread last played, and what it met.
 #[derive(Default)]
@@ -240,5 +214,175 @@ fn a_performance_saved_while_it_plays_opens_again() -> Res {
         heard.until(s, "the Performance opened sounds as it was saved", |_, now| now == level)
     })?;
     assert_eq!(failures(&rig.s), "");
+    Ok(())
+}
+
+/// The block's events and the sound it makes: `frames` frames of what a test plays, its events at their own frame.
+fn play_block(rig: &mut Rig, frames: usize, events: &[Event]) -> Res<(Vec<f32>, Vec<f32>)> {
+    rig.s.service()?;
+    let (mut l, mut r) = (vec![0f32; frames], vec![0f32; frames]);
+    if !rig.audio.process_with(&[], &[l.as_mut_ptr(), r.as_mut_ptr()], frames as u32, events, &[], &[]) {
+        return Err("the block is refused".into());
+    }
+    Ok((l, r))
+}
+
+/// host.cpp: a graph that schedules worker requests live, and a node that retires while rendering goes on, which allocates nothing.
+#[test]
+fn a_live_worker_graph_schedules_its_requests_and_its_node_retires_while_rendering_goes_on() -> Res {
+    let Some([bundle]) = fixtures(["OSCAIRN_TEST_LV2"]) else { return Ok(()) };
+    let _home = Home::new("lv2-worker-graph")?;
+    place("", 0);
+    let (mut rig, node) = alone(&bundle, "urn:oscairn:test:worker")?;
+    let burst: Vec<Event> = (0..64).map(|_| Event::note(true, 60, 1.0, 0, 0, 0)).collect();
+    play_block(&mut rig, 64, &burst)?;
+    rig.s.remove(node, false)?;
+    rig.s.commit()?;
+    let before = ALLOCATIONS.load(SeqCst);
+    COUNTING.with(|c| c.set(true));
+    let played = rig.audio.process(&[[0f32; 64].as_mut_ptr(), [0f32; 64].as_mut_ptr()], 64);
+    COUNTING.with(|c| c.set(false));
+    assert!(played, "rendering goes on after the node is removed");
+    assert_eq!(ALLOCATIONS.load(SeqCst), before, "the audio thread allocates nothing while the node retires");
+    rig.s.service()?;
+    assert!(rig.s.lv2(node).is_none(), "the node is gone");
+    Ok(())
+}
+
+/// host.cpp: an offline graph with a worker renders the same at block sizes 37 and 512.
+#[test]
+fn an_offline_worker_graph_renders_the_same_at_any_block_size() -> Res {
+    let Some([bundle]) = fixtures(["OSCAIRN_TEST_LV2"]) else { return Ok(()) };
+    let _home = Home::new("lv2-offline-blocks")?;
+    place("", 0);
+    let mut reference: Vec<f32> = Vec::new();
+    for block in [37usize, 512] {
+        let mut s = session(block)?;
+        s.set_offline();
+        let n = s.add("lv2", &bundle, "urn:oscairn:test:worker")?;
+        s.connect_notes(GRAPH_INPUT, n)?;
+        s.connect_audio(n, GRAPH_OUTPUT)?;
+        s.commit()?;
+        let mut result = Vec::new();
+        for offset in (0..2048usize).step_by(block) {
+            let frames = block.min(2048 - offset);
+            let at = (100 >= offset && 100 < offset + frames).then(|| Event::note(true, 60, 1.0, (100 - offset) as u32, 0, 0));
+            let (l, _) = play_block(&mut s, frames, at.as_slice())?;
+            result.extend(l);
+        }
+        assert!(result.iter().any(|v| *v != 0.0), "the worker's answer is heard at block {block}");
+        if reference.is_empty() {
+            reference = result;
+        } else {
+            assert!(reference == result, "the offline worker graph is independent of block size");
+        }
+    }
+    Ok(())
+}
+
+/// host.cpp: a CLAP Step Sequencer's lock, mapped to an LV2 plugin's gain, lands on its exact sample over a second of blocks of 37 and 512.
+#[test]
+fn a_step_sequencers_lock_reaches_an_lv2_gain_on_the_exact_sample() -> Res {
+    let Some([bundle, sequencer]) = fixtures(["OSCAIRN_TEST_LV2", "OSCAIRN_TEST_SEQUENCER"]) else { return Ok(()) };
+    let _home = Home::new("lv2-lock")?;
+    place("", 0);
+    const LOCKS: [f32; 16] = [0.8, 0.2, 0.5, 0.35, 0.8, 0.2, 0.5, 0.35, 0.65, 0.15, 0.4, 0.25, 0.65, 0.15, 0.4, 0.25];
+    for block in [37usize, 512] {
+        let mut s = session(block)?;
+        let (seq, target) = (s.add("seq", &sequencer, "")?, s.add("lv2", &bundle, "urn:oscairn:test:synth")?);
+        s.connect_notes(seq, target)?;
+        s.connect_audio(target, GRAPH_OUTPUT)?;
+        s.map_parameter(seq, 0, target, 0)?;
+        s.commit()?;
+        s.set_playing(true);
+        for offset in (0..48000usize).step_by(block) {
+            let (l, r) = play_block(&mut s, block, &[])?;
+            for (i, (left, right)) in l.iter().zip(&r).enumerate() {
+                let sample = offset + i;
+                let lock = LOCKS.iter().cycle().nth(sample / 6000).copied().unwrap_or_default();
+                let expected = if sample % 6000 < 3000 { 2.0 * lock } else { 0.0 };
+                assert_eq!(*left, expected, "block {block}: the lock on sample {sample}");
+                assert_eq!(left, right, "a mono LV2 plugin is centered");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// host.cpp: a CLAP synth into an LV2 effect is exactly the synth at the effect's gain, and the LV2 plugin's MIDI output plays a CLAP synth.
+#[test]
+fn clap_and_lv2_plugins_play_through_each_other_exactly() -> Res {
+    let Some([bundle, synth]) = fixtures(["OSCAIRN_TEST_LV2", "OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
+    let _home = Home::new("lv2-mixed")?;
+    place("", 0);
+    let mut direct = session(64)?;
+    let a = direct.add("synth", &synth, "")?;
+    direct.connect_notes(GRAPH_INPUT, a)?;
+    direct.connect_audio(a, GRAPH_OUTPUT)?;
+    direct.commit()?;
+    let mut mixed = session(64)?;
+    let (b, effect) = (mixed.add("synth", &synth, "")?, mixed.add("fx", &bundle, "urn:oscairn:test:effect")?);
+    mixed.connect_notes(GRAPH_INPUT, b)?;
+    // The synth's left channel into the effect's one, whole: the Session folds a stereo pair into a mono input with an equal-power law.
+    mixed.connect_route(&Connection { from: (b, 0, 0), to: (effect, 1, 0), channels: 1, gain: 1.0, live: [0; 4] })?;
+    mixed.connect_audio(effect, GRAPH_OUTPUT)?;
+    mixed.commit()?;
+    assert!(mixed.set_parameter(effect, 0, 0.25)?);
+    // The Session ramps a new node and a changed gain in; the C++ graph does not, so the notes come after the ramps are over.
+    for _ in 0..50 {
+        play_block(&mut direct, 64, &[])?;
+        play_block(&mut mixed, 64, &[])?;
+    }
+    let note = [Event::note(true, 60, 1.0, 0, 0, 0)];
+    let mut sounded = false;
+    for i in 0..10 {
+        let events: &[Event] = if i == 0 { &note } else { &[] };
+        let (expected, _) = play_block(&mut direct, 64, events)?;
+        let (actual, _) = play_block(&mut mixed, 64, events)?;
+        sounded |= expected.iter().any(|v| *v != 0.0);
+        for (k, (heard, direct)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(*heard, direct * 0.25, "block {i}, sample {k}: the LV2 effect processes CLAP audio exactly");
+        }
+    }
+    assert!(sounded, "the synth sounds");
+
+    // Atom MIDI output enters a CLAP synth in the same block, pressure too.
+    let mut routed = session(512)?;
+    let (router, destination) = (routed.add("router", &bundle, "urn:oscairn:test:synth")?, routed.add("synth", &synth, "")?);
+    routed.connect_notes(GRAPH_INPUT, router)?;
+    routed.connect_notes(router, destination)?;
+    routed.connect_audio(destination, GRAPH_OUTPUT)?;
+    routed.commit()?;
+    let mut reference = session(512)?;
+    let only = reference.add("synth", &synth, "")?;
+    reference.connect_notes(GRAPH_INPUT, only)?;
+    reference.connect_audio(only, GRAPH_OUTPUT)?;
+    reference.commit()?;
+    let messages = [Event::note(true, 60, 1.0, 5, 0, 0), Event::pressure(19, 0, 0, 60, 127), Event::note(false, 60, 0.0, 50, 0, 0)];
+    let (actual, _) = play_block(&mut routed, 64, &messages)?;
+    let (expected, _) = play_block(&mut reference, 64, &messages)?;
+    assert!(expected.iter().any(|v| *v != 0.0), "the reference sounds");
+    assert!(actual == expected, "LV2 MIDI output routes notes and pressure into CLAP");
+    Ok(())
+}
+
+/// host.cpp: the JSON graph.add of an LV2 bundle by its plugin URI, then a control of the Session reaches the render.
+#[test]
+fn json_adds_an_lv2_bundle_by_its_uri_and_the_session_controls_it() -> Res {
+    let Some([bundle]) = fixtures(["OSCAIRN_TEST_LV2"]) else { return Ok(()) };
+    let home = Home::new("lv2-json")?;
+    place("", 0);
+    let mut rig = session(64)?;
+    let mut rpc = oscairn_control::JsonRpc::new();
+    let reply = ask(&mut rpc, &mut rig.s, "graph.add", &format!(r#"{{"path":"{}","pluginId":"urn:oscairn:test:synth","name":"lv2"}}"#, in_json(&bundle)));
+    assert!(!reply.contains("error"), "JSON adds the LV2 bundle by URI: {reply}");
+    let n = node(&rig.s, "lv2")?;
+    rig.s.connect_notes(GRAPH_INPUT, n)?;
+    rig.s.connect_audio(n, GRAPH_OUTPUT)?;
+    rig.s.commit()?;
+    assert!(rig.s.set_parameter(n, 0, 0.75)? && rig.s.note(true, 60, 1.0, 0)?, "the session controls LV2");
+    let (l, _) = play_block(&mut rig, 64, &[])?;
+    assert_eq!(l.first().copied(), Some(0.75), "the session's control reaches the LV2 render");
+    drop(home);
     Ok(())
 }

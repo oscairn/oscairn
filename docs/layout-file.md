@@ -2,9 +2,7 @@
 
 *RFC 0048, "Layout files: a plugin's screen as data". The format here and its schema are
 `docs/layout-file.schema.json`; the reference implementation of the validation is
-`core/control/src/layout.cpp` (`oscairn::layoutError`), called by `oscairn-plugin-check` at install
-(`core/control/tests/plugin_check.cpp`). Its Rust port, `core/layout/rust` (`oscairn_layout::check`), refuses the
-same files with the same words, and the UI reads layouts through it (`oscairn_layout::read`), so the UI draws only
+`core/layout/rust` (`oscairn_layout::check`), called by `oscairn-plugin-check` at install. The UI reads layouts through it (`oscairn_layout::read`), so the UI draws only
 what the check passes.*
 
 A plugin may ship a **layout file**: a declarative description of a screen, stored as data in its

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The StateBridge's Rust port (core/lv2-host/rust/src/state_bridge.rs) against the C++ class
-// (core/lv2-host/StateBridge.h): the same script through both, every result compared. The C++ side
-// is tests/state_bridge_oracle.cpp, built once here with the system C++ compiler, the LV2 headers in
-// OSCAIRN_LV2_INCLUDE (lilv's include directories, separated by |; ctest sets it), the real
-// StateBridge.h and the headers it includes; nothing opens a device.
+// The StateBridge's Rust port (core/lv2-host/rust/src/state_bridge.rs) against the C++ class it replaced: the same
+// script's results, recorded from the C++ (tests/recorded/state_bridge.txt), every one compared.
 //
 // Every value printed by the two sides is compared: save/restore statuses, bridge state, the keys,
 // types, flags and bytes stored and retrieved, feature lists, mapped paths and asset table entries.
@@ -18,64 +15,14 @@ use std::collections::BTreeMap;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_void};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
 
 #[path = "../../../test-support/recorded.rs"]
 mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
+/// What the C++ answered.
 static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/state_bridge.txt"));
 
-/// The oracle, built once: the C++ StateBridge as a program reading a script from stdin.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/state_bridge_oracle.cpp");
-    let lv2 = manifest.join(".."); // StateBridge.h
-    let host = manifest.join("../../plugin-host/include"); // kick_clap/Host.h
-    let clap = manifest.join("../../clap-host/third_party/clap/include");
-    let ext = manifest.join("../../clap-ext/include");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("state-bridge-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let include = std::env::var("OSCAIRN_LV2_INCLUDE").unwrap_or_default();
-    let built = Command::new(cxx)
-        .args(["-std=c++20", "-O0", "-pthread"])
-        .args(include.split('|').filter(|dir| !dir.is_empty()).map(|dir| format!("-I{dir}")))
-        .arg("-I")
-        .arg(&lv2)
-        .arg("-I")
-        .arg(&host)
-        .arg("-I")
-        .arg(&clap)
-        .arg("-I")
-        .arg(&ext)
-        .arg(&source)
-        .arg("-o")
-        .arg(&out)
-        .output()
-        .expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
 fn run_oracle(script: &str) -> String {
-    CPP.text(script, || ask_cpp(script))
-}
-
-fn ask_cpp(script: &str) -> String {
-    let mut child = Command::new(&*ORACLE).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("runs the oracle");
-    let mut stdin = child.stdin.take().expect("the oracle's stdin");
-    let script = script.to_string();
-    let writer = std::thread::spawn(move || {
-        use std::io::Write;
-        stdin.write_all(script.as_bytes())
-    });
-    let out = child.wait_with_output().expect("waits for the oracle");
-    let written = writer.join().expect("writes the oracle's stdin");
-    assert!(out.status.success(), "the oracle fails: {}", String::from_utf8_lossy(&out.stderr));
-    written.expect("writes the oracle's stdin");
-    String::from_utf8(out.stdout).expect("the oracle's output is UTF-8")
+    CPP.text(script)
 }
 
 const LV2_STATE_MAP_PATH: &[u8] = b"http://lv2plug.in/ns/ext/state#mapPath";

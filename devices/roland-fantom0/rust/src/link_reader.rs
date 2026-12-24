@@ -2,8 +2,8 @@
 //
 // The FANTOM-0's message link reader (BmcLink.h's `BmcLinkReader`, BmcLink.cpp's constructor,
 // destructor, `stats`, `send`, `pause`, `open` and `run`), ported from
-// devices/roland-fantom0/src/BmcLink.cpp. The C++ stays in the engine (DeviceReaders.cpp calls it);
-// tests/reader.rs runs the same bytes through both readers on a pty (tests/bmc_link_reader_oracle.cpp).
+// devices/roland-fantom0/src/BmcLink.cpp, since deleted; tests/reader.rs holds it, on a pty, to
+// the C++'s recorded answers.
 //
 // The parser, routing and release are the Rust `Parser` and `LinkRouter` above; this is the OS side:
 // the reader thread, open/raw setup, Local Switch and cold-start writes, the settle window, the

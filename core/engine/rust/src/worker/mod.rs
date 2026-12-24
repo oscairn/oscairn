@@ -2,7 +2,7 @@
 //! The plugin worker process (RFC 0010, RFC 0045): hosts the CLAP plugins the engine loads into it and their effect
 //! contexts, serving the engine's control requests on its socket, every node's blocks rendered by one audio thread
 //! behind the worker's doorbell. The C++ worker (Worker.cpp, worker_main.cpp; deleted, kept as engine/tests/worker-vectors)
-//! in Rust, on the Rust CLAP host directly (oscairn_clap_host::Instance). worker_shared.h is the one definition of what the
+//! in Rust, on the Rust CLAP host directly (oscairn_clap_host::Instance). bindings.rs is the one definition of what the
 //! engine and the worker share.
 //!
 //! The audio thread allocates nothing, takes no lock, touches no file and logs nothing: it renders into the shared
@@ -47,7 +47,7 @@ const _: () = assert!(size_of::<crate::notes::VoiceNote>() == size_of::<oscairn_
 const _: () = assert!(size_of::<oscairn_voice_budget_context_t>() == size_of::<oscairn_clap_sys::oscairn_voice_budget_context_t>());
 const _: () = assert!(size_of::<crate::bindings::oscairn_voice_budget_importance_t>() == size_of::<oscairn_clap_sys::oscairn_voice_budget_importance_t>());
 
-// ---- The shared block (worker_shared.h, Worker.h's Shared) ----
+// ---- The shared block (bindings.rs's oscairn_worker_shared) ----
 
 /// Where the shared block's audio ends: the header, then each channel's maxFrames floats, inputs then outputs.
 pub(crate) fn audio_end(inputs: u32, outputs: u32, frames: u32) -> usize {
@@ -1695,6 +1695,13 @@ mod tests {
         assert_eq!(cpu_mask(Some("1,3")), 0b1010);
         assert_eq!(cpu_mask(Some("3-1")), 0);
         assert_eq!(cpu_mask(Some("x")), 0);
+        assert_eq!(cpu_mask(Some("1-3")), 0b1110);
+        assert_eq!(cpu_mask(Some("0,2,5-6")), 0b110_0101);
+        assert_eq!(cpu_mask(Some("63")), 1 << 63);
+        for malformed in ["", "1,", "64", "a"] {
+            assert_eq!(cpu_mask(Some(malformed)), 0, "{malformed:?} is none");
+        }
+        assert_eq!(cpu_mask(None), 0);
         assert_eq!(audio_thread_mask(Some("0-3"), None, 2), 0b1111);
         assert_eq!(audio_thread_mask(None, Some("2-3"), 3), 0b1000);
         assert_eq!(audio_thread_mask(None, Some("2-3"), -1), 0b1100);

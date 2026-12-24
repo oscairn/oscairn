@@ -457,6 +457,13 @@ impl Session {
         Ok(())
     }
 
+    /// Whether a plugin of the open Performance runs from the build folder `here`, a real path, as a host loads by its own.
+    pub(super) fn plays_build(&self, here: &Path) -> bool {
+        self.nodes.keys().filter_map(|&n| self.graph.node(n)).any(|node| {
+            node.host.failure().is_empty() && crate::files::build_inside(&node.host.descriptor(|d| d.path.to_string_lossy().into_owned()), here)
+        })
+    }
+
     /// `Session::removePlugin(..., evenIfUsed)` (`performance.cpp`).
     pub(super) fn remove_plugin_inner(&mut self, format: &str, id: &str, version: &str, for_platform: &str, even_if_used: bool) -> Result<(), String> {
         if !for_platform.is_empty() && !known_platform(for_platform) {
@@ -484,16 +491,9 @@ impl Session {
         }
         if for_platform.is_empty() || for_platform == this_platform {
             let here = crate::files::real_folder(&folder.join(&this_platform));
-            for &node_id in self.nodes.keys() {
-                if let Some(node) = self.graph.node(node_id) {
-                    if node.host.failure().is_empty() {
-                        let path = node.host.descriptor(|d| d.path.to_string_lossy().into_owned());
-                        if crate::files::build_inside(&path, &here) {
-                            let label = if p.name.is_empty() { id } else { &p.name };
-                            return Err(bad(format!("the open Performance plays {label}; remove it from the Performance or open another first")));
-                        }
-                    }
-                }
+            if self.plays_build(&here) {
+                let label = if p.name.is_empty() { id } else { &p.name };
+                return Err(bad(format!("the open Performance plays {label}; remove it from the Performance or open another first")));
             }
         }
         if !for_platform.is_empty() {

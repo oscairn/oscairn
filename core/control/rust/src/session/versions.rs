@@ -19,6 +19,7 @@ use crate::files::versions::{
 };
 use crate::files::{data_home, write_atomically};
 use crate::json::{quote, Value};
+use oscairn_engine_core::graph::Host;
 use oscairn_package::rules::platform;
 use oscairn_package::write::bundle_digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,7 +124,7 @@ pub struct VersionUndone {
 /// Version-move job state stored on `Session`.
 #[derive(Default)]
 pub(super) struct State {
-    work: Option<Arc<VersionWork>>,
+    work: Option<OwnWork>,
     jobs: u64,
     /// Optional worker program override (mirrors `placementPolicy().worker` for tests/callers).
     worker: String,
@@ -175,6 +176,39 @@ struct JobShared {
     finished: bool,
 }
 
+/// The job's worker processes, so a cancel can end the one an item waits on.
+#[derive(Default)]
+struct Watch {
+    cancel: AtomicBool,
+    pids: Mutex<BTreeSet<i64>>,
+}
+
+impl Watch {
+    fn stop(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        for &pid in lock_unpoisoned(&self.pids).iter() {
+            oscairn_engine_core::kill_worker(pid);
+        }
+    }
+}
+
+/// A build opened in a worker of its own, offline; while the job holds it, a cancel can kill it.
+struct Opened<'a> {
+    host: oscairn_engine_core::graph::Host,
+    _watched: Watched<'a>, // after the host, so until it is gone
+}
+
+struct Watched<'a> {
+    watch: &'a Watch,
+    pid: i64,
+}
+
+impl Drop for Watched<'_> {
+    fn drop(&mut self) {
+        lock_unpoisoned(&self.watch.pids).remove(&self.pid);
+    }
+}
+
 struct VersionWork {
     id: u64,
     shared: Mutex<JobShared>,
@@ -182,18 +216,22 @@ struct VersionWork {
     swapped: AtomicBool,
     target: Target,
     stage: PathBuf,
-    cancel: Arc<AtomicBool>,
+    watch: Arc<Watch>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl Drop for VersionWork {
+/// The Session's own hold of its job: canceled and waited for as it goes (C++ ~VersionWork). The job's thread holds the work too,
+/// so the work's own Drop could run on that thread, which cannot wait for itself.
+struct OwnWork(Arc<VersionWork>);
+
+impl Drop for OwnWork {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::SeqCst);
-        if let Some(handle) = lock_unpoisoned(&self.thread).take() {
+        self.0.watch.stop(); // an item waiting on a worker fails at once
+        if let Some(handle) = lock_unpoisoned(&self.0.thread).take() {
             let _ = handle.join();
         }
-        if !self.stage.as_os_str().is_empty() {
-            fv::remove_all(&self.stage);
+        if !self.0.stage.as_os_str().is_empty() {
+            fv::remove_all(&self.0.stage);
         }
     }
 }
@@ -312,12 +350,15 @@ fn asset_table(t: &Target) -> Option<oscairn_clap_host::oscairn_clap_assets> {
     });
     if let Some(listing) = t.item_listing {
         table.items_context = std::ptr::from_ref(listing).cast_mut().cast();
-        table.items = Some(crate::capi::list_items);
+        table.items = Some(crate::asset_store::list_items);
     }
     Some(table)
 }
 
-fn open_host(t: &Target, build: &Path) -> Result<oscairn_engine_core::graph::Host, String> {
+fn open_host<'a>(t: &Target, build: &Path, watch: &'a Watch) -> Result<Opened<'a>, String> {
+    if watch.cancel.load(Ordering::SeqCst) {
+        return Err("canceled".into());
+    }
     let mut policy = oscairn_engine_core::placement_policy();
     policy.worker = t.worker.clone();
     let assets = asset_table(t);
@@ -332,13 +373,19 @@ fn open_host(t: &Target, build: &Path) -> Result<oscairn_engine_core::graph::Hos
         assets,
     )
     .map_err(|f| f.message)?;
+    let pid = worker.worker_pid();
+    lock_unpoisoned(&watch.pids).insert(pid);
+    let _watched = Watched { watch, pid };
+    if watch.cancel.load(Ordering::SeqCst) {
+        oscairn_engine_core::kill_worker(pid);
+    }
     let host = oscairn_engine_core::graph::Host::wrap(
         oscairn_engine_core::plugin::Plugin::Worker(Box::new(worker)),
         t.rate,
         t.frames,
     );
     host.set_assets(assets);
-    Ok(host)
+    Ok(Opened { host, _watched })
 }
 
 fn whole(v: Option<&Value>) -> u32 {
@@ -496,7 +543,7 @@ fn write_with(out: &mut String, v: &Value, with: &BTreeMap<usize, String>) {
     }
 }
 
-fn check_item(item: &LibraryItem, t: &Target, copy: &Path, cancel: &AtomicBool) -> Result<Option<Checked>, String> {
+fn check_item(item: &LibraryItem, t: &Target, copy: &Path, watch: &Watch) -> Result<Option<Checked>, String> {
     let mut out = Checked {
         item: VersionItem { id: item.id.clone(), name: item.name.clone(), kind: item.kind.clone(), ..VersionItem::default() },
         copy: PathBuf::new(),
@@ -572,12 +619,13 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, cancel: &AtomicBool) 
             } else {
                 PathBuf::new()
             };
-            if cancel.load(Ordering::SeqCst) {
+            if watch.cancel.load(Ordering::SeqCst) {
                 return Err("canceled".into());
             }
             if !dir.as_os_str().is_empty() {
                 let name = fv::text(node.member("name"));
-                let fresh = open_host(t, &t.build)?;
+                let opened = open_host(t, &t.build, watch)?;
+                let fresh = &opened.host;
                 let inputs = fresh.ports(true, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
                 let outputs = fresh.ports(false, |ports| ports.iter().map(|p| (p.id, p.channels, p.flags)).collect::<Vec<_>>());
                 if !shared
@@ -591,13 +639,14 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, cancel: &AtomicBool) 
                 fresh.load_snapshot(dir.to_string_lossy().as_ref()).map_err(|e| {
                     format!("{name}: its saved state does not open in {} ({})", t.to, e.message)
                 })?;
-                let after = values(&fresh);
+                let after = values(fresh);
                 if let Some(old_build) = &t.old {
-                    let older = open_host(t, old_build)?;
+                    let opened_old = open_host(t, old_build, watch)?;
+                    let older = &opened_old.host;
                     older.load_snapshot(dir.to_string_lossy().as_ref()).map_err(|e| {
                         format!("{name}: {} itself does not open its saved state ({})", t.plugin.version, e.message)
                     })?;
-                    let before = values(&older);
+                    let before = values(older);
                     for (id, (parameter, before_value)) in &before {
                         match after.get(id) {
                             None => out.item.changes.push(VersionChange {
@@ -630,12 +679,12 @@ fn check_item(item: &LibraryItem, t: &Target, copy: &Path, cancel: &AtomicBool) 
                             });
                         }
                     }
-                    compare_models(&older, &fresh, &key, &old_pickers, &new_pickers, &mut out.item.models)?;
+                    compare_models(older, fresh, &key, &old_pickers, &new_pickers, &mut out.item.models)?;
                 }
                 if let Some(choices) = node.member("itemChoices").filter(|_| t.do_move) {
                     let mut kept = Vec::new();
                     for c in fv::elements(Some(choices)) {
-                        if keeps_choice(c, &pickers, &fresh) {
+                        if keeps_choice(c, &pickers, fresh) {
                             let mut text = String::new();
                             write_with(&mut text, c, &BTreeMap::new());
                             kept.push(text);
@@ -742,7 +791,39 @@ fn find_item_mut<'a>(items: &'a mut [VersionItem], id: &str) -> Option<&'a mut V
     items.iter_mut().find(|i| i.id == id)
 }
 
+/// The plugin a node plays and its version; None for a stand-in or a failed one, which play nothing.
+fn played(host: &Host) -> Option<PluginVersion> {
+    host.failure().is_empty().then(|| {
+        host.descriptor(|d| PluginVersion {
+            format: if Path::new(&*d.path.to_string_lossy()).extension().is_some_and(|e| e == "lv2") { "lv2" } else { "clap" }.to_owned(),
+            id: d.id.to_string_lossy().into_owned(),
+            version: d.version.to_string_lossy().into_owned(),
+        })
+    })
+}
+
+/// A plugin the open Performance plays at two or more versions at once (`SessionStatus::MixedVersions`), the versions in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixedVersions {
+    pub format: String,
+    pub id: String,
+    pub versions: Vec<String>,
+}
+
 impl Session {
+    /// `Session::sessionStatus`'s mixedVersions (RFC 0043): the versions compared as `older` does, so 1 and 1.0 are one.
+    pub(super) fn mixed_versions(&self) -> Vec<MixedVersions> {
+        let mut plugins: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+        for p in self.nodes.keys().filter_map(|&n| played(&self.graph.node(n)?.host)) {
+            let versions = plugins.entry((p.format, p.id)).or_default();
+            let at = versions.partition_point(|v| older(v, &p.version));
+            if versions.get(at).is_none_or(|v| older(&p.version, v)) {
+                versions.insert(at, p.version);
+            }
+        }
+        plugins.into_iter().filter(|(_, v)| v.len() > 1).map(|((format, id), versions)| MixedVersions { format, id, versions }).collect()
+    }
+
     /// `Session::useVersion`: move the open Performance's nodes to a newer installed plugin version.
     pub fn use_version(
         &mut self,
@@ -782,13 +863,7 @@ impl Session {
             }
         }
         let playing = |node: u32| {
-            let Some(hosted) = self.graph.node(node) else { return false };
-            let (format, id, version) = hosted.host.descriptor(|d| {
-                let path = d.path.to_string_lossy().into_owned();
-                let format = if Path::new(&path).extension().is_some_and(|e| e == "lv2") { "lv2" } else { "clap" }.to_owned();
-                (format, d.id.to_string_lossy().into_owned(), d.version.to_string_lossy().into_owned())
-            });
-            format == plugin.format && id == plugin.id && version == plugin.version && hosted.host.failure().is_empty()
+            self.graph.node(node).is_some_and(|n| played(&n.host).as_ref() == Some(&plugin))
         };
         let mut nodes = Vec::new();
         for &node in &asked {
@@ -922,7 +997,7 @@ impl Session {
 
     /// Whether a version plan or move job is currently running (`Session::versionJobRunning`).
     pub fn version_job_running(&mut self) -> bool {
-        let Some(id) = self.versions.work.as_ref().map(|w| w.id) else { return false };
+        let Some(id) = self.versions.work.as_ref().map(|w| w.0.id) else { return false };
         self.version_job(id).is_ok_and(|j| j.state == "running")
     }
 
@@ -1114,7 +1189,7 @@ impl Session {
         });
         job.total = items.len() as u32;
 
-        let cancel = Arc::new(AtomicBool::new(false));
+        let watch = Arc::new(Watch::default());
         let work = Arc::new(VersionWork {
             id,
             shared: Mutex::new(JobShared { job, checked: Vec::new(), finished: false }),
@@ -1136,7 +1211,7 @@ impl Session {
                 assets: crate::sys::Assets(self.graph.assets()),
                 item_listing: Some(self.item_listing),
             },
-            cancel: cancel.clone(),
+            watch: watch.clone(),
             thread: Mutex::new(None),
         });
 
@@ -1144,11 +1219,11 @@ impl Session {
         let worker_ref = work.clone();
         let handle = std::thread::spawn(move || {
             for (n, item) in items.into_iter().enumerate() {
-                if cancel.load(Ordering::SeqCst) {
+                if watch.cancel.load(Ordering::SeqCst) {
                     break;
                 }
                 let copy = worker_ref.stage.join(n.to_string());
-                let checked = match check_item(&item, &worker_ref.target, &copy, &cancel) {
+                let checked = match check_item(&item, &worker_ref.target, &copy, &watch) {
                     Ok(c) => c,
                     Err(err) => Some(Checked {
                         item: VersionItem {
@@ -1178,13 +1253,13 @@ impl Session {
             lock_unpoisoned(&worker_ref.shared).finished = true;
         });
         *lock_unpoisoned(&work.thread) = Some(handle);
-        self.versions.work = Some(work);
+        self.versions.work = Some(OwnWork(work));
         Ok(id)
     }
 
     /// Poll a version plan or move job; commits swaps once the worker finishes (`Session::versionJob`).
     pub fn version_job(&mut self, id: u64) -> Result<VersionJob, VersionError> {
-        let Some(work) = self.versions.work.as_ref().filter(|w| w.id == id).cloned() else {
+        let Some(work) = self.versions.work.as_ref().filter(|w| w.0.id == id).map(|w| w.0.clone()) else {
             return Err(VersionError::Invalid(format!("no version job {id}")));
         };
         {
@@ -1468,10 +1543,10 @@ mod tests {
                 item_listing: None,
             },
             stage: PathBuf::new(),
-            cancel: Arc::new(AtomicBool::new(false)),
+            watch: Arc::default(),
             thread: Mutex::new(None),
         });
-        session.versions.work = Some(work);
+        session.versions.work = Some(OwnWork(work));
     }
 
     #[test]

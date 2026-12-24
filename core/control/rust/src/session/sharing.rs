@@ -29,8 +29,12 @@ pub(super) fn same_path(a: &str, b: &str) -> bool {
 impl Session {
     /// Session::addInstance, without the automatic sharing in Session::add.
     pub(super) fn add_instance(&mut self, name: &str, path: &str, plugin_id: &str) -> Result<u32, String> {
+        let staged = self.staged;
         let id = self.load_instance(name, path, plugin_id)?;
-        self.within_budget(id, name)?;
+        if let Err(refused) = self.within_budget(id, name) {
+            self.staged = staged; // a plugin refused and dropped again stages nothing (addInstance sets staged_ after its budget check)
+            return Err(refused);
+        }
         Ok(id)
     }
 

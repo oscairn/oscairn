@@ -189,7 +189,7 @@ of its Sampler parts (no note limit) counted at the most of every Sampler declar
 51 %, five parts 255 % of ST Final's 287 %; open, its own keys estimated 0.614 in all. The figure
 wore off only while an instance with that exact key played; `budget.forget` cleared it.
 
-Now (`Session::estimate`, `measurementFor`, `costOf` in `core/control/src/budget.cpp`):
+Now (`Session::estimate`, `measurementFor`, `costOf` in `core/control/rust/src/session/budget.rs`):
 
 - **Its own sound where known.** A node's saved state (its folder's files, `Session::stateDigest`)
   is tied to the key its figures are kept under as it plays (`measure`, with its memory, every 200
@@ -250,7 +250,7 @@ needs `OSCAIRN_CGROUP` and the audio partition made one tree in `oscairn-session
 cgroups under the shell, and both need the QEMU image to check, which another change was
 building in the shared `oscairn-os` volume at the time; step 11 needs that and then the target.
 
-Built 2026-11-01 (`core/control/src/budget.cpp`; `setBudget`, `estimate`; `budget.set`,
+Built 2026-11-01 (`core/control/rust/src/session/budget.rs`; `setBudget`, `estimate`; `budget.set`,
 `budget.estimate`). The app sets the engine's budget from its device profile: one audio thread's
 time less the reliability level's margin (desktop 90%, instrument 75%, pass-through 60%) and 80%
 of the profile's memory. Until a budget is set nothing is measured or checked, so tests and tools
@@ -391,7 +391,7 @@ refuses one declaring 99 blocks, installs it under a 90% budget, and checks the 
 library's `unfit`, the estimate at the package's figures, opening refused, and nothing shown
 under a 200% budget; `control-plugin-check-*` check the measurement is made and printed.
 
-**Memory classes** (step 6, built 2026-11-01; `budget.cpp`): `Budget` takes the device's
+**Memory classes** (step 6, built 2026-11-01; `budget.rs`): `Budget` takes the device's
 memory, the system's share (the OS, the engine's base and the shell), the floor and the margin;
 `setAlwaysAvailable`, `launchApp`, `appClosed` and `memoryState` (`memory.*` in the control
 protocol) keep the apps' reservations. With them the memory ceiling for opening, adding and

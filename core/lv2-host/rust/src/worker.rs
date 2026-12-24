@@ -1,6 +1,6 @@
 // Copyright 2007-2022 David Robillard <d@drobilla.net>
 // SPDX-License-Identifier: ISC
-// C++ adaptation of Jalv's Worker lifecycle; see third_party/jalv/upstream.json.
+// Adaptation of Jalv's Worker lifecycle; see third_party/jalv/upstream.json.
 //
 // The original permission notice is in third_party/jalv/ISC.txt.
 //

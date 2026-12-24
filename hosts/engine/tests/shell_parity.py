@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""The Rust engine shell answers for the host as the C++ one does (RFC 0049): the command line's refusals, texts and exit
+"""An engine answers for the host as the C++ one did (RFC 0049; its answers are in recorded/shell_parity.json): the command line's refusals, texts and exit
 codes; on the null device with a real device profile, the status, the devices, the controllers, a device setting and its
 refusal; the FANTOM's keyboard, lamps and panel, where the build reads them, on a pty and a stand-in panel holder; a
 socket that cannot be served; and the end on SIGINT and SIGTERM.
 
-    shell_parity.py CPP_ENGINE RUST_ENGINE PROFILE.json
+    shell_parity.py ENGINE PROFILE.json [--record]
+
+--record writes this build's answers instead, for a reviewed change of behavior: the refusals of a build with the
+FANTOM's readers and one without are apart, and the keyboard and panel are each system's.
 """
 import json
 import os
@@ -18,7 +21,8 @@ import tempfile
 import time
 import tty
 
-cpp_engine, rust_engine, profile = sys.argv[1:4]
+engine, profile = sys.argv[1:3]
+record = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recorded", "shell_parity.json")
 panel_map = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../devices/roland-fantom0/panels/fantom-07.json")
 # Measured as it runs: a number in both, not the same one.
 MEASURED = {"cpuLoad", "cpu", "memory", "block", "blockMax", "late", "silent", "deadlineMisses", "lateBlocks", "silentBlocks", "audioUnderruns"}
@@ -220,26 +224,33 @@ def keyboard_and_panel(engine):
     return told
 
 
-def same(cpp, rust, at=""):
+def same(cpp, now, at=""):
     """Each place the two differ, the measured values compared by their kind only."""
-    if isinstance(cpp, dict) and isinstance(rust, dict):
-        return [d for k in {**cpp, **rust} for d in (same(cpp[k], rust[k], f"{at}.{k}") if k in cpp and k in rust else [f"{at}.{k}: only in {'C++' if k in cpp else 'Rust'}"])]
-    if isinstance(cpp, list) and isinstance(rust, list) and len(cpp) == len(rust):
-        return [d for i, pair in enumerate(zip(cpp, rust)) for d in same(*pair, f"{at}[{i}]")]
+    if isinstance(cpp, dict) and isinstance(now, dict):
+        return [d for k in {**cpp, **now} for d in (same(cpp[k], now[k], f"{at}.{k}") if k in cpp and k in now else [f"{at}.{k}: only in {'the record' if k in cpp else 'this engine'}"])]
+    if isinstance(cpp, list) and isinstance(now, list) and len(cpp) == len(now):
+        return [d for i, pair in enumerate(zip(cpp, now)) for d in same(*pair, f"{at}[{i}]")]
     if at.rsplit(".", 1)[-1] in MEASURED:
-        return [] if isinstance(cpp, (int, float)) and isinstance(rust, (int, float)) else [f"{at}: {cpp!r} / {rust!r}"]
-    return [] if cpp == rust else [f"{at}:\n  C++  {cpp!r}\n  Rust {rust!r}"]
+        return [] if isinstance(cpp, (int, float)) and isinstance(now, (int, float)) else [f"{at}: {cpp!r} / {now!r}"]
+    return [] if cpp == now else [f"{at}:\n  C++  {cpp!r}\n  this {now!r}"]
 
 
+refused = subprocess.run([engine, "--socket", "/nowhere/engine.sock", "--audio", "null", "--keyboard-device", "/dev/none"], capture_output=True, text=True, timeout=60, env=environment("/nowhere"))
 legs = {"refusals": refusals, "answers": answers}
-refused = subprocess.run([rust_engine, "--socket", "/nowhere/engine.sock", "--audio", "null", "--keyboard-device", "/dev/none"], capture_output=True, text=True, timeout=60, env=environment("/nowhere"))
 if "this build reads no keyboard" not in refused.stderr:
-    legs["keyboard and panel"] = keyboard_and_panel
+    legs = {"refusals with the FANTOM's readers": refusals, "answers": answers, f"keyboard and panel on {sys.platform}": keyboard_and_panel}
+with open(record, encoding="utf-8") as kept:
+    recorded = json.load(kept)
+told = {name: json.loads(json.dumps(leg(engine))) for name, leg in legs.items()}
+if sys.argv[3:] == ["--record"]:
+    with open(record, "w", encoding="utf-8") as out:
+        json.dump({**recorded, **told}, out, indent=1, sort_keys=True)
+        out.write("\n")
+    sys.exit()
 failures = []
-for name, leg in legs.items():
-    cpp, rust = leg(cpp_engine), leg(rust_engine)
-    assert cpp, name
-    failures += [name + d for d in same(cpp, rust)]
+for name, now in told.items():
+    assert name in recorded, f"no record of the {name}"
+    failures += [name + d for d in same(recorded[name], now)]
 if failures:
-    sys.exit("the shells differ:\n" + "\n".join(failures))
-print("ok: the C++ and Rust shells answer alike:", ", ".join(legs))
+    sys.exit("the engine differs from the C++ one's record:\n" + "\n".join(failures))
+print("ok: the engine answers as the C++ one did:", ", ".join(legs))

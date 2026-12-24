@@ -952,6 +952,7 @@ version = "0.1.0"
 dependencies = [
  "clap-sys",
  "oscairn-clap-sys",
+ "oscairn-hardware-timeline",
 ]
 
 [[package]]
@@ -991,11 +992,9 @@ dependencies = [
  "clap-sys",
  "oscairn-clap-host",
  "oscairn-clap-sys",
- "oscairn-factory-reset",
  "oscairn-log",
  "oscairn-lv2-host",
- "oscairn-package",
- "serde_json",
+ "oscairn-plugin",
 ]
 
 [[package]]
@@ -1007,6 +1006,7 @@ dependencies = [
  "oscairn-control",
  "oscairn-engine-core",
  "oscairn-hosts-common",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1036,6 +1036,7 @@ dependencies = [
  "oscairn-audio-host",
  "oscairn-control",
  "oscairn-hardware-timeline",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1066,6 +1067,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-plugin"
+version = "0.1.0"
+dependencies = [
+ "clap-sys",
+ "oscairn-clap-sys",
+]
+
+[[package]]
 name = "oscairn-plugin-clap"
 version = "0.1.0"
 dependencies = [
@@ -1083,6 +1092,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oscairn-plugin-scan"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "oscairn-clap-host",
+ "oscairn-control",
+ "oscairn-engine-core",
+ "oscairn-package",
+]
+
+[[package]]
 name = "oscairn-private-file"
 version = "0.1.0"
 dependencies = [
@@ -1094,6 +1114,7 @@ name = "oscairn-render"
 version = "0.1.0"
 dependencies = [
  "clap-sys",
+ "oscairn-clap-host",
  "oscairn-engine-core",
 ]
 

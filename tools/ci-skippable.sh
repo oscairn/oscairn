@@ -4,8 +4,8 @@
 #
 # Can not matter to the builds: Markdown anywhere, notes/, .trail/ (the repository's own index) and the screenshots
 # in docs/images/. docs/'s schemas (.json) are read by tests, so they build. ui/ is not in the list: a change there
-# runs the ui-rust job (--ui) and skips the C++ builds only if it touches nothing else.
-#   tools/ci-skippable.sh            names on stdin: build=true|false (the C++ builds)
+# runs the ui-rust job (--ui) and skips the core builds only if it touches nothing else.
+#   tools/ci-skippable.sh            names on stdin: build=true|false (the core builds)
 #   tools/ci-skippable.sh --ui       names on stdin: ui=true|false (the ui-rust job: ui/, what ui/build.rs embeds
 #                                    from hosts/common/profiles and themes, hosts/standalone/icons, and .github/, the workflow itself)
 #   tools/ci-skippable.sh --self-test
@@ -35,7 +35,7 @@ if [ "${1:-}" = "--self-test" ]; then
   checkui true 'ui/src/main.rs'
   checkui true 'hosts/common/themes/default/theme.json'
   checkui true '.github/workflows/ci.yml'
-  checkui false 'core/control/src/setlist.cpp'
+  checkui false 'core/engine/rust/src/graph.rs'
   checkui true 'hosts/standalone/icons/undo-2.svg'
   checkui false 'docs/releasing.md'
   checkui true ''
@@ -48,7 +48,7 @@ docs/images/desktop/home.png'
   check true 'ui/src/main.rs'
   check true 'docs/profile.schema.json'
   check true 'docs/releasing.md
-core/control/src/setlist.cpp'
+core/engine/rust/src/graph.rs'
   check true '.github/workflows/ci.yml'
   check true 'tools/ci-skippable.sh'
   check true ''

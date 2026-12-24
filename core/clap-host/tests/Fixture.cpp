@@ -40,6 +40,7 @@
 #endif
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -90,6 +91,7 @@ bool embeds(const char* api) { return std::getenv("KICK_FIXTURE_X11") && api && 
 // The memory fixture's engine bytes: one allocation per process (one engine per worker),
 // kept alive by every instance of it, as an engine outliving its first context must.
 std::shared_ptr<std::vector<char>> engineShared;
+std::mutex engineLock; // over engineShared and its bytes: cargo runs tests, each with a main thread of its own, at once
 std::atomic<int> memoryInstances{0}; // live memory-fixture instances: an engine's prepared contexts
 constexpr const char* ids[]{"org.kick.test.synth", "org.kick.test.effect", "org.kick.test.midi",
                             "org.kick.test.nan", "org.kick.test.error", "org.kick.test.sleep",
@@ -397,6 +399,7 @@ struct Plugin {
             if (s.kind == 13) {
                 // KICK_FIXTURE_MEMORY_EXTRA_MB: a wrong declaration, holding that much more than it declares.
                 const char* extra = std::getenv("KICK_FIXTURE_MEMORY_EXTRA_MB");
+                std::lock_guard held(engineLock);
                 if (!engineShared) engineShared = std::make_shared<std::vector<char>>();
                 const size_t bytes = sharedBytes(s.gain) + (extra ? size_t(std::atoi(extra)) << 20 : 0);
                 // KICK_FIXTURE_MEMORY_SLOW_MS: the shared bytes allocated over that long, in 8 MiB steps, as a sampler loading.
@@ -906,6 +909,7 @@ struct Plugin {
             },
             [](const clap_plugin_t* p, oscairn_memory_t* out) {
                 auto& s = get(p); s.main(); if (!s.active) return false;
+                std::lock_guard held(engineLock);
                 *out = {s.shared ? s.shared->size() : 0, s.context.size(), 0}; return true;
             }};
         if (!std::strcmp(id, OSCAIRN_EXT_MEMORY)) return get(plugin).kind == 13 ? &memory : nullptr;

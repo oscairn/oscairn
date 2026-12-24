@@ -196,7 +196,7 @@ The i.MX has two USB 2.0 controllers (ChipIdea):
   `snd-dummy`. `snd-usb-audio` and `snd-usbmidi-lib` are on the unit as modules, not loaded.
   So a USB MIDI keyboard on USB MEMORY would appear, after `modprobe snd-usb-audio`, as a raw
   MIDI device (`/dev/snd/midiC2D0`). JUCE's MIDI input reads only the ALSA sequencer, so where
-  the sequencer does not open the engine reads raw MIDI itself (`hosts/audio/RawMidi.h`),
+  the sequencer does not open the engine reads raw MIDI itself (`hosts/audio/rust/src/raw_midi.rs`),
   decided once at startup: every input subdevice of every card, named as the sequencer would
   name its port (a USB keyboard's "SMK-37 MIDI 1"), so the same controller choices apply as on
   a desktop. It lists the cards again once a second for a keyboard plugged in or pulled out.
@@ -1211,7 +1211,7 @@ left unheld ([With Roland's app stopped](#with-rolands-app-stopped)).
   0) and the holder closes the device and ends. A signal that comes just before the wait begins
   is only seen at the next message; SIGKILL is as clean for the driver.
 
-Tested off the unit, through a seam that stands in for the driver (`devices-panel-reader-rust`, and
+Tested off the unit, through a seam that stands in for the driver (`devices-bmc-link-rust`, and
 `control-panel-reader` on the C++ holder it was ported from): the wait and the reads until nothing is left, the second holder refusing, the guard refusing while
 another process has the file open (on Linux), SIGTERM ending a waiting holder within half a
 second, a reader attaching after another went while the device stays open, a reader that goes
@@ -1226,7 +1226,7 @@ process is gone with it.
 
 ### The reader
 
-`oscairn::PanelReader` ([panel_reader.h](../devices/roland-fantom0/include/oscairn/panel_reader.h))
+`PanelReader` ([panel_reader.rs](../devices/roland-fantom0/rust/src/panel_reader.rs))
 attaches to the holder and reads its stream on a thread of its own, polling with a 100 ms
 timeout, so it never blocks the audio or message thread and stops within that. It never opens
 the device. Where no holder answers, it says so once and tries again each second; when the
@@ -1284,7 +1284,7 @@ The app finds its engine (`oscairn-engine`), its plugin scanner, its themes and,
 Linux from `argv[0]` against the working directory, so the app started by its bare name through
 `PATH` looked for `oscairn-engine` in the working directory, and for its plugins at a build
 machine's path compiled in as the last resort. It now reads Linux's own record of it
-(`/proc/self/exe`, [Executable.h](../hosts/common/Executable.h)), which in the chroot is
+(`/proc/self/exe`, [executable.rs](../hosts/common/rust/src/executable.rs)), which in the chroot is
 `/usr/bin/Oscairn`, so it finds `/usr/bin/oscairn-engine` and `/usr/lib/clap` however it is
 started (`common-executable-file` starts a program by its bare name from `/`). The start script
 still gives the full path and `--plugins /usr/lib/clap`.
@@ -1420,7 +1420,7 @@ for its OK and BACK; the panel reader's test decodes such a map (four knobs, one
 
 ### WRITE, MENU and TEMPO
 
-`oscairn::host::InputKeys` ([devices/roland-fantom0/src/InputKeys.h](../devices/roland-fantom0/src/InputKeys.h)),
+`InputKeys` ([input_keys.rs](../devices/roland-fantom0/rust/src/input_keys.rs)),
 built only with `OSCAIRN_ROLAND_FANTOM0` and only on Linux, reads them from `gpio-keys` on a
 thread of its own, polling with a 100 ms timeout: it finds the input device by its name among
 `/dev/input/event*` (the number may change), opens it read-only and never grabs it, so Weston
@@ -1521,7 +1521,7 @@ has no uinput); not yet run on the unit. MENU held at power-on is still read on 
 
 ## The key reader
 
-`oscairn::host::BmcLinkReader` ([devices/roland-fantom0/src/BmcLink.h](../devices/roland-fantom0/src/BmcLink.h)), built only
+The link reader ([link_reader.rs](../devices/roland-fantom0/rust/src/link_reader.rs)), built only
 with `OSCAIRN_ROLAND_FANTOM0`, reads `/dev/ttyGS0` on a thread of its own, polling with a 100 ms
 timeout. Before reading or writing anything it makes the device raw with echo and flow control
 off, and reads the settings back; where they do not hold it neither reads nor writes (with echo

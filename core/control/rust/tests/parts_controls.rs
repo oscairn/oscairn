@@ -179,7 +179,7 @@ fn controls_on_one_parameter_sum_around_its_base() -> Res {
     block(&mut s, BLOCK)?;
     let (wheel, knob) = (s.add_macro("Wheel", 0)?, s.add_macro("Knob", 0)?);
     let up = MacroTarget { node: a, param: GAIN, relative: true, start: 0.5, end: 0.9, ..MacroTarget::default() }; // no change at 0, +.4 at 1
-    s.set_macro_targets(wheel, &[up.clone()])?;
+    s.set_macro_targets(wheel, std::slice::from_ref(&up))?;
     s.set_macro_targets(knob, &[up])?;
     let gain = |s: &Rig| s.parameter(a, GAIN).unwrap_or(f64::NAN);
     s.set_macro(wheel, 1.0)?;
@@ -222,7 +222,7 @@ fn a_range_end_set_to_where_its_destination_is_now() -> Res {
     let fraction = |s: &Rig| (gain(s) - info.minimum) / (info.maximum - info.minimum);
     let range = |s: &Rig, control: usize| (s.macros()[control].targets[0].start, s.macros()[control].targets[0].end);
     let set = MacroTarget { node: a, param: GAIN, ..MacroTarget::default() }; // absolute, 0 to 1
-    s.set_macro_targets(knob, &[set.clone()])?;
+    s.set_macro_targets(knob, std::slice::from_ref(&set))?;
     s.service()?;
     // The knob at its top and the parameter then set by hand: End = now keeps it there.
     s.set_macro(knob, 1.0)?;
@@ -332,7 +332,7 @@ fn live_gains_reach_the_next_block_ramped() -> Res {
     s.commit()?;
     let wheel = s.add_macro("Mod Wheel", 0)?;
     let t = MacroTarget { kind: TargetKind::PartLevel, part, curve: Curve::Logarithmic, start: 0.707, end: 0.0021, ..MacroTarget::default() };
-    s.set_macro_targets(wheel, &[t.clone()])?;
+    s.set_macro_targets(wheel, std::slice::from_ref(&t))?;
     s.set_macro(wheel, 0.0)?;
     s.commit()?;
     s.note(true, 60, 1.0, 0)?;
@@ -480,7 +480,7 @@ fn a_control_targets_a_parts_send() -> Res {
     let (reverb, wheel) = (s.add_macro("Reverb", 0)?, s.add_macro("Wheel", 0)?);
     let send = MacroTarget { kind: TargetKind::SendLevel, part, bus: room, ..MacroTarget::default() }; // absolute, 0 to 1
     let more = MacroTarget { relative: true, start: 0.5, end: 0.9, ..send.clone() }; // +.4 at its top
-    s.set_macro_targets(reverb, &[send.clone()])?;
+    s.set_macro_targets(reverb, std::slice::from_ref(&send))?;
     s.set_macro_targets(wheel, &[more])?;
     assert_eq!(s.macros()[0].targets[0].base, 0.5, "a new destination's base is the send's level now");
     let level = |s: &Rig| s.parts()[0].sends[0].level;
@@ -497,7 +497,7 @@ fn a_control_targets_a_parts_send() -> Res {
     assert_eq!(s.parts()[2].sends[0].level, 0.5, "B's send to the same bus is its own");
     // A part's own control reaches its own sends only.
     let own = s.add_macro("Assign 1", part)?;
-    s.set_macro_targets(own, &[send.clone()])?;
+    s.set_macro_targets(own, std::slice::from_ref(&send))?;
     let theirs = MacroTarget { part: other, ..send.clone() };
     assert!(s.set_macro_targets(own, &[theirs]).is_err(), "a part's control may not target another part's send");
     let none = MacroTarget { bus: other, ..send };

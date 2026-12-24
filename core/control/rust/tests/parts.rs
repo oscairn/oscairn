@@ -413,6 +413,7 @@ fn the_receive_switch_set_on_a_playing_part_takes_effect_at_once() -> Res {
 // The ports split of the test above with its plugin in a worker, where the engine forwards the taken ports: named once the split is
 // made, again after a lane is removed and added, and again to a worker killed and restarted, the routing the same after it.
 #[test]
+#[cfg(unix)] // killed by a signal
 fn a_ports_split_in_a_worker_is_told_its_ports_again_after_a_restart() -> Res {
     let Some([audio, fixture, worker]) = fixtures(["OSCAIRN_TEST_AUDIO", "OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
     let _home = Home::new("parts-ports-worker")?;

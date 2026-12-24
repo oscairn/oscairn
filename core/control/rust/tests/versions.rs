@@ -1139,7 +1139,7 @@ fn data(name: &str) -> PathBuf {
 }
 
 fn stored_build(version: &str) -> PathBuf {
-    data("Plugins/clap").join(plugin_folder_name(SYNTH, version)).join(platform()).join("Synth.clap")
+    data("Plugins").join("clap").join(plugin_folder_name(SYNTH, version)).join(platform()).join("Synth.clap")
 }
 
 fn text(s: &mut Session, item: &str) -> String {

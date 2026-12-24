@@ -25,6 +25,10 @@ test = false
 name = "oscairn-session-bench"
 test = false
 
+[dev-dependencies]
+# The SDK's own voice-budget order (victim, Importance), which the importance tests' modeled plugins give their voices up by (RFC 0046).
+oscairn-plugin = { path = "../../../sdk/rust/oscairn-plugin" }
+
 [dependencies]
 oscairn-clap-host = { path = "../../clap-host/rust" }
 clap-sys = { path = "../../clap-host/rust/vendor/clap-sys-0.5.0" }

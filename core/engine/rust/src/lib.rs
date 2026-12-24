@@ -40,6 +40,8 @@ pub mod recorder;
 mod route;
 #[cfg(test)]
 mod guard_tests;
+#[cfg(test)]
+mod importance_tests;
 mod run;
 #[cfg(test)]
 mod samples;

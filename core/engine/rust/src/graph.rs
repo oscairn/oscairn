@@ -1167,6 +1167,7 @@ impl Graph {
         if slot == 0 || slot as usize >= LIVE_GAINS {
             return;
         }
+        let gain = bounded_gain(gain);
         // A jump not yet taken stays one: a part given a fresh slot then moved before the audio thread saw it.
         self.publish_live(slot, gain, if ramp { 0 } else { LIVE_JUMP }, true);
     }
@@ -1178,6 +1179,7 @@ impl Graph {
         if slot == 0 || slot as usize >= LIVE_GAINS {
             return;
         }
+        let (from, to) = (bounded_gain(from), bounded_gain(to));
         if let Some(f) = self.exchange.live_ramp_from.get(slot as usize) {
             f.store(from.to_bits(), Relaxed); // published by the word's release
         }
@@ -1865,6 +1867,11 @@ impl Graph {
         }
         Ok(plan)
     }
+}
+
+/// A live gain within what a route takes (edit.rs, 16), as a document's level may be any number; NaN is silence.
+fn bounded_gain(gain: f32) -> f32 {
+    if gain.is_nan() { 0.0 } else { gain.clamp(-16.0, 16.0) }
 }
 
 fn audio_route(r: &plan::AudioRoute) -> oscairn_audio_route {
@@ -2620,6 +2627,21 @@ mod tests {
     }
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() <= 1e-6
+    }
+
+    /// A document's level may be any number: 1e308 is infinite as an f32, and must not reach the mix.
+    #[test]
+    fn a_live_gain_stays_within_a_routes() -> Result<(), String> {
+        for (asked, kept) in [(f32::INFINITY, 16.0), (f32::NEG_INFINITY, 0.0 /* muted */), (f32::NAN, 0.0), (0.5, 0.5), (16.0, 16.0)] {
+            let mut r = Rig::new()?;
+            r.graph.set_live_gain(1, asked, true);
+            assert_eq!(r.graph.live_gains()[1], kept);
+            r.graph.ramp_live_gain(1, asked, asked, 256);
+            r.run();
+            r.run();
+            assert_eq!(r.run(), (kept, kept), "{asked}");
+        }
+        Ok(())
     }
 
     #[test]

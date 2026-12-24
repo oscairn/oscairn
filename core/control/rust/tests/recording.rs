@@ -5,9 +5,10 @@
 
 #![allow(clippy::indexing_slicing)] // the tests index what they have just checked the size of
 mod common;
-use common::{fixtures, session, Home, Res, Rig};
+use common::{fixtures, forbid_allocation, session, Home, Res, Rig};
 use oscairn_control::session::{ChainPlace, PartInput, RecordFrom, RecordTap, RecordUntil, RecordWhen, Take, TapKind};
 use oscairn_control::{JsonRpc, Session};
+use oscairn_engine_core::graph::Port;
 use oscairn_engine_core::recorder::NOTE_CAPACITY;
 use oscairn_engine_core::Event;
 use std::fs;
@@ -650,21 +651,40 @@ fn part_taps_sum_to_main_through_fader_pan_and_mute_and_notes_are_a_midi_file() 
     Ok(())
 }
 
-/// A plugin's output port is a tap, and the part before its fader is the same sound. (A graph input port as a tap, recording.cpp's
-/// "Mic.wav", is not here: see the notes in the test below.)
+/// An input port, a plugin's output port and a part are taps: the input's second port is recorded as it came in, and the
+/// part before its fader is the plugin's port.
 #[test]
-fn a_plugins_output_port_is_a_tap_named_after_it() -> Res {
+fn an_input_port_and_a_plugins_output_port_are_taps_named_after_them() -> Res {
     let Some([synth]) = fixtures(["OSCAIRN_TEST_PLUGIN"]) else { return Ok(()) };
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _home = Home::new("recording-node")?;
-    let (mut r, part, node) = lead(&synth, 64)?;
-    let take = start(&mut r, &[tap(TapKind::Node, 0, 0, node, false), tap(TapKind::Part, 0, part, 0, true)], "", RecordWhen::default())?;
-    for b in 0..10 {
-        r.block(64, &if b == 0 { vec![note(true, 60, 1.0, 0)] } else { Vec::new() })?;
+    let port = |id, channels| Port { id, channels };
+    let mut s = Session::with_layout(48000.0, 64, vec![port(4, 2), port(5, 1)], vec![port(0, 2)])?;
+    let audio = s.take_audio().ok_or("a Session has its audio side")?;
+    let mut s = Rig { audio, s };
+    let node = s.add("synth", &synth, "org.oscairn.basic-synth")?;
+    let part = s.add_part("Lead", PartInput::default(), None)?;
+    s.insert_into_part(part, 0, node, ChainPlace::default())?;
+    s.commit()?;
+    let mut r = Render::new(s);
+    assert!(start(&mut r, &[tap(TapKind::Input, 6, 0, 0, false)], "", RecordWhen::default()).is_err(), "an unknown input port is refused");
+    let take = start(&mut r, &[tap(TapKind::Input, 5, 0, 0, false), tap(TapKind::Node, 0, 0, node, false), tap(TapKind::Part, 0, part, 0, true)], "", RecordWhen::default())?;
+    let mut fed = Vec::new();
+    for b in 0..10_u16 {
+        r.s.service()?;
+        let mic: Vec<f32> = (0..64).map(|i| f32::from(b * 64 + i) / 1000.0).collect();
+        let (other, mut left, mut right) = ([9.0_f32; 64], [0.0_f32; 64], [0.0_f32; 64]);
+        let events = if b == 0 { vec![note(true, 60, 1.0, 0)] } else { Vec::new() };
+        let inputs = [other.as_ptr(), other.as_ptr(), mic.as_ptr()];
+        let ok = forbid_allocation(|| r.s.audio.process_with(&inputs, &[left.as_mut_ptr(), right.as_mut_ptr()], 64, &events, &[], &[]));
+        assert!(ok, "render with an input");
+        fed.extend(mic);
     }
     let t = finish(&mut r, take, true, false)?;
-    assert_eq!(t.files, ["synth Main.wav", "Lead pre-fader.wav"], "files named after the plugin and its port");
-    let (out, pre) = (read_wav(&Path::new(&t.folder).join("synth Main.wav")), read_wav(&Path::new(&t.folder).join("Lead pre-fader.wav")));
+    assert_eq!(t.files, ["Input.wav", "synth Main.wav", "Lead pre-fader.wav"], "files named after the port and the plugin");
+    let wav = |name: &str| read_wav(&Path::new(&t.folder).join(name));
+    let (input, out, pre) = (wav("Input.wav"), wav("synth Main.wav"), wav("Lead pre-fader.wav"));
+    assert!(input.valid && input.channels == 1 && input.samples == fed, "the input tap is what came in");
     assert!(out.samples.iter().any(|v| *v != 0.0) && out.samples == pre.samples, "the plugin's port is the part before its fader");
     Ok(())
 }

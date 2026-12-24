@@ -2724,7 +2724,7 @@ impl SessionAudio {
         self.recorder.begin(frames_before, &t);
         self.recorder.graph_events(events);
         let ok = self.graph.process_with_listener(inputs, outputs, frames, Some(&t), events, tags, Some(&mut self.recorder));
-        self.recorder.end(&self.graph, outputs, frames);
+        self.recorder.end(&self.graph, inputs, outputs, frames);
         // MIDI for hardware outputs: the taps', then the clock's, in time order, each source's own order kept (an
         // insertion sort: no allocation, nearly sorted).
         let taps = self.graph.midi_out();

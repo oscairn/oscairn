@@ -1709,9 +1709,9 @@ impl RecorderAudio {
         self.events(GRAPH_INPUT, events, false);
     }
 
-    /// After the graph: copies the audio taps, then adds a playback to `outputs`.
+    /// After the graph: copies the audio taps (`inputs`: the graph's, which a `GRAPH_INPUT` tap records), then adds a playback to `outputs`.
     /// Real-time safe: allocates nothing and takes no locks.
-    pub fn end(&mut self, graph: &GraphAudio, outputs: &[*mut f32], frames: u32) {
+    pub fn end(&mut self, graph: &GraphAudio, inputs: &[*const f32], outputs: &[*mut f32], frames: u32) {
         let frames = frames.min(self.max_frames);
         let frames_usize = frames as usize;
         let max_f = self.max_frames as usize;
@@ -1734,6 +1734,11 @@ impl RecorderAudio {
                     let from_slice: Option<&[f32]> = if src.node == GRAPH_OUTPUT {
                         outputs.get(src.channel as usize).copied().filter(|p| !p.is_null()).map(|p| {
                             // SAFETY: caller's output buffer has at least `frames` floats.
+                            unsafe { std::slice::from_raw_parts(p, frames_usize) }
+                        })
+                    } else if src.node == GRAPH_INPUT {
+                        inputs.get(src.channel as usize).copied().filter(|p| !p.is_null()).map(|p| {
+                            // SAFETY: caller's input buffer has at least `frames` floats.
                             unsafe { std::slice::from_raw_parts(p, frames_usize) }
                         })
                     } else {
@@ -1934,7 +1939,7 @@ mod tests {
                 let ev = [Event::note(false, 60, 0.0, 5, 0, 0)];
                 ra.graph_events(&ev);
             }
-            ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         }
         rec.stop();
         assert_eq!(rec.recording(), 0);
@@ -1951,7 +1956,7 @@ mod tests {
         let mut left = [0.1_f32; 128];
         let mut right = [0.1_f32; 128];
         ra.begin(512, &tr);
-        ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         assert!((left[0] - 0.35).abs() < 1e-6);
         assert!((right[0] - (-0.4)).abs() < 1e-6);
         rec.play(0, None).unwrap();
@@ -1979,7 +1984,7 @@ mod tests {
             ra.begin(b * 128, &tr);
             ra.graph_events(&events);
             ra.events(99, &events, true);
-            ra.end(&ga, &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[left.as_mut_ptr(), right.as_mut_ptr()], 128);
         }
         let after = crate::tests::ALLOCATIONS.load(Ordering::Relaxed);
         crate::tests::COUNTING.with(|c| c.set(false));
@@ -2037,7 +2042,7 @@ mod tests {
             let mut l = [0.75_f32; 128];
             let mut r = [-0.75_f32; 128];
             ra.begin(t, &tr);
-            ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
             t += 128;
         }
         // Start an open-ended take
@@ -2062,7 +2067,7 @@ mod tests {
         let mut l = [0.0_f32; 128];
         let mut r = [0.0_f32; 128];
         ra.begin(t, &tr);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
         assert!((l[0] - 0.75).abs() < 1e-6);
         assert!((r[0] - (-0.75)).abs() < 1e-6);
         let _ = fs::remove_dir_all(&dir);
@@ -2090,7 +2095,7 @@ mod tests {
         for b in 0..8_u64 {
             let mut l: [f32; 128] = std::array::from_fn(|i| signal(b * 128 + i as u64));
             ra.begin(b * 128, &tr);
-            ra.end(&ga, &[l.as_mut_ptr()], 128);
+            ra.end(&ga, &[], &[l.as_mut_ptr()], 128);
             if b == 0 {
                 // Give writer a moment to observe first frame and settle before lapping
                 thread::sleep(Duration::from_millis(10));
@@ -2123,9 +2128,9 @@ mod tests {
         let mut r = [0.25_f32; 128];
         ra.begin(0, &tr);
         drop(rec);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
         ra.begin(128, &tr);
-        ra.end(&ga, &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[l.as_mut_ptr(), r.as_mut_ptr()], 128);
     }
 
     #[test]
@@ -2147,7 +2152,7 @@ mod tests {
         let id = rec.start(&dir.join("full"), &taps, "", Start::default()).unwrap();
         let mut left = [0.5_f32; 128];
         ra.begin(0, &tr);
-        ra.end(&ga, &[left.as_mut_ptr()], 128);
+        ra.end(&ga, &[], &[left.as_mut_ptr()], 128);
         rec.stop();
         let done = wait_done(&mut rec, id);
         assert_eq!(done.state, "failed");

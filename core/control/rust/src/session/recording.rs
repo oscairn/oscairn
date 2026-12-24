@@ -244,17 +244,17 @@ impl Session {
 
     /// A port's first channel offset, channel count, and name (parts.cpp's `compileTaps::first`).
     fn port_offset(&self, node: u32, port: u32, input: bool) -> Option<(u32, u32, String)> {
-        if node == GRAPH_INPUT {
-            return None; // Rust Graph has no external audio inputs yet.
-        }
-        if node == GRAPH_OUTPUT {
-            if !input {
+        if node == GRAPH_INPUT || node == GRAPH_OUTPUT {
+            if input != (node == GRAPH_OUTPUT) {
                 return None;
             }
+            let ports = if input { self.graph.output_ports() } else { self.graph.input_ports() };
             let mut offset = 0_u32;
-            for p in self.graph.output_ports() {
+            for p in ports {
                 if p.id == port {
-                    return Some((offset, p.channels, self.output_port_name(port).unwrap_or("Main").to_owned()));
+                    // shortcut: every input is "Input", until the Session keeps the layout's input names (#830).
+                    let name = if input { self.output_port_name(port).unwrap_or("Main") } else { "Input" };
+                    return Some((offset, p.channels, name.to_owned()));
                 }
                 offset = offset.saturating_add(p.channels);
             }

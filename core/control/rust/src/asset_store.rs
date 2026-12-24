@@ -124,6 +124,9 @@ unsafe extern "C" fn resolve_sample(
 }
 
 /// A worker's asset request answered (oscairn_engine_core::Answer), `user` the one it runs as.
+///
+/// # Safety
+/// `request` points to `size` readable bytes; `keep` is called with `to` and the reply bytes.
 pub unsafe extern "C" fn answer(
     _: *mut c_void,
     user: u32,

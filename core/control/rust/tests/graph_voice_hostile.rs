@@ -47,7 +47,7 @@ fn a_hostile_workers_voice_report_is_bounded() -> Res {
         // SAFETY: listed entries the host's report holds, read before the next block.
         let all = if lists.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(lists, listed as usize) } };
         for c in all {
-            assert!(c.voices <= u16::MAX && c.count <= LEAST && c.weight.is_finite() && c.weight > 0.0, "a list bounded");
+            assert!(c.count <= LEAST && c.weight.is_finite() && c.weight > 0.0, "a list bounded");
             for v in &c.least[..usize::from(c.count)] {
                 assert!(
                     v.tier <= 2 && v.level_db.is_finite() && (-120.0..=24.0).contains(&v.level_db) && v.weight.is_finite() && v.weight > 0.0 && v.weight <= 1e6,

@@ -77,6 +77,7 @@ struct Digest {
 mod import;
 mod load;
 mod loading;
+mod missing;
 mod pool;
 mod prepare;
 mod sounds;
@@ -84,6 +85,7 @@ pub(super) use load::in_room;
 
 pub use import::{Imported, PartEntry, PerformanceContents, SceneEntry};
 pub use loading::Loading;
+pub use missing::Missing;
 
 /// How each switch's outgoing notes went, counted since the engine started (`SessionStatus::RingOut`, control.h).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

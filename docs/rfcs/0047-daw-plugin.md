@@ -19,7 +19,7 @@ Checked when built and tested; the sections below say how.
 - [ ] 5. AAX format, after the first public release if need be (#297)
 - [ ] 6. Parameter slots and learn (#298): built and tested in the Rust core and CLAP shell; turning learn on waits for the editor (step 12)
 - [ ] 7. Performance switching with slot handling (#299): built and tested in the Rust core; the editor shows the warning (step 12)
-- [ ] 8. Project state save and collect (#300)
+- [ ] 8. Project state save and collect (#300): built and tested in the Rust core; the editor shows what is missing and offers to collect (step 12), a run in a real host is left
 - [ ] 9. Offline render without shedding (#301): built and tested in the Rust core and CLAP shell, and through VST3's and AU's own offline flags on macOS; a bounce in a real host is left
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
 - [ ] 11. Out-of-process workers and shared samples (#303): built and tested in the Rust core and CLAP shell, the worker ships in the bundles; the editor shows a crashed plugin (step 12), a run in a real host, a sandboxed one too, is left
@@ -90,6 +90,16 @@ the editor to ask with. After a switch back a slot has the Performance's value u
 The project saves the whole Performance. Packages and samples are referenced by ID and version,
 not embedded. On load the plugin reports what is missing and offers to collect what the project
 uses into one place, like Kontakt's references, "save with samples" and missing-files search.
+
+The state keeps the version of each sample library beside the Performance, whose document has only the ID. After a load
+the status lists each plugin, sample library, sample and model item that is not here, by ID and version, why, and the
+name where the document has one. A plugin that is not here is silent and keeps its place and state; a sample a plugin
+cannot play without fails the load. The project's bytes are then kept and saved back as they came, so that opening a
+project on the wrong machine loses nothing.
+
+`Instance::collect` writes one new `.olib` file, the export the Library app makes and installs (RFC 0050): the
+Performance as it is now, its plugins' builds, its samples and sounds, and says what it had to leave out. Once that is
+installed, a project opened again finds everything by ID and content. The plugin installs nothing itself.
 
 ### Offline bounce
 

@@ -518,7 +518,7 @@ fn main() {
     // Refused: states that are not ours change nothing and do not crash.
     check(!b.load(&[]) && !b.load(&[1, 2, 3]), "an empty state and bytes that are no state are refused");
     let mut newer = state.clone();
-    newer[4] = 3;
+    newer[4] = state[4] + 1;
     check(!b.load(&newer), "a state of a later version is refused");
     check(!b.load(&state[..state.len() / 2]), "a truncated state is refused");
     let noise: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();

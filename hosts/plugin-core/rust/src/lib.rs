@@ -6,9 +6,10 @@
 
 mod state;
 
-use oscairn_control::files::library::LibraryQuery;
+use oscairn_control::files::library::{LibraryItem, LibraryQuery};
 use oscairn_control::local_transport::make_private_directory;
-use oscairn_control::session::{ChangeKind, ControlGroup, ControlInput, ControlInputKind, SessionAudio};
+pub use oscairn_control::session::Missing;
+use oscairn_control::session::{ChangeKind, ControlGroup, ControlInput, ControlInputKind, ExportSigning, SessionAudio};
 use oscairn_control::Session;
 pub use oscairn_control::transport::HostTransport;
 use oscairn_engine_core::graph::Port;
@@ -133,6 +134,9 @@ pub struct Status {
     pub performance: Performance,
     pub error: String,
     pub missing: Vec<String>,
+    /// The plugins, sample libraries, samples and model items it uses that are not here, by ID and version, for an app to
+    /// find and install; also after a restore that Failed for want of them (#300).
+    pub absent: Vec<Missing>,
     /// The plugins whose worker process failed since the load, each with why. Such a plugin is silent until it is started
     /// again, by itself, up to three times a minute; the others and the DAW play on (#303).
     pub crashed: Vec<String>,
@@ -245,9 +249,9 @@ impl Shared {
         s.1 = s.1.saturating_sub(1);
         s.0 = if s.1 == 0 { now } else { Status { load: Load::Loading, performance: now.performance, ..Status::default() } };
     }
-    fn failed(&self, error: String) {
+    fn failed(&self, error: String, absent: Vec<Missing>) {
         let performance = self.status().0.performance.clone();
-        self.loaded(Status { load: Load::Failed, performance, error, ..Status::default() });
+        self.loaded(Status { load: Load::Failed, performance, error, absent, ..Status::default() });
     }
 }
 
@@ -265,6 +269,7 @@ struct Control {
     heard: u64,          // the Session's last change followed
     failures: u64,       // the workers' that failed in this process, when last looked at
     failed: BTreeMap<u32, u64>, // and of those of this Performance, by node
+    libraries: BTreeMap<String, String>, // the sample libraries' versions as the restored state had them (State's)
 }
 type Task = Box<dyn FnOnce(&mut Control) + Send>;
 
@@ -309,6 +314,7 @@ impl Control {
             heard: 0,
             failures: 0,
             failed: BTreeMap::new(),
+            libraries: BTreeMap::new(),
         };
         Ok((control, audio))
     }
@@ -486,13 +492,23 @@ impl Control {
         }
     }
 
-    /// A load, and what it found missing. Whether it opened. `kept`: a restored state's learned slots.
-    fn load(&mut self, performance: Performance, kept: Option<BTreeMap<String, BTreeMap<u32, Learned>>>, open: impl FnOnce(&mut Session) -> Result<(), String>) -> bool {
+    /// What the Performance in `folder` uses that is not here, a library with the version the project had.
+    fn absent(&mut self, folder: &str, open: bool) -> Vec<Missing> {
+        let mut absent = quietly(|| self.session.missing_in(folder, open)).unwrap_or_default(); // no Performance: the load says so
+        for m in absent.iter_mut().filter(|m| m.kind == "library") {
+            m.version = self.libraries.get(&m.id).cloned().unwrap_or_default();
+        }
+        absent
+    }
+
+    /// The load of the Performance in `folder`, and what it found missing. Whether it opened. `kept`: a restored state's learned slots.
+    fn load(&mut self, performance: Performance, folder: &str, kept: Option<BTreeMap<String, BTreeMap<u32, Learned>>>, open: impl FnOnce(&mut Session) -> Result<(), String>) -> bool {
         let slots = self.slots_now();
         let notices = self.session.session_status().notices.len();
         let session = &mut self.session;
         if let Err(e) = quietly(|| open(session)) {
-            self.shared.failed(e);
+            let absent = self.absent(folder, false);
+            self.shared.failed(e, absent);
             return false;
         }
         self.unopened = Arc::default();
@@ -502,6 +518,7 @@ impl Control {
         // crashed) are the session's status, not this report.
         s.missing.extend(now.failures.iter().map(|f| format!("{}: {}", f.name, f.reason)));
         s.missing.extend(now.notices.into_iter().skip(notices));
+        s.absent = self.absent(folder, true);
         self.crashed(); // a worker shared with another instance may have failed before
         if s.performance.name.is_empty() {
             s.performance.name = self.session.performance_info().name;
@@ -518,6 +535,12 @@ impl Control {
         true
     }
 
+    /// The library's Performances.
+    fn library(&mut self) -> Result<impl Iterator<Item = LibraryItem>, String> {
+        let query = LibraryQuery { kind: "performance".into(), limit: u32::MAX, ..LibraryQuery::default() };
+        Ok(self.session.library_query(&query)?.items.into_iter().map(|i| i.item))
+    }
+
     fn save(&mut self) -> Result<Vec<u8>, String> {
         if !self.unopened.is_empty() {
             return Ok(self.unopened.to_vec());
@@ -530,7 +553,13 @@ impl Control {
             state.learned.insert(state.performance.id.clone(), slots);
         }
         let folder = scratch();
-        let saved = quietly(|| self.session.save_performance(&folder.to_string_lossy())).and_then(|()| state.read_files(&folder));
+        let at = folder.to_string_lossy();
+        let saved = quietly(|| {
+            self.session.save_performance(&at)?;
+            self.libraries.extend(self.session.library_versions(&at)?); // one that is not here keeps the version it had
+            state.libraries.clone_from(&self.libraries);
+            state.read_files(&folder)
+        });
         let _ = std::fs::remove_dir_all(&folder);
         saved.and_then(|()| state.pack())
     }
@@ -540,10 +569,13 @@ impl Control {
         // Performance it replaces may ring out from its own.
         self.folders += 1;
         let folder = self.work.join(format!("state-{}", self.folders));
-        let opened = match state.write_files(&folder) {
-            Ok(()) => self.load(state.performance, Some(state.learned), |s| s.load_performance(&folder.to_string_lossy(), false)),
+        let written = state.write_files(&folder);
+        self.libraries = state.libraries;
+        let at = folder.to_string_lossy();
+        let opened = match written {
+            Ok(()) => self.load(state.performance, &at, Some(state.learned), |s| s.load_performance(&at, false)),
             Err(e) => {
-                self.shared.failed(e);
+                self.shared.failed(e, Vec::new());
                 false
             }
         };
@@ -795,11 +827,7 @@ impl Instance {
 
     /// Every Performance installed.
     pub fn library(&self) -> Result<Vec<Item>, String> {
-        self.call(|c| {
-            let query = LibraryQuery { kind: "performance".into(), limit: u32::MAX, ..LibraryQuery::default() };
-            let found = c.session.library_query(&query)?.items.into_iter().map(|i| i.item);
-            Ok(found.map(|i| Item { id: i.id, name: i.name, library: i.library, tags: i.tags }).collect())
-        })
+        self.call(|c| Ok(c.library()?.map(|i| Item { id: i.id, name: i.name, library: i.library, tags: i.tags }).collect()))
     }
 
     /// Loads it from the library; returns at once (`status`).
@@ -807,7 +835,9 @@ impl Instance {
         self.shared.loading();
         let id = id.to_owned();
         self.post(move |c| {
-            c.load(Performance { id: id.clone(), name: String::new() }, None, |s| s.load_performance_from_library(&id, false));
+            let folder = c.library().ok().and_then(|mut all| all.find(|i| i.id == id)).map(|i| i.path).unwrap_or_default();
+            c.libraries.clear();
+            c.load(Performance { id: id.clone(), name: String::new() }, &folder, None, |s| s.load_performance_from_library(&id, false));
         });
     }
 
@@ -820,6 +850,20 @@ impl Instance {
     /// not open is kept and given back as it came, so saving the project loses nothing.
     pub fn state(&self) -> Result<Vec<u8>, String> {
         self.call(Control::save)
+    }
+
+    /// Collects what the project uses into one new file at `file`, an .olib library: the Performance as it is now with its
+    /// plugins, samples and sounds, as the Library app installs it on another machine, where the project then opens (#300).
+    /// Returns what was left out, in words. Waits for it to be written, which for many samples takes a while; an error for a
+    /// file that is there already, and for a restore that did not open.
+    pub fn collect(&self, file: &str) -> Result<Vec<String>, String> {
+        let file = file.to_owned();
+        self.call(move |c| {
+            if !c.unopened.is_empty() {
+                return Err("the project's Performance is not open, so there is nothing to collect".into());
+            }
+            quietly(|| c.session.export_performance(&file, false, &ExportSigning::default()))
+        })
     }
 
     /// Loads a state as `pick` does, returning at once, and sets the parameters' values without playing them: the

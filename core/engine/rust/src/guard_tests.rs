@@ -297,10 +297,14 @@ fn pool(blocks: u32, one_worker: bool, effect: f32) -> Pool {
 /// every block), where a worker each leaves them what the instrument alone fits.
 #[test]
 fn effects_in_the_instruments_worker_never_leave_a_sound_without_a_voice() {
+    let mut before = u32::MAX;
     for effect in [7.0f32, 20.0, 40.0] {
         let (each, one) = (pool(3750, false, effect), pool(3750, true, effect));
         let fewest = one.least[375..3750].iter().copied().min().unwrap();
         assert!(fewest >= 1, "with every effect in one worker (each {effect} us) a sound is never left without a voice: {fewest}");
+        // The comment's other half (not asserted by the C++ test): they are fewer as the effects cost more, and fewer than a worker each.
+        assert!(one.voices[3000] < before.min(each.voices[3000]), "one worker leaves fewer voices as the effects cost more ({effect} us): {} after {before}", one.voices[3000]);
+        before = one.voices[3000];
         assert!(each.voices[3000] >= 21, "a worker each leaves the instrument its voices (effects {effect} us): {}", each.voices[3000]);
     }
 }

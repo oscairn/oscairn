@@ -534,9 +534,13 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     lists.on_tapped_slot(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_slot(i.max(0) as usize))));
     lists.on_tapped_stop(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_stop(i.max(0) as usize))));
     lists.on_tapped_editor(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_editor(i.max(0) as usize))));
-    lists.on_tapped_bank(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_bank(i.max(0) as usize))));
     lists.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::shown)));
     lists.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_slots(offset.max(0) as usize))));
+    let panel = ui.global::<crate::SetlistPanelState>();
+    panel.on_tapped(move |i| with_app(id, |a| a.on_setlist(|s| s.tap_panel(i.max(0) as usize))));
+    panel.on_scrolled(move |offset| with_app(id, |a| a.on_setlist(|s| s.scroll_panel(offset.max(0) as usize))));
+    panel.on_closed(move || with_app(id, |a| a.on_setlist(setlist::Screen::close_panel)));
+    panel.on_resized(move || with_app(id, |a| a.on_setlist(setlist::Screen::repaint)));
     let play = ui.global::<PlayState>();
     play.on_scene_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_scene(i))));
     play.on_mute_tapped(move |i| with_app(id, |a| a.on_play(|p| p.tap_mute(i))));
@@ -647,6 +651,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     });
     ui.global::<crate::LibraryState>().on_show_page(move |i| with_app(id, |a| a.on_library(|l| l.tap_page(i.max(0) as usize))));
     ui.global::<crate::LibraryState>().on_search_tapped(move || with_app(id, |a| a.library_act(|l| l.ask_search())));
+    ui.global::<crate::LibraryState>().on_closed(move || with_app(id, |a| a.go_back()));
     ui.global::<crate::LibraryState>().on_info_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_info())));
     ui.global::<crate::LibraryState>().on_view_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_bubbles())));
     ui.global::<crate::LibraryState>().on_compact_toggled(move || with_app(id, |a| a.on_library(|l| l.toggle_compact())));
@@ -2315,8 +2320,7 @@ impl App {
         match self.screen {
             Screen::Home => self.home_tool(i),
             Screen::Setlist if i == 0 => self.go(Screen::Play),
-            Screen::Setlist if i == 1 => self.on_setlist(setlist::Screen::toggle_editor),
-            Screen::Setlist => self.on_setlist(setlist::Screen::manage_menu),
+            Screen::Setlist => self.on_setlist(setlist::Screen::toggle_editor),
             Screen::Routing => self.on_routing(|r| r.tap_tool(i as i32)),
             Screen::Mixer => self.on_mixer(|m| m.bar_tool(i)),
             Screen::Panel => self.on_panel(|p| p.bar_tool(i)),
@@ -2552,6 +2556,10 @@ impl App {
         if let Some(text) = self.setlist.said.take() {
             self.say(&text);
         }
+        if self.setlist.take_choose() {
+            self.library.pick_for_slot();
+            self.go(Screen::Library);
+        }
         if self.setlist.take_retry() {
             slint::Timer::single_shot(crate::client::BUSY_RETRY, later(|a| a.on_setlist(setlist::Screen::retry)));
         }
@@ -2561,7 +2569,7 @@ impl App {
         if self.screen == Screen::Setlist {
             self.show_bar();
         }
-        if std::mem::take(&mut self.setlist.import) {
+        if self.setlist.take_import() {
             self.library_for(Screen::Setlist, library::Screen::import_for);
         }
         // DEC and INC step the banks: lit where a bank lies that way (the engine does nothing for a map with no lamp for them).
@@ -3087,7 +3095,7 @@ impl App {
                 self.home_done();
             }
             Screen::Home => {}
-            Screen::Setlist if self.setlist.banks_open() => self.on_setlist(setlist::Screen::leave_banks),
+            Screen::Setlist if self.setlist.panel_open() => self.on_setlist(setlist::Screen::close_panel),
             Screen::Setlist if self.setlist.editing() => self.on_setlist(setlist::Screen::back_editor),
             Screen::Setlist => self.go(Screen::Home),
             Screen::Play => self.go(self.play_from),
@@ -3357,8 +3365,9 @@ impl App {
     }
 
     fn go_inner(&mut self, screen: Screen, picker_return: bool) {
-        // Multi-window mode: another app's screen shows in that app's window (a plugin's item picker stays over its page).
-        let picker = screen == Screen::Library && self.library.picking().is_some();
+        // Multi-window mode: another app's screen shows in that app's window (a picker stays over the page or the Setlist).
+        let for_slot = self.library.picking_for_slot();
+        let picker = screen == Screen::Library && (for_slot || self.library.picking().is_some());
         if !picker && crate::windows::elsewhere(self.id, screen) {
             return;
         }
@@ -3388,13 +3397,16 @@ impl App {
                 }
                 self.library_from = None;
                 self.on_library(library::Screen::hidden);
+                if for_slot && screen != Screen::Setlist {
+                    self.on_setlist(setlist::Screen::hidden); // it was still behind the picker
+                }
             }
             self.follow_params(false);
             // A cursor drops when its screen goes, as on focus loss in the JUCE lists.
             self.home.arrange(false);
             self.home.cursor = self.home.cursor.clear();
             self.show_home();
-            if self.screen == Screen::Setlist {
+            if self.screen == Screen::Setlist && !(for_slot && screen == Screen::Library) {
                 self.on_setlist(setlist::Screen::hidden);
             }
             if self.screen == Screen::Play {

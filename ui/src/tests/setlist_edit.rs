@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Setlist's editor mode (issue #353): Edit on the top bar, the editor bar, a slot selected rather than opened,
-//! the picker for an empty slot, Delete, Move and Copy (a taken target swaps, or is replaced after a question, also across
+//! the picker for an empty slot (the Library over the Setlist), Delete, Move and Copy (a taken target swaps, or is replaced after a question, also across
 //! banks), Color and Title, and the banks screen with the display settings. Touch and panel moves both.
 
 use super::setlist_bar::*;
 use super::setlist_manage::*;
 use super::*;
-use crate::NoticeState;
+use super::library::{labels, tabs};
+use super::library_fake::Library as Fake;
+use crate::{LibraryState, NoticeState, PartState};
 
 fn fixture(name: &str) -> Fixture {
     let f = on_setlist(name, 1, "list", 2, 4);
@@ -66,13 +68,178 @@ fn an_empty_slot_is_filled_from_the_picker() {
     assert!(sent["pages"][0]["slots"][4].is_null(), "an empty slot at the end of the bank");
     assert_eq!(slots(&f).len(), 5);
     assert!(slots(&f)[4].empty);
-    tap(&f, 4);
-    assert_eq!(menu(&f).get_title(), "Add a Performance");
-    choose(&mut f, &song(30));
+    state(&f).invoke_tapped_slot(4);
+    let mut e = library_fake();
+    serve(&mut f, &mut e);
+    let ui = f.screen.ui.clone_strong();
+    assert_eq!((ui.get_screen(), title(&ui).as_str()), (13, "Setlist › Choose a Performance"));
+    assert!(ui.global::<LibraryState>().get_popup(), "a panel over the Setlist");
+    assert_eq!(tabs(&ui), ["Performances"], "no Sounds");
+    assert_eq!(labels(&ui), ["Untitled", "Brass Corner", "Evening Strings", "Glass Choir"]);
+    assert!(ui.global::<Bar>().get_actions().iter().all(|a| !["Audition", "Install..."].contains(&a.label.as_str())), "none of the Library's own actions");
+    assert!(state(&f).get_editing() && slots(&f).len() == 5, "the Setlist is behind it as it was");
+    // The search and the tags narrow it as in the Library.
+    let side = |ui: &Shell| ui.global::<LibraryState>().get_side_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>();
+    let warm = side(&ui).iter().position(|l| l == "warm").unwrap_or_else(|| panic!("the tags: {:?}", side(&ui)));
+    assert!(side(&ui).iter().any(|l| l == "Favorites") && side(&ui).iter().any(|l| l == "A Friend's"), "{:?}", side(&ui));
+    ui.global::<LibraryState>().invoke_side_tapped(warm as i32);
+    serve(&mut f, &mut e);
+    assert_eq!(labels(&ui), ["Brass Corner", "Evening Strings"]);
+    ui.global::<LibraryState>().invoke_search_tapped();
+    type_text(&f, "brass");
+    serve(&mut f, &mut e);
+    assert_eq!(labels(&ui), ["Brass Corner"]);
+    ui.global::<PartState>().invoke_tapped(0);
+    assert_eq!(ui.get_screen(), 1, "back on the Setlist");
     let sent = saved(&mut f, "edit-add-1");
-    assert_eq!(sent["pages"][0]["slots"][4]["id"], "p30", "that slot, not a new one");
+    assert_eq!((&sent["pages"][0]["slots"][4]["id"], &sent["pages"][0]["slots"][4]["name"]), (&json!("p4"), &json!("Brass Corner")), "that slot, not a new one");
     assert_eq!(sent["pages"][0]["slots"].as_array().unwrap().len(), 5);
-    assert_eq!(slots(&f)[4].title, song(30));
+    assert!(state(&f).get_editing() && slots(&f)[4].cursor, "still editing, the slot filled selected");
+    // The Library's own list is not what the picker left: every kind, nothing chosen, no panel.
+    shell::goto(shell::Screen::Library);
+    serve(&mut f, &mut e);
+    assert_eq!((tabs(&ui).len(), labels(&ui).len(), ui.global::<LibraryState>().get_popup()), (2, 4, false));
+}
+
+fn library_fake() -> Fake {
+    let mut e = Fake::new(super::library::library());
+    e.libraries = vec![("friend".into(), "A Friend's".into())];
+    e
+}
+
+/// The Library's requests answered by the fake one until it asks no more.
+fn serve(f: &mut Fixture, e: &mut Fake) {
+    while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(120)) {
+        let result = e.handle(r["method"].as_str().unwrap_or_default(), &r["params"]).unwrap_or_else(|_| json!({}));
+        f.reply(&r, json!({"result": result}));
+    }
+}
+
+/// An empty slot added to the bank shown and chosen: the picker open over the Setlist.
+fn picking(f: &mut Fixture, id: &str) -> Fake {
+    edit_on(f);
+    button(f, "Add slot");
+    saved(f, id);
+    shell::act(Action::Confirm(None)); // the new slot has the cursor
+    let mut e = library_fake();
+    serve(f, &mut e);
+    assert_eq!(f.screen.ui.get_screen(), 13);
+    e
+}
+
+// The picker by the dial: a row, ENTER. The bank it was opened from is still shown though another plays; the Sounds tab the
+// Library was on is there again after it.
+#[test]
+fn the_picker_by_the_dial_keeps_the_bank_and_the_librarys_tab() {
+    let mut f = fixture("pick-dial");
+    let ui = f.screen.ui.clone_strong();
+    let mut e = library_fake();
+    shell::goto(shell::Screen::Library);
+    ui.global::<LibraryState>().invoke_show_page(1);
+    serve(&mut f, &mut e);
+    shell::goto(shell::Screen::Setlist);
+    tap(&f, 0); // a slot of the first bank plays
+    let load = f.engine.request();
+    f.reply(&load, json!({"result": {}}));
+    quiet(&mut f);
+    state(&f).invoke_tapped_stop(3); // the second bank
+    let mut e = picking(&mut f, "pick-dial-1");
+    ui.global::<LibraryState>().invoke_show_page(1);
+    serve(&mut f, &mut e);
+    assert_eq!(labels(&ui).len(), 4, "still the Performances");
+    shell::act(Action::Move { pane: None, by: 1 });
+    shell::act(Action::Move { pane: None, by: 2 });
+    shell::act(Action::Confirm(None));
+    let sent = saved(&mut f, "pick-dial-1");
+    assert_eq!(sent["pages"][1]["slots"][4]["id"], "p1", "Evening Strings, in the second bank");
+    assert!(stops(&f)[1].text.starts_with("Bank 2"), "{}", stops(&f)[1].text);
+    shell::goto(shell::Screen::Library);
+    serve(&mut f, &mut e);
+    assert_eq!(title(&ui), "Library › Sounds", "the tab it was on before the picker");
+}
+
+// Back, EXIT and a touch beside the panel leave the picker with the slot empty and editor mode on; Home from it leaves editor
+// mode, as Home from the Setlist does.
+#[test]
+fn the_picker_left_changes_nothing() {
+    let mut f = fixture("pick-left");
+    let ui = f.screen.ui.clone_strong();
+    picking(&mut f, "pick-left-1");
+    ui.global::<Bar>().invoke_back_tapped();
+    let kept = |f: &mut Fixture, how: &str| {
+        assert_eq!(f.screen.ui.get_screen(), 1, "{how}");
+        assert!(state(f).get_editing() && slots(f)[4].empty, "{how}: still editing, the slot empty");
+        asks_nothing(f, how);
+    };
+    kept(&mut f, "Back");
+    let mut e = library_fake();
+    tap(&f, 4);
+    serve(&mut f, &mut e);
+    shell::act(Action::Cancel(None));
+    kept(&mut f, "EXIT");
+    tap(&f, 4);
+    serve(&mut f, &mut e);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    touch(&f, 6., 400.);
+    kept(&mut f, "a touch beside the panel");
+    tap(&f, 4);
+    serve(&mut f, &mut e);
+    shell::goto(shell::Screen::Home);
+    shell::goto(shell::Screen::Setlist);
+    assert!(!state(&f).get_editing(), "gone Home from the picker: editor mode is over");
+}
+
+// The setlist read again while the picker is open (a reconnect, after another client's edit): the slot it was opened for is
+// filled now, or gone, and is not written over; it is said.
+#[test]
+fn a_slot_changed_while_the_picker_is_open_is_left_alone() {
+    for (name, per) in [("pick-filled", 5), ("pick-gone", 2)] {
+        let mut f = fixture(name);
+        let id = format!("{name}-1");
+        let mut e = picking(&mut f, &id);
+        shell::dispatch(crate::client::Event::Connected);
+        while let Some(r) = f.engine.try_request(std::time::Duration::from_millis(120)) {
+            let result = match r["method"].as_str() {
+                Some("library.query") if r["params"]["type"] == "oscairn.setlist" => json!({"items": [{"id": id, "name": "Night 1"}], "total": 1}),
+                Some("setlists.get") => json!({"setlist": doc(&id, "Night 1", "list", 2, per)}),
+                method => e.handle(method.unwrap_or_default(), &r["params"]).unwrap_or_else(|_| json!({})),
+            };
+            f.reply(&r, json!({"result": result}));
+        }
+        f.screen.ui.global::<PartState>().invoke_tapped(1);
+        assert_eq!((f.screen.ui.get_screen(), slots(&f).len()), (1, per), "{name}");
+        asks_nothing(&mut f, name);
+        assert_eq!(f.screen.ui.global::<Bar>().get_notice(), "That slot was changed meanwhile.");
+    }
+}
+
+// The panel is drawn over the Setlist: the setlist bar's box shows dimmed at the panel's side, and the panel stands clear of the
+// edges on every side.
+#[test]
+fn the_picker_is_drawn_as_a_panel_over_the_setlist() {
+    let mut f = fixture("pick-drawn");
+    let look = |f: &mut Fixture| {
+        for _ in 0..3 {
+            f.screen.frame();
+        }
+        f.screen.pixels.clone()
+    };
+    let before = look(&mut f);
+    picking(&mut f, "pick-drawn-1");
+    let after = look(&mut f);
+    let t = f.screen.ui.global::<crate::Theme>();
+    let (w, top) = (f.screen.w, f.screen.ui.get_content_top());
+    let at = |p: &[slint::Rgb8Pixel], x: f32, y: f32| p[y as usize * w + x as usize];
+    let (margin, back) = (t.get_margin(), t.get_background());
+    let back = slint::Rgb8Pixel { r: back.red(), g: back.green(), b: back.blue() };
+    let bar = (margin + 4., top + margin + t.get_tall_row() / 2.); // the setlist bar's first box, left of the panel
+    assert_ne!(at(&after, bar.0, bar.1), at(&after, 1., bar.1), "the Setlist's box shows beside the panel");
+    assert_ne!(at(&after, bar.0, bar.1), at(&before, bar.0, bar.1), "dimmed");
+    for (x, y) in [(w as f32 / 2., top + 2. * margin), (2. * margin, 400.), (w as f32 - 2. * margin - 1., 400.)] {
+        assert_ne!(at(&after, x, y), back, "the panel's edge at {x}, {y}");
+    }
 }
 
 // Delete empties the selected slot (the slot stays, so the others keep their numbers).
@@ -169,7 +336,7 @@ fn the_editor_is_reached_with_the_dial_and_buttons() {
     // ENTER on the empty slot opens the picker.
     assert!(slots(&f)[4].cursor, "the new slot is selected");
     shell::act(Action::Confirm(None));
-    assert_eq!(menu(&f).get_title(), "Add a Performance");
+    assert_eq!(title(&f.screen.ui), "Setlist › Choose a Performance");
 }
 
 // Copy armed, then another slot: an empty target takes a copy and the original stays; a taken target is replaced only after
@@ -297,29 +464,19 @@ fn a_slots_title_is_typed_and_saved() {
     assert_eq!(sent["pages"][0]["slots"][1]["label"], "", "an empty title clears the label");
 }
 
-fn banks(f: &Fixture) -> Vec<(String, bool, i32)> {
-    state(f).get_bank_list().iter().map(|r| (r.text.to_string(), r.cursor, r.kind)).collect()
+/// The banks screen opened, and its view's size known.
+fn banks_on(f: &mut Fixture) {
+    edit_on(f);
+    state(f).invoke_tapped_stop(2);
+    for _ in 0..3 {
+        f.screen.frame();
+    }
+    assert!(panel(f).get_open() && !panel(f).get_modal(), "the banks screen is open");
 }
 
-/// The banks screen's row `label` tapped: the banks, the buttons under them and the settings (a setting's row is its
-/// label, then ": " and its value).
-fn bank_row(f: &Fixture, label: &str) {
-    let at = state(f).get_bank_list().iter().position(|r| row_is(&r.text, label)).unwrap_or_else(|| panic!("no {label} in {:?}", banks(f)));
-    state(f).invoke_tapped_bank(at as i32);
-}
-
-/// Whether a banks-screen row's `text` is `label`: its whole text, or the part before ": " for a setting.
-fn row_is(text: &str, label: &str) -> bool {
-    text == label || text.split(": ").next() == Some(label)
-}
-
-/// The dial to the row `label` of the banks screen, and ENTER.
-fn bank_walk(f: &mut Fixture, label: &str) {
-    let rows = state(f).get_bank_list();
-    let at = rows.iter().position(|r| r.cursor).unwrap_or(0) as i32;
-    let to = rows.iter().position(|r| row_is(&r.text, label)).unwrap_or_else(|| panic!("no {label} in {:?}", banks(f))) as i32;
-    shell::act(Action::Move { pane: None, by: to - at });
-    shell::act(Action::Confirm(None));
+/// The banks listed.
+fn banks(f: &Fixture) -> Vec<String> {
+    panel(f).get_items().iter().map(|r| r.label.to_string()).collect()
 }
 
 // The banks screen (the setlist bar's Edit in editor mode): the banks are listed, the buttons under them add a bank, delete
@@ -328,72 +485,75 @@ fn bank_walk(f: &mut Fixture, label: &str) {
 #[test]
 fn the_banks_screen_adds_deletes_reorders_names_and_sets_the_display() {
     let mut f = fixture("edit-banks");
-    edit_on(&mut f);
-    state(&f).invoke_tapped_stop(2);
-    assert!(state(&f).get_banks(), "the banks screen is open");
-    let listed = |f: &Fixture| banks(f).iter().filter(|r| r.2 == 0).map(|r| r.0.clone()).collect::<Vec<_>>();
-    assert_eq!(listed(&f), ["Set 1", "Bank 2"], "the banks are listed");
-    bank_row(&f, "Bank 2");
-    assert!(banks(&f).iter().any(|r| r.0 == "Name: Bank 2"), "an unnamed bank's name is its number: {:?}", banks(&f));
-    bank_row(&f, "Set 1");
+    banks_on(&mut f);
+    assert_eq!(banks(&f), ["Set 1", "Bank 2"], "the banks are listed");
+    tap_line(&mut f, "Bank 2");
+    assert_eq!(line(&f, "Name").1, "Bank 2", "an unnamed bank's name is its number");
+    tap_line(&mut f, "Set 1");
     // Add a bank after the selected one (the first): it comes in at the second place, empty.
-    bank_row(&f, "Add bank");
+    tap_line(&mut f, "Add bank");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"].as_array().unwrap().len(), 3, "a bank was added");
     assert_eq!(sent["pages"][1]["slots"].as_array().unwrap().len(), 0, "the new bank is empty");
-    assert_eq!(listed(&f), ["Set 1", "Bank 2", "Bank 3"]);
+    assert_eq!(banks(&f), ["Set 1", "Bank 2", "Bank 3"]);
     // The new bank is empty: Delete removes it without asking.
-    bank_row(&f, "Delete bank");
+    tap_line(&mut f, "Delete bank");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"].as_array().unwrap().len(), 2, "the empty bank is gone");
     assert!(!f.screen.ui.global::<NoticeState>().get_open(), "an empty bank is deleted without asking");
     // A bank with slots is asked about first.
-    bank_row(&f, "Set 1");
-    bank_row(&f, "Delete bank");
+    tap_line(&mut f, "Set 1");
+    tap_line(&mut f, "Delete bank");
     assert!(f.screen.ui.global::<NoticeState>().get_open(), "a bank with slots is asked about");
+    shell::act(Action::Cancel(None));
+    asks_nothing(&mut f, "a bank delete canceled");
+    tap_line(&mut f, "Delete bank");
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"].as_array().unwrap().len(), 1, "the bank and its slots are gone");
+    assert!(["Delete bank", "Move up", "Move down"].iter().all(|l| !line(&f, l).2) && line(&f, "Add bank").2, "one bank: it stays where it is");
+    tap_line(&mut f, "Delete bank");
+    asks_nothing(&mut f, "the last bank's delete");
     // Add two banks, then move the second one up and back down: the order in the document changes.
-    bank_row(&f, "Add bank");
+    tap_line(&mut f, "Add bank");
     saved(&mut f, "edit-banks-1");
-    bank_row(&f, "Add bank");
+    tap_line(&mut f, "Add bank");
     saved(&mut f, "edit-banks-1");
-    assert_eq!(listed(&f).len(), 3, "two banks were added");
+    assert_eq!(banks(&f).len(), 3, "two banks were added");
     // The selected bank (the last added, third) is named on the keyboard, then moved up, up again by ENTER (the cursor
     // stays on the button), and down.
-    bank_row(&f, "Name");
+    tap_line(&mut f, "Name");
     type_text(&f, "Encore");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"][2]["name"], "Encore", "the bank is named");
-    bank_row(&f, "Move up");
+    tap_line(&mut f, "Move up");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"][1]["name"], "Encore", "the bank moved up");
     shell::act(Action::Confirm(None));
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"][0]["name"], "Encore", "and up again by ENTER");
-    bank_row(&f, "Move down");
+    tap_line(&mut f, "Move down");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["pages"][1]["name"], "Encore", "and down");
     // The display settings are one setting of the whole setlist: the mode, the columns and the rows.
-    bank_row(&f, "Display");
+    tap_line(&mut f, "Display");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["display"]["mode"], "scroll", "the display mode changed");
     // A press steps the columns and the rows up, from 8 back to 1.
-    bank_row(&f, "Columns");
+    tap_line(&mut f, "Columns");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["display"]["columns"], 5, "the columns changed");
-    bank_row(&f, "Rows");
+    tap_line(&mut f, "Rows");
     let sent = saved(&mut f, "edit-banks-1");
     assert_eq!(sent["display"]["rows"], 4, "the rows changed");
     for want in [6, 7, 8, 1] {
-        bank_row(&f, "Columns");
+        tap_line(&mut f, "Columns");
         assert_eq!(saved(&mut f, "edit-banks-1")["display"]["columns"], want, "a press steps up, from 8 back to 1");
     }
     // EXIT leaves the banks screen and stays in editor mode.
     shell::act(Action::Cancel(None));
-    assert!(!state(&f).get_banks(), "the banks screen is left");
+    assert!(!panel(&f).get_open(), "the banks screen is left");
     assert!(state(&f).get_editing(), "and editor mode stays");
 }
 
@@ -407,19 +567,75 @@ fn the_banks_screen_is_reached_and_walked_without_touch() {
     shell::act(Action::Move { pane: Some(0), by: 1 });
     shell::act(Action::Move { pane: Some(0), by: 1 }); // onto Edit, left of Previous
     shell::act(Action::Confirm(None));
-    assert!(state(&f).get_banks(), "Edit opened the banks screen");
+    assert!(panel(&f).get_open() && !panel(&f).get_modal(), "Edit opened the banks screen");
     // The dial down the rows to Add bank, and ENTER.
-    bank_walk(&mut f, "Add bank");
+    dial_line(&mut f, "Add bank");
     let sent = saved(&mut f, "edit-banks-dial-1");
     assert_eq!(sent["pages"].as_array().unwrap().len(), 3, "a bank was added");
     // Left and right change the display setting under the cursor (the dial onto it, no ENTER).
-    let rows = state(&f).get_bank_list();
-    let at = rows.iter().position(|r| r.cursor).unwrap() as i32;
-    let to = rows.iter().position(|r| row_is(&r.text, "Columns")).unwrap() as i32;
-    shell::act(Action::Move { pane: None, by: to - at });
+    while !line(&f, "Columns").3 {
+        shell::act(Action::Move { pane: None, by: 1 });
+    }
     shell::act(Action::Arrow { dx: -1, dy: 0 });
     let sent = saved(&mut f, "edit-banks-dial-1");
     assert_eq!(sent["display"]["columns"], 3, "the columns changed with the arrow");
+}
+
+// More banks than the screen shows (issue #353's "scrolling works with many banks"): the dial scrolls to the last with only the
+// rows near the view made, the bar and a drag put the list anywhere, a tap there selects the bank under the finger, and the
+// buttons and the settings keep their places.
+#[test]
+fn many_banks_scroll() {
+    let mut f = on_setlist("edit-many", 1, "list", 40, 2);
+    banks_on(&mut f);
+    let p = panel(&f);
+    let view = p.get_view();
+    assert!(p.get_total() == 40 && view > 4000 && view < 40_000, "40 banks in a view of {view} thousandths");
+    assert!(banks(&f).len() < 40 && lines(&f).iter().any(|l| l.0 == "Move down"));
+    dial_line(&mut f, "Set 40");
+    assert_eq!(panel(&f).get_offset(), 40_000 - view, "the last bank whole at the view's foot");
+    assert_eq!((stops(&f)[1].text.as_str(), line(&f, "Move down").2), ("Set 40  40/40", false));
+    // Selected again from a view half a row in, by a tap: the row under the finger.
+    panel(&f).invoke_scrolled(10_500);
+    assert_eq!((panel(&f).get_offset(), banks(&f)[0].as_str()), (10_500, "Set 11"));
+    assert!(line(&f, "Add bank").3, "the cursor off the list with its row gone");
+    f.screen.frame();
+    let t = f.screen.ui.global::<crate::Theme>();
+    let half = (t.get_touch() + t.get_gap()) / 2.;
+    touch(&f, 60., f.screen.ui.get_content_top() + t.get_margin() + half + t.get_touch() / 2.);
+    assert_eq!(stops(&f)[1].text, "Set 12  12/40", "the second row of the view");
+    panel(&f).invoke_scrolled(1_000_000);
+    assert_eq!(panel(&f).get_offset(), 40_000 - view, "past the end is the end");
+    asks_nothing(&mut f, "choosing banks");
+}
+
+// EXIT goes one step at a time: the banks screen, an armed Move, editor mode, then the cursor; the screen stays until then.
+#[test]
+fn exit_leaves_one_step_at_a_time() {
+    let mut f = fixture("edit-exit");
+    edit_on(&mut f);
+    tap(&f, 1);
+    button(&f, "Move");
+    state(&f).invoke_tapped_stop(2);
+    let now = |f: &Fixture| (panel(f).get_open(), slots(f).iter().any(|s| s.armed), state(f).get_editing(), f.screen.ui.get_screen());
+    assert_eq!(now(&f), (true, true, true, 1));
+    for want in [(false, true, true, 1), (false, false, true, 1), (false, false, false, 1)] {
+        shell::act(Action::Cancel(None));
+        assert_eq!(now(&f), want);
+    }
+}
+
+// Delete acts on the bank shown: the slot the cursor was on is left behind by a bank turn (issue #490), so with nothing
+// selected in the bank shown it is off and does nothing.
+#[test]
+fn an_edit_acts_on_the_bank_shown_after_a_turn() {
+    let mut f = fixture("edit-turn");
+    edit_on(&mut f);
+    tap(&f, 1);
+    state(&f).invoke_tapped_stop(4); // Next: the second bank
+    assert!(!editor(&f)[1].1, "Delete is off: {:?}", editor(&f));
+    button(&f, "Delete");
+    asks_nothing(&mut f, "Delete with the slot left in another bank");
 }
 
 // Pictures (target/screens/setlist-edit-*.png): the editor bar with Copy, Color and Title, the color menu open, the title
@@ -447,5 +663,34 @@ fn pictures_of_the_setlist_editor() {
         f.screen.frame();
     }
     png(&f.screen, "setlist-edit-banks");
+    shell::act(Action::Cancel(None));
+    for (scale, at) in [(1.0, "1x"), (1.55, "155")] {
+        f.screen.set_scale(scale);
+        state(&f).invoke_tapped_stop(0);
+        for _ in 0..3 {
+            f.screen.frame();
+        }
+        png(&f.screen, &format!("setlist-chooser-{at}"));
+        shell::act(Action::Cancel(None));
+        state(&f).invoke_tapped_stop(2);
+        for _ in 0..3 {
+            f.screen.frame();
+        }
+        png(&f.screen, &format!("setlist-banks-{at}"));
+        shell::act(Action::Cancel(None));
+    }
+    f.screen.set_scale(1.0);
+    button(&f, "Add slot");
+    saved(&mut f, "edit-pic-1");
+    tap(&f, 4);
+    let mut e = library_fake();
+    serve(&mut f, &mut e);
+    for (scale, at) in [(1.0, "1x"), (1.55, "155")] {
+        f.screen.set_scale(scale);
+        for _ in 0..4 {
+            f.screen.frame();
+        }
+        png(&f.screen, &format!("setlist-picker-{at}"));
+    }
     shell::set_text_on_screen(false);
 }

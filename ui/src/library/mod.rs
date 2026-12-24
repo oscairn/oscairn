@@ -272,6 +272,8 @@ pub struct Screen {
     answered: u64,
     /// A plugin's item picker is open (pick.rs): the list is its type's.
     pick: Option<Pick>,
+    /// Open over the Setlist to choose a Performance for a slot (issue #353): the kind the Library showed before.
+    for_slot: Option<Kind>,
     items: Vec<Item>,
     #[cfg(test)]
     pub row_builds: std::cell::Cell<usize>,
@@ -379,6 +381,7 @@ impl Screen {
             generation: 0,
             answered: 0,
             pick: None,
+            for_slot: None,
             items: vec![],
             #[cfg(test)]
             row_builds: Default::default(),
@@ -476,16 +479,7 @@ impl Screen {
 
     /// The Library opened as a plugin's item picker (RFC 0052): `open` then lists the picker's type.
     pub fn pick(&mut self, pick: Pick) {
-        self.filters = Filters::default();
-        // Invalidate any normal-library query and do not show its tags before the picker's first answer.
-        self.generation = self.generation.wrapping_add(1);
-        self.answered = 0;
-        self.items.clear();
-        self.total = 0;
-        self.tags.clear();
-        self.tag_colors.clear();
-        self.hidden.clear();
-        self.selected = None;
+        self.forget_list();
         self.pick = Some(pick);
         self.b.turns = true;
     }
@@ -493,6 +487,37 @@ impl Screen {
     /// Whether the screen is a plugin's item picker.
     pub fn picking(&self) -> Option<&Pick> {
         self.pick.as_ref()
+    }
+
+    /// The Library opened over the Setlist to choose a Performance for a slot: its list, search, sidebar and Details as they
+    /// are, the Performances alone, and a press chooses.
+    pub fn pick_for_slot(&mut self) {
+        self.for_slot = Some(std::mem::replace(&mut self.kind, Kind::Performance));
+        self.forget_list();
+    }
+
+    /// Whether it is open over the Setlist for a slot.
+    pub fn picking_for_slot(&self) -> bool {
+        self.for_slot.is_some()
+    }
+
+    /// The name of an item listed.
+    pub fn name_of(&self, id: &str) -> String {
+        self.items.iter().find(|i| i.id == id).map_or(String::new(), |i| i.name.clone())
+    }
+
+    /// The list, its filters and what it was narrowed by dropped: the Library's own and a picker's are not each other's, and
+    /// a late answer fills neither.
+    fn forget_list(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.answered = 0;
+        self.filters = Filters::default();
+        self.items.clear();
+        self.total = 0;
+        self.tags.clear();
+        self.tag_colors.clear();
+        self.hidden.clear();
+        self.selected = None;
     }
 
     /// The filter parameter's value changed while the picker is open: the list is asked again for it.
@@ -572,7 +597,7 @@ impl Screen {
             self.catalog_tab(page);
             return self.show();
         }
-        let Some(kind) = self.kinds().get(page).copied().filter(|_| self.pick.is_none()) else { return self.show() };
+        let Some(kind) = self.kinds().get(page).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none()) else { return self.show() };
         self.tab_at = None;
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
@@ -601,6 +626,7 @@ impl Screen {
     fn tab_names(&self) -> Vec<String> {
         match &self.mode {
             Mode::List if self.pick.is_some() => self.pick.iter().map(|p| p.label.clone()).collect(),
+            Mode::List if self.for_slot.is_some() => vec![self.kind.plural().to_string()],
             Mode::List => self.kinds().iter().map(|k| k.plural().to_string()).collect(),
             Mode::Catalog(_) => catalog_flow::TABS.iter().map(|t| t.1.to_string()).collect(),
             _ => vec![],
@@ -610,13 +636,16 @@ impl Screen {
     fn tab_current(&self) -> usize {
         match &self.mode {
             Mode::Catalog(c) => catalog_flow::TABS.iter().position(|t| t.0 == c.kind).unwrap_or(0),
-            _ if self.pick.is_some() => 0,
+            _ if self.pick.is_some() || self.for_slot.is_some() => 0,
             _ => self.kinds().iter().position(|k| *k == self.kind).unwrap_or(0),
         }
     }
 
     /// The bar's title: the Library, the kind, and the list or the item open in it.
     pub fn path(&self) -> Vec<String> {
+        if self.for_slot.is_some() {
+            return vec!["Setlist".into(), "Choose a Performance".into()];
+        }
         let mut path = vec!["Library".to_string()];
         if let (Some(p), Mode::List) = (&self.pick, &self.mode) {
             path.push(format!("Choose {}", p.label));
@@ -649,19 +678,12 @@ impl Screen {
         self.stack.clear();
         self.asker = false;
         self.waiting_menu = None;
-        if self.pick.take().is_some() {
+        let for_slot = self.for_slot.take();
+        if self.pick.take().is_some() || for_slot.is_some() {
             self.b.turns = false;
-            // A late query answer must not repopulate a later normal Library or show the picker's tags.
-            self.generation = self.generation.wrapping_add(1);
-            self.answered = 0;
-            self.filters = Filters::default(); // the Library's own list is not the picker's
-            self.items.clear();
-            self.total = 0;
-            self.tags.clear();
-            self.tag_colors.clear();
-            self.hidden.clear();
-            self.selected = None;
+            self.forget_list();
         }
+        self.kind = for_slot.unwrap_or(self.kind);
     }
 
     pub fn shown(&mut self) {
@@ -706,7 +728,7 @@ impl Screen {
             if self.pick.is_some() {
                 return 1 + if self.answered != self.generation { 1 } else { self.items.len() };
             }
-            return self.items.len() + usize::from(self.total == 0 && !self.filters.narrowed());
+            return self.items.len() + usize::from(self.total == 0 && !self.filters.narrowed() && self.for_slot.is_none());
         }
         self.rows().len()
     }
@@ -945,6 +967,7 @@ impl Screen {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let set = match &self.mode {
             Mode::List if self.pick.is_some() => 3,
+            Mode::List if self.for_slot.is_some() => 5,
             Mode::List if self.inactive => 4,
             Mode::List => 1,
             Mode::Catalog(_) => 2,
@@ -976,6 +999,7 @@ impl Screen {
         lib.set_page_cursor(stop.filter(|s| *s < n).map_or(-1, |c| c as i32));
         lib.set_header(self.tabs_visible());
         lib.set_list_only(state.4);
+        lib.set_popup(self.for_slot.is_some());
         lib.set_search(state.3.as_str().into());
         lib.set_search_cursor(stop == Some(n));
         lib.set_clear_cursor(stop.is_some_and(|s| s == n + 1 && !state.3.is_empty()));
@@ -1067,7 +1091,7 @@ impl Screen {
     /// The screen's actions on the top bar.
     pub fn bar_tools(&self) -> Vec<Tool> {
         // A picker has no actions: nothing is auditioned, edited or installed from it.
-        if self.mode != Mode::List || self.pick.is_some() {
+        if self.mode != Mode::List || self.pick.is_some() || self.for_slot.is_some() {
             return vec![];
         }
         let target = self.target().is_some() || self.tag_under_cursor().is_some();
@@ -1086,7 +1110,7 @@ impl Screen {
 
     /// Does bar action `i`.
     pub fn tool(&mut self, i: usize) -> Outcome {
-        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none()) else { return Outcome::Stay };
+        let Some(act) = self.acts().get(i).copied().filter(|_| self.pick.is_none() && self.for_slot.is_none()) else { return Outcome::Stay };
         match act {
             Act::Audition => self.audition_toggle(),
             Act::Keep => self.stop_audition(true),
@@ -1247,7 +1271,7 @@ impl Screen {
     fn press(&mut self, at: usize) -> Outcome {
         let Some(row) = self.row_kind(at) else { return Outcome::Stay };
         match row {
-            Row::Item(i) if self.pick.is_some() => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Picked(i.id.clone(), i.hash.clone())),
+            Row::Item(i) if self.pick.is_some() || self.for_slot.is_some() => return self.items.get(i).map_or(Outcome::Stay, |i| Outcome::Picked(i.id.clone(), i.hash.clone())),
             Row::Builtin => return Outcome::Picked(String::new(), String::new()),
             Row::Loading => {}
             Row::Item(i) => return self.item_pressed(i),

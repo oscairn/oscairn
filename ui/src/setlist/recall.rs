@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Quick access (issue #21): a Performance of the setlist open called up by its bank and its number in the bank, both from 1.
 //! A device's numbered buttons open that slot of the bank shown at a press, and its BANK button makes the next number a
-//! bank's, which shows it (opens nothing). Without such buttons the number is typed: Manage's Go to (Slots), or a digit on a
+//! bank's, which shows it (opens nothing). Without such buttons the number is typed: the setlist chooser's Go to, or a digit on a
 //! computer's keyboard. What it finds opens as a slot chosen on the screen does (`go`): one at a time, the last chosen winning.
 
 use super::*;
@@ -31,7 +31,7 @@ impl Screen {
 
     /// The device's BANK button: the next number is a bank's; pressed again, a slot's as before.
     pub fn bank_button(&mut self) {
-        if self.editing {
+        if self.editing || self.panel_open() {
             return; // no sound changes while editing, as Previous and Next
         }
         self.bank_next = !self.bank_next;
@@ -40,7 +40,7 @@ impl Screen {
 
     /// One of the device's numbered buttons, from 1.
     pub fn number_button(&mut self, n: usize) {
-        if self.editing {
+        if self.editing || self.panel_open() {
             return;
         }
         if !std::mem::take(&mut self.bank_next) {
@@ -60,7 +60,7 @@ impl Screen {
 
     /// Asks for the number, `typed` of it already.
     pub fn ask_number(&mut self, typed: &str) {
-        if !self.editing && self.setlist.is_some() {
+        if !self.editing && !self.panel_open() && self.setlist.is_some() {
             self.ask(manage::Ask::Number, "Go to slot, or bank.slot", typed);
         }
     }

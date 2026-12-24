@@ -444,3 +444,7 @@ Branch `ui-owner-fixes-2` (2026-11-17, on `ui-owner-fixes` d605b767): the owner'
   (`src/setlist/manage.rs`): Setlist (new, rename, tags, color, duplicate, delete), Bank (new, rename, earlier, later, delete), Slots (add a
   Performance, add an empty slot, up, down, remove); the Library drops the tab (two kinds). Not moved: exporting one setlist (the Library's
   Libraries... menu still exports the library with the setlists chosen), a setlist's description. tests/setlist_manage.rs.
+
+- [x] The Setlist's editor mode finished (issue #353): Manage is gone. The setlist chooser (`src/setlist/panel.rs`) over the slots has what it did with
+  a setlist, and Export and Import; the banks screen scrolls, its buttons under its list; an empty slot opens the Library as a panel over the Setlist to
+  choose a Performance. Not checked on the keyboard. tests/setlist_manage.rs, tests/setlist_edit.rs.

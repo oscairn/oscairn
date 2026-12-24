@@ -1228,6 +1228,9 @@ fn setlist_walked_with_panel_moves_only() {
     fn menu(f: &Fixture) -> crate::MenuState<'_> {
         f.screen.ui.global::<crate::MenuState>()
     }
+    fn chooser(f: &Fixture) -> crate::SetlistPanelState<'_> {
+        f.screen.ui.global::<crate::SetlistPanelState>()
+    }
     let bank_shown = |f: &Fixture| setlist_bar::shown(f).0;
     let silent = |f: &mut Fixture, what: &str| assert!(f.engine.try_request(std::time::Duration::from_millis(60)).is_none(), "{what} asked the engine for something");
     let n_stops = stops(&f).len();
@@ -1238,28 +1241,28 @@ fn setlist_walked_with_panel_moves_only() {
         let stop = stops(&f)[i].clone();
         assert!(stop.cursor && stops(&f).iter().filter(|s| s.cursor).count() == 1, "the cursor is on stop {i} alone");
         if stop.drop && i == 0 {
-            // The setlists' dropdown: every setlist of its list (the list's own count) pressed opens that setlist, the
+            // The setlist chooser: every setlist of its list (the list's own count) pressed opens that setlist, the
             // last first (so the switch is real), the first last. Nothing is read until the press; Cancel closes it unchanged.
             shell::act(Action::Confirm(None));
-            f.screen.frame(); // the list is drawn: it holds the rows that fit
-            let n_sets = menu(&f).get_rows().row_count();
-            assert!(menu(&f).get_open() && n_sets >= 2, "the dropdown lists the setlists: {n_sets}");
+            f.screen.frame(); // the list is drawn
+            let n_sets = chooser(&f).get_total();
+            assert!(chooser(&f).get_open() && n_sets >= 2, "the chooser lists the setlists: {n_sets}");
             shell::act(Action::Move { pane: None, by: 1 });
             shell::act(Action::Cancel(None));
-            assert!(!menu(&f).get_open() && f.screen.ui.get_screen() == 1, "Cancel closes the dropdown and stays");
-            silent(&mut f, "a dropdown opened, walked and closed");
+            assert!(!chooser(&f).get_open() && f.screen.ui.get_screen() == 1, "Cancel closes the chooser and stays");
+            silent(&mut f, "a chooser opened, walked and closed");
             for set in (0..n_sets).rev() {
                 shell::act(Action::Confirm(None));
                 shell::act(Action::End(-1)); // the list opens on the one open: from its first row
-                shell::act(Action::Move { pane: None, by: set as i32 });
-                silent(&mut f, "moving in the dropdown");
+                shell::act(Action::Move { pane: None, by: set });
+                silent(&mut f, "moving in the chooser");
                 shell::act(Action::Confirm(None));
                 let (id, name, slots) = if set == 0 { ("s1", "Friday", &friday_slots) } else { ("s2", "Saturday", &saturday_slots) };
-                let get = ask(&mut f, "open a setlist: confirm on a row of the dropdown");
+                let get = ask(&mut f, "open a setlist: confirm on a row of the chooser");
                 assert_eq!((get["method"].as_str(), get["params"]["id"].as_str()), (Some("setlists.get"), Some(id)));
                 f.reply(&get, json!({"result": {"setlist": doc(id, name, slots.clone())}}));
                 settle(&mut f, id, slots);
-                assert_eq!((f.screen.ui.global::<SetlistState>().get_name().as_str(), stops(&f)[0].text.as_str(), menu(&f).get_open()), (name, name, false), "row {set} of the dropdown opened {name}");
+                assert_eq!((f.screen.ui.global::<SetlistState>().get_name().as_str(), stops(&f)[0].text.as_str(), chooser(&f).get_open()), (name, name, false), "row {set} of the chooser opened {name}");
             }
         } else if stop.drop {
             // The banks' dropdown: every bank of its list pressed shows that bank, the last first; nothing is asked.

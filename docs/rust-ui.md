@@ -311,13 +311,12 @@ normal wait (a fraction of a second to a few seconds; 4 to 20 s for a big one on
 `setlist.rs` and `slint/setlist.slint`, from the prototype, in the owner's layout (2026-11-21): no
 sidebar and no footer.
 
-- **The top bar** is the system's, with the screen's three actions: Play, which opens Play; Edit, which turns the editor
-  mode on and off; and Manage, which opens the setlist management (reached by the bar's cursor, `move:2` or Tab, like any
-  screen's actions).
+- **The top bar** is the system's, with the screen's two actions: Play, which opens Play, and Edit, which turns the editor
+  mode on and off (reached by the bar's cursor, `move:2` or Tab, like any screen's actions).
 - **The setlist bar** is one row directly under it, where the Library has its row but a quarter
   taller than a touch target (`Theme.tall-row`, the touch target times `tall-row-scale`). **Previous**
-  and **Next** are at its right end, the theme's small button each; the **setlists' dropdown** (it
-  names the setlist open; "No setlist" and off with none) and the **banks' dropdown** (a setlist's
+  and **Next** are at its right end, the theme's small button each; the **setlist chooser's stop** (it
+  names the setlist open; "No setlist" with none) and the **banks' dropdown** (a setlist's
   `pages` are its banks: the bank's name, or "Bank N" without one, and "n/m") share the rest equally.
   Nothing else is in the bar. The footer's texts: "Set 1 (1/2)" is the banks' dropdown's; "1–9 of 30"
   shows only when a bank has more slots than a view, as a line directly under the last row (where the
@@ -329,9 +328,16 @@ sidebar and no footer.
   shown, nothing is asked of the engine and the slot playing stays the one it was; a song opens only
   when it is chosen. At the first and last bank the button is off (no wrap). With one bank the banks'
   dropdown and both buttons are shown off, so the row never moves.
-- **A dropdown** opens the shared menu (`menu.rs`) over the screen: its list with a border cursor, the
-  one open ticked and the cursor on it; the dial moves, nothing is read or shown until the press (`setlists.get` for a
-  setlist; a bank asks nothing), Cancel closes it unchanged.
+- **The banks' dropdown** opens the shared menu (`menu.rs`) over the screen: its list with a border cursor, the
+  one shown ticked and the cursor on it; the dial moves, nothing is shown until the press (nothing is asked of the engine),
+  Cancel closes it unchanged.
+- **The setlist chooser** (`setlist/panel.rs`, `slint/setlist_panel.slint`, issue #353) is a panel over the slots, which show
+  dimmed at its edges: at the left every setlist, the one open ticked and under the cursor (a press opens it, `setlists.get`,
+  and closes the chooser); at the right Go to... ([quick access](#quick-access)) and what is done with the one open: New setlist..., Rename..., Description..., Tags...,
+  Color..., Duplicate, Export... (the file chooser, then `library.export`), Import..., Delete... (asked first) and Close. What
+  needs a setlist is off with none. Import opens the Library's own file chooser and nothing of the Setlist's; Back from the
+  Library is then the Setlist, whose lists are read again. The dial and the arrows walk the list and then the lines at the
+  right; EXIT, Back and a tap beside the panel close it. A longer list scrolls continuously, only the rows near its view made.
 - **The slots** of the bank shown have all the room under the bar, a view at a time (the setlist's
   grid, or as many list rows as fit), scrolled continuously by the row's pixels (a row may show in part at an edge); the cursor leaving the view scrolls it the least that shows the cursor's row whole, and past the
   bank's end goes on to the next bank. Confirm or a tap opens a slot (`library.load`); a slot
@@ -386,18 +392,29 @@ sidebar and no footer.
   the first). While a slot opens here the report of the Performance before it is not followed. The
   screen opens on the bank of that slot when there is one, else on the bank last shown.
 
-- **Manage** (`setlist/manage.rs`; setlist management was the Library's Setlists tab, moved here by issue #41) opens the shared
-  menu of three submenus: **Setlist** (New setlist..., Rename..., Tags..., Color, Duplicate, Delete...), **Bank** (New bank,
-  Rename..., Move earlier, Move later, Delete...) and **Slots** (Go to... ([quick access](#quick-access)), Add a Performance..., Add an empty slot, Move up, Move down,
-  Remove). Names and tags are asked on the keyboard, a delete of a setlist or of a bank that holds slots is asked first. Slot
-  entries act on the slot under the cursor, else the last one the cursor or a tap was on in the bank shown (a bank turn leaves
-  it behind, and no slot of another bank is acted on); Add puts the Performance (chosen by name from the library's) last in the
-  bank shown. An edit changes the document `setlists.get` gave (so nothing the screen does not
+- **Editor mode** (`setlist/edit.rs`, issue #353), the top bar's Edit: a tap or ENTER on a slot selects it and opens nothing,
+  and the editor bar along the bottom has Add slot (an empty one at the bank's end), Delete (a filled slot is emptied, so the
+  others keep their numbers; an empty one is removed), Move and Copy (armed, then the slot to go to, on any bank: Move swaps
+  with a taken one, Copy asks before it replaces one), Color, Title and Done. They act on the slot under the cursor, else the
+  last one the cursor or a tap was on in the bank shown (a bank turn leaves it behind). ENTER on a filled slot goes on to the
+  editor bar; the dial down past the last slot reaches it too. EXIT leaves one step at a time: the banks screen, an armed Move
+  or Copy, editor mode.
+- **The Performance picker**: an empty slot chosen in editor mode opens the Library as a panel over the Setlist
+  (`library/mod.rs` `pick_for_slot`, `LibraryState.popup`): its list, search, Details and sidebar (Favorites, Recent, the
+  libraries, the tags) as they are, the Performances alone, none of its own actions, and a press chooses. The slot takes the one
+  chosen; Back, EXIT and a tap beside the panel leave it empty. The bank and editor mode stay, and the Library's own tab is
+  there again after it.
+- **The banks screen**, the setlist bar's Edit in editor mode: the banks at the left, scrolling as the chooser's list does, with
+  **+**, **−**, **▲** and **▼** under them (a bank added after the one selected, the selected one deleted, asked first when it holds
+  slots, and moved); at the right the selected bank's Name and the display settings, Display (list, scroll, grid), Columns and
+  Rows (1 to 8; left and right step them, a press steps up), which are one setting for the whole setlist as the format stores
+  them, and Done.
+- **An edit** (`setlist/manage.rs`) changes the document `setlists.get` gave (so nothing the screen does not
   show is lost), saves it whole with `setlists.save`, then asks for the setlists and the setlist again and shows it with the cursor
   where the edit left it; a new setlist is a save of a document with no id and one empty bank, a duplicate is `library.copy`, a
-  delete `library.delete`; an engine refusal is said in the top bar. Adding a Performance to a setlist from the Library
-  (an action on a Performance) stays in the Library. Not here: exporting one setlist, a setlist's description, moving a slot to
-  another bank, the stepping position (`current`) is not re-mapped when slots or banks move.
+  delete `library.delete`; an engine refusal is said in the top bar. The slot stepped from, the one opening and the one waiting
+  follow their Performances through the change. Adding a Performance to a setlist from the Library (an action on a
+  Performance) stays in the Library.
 
 ### Quick access
 
@@ -410,8 +427,8 @@ number, on the screen and here, is its place in its bank, from 1, so it starts a
   slot. A Performance that assigns such a button plays it instead, except on a screen with lists.
 - They work on every screen, which stays shown. Away from the Setlist and Play the engine is asked first
   (`performance.info`) whether the Performance has unsaved edits: with any, the slot does not open and the bar says so.
-  Under a menu, a question or a keyboard, and in the setlist's editor, they do nothing.
-- **Typed**: Manage's Go to (Slots) asks for the number on the on-screen keyboard, open on its digits; with a computer's
+  Under a menu, a question or a keyboard, in the setlist chooser and in the setlist's editor, they do nothing.
+- **Typed**: the setlist chooser's Go to asks for the number on the on-screen keyboard, open on its digits; with a computer's
   keyboard a digit typed on the Setlist or Play starts it. `5` is a slot of the bank shown, `2.5` (or `2 5`, `2-5`) the second
   bank's fifth slot; Return opens it, Escape does not. This reaches banks and slots past 16.
 - The slot opens as one chosen on the screen does: one at a time, the last chosen winning. A number with nothing there

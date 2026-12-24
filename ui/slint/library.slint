@@ -51,6 +51,9 @@ export global LibraryState {
     in-out property <length> side-height: 0px;
     // The list with the sidebar at its left (the kinds), else the list as the other screens have it.
     in property <bool> list-only;
+    // Open over the Setlist, for a slot's Performance: the shell draws it as a panel with the Setlist behind it.
+    in property <bool> popup;
+    callback closed();
     in property <[SettingData]> side-rows;
     // The sidebar's content height in pixels and how far it is scrolled, in thousandths of a pixel (scrolling is continuous).
     in property <int> side-total;

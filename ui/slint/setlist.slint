@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The Setlist screen (src/setlist.rs): under the top bar one row, the setlist bar, a quarter taller than a touch
-// target (the setlists' dropdown and the open setlist's banks' dropdown, sharing the room equally, then Previous and
+// target (the setlist chooser's stop and the open setlist's banks' dropdown, sharing the room equally, then Previous and
 // Next at the right end, which show the bank before or after); under it the shown bank's slots over the whole width,
 // a view of them at a time (a grid as the setlist's display says, or a list). A slot's color is its whole box, its
 // text black or white on it. The cursor is a border, on a stop of the bar or on a slot; the slot playing is marked
@@ -9,22 +9,14 @@
 import { Theme, Section, Button, Field, Cursor } from "theme.slint";
 import { Loading } from "loading.slint";
 import { ScrollBar } from "part.slint";
+import { SetlistPanel, SetlistPanelState } from "setlist_panel.slint";
 
-// A stop of the setlist bar: a dropdown (what it shows now; a press opens its list) or a button.
+// A stop of the setlist bar: a dropdown (what it shows now; a press opens its list or the chooser) or a button.
 export struct BarStop {
     text: string,
     drop: bool,
     enabled: bool,
     cursor: bool,
-}
-
-// A row of the banks screen (editor mode's Edit): a bank, a button under the banks, or a setting; `index` is its place in
-// its own group (the banks, the buttons, the settings), `kind` 0 a bank, 1 a button, 2 a setting.
-export struct BankRow {
-    text: string,
-    cursor: bool,
-    kind: int,
-    index: int,
 }
 
 export struct SlotData {
@@ -50,9 +42,6 @@ export global SetlistState {
     in property <[SlotData]> slots;
     in property <[BarStop]> editor; // editor mode: the editor bar's buttons, none otherwise
     in property <bool> editing;
-    in property <bool> banks; // the banks screen is shown instead of the slots
-    in property <[BankRow]> bank-list; // the banks screen's rows
-    in property <int> bank-count; // how many banks the setlist has (the buttons go under them)
     in property <int> bar-steps: 2; // the setlist bar's stops that are buttons, not dropdowns (three in editor mode)
     in property <string> name;
     in property <int> count; // the slots of the bank shown
@@ -70,7 +59,6 @@ export global SetlistState {
     callback tapped-slot(int);
     callback tapped-stop(int);
     callback tapped-editor(int);
-    callback tapped-bank(int);
     callback resized(); // the view's size changed (the window, or the theme's paddings): shown again
 }
 
@@ -134,7 +122,6 @@ export component Setlist inherits Rectangle {
     ln := Text { visible: false; text: "0"; font-size: Theme.body; font-weight: 700; }
 
     for stop[i] in SetlistState.bar: Rectangle {
-        visible: !SetlistState.banks;
         x: Theme.margin + min(i, 2) * (root.drop-width + Theme.margin) + max(0, i - 2) * (root.step-width + Theme.margin);
         y: Theme.margin;
         width: stop.drop ? root.drop-width : root.step-width;
@@ -182,7 +169,6 @@ export component Setlist inherits Rectangle {
     // The slots near the view (the screen makes those from the first row shown), placed by the pixel offset and cut at the
     // view's edges, with the shared scroll bar in the lane the cells leave clear.
     Rectangle {
-        visible: !SetlistState.banks;
         y: root.slots-y;
         width: root.width;
         height: root.slots-height;
@@ -405,7 +391,7 @@ export component Setlist inherits Rectangle {
         }
     }
     bar := ScrollBar {
-        visible: root.long && !SetlistState.banks;
+        visible: root.long;
         x: Theme.margin + root.row-width - Theme.scroll-lane;
         y: root.slots-y;
         width: Theme.scroll-lane;
@@ -415,7 +401,7 @@ export component Setlist inherits Rectangle {
         view: root.view;
         scrolled(to) => { SetlistState.scrolled(to); }
     }
-    if root.long && !SetlistState.banks: Text {
+    if root.long: Text {
         x: Theme.margin;
         y: root.slots-y + root.slots-height + Theme.gap;
         width: root.row-width;
@@ -428,7 +414,6 @@ export component Setlist inherits Rectangle {
     }
     // The editor bar along the bottom: its buttons share the width equally; the cursor is a border as on the setlist bar.
     for stop[i] in SetlistState.editor: Rectangle {
-        visible: !SetlistState.banks;
         property <length> cell: (root.row-width - (SetlistState.editor.length - 1) * Theme.margin) / SetlistState.editor.length;
         x: Theme.margin + i * (self.cell + Theme.margin);
         y: root.height - Theme.margin - Theme.tall-row;
@@ -446,35 +431,6 @@ export component Setlist inherits Rectangle {
         }
     }
 
-    // The banks screen (the setlist bar's Edit in editor mode): the banks on the left, the buttons under them, and the
-    // selected bank's name and the display settings on the right. One cursor, over the rows.
-    for row[i] in SetlistState.bank-list: Rectangle {
-        visible: SetlistState.banks;
-        property <bool> setting: row.kind == 2;
-        x: setting ? Theme.margin + (root.width - 2 * Theme.margin) / 2 + Theme.gap / 2 : Theme.margin;
-        y: row.kind == 1 ? Theme.margin + SetlistState.bank-count * (Theme.tall-row + Theme.gap) + row.index * (Theme.tall-row + Theme.gap) : Theme.margin + row.index * (Theme.tall-row + Theme.gap);
-        width: (root.width - 2 * Theme.margin - Theme.gap) / 2;
-        height: Theme.tall-row;
-        Rectangle {
-            background: Theme.surface;
-            border-radius: Theme.section-radius;
-            Text {
-                x: Theme.pad;
-                width: parent.width - 2 * Theme.pad;
-                height: parent.height;
-                vertical-alignment: center;
-                overflow: elide;
-                font-size: Theme.title;
-                color: Theme.text;
-                text: row.text;
-            }
-        }
-        TouchArea {
-            clicked => { SetlistState.tapped-bank(i); }
-        }
-        Cursor {
-            corner: Theme.button-radius(parent.height);
-            shown: row.cursor;
-        }
-    }
+    // The banks screen, or the setlist chooser over the slots.
+    if SetlistPanelState.open: SetlistPanel { }
 }

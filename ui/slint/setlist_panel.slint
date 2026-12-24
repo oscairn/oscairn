@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Setlist's banks screen and its setlist chooser (src/setlist/panel.rs): a list at the left, scrolled continuously, with
+// the banks' buttons side by side under it, and at the right what is done with the one shown. The banks take the whole
+// screen; the chooser is a panel over the slots, with what does not belong to it dimmed, and a tap there closes it.
+
+import { Theme, Button, Cursor } from "theme.slint";
+import { Row, ScrollBar, SettingData } from "part.slint";
+
+export struct PanelButton {
+    label: string, // what it does, for the accessibility tree
+    text: string,
+    enabled: bool,
+    cursor: bool,
+}
+
+export global SetlistPanelState {
+    in property <bool> open;
+    in property <bool> modal;
+    in property <[SettingData]> items; // the list's rows near its view
+    in property <[PanelButton]> buttons;
+    in property <[SettingData]> side;
+    // The list's size, how far it is scrolled, and its view's height (set by the component), the last two in thousandths of a row.
+    in property <int> total;
+    in property <int> offset;
+    in-out property <int> view: 1000;
+    // A finger is dragging the list: no row is dropped from the model meanwhile (setlist.rs `update_held`).
+    in-out property <bool> held;
+    callback tapped(int); // a line, counted over the list, the buttons and the rest
+    callback scrolled(int);
+    callback closed();
+    callback resized();
+}
+
+export component SetlistPanel inherits Rectangle {
+    property <bool> modal: SetlistPanelState.modal;
+    property <length> gap: Theme.gap;
+    property <length> inner-width: box.width - 2 * Theme.margin;
+    property <length> inner-height: box.height - 2 * Theme.margin;
+    property <length> half: (root.inner-width - Theme.margin) / 2;
+    property <length> pitch: Theme.touch + root.gap;
+    property <length> foot: SetlistPanelState.buttons.length > 0 ? Theme.touch + root.gap : 0px;
+    property <length> list-height: max(Theme.touch, root.inner-height - root.foot);
+    property <int> view: round((root.list-height + root.gap) / root.pitch * 1000);
+    property <bool> long: SetlistPanelState.total * 1000 > root.view;
+    property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
+    // What stands at the right: one column, or two where one does not fit the height.
+    property <int> down: max(1, floor((root.inner-height + root.gap) / root.pitch));
+    property <int> columns: SetlistPanelState.side.length > root.down ? 2 : 1;
+    property <int> rows: ceil(SetlistPanelState.side.length / root.columns);
+    property <length> side-width: (root.half - (root.columns - 1) * root.gap) / root.columns;
+    changed view => { SetlistPanelState.view = root.view; SetlistPanelState.resized(); }
+    init => {
+        SetlistPanelState.view = root.view;
+        SetlistPanelState.held = false;
+        SetlistPanelState.resized();
+    }
+    property <bool> dragging: false;
+    property <int> drag-from: 0;
+    property <length> drag-y: 0px;
+    function drag(dy: length) {
+        if (!root.dragging) { root.dragging = true; SetlistPanelState.held = true; root.drag-from = SetlistPanelState.offset; root.drag-y = dy; }
+        SetlistPanelState.scrolled(max(0, min(SetlistPanelState.total * 1000 - root.view, root.drag-from + round((root.drag-y - dy) / root.pitch * 1000))));
+    }
+    background: root.modal ? Theme.scrim : Theme.background;
+    TouchArea {
+        clicked => { if (root.modal) { SetlistPanelState.closed(); } }
+    }
+    box := Rectangle {
+        x: root.modal ? Theme.margin * 2 : 0px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: parent.height - 2 * self.y;
+        background: root.modal ? Theme.raised : Theme.background;
+        border-radius: root.modal ? Theme.section-radius : 0px;
+        border-width: root.modal ? Theme.edge-width : 0px;
+        border-color: Theme.edge-color;
+        TouchArea { }
+        Rectangle {
+            x: Theme.margin;
+            y: Theme.margin;
+            width: root.half - root.lane;
+            height: root.list-height;
+            clip: true;
+            for row[i] in SetlistPanelState.items: Row {
+                y: i * root.pitch - mod(SetlistPanelState.offset, 1000) * root.pitch / 1000;
+                width: parent.width;
+                height: Theme.touch;
+                data: row;
+                tapped => { SetlistPanelState.tapped(floor(SetlistPanelState.offset / 1000) + i); }
+                drag-move(dy) => { root.drag(dy); }
+                drag-end() => { root.dragging = false; SetlistPanelState.held = false; }
+            }
+        }
+        ScrollBar {
+            visible: root.long;
+            x: Theme.margin + root.half - Theme.scroll-lane;
+            y: Theme.margin;
+            width: Theme.scroll-lane;
+            height: root.list-height;
+            total: SetlistPanelState.total;
+            offset: SetlistPanelState.offset;
+            view: root.view;
+            scrolled(to) => { SetlistPanelState.scrolled(to); }
+        }
+        for button[i] in SetlistPanelState.buttons: Rectangle {
+            property <length> cell: (root.half - (SetlistPanelState.buttons.length - 1) * root.gap) / SetlistPanelState.buttons.length;
+            x: Theme.margin + i * (self.cell + root.gap);
+            y: Theme.margin + root.list-height + root.gap;
+            width: self.cell;
+            height: Theme.touch;
+            accessible-role: AccessibleRole.button;
+            accessible-label: button.label;
+            accessible-enabled: button.enabled;
+            Button {
+                text: button.text;
+                size: Theme.title;
+                enabled: button.enabled;
+                clicked => { SetlistPanelState.tapped(SetlistPanelState.total + i); }
+            }
+            Cursor {
+                corner: Theme.button-radius(parent.height);
+                shown: button.cursor;
+            }
+        }
+        for row[i] in SetlistPanelState.side: Row {
+            x: Theme.margin + root.half + Theme.margin + floor(i / root.rows) * (root.side-width + root.gap);
+            y: Theme.margin + mod(i, root.rows) * root.pitch;
+            width: root.side-width;
+            height: Theme.touch;
+            data: row;
+            tapped => { SetlistPanelState.tapped(SetlistPanelState.total + SetlistPanelState.buttons.length + i); }
+        }
+    }
+}

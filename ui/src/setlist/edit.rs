@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Setlist's editor mode (issue #353): the top bar's Edit turns it on, the editor bar shows along the bottom, and a tap or
-//! ENTER on a slot selects it instead of opening its Performance. An empty slot opens the Performance picker (the list the
-//! Manage menu's "Add a Performance" offers) and takes the one chosen; a filled one is deleted (made empty), moved or copied:
+//! ENTER on a slot selects it instead of opening its Performance. An empty slot opens the Performance picker (the Library over
+//! the Setlist, library/pick.rs) and takes the one chosen; a filled one is deleted (made empty), moved or copied:
 //! Move and Copy armed, the next slot chosen (also on another bank) takes it, a taken slot swaps for Move and is replaced for
-//! Copy only after a question. Color and Title change the slot itself. Edits save the whole document as Manage's do.
-//! Not built yet: the Library-like picker (#353).
+//! Copy only after a question. Color and Title change the slot itself. An edit saves the whole document.
 
 use super::*;
 use crate::library::setlist::MAX_SLOTS;
@@ -44,6 +43,9 @@ impl Screen {
 
     pub(super) fn leave_editor(&mut self) {
         self.editing = false;
+        if self.panel == Some(panel::Panel::Banks) {
+            self.panel = None;
+        }
         self.moving = None;
         self.copying = None;
         self.add_at = None;
@@ -103,27 +105,15 @@ impl Screen {
             return self.copy_slot(from, index);
         }
         if empty {
-            return self.picker(page, at);
+            self.add_at = Some((page, at));
+            self.choose = true;
+            return;
         }
         if enter {
             self.touched = 2;
             self.slots = self.slots.clear();
             self.ed = self.ed.to(1);
         }
-    }
-
-    /// The Performances offered for the empty slot `at` of `page`.
-    fn picker(&mut self, page: usize, at: usize) {
-        if self.performances.is_empty() {
-            return self.say("There are no Performances in the library to add.");
-        }
-        self.add_at = Some((page, at));
-        let mut all: Vec<(&String, &Performance)> = self.performances.iter().collect();
-        all.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()).then(a.0.cmp(b.0)));
-        self.offered = all.iter().map(|p| p.0.clone()).collect();
-        let items = all.iter().enumerate().map(|(i, p)| Item::choice(if p.1.name.is_empty() { "Untitled" } else { p.1.name.as_str() }, i)).collect();
-        self.menu_for = manage::MenuFor::Offered;
-        self.menu = Some(("Add a Performance".into(), items, 0));
     }
 
     /// The slot `from` to `to`; a taken target swaps with it, an empty one takes it and leaves its own empty.
@@ -212,7 +202,7 @@ impl Screen {
                 self.copying = None;
                 self.color_at = Some(index);
                 self.menu_for = manage::MenuFor::SlotColor;
-                self.menu = Some(("Color".into(), self.slot_colors(index), 0));
+                self.menu = Some(("Color".into(), colors(s.slot(index).map_or("", |t| t.color.as_str())), 0));
             }
             (5, Some((index, _, _, false))) => {
                 self.moving = None;
@@ -226,18 +216,10 @@ impl Screen {
         self.show();
     }
 
-    /// The colors a slot can be given: None, then the nine (as the Manage menu's Color).
-    fn slot_colors(&self, index: usize) -> Vec<Item> {
-        let current = self.setlist.as_ref().and_then(|s| s.slot(index)).map_or("", |t| t.color.as_str());
-        let mut colors = vec![Item::ticked("None", 0, current.is_empty())];
-        colors.extend(crate::library::actions::COLORS.iter().enumerate().map(|(i, (name, hex))| Item::ticked(*name, i + 1, current == *hex)));
-        colors
-    }
-
     /// A color chosen for the slot the menu was opened for: the one named, or None for no color of its own.
     pub(super) fn slot_color(&mut self, row: usize) {
         let Some(index) = self.color_at.take() else { return };
-        let Some(color) = (row == 0).then_some("").or_else(|| crate::library::actions::COLORS.get(row - 1).map(|c| c.1)) else { return };
+        let Some(color) = color_of(row) else { return };
         let Some(s) = self.setlist.as_ref() else { return };
         let Some((page, _)) = s.find(index) else { return };
         let at = index - s.first(page);

@@ -332,12 +332,11 @@ fn a_package_is_chosen_installed_and_canceled_by_the_dial() {
     assert!(bar().iter().all(|a| a.0 != "Cancel install"), "gone with the install: {:?}", bar());
 }
 
-// The Setlist app's Manage imports through the Library's one flow (RFC 0006), by the dial and buttons alone: the file, then
+// The setlist chooser imports through the Library's one flow (RFC 0006), by the dial and buttons alone: the file, then
 // what to bring in. Closed with nothing installed, at either page, it is the Setlist app again; after an install the
 // Library says what came of it and Back is the Setlist app.
 #[test]
 fn a_setlist_is_imported_through_the_librarys_flow() {
-    use super::setlist_manage::{bar_press, choose};
     let dir = super::library_install::folder("setlist-import");
     std::fs::write(dir.join("gig.olib"), b"x").unwrap();
     let mut s = Shelf::new("setlist-import");
@@ -360,9 +359,7 @@ fn a_setlist_is_imported_through_the_librarys_flow() {
     let import = |s: &mut Shelf| {
         shell::goto(shell::Screen::Setlist);
         s.serve();
-        bar_press(&mut s.f, "Manage");
-        choose(&mut s.f, "Setlist");
-        choose(&mut s.f, "Import...");
+        super::setlist_manage::chooser(&mut s.f, "Import...");
         s.serve();
         assert_eq!(s.ui().get_screen(), shell::Screen::Library as i32);
         assert_eq!(labels(&s.ui()), ["\u{2039} Up", "gig.olib"]);

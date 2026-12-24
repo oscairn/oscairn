@@ -451,6 +451,11 @@ impl Node {
         }
         a.limits_waiting = true;
     }
+    /// The limit and contexts last given (for a test: what the engine told the plugin each part's sound).
+    pub fn voice_limits_given(&self) -> (u32, Vec<oscairn_voice_budget_context_t>) {
+        let a = self.audio();
+        (a.voice_limit, a.voice_contexts[..a.voice_context_count as usize].to_vec())
+    }
     pub fn voice_report(&self) -> (u32, f64, *const oscairn_voice_budget_note_t, u32) {
         let a = self.audio();
         (a.active_voices, a.voice_cost, a.voice_notes.as_ptr(), a.voice_note_count)

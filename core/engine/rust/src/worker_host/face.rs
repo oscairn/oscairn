@@ -726,6 +726,11 @@ impl WorkerPlugin {
     pub fn set_voice_limits(&self, limit: u32, contexts: &[oscairn_voice_budget_context_t]) {
         self.node.set_voice_limits(limit, contexts.as_ptr().cast(), contexts.len() as u32);
     }
+    /// The limit and each context (context, limit, reserve, priority) last given the plugin.
+    pub fn voice_limits_given(&self) -> (u32, Vec<(u32, u32, u32, u8)>) {
+        let (limit, given) = self.node.voice_limits_given();
+        (limit, given.iter().map(|c| (c.context, c.limit, c.reserve, c.priority)).collect())
+    }
     pub fn voice_report(&self) -> (u32, f64, *const oscairn_voice_budget_note_t, u32) {
         self.node.voice_report()
     }

@@ -332,6 +332,34 @@ fn changed_secrets_never_open() {
     }
 }
 
+/// A blob gone bad on the drive, its size as it was, is written again: else the device's good copy would never be backed up.
+#[test]
+fn a_blob_damaged_on_the_drive_is_written_again() {
+    let w = World::new();
+    let folder = w.made(None);
+    let take = blob_path(&folder, &sha256(&[1u8; 5000]));
+    fs::write(&take, vec![2u8; 5000]).unwrap();
+    assert_eq!(w.backup("a", &folder, None).unwrap()["written"], 5000);
+    assert_eq!(fs::read(&take).unwrap(), vec![1u8; 5000]);
+}
+
+/// About as many entries as a settings file has room for, twice: added to the device's own in linear time.
+#[test]
+fn a_backup_of_many_keys_and_repositories_is_merged_in_linear_time() {
+    const N: usize = 50_000;
+    let keys: Vec<Value> = (0..N).map(|i| json!({"key": format!("{i:064x}"), "name": "k", "revoked": i % 2 == 0})).collect();
+    let added: Vec<Value> = (0..N).map(|i| json!({"address": format!("https://example.org/{i:064}"), "name": "r", "key": "22".repeat(32)})).collect();
+    let (mut trusted, mut repositories) = (json!({"keys": [keys[N - 1].clone()]}), json!({"added": [added[N - 1].clone()]}));
+    let start = std::time::Instant::now();
+    apply::trust(&mut trusted, &Value::from_iter([("keys", [keys.clone(), keys].concat())]));
+    apply::repositories(&mut repositories, &Value::from_iter([("added", [added.clone(), added].concat())]), false);
+    let took = start.elapsed();
+    let trusted = trusted["keys"].as_array().unwrap();
+    assert_eq!((trusted.len(), trusted.iter().filter(|k| k["revoked"] == true).count()), (N, N / 2));
+    assert_eq!(repositories["added"].as_array().unwrap().len(), N);
+    assert!(took.as_secs() < 5, "{took:?}");
+}
+
 #[test]
 fn a_second_backup_writes_only_what_changed_and_forgets_what_is_gone() {
     let w = World::new();

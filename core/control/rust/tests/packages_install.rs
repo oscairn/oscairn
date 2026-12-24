@@ -1517,8 +1517,8 @@ fn downloads_run_at_once_are_counted_reused_canceled_and_resumed() -> Result<(),
 }
 
 /// Two plugins, an app, two asset libraries, a setlist naming one of two Performances, that one's Sound and its sample,
-/// and an optional part: RFC 0006's "Choosing what to import".
-fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
+/// and an optional part: RFC 0006's "Choosing what to import". `padding`: spaces after a Performance's document.
+fn make_choice_pack(home: &Path, name: &str, padding: usize) -> Result<PathBuf, String> {
     let plat = platform();
     let key = Key::from_seed(&[1u8; 32]);
     let z = "1".repeat(64);
@@ -1558,7 +1558,7 @@ fn make_choice_pack(home: &Path, name: &str) -> Result<PathBuf, String> {
     write_file(&lib.join("Sounds/Lead/sound.json"), sound("s1", "Lead", &node("org.example.synth", &format!("{hit},{wave}"))).as_bytes())?;
     write_file(&lib.join("Sounds/Pad/sound.json"), sound("s2", "Pad", &node("org.example.other", "")).as_bytes())?;
     write_file(&lib.join("Performances/Opening/performance.json"), performance("p1", "Opening", &from("s1"), &node("org.example.synth", "")).as_bytes())?;
-    write_file(&lib.join("Performances/Closing/performance.json"), performance("p2", "Closing", &from("s2"), &node("org.example.other", "")).as_bytes())?;
+    write_file(&lib.join("Performances/Closing/performance.json"), (performance("p2", "Closing", &from("s2"), &node("org.example.other", "")) + &" ".repeat(padding)).as_bytes())?;
     write_file(
         &lib.join("Setlists/Night/setlist.json"),
         br##"{"format":"oscairn.setlist","version":2,"info":{"id":"l1","name":"Night","description":"","tags":[],"color":"","revision":"r1","parent":"","hash":"","origin":null},"display":{"mode":"list","columns":4,"rows":3},"pages":[{"name":"A","slots":[{"id":"p1","name":"Opening","color":"","label":""}]}]}"##,
@@ -1651,8 +1651,21 @@ fn choice_session(label: &str) -> Result<(TempHome, Session, JsonRpc, String), S
     let mut rpc = JsonRpc::new();
     let trust = format!(r#"{{"key":"{}","name":"Pub","scope":["plugins","apps"],"revoked":false}}"#, Key::from_seed(&[1u8; 32]).public_key());
     assert!(call(&mut rpc, &mut session, "trust.set", &trust)?.member("result").is_some());
-    let file = json::quote(&make_choice_pack(&home.path, "choice")?.to_string_lossy());
+    let file = json::quote(&make_choice_pack(&home.path, "choice", 0)?.to_string_lossy());
     Ok((home, session, rpc, file))
+}
+
+/// A document packs to nothing and unpacks to any size: past a document's limit it is refused, not read whole.
+#[test]
+fn a_performance_past_the_document_limit_is_refused() -> Result<(), String> {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let home = TempHome::new("huge-document")?;
+    let mut session = Session::new(48000.0, 256)?;
+    let file = json::quote(&make_choice_pack(&home.path, "huge", 5 << 20)?.to_string_lossy());
+    let r = call(&mut JsonRpc::new(), &mut session, "library.install", &format!(r#"{{"file":{file}}}"#))?;
+    assert!(as_str(r.member("error").and_then(|e| e.member("message")))?.contains("performance.json is too large"), "{r:?}");
+    assert!(installed_there(&home.path).is_empty());
+    Ok(())
 }
 
 #[test]

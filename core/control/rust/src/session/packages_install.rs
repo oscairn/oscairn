@@ -1100,7 +1100,9 @@ fn stage_parts(p: &Package4, into: &Path, this_platform_only: bool) -> Result<St
                         if i.kind != "performance" {
                             continue;
                         }
-                        if let Ok(bytes) = fs::read(root.join(&i.path).join("performance.json")) {
+                        let document = root.join(&i.path).join("performance.json");
+                        if document.is_file() {
+                            let bytes = read_bounded(&document, 4 * 1024 * 1024)?;
                             let doc = String::from_utf8_lossy(&bytes);
                             for oid in &optional_only {
                                 let needle = format!("\"sound\":{}", quote(oid));

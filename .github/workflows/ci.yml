@@ -564,13 +564,13 @@ jobs:
     # and worker-vectors-record makes new vectors from them, kept as the artifact worker-vectors-<os> (for a reviewed change
     # of behavior). Windows replays the vectors alone: the tests that record are for POSIX.
     name: worker vectors (${{ matrix.os }})
-    needs: changes
+    needs: [changes, choose-macos-runner]
     if: needs.changes.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-latest]
-    runs-on: ${{ matrix.os }} # macOS always hosted, where the worker host's vectors were recorded: they do not hold on newer Macs (#834)
+    runs-on: ${{ matrix.os == 'macos-15' && fromJSON(needs.choose-macos-runner.outputs.runner) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja (Linux)

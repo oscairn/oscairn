@@ -5,10 +5,47 @@
 //! Its own test binary: the environment and the placement policy are the process's.
 mod common;
 use common::*;
-use oscairn_control::session::{Assignment, AssignmentKind, PartInput, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_control::session::{Assignment, AssignmentKind, PartInput, WireKind, GRAPH_INPUT, GRAPH_OUTPUT};
+use oscairn_engine_core::graph::Connection;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BLOCK: usize = 127;
+
+/// What AllocationGuard.h is to the C++ tests: an allocation on a thread that has set `FORBID` is counted.
+struct Guard;
+static FORBIDDEN_ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static FORBID: Cell<bool> = const { Cell::new(false) };
+}
+fn counted() {
+    if FORBID.try_with(Cell::get).unwrap_or(false) {
+        FORBIDDEN_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+#[allow(unsafe_code)] // a counting allocator wraps the system's, which it calls as given
+// SAFETY: every method calls System with the layout and pointer it was given.
+unsafe impl GlobalAlloc for Guard {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        counted();
+        System.alloc(layout)
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        counted();
+        System.alloc_zeroed(layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        counted();
+        System.realloc(ptr, layout, size)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout);
+    }
+}
+#[global_allocator]
+static GUARD: Guard = Guard;
 
 fn instrument(s: &mut Rig, synth: &str) -> Res<u32> {
     let id = s.add("synth", synth, "")?;
@@ -254,5 +291,227 @@ fn what_is_prepared_is_kept_and_read_again() -> Res {
     let overrides = a.assignments();
     assert!(matches!(overrides, [o] if o.control == "knob:1" && o.target.node == synth_now), "overrides carried by the prepared one: {overrides:?}");
     assert!(!a.prepare_performance("")?, "letting go of a prepared one");
+    Ok(())
+}
+
+// performance.cpp's native(): a configured Performance (a sequencer, a synth with two sounds, a delay with an effect context sharing
+// its engine) saved, loaded into a Session that plays, and compared with one configured by hand.
+
+fn seq_length(pattern: u32, track: u32) -> u32 {
+    pattern * 10000 + track * 1000 + 50
+}
+/// The step sequencer's parameter for step `index` of a track: kind 1 gate, 2 note, 3 lock.
+fn seq_step(pattern: u32, track: u32, kind: u32, index: u32) -> u32 {
+    pattern * 10000 + track * 1000 + kind * 100 + index
+}
+/// The sequencer's `parameterId(index)`: two, four a track, then each pattern's track's length and 3 * 16 steps.
+fn seq_id(index: u32) -> u32 {
+    if index < 2 {
+        return index + 1;
+    }
+    let index = index - 2;
+    if index < 8 {
+        return 10 + (index / 4) * 10 + index % 4;
+    }
+    let index = index - 8;
+    let (bank, member) = (index / 49, index % 49);
+    if member == 0 {
+        seq_length(bank / 2, bank % 2)
+    } else {
+        seq_step(bank / 2, bank % 2, (member - 1) / 16 + 1, (member - 1) % 16)
+    }
+}
+const SEQ_PARAMETERS: u32 = 2 + 4 * 2 + 2 * 2 * 49;
+
+/// One block of the Session's own, the allocator watching, nothing allocated in it.
+fn run(s: &mut Rig) -> Res<([f32; BLOCK], [f32; BLOCK])> {
+    let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
+    let before = FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed);
+    FORBID.with(|f| f.set(true));
+    let ok = s.audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32);
+    FORBID.with(|f| f.set(false));
+    assert!(ok, "render");
+    assert_eq!(FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed), before, "a block allocated");
+    Ok((l, r))
+}
+fn configure(s: &mut Rig, synth: &str, delay: &str, seq: &str) -> Res {
+    let (n, d) = (s.add("synth", synth, "")?, s.add("delay", delay, "")?);
+    let e = s.add_effect_context("long-echo", d)?;
+    let q = s.add("sequencer", seq, "")?;
+    s.connect_notes(GRAPH_INPUT, n)?;
+    s.connect_notes(q, n)?;
+    s.connect_route(&Connection { from: (n, 1, 0), to: (d, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
+    s.connect_route(&Connection { from: (n, 2, 0), to: (e, 0, 0), channels: 2, gain: 1.0, live: [0; 4] })?;
+    s.connect_audio(d, GRAPH_OUTPUT)?;
+    s.connect_audio(e, GRAPH_OUTPUT)?;
+    s.map_parameter(q, 0, n, 3)?;
+    s.commit()?;
+    let a = s.prepare_sound(n, "Detuned saws", &[(4, 1.0), (5, 7.0), (8, 1.0)], "", "", "", "", "").map_err(|e| e.message)?;
+    let b = s.prepare_sound(n, "Square vibrato", &[(4, 2.0), (6, 18.0), (7, 70.0), (8, 2.0)], "", "", "", "", "").map_err(|e| e.message)?;
+    assert!(s.select_sound(n, a, 0).map_err(|e| e.message)? && s.select_sound(n, b, 1).map_err(|e| e.message)?, "select patches");
+    assert!(s.set_parameter(d, 1, 0.125)? && s.set_parameter(d, 2, 0.2)? && s.set_parameter(e, 1, 0.75)? && s.set_parameter(e, 2, 0.7)?, "effect parameters");
+    assert!(s.set_parameter(q, 200, 48.0)? && s.set_parameter(q, 101, 0.0)?, "sequence edits");
+    s.set_tempo(137.0)?;
+    for pattern in 0..2 {
+        for track in 0..2 {
+            assert!(s.set_parameter(q, seq_length(pattern, track), f64::from(16 - pattern * 3 - track * 4))?, "track length");
+            for step in 0..16 {
+                assert!(s.set_parameter(q, seq_step(pattern, track, 2, step), f64::from(40 + pattern * 12 + track * 7 + step))?, "pattern note");
+                assert!(s.set_parameter(q, seq_step(pattern, track, 1, step), f64::from((step + track) % 3 != 1))?, "pattern gate");
+                assert!(s.set_parameter(q, seq_step(pattern, track, 3, step), f64::from(step) / 16.0)?, "pattern lock");
+            }
+        }
+    }
+    s.set_parameter(q, 13, 1.0)?; // lock scope of track 0
+    s.set_parameter(q, 21, 0.0)?; // mute of track 1
+    s.set_parameter(q, 1, 1.0)?; // requested pattern
+    run(s)?;
+    s.service()
+}
+/// Two Sessions playing the same notes sound the same, sample for sample, for 1100 blocks.
+fn compare(a: &mut Rig, b: &mut Rig) -> Res {
+    let mut energy = 0.0_f64;
+    a.set_playing(true);
+    b.set_playing(true);
+    for block in 0..1100 {
+        for (on, at, key, channel) in [(true, 3, 60, 0), (true, 35, 60, 1), (false, 200, 60, 0), (false, 240, 60, 1)] {
+            if block == at {
+                a.note(on, key, if on { 0.7 } else { 0.0 }, channel)?;
+                b.note(on, key, if on { 0.7 } else { 0.0 }, channel)?;
+            }
+        }
+        let (x, y) = (run(a)?, run(b)?);
+        assert!(x == y, "restored output differs from the fresh reference at block {block}");
+        energy += x.0.iter().map(|v| f64::from(v * v)).sum::<f64>();
+    }
+    assert!(energy > 1.0, "audible restored output");
+    a.set_playing(false);
+    b.set_playing(false);
+    Ok(())
+}
+
+#[test]
+fn a_configured_performance_restores_its_sequencer_sounds_and_effect_contexts() -> Res {
+    let Some([synth, delay, seq]) = fixtures(["OSCAIRN_TEST_PLUGIN", "OSCAIRN_TEST_EFFECT", "OSCAIRN_TEST_SEQUENCER"]) else { return Ok(()) };
+    let home = Home::new("performance-native")?;
+    place("", 0);
+    std::env::set_var("OSCAIRN_LOAD_GUARD", "off"); // restored and fresh output compared sample for sample
+    let mut original = session(BLOCK)?;
+    configure(&mut original, &synth, &delay, &seq)?;
+    let file = home.0.join("original");
+    original.save_performance(&path(&file))?;
+    assert!(original.save_performance(&path(&file)).is_err(), "a save does not write over one that is there");
+    let (mut a, mut b) = (session(BLOCK)?, session(BLOCK)?);
+    configure(&mut a, &synth, &delay, &seq)?;
+    configure(&mut b, &synth, &delay, &seq)?;
+    let old = node(&a, "synth")?;
+    // Prepared ahead while the old one plays (RFC 0021): the cue only publishes it. A plugin added meanwhile takes an ID after the
+    // prepared ones and goes with the old Performance.
+    a.note(true, 100, 1.0, 0)?;
+    run(&mut a)?;
+    assert!(a.prepare_performance(&path(&file))?, "prepared ahead");
+    run(&mut a)?;
+    let loads = oscairn_clap_host::plugin_instances_loaded();
+    assert!(a.prepare_performance(&path(&file))? && oscairn_clap_host::plugin_instances_loaded() == loads, "preparing the one prepared keeps it, loading nothing");
+    let between = a.add("between", &synth, "")?;
+    a.commit()?;
+    run(&mut a)?;
+    a.service()?;
+    a.load_performance(&path(&file), false)?;
+    let now = node(&a, "synth")?;
+    assert!(now != old && a.node_name(old).is_none() && a.node_name(between).is_none() && now < between, "old node IDs must become invalid");
+    run(&mut a)?;
+    run(&mut b)?; // adopt and flush parameter-only sequencer state
+    // Seamless (RFC 0021): the note held through the change rings out on the old Performance's plugins; released, they go once
+    // silent, leaving the restored one alone.
+    let mut sounded = false; // through its delay, whose first echo comes after an eighth of a second
+    for _ in 0..200 {
+        let (l, _) = run(&mut a)?;
+        sounded |= l.iter().any(|v| *v != 0.0);
+        run(&mut b)?;
+    }
+    assert!(sounded, "the held note plays on through the change");
+    a.note(false, 100, 0.0, 0)?;
+    assert!(a.transport_state().beat == 0.0 && !a.transport_state().playing, "load stopped at beat zero");
+    let sounds = a.sounds(node(&a, "synth")?)?;
+    assert!(sounds.contexts.len() == 3 && sounds.contexts[1].selected_channels == 1 && sounds.contexts[2].selected_channels == 2, "all contexts and channel assignments: {sounds:?}");
+    let (qa, qb) = (node(&a, "sequencer")?, node(&b, "sequencer")?);
+    for i in 0..SEQ_PARAMETERS {
+        assert_eq!(a.parameter(qa, seq_id(i))?, b.parameter(qb, seq_id(i))?, "all track and pattern parameters restored: {}", seq_id(i));
+    }
+    // Its Delay contexts went into the engine already playing (RFC 0021), beside the old ones ringing out; saved meanwhile, the
+    // engine is named by the new ones.
+    let prepared = |s: &Rig, name: &str| -> Res<u32> { Ok(s.effect_resources(node(s, name)?)?.map_or(0, |r| r.prepared)) };
+    assert!(prepared(&a, "delay")? == 4 && a.parameter(node(&a, "long-echo")?, 2)? == 0.7, "shared effect engine reused and independent state");
+    a.save_performance(&home.path("ringing"))?;
+    {
+        let mut ringing = session(BLOCK)?;
+        ringing.load_performance(&home.path("ringing"), false)?;
+        assert_eq!(prepared(&ringing, "long-echo")?, 2, "saved while ringing out, still sharing");
+    }
+    // The live-configured reference must finish its parameter glides before comparison.
+    for _ in 0..1000 + 48000 * 31 / BLOCK {
+        run(&mut a)?; // and the old Performance's plugins ring out (30 s at most)
+        run(&mut b)?;
+    }
+    a.service()?;
+    run(&mut a)?;
+    run(&mut b)?;
+    a.service()?;
+    assert!(a.leaving().is_empty() && prepared(&a, "delay")? == 2, "the old contexts gone, the engine kept");
+    compare(&mut a, &mut b)?;
+    // An engine without room for the whole group spills: the group gets an instance of its own.
+    {
+        let mut full = session(BLOCK)?;
+        let engine = full.add("engine", &delay, "")?;
+        for i in 0..14 {
+            full.add_effect_context(&format!("context {i}"), engine)?;
+        }
+        full.commit()?;
+        full.load_performance(&path(&file), false)?;
+        assert_eq!(prepared(&full, "delay")?, 2, "a full engine spills to a new instance");
+    }
+    // Saving after the original effect interface was removed still preserves sharing.
+    let delay_node = node(&original, "delay")?;
+    original.disconnect(WireKind::Audio, delay_node, GRAPH_OUTPUT)?;
+    original.remove(delay_node, false)?;
+    original.commit()?;
+    run(&mut original)?;
+    original.service()?;
+    original.save_performance(&home.path("orphan"))?;
+    let mut orphan = session(BLOCK)?;
+    orphan.load_performance(&home.path("orphan"), false)?;
+    run(&mut orphan)?;
+    assert_eq!(prepared(&orphan, "long-echo")?, 1, "surviving effect can become saved engine root");
+    // Concurrent preparation, publication and saves never allocate in the render.
+    let Rig { mut audio, mut s } = a;
+    let (stop, rendered) = (std::sync::atomic::AtomicBool::new(false), AtomicUsize::new(0));
+    let before = FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed);
+    let done = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
+            while !stop.load(Ordering::Relaxed) {
+                FORBID.with(|f| f.set(true));
+                let ok = audio.process(&[l.as_mut_ptr(), r.as_mut_ptr()], BLOCK as u32);
+                FORBID.with(|f| f.set(false));
+                if ok {
+                    rendered.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        let done = (|| -> Res {
+            for i in 0..12 {
+                s.load_performance(&path(&file), false)?;
+                s.service()?;
+                s.save_performance(&home.path(&format!("live{i}")))?;
+            }
+            Ok(())
+        })();
+        stop.store(true, Ordering::Relaxed);
+        done
+    });
+    done?;
+    assert!(rendered.load(Ordering::Relaxed) > 0, "concurrent render");
+    assert_eq!(FORBIDDEN_ALLOCATIONS.load(Ordering::Relaxed), before, "a load or a save allocated in the render");
     Ok(())
 }

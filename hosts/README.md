@@ -227,7 +227,9 @@ The Rust UI is their host (`ui/src/apps/`, RFC 0022 step 3). It reads the manife
 folders, and starts an app when it is asked for something: on a connection of its own to the engine it asks for the
 app's (`apps.connect`, with the manifest's `permissions`), and starts the app's build with that connection as
 descriptor 3 (`OSCAIRN_CONTROL_FD`), its data folder (`OSCAIRN_APP_DATA`, `AppData/<id>/`) and its stdout and stderr
-appended to `Logs/apps/<id>.log` (begun afresh past 1 MB). An app's own requests go to the app the musician chose for
+appended to `Logs/apps/<id>.log` (begun afresh past 1 MB). It gets only a few variables of the UI's environment, no
+other descriptor, at most 256 processes, and 512 MiB where its manifest names no `memory.max`
+([RFC 0022](../docs/rfcs/0022-apps-and-requests.md)). An app's own requests go to the app the musician chose for
 the action. Where two apps or more offer one action (the Library's Add to setlist, which the shell's own Setlist
 offers too), the first request asks which, and the choice is kept in `apps.json` in the configuration folder, changed
 on Settings' Apps page. Quitting the UI stops its apps. Not yet: the step 2 supervision the JUCE supervisor had

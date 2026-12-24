@@ -1135,6 +1135,60 @@ time.sleep(60)
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Processes: an app that starts them without end is stopped with all of them, and reported.
+#[test]
+fn an_app_past_its_count_of_processes_is_stopped() {
+    let script = "#!/bin/sh\ni=0\nwhile [ $i -lt 260 ]; do sleep 60 & i=$((i+1)); done\nwait\n";
+    let (root, gig) = supervised("processes", script);
+    let (host, _engine, _answers, reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    assert_eq!(report(&reports).text, "gig started more than 256 processes and was stopped.");
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An app gets what it needs of the shell's environment and nothing else of it, and none of its descriptors, close-on-exec
+/// or not.
+#[test]
+fn an_app_gets_neither_the_shells_environment_nor_its_descriptors() {
+    let file = std::fs::File::open("/dev/null").unwrap();
+    // SAFETY: a second number for a descriptor of this test's, 200 or up and not close-on-exec, closed below.
+    let open = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&file), libc::F_DUPFD, 200) };
+    assert!(open >= 200);
+    let script = format!("#!/bin/sh\nenv > \"$OSCAIRN_APP_DATA/env\"\n[ -e /dev/fd/3 ] && echo 3 > \"$OSCAIRN_APP_DATA/fds\"\n[ -e /dev/fd/{open} ] && echo {open} >> \"$OSCAIRN_APP_DATA/fds\"\necho $$ > \"$OSCAIRN_APP_DATA/pid\"\n");
+    let (root, gig) = supervised("given", &script);
+    let (host, _engine, _answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    app_pid(&root);
+    // SAFETY: the number made above, no one else's.
+    unsafe { libc::close(open) };
+    let read = |f: &str| std::fs::read_to_string(root.join("data/AppData/com.example.gig").join(f)).unwrap();
+    assert_eq!(read("fds"), "3\n", "its connection alone");
+    let names: Vec<String> = read("env").lines().filter_map(|l| Some(l.split_once('=')?.0.to_string())).collect();
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some(), "cargo gives the shell's stand-in, this test, one no app needs");
+    assert!(!names.iter().any(|n| n.starts_with("CARGO")), "{names:?}");
+    for needed in ["PATH", "HOME", "OSCAIRN_CONTROL_FD", "OSCAIRN_APP_DATA"] {
+        assert!(names.iter().any(|n| n == needed), "{needed} in {names:?}");
+    }
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A program that has become a link since its manifest was read is not started.
+#[test]
+fn a_program_that_became_a_link_does_not_start() {
+    let (root, gig) = supervised("link", SLEEPER);
+    let program = gig.executable.clone().unwrap();
+    std::fs::rename(&program, root.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(root.join("elsewhere"), &program).unwrap();
+    let (host, engine, answers, _reports) = supervising(&root);
+    host.ask(gig, SEND_PERFORMANCE, "p", 1);
+    assert_eq!(answer(&answers, String::new), (1, Err("gig has no build for this computer".into())));
+    assert_eq!(engine.connects(), 0);
+    drop(host);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Output: stdout and stderr go to the app's log, moved aside at 1 MB while it runs (so at most 2 MB on disk), and its
 /// last 64 KiB are in its report.
 #[test]

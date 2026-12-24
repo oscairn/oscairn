@@ -33,6 +33,7 @@ engine_cgroup="" ui_cgroup=""
 if echo +memory > $cg/cgroup.subtree_control; then
 	mkdir -p $cg/oscairn-audio/engine $cg/oscairn/shell
 	engine_cgroup=$cg/oscairn-audio ui_cgroup=$cg/oscairn
+	echo +pids > $cg/cgroup.subtree_control # apps' limit of processes
 	echo max > $engine_cgroup/memory.min
 	echo max > $ui_cgroup/memory.min
 	echo max > $ui_cgroup/memory.low

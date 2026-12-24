@@ -271,7 +271,13 @@ path:
   (RFC 0010 step 6), the supervisor reads its footprint every 100 ms. Over its maximum for 3
   seconds (a shorter spike, such as a window's graphics drawn afresh, is not counted) it is
   stopped and reported like a crash, and its measured peak raises its reservation at the next
-  start, as RFC 0025 says.
+  start, as RFC 0025 says. An app that names no maximum has 512 MiB, or its reservation where that is more.
+- **Processes:** at most 256 at once. The supervisor counts them every 100 ms and stops an app past it like one past
+  its memory; on Linux its cgroup's `pids.max` is 256 too, which counts threads as well.
+- **What it is given:** of the shell's environment only the variables programs need to find their files, the person's
+  folders, the locale and the display (`ENVIRONMENT` in `ui/src/apps/host.rs`), with `OSCAIRN_CONTROL_FD` and its data
+  folder; and no open descriptor but its connection and its output. Its manifest, program and icon are never read through
+  a link in its folder.
 - **CPU:** on Linux its cgroup runs at a lower `cpu.weight` than the shell, on cores apart from
   those reserved for audio ([RFC 0027](0027-reliability-levels.md)); apps never get real-time
   priority, except an audio node's thread, which the engine wakes as it wakes a worker's. Its

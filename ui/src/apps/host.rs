@@ -29,8 +29,12 @@
 //!   maximum, which counts every process in it. Without one, `RLIMIT_AS` at ADDRESS_SPACE is only a backstop against an
 //!   address space grown without end: address space is not memory used (Node 22 maps about 480 MB to use 40, a
 //!   WebAssembly runtime reserves gigabytes per memory, V8's sandbox a terabyte), so any limit near `memory.max` stops
-//!   apps that are well within it. macOS has no kernel limit to set.
+//!   apps that are well within it. macOS has no kernel limit to set. An app that names no maximum has DEFAULT_MAXIMUM.
 //!   When the machine runs out of memory the kernel ends an app before a plugin's worker or this shell (OOM_SCORE).
+//! - **Processes:** an app whose group has more than MOST_PROCESSES is killed and reported; its cgroup's `pids.max` holds
+//!   it to as many (threads too).
+//! - **What it is given:** of this process's environment only what ENVIRONMENT names, and no descriptor but its connection
+//!   and its output. Its program is no link, nor in a linked folder of its package (`super::inside`).
 //! - **Output:** its stdout and stderr go to a pipe this host reads: into `Logs/apps/<id>.log`, moved to `<id>.log.1`
 //!   at 1 MB while it runs (2 MB at most on disk), the last 64 KiB kept for the report.
 //! - **Updates:** an update installed beside its earlier version (`Manifest::trial`) has started cleanly once it has run
@@ -106,6 +110,17 @@ const TICK: Duration = Duration::from_millis(100);
 const CLEAN_START: Duration = Duration::from_secs(5);
 /// RLIMIT_AS where an app has no cgroup (Linux): 4 TiB, above any runtime's reservation (see the module's Memory).
 const ADDRESS_SPACE: u64 = 4 << 40;
+/// The most memory of an app whose manifest names no maximum, or its reservation where that is more.
+const DEFAULT_MAXIMUM: u64 = 512 << 20;
+/// The most processes an app has at once, itself included.
+const MOST_PROCESSES: usize = 256;
+/// What an app gets of this process's environment (and the locale's LC_*): where programs, the person's folders and the
+/// display are. The rest is this program's own (OSCAIRN_*) or whatever it was started with, secrets included.
+const ENVIRONMENT: [&str; 25] = [
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS", "XKB_CONFIG_ROOT", "FONTCONFIG_FILE",
+    "FONTCONFIG_PATH", "SLINT_BACKEND", "SLINT_SCALE_FACTOR",
+];
 /// An app's oom_score_adj (RFC 0025): after workers of opportunistic plugins (1000), before a committed plugin's (300), the
 /// shell (0) and the engine (-999). shortcut: every app's is a background app's; the one in front goes lower once one is shown.
 #[cfg(target_os = "linux")]
@@ -278,7 +293,7 @@ struct Proc {
     reserve: u64,
     /// The engine's number for the connection it was started with (`apps.connect`'s `connection`).
     connection: Option<u64>,
-    /// Its manifest's memory.max, bytes (0: none).
+    /// The most memory it may use, bytes (`maximum`).
     maximum: u64,
     /// Its memory as read over the last few seconds: when, and bytes.
     readings: VecDeque<(Instant, u64)>,
@@ -376,7 +391,8 @@ impl Worker {
         if !first {
             return;
         }
-        if app.executable.as_ref().is_none_or(|e| !e.is_file()) {
+        // Looked at again, not only as the manifest was read: a link may have come since.
+        if app.executable.as_ref().and_then(|e| super::inside(&app.folder, e.strip_prefix(&app.folder).ok()?.to_str()?)).is_none_or(|e| !e.is_file()) {
             return self.fail_waiting(&app.id, &format!("{} has no build for this computer", app.name));
         }
         self.children.remove(&app.id);
@@ -389,8 +405,7 @@ impl Worker {
     /// its maximum.
     fn reservation(&self, app: &Manifest) -> u64 {
         let measured = self.measured.get(&app.id).copied().unwrap_or(0);
-        let maximum = app.maximum.saturating_mul(1 << 20);
-        app.reserve.saturating_mul(1 << 20).max(if maximum == 0 { measured } else { measured.min(maximum) })
+        app.reserve.saturating_mul(1 << 20).max(measured.min(maximum(app)))
     }
 
     /// Asks the engine to admit an app that is starting; `drop_next`: letting go of the next song if that is what it takes.
@@ -599,6 +614,7 @@ impl Worker {
         let data = self.data.as_ref().map(|d| d.join("AppData").join(&app.id));
         let log = self.data.as_ref().map(|d| d.join("Logs/apps").join(format!("{}.log", app.id)));
         let mut command = Command::new(&exe);
+        command.env_clear().envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| ENVIRONMENT.contains(&k) || k.starts_with("LC_"))));
         command.current_dir(&app.folder).stdin(Stdio::null()).env("OSCAIRN_CONTROL_FD", "3").process_group(0);
         if let Some(data) = &data {
             std::fs::create_dir_all(data).map_err(|e| format!("its data folder: {e}"))?;
@@ -610,9 +626,9 @@ impl Worker {
         let raw: RawFd = fd.as_raw_fd();
         let reserve = self.reservation(app);
         // Its cgroup, made before it starts: with one, the kernel holds its memory and no RLIMIT_AS is set.
-        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, reserve, app.maximum << 20));
+        let cgroup = self.cgroups.as_deref().and_then(|root| cgroup(root, &app.id, reserve, maximum(app)));
         let address_space: u64 = if cfg!(target_os = "linux") && cgroup.is_none() { ADDRESS_SPACE } else { 0 };
-        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl, open, write, close and setrlimit on this process.
+        // SAFETY: between fork and exec only async-signal-safe calls: dup2, fcntl, close_range, open, write, close and setrlimit on this process.
         unsafe {
             command.pre_exec(move || {
                 if raw == 3 {
@@ -623,6 +639,7 @@ impl Worker {
                 } else if libc::dup2(raw, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                keep_descriptors();
                 // RFC 0025's out-of-memory order, which what it starts inherits. Raising it needs no privilege.
                 #[cfg(target_os = "linux")]
                 {
@@ -664,7 +681,7 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let trial = app.trial.then(|| (app.version.clone(), Instant::now()));
-        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: app.maximum << 20, readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, trial, folder: app.folder.clone() })
+        Ok(Proc { child, name: app.name.clone(), reserve, connection: None, maximum: maximum(app), readings: VecDeque::new(), why: None, letting_go: None, tail, read_all, cgroup, trial, folder: app.folder.clone() })
     }
 
     /// The watcher, started with the first app (see WATCHER): no app may run without it.
@@ -707,7 +724,13 @@ impl Worker {
             if p.why.is_some() {
                 continue;
             }
-            p.readings.push_back((now, group_footprint(p.child.id())));
+            let processes = group(p.child.id());
+            if processes.len() > MOST_PROCESSES {
+                p.why = Some(format!("started more than {MOST_PROCESSES} processes and was stopped"));
+                kill_group(&p.child, libc::SIGKILL);
+                continue;
+            }
+            p.readings.push_back((now, processes.into_iter().map(footprint).sum()));
             while p.readings.len() > 1 && now.duration_since(p.readings[1].0) >= SUSTAINED {
                 p.readings.pop_front();
             }
@@ -721,7 +744,7 @@ impl Worker {
                 self.measured.insert(id.clone(), used);
                 grown = true;
             }
-            if p.maximum != 0 && used > p.maximum {
+            if used > p.maximum {
                 p.why = Some(format!("used more than its {} MB of memory and was stopped", p.maximum >> 20));
                 kill_group(&p.child, libc::SIGKILL);
             }
@@ -833,6 +856,30 @@ impl Worker {
     }
 }
 
+/// The most memory `app` may use, bytes: its manifest's, else DEFAULT_MAXIMUM.
+fn maximum(app: &Manifest) -> u64 {
+    match app.maximum {
+        0 => DEFAULT_MAXIMUM.max(app.reserve.saturating_mul(1 << 20)),
+        declared => declared.saturating_mul(1 << 20),
+    }
+}
+
+/// In an app about to be run: every descriptor past its connection (3) closes as its program starts. Marked, not closed: one is
+/// the pipe std tells a failed start on.
+fn keep_descriptors() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: a system call on this process's own descriptors, async-signal-safe.
+    if unsafe { libc::syscall(libc::SYS_close_range, 4u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) } == 0 {
+        return;
+    }
+    // macOS, and Linux before 5.11. shortcut: up to 65536, as the limit may be a billion; the lowest free number is always
+    // the one given, so more would have to be open at once.
+    for fd in 4..65536 {
+        // SAFETY: marks a descriptor; one not open is an error, which is no matter.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+}
+
 /// A signal to the process group `child` leads (its own, from process_group(0)). Only before it is reaped: until then
 /// its ID is still its group's.
 fn kill_group(child: &Child, signal: libc::c_int) {
@@ -872,20 +919,18 @@ pub(crate) fn footprint(pid: u32) -> u64 {
     }
 }
 
-/// What the process group `pgid` (an app and what it started) uses of the machine's memory now, in bytes: the sum of
-/// footprint() over its processes.
-fn group_footprint(pgid: u32) -> u64 {
+/// The processes of the group `pgid` (an app and what it started), as many as MOST_PROCESSES and one more.
+fn group(pgid: u32) -> Vec<u32> {
     #[cfg(target_os = "macos")]
     {
-        // shortcut: the first 256 of its processes are counted; an app that starts more is past any sensible use.
-        let mut pids = [0 as libc::pid_t; 256];
+        let mut pids = [0 as libc::pid_t; MOST_PROCESSES + 1];
         // SAFETY: the buffer and its length in bytes, live for the call.
         let n = unsafe { libc::proc_listpgrppids(pgid as libc::pid_t, pids.as_mut_ptr().cast(), std::mem::size_of_val(&pids) as libc::c_int) };
-        pids[..n.clamp(0, 256) as usize].iter().map(|&p| footprint(p as u32)).sum()
+        pids[..n.clamp(0, pids.len() as libc::c_int) as usize].iter().map(|&p| p as u32).collect()
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let Ok(dir) = std::fs::read_dir("/proc") else { return footprint(pgid) };
+        let Ok(dir) = std::fs::read_dir("/proc") else { return vec![pgid] };
         dir.filter_map(Result::ok)
             .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
             .filter(|&pid| {
@@ -893,8 +938,8 @@ fn group_footprint(pgid: u32) -> u64 {
                 let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
                 stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(2)?.parse::<u32>().ok()) == Some(pgid)
             })
-            .map(footprint)
-            .sum()
+            .take(MOST_PROCESSES + 1)
+            .collect()
     }
 }
 
@@ -933,20 +978,24 @@ fn measured(data: &Path) -> BTreeMap<String, u64> {
 }
 
 /// RFC 0025, Linux: the app's cgroup `apps/<app>` under the delegated subtree `root`, holding `memory.min` at its
-/// reservation and `memory.max` at its maximum (bytes; 0: none), no swap, made before the app starts (join_cgroup puts
-/// it in). None where it cannot be made.
+/// reservation and `memory.max` at its maximum (bytes), no swap, and `pids.max`, made before the app starts (join_cgroup
+/// puts it in). None where it cannot be made.
 fn cgroup(root: &Path, app: &str, reserve: u64, maximum: u64) -> Option<PathBuf> {
     let put = |file: PathBuf, text: &str| std::fs::write(file, text).is_ok();
     let apps = root.join("apps");
     let cgroup = apps.join(app);
     let _ = std::fs::create_dir_all(&cgroup);
+    // Asked for apart from the memory's: a kernel without it still holds the memory, and the host counts processes itself.
+    put(root.join("cgroup.subtree_control"), "+pids");
+    put(apps.join("cgroup.subtree_control"), "+pids");
     if !put(root.join("cgroup.subtree_control"), "+memory") || !put(apps.join("cgroup.subtree_control"), "+memory") {
         eprintln!("oscairn-ui: OSCAIRN_CGROUP {} is not a delegated cgroup v2 subtree; apps have no cgroups", root.display());
         return None;
     }
     put(apps.join("memory.min"), "max"); // an app's own counts only as far as its parents' (the subtree's is its maker's)
     put(cgroup.join("memory.min"), &reserve.to_string());
-    put(cgroup.join("memory.max"), &if maximum != 0 { maximum.to_string() } else { "max".into() });
+    put(cgroup.join("memory.max"), &maximum.to_string());
+    put(cgroup.join("pids.max"), &MOST_PROCESSES.to_string());
     put(cgroup.join("memory.swap.max"), "0"); // absent without swap accounting
     Some(cgroup)
 }
@@ -1100,11 +1149,20 @@ mod tests {
         assert_eq!(read("memory.min"), (40u64 << 20).to_string());
         assert_eq!(read("memory.max"), (120u64 << 20).to_string());
         assert_eq!(read("memory.swap.max"), "0");
+        assert_eq!(read("pids.max"), "256");
         assert_eq!(read("cgroup.procs"), "4321");
         assert_eq!(std::fs::read_to_string(root.join("apps/cgroup.subtree_control")).unwrap(), "+memory");
         assert_eq!(std::fs::read_to_string(root.join("apps/memory.min")).unwrap(), "max", "or the kernel protects no app's");
-        // No maximum declared: none set.
-        assert_eq!(std::fs::read_to_string(cgroup(&root, "com.example.free", 0, 0).unwrap().join("memory.max")).unwrap(), "max");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_app_has_a_maximum_and_none_overflows() {
+        let of = |reserve, declared| maximum(&Manifest { reserve, maximum: declared, ..Default::default() });
+        assert_eq!(of(20, 400), 400 << 20);
+        assert_eq!(of(20, 0), 512 << 20, "none named");
+        assert_eq!(of(900, 0), 900 << 20, "never less than it reserves");
+        assert_eq!(of(0, (1 << 44) + 1), u64::MAX, "not 1 MiB");
+        assert_eq!(of(u64::MAX, 0), u64::MAX);
     }
 }

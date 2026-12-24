@@ -892,7 +892,7 @@ creates one cgroup v2 subtree, delegates it to the engine, and the engine manage
 | --- | --- |
 | `engine` | `memory.min` = engine base + committed, so the kernel never reclaims it; no swap (`memory.swap.max` 0) |
 | `workers/<plugin>` | `memory.max` from the plugin's estimate plus a margin, replacing RFC 0010's flat 4 GiB; no swap |
-| `apps/<app>` | `memory.min` = its reservation while it runs; `memory.max` = its declared maximum; swap to zram allowed |
+| `apps/<app>` | `memory.min` = its reservation while it runs; `memory.max` = its declared maximum, or 512 MiB (its reservation, where more) when it declares none; `pids.max` = 256; swap to zram allowed |
 | `shell` | `memory.low` = its share |
 
 (On an image, two subtrees: the audio cores' partition for the first two, another for the rest; see [Status](#status).)

@@ -589,6 +589,110 @@ fn closing_the_window_without_saving_ends_the_ui() {
     assert!(shell::quit_done());
 }
 
+/// The engine gone for good: its end closed, and every event of that handed to the shell. The screen stays up.
+fn engine_gone(f: Fixture) -> Screen {
+    let Fixture { screen, engine, events, _listener } = f;
+    drop(_listener);
+    drop(engine);
+    loop {
+        let event = events.recv_timeout(WAIT).unwrap();
+        let lost = matches!(event, Event::Lost(_));
+        shell::dispatch(event);
+        if lost {
+            return screen;
+        }
+    }
+}
+
+// A question left behind by going to another screen is answered by no one: the next question's first choice does only what
+// that question says.
+#[test]
+fn a_question_left_behind_does_not_answer_the_next() {
+    let unsaved = json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}});
+    let mut f = play_on_the_shell("question-left", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    open_reload(&ui);
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved.clone());
+    assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Reload fresh?");
+    ui.global::<Bar>().invoke_home();
+    assert!(!ui.global::<crate::NoticeState>().get_open());
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved);
+    assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Save changes to Grand before quitting?");
+    ui.global::<crate::NoticeState>().invoke_tapped(0); // Save
+    loop {
+        let r = f.engine.request();
+        assert_ne!(r["method"], "performance.reload", "Save is no answer to the question left behind");
+        if r["method"] == "library.save" {
+            break;
+        }
+        f.reply(&r, json!({"result": {}}));
+    }
+}
+
+// The question before quitting left behind the same way: closing the window asks again.
+#[test]
+fn a_quit_question_left_behind_is_asked_again() {
+    let unsaved = json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}});
+    let mut f = play_on_the_shell("quit-left", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    for _ in 0..2 {
+        shell::quit_requested();
+        let r = next_for(&mut f, "performance.info");
+        f.reply(&r, unsaved.clone());
+        assert!(ui.global::<crate::NoticeState>().get_open());
+        assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Save changes to Grand before quitting?");
+        ui.global::<Bar>().invoke_home();
+        assert!(!ui.global::<crate::NoticeState>().get_open());
+    }
+}
+
+// The engine gone: the window still closes, as nothing of it can be saved or asked.
+#[test]
+fn closing_the_window_with_the_engine_gone_ends_the_ui() {
+    let _screen = engine_gone(play_on_the_shell("quit-gone", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph()));
+    shell::quit_requested();
+    assert!(shell::quit_done());
+}
+
+// The engine goes while the changes are saved: the window stays, and closing it again ends it.
+#[test]
+fn an_engine_gone_under_the_save_does_not_hold_the_window() {
+    let mut f = play_on_the_shell("quit-gone-saving", json!({"id": "p1", "name": "Grand", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, json!({"result": {"id": "p1", "name": "Grand", "unsaved": true}}));
+    ui.global::<crate::NoticeState>().invoke_tapped(0); // Save
+    next_for(&mut f, "library.save");
+    let _screen = engine_gone(f);
+    assert!(!shell::quit_done(), "not saved: the window stays");
+    shell::quit_requested();
+    assert!(shell::quit_done());
+}
+
+// The name asked before quitting, left by going to another screen: as canceled, so closing the window asks again.
+#[test]
+fn a_name_left_ungiven_does_not_hold_the_window() {
+    let unsaved = json!({"result": {"id": "", "name": "", "unsaved": true}});
+    let mut f = play_on_the_shell("quit-name-left", json!({"id": "", "name": "", "unsaved": true}), play_graph());
+    let ui = f.screen.ui.clone_strong();
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved.clone());
+    ui.global::<crate::NoticeState>().invoke_tapped(0); // Save
+    assert!(ui.global::<crate::KeyboardState>().get_open());
+    ui.global::<Bar>().invoke_home();
+    assert!(!ui.global::<crate::KeyboardState>().get_open());
+    ui.global::<crate::NoticeState>().set_title("".into());
+    shell::quit_requested();
+    let r = next_for(&mut f, "performance.info");
+    f.reply(&r, unsaved);
+    assert_eq!(ui.global::<crate::NoticeState>().get_title().as_str(), "Save changes to Untitled before quitting?");
+}
+
 // Capture is off while the buffer keeps nothing (issue #19): the action is dimmed, and pressing it
 // says why instead of doing nothing.
 #[test]

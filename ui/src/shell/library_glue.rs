@@ -139,9 +139,16 @@ impl App {
     /// A question over `screen`, which gets the answer.
     pub(super) fn open_notice(&mut self, screen: Screen, title: &str, message: &str, choices: &[&str]) {
         if let Some(ui) = self.ui() {
-            self.closing = None;
+            self.question_gone(); // what the new one asks, its caller says after this
             self.question = Some((screen, notice::Notice::open(&ui, title, message, choices)));
-            self.app_offer_asking = false; // ask_app_offer says its own
+        }
+    }
+
+    /// The question up is answered by no one now: what its answer would do goes with it, or the next one's would do it.
+    fn question_gone(&mut self) {
+        (self.closing, self.app_offer_asking, self.reload_asking) = (None, false, false);
+        if self.quit == super::Quit::Asking {
+            self.quit = super::Quit::Idle;
         }
     }
 
@@ -156,7 +163,7 @@ impl App {
         if let Some((_, mut n)) = self.question.take() {
             n.close();
         }
-        self.app_offer_asking = false;
+        self.question_gone();
     }
 
     pub(super) fn notice_act(&mut self, action: Action) {

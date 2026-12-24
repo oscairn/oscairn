@@ -287,6 +287,31 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     assert_eq!(at(&ui).2, "Send to Reverb", "the new send chosen");
 }
 
+// "+ Add" left open by going to another screen: the next menu's choice is that menu's, and adds nothing.
+#[test]
+fn an_add_menu_left_open_adds_nothing_from_the_next_menu() {
+    let graph = super::part::part_graph();
+    let mut f = super::bar::play_on_the_shell("part-edit-add-left", json!({"id": "p1", "name": "Grand", "unsaved": false}), graph.clone());
+    let mut saw = Vec::new();
+    serve(&mut f, &graph, &mut saw);
+    let ui = f.screen.ui.clone_strong();
+    shell::plugins_found(["Alpha", "Phaser"].map(|n| crate::scan::Plugin { id: n.into(), name: n.into(), path: format!("/p/{n}.clap"), vendor: String::new(), features: vec!["audio-effect".into()] }).into());
+    ui.global::<crate::PlayState>().invoke_part_tapped(0);
+    serve(&mut f, &graph, &mut saw);
+    ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
+    assert_eq!(menu_rows(&ui)[0].0, "Effect at the end");
+    ui.global::<Bar>().invoke_home();
+    ui.global::<HomeState>().invoke_tapped(0); // Play
+    serve(&mut f, &graph, &mut saw);
+    ui.global::<Bar>().invoke_more_tapped();
+    ui.global::<crate::MenuState>().invoke_tapped(0); // Play view
+    saw.clear();
+    ui.global::<crate::MenuState>().invoke_tapped(1);
+    serve(&mut f, &graph, &mut saw);
+    assert!(saw.iter().any(|(m, _)| m == "play.set"), "{saw:?}");
+    assert!(!saw.iter().any(|(m, _)| m == "graph.add"), "{saw:?}");
+}
+
 // A plugin's page takes its panel mapping up to the Performance in one action of the bar (#287), reached by the dial and
 // a press alone; the PART page has none.
 #[test]

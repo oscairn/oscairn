@@ -1573,17 +1573,14 @@ impl App {
                 if e.code == BUSY && matches!(request, Request::Info | Request::Graph) {
                     self.stale = true;
                 }
+                if matches!(request, Request::Save) && self.quit == Quit::Saving {
+                    self.quit = Quit::Idle; // a failed save keeps the window, one the connection dropped under too
+                }
                 match request {
                     // The engine does not answer: nothing is asked (as before opening another Performance).
                     Request::Quit => self.quit_now(),
-                    Request::Save if e.code == BUSY => {
-                        self.quit = Quit::Idle;
-                        self.say(&e.message)
-                    }
-                    Request::Save if e.code != 0 => {
-                        self.quit = Quit::Idle; // a failed save keeps the window
-                        self.say(&format!("Not saved: {}", e.message))
-                    }
+                    Request::Save if e.code == BUSY => self.say(&e.message),
+                    Request::Save if e.code != 0 => self.say(&format!("Not saved: {}", e.message)),
                     Request::RecordDo(what) if e.code != 0 => {
                         self.say(&format!("{}: {}", if what == "capture" { "Not captured" } else { "Not recorded" }, e.message));
                         self.ask(Request::Record, "record.get");
@@ -1615,8 +1612,8 @@ impl App {
             }
             Request::ReloadCheck => {
                 if r["unsaved"] == true {
-                    self.reload_asking = true;
                     self.open_notice(self.screen, "Reload fresh?", "Your unsaved changes will be lost.", &["Reload", "Cancel"]);
+                    self.reload_asking = true;
                 } else {
                     self.send(Request::Reload, "performance.reload", json!({}));
                 }
@@ -1635,8 +1632,8 @@ impl App {
             Request::Quit => {
                 if r["unsaved"] == true {
                     let name = r["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("Untitled");
-                    self.quit = Quit::Asking;
                     self.open_notice(self.screen, &format!("Save changes to {name} before quitting?"), "Your changes will be lost if you don't save them.", &["Save", "Don't Save", "Cancel"]);
+                    self.quit = Quit::Asking;
                 } else {
                     self.quit_now();
                 }
@@ -2526,7 +2523,9 @@ impl App {
     fn quit_requested(&mut self) {
         if self.quit == Quit::Idle {
             self.quit = Quit::Reading;
-            self.send(Request::Quit, "performance.info", json!({}));
+            if !self.sent(Request::Quit, "performance.info", json!({})) {
+                self.quit_now(); // no engine: nothing to save, and no answer would come
+            }
         }
     }
 
@@ -2551,12 +2550,18 @@ impl App {
     /// already in the library is saved over; else, or as new, the name is asked for on the keyboard.
     fn save(&mut self, as_new: bool) {
         if !as_new && !self.performance_id.is_empty() {
-            return self.send(Request::Save, "library.save", json!({}));
+            return self.send_save(json!({}));
         }
         self.saving = Some(as_new);
         let title = if as_new { "Save As New: the Performance's name" } else { "Save: the Performance's name" };
         let name = self.performance_name.clone();
         self.open_keyboard(self.screen, title, &name);
+    }
+
+    fn send_save(&mut self, params: Value) {
+        if !self.sent(Request::Save, "library.save", params) {
+            self.quit = Quit::Idle; // no engine to save it: the window stays, and closing it again asks again
+        }
     }
 
     /// An action while the top bar has the cursor: it moves along the stops (leaving past the
@@ -2898,6 +2903,7 @@ impl App {
 
     /// A menu over the screen `screen`, which gets what is chosen in it.
     fn open_menu(&mut self, screen: Screen, title: &str, items: Vec<menu::Item>) {
+        self.edit_adds.clear(); // an "+ Add" menu left open is not this one
         if let Some(ui) = self.ui() {
             self.menu = Some((screen, menu::Menu::open(&ui, title, items)));
         }
@@ -3410,7 +3416,7 @@ impl App {
                 if !name.is_empty() {
                     params["name"] = json!(name);
                 }
-                self.send(Request::Save, "library.save", params);
+                self.send_save(params);
             }
             return;
         }
@@ -3552,7 +3558,9 @@ impl App {
         self.close_tempo();
         if let Some((_, k)) = self.keyboard.take() {
             k.close();
-            self.saving = None;
+            if self.saving.take().is_some() && self.quit == Quit::Saving {
+                self.quit = Quit::Idle; // the name never given: the window stays
+            }
             self.on_part(part::Screen::not_entered);
             self.on_sounds(sounds::Screen::not_entered);
             self.on_library(library::Screen::not_entered);

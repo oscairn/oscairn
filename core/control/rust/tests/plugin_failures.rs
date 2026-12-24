@@ -237,3 +237,97 @@ fn contexts_keep_their_engines_memory() -> Res {
     assert!(big && failures(&s).is_empty(), "the sibling's restart is refit: {}", failures(&s));
     Ok(())
 }
+
+/// plugin_failures.cpp's Linux checks of the worker process: its cgroup, its place in the out-of-memory order, its locked memory
+/// and its transparent huge pages. Linux only; the C++ test's lines about this process (its own order, locks and stacks) belong to
+/// the engine's own memory policy, which no test of the Session reaches.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    /// The first number after `key:` in a /proc status file.
+    fn status(dir: &Path, key: &str) -> Option<i64> {
+        let text = std::fs::read_to_string(dir.join("status")).ok()?;
+        text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.split_whitespace().next()?.parse().ok())
+    }
+    /// This process's plugin workers: its children whose command is the worker's.
+    fn workers() -> BTreeSet<std::path::PathBuf> {
+        let own = i64::from(std::process::id());
+        let all = std::fs::read_dir("/proc").into_iter().flatten().filter_map(|e| Some(e.ok()?.path()));
+        all.filter(|dir| {
+            let command = std::fs::read(dir.join("cmdline")).unwrap_or_default();
+            let first = command.split(|b| *b == 0).next().unwrap_or_default();
+            String::from_utf8_lossy(first).contains("oscairn-plugin-worker") && status(dir, "PPid") == Some(own)
+        })
+        .collect()
+    }
+    fn memlock_unlimited() -> bool {
+        std::fs::read_to_string("/proc/self/limits").is_ok_and(|t| t.lines().any(|l| l.starts_with("Max locked memory") && l.split_whitespace().nth(3) == Some("unlimited")))
+    }
+
+    /// With a delegated cgroup subtree, the worker's cgroup holds it to its plugin's declaration plus the margin.
+    #[test]
+    fn a_workers_cgroup_holds_it_to_its_declaration_plus_the_margin() -> Res {
+        let Some([normal, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
+        let Some(root) = std::env::var_os("OSCAIRN_CGROUP") else {
+            eprintln!("OSCAIRN_CGROUP not set (no delegated cgroup subtree): skipped");
+            return Ok(());
+        };
+        let _home = Home::new("failures-cgroup")?;
+        place(&worker, 0);
+        let (_s, _, _h) = memory(&normal)?;
+        let declared = 9 * MIB;
+        let limit = declared + declared / 2 + 64 * MIB;
+        let found = std::fs::read_dir(Path::new(&root).join("workers"))
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("memory.max")).ok())
+            .any(|t| t.trim().parse::<u64>().ok() == Some(limit));
+        assert!(found, "its worker's cgroup memory.max is the declaration plus the margin, {limit}");
+        Ok(())
+    }
+
+    /// At instrument level a worker locks its memory (VmLck its whole resident memory) and takes its place in the out-of-memory
+    /// order.
+    #[test]
+    fn a_worker_at_instrument_level_is_locked_and_at_300_in_the_out_of_memory_order() -> Res {
+        let Some([normal, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
+        let _home = Home::new("failures-instrument")?;
+        place(&worker, 0);
+        let _level = Setting::new("OSCAIRN_RELIABILITY", "instrument");
+        let (_s, _, _h) = memory(&normal)?;
+        let ours = workers().into_iter().find(|dir| std::fs::read_to_string(dir.join("oom_score_adj")).is_ok_and(|t| t.trim() == "300"));
+        let dir = ours.ok_or("a worker at instrument level is at 300 in the out-of-memory order")?;
+        if memlock_unlimited() {
+            let (locked, resident) = (status(&dir, "VmLck").unwrap_or(0), status(&dir, "VmRSS").unwrap_or(0));
+            assert!(locked > 0 && locked + 64 >= resident, "and has its memory locked ({locked} of {resident} kB)");
+        }
+        Ok(())
+    }
+
+    /// A worker disables transparent huge pages itself unless OSCAIRN_THP=keep. The kernel reports it as THP_enabled in
+    /// /proc/PID/status from 5.0; before, nothing is read. This process must not set it first: the workers would inherit it.
+    #[test]
+    fn a_worker_disables_transparent_huge_pages_unless_asked_to_keep_them() -> Res {
+        let Some([normal, worker]) = fixtures(["OSCAIRN_TEST_FIXTURE_V1", "OSCAIRN_VERSIONS_WORKER"]) else { return Ok(()) };
+        let _home = Home::new("failures-thp")?;
+        place(&worker, 0);
+        let new_worker = |mode: Option<&str>| -> Res<Option<i64>> {
+            let _keep = mode.map(|m| Setting::new("OSCAIRN_THP", m));
+            let before = workers();
+            let (s, _, h) = memory(&normal)?;
+            let value = workers().difference(&before).next().map(|dir| status(dir, "THP_enabled"));
+            drop((s, h));
+            value.ok_or_else(|| "the test found its workers".to_owned())
+        };
+        let (kept, disabled) = (new_worker(Some("keep"))?, new_worker(None)?);
+        let Some((kept, disabled)) = kept.zip(disabled) else {
+            eprintln!("this kernel has no THP_enabled line (before 5.0): worker flag not read");
+            return Ok(());
+        };
+        assert_eq!(kept, 1, "with OSCAIRN_THP=keep a worker keeps transparent huge pages (THP_enabled {kept})");
+        assert_eq!(disabled, 0, "otherwise a worker disables them (THP_enabled {disabled})");
+        Ok(())
+    }
+}

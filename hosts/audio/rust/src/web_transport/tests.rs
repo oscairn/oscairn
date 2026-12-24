@@ -95,6 +95,9 @@ fn server() -> Server {
 fn ours(url: &str, from: u64, stop: bool) -> String {
     let (mut seen, mut body) = (-1, String::new());
     let got = transport().expect("a transport")(url, from, &mut |status, data| {
+        if data.is_empty() {
+            return true; // asked while nothing came: how often is up to the network
+        }
         assert!(!stop || seen == -1, "the sink is called again after it stopped");
         seen = status;
         if !stop {
@@ -238,6 +241,15 @@ fn a_server_that_stalls_or_drips_does_not_hold_the_fetch() {
     let (_, body) = limited(&format!("{}/drip", server.base), 0, &Limits { whole: 2, ..LIMITS });
     assert!(body < 1000);
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+}
+
+/// Shutting down cancels a download and waits for it: a server that says nothing must not hold that for the idle limit.
+#[test]
+fn a_stalled_fetch_ends_when_its_sink_has_had_enough() {
+    let server = server();
+    let start = Instant::now();
+    let _ = fetch(&format!("{}/silent", server.base), 0, &mut |_, _| start.elapsed() < Duration::from_millis(500), &LIMITS);
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
 fn openssl(folder: &Path, args: &str) {

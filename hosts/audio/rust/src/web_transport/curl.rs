@@ -9,9 +9,11 @@ use std::sync::LazyLock;
 const GLOBAL_DEFAULT: c_long = 3;
 const OK: c_int = 0;
 const WRITE_ERROR: c_int = 23;
+const ABORTED_BY_CALLBACK: c_int = 42;
 const RESPONSE_CODE: c_int = 0x20_0002;
 const LOW_SPEED_LIMIT: c_int = 19;
 const LOW_SPEED_TIME: c_int = 20;
+const NOPROGRESS: c_int = 43;
 const FOLLOWLOCATION: c_int = 52;
 const MAXREDIRS: c_int = 68;
 const NOSIGNAL: c_int = 99;
@@ -24,10 +26,13 @@ const WRITEDATA: c_int = 10001;
 const URL: c_int = 10002;
 const RANGE: c_int = 10007;
 const HEADERDATA: c_int = 10029;
+const XFERINFODATA: c_int = 10057;
 const WRITEFUNCTION: c_int = 20011;
 const HEADERFUNCTION: c_int = 20079;
+const XFERINFOFUNCTION: c_int = 20219;
 
 type Callback = unsafe extern "C" fn(*mut c_char, usize, usize, *mut c_void) -> usize;
+type Progress = unsafe extern "C" fn(*mut c_void, i64, i64, i64, i64) -> c_int;
 
 #[link(name = "curl")]
 extern "C" {
@@ -100,6 +105,13 @@ unsafe extern "C" fn header(_: *mut c_char, size: usize, count: usize, user: *mu
     n
 }
 
+/// Called through the whole transfer, about once a second while nothing arrives: the sink may have had enough.
+unsafe extern "C" fn waiting(user: *mut c_void, _: i64, _: i64, _: i64, _: i64) -> c_int {
+    // SAFETY: as `received`.
+    let d = unsafe { &mut *user.cast::<Download>() };
+    c_int::from(!(d.sink)(d.easy.status(), &[]))
+}
+
 pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i32, &[u8]) -> bool, limits: &Limits) -> Result<i32, String> {
     // SAFETY: called once, before any other call of libcurl here.
     static INITIALIZED: LazyLock<bool> = LazyLock::new(|| unsafe { curl_global_init(GLOBAL_DEFAULT) } == OK);
@@ -122,6 +134,7 @@ pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i
         (FOLLOWLOCATION, 1), // release downloads redirect to another host
         (MAXREDIRS, c_long::from(limits.redirects)),
         (NOSIGNAL, 1),
+        (NOPROGRESS, 0),
         (PROTOCOLS, HTTP_AND_HTTPS), // redirects too
     ];
     // SAFETY: a live handle, each option with the type it takes (a long; a string, which libcurl copies; a callback; a
@@ -134,6 +147,8 @@ pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i
             && curl_easy_setopt(easy.0, WRITEDATA, user) == OK
             && curl_easy_setopt(easy.0, HEADERFUNCTION, header as Callback) == OK
             && curl_easy_setopt(easy.0, HEADERDATA, user) == OK
+            && curl_easy_setopt(easy.0, XFERINFOFUNCTION, waiting as Progress) == OK
+            && curl_easy_setopt(easy.0, XFERINFODATA, user) == OK
     };
     if !set {
         return Err("cannot start libcurl".into());
@@ -144,7 +159,7 @@ pub(super) fn fetch(url: &str, address: &CStr, from: u64, sink: &mut dyn FnMut(i
         return Err(format!("cannot reach {url}: {why}"));
     }
     // A sink that stopped the transfer is not a failure; one that could not reach the server is.
-    if result != OK && result != WRITE_ERROR {
+    if ![OK, WRITE_ERROR, ABORTED_BY_CALLBACK].contains(&result) {
         return Err(format!("cannot reach {url}"));
     }
     Ok(easy.status())

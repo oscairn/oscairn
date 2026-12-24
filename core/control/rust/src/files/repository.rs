@@ -151,8 +151,9 @@ impl Source for Folder {
 }
 
 /// An HTTP(S) GET of `url` from byte `from` (a Range request when not 0), following redirects; the body goes to the
-/// sink as it arrives, with the status, and it returns false to stop. Returns the status (200, or 206 for a range), or
-/// an error when the server cannot be reached. The core links no TLS: the host provides this.
+/// sink as it arrives, with the status, and it returns false to stop; while nothing arrives the sink may be asked with no
+/// bytes, before there is a status too. Returns the status (200, or 206 for a range), or an error when the server cannot
+/// be reached. The core links no TLS: the host provides this.
 pub type Transport = Arc<dyn Fn(&str, u64, &mut dyn FnMut(i32, &[u8]) -> bool) -> Result<i32, String> + Send + Sync>;
 
 static TRANSPORT: Mutex<Option<Transport>> = Mutex::new(None);
@@ -192,7 +193,7 @@ impl Web {
         let t = TRANSPORT.lock().ok().and_then(|t| t.clone()).ok_or("this build cannot fetch from the web")?;
         let mut attempt = 0;
         loop {
-            let status = t(url, from, &mut |status, data| !self.canceled() && sink(status, data))?;
+            let status = t(url, from, &mut |status, data| !self.canceled() && (data.is_empty() || sink(status, data)))?;
             if !(500..=599).contains(&status) || attempt == 1 || self.canceled() {
                 return Ok(status);
             }
@@ -1222,6 +1223,7 @@ mod tests {
             if url.starts_with("https://down/") {
                 return Err(format!("cannot reach {url}"));
             }
+            assert!(sink(0, &[]), "asked before the server answered, it goes on");
             let rest = b"0123456789".get(from as usize..).unwrap();
             if from == 0 {
                 sink(200, &rest[..4]);

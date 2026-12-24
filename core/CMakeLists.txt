@@ -214,6 +214,12 @@ add_test(NAME clap-host-fixtures-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUT
     ${SAMPLEPACK_CARGO} test --offline --test host_fixtures --target-dir "${CMAKE_CURRENT_BINARY_DIR}/clap-host-fixtures-cargo"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
 set_tests_properties(clap-host-fixtures-rust PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
+# Its plugin windows (clap-host/rust/tests/window.rs).
+add_test(NAME clap-host-window-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_AUTO_INSTALL=0
+    "OSCAIRN_TEST_MEMORY=$<TARGET_FILE:kick-clap-fixture-normal>"
+    ${SAMPLEPACK_CARGO} test --offline --test window --target-dir "${CMAKE_CURRENT_BINARY_DIR}/clap-host-fixtures-cargo"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/clap-host/rust")
+set_tests_properties(clap-host-window-rust PROPERTIES TIMEOUT 300 RUN_SERIAL TRUE)
 
 # The hardware tests that load plugins and set the process's hardware, which reach the Rust CLAP host.
 add_executable(oscairn-hardware-service-test hardware/tests/service.cpp)

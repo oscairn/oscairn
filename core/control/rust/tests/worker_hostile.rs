@@ -81,7 +81,8 @@ fn echoes(p: &WorkerPlugin, blocks: u32, what: &str) {
 /// the engine running and the plugin echoing.
 fn survives(way: &str) -> Res {
     let Some(rig) = rig(way) else { return Ok(()) };
-    let p = rig?.load()?;
+    let rig = rig?; // held to the end: a restarted worker inherits the way too
+    let p = rig.load()?;
     echoes(&p, 20, way);
     assert!(p.failure().is_empty(), "{way}: the worker kept running: {}", p.failure());
     Ok(())
@@ -97,7 +98,8 @@ fn refused(way: &str) -> Res {
 /// under a ReplyBound (an open's), whose wait for each of the worker's requests must not start the clock again.
 fn bounded(way: &str) -> Res {
     let Some(rig) = rig(way) else { return Ok(()) };
-    let p = rig?.load()?;
+    let rig = rig?; // held to the end: a restarted worker inherits the way too
+    let p = rig.load()?;
     let (pid_before, failures_before) = (p.worker_pid(), worker_failures());
     let began = Instant::now();
     let threw = {

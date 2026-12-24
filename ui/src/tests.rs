@@ -1083,7 +1083,8 @@ fn setlist_by_panes_pages_and_the_last_one_chosen() {
     let again = f.engine.request();
     assert_eq!(again["params"]["id"], next["params"]["id"]);
     f.reply(&again, json!({"result": {}}));
-    assert_eq!(f.engine.request()["method"], "performance.prepare", "the next one prepared");
+    let prepare = f.engine.request();
+    assert_eq!((prepare["method"].as_str(), &prepare["params"]), (Some("performance.prepare"), &json!({"directories": ["/lib/p6"]})), "the next one prepared");
     assert!(rows(&f)[4].playing);
     // E1 (pane 0): the setlist bar's cursor, on the setlists' dropdown, which names the one open; the slots' is gone (one cursor).
     f.navigation(nav(2, 2, pv, 1, 0));
@@ -1860,6 +1861,7 @@ mod library_list;
 mod library_open;
 mod library_items;
 mod library_setlist;
+mod setlist_ahead;
 mod setlist_bar;
 mod setlist_manage;
 mod setlist_edit;

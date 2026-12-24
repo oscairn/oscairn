@@ -39,6 +39,7 @@ export struct SlotData {
     opens: bool,
     playing: bool,
     opening: bool, // the engine is opening it now: a bar along the tile's foot
+    warm: bool, // the engine holds it ready: it opens at once
     cursor: bool,
     armed: bool, // editor mode: the slot a Move is armed on
 }
@@ -304,7 +305,7 @@ export component Setlist inherits Rectangle {
                 property <length> note-h: slot.note == "" ? 0px : root.small-line;
                 property <color> ink: parent.ink;
                 x: root.number-column;
-                width: parent.width - self.x - Theme.pad;
+                width: parent.width - self.x - (slot.warm ? Theme.icon : 0px) - Theme.pad;
                 Text {
                     y: (parent.height - self.height - parent.note-h) / 2;
                     width: parent.width;
@@ -326,6 +327,15 @@ export component Setlist inherits Rectangle {
                     overflow: elide;
                     vertical-alignment: center;
                 }
+            }
+            // The engine holds it ready (issue #475): a small flame in the corner kept for it, at a list row's right end.
+            if slot.warm: Image {
+                x: parent.width - Theme.pad - self.width;
+                y: SetlistState.grid ? Theme.pad : (parent.height - self.height) / 2;
+                width: Theme.icon * 0.7;
+                height: Theme.icon * 0.7;
+                source: @image-url("icons/flame.svg");
+                colorize: slot.tinted ? slot.ink : Theme.muted;
             }
             // Editor mode: an empty slot offers the picker with a plus; the slot a Move is armed on has an accent frame.
             if slot.empty && SetlistState.editing: Image {

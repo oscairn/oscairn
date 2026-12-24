@@ -101,6 +101,9 @@ fn a_switch_shows_the_chip_with_the_name_and_no_banner() {
     assert!(opening(&f).iter().all(|o| !o));
     let prepare = f.engine.request();
     assert_eq!(prepare["method"], "performance.prepare", "the next one prepared");
+    f.reply(&prepare, ok()); // it does not fit beside this one, nor does the previous
+    let prepare = f.engine.request();
+    assert_eq!(prepare["method"], "performance.prepare", "and the previous");
     f.reply(&prepare, ok());
     // Nothing moves any more: no frame, no animation, no request, not even a tick of the watchdog.
     f.screen.frame();

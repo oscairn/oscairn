@@ -337,7 +337,18 @@ sidebar and no footer.
   bank's end goes on to the next bank. Confirm or a tap opens a slot (`library.load`); a slot
   chosen while one opens waits and opens next, the last chosen winning, as the JUCE engine client
   queues library loads; a load refused as busy (`-32009`, another client's long request) is tried
-  again as the next; the next slot is prepared (`performance.prepare`).
+  again as the next.
+- **The neighbors are loaded ahead** (`setlist/ahead.rs`, issue #475), so going to one only switches. After each switch the
+  engine is asked for the next slot, then the previous, then outward, up to three each way: slots that open, each Performance
+  once. Each `performance.prepare` names one more folder than the last (`directories`, nearest first), so a slot pressed
+  meanwhile waits behind one of them at most; asking stops at the first that does not fit beside what plays. An edit that
+  changes the neighbors, and a Performance of the setlist opened elsewhere, do the same. The engine decides what it can hold
+  and gives the farthest up first; the open Performance never pays for a neighbor.
+- **The warm icon**, a small flame in a slot's upper right corner (a list row's right end) in the box's ink or the theme's
+  secondary color, says the engine holds that Performance ready; the one playing has it too. It shows what the engine reports
+  (`held`, and `performance.warmth` once when the UI connects and whenever `memory.state` says the prepared entries take
+  another amount), so nothing is asked at rest. A give-up shows with the next status whose worker memory changed: plugins in
+  the engine's own process report none, and theirs shows at the next switch.
 - **A slot's color** (its own, else its Performance's) is its whole box, in the grid and in the list,
   whatever the theme's `rows` says; its number, name and note are white on it, black only on a color
   too light for white (`theme::white_first`: white while it is 3 to 1, the large-text threshold). A slot without a color is the theme's

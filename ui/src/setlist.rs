@@ -11,6 +11,7 @@
 //! opens opens next, the last one chosen winning (as the JUCE Engine queues library loads).
 //! Slots scroll by the row, continuously: the cursor leaving the view scrolls it the least that shows its row whole.
 
+mod ahead;
 mod banks;
 mod edit;
 mod manage;
@@ -22,7 +23,7 @@ use crate::nav::{Action, Cursor};
 use crate::{BankRow, BarStop, SetlistState, Shell, SlotData};
 use serde_json::{json, Value};
 use slint::{Color, ComponentHandle, Model, ModelRc, VecModel};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -145,7 +146,10 @@ pub enum Request {
     Export,
     /// A slot opened, by its index in the setlist.
     Load(usize),
-    Prepare,
+    /// The neighbors loaded ahead, by their folders (ahead.rs).
+    Prepare(Vec<String>),
+    /// Which of these folders the engine holds ready.
+    Warmth(Vec<String>),
 }
 
 /// A request to send: what it is for, its method and parameters.
@@ -229,6 +233,7 @@ pub struct Screen {
     queued: Option<usize>,
     /// The device's BANK button was pressed: the next number is a bank's (recall.rs).
     bank_next: bool,
+    ahead: ahead::Ahead,
     /// A load the engine refused as busy is to be asked again after `BUSY_RETRY` (the shell sets the timer).
     retry_wanted: bool,
     stops: Rc<VecModel<BarStop>>,
@@ -353,6 +358,7 @@ impl Screen {
             opening_index: None,
             queued: None,
             bank_next: false,
+            ahead: ahead::Ahead::default(),
             retry_wanted: false,
             stops,
             rows,
@@ -374,6 +380,7 @@ impl Screen {
         self.opening = false;
         self.queued = None;
         self.retry_wanted = false;
+        self.ahead_connected();
         self.ask_setlists();
         self.out.push((Request::Performances, "library.query", json!({"kind": "performance", "limit": 1000})));
     }
@@ -396,8 +403,13 @@ impl Screen {
 
     /// The engine's open Performance (`performance.info`'s `id`), reported whenever it may have changed: the marks follow it.
     pub fn open_performance(&mut self, id: &str) {
+        // Opened elsewhere (the Library, another client), not here, whose own load says so.
+        let elsewhere = self.open.as_deref().is_some_and(|o| o != id) && !self.opening && self.queued.is_none();
         self.open = Some(id.to_string());
         self.follow();
+        if elsewhere {
+            self.switched();
+        }
         self.show();
     }
 
@@ -450,6 +462,9 @@ impl Screen {
     }
 
     pub fn reply(&mut self, request: Request, result: Result<Value, crate::client::Error>) {
+        if let Request::Prepare(folders) = &request {
+            return self.prepared(folders, result);
+        }
         let r = match result {
             Ok(r) => r,
             Err(e) => {
@@ -465,9 +480,11 @@ impl Screen {
                         self.follow(); // the engine's Performance is still the one before
                         self.show();
                         self.say(format!("Did not open: {}", e.message));
-                        self.next_queued();
+                        if !self.next_queued() {
+                            self.switched(); // the engine may have let the neighbors go before it failed
+                        }
                     }
-                    Request::Prepare => {}
+                    Request::Warmth(_) => {} // the marks stay as they were
                     _ => {
                         self.pending = None;
                         self.focus = None;
@@ -497,6 +514,7 @@ impl Screen {
                 let items = r["items"].as_array().cloned().unwrap_or_default();
                 self.whole = r["total"].as_u64().unwrap_or(u64::MAX) <= items.len() as u64;
                 self.performances = items.iter().map(|i| (text(i, "id"), Performance { name: text(i, "name"), color: text(i, "color"), path: text(i, "path") })).collect();
+                self.ask_warmth_once();
                 self.show();
             }
             Request::Get(id) => match Setlist::parse(&r["setlist"]) {
@@ -519,6 +537,7 @@ impl Screen {
                         self.page = self.current_page().unwrap_or(0);
                     }
                     self.place();
+                    self.neighbors_read();
                     self.show();
                     self.keep();
                 }
@@ -541,13 +560,17 @@ impl Screen {
             }
             Request::Export => self.say("Exported."),
             Request::Load(_) => {
-                self.opening = false;
-                self.show();
-                if !self.next_queued() {
-                    self.prepare_next();
+                if let Some(id) = self.opening_at().and_then(|i| self.setlist.as_ref()?.slot(i)).map(|s| s.id.clone()) {
+                    self.open = Some(id); // before the engine's own report, which then is no switch made elsewhere
                 }
+                self.opening = false;
+                if !self.next_queued() {
+                    self.switched();
+                }
+                self.show();
             }
-            Request::Prepare => {}
+            Request::Warmth(folders) => self.warmth(&folders, &r),
+            Request::Prepare(_) => {} // taken above
         }
     }
 
@@ -633,6 +656,7 @@ impl Screen {
             // Every slot holding the Performance playing (a song twice in the setlist is marked twice).
             playing: self.current == Some(index) || (!slot.id.is_empty() && self.playing() == Some(slot.id.as_str())),
             opening: self.opening_at() == Some(index),
+            warm: self.is_warm(index),
             cursor,
             armed: self.moving == Some(index) || self.copying == Some(index),
         }
@@ -739,14 +763,6 @@ impl Screen {
             self.out.push((Request::Load(index), "library.load", json!({"id": slot.id})));
         }
         self.show();
-    }
-
-    /// The next one, loaded while this one plays, so going to it only switches (RFC 0021).
-    fn prepare_next(&mut self) {
-        let Some(s) = self.setlist.as_ref() else { return };
-        let Some(next) = s.step(self.current, 1).filter(|n| self.opens(*n)) else { return };
-        let Some(path) = s.slot(next).and_then(|x| self.performances.get(&x.id)).map(|p| p.path.clone()) else { return };
-        self.out.push((Request::Prepare, "performance.prepare", json!({"directory": path})));
     }
 
     fn step(&mut self, by: i64) {

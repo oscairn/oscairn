@@ -130,7 +130,7 @@ impl Request {
     }
 }
 
-const METER_INTERVAL: Duration = Duration::from_millis(500);
+pub const METER_INTERVAL: Duration = Duration::from_millis(500);
 
 /// How long the screens' meters keep being asked after the last signal: a tail dies away in less (they hold and fall),
 /// and after it the polling stops until something that may make a sound wakes it (`wake_meters`).
@@ -1577,7 +1577,8 @@ impl App {
                 if was != (self.performance_id.clone(), self.performance_name.clone()) {
                     self.left = None; // the part or plugin it was left on may not be in this one
                 }
-                self.setlist.open_performance(&self.performance_id);
+                let id = self.performance_id.clone();
+                self.on_setlist(|s| s.open_performance(&id));
                 let name = self.performance_name.clone();
                 self.on_parts(|p| p.performance(&name));
                 self.follow();
@@ -1628,6 +1629,9 @@ impl App {
                 let ram = topbar::ram(&r, self.device_memory);
                 self.show(|s| s.ram = ram);
                 self.switcher_read(&r);
+                if self.setlist.memory(&r) {
+                    self.on_setlist(setlist::Screen::ask_warmth);
+                }
             }
             Request::Switcher(apps) => apps.iter().for_each(|app| self.app_closed(app)),
             Request::Reopen => {

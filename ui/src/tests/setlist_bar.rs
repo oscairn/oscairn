@@ -520,7 +520,7 @@ fn pictures_of_the_setlist() {
 }
 
 /// Slot `i`'s box in the window's pixels at `scale`: a tile of a grid of four across and `rows` down, or a list row (`rows` 0).
-fn slot_box(f: &Fixture, scale: f32, rows: usize, i: usize) -> (f32, f32, f32, f32) {
+pub(super) fn slot_box(f: &Fixture, scale: f32, rows: usize, i: usize) -> (f32, f32, f32, f32) {
     let t = f.screen.ui.global::<Theme>();
     let (margin, gap) = (t.get_margin(), t.get_gap());
     let top = 48. + margin + t.get_tall_row() + gap;
@@ -567,7 +567,7 @@ fn bands(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), down: bool) -> Vec<(us
 // the display size and one line, and no name's lines reach the number's chip (the per-tile loop of the test below).
 /// The ink inside a rectangle (x, y, w, h) that is not `fill`, skipping the pixels `skip` says, as its bounds
 /// (left, top, right, bottom; exclusive right and bottom): what is really drawn, not its font box.
-fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip: impl Fn(usize, usize) -> bool) -> Option<(usize, usize, usize, usize)> {
+pub(super) fn ink(f: &Fixture, (x, y, w, h): (f32, f32, f32, f32), fill: (u8, u8, u8), skip: impl Fn(usize, usize) -> bool) -> Option<(usize, usize, usize, usize)> {
     let mut b: Option<(usize, usize, usize, usize)> = None;
     for py in y as usize..(y + h) as usize {
         for px in x as usize..(x + w) as usize {

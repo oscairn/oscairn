@@ -718,8 +718,7 @@ fn text_to_value_hostile_inputs_and_stepped_edge_cases() {
         assert!(!from_text(p, FX_MIX, null(), &mut v));
         assert_eq!(v, 42.0);
         assert!(!from_text(p, FX_MIX, c"0.5".as_ptr(), null_mut()));
-        let bad_utf8: [c_char; 3] = [-1, -2, 0];
-        assert!(!from_text(p, FX_MIX, bad_utf8.as_ptr(), &mut v));
+        assert!(!from_text(p, FX_MIX, c"\xff\xfe".as_ptr(), &mut v)); // not UTF-8
         assert_eq!(v, 42.0);
         assert!(!from_text(p, 9999, c"0.5".as_ptr(), &mut v));
         assert!(!from_text(p, FX_MIX, c"".as_ptr(), &mut v));

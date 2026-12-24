@@ -25,6 +25,7 @@ impl App {
         let Some(ui) = self.ui() else { return };
         self.close_piano();
         self.close_menu();
+        self.close_tempo();
         self.bar_at = None;
         self.show_bar();
         self.switcher = Some(Switcher::open(&ui, crate::windows::app_of(self.screen)));

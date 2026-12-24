@@ -305,7 +305,7 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
     r.page(Id::Repositories);
     r.page(Id::Keys);
     r.page(Id::About);
-    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "controllers.inputs", "transport.get", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
+    assert_eq!(r.e.methods(), ["audio.devices", "capture.buffer", "controllers.inputs", "transport.get", "settings.keepTempo", "packages.repositories", "keys.list", "packages.preinstalled", "system.reset"]);
     assert!(r.delayed.is_empty(), "nothing is asked again: {:?}", r.delayed);
     r.e.calls.clear();
     r.page(Id::Audio);
@@ -320,15 +320,15 @@ fn a_page_asks_when_shown_and_nothing_at_rest() {
 #[test]
 fn a_busy_engine_is_asked_again() {
     let mut r = Rig::desktop("busy");
-    r.e.busy = 2;
+    r.e.busy = 3;
     r.page(Id::Controllers);
-    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get"], "refused as busy");
-    assert_eq!(r.delayed, [("controllers.inputs".to_string(), Duration::from_millis(300)), ("transport.get".to_string(), Duration::from_millis(300))]);
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get", "settings.keepTempo"], "refused as busy");
+    assert_eq!(r.delayed, [("controllers.inputs".to_string(), Duration::from_millis(300)), ("transport.get".to_string(), Duration::from_millis(300)), ("settings.keepTempo".to_string(), Duration::from_millis(300))]);
     r.act(Action::Move { pane: None, by: 1 }); // the screen is alive
     assert!(rows(r.ui()).iter().any(|x| x.cursor));
     r.later_all();
-    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get", "controllers.inputs", "transport.get"], "refused twice, then answered");
-    assert_eq!(labels(r.ui()), ["MIDI inputs"]);
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get", "settings.keepTempo", "controllers.inputs", "transport.get", "settings.keepTempo"], "refused twice, then answered");
+    assert_eq!(labels(r.ui()), ["MIDI inputs", "Keep the tempo"]);
     assert_eq!(value_of(r.ui(), "MIDI inputs"), "No MIDI input is connected");
 }
 
@@ -613,7 +613,7 @@ fn controllers() -> Fake {
 fn each_port_has_its_profile_and_an_ignore_switch() {
     let mut r = Rig::new("ctl", None, controllers());
     r.page(Id::Controllers);
-    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Wooden Keys", "Ignore this port", "Mixer Surface", "Ignore this port"]);
+    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Wooden Keys", "Ignore this port", "Mixer Surface", "Ignore this port", "Keep the tempo"]);
     assert_eq!(value_of(r.ui(), "Pad Controller"), "Automatic (Pad Box) ›");
     assert_eq!(value_of(r.ui(), "Wooden Keys"), "Automatic ›");
     assert_eq!(rows(r.ui())[3].value, "Off");
@@ -623,7 +623,7 @@ fn each_port_has_its_profile_and_an_ignore_switch() {
     assert_eq!(info(r.ui()), [vec!["Wooden Keys".to_string()], wrapped("No controller profile fits it: it plays notes as any MIDI input does.")].concat());
     r.act(Action::Move { pane: None, by: 2 });
     assert_eq!(info(r.ui()), [vec!["Mixer Surface".to_string()], wrapped("Read as Mackie Control by Mixer Surface.")].concat());
-    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get"]);
+    assert_eq!(r.e.methods(), ["controllers.inputs", "transport.get", "settings.keepTempo"]);
 }
 
 // A profile is chosen from Automatic, None, each that fits and Each of these where several do; each is one request, kept
@@ -717,6 +717,31 @@ fn the_ports_are_listed_again_when_the_status_says_so() {
     assert_eq!(r.e.methods().len(), after + 1);
 }
 
+// Keep the tempo is the page's last row whatever is connected (#471): read as the page opens, turned by a press, shown as the
+// engine answers, and a refusal said beside it.
+#[test]
+fn keep_the_tempo_is_turned_on_the_last_row() {
+    for ports in [true, false] {
+        let mut r = if ports { Rig::new("keep-tempo", None, controllers()) } else { Rig::desktop("keep-tempo-none") };
+        r.e.keep_tempo = ports; // as it was left
+        r.page(Id::Controllers);
+        let on = |r: &Rig| value_of(r.ui(), "Keep the tempo");
+        assert_eq!(on(&r), if ports { "On" } else { "Off" });
+        assert_eq!(labels(r.ui()).last().unwrap(), "Keep the tempo");
+        r.press_row("Keep the tempo");
+        assert_eq!((r.e.keep_tempo, on(&r).as_str()), (!ports, if ports { "Off" } else { "On" }));
+        r.e.fail = vec![("settings.keepTempo".into(), "the file cannot be written".into())];
+        r.press_row("Keep the tempo");
+        assert_eq!(on(&r), if ports { "Off" } else { "On" }, "refused: as it was");
+        r.act(Action::Move { pane: None, by: 100 });
+        assert_eq!(r.danger_lines(), ["the file cannot be written"]);
+        r.e.fail.clear();
+        r.press_row("Keep the tempo");
+        assert!(r.danger_lines().is_empty());
+        assert_eq!(r.e.keep_tempo, ports);
+    }
+}
+
 // A Clock out switch per MIDI output, after the inputs: it shows the engine's clock outputs, and a press is one
 // `transport.set` putting that output in (or out of) the clock's set (RFC 0012). The engine sends clock, Start and
 // Stop together to every output it names.
@@ -733,7 +758,7 @@ fn a_clock_out_switch_turns_an_output_in_the_clocks_set() {
     let mut r = Rig::new("ctl-clock", None, e);
     r.page(Id::Controllers);
     r.status(); // the outputs come in a status, as the engine pushes them
-    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Clock out: Volca Drum", "Clock out: Controller"]);
+    assert_eq!(labels(r.ui()), ["Pad Controller", "Ignore this port", "Clock out: Volca Drum", "Clock out: Controller", "Keep the tempo"]);
     assert_eq!(value_of(r.ui(), "Clock out: Volca Drum"), "On", "the engine's clock output");
     assert_eq!(value_of(r.ui(), "Clock out: Controller"), "Off");
     r.act(Action::Move { pane: None, by: 1 }); // the first move shows the list

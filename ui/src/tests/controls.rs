@@ -474,7 +474,7 @@ fn the_target_menu_lists_what_a_control_can_drive_and_adds_it() {
     answer(&mut c);
     assert_eq!(s.ui.global::<ControlsState>().get_message().as_str(), "");
     let mut m = menu_of(&mut c, &s);
-    assert_eq!(m.labels().iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Plugin parameter", "Part level", "Part mute", "Part send", "Another control", "Morph between scenes"]);
+    assert_eq!(m.labels().iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["Plugin parameter", "Part level", "Part mute", "Part send", "Another control", "Morph between scenes", "Tempo"]);
     choose(&mut m, &mut c, &["Plugin parameter", "Rhodes", "Mode"]);
     let sent = edits(&mut c);
     assert_eq!(sent.len(), 1);
@@ -515,6 +515,58 @@ fn the_target_menu_lists_what_a_control_can_drive_and_adds_it() {
     let mut m = menu_of(&mut c, &s);
     choose(&mut m, &mut c, &["Morph between scenes", "Chorus →", "Verse"]);
     assert_eq!(edits(&mut c)[0].1["targets"][2], target("morph", json!({"from": 2, "to": 1})));
+}
+
+// A control drives the tempo (#471): its range is said in BPM, starts at what most music is played in and steps by a BPM;
+// Now takes the tempo playing; it has no Relative, and an edit of another target sends it back as it was.
+#[test]
+fn a_control_drives_the_tempo_over_a_range_in_bpm() {
+    let mut s = Screen::sized(1280, 900);
+    let mut g = graph();
+    let place = |bpm: f64| (bpm - 1.) / 999.;
+    let mut c = controls_screen(&mut s, &g);
+    answer(&mut c);
+    c.act(Action::End(-1));
+    mv(&mut c, Some(0), 2);
+    c.act(Action::Confirm(None));
+    answer(&mut c);
+    let mut m = menu_of(&mut c, &s);
+    choose(&mut m, &mut c, &["Tempo"]);
+    let sent = edits(&mut c)[0].1["targets"][2].clone();
+    assert_eq!(sent, target("tempo", json!({"start": place(60.), "end": place(180.)})));
+    g["controls"] = json!([{"id": 1, "name": "Speed", "value": 0.0, "targets": [sent, read_target("partLevel", json!({"part": 11}))]}]);
+    c.graph(&g);
+    assert_eq!(rows(&s.ui)[1].1, "Tempo, 60.0 to 180.0 BPM");
+    // The dial on its start: a BPM a step; a finger lands on a whole one.
+    let last = |c: &mut Controls| edits(c).last().unwrap().1["targets"][0].clone();
+    c.act(Action::End(-1));
+    c.act(Action::Arrow { dx: 0, dy: 1 });
+    c.act(Action::Confirm(None));
+    mv(&mut c, None, 5);
+    assert_eq!(last(&mut c)["start"], json!(place(65.)));
+    assert_eq!(rows(&s.ui)[1].1, "Tempo, 65.0 to 180.0 BPM");
+    c.act(Action::Confirm(None));
+    c.range(1, true, 0.2);
+    assert_eq!(last(&mut c)["end"], json!(place(201.)));
+    // Now: the tempo playing, once it is known.
+    c.tempo = Some(97.25);
+    c.act(Action::End(-1)); // the finger dropped the cursor
+    c.act(Action::Arrow { dx: 0, dy: 1 });
+    for _ in 0..8 {
+        if cursor(&s.ui).unwrap().1 == 4 {
+            break;
+        }
+        c.act(Action::Arrow { dx: 1, dy: 0 });
+    }
+    c.act(Action::Confirm(None));
+    let mut m = menu_of(&mut c, &s);
+    choose(&mut m, &mut c, &["End = now"]);
+    assert_eq!(last(&mut c)["end"], json!(place(97.25)));
+    c.act(Action::Arrow { dx: -1, dy: 0 });
+    assert_eq!(cursor(&s.ui).unwrap().1, 3, "Relative");
+    c.act(Action::Confirm(None));
+    assert!(edits(&mut c).is_empty());
+    assert!(s.ui.global::<ControlsState>().get_message().contains("no Relative"));
 }
 
 // By scene: the table of every mapping against every scene, ticked where it works; a tick toggles it; the
@@ -706,7 +758,7 @@ fn controls_open_from_the_parts_list_and_a_menu_choice_reaches_the_engine() {
     assert!(ui.global::<MenuState>().get_open(), "the menu is over the page");
     f.screen.frame();
     assert_eq!(ui.global::<MenuState>().get_title().as_str(), "Target of Brightness");
-    assert_eq!(ui.global::<MenuState>().get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>(), ["Plugin parameter", "Part level", "Part mute", "Part send", "Another control", "Morph between scenes"]);
+    assert_eq!(ui.global::<MenuState>().get_rows().iter().map(|r| r.label.to_string()).collect::<Vec<_>>(), ["Plugin parameter", "Part level", "Part mute", "Part send", "Another control", "Morph between scenes", "Tempo"]);
     // The keys go to the menu: down to Part level, in, down to the second part, choose.
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));

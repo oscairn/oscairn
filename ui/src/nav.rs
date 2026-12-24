@@ -63,10 +63,11 @@ pub fn from_key(text: &str) -> Option<Action> {
 /// The panel's navigation as the engine counts it (`controllers.get`'s `navigation`): totals since
 /// the engine started, by key (`move`, `move:N`, `step`, `confirm[:N]`, `cancel[:N]`, `apps`, `bank`, `number:N`).
 /// The first read sets the baseline; each later one gives the actions since the last, and apart the steps (DEC and INC),
-/// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, and the numbered buttons, for
-/// `take_recalls`.
+/// for `take_steps`, the presses of a button that opens the app switcher, for `take_apps`, the numbered buttons, for
+/// `take_recalls`, TEMPO's (`tempo`, and `tempoAt`, when the last was), for `take_tempo`, and SHIFT with WRITE (`reload`),
+/// for `take_reload`.
 #[derive(Default)]
-pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>);
+pub struct Totals(Option<HashMap<String, i64>>, i32, bool, Vec<Recall>, Option<(i64, f64)>, bool);
 
 /// The device's buttons that call up a Performance (#21): BANK, and a numbered button from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -91,6 +92,8 @@ impl Totals {
                 "move" => actions.push(Action::Move { pane, by: delta.clamp(-1000, 1000) as i32 }),
                 "step" => self.1 = (i64::from(self.1) + delta).clamp(-1000, 1000) as i32,
                 "apps" if delta > 0 => self.2 ^= delta % 2 == 1, // each press opens it or puts it away
+                "tempo" if delta > 0 => self.4 = Some((delta, navigation["tempoAt"].as_f64().unwrap_or(0.))),
+                "reload" if delta > 0 => self.5 = true,
                 // A count gone back (an engine started again) is nothing to press.
                 "confirm" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Confirm(pane))),
                 "cancel" if delta > 0 => actions.extend((0..delta.min(4)).map(|_| Action::Cancel(pane))),
@@ -124,6 +127,17 @@ impl Totals {
     pub fn take_recalls(&mut self) -> Vec<Recall> {
         self.3.sort();
         std::mem::take(&mut self.3)
+    }
+
+    /// The presses of the panel's TEMPO button read since the last time, and when the last was on the engine's clock in
+    /// milliseconds, taken.
+    pub fn take_tempo(&mut self) -> Option<(i64, f64)> {
+        self.4.take()
+    }
+
+    /// The panel asked for the Performance to be loaded fresh since the last time, taken.
+    pub fn take_reload(&mut self) -> bool {
+        std::mem::take(&mut self.5)
     }
 
     /// A new connection's first read is a baseline again (the engine may have started again).

@@ -157,7 +157,7 @@ the screens' .slint for one). The bar's left side is Home, Back, the open apps (
 Performance's name and scene in a field on Play, where a tap is Save As New; "Keys", "Keys › Insert effects › Chorus",
 "Parts › Mixer" below it), shortened from the left (`… › `), then its last part shrunk to 70% of the type, then cut. Then
 the screen's own actions (the parameter pages' Search, Routing's "+ Plugin", "Parts collapsed" and "Meters", the Mixer's
-strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions. A narrow bar
+strip and send pagers), then Undo, Redo, Save and the rest, then the recording mark, the tempo and the meters. "Reload fresh" (`performance.reload`; asked about first when `performance.info` says there are unsaved edits, the loading chip while it runs, the engine's refusal said as a notice) is menu-only: never a button, it is in "More", which a wide bar shows as a button after its actions; on a panel SHIFT with WRITE (`navigation`'s `reload`) does the same from any screen, unless a question is open. A narrow bar
 folds all the actions to icons and then into one "More" before it cuts anything; Back and the recording mark stay. "More" is
 an icon button (the three dots, `ellipsis-vertical.svg`, labeled "More" for accessibility) at the right end of the action
 area, directly left of the meters, in the cursor's same order (after the title); the room it gives up goes to the title.
@@ -172,7 +172,8 @@ for its content.
 
 From the left: Home (not on Home itself), Back (the same), the open apps' icon, where the musician is, the open Performance and its
 scene (`performance.info`, `graph.get`, asked again on each `graph.changed`), the tempo
-(`transport.get`) and the resource section. Everything right of the Performance has a fixed
+(`transport.get`; a tap on it, or a press where the bar's cursor has its last stop, opens [the tempo popup](#the-tempo-popup))
+and the resource section. Everything right of the Performance has a fixed
 width, so a changing figure never moves anything.
 
 A narrow bar gives up, in this order, only as much as it must (`slint/topbar.slint`: the widths of the items are
@@ -479,8 +480,8 @@ opened from); Edit, the last action of the top bar, opens the Parts list (below)
   ui/REAL-ENGINE.md). A note shorter than a status interval (a quarter of a second) that is in no `status` is not
   metered until the next wake; an engine push of the levels would remove that. No new engine request.
 - **In Play now** (ui/PERFORMANCE-APP.md): the "+ Scene" tile (`scenes.add`) and, from the top bar's
-  Scene action, the Scene screen (`scene.rs`: store, rename, the scope's six kinds, glide, curve and
-  launch); the master as the last stop of the right pane, a press then the dial moving its fader; the
+  Scene action, the Scene screen (`scene.rs`: store, rename, the scope's six kinds, glide, curve,
+  launch and its tempo); the master as the last stop of the right pane, a press then the dial moving its fader; the
   "No MIDI device" line with its two links (the keyboard, Dismiss, kept in the JUCE app's
   `keyboard.txt`), shown where the profile offers the on-screen keyboard; a take recording, in the
   top bar only (the JUCE Launcher draws it once over every app).
@@ -841,6 +842,27 @@ is a short form, a [sub window](design-language.md#sub-windows); the on-screen k
 - **Missing from the engine:** nothing found that the JUCE page uses in process and has no
   request: every setting above has one. (The sound picker and plugin insertion go through the
   JUCE app's own scanner and library views, not tried here.)
+
+## The tempo popup
+
+`tempo.rs`, `shell/tempo_glue.rs`, `slint/tempo.slint` (#471): a [sub window](design-language.md#sub-windows) over any
+screen, opened from the bar's tempo or by the panel's TEMPO button, whose first press is also the first tap. Its rows:
+
+- **BPM**: the tempo that plays or, while it glides, the one it goes to, with "Now 97.3" beside it; "Following MIDI clock"
+  when a clock leads. - and + and the dial move it by 1, the screen's last knob by a tenth.
+- **Tap** and **Type**: a press of Tap or TEMPO is a tap. The tempo is the time over the beats of the last eight, to a tenth;
+  a pause of over two seconds starts again. TEMPO's presses are timed by the engine's clock (`navigation`'s `tempoAt`), so a
+  slow frame does not move the tempo. Type opens the text entry on its numbers.
+- **Change over** and **Curve**: at once, seconds or beats, on the curve `transport.set`'s `ramp` takes. Kept in
+  `tempo-change.txt` in the configuration folder, and what a scene's own tempo starts with.
+
+One `transport.set` is out at a time and the newest tempo asked meanwhile follows it; a refusal is said in the engine's words.
+A scene sets a tempo of its own in its setup (below Launch: "Sets the tempo", "Tempo", "Tempo changes over", "Tempo curve";
+`scenes.tempo`), a control has "Tempo" among its targets, and Settings, MIDI controllers, has "Keep the tempo" (`settings.keepTempo`).
+Tests: `src/tests/tempo.rs`.
+
+While a window is over the screen (this one, a menu, a question, the text entry, the open apps) the engine is told that lists
+show (`controllers.view` `lists`), so the panel's navigating knobs move in the window even over Play and a plugin's page.
 
 ## The bar of what the screen's knobs do
 

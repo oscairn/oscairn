@@ -175,6 +175,19 @@ pub fn keep_routing_collapsed(collapsed: bool) {
     }
 }
 
+/// How the tempo popup changes the tempo (#471), in tempo-change.txt: also what a scene's tempo starts with.
+pub fn tempo_change() -> crate::tempo::Change {
+    crate::tempo::Change::read(&read("tempo-change.txt").unwrap_or_default())
+}
+
+/// Keeps it; one that cannot be written holds while the popup is open.
+pub fn keep_tempo_change(change: crate::tempo::Change) {
+    let Some(dir) = config_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(dir.join("tempo-change.txt"), change.text());
+    }
+}
+
 /// Whether the control popup (issue #513) shows while a physical control moves: the line of
 /// control-popup.txt, which the Settings' Start page keeps beside the theme choice; on unless it says "off".
 pub fn control_popup() -> bool {

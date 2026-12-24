@@ -1906,6 +1906,7 @@ mod shots;
 mod loading;
 mod overlays;
 mod sub_windows;
+mod tempo;
 // shortcut: POSIX only (its proxy, guard and engine helpers use Unix sockets, modes and process groups); port with the
 // Windows real-engine runs (RFC 0041). The RealEngine tests above run on Windows.
 #[cfg(unix)]

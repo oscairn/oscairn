@@ -5,7 +5,7 @@
 
 use super::bar::play_on_the_shell;
 use super::*;
-use crate::{KeyboardState, MenuState, NoticeState, SubWindows, SwitcherState};
+use crate::{KeyboardState, MenuState, NoticeState, SubWindows, SwitcherState, TempoState};
 
 /// The screens: 1280x720 at the scale 1 (large), the FANTOM-07's (medium), a small one.
 const LARGE: (usize, usize, f32) = (1280, 720, 1.0);
@@ -23,11 +23,12 @@ const TITLE: &str = "Delete Grand?";
 
 /// Each window as the shell opens it (by its kind and the title it has), and whether it is open.
 type Kind = (&'static str, &'static str, fn(), fn(&Shell) -> bool);
-fn kinds() -> [Kind; 4] {
+fn kinds() -> [Kind; 5] {
     [
         ("menu", "More", || WINDOW_UI.with(|u| u.borrow().as_ref().unwrap().global::<Bar>().invoke_more_tapped()), |ui| ui.global::<MenuState>().get_open()),
         ("question", TITLE, || shell::ask(TITLE, "It goes from the library.", &["Delete", "Cancel"]), |ui| ui.global::<NoticeState>().get_open()),
         ("text", "Rename Grand", || shell::prompt("Rename Grand", "Grand"), |ui| ui.global::<KeyboardState>().get_open()),
+        ("tempo", "Tempo", || WINDOW_UI.with(|u| u.borrow().as_ref().unwrap().global::<Bar>().invoke_tempo_tapped()), |ui| ui.global::<TempoState>().get_open()),
         ("switcher", "Open apps", || WINDOW_UI.with(|u| u.borrow().as_ref().unwrap().global::<Bar>().invoke_apps_tapped()), |ui| ui.global::<SwitcherState>().get_open()),
     ]
 }

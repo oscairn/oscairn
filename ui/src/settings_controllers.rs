@@ -22,6 +22,8 @@ pub enum Step {
     Clock,
     /// transport.set: a per-output Clock out switch.
     ClockSet,
+    /// settings.keepTempo: read, or turned.
+    Keep,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -159,6 +161,9 @@ pub struct Controllers {
     /// The port whose profile is being chosen.
     asking: Option<usize>,
     listed: bool,
+    /// Opening a Performance keeps the tempo playing in place of its own (`settings.keepTempo`, #471); None: not read.
+    keep: Option<bool>,
+    keep_error: String,
 }
 
 impl Controllers {
@@ -204,6 +209,11 @@ impl Controllers {
         c.ask(Any::Controllers(Step::ClockSet), "transport.set", json!({"clockOutputs": rules}));
     }
 
+    /// The last row, whatever is connected: Keep the tempo. With no port the row before it says so.
+    fn keep_row(&self) -> usize {
+        (self.ports.len() * 2 + self.outputs.len()).max(1)
+    }
+
     /// The outputs of a status, with each one's clock as the engine keeps it.
     fn outputs(&mut self, s: &Value) {
         self.outputs = Output::all(s, &self.clock);
@@ -244,6 +254,9 @@ impl Controllers {
                 self.busy = false;
                 self.list_error = e.message;
             }
+            (Step::Keep, Ok(r)) => self.keep = r["keep"].as_bool().or(self.keep),
+            // Refused: the switch stays as it was.
+            (Step::Keep, Err(e)) => self.keep_error = e.message,
             (Step::ClockSet, Ok(_)) => {
                 self.busy = false;
             }
@@ -261,6 +274,7 @@ impl Page for Controllers {
         self.refused = None;
         self.list(c);
         self.clock(c);
+        c.ask(Any::Controllers(Step::Keep), "settings.keepTempo", json!({}));
         // The status does not repeat: the outputs it named before the page opened are read from the last one.
         let status = c.status.clone();
         self.outputs(&status);
@@ -271,8 +285,10 @@ impl Page for Controllers {
     }
 
     fn rows(&self) -> Vec<SettingData> {
+        let keep = switch("Keep the tempo", self.keep == Some(true));
+        let keep = if self.keep.is_none() { faint(keep) } else { keep };
         if self.ports.is_empty() && self.outputs.is_empty() {
-            return vec![SettingData { label: "MIDI inputs".into(), value: if self.listed { "No MIDI input is connected" } else { "Reading..." }.into(), kind: 4, ..Default::default() }];
+            return vec![SettingData { label: "MIDI inputs".into(), value: if self.listed { "No MIDI input is connected" } else { "Reading..." }.into(), kind: 4, ..Default::default() }, keep];
         }
         let mut out: Vec<SettingData> = self
             .ports
@@ -290,11 +306,21 @@ impl Page for Controllers {
             let row = switch(format!("Clock out: {}", o.name), o.clock);
             if self.busy { faint(row) } else { row }
         }));
+        out.push(keep);
         out
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
         let mut lines = vec![];
+        if at == Some(self.keep_row()) {
+            lines.push(head("Keep the tempo"));
+            lines.extend(said("On, opening another Performance keeps the tempo that plays. Off, each Performance starts at its own tempo."));
+            if !self.keep_error.is_empty() {
+                lines.push(head("Refused"));
+                lines.extend(failed(&self.keep_error));
+            }
+            return lines;
+        }
         if !self.list_error.is_empty() {
             lines.push(head("The inputs could not be read"));
             lines.extend(failed(&self.list_error));
@@ -319,6 +345,13 @@ impl Page for Controllers {
     }
 
     fn press(&mut self, at: usize, c: &mut Ctx) {
+        if at == self.keep_row() {
+            if let Some(on) = self.keep {
+                self.keep_error.clear();
+                c.ask(Any::Controllers(Step::Keep), "settings.keepTempo", json!({"keep": !on}));
+            }
+            return;
+        }
         if let Some(i) = self.out_at(at) {
             return self.toggle_clock(i, c);
         }

@@ -45,6 +45,7 @@ mod palette;
 mod params;
 mod plugin_layout;
 mod tabs;
+mod tempo;
 mod piano;
 mod part;
 mod places;

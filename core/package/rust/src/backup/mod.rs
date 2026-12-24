@@ -92,7 +92,7 @@ const MAX_SETTING: u64 = 4 << 20;
 
 /// Settings in the data folder, and in the configuration folder (the same folder on macOS and Windows).
 const DATA_SETTINGS: [&str; 7] = ["audio.json", "capture-buffer", "controllers.json", "keep-tempo", "measurements.json", "scene-select", "take-number"];
-const CONFIG_SETTINGS: [&str; 13] = [
+const CONFIG_SETTINGS: [&str; 14] = [
     "appearance.txt",
     "apps.json",
     "capture",
@@ -104,6 +104,7 @@ const CONFIG_SETTINGS: [&str; 13] = [
     "routing-view.txt",
     "start.txt",
     "tab-placement.txt",
+    "tempo-change.txt",
     "top-bar.json",
     "windows.json",
 ];

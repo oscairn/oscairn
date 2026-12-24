@@ -394,6 +394,42 @@ pub(crate) fn replace_folder(fresh: &Path, folder: &Path, old: &Path) -> Result<
     Ok(())
 }
 
+/// `fresh` in the place of the installed `target`, if there is one: `replace_folder`, with the old one aside as `.NAME.old`.
+pub(crate) fn install_folder(fresh: &Path, target: &Path) -> Result<(), String> {
+    let old = target.with_file_name(format!(".{}.old", target.file_name().unwrap_or_default().to_string_lossy()));
+    if target.is_dir() {
+        let _ = std::fs::remove_dir_all(&old);
+        return replace_folder(fresh, target, &old);
+    }
+    sync_tree(fresh);
+    std::fs::rename(fresh, target).map_err(|e| rename_error(fresh, target, &e))?;
+    sync_path(target.parent().unwrap_or(Path::new("")));
+    Ok(())
+}
+
+/// What an install that a crash or a power cut ended left set aside (`.NAME.old`), at the engine's start: a plugin build goes
+/// back where none took its place, an asset library's version where the library has no other, and goes for good otherwise.
+pub(crate) fn settle_installs() {
+    let Ok(home) = data_home() else { return };
+    let settle = |folder: &Path, one: bool| {
+        let has_one = |folder: &Path| entries(folder).iter().any(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
+        for old in entries(folder) {
+            let leaf = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(name) = leaf.strip_prefix('.').and_then(|n| n.strip_suffix(".old")).filter(|n| !n.is_empty()) else { continue };
+            let target = folder.join(name);
+            if exists(&target) || (one && has_one(folder)) {
+                let _ = std::fs::remove_dir_all(&old);
+            } else {
+                let _ = std::fs::rename(&old, &target);
+            }
+        }
+    };
+    for format in ["clap", "lv2"] {
+        entries(&home.join("Plugins").join(format)).iter().for_each(|version| settle(version, false));
+    }
+    entries(&home.join("AssetLibraries")).iter().for_each(|library| settle(library, true));
+}
+
 fn write_durably(file: &Path, text: &str) -> Result<(), String> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temporary = file.parent().unwrap_or(Path::new("")).join(format!(".{name}.tmp"));

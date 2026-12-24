@@ -1600,6 +1600,44 @@ mod tests {
         Ok(())
     }
 
+    // An install cut off at any moment leaves the old or the new (#862): one that cannot take the old one's place leaves it
+    // as it was, and what a cut left aside is put back at the next start unless the new one is in its place.
+    #[test]
+    fn a_cut_install_leaves_the_old_or_the_new() -> Result<(), String> {
+        let home = std::env::temp_dir().join(format!("oscairn-cut-install-{}", std::process::id()));
+        fv::remove_all(&home);
+        let put = |at: &str, what: &str| std::fs::create_dir_all(home.join(at)).and_then(|()| std::fs::write(home.join(at).join("file"), what)).map_err(|e| e.to_string());
+        let holds = |at: &str| std::fs::read_to_string(home.join(at).join("file")).ok();
+        let (old, new) = (Some("old".to_owned()), Some("new".to_owned()));
+
+        put("Plugins/clap/p@1/linux", "old")?;
+        let target = home.join("Plugins/clap/p@1/linux");
+        assert!(fv::install_folder(&home.join("missing"), &target).is_err());
+        assert_eq!(holds("Plugins/clap/p@1/linux"), old);
+        put("Plugins/clap/p@1/.linux.partial", "new")?;
+        fv::install_folder(&home.join("Plugins/clap/p@1/.linux.partial"), &target)?;
+        assert_eq!((holds("Plugins/clap/p@1/linux"), holds("Plugins/clap/p@1/.linux.old")), (new.clone(), None));
+
+        // Cut with the old one aside: before the new one has its place, and after.
+        put("Plugins/lv2/p@1/.linux.old", "old")?;
+        put("Plugins/clap/p@1/.linux.old", "old")?;
+        put("AssetLibraries/a/.1.0.old", "old")?;
+        put("AssetLibraries/a/.1.1.partial", "new")?;
+        put("AssetLibraries/b/.1.0.old", "old")?;
+        put("AssetLibraries/b/1.1", "new")?;
+        crate::files::TEST_DATA_HOME.set(Some(home.clone()));
+        let started = Session::new(48_000.0, 512).map(drop);
+        crate::files::TEST_DATA_HOME.set(None);
+        started?;
+        assert_eq!((holds("Plugins/lv2/p@1/linux"), holds("Plugins/clap/p@1/linux")), (old.clone(), new.clone()));
+        assert_eq!((holds("AssetLibraries/a/1.0"), holds("AssetLibraries/b/1.0"), holds("AssetLibraries/b/1.1")), (old, None, new));
+        for gone in ["Plugins/clap/p@1/.linux.old", "AssetLibraries/a/.1.0.old", "AssetLibraries/b/.1.0.old"] {
+            assert!(!home.join(gone).exists(), "{gone}");
+        }
+        fv::remove_all(&home);
+        Ok(())
+    }
+
     #[test]
     fn remove_unused_refuses_a_running_version_job() -> Result<(), String> {
         let _home = TempHome::new()?;

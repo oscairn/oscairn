@@ -630,11 +630,7 @@ pub(super) fn store_build(b: &StoreBuild<'_>) -> Result<(), String> {
         let est = format!("{{\"cpu\":{},\"memory\":{}}}\n", format_estimate_cpu(b.cpu), b.memory);
         write_atomically(&partial.join("estimate.json"), &est)?;
     }
-    let target = folder.join(b.for_platform);
-    let _ = fs::remove_dir_all(&target);
-    fs::rename(&partial, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-    crate::files::versions::sync_path(&folder);
-    Ok(())
+    crate::files::versions::install_folder(&partial, &folder.join(b.for_platform))
 }
 
 fn stored_signed_by(format: &str, id: &str, version: &str, public_key: &str) -> bool {
@@ -1217,7 +1213,6 @@ fn install_asset_library(id: &str, version: &str, files: &[(String, String)], sr
         }
         if fs::hard_link(&kept, &to).is_err() {
             fs::copy(&kept, &to).map_err(|e| format!("{}: {e}", to.display()))?; // another file system: a copy, as read-only
-            crate::files::versions::sync_path(&to);
         }
     }
     let mut old = Vec::new();
@@ -1229,18 +1224,26 @@ fn install_asset_library(id: &str, version: &str, files: &[(String, String)], sr
             }
         }
     }
+    crate::files::versions::sync_tree(&partial);
+    // The old one waits aside until the new one is in its place: a cut between leaves it for `settle_installs`.
     let mut going = Vec::new();
     for o in old {
         if let Some(name) = o.file_name().map(|n| n.to_string_lossy().into_owned()) {
-            let g = folder.join(format!(".{name}.going"));
+            let g = folder.join(format!(".{name}.old"));
             let _ = fs::remove_dir_all(&g);
             if fs::rename(&o, &g).is_ok() {
-                going.push(g);
+                going.push((o, g));
             }
         }
     }
-    fs::rename(&partial, folder.join(version)).map_err(|e| format!("{}: {e}", folder.display()))?;
-    for g in going {
+    if let Err(e) = fs::rename(&partial, folder.join(version)) {
+        for (o, g) in going {
+            let _ = fs::rename(g, o);
+        }
+        return Err(format!("{}: {e}", folder.display()));
+    }
+    crate::files::versions::sync_path(&folder);
+    for (_, g) in going {
         let _ = fs::remove_dir_all(g);
     }
     let mut dep = dependency;

@@ -228,12 +228,7 @@ fn store_build(
         sig_name.push(".sig");
         signing::write_signatures(&partial.join(sig_name), signatures)?;
     }
-    crate::files::versions::sync_tree(&partial);
-    let target = folder.join(for_platform);
-    let _ = fs::remove_dir_all(&target);
-    fs::rename(&partial, &target).map_err(|e| e.to_string())?;
-    crate::files::versions::sync_path(&folder);
-    Ok(())
+    crate::files::versions::install_folder(&partial, &folder.join(for_platform))
 }
 
 fn check_no_symlinks(root: &Path) -> Result<(), String> {

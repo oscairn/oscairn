@@ -1091,6 +1091,7 @@ impl Session {
         session.baseline = Some(Arc::new(session.model()));
         session.set_assets(None); // the list's items, with no store until the host lends one
         session.recover_version_moves();
+        crate::files::versions::settle_installs();
         Ok(session)
     }
 

@@ -3,9 +3,9 @@
 //! it, at blocks longer than the core's. The Performance is the Step Sequencer playing the Basic Synth on each fourth
 //! beat, so where its note is heard says what beat the plugins were given at which frame. Then, on the Basic Synth into the
 //! Delay, what a DAW counts on to end notes: blocks with more events than the core takes at once, and a reset (#813). Last, a part
-//! routed to one of the 16 optional outs (#302).
+//! routed to one of the 16 optional outs (#302), and a project whose slots were learned, as the host is told of them (#298).
 //!
-//!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap
+//!   clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap
 //!   clap_transport Oscairn.clap's-binary test-fixture.lv2    LV2 plugins in a Performance (#23), in a build with them
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
@@ -14,8 +14,12 @@ use clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_control::session::{ChainPlace, PartInput};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
-use std::ffi::{c_char, c_int, c_void, CString};
+use clap_sys::{ext::{params::*, state::*}, stream::clap_istream};
+use oscairn_plugin_core::{Config, Instance, Load, MidiEvent};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 extern "C" {
@@ -55,11 +59,35 @@ unsafe extern "C" fn event(list: *const clap_input_events, i: u32) -> *const cla
 unsafe extern "C" fn refuse(_: *const clap_output_events, _: *const clap_event_header) -> bool {
     false
 }
-unsafe extern "C" fn no_extension(_: *const clap_host, _: *const c_char) -> *const c_void {
-    null()
+/// What the plugin said to its host: it asked for its main thread, and what of its parameters to read again.
+static CALLED: AtomicBool = AtomicBool::new(false);
+static RESCANNED: AtomicU32 = AtomicU32::new(0);
+unsafe extern "C" fn callback(_: *const clap_host) {
+    CALLED.store(true, SeqCst);
+}
+unsafe extern "C" fn rescan(_: *const clap_host, flags: u32) {
+    RESCANNED.fetch_or(flags, SeqCst);
+}
+static HOST_PARAMS: clap_host_params = clap_host_params { rescan: Some(rescan), clear: None, request_flush: None };
+unsafe extern "C" fn host_extension(_: *const clap_host, id: *const c_char) -> *const c_void {
+    // SAFETY: the plugin's NUL-ended ID.
+    if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS { std::ptr::from_ref(&HOST_PARAMS).cast() } else { null() }
 }
 unsafe extern "C" fn no_request(_: *const clap_host) {}
 
+/// A parameter's value, 0 of the first, at this frame.
+fn parameter(at: u32) -> clap_event_param_value {
+    clap_event_param_value {
+        header: clap_event_header { size: size_of::<clap_event_param_value>() as u32, time: at, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_PARAM_VALUE, flags: 0 },
+        param_id: 0,
+        cookie: null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value: 0.0,
+    }
+}
 /// A MIDI message at its frame.
 fn midi(at: u32, data: [u8; 3]) -> clap_event_midi {
     let header = clap_event_header { size: size_of::<clap_event_midi>() as u32, time: at, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_MIDI, flags: 0 };
@@ -153,10 +181,10 @@ fn host() -> clap_host {
         vendor: c"Oscairn".as_ptr(),
         url: c"".as_ptr(),
         version: c"1".as_ptr(),
-        get_extension: Some(no_extension),
+        get_extension: Some(host_extension),
         request_restart: Some(no_request),
         request_process: Some(no_request),
-        request_callback: Some(no_request),
+        request_callback: Some(callback),
     }
 }
 /// The factory of the module at `clap`.
@@ -220,13 +248,13 @@ fn main() {
     if let [clap, bundle] = args.as_slice() {
         return lv2(clap, bundle);
     }
-    let [clap, synth, sequencer, delay] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap, or Oscairn.clap's-binary test-fixture.lv2") };
+    let [clap, synth, sequencer, delay, edited] = args.as_slice() else { panic!("usage: clap_transport Oscairn.clap's-binary basic-synth.clap step-sequencer.clap delay.clap edited-synth.clap, or Oscairn.clap's-binary test-fixture.lv2") };
     let home = std::env::temp_dir().join(format!("oscairn-clap-transport-test-{}", std::process::id()));
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
     std::env::set_var("OSCAIRN_DATA_HOME", &home); // the library the test builds, not the user's
     std::env::set_var("OSCAIRN_BUNDLED_PLUGINS", &bundle);
-    for (from, name) in [(synth, "synth.clap"), (sequencer, "sequencer.clap"), (delay, "delay.clap")] {
+    for (from, name) in [(synth, "synth.clap"), (sequencer, "sequencer.clap"), (delay, "delay.clap"), (edited, "edited.clap")] {
         std::fs::copy(from, bundle.join(name)).unwrap();
     }
     let mut s = Session::new(48000.0, 512).unwrap();
@@ -260,6 +288,8 @@ fn main() {
     s.commit().unwrap();
     let routed_performance = s.save_performance_to_library("Routed", true).unwrap();
     drop(s);
+
+    let project = learned_project(edited, &bundle);
 
     let (host, factory) = (host(), factory(clap));
     let p = Plugin::new(factory, &host);
@@ -323,8 +353,90 @@ fn main() {
     let p = Plugin::new(factory, &host);
     outputs(&p);
     p.destroy();
+
+    std::env::remove_var("OSCAIRN_CLAP_PERFORMANCE");
+    let p = Plugin::new(factory, &host);
+    slots(&p, project);
+    p.destroy();
     std::fs::remove_dir_all(&home).unwrap();
-    println!("Oscairn.clap follows the DAW's transport, ends its notes, resets and plays its outs");
+    println!("Oscairn.clap follows the DAW's transport, ends its notes, resets, plays its outs and names its slots");
+}
+
+/// A project of the Edited Synth whose Level was learned, as the plugin's core saves it (no editor of the shell's turns
+/// learning on before #304).
+fn learned_project(edited: &str, bundle: &Path) -> Vec<u8> {
+    let mut s = Session::new(48000.0, 512).unwrap();
+    let part = s.add_part("Synth", PartInput::default(), None).unwrap();
+    let node = s.add("Lead", edited, "").unwrap();
+    s.insert_into_part(part, 0, node, ChainPlace::default()).unwrap();
+    s.commit().unwrap();
+    let performance = s.save_performance_to_library("Edited", true).unwrap();
+    drop(s);
+    let i = Instance::new(Config { bundled_plugins: bundle.into(), ..Config::default() }).unwrap();
+    i.activate(48000.0).unwrap();
+    i.pick(&performance);
+    i.learn(true);
+    let until = Instant::now() + Duration::from_secs(60);
+    let (mut left, mut right) = ([0f32; 128], [0f32; 128]);
+    while i.learned().is_empty() {
+        assert!(Instant::now() < until && i.status().load != Load::Failed, "Level is learned");
+        // SAFETY: this thread alone plays; two channels of 128 frames.
+        unsafe { i.process(&[[left.as_mut_ptr(), right.as_mut_ptr()]], 128, &[MidiEvent { frame: 0, size: 3, bytes: [0x90, 2, 127] }]) };
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    i.state().unwrap()
+}
+
+/// A project with a learned slot: the host is asked to read the parameters again, finds the slot named, and plays it.
+fn slots(p: &Plugin, project: Vec<u8>) {
+    // SAFETY: the plugin's own extensions, on this thread.
+    let (params, state) = unsafe {
+        let extension = |id: &CStr| (*p.0).get_extension.unwrap()(p.0, id.as_ptr());
+        (&*extension(CLAP_EXT_PARAMS).cast::<clap_plugin_params>(), &*extension(CLAP_EXT_STATE).cast::<clap_plugin_state>())
+    };
+    let info = |index| {
+        // SAFETY: plain data, all zeros valid, which the plugin fills.
+        unsafe {
+            let mut info: clap_param_info = std::mem::zeroed();
+            assert!(params.get_info.unwrap()(p.0, index, &mut info) && info.id == index);
+            CStr::from_ptr(info.name.as_ptr()).to_str().unwrap().to_owned()
+        }
+    };
+    assert_eq!(info(19), "Slot 20 (unassigned)");
+    unsafe extern "C" fn read(s: *const clap_istream, to: *mut c_void, size: u64) -> i64 {
+        // SAFETY: `slots`'s stream, and the plugin's buffer of `size` bytes.
+        unsafe {
+            let left = &mut *(*s).ctx.cast::<&[u8]>();
+            let (now, rest) = left.split_at(left.len().min(size as usize));
+            to.cast::<u8>().copy_from_nonoverlapping(now.as_ptr(), now.len());
+            *left = rest;
+            now.len() as i64
+        }
+    }
+    let mut left = project.as_slice();
+    let stream = clap_istream { ctx: std::ptr::from_mut(&mut left).cast(), read: Some(read) };
+    CALLED.store(false, SeqCst);
+    // SAFETY: as above.
+    assert!(unsafe { state.load.unwrap()(p.0, &stream) });
+    let until = Instant::now() + Duration::from_secs(60);
+    while !CALLED.load(SeqCst) {
+        assert!(Instant::now() < until, "the plugin asks for the main thread once the slots are there");
+        p.midi(FRAMES, &[]);
+    }
+    RESCANNED.store(0, SeqCst);
+    // SAFETY: as above; the main thread it asked for.
+    unsafe { (*p.0).on_main_thread.unwrap()(p.0) };
+    assert_eq!(RESCANNED.load(SeqCst), CLAP_PARAM_RESCAN_INFO | CLAP_PARAM_RESCAN_TEXT | CLAP_PARAM_RESCAN_VALUES);
+    assert_eq!((info(18).as_str(), info(19).as_str(), info(20).as_str()), ("Scene", "Slot 20: Lead Level", "Slot 21 (unassigned)"));
+
+    let level = |value| {
+        let e = clap_event_param_value { param_id: 19, value, ..parameter(0) };
+        p.play(FRAMES, None, &vec![std::ptr::from_ref(&e).cast()]);
+        std::thread::sleep(Duration::from_millis(100)); // a tick of the core's control thread
+        p.reset();
+        p.midi(FRAMES, &[midi(0, [0x90, 60, 100])]).iter().fold(0f32, |peak, x| peak.max(x.abs()))
+    };
+    assert!(level(1.0) > 0.01 && level(0.0) < 1e-4 && level(1.0) > 0.01, "the host's automation of the slot plays the Level");
 }
 
 /// A part routed to an optional out is heard there alone, through a block of several slices, and by no host that has no such port.
@@ -389,16 +501,7 @@ fn notes(p: &Plugin) {
     assert!(from == alone && from.is_some_and(|at| at >= 3000), "after a thousand events the note begins at {alone:?}, not {from:?}");
 
     // What is no MIDI in the block is not lost behind it either.
-    let value = clap_event_param_value {
-        header: clap_event_header { size: size_of::<clap_event_param_value>() as u32, time: 20, space_id: CLAP_CORE_EVENT_SPACE_ID, type_: CLAP_EVENT_PARAM_VALUE, flags: 0 },
-        param_id: 2,
-        cookie: null_mut(),
-        note_id: -1,
-        port_index: -1,
-        channel: -1,
-        key: -1,
-        value: 0.25,
-    };
+    let value = clap_event_param_value { param_id: 2, value: 0.25, ..parameter(20) };
     let mut many = headers(&events);
     many.push(std::ptr::from_ref(&value).cast());
     p.play(FRAMES, None, &many);

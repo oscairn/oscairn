@@ -8,13 +8,14 @@ mod state;
 
 use oscairn_control::files::library::LibraryQuery;
 use oscairn_control::local_transport::make_private_directory;
-use oscairn_control::session::{ControlGroup, ControlInput, ControlInputKind, SessionAudio};
+use oscairn_control::session::{ChangeKind, ControlGroup, ControlInput, ControlInputKind, SessionAudio};
 use oscairn_control::Session;
 pub use oscairn_control::transport::HostTransport;
 use oscairn_engine_core::graph::Port;
 use oscairn_engine_core::Event;
 use state::State;
 use std::cell::UnsafeCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -43,10 +44,13 @@ pub struct Config {
     /// OSCAIRN_PLUGIN_WORKER says, else in the DAW's process. Placement is process-wide: the first instance to give one
     /// sets it for every instance in the process (#303 takes this further).
     pub worker: String,
+    /// Called when the learned slots' names or values changed by themselves, so that the shell has its DAW read them again.
+    /// From the instance's control thread, so it only passes the word on.
+    pub changed: Option<Box<dyn Fn() + Send>>,
 }
 impl Default for Config {
     fn default() -> Self {
-        Config { sample_rate: 48000.0, max_frames: 512, bundled_plugins: PathBuf::new(), worker: String::new() }
+        Config { sample_rate: 48000.0, max_frames: 512, bundled_plugins: PathBuf::new(), worker: String::new(), changed: None }
     }
 }
 
@@ -84,8 +88,9 @@ pub struct Performance {
     pub name: String,
 }
 
-/// A parameter the DAW sees and automates. The list is fixed and its IDs stable, whatever Performance plays: the universal
-/// logical controls, which every Performance has (RFC 0047's first slots; learned slots follow in #298).
+/// A parameter the DAW sees and automates. The list is fixed and its IDs stable, whatever Performance plays (RFC 0047): the
+/// universal logical controls, which every Performance has, then the slots `learn` fills, whose names move
+/// (`parameter_name`).
 #[derive(Clone, Debug)]
 pub struct Parameter {
     pub id: u32,
@@ -95,6 +100,18 @@ pub struct Parameter {
     pub max: f64,
     pub default: f64,
     pub stepped: bool,
+}
+
+/// What a learned slot plays (#298): a plugin's parameter, the slot's 0 to 1 over its range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Learned {
+    /// The plugin's name in the Performance, by which it is found again.
+    pub node: String,
+    pub param: u32,
+    /// The parameter's name.
+    pub name: String,
+    /// The DAW has moved it.
+    pub automated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,11 +140,16 @@ pub struct Status {
 const KNOBS: u32 = 8;
 const SLIDERS: u32 = 8;
 const SCENE_SLOTS: u32 = 16;
-const SLOTS: usize = (KNOBS + SLIDERS + 3) as usize;
+const UNIVERSAL: usize = (KNOBS + SLIDERS + 3) as usize;
+/// The universal controls and the slots learned: the DAW's parameters, by ID.
+const SLOTS: usize = 256;
+// CLAP_PARAM_IS_STEPPED and CLAP_PARAM_IS_AUTOMATABLE
+const STEPPED: u32 = 1;
+const AUTOMATABLE: u32 = 1 << 5;
 
 struct Slots {
     parameters: Vec<Parameter>,
-    controls: Vec<String>,
+    controls: Vec<String>, // the universal ones'
 }
 static PARAMETERS: LazyLock<Slots> = LazyLock::new(|| {
     let mut s = Slots { parameters: Vec::new(), controls: Vec::new() };
@@ -142,6 +164,15 @@ static PARAMETERS: LazyLock<Slots> = LazyLock::new(|| {
     add("Pitch Wheel".into(), "Wheels", 0.5, "wheel:1".into());
     add("Mod Wheel".into(), "Wheels", 0.0, "wheel:2".into());
     add("Scene".into(), "Scenes", 0.0, String::new());
+    s.parameters.extend((UNIVERSAL..SLOTS).map(|i| Parameter {
+        id: i as u32,
+        name: format!("Slot {} (unassigned)", i + 1),
+        group: "Learned",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        stepped: false,
+    }));
     s
 });
 
@@ -182,10 +213,21 @@ struct Shared {
     values: [AtomicU64; SLOTS], // the parameters' values (f64 bits), from any thread
     moved: [AtomicBool; SLOTS], // set by set_parameter, played by the control thread
     status: Mutex<(Status, usize)>, // and the loads asked for that are not over
+    slots: Mutex<Assigned>,
+}
+/// The learned slots, each by its parameter's ID.
+#[derive(Default)]
+struct Assigned {
+    learning: bool,
+    now: BTreeMap<u32, Learned>, // of the Performance playing
+    kept: BTreeMap<String, BTreeMap<u32, Learned>>, // the others', by its ID, for when it is selected again (#299)
 }
 impl Shared {
     fn status(&self) -> MutexGuard<'_, (Status, usize)> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn slots(&self) -> MutexGuard<'_, Assigned> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
     fn loading(&self) {
         let mut s = self.status();
@@ -212,6 +254,10 @@ struct Control {
     work: PathBuf,
     folders: u32,
     unopened: Arc<[u8]>, // a restored state that did not open, given back as it came; empty: none
+    changed: Option<Box<dyn Fn() + Send>>, // Config's
+    learned: BTreeMap<u32, u32>, // the learned slots whose plugin is here, and its node
+    touched: BTreeSet<(u32, u32)>, // the parameters a plugin's editor holds, by node
+    heard: u64,          // the Session's last change followed
 }
 type Task = Box<dyn FnOnce(&mut Control) + Send>;
 
@@ -227,7 +273,7 @@ fn quietly<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
 }
 
 impl Control {
-    fn new(config: &Config, shared: Arc<Shared>) -> Result<(Control, SessionAudio), String> {
+    fn new(config: &mut Config, shared: Arc<Shared>) -> Result<(Control, SessionAudio), String> {
         let outputs = (0..OUTPUTS as u32).map(|id| Port { id, channels: 2 }).collect();
         let mut session = Session::with_layout(config.sample_rate, config.max_frames, Vec::new(), outputs)?;
         let mut policy = session.placement_policy();
@@ -243,7 +289,18 @@ impl Control {
         let audio = session.take_audio().ok_or("the session has no audio side")?;
         let work = scratch();
         make_private_directory(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
-        Ok((Control { session, shared, work, folders: 0, unopened: Arc::default() }, audio))
+        let control = Control {
+            session,
+            shared,
+            work,
+            folders: 0,
+            unopened: Arc::default(),
+            changed: config.changed.take(),
+            learned: BTreeMap::new(),
+            touched: BTreeSet::new(),
+            heard: 0,
+        };
+        Ok((control, audio))
     }
 
     /// Tasks in order, and the Session's service at each tick (5 ms, as the desktop's).
@@ -258,7 +315,7 @@ impl Control {
                     task(&mut self);
                     Ok(())
                 }),
-                Err(RecvTimeoutError::Timeout) => quietly(|| self.play().and_then(|()| self.session.service())),
+                Err(RecvTimeoutError::Timeout) => quietly(|| self.tick()),
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             if let Err(e) = done {
@@ -269,8 +326,32 @@ impl Control {
         let _ = std::fs::remove_dir_all(&self.work);
     }
 
-    /// The parameters the DAW moved since the last tick, played as their panel controls.
+    fn tick(&mut self) -> Result<(), String> {
+        self.play()?;
+        self.session.service()?;
+        self.follow();
+        Ok(())
+    }
+
+    /// The parameters the DAW moved since the last tick, played as their panel controls, and the learned ones.
     fn play(&mut self) -> Result<(), String> {
+        for (id, (moved, value)) in (0..).zip(self.shared.moved.iter().zip(&self.shared.values)).skip(UNIVERSAL) {
+            if !moved.swap(false, AcqRel) {
+                continue;
+            }
+            let Some(&node) = self.learned.get(&id) else { continue };
+            let mut slots = self.shared.slots();
+            let Some(slot) = slots.now.get_mut(&id) else { continue };
+            // One that is not there now, as a plugin not installed, plays nothing.
+            let (Ok(p), Ok(now)) = (self.session.find_parameter(node, slot.param), self.session.parameter(node, slot.param)) else { continue };
+            let to = p.minimum + f64::from_bits(value.load(Relaxed)) * (p.maximum - p.minimum);
+            let to = if p.flags & STEPPED != 0 { to.round() } else { to };
+            slot.automated |= to != now;
+            // As the panel's controls: played, not an edit to undo.
+            if let Ok((false, _)) = self.session.apply_parameter(node, slot.param, to) {
+                moved.store(true, Release); // its queue is full: at the next tick
+            }
+        }
         for ((moved, value), control) in self.shared.moved.iter().zip(&self.shared.values).zip(&PARAMETERS.controls) {
             if !moved.swap(false, AcqRel) {
                 continue;
@@ -285,8 +366,106 @@ impl Control {
         Ok(())
     }
 
-    /// A load, and what it found missing. Whether it opened.
-    fn load(&mut self, performance: Performance, open: impl FnOnce(&mut Session) -> Result<(), String>) -> bool {
+    /// What the plugins' editors move: a control taken hold of takes the next free slot while learning, and a slot follows
+    /// its control, so that the DAW shows it.
+    // shortcut: an editor that reports no gestures (CLAP asks for them) is not learned from; a value alone may be a preset's or
+    // the plugin's own doing.
+    fn follow(&mut self) {
+        if self.session.change_sequence() == self.heard {
+            return;
+        }
+        let changes = self.session.changes_after(self.heard);
+        self.heard = changes.latest;
+        let mut news = false;
+        for c in changes.events.iter().filter(|c| c.plugin) {
+            let at = (c.node, c.param);
+            match c.kind {
+                ChangeKind::GestureBegin => {
+                    self.touched.insert(at);
+                    news |= self.assign(c.node, c.param);
+                }
+                ChangeKind::GestureEnd => _ = self.touched.remove(&at),
+                ChangeKind::Value if self.touched.contains(&at) => news |= self.show(c.node, c.param, c.value),
+                _ => {}
+            }
+        }
+        if news {
+            self.tell();
+        }
+    }
+    fn tell(&self) {
+        if let Some(changed) = &self.changed {
+            changed();
+        }
+    }
+    /// While learning, a parameter with no slot takes the next one free in every Performance, so that no lane of another's
+    /// plays it; when all are taken, the next free in this one.
+    fn assign(&mut self, node: u32, param: u32) -> bool {
+        let (Ok(p), Some(name)) = (self.session.find_parameter(node, param), self.session.node_name(node)) else { return false };
+        let mut slots = self.shared.slots();
+        if !slots.learning || p.flags & AUTOMATABLE == 0 || self.learned.iter().any(|(id, n)| *n == node && slots.now.get(id).is_some_and(|l| l.param == param)) {
+            return false;
+        }
+        let free = |id: &u32| !slots.now.contains_key(id);
+        let mut ids = UNIVERSAL as u32..SLOTS as u32;
+        let Some(id) = ids.clone().find(|id| free(id) && slots.kept.values().all(|k| !k.contains_key(id))).or_else(|| ids.find(free)) else { return false };
+        slots.now.insert(id, Learned { node: name.to_owned(), param, name: p.name.to_string_lossy().into_owned(), automated: false });
+        drop(slots);
+        self.learned.insert(id, node);
+        if let Ok(value) = self.session.parameter(node, param) {
+            self.show(node, param, value);
+        }
+        true
+    }
+    /// The parameter's value as its slot's; whether it has one.
+    fn show(&self, node: u32, param: u32, value: f64) -> bool {
+        let slots = self.shared.slots();
+        let Some(&id) = self.learned.iter().find(|(id, n)| **n == node && slots.now.get(id).is_some_and(|l| l.param == param)).map(|(id, _)| id) else { return false };
+        let (Ok(p), Some(to)) = (self.session.find_parameter(node, param), self.shared.values.get(id as usize)) else { return false };
+        let range = p.maximum - p.minimum;
+        to.store(if range > 0.0 { ((value - p.minimum) / range).clamp(0.0, 1.0) } else { 0.0 }.to_bits(), Relaxed);
+        true
+    }
+    /// The learned slots with their plugins' names as they are now.
+    fn slots_now(&self) -> BTreeMap<u32, Learned> {
+        let mut now = self.shared.slots().now.clone();
+        for (id, node) in &self.learned {
+            if let (Some(l), Some(name)) = (now.get_mut(id), self.session.node_name(*node)) {
+                name.clone_into(&mut l.node);
+            }
+        }
+        now
+    }
+    /// The Performance `id` is open: its learned slots in place of `before`'s, which wait for that to be selected again, or of
+    /// all when a restored state brings `kept`.
+    fn switch_slots(&mut self, before: String, slots: BTreeMap<u32, Learned>, id: &str, kept: Option<BTreeMap<String, BTreeMap<u32, Learned>>>) {
+        let had = !slots.is_empty();
+        let mut s = self.shared.slots();
+        match kept {
+            Some(kept) => s.kept = kept,
+            None if had => _ = s.kept.insert(before, slots),
+            None => {}
+        }
+        s.now = s.kept.remove(id).unwrap_or_default();
+        self.learned = s.now.iter().filter_map(|(id, l)| Some((*id, self.session.node_id(&l.node)?))).collect();
+        let play: Vec<_> = self.learned.iter().filter_map(|(id, node)| Some((*id, *node, s.now.get(id)?.param))).collect();
+        let has = !s.now.is_empty();
+        drop(s);
+        self.touched.clear();
+        for (id, node, param) in play {
+            // What the DAW moved while the Performance loaded plays next, and is the slot's.
+            if let (Some(false), Ok(value)) = (self.shared.moved.get(id as usize).map(|m| m.load(Acquire)), self.session.parameter(node, param)) {
+                self.show(node, param, value);
+            }
+        }
+        if had || has {
+            self.tell();
+        }
+    }
+
+    /// A load, and what it found missing. Whether it opened. `kept`: a restored state's learned slots.
+    fn load(&mut self, performance: Performance, kept: Option<BTreeMap<String, BTreeMap<u32, Learned>>>, open: impl FnOnce(&mut Session) -> Result<(), String>) -> bool {
+        let slots = self.slots_now();
         let notices = self.session.session_status().notices.len();
         let session = &mut self.session;
         if let Err(e) = quietly(|| open(session)) {
@@ -303,12 +482,15 @@ impl Control {
         if s.performance.name.is_empty() {
             s.performance.name = self.session.performance_info().name;
         }
+        let before = self.shared.status().0.performance.id.clone();
+        self.switch_slots(before, slots, &s.performance.id, kept);
         self.shared.loaded(s);
         // The panel's controls find the new Performance's targets in a service: before `play`, or what the DAW moved during
         // the load would play nothing.
         if let Err(e) = quietly(|| self.session.service()) {
             eprintln!("oscairn plugin: {e}");
         }
+        self.heard = self.session.change_sequence(); // what the plugins said as they loaded is no one's hand
         true
     }
 
@@ -318,6 +500,11 @@ impl Control {
         }
         let mut state = State { performance: self.shared.status().0.performance.clone(), ..State::default() };
         state.values = (0..).zip(&self.shared.values).map(|(id, v)| (id, f64::from_bits(v.load(Relaxed)) as f32)).collect();
+        state.learned.clone_from(&self.shared.slots().kept);
+        let slots = self.slots_now();
+        if !slots.is_empty() {
+            state.learned.insert(state.performance.id.clone(), slots);
+        }
         let folder = scratch();
         let saved = quietly(|| self.session.save_performance(&folder.to_string_lossy())).and_then(|()| state.read_files(&folder));
         let _ = std::fs::remove_dir_all(&folder);
@@ -330,7 +517,7 @@ impl Control {
         self.folders += 1;
         let folder = self.work.join(format!("state-{}", self.folders));
         let opened = match state.write_files(&folder) {
-            Ok(()) => self.load(state.performance, |s| s.load_performance(&folder.to_string_lossy(), false)),
+            Ok(()) => self.load(state.performance, Some(state.learned), |s| s.load_performance(&folder.to_string_lossy(), false)),
             Err(e) => {
                 self.shared.failed(e);
                 false
@@ -373,13 +560,14 @@ unsafe impl Sync for Instance {}
 
 impl Instance {
     /// Fails when the engine cannot start.
-    pub fn new(config: Config) -> Result<Instance, String> {
+    pub fn new(mut config: Config) -> Result<Instance, String> {
         let shared = Arc::new(Shared {
             active: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             values: std::array::from_fn(|i| AtomicU64::new(PARAMETERS.parameters.get(i).map_or(0.0, |p| p.default).to_bits())),
             moved: std::array::from_fn(|_| AtomicBool::new(false)),
             status: Mutex::default(),
+            slots: Mutex::default(),
         });
         let (tasks, queue) = channel::<Task>();
         let (started, starting) = sync_channel(1);
@@ -387,7 +575,7 @@ impl Instance {
         let thread = std::thread::Builder::new()
             .name("oscairn control".into())
             .stack_size(8 << 20) // a main thread's, as the engine's control thread has: graphs and documents are read on it
-            .spawn(move || match quietly(|| Control::new(&config, theirs)) {
+            .spawn(move || match quietly(|| Control::new(&mut config, theirs)) {
                 Ok((control, audio)) => {
                     let _ = started.send(Ok(audio));
                     control.run(&queue);
@@ -518,6 +706,34 @@ impl Instance {
         &PARAMETERS.parameters
     }
 
+    /// The parameter's name as it is now: a learned slot's says what it plays.
+    pub fn parameter_name(&self, id: u32) -> Option<String> {
+        let name = &Self::parameters().get(id as usize)?.name;
+        Some(self.shared.slots().now.get(&id).map_or_else(|| name.clone(), |l| format!("Slot {}: {} {}", id + 1, l.node, l.name)))
+    }
+
+    /// Learning (#298): each control moved in a plugin's own editor takes the next free slot, until turned off.
+    pub fn learn(&self, on: bool) {
+        self.shared.slots().learning = on;
+    }
+
+    /// The learned slots of the Performance playing, by parameter ID.
+    pub fn learned(&self) -> BTreeMap<u32, Learned> {
+        self.shared.slots().now.clone()
+    }
+
+    /// The learned slots the DAW automates that picking this Performance would leave unassigned, by name: what to warn of
+    /// before the pick (#299). They come back when the Performance playing is picked again.
+    pub fn unassigned_by(&self, performance: &str) -> Vec<String> {
+        if self.status().performance.id == performance {
+            return Vec::new();
+        }
+        let slots = self.shared.slots();
+        let there = slots.kept.get(performance);
+        let left = |(id, l): &(&u32, &Learned)| l.automated && there.and_then(|t| t.get(id)).is_none_or(|t| (&t.node, t.param) != (&l.node, l.param));
+        slots.now.iter().filter(left).map(|(id, l)| format!("Slot {}: {} {}", id + 1, l.node, l.name)).collect()
+    }
+
     /// Any thread, the audio thread included (no locks, no allocation): the DAW's value for a parameter, clamped to its
     /// range. The control thread plays it as the device's panel control would, at once; an ID not in `parameters` is
     /// ignored.
@@ -549,7 +765,7 @@ impl Instance {
         self.shared.loading();
         let id = id.to_owned();
         self.post(move |c| {
-            c.load(Performance { id: id.clone(), name: String::new() }, |s| s.load_performance_from_library(&id, false));
+            c.load(Performance { id: id.clone(), name: String::new() }, None, |s| s.load_performance_from_library(&id, false));
         });
     }
 

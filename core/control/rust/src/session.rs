@@ -1981,7 +1981,7 @@ impl Session {
     }
     /// Session::applyParameter: clamped to its range and stepped, then queued; not an edit. False: the queue is full.
     /// Also the value applied.
-    fn apply_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<(bool, f64), String> {
+    pub fn apply_parameter(&mut self, node: u32, param: u32, value: f64) -> Result<(bool, f64), String> {
         self.apply_value(node, param, value, true)
     }
     /// applyParameter with `bounded`: false takes a value past the pending commands' limit.

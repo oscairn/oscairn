@@ -6,18 +6,20 @@
 //! values no transport has. A reset cuts voices and tails, picks one on another are told once, and a scratch folder that is
 //! another user's is no hindrance. Every block and reset is played under the allocation guard.
 //!
-//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap [oscairn-plugin-worker]
+//!   plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap [oscairn-plugin-worker]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // a test: a panic is its failure
 
 use oscairn_control::files::library::LibraryQuery;
 use oscairn_control::session::{ChainPlace, NoteZone, PartInput};
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
-use oscairn_plugin_core::{Config, HostTransport, Instance, Load, MidiEvent, OUTPUTS};
+use oscairn_plugin_core::{Config, HostTransport, Instance, Load, Learned, MidiEvent, OUTPUTS};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // The allocation guard (core/clap-host/tests/AllocationGuard.h): this thread may not allocate, or free, while it is set.
@@ -141,11 +143,13 @@ struct Library {
     sequencer: String,
     latch: String,
     two: String,
+    edited: String,
+    edited_too: String,
 }
 /// The Basic Synth alone, with the Delay after it, naming a plugin installed nowhere, as a project from another machine
 /// would, the synth heard once its asset resolves, the Step Sequencer playing the synth on each bar's first step alone, and
 /// the Transpose before it, which holds what it plays as a latched arpeggiator does.
-fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose]: [&str; 5]) -> Library {
+fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose, edited]: [&str; 6]) -> Library {
     let performance = |plugins: &[&str], name: &str| {
         let mut s = Session::new(RATE, MAX as u32).unwrap();
         let part = s.add_part("Synth", PartInput::default(), None).unwrap();
@@ -168,6 +172,8 @@ fn library(home: &Path, [synth, delay, asset_synth, sequencer, transpose]: [&str
         assets: performance(&[asset_synth], "DAW Assets"),
         sequencer: performance(&[sequencer, synth], "DAW Sequencer"),
         latch: performance(&[transpose, synth], "DAW Latch"),
+        edited: performance(&[edited], "DAW Edited"),
+        edited_too: performance(&[edited], "DAW Edited Too"),
         two: two_parts(Session::new(RATE, MAX as u32).unwrap(), synth).save_performance_to_library("DAW Two Parts", true).unwrap(),
     };
     let mut s = Session::new(RATE, MAX as u32).unwrap();
@@ -200,7 +206,7 @@ fn two_parts(mut s: Session, synth: &str) -> Session {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [synth, delay, asset_synth, sequencer, transpose, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap [oscairn-plugin-worker]") };
+    let [synth, delay, asset_synth, sequencer, transpose, edited, worker @ ..] = args.as_slice() else { panic!("usage: plugin_core basic-synth.clap delay.clap asset-synth.clap step-sequencer.clap transpose.clap edited-synth.clap [oscairn-plugin-worker]") };
     let worker = worker.first().cloned().unwrap_or_default();
     let home = std::env::temp_dir().join(format!("oscairn-plugin-core-rust-test-{}", std::process::id()));
     std::fs::create_dir_all(home.join("assets")).unwrap();
@@ -209,16 +215,18 @@ fn main() {
     // The plugins bundled, copied: a Performance's plugin loads from there, the store or a build this process added (#646).
     let bundle = home.join("bundled");
     std::fs::create_dir_all(&bundle).unwrap();
-    for plugin in [synth, delay, asset_synth, sequencer, transpose] {
+    for plugin in [synth, delay, asset_synth, sequencer, transpose, edited] {
         std::fs::copy(plugin, bundle.join(Path::new(plugin).file_name().unwrap())).unwrap();
     }
     // What the instances shared a folder under once, here someone else's: a file, which even root makes no folder in.
     std::fs::write(home.join("oscairn-plugin"), "").unwrap();
     let scratch = || std::fs::read_dir(&home).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().starts_with("oscairn-plugin-")).collect::<Vec<_>>();
-    let lib = library(&home, [synth, delay, asset_synth, sequencer, transpose]);
+    let lib = library(&home, [synth, delay, asset_synth, sequencer, transpose, edited]);
+    let told = Arc::new(AtomicU32::new(0)); // by any instance, that its learned slots changed
     let new = || {
-        let bundled_plugins = bundle.clone();
-        let i = Instance::new(Config { sample_rate: RATE, max_frames: MAX as u32, bundled_plugins, worker: worker.clone() }).unwrap();
+        let (bundled_plugins, told) = (bundle.clone(), told.clone());
+        let changed: Box<dyn Fn() + Send> = Box::new(move || _ = told.fetch_add(1, Relaxed));
+        let i = Instance::new(Config { sample_rate: RATE, max_frames: MAX as u32, bundled_plugins, worker: worker.clone(), changed: Some(changed) }).unwrap();
         i.activate(RATE).unwrap();
         i
     };
@@ -230,6 +238,8 @@ fn main() {
     resets(&new(), &lib);
     queued(&new(), &lib);
     outputs(&new(), &new(), &lib);
+    let project = learned(&new(), &new(), &lib, &told);
+    switches(&new(), &new(), &lib, &project, &told);
     fewer_outputs(&home, synth);
 
     let i = new();
@@ -301,9 +311,9 @@ fn picks(i: &Instance, lib: &Library, in_workers: bool) -> Vec<u8> {
     // Slider 1 plays part 1's level; a value out of range is clamped, one that is no number or of no parameter ignored.
     i.set_parameter(8, -5.0);
     i.set_parameter(8, f64::NAN);
-    i.set_parameter(99, 1.0);
+    i.set_parameter(256, 1.0);
     ticks(i);
-    assert_eq!((i.parameter(8), i.parameter(99)), (Some(0.0), None));
+    assert_eq!((i.parameter(8), i.parameter(256)), (Some(0.0), None));
     assert!(play(i, &[128; 3], 60) < 0.001, "slider 1 down silences part 1");
     i.set_parameter(8, 1.0);
     ticks(i);
@@ -353,8 +363,8 @@ fn states(i: &Instance, lib: &Library, saved: &[u8]) {
     assert!(i.set_state(&[1, 2, 3]).is_err());
     assert!(i.status().load == Load::Ready && i.status().performance.id == lib.delay, "bytes that are no state change nothing");
     let mut newer = saved.to_vec();
-    newer[4] = 3;
-    assert!(i.set_state(&newer).unwrap_err().contains("version 3"), "a state of a later version is refused, saying so");
+    newer[4] = 4;
+    assert!(i.set_state(&newer).unwrap_err().contains("version 4"), "a state of a later version is refused, saying so");
 
     // A Performance that does not open leaves the one before it playing, and the state is given back as it came.
     let (from, to) = (b"\"version\":14", b"\"version\":99");
@@ -555,6 +565,147 @@ fn fewer_outputs(home: &Path, synth: &str) {
     assert!(loud, "the part routed to out 5 is heard at the only one");
 }
 
+/// The Edited Synth's own editor: this parameter taken hold of, moved to `share` of its range and let go.
+fn hand(i: &Instance, param: u8, share: u8) {
+    block(i, 128, &[MidiEvent { frame: 0, size: 3, bytes: [0x90, param, share] }]);
+    ticks(i);
+    reset(i);
+}
+fn slot(node: &str, param: u32, name: &str, automated: bool) -> Learned {
+    Learned { node: node.into(), param, name: name.into(), automated }
+}
+
+/// The DAW's fixed list, a plugin's controls learned into its next slots, and played by them; a project keeps them. Its state.
+fn learned(i: &Instance, next: &Instance, lib: &Library, told: &AtomicU32) -> Vec<u8> {
+    let list = Instance::parameters();
+    assert!(list.len() == 256 && list.iter().zip(0..).all(|(p, id)| p.id == id), "the pool, each ID its place");
+    assert!(list[0].name == "Knob 1" && list[18].name == "Scene" && list[19].name == "Slot 20 (unassigned)" && (list[19].min, list[19].max) == (0.0, 1.0));
+    i.pick(&lib.edited);
+    ready(i, "the Edited Synth loads");
+    hand(i, 1, 127);
+    assert!(i.learned().is_empty() && told.load(Relaxed) == 0, "nothing is learned until asked");
+    i.learn(true);
+    ticks(i);
+    assert!(i.learned().is_empty(), "nor before a control moves");
+    hand(i, 2, 127); // Level
+    assert_eq!(i.learned(), [(19, slot("plugin 0", 2, "Level", false))].into(), "the first slot after the universal controls");
+    assert!(told.load(Relaxed) > 0, "the DAW is told");
+    assert_eq!((i.parameter_name(19).unwrap(), i.parameter(19)), ("Slot 20: plugin 0 Level".into(), Some(1.0)));
+    hand(i, 2, 127);
+    hand(i, 6, 127); // Pitch LFO rate, to 40 Hz
+    hand(i, 1, 64); // Brightness
+    let near = |id, to: f64| (i.parameter(id).unwrap() - to).abs() < 1e-6;
+    assert_eq!(i.learned().into_iter().map(|(id, l)| (id, l.param)).collect::<Vec<_>>(), [(19, 2), (20, 6), (21, 1)], "each the next slot, one once");
+    assert!(near(20, 1.0) && near(21, 64.0 / 127.0), "a slot is where its control is: {:?} {:?}", i.parameter(20), i.parameter(21));
+    i.learn(false);
+    hand(i, 3, 100);
+    assert_eq!(i.learned().len(), 3, "learning is over");
+    let before = told.load(Relaxed);
+    hand(i, 6, 1);
+    assert!(near(20, 1.0 / 127.0) && told.load(Relaxed) > before, "a slot follows its control still, and the DAW is told");
+
+    assert!(play(i, &[480; 4], 60) > 0.01);
+    i.set_parameter(19, 0.0);
+    ticks(i);
+    assert!(play(i, &[480; 4], 60) < 1e-4, "the DAW's value plays the parameter");
+    i.set_parameter(19, 0.5);
+    ticks(i);
+    assert!(play(i, &[480; 4], 60) > 0.005, "and again");
+    assert_eq!(i.learned()[&19], slot("plugin 0", 2, "Level", true), "which is automated now");
+    assert!(!i.learned()[&21].automated, "the others are not");
+    // A slot that plays nothing takes the DAW's value and drives nothing, later either.
+    i.set_parameter(200, 0.7);
+    ticks(i);
+    assert_eq!(i.parameter(200), Some(0.7));
+
+    // Saved and opened again: the same slots at the same IDs, which play the same parameters.
+    let project = i.state().unwrap();
+    let before = told.load(Relaxed);
+    next.set_state(&project).unwrap();
+    assert_eq!(next.parameter(19), Some(0.5), "the values at once");
+    ready(next, "the project opens");
+    assert!(next.learned() == i.learned() && next.parameter(19) == Some(0.5) && told.load(Relaxed) > before, "{:?}", next.learned());
+    assert!(play(next, &[480; 4], 60) > 0.005);
+    next.set_parameter(19, 0.0);
+    ticks(next);
+    assert!(play(next, &[480; 4], 60) < 1e-4, "automation on a slot plays on after a save and a load");
+
+    // A project file can hold anything: learned slots cut short, of no such ID, and twice.
+    let name = next.status().performance.id;
+    let learned = project.len() - project.windows(name.len()).rev().position(|w| w == name.as_bytes()).unwrap();
+    for n in learned - 8..project.len() {
+        assert!(next.set_state(&project[..n]).is_err(), "cut to {n} bytes");
+    }
+    for id in [0u32, 18, 20, 256, u32::MAX] {
+        let mut wrong = project.clone();
+        wrong[learned + 4..learned + 8].copy_from_slice(&id.to_le_bytes()); // the first slot's, 19
+        assert!(next.set_state(&wrong).is_err(), "a slot of ID {id}");
+    }
+    assert_eq!(next.status().load, Load::Ready, "none of them began a load");
+    project
+}
+
+/// Learned slots go with their Performance and come back with it; the universal ones stay; automated ones are warned of.
+fn switches(i: &Instance, next: &Instance, lib: &Library, project: &[u8], told: &AtomicU32) {
+    i.set_state(project).unwrap();
+    ready(i, "the project opens");
+    let slots = i.learned();
+    let left = ["Slot 20: plugin 0 Level".to_owned()];
+    assert_eq!(i.unassigned_by(&lib.synth), left, "a switch would leave the automated slot unassigned, not those only learned");
+    assert!(i.unassigned_by(&lib.edited).is_empty(), "the Performance playing keeps it");
+    let universal = |what: &str| {
+        for (value, heard) in [(0.0, false), (1.0, true)] {
+            i.set_parameter(8, value);
+            i.set_parameter(19, 1.0);
+            ticks(i);
+            assert_eq!(play(i, &[480; 4], 60) > 0.01, heard, "{what}: slider 1 at {value}");
+        }
+    };
+    universal("before the switch");
+
+    let before = told.load(Relaxed);
+    i.pick(&lib.synth);
+    ready(i, "another Performance loads");
+    assert!(i.learned().is_empty() && told.load(Relaxed) > before, "the learned slots are unassigned");
+    assert_eq!(i.parameter_name(19).unwrap(), "Slot 20 (unassigned)");
+    universal("in the other Performance");
+    i.set_parameter(19, 0.0);
+    ticks(i);
+    assert!(play(i, &[480; 4], 60) > 0.01, "the lane of an unassigned slot drives nothing");
+    assert!(i.unassigned_by(&lib.edited).is_empty(), "nothing learned here to lose");
+
+    // Back: the same slots, which play again; the lane that ran on meanwhile is not the parameter's value.
+    i.pick(&lib.edited);
+    ready(i, "and the first again");
+    assert_eq!(i.learned(), slots, "with its slots");
+    assert!(play(i, &[480; 4], 60) > 0.01, "at the level the Performance has");
+    assert!(i.parameter(19).is_some_and(|v| v > 0.0), "and the DAW reads that level, not its lane's 0: {:?}", i.parameter(19));
+    universal("back in the first");
+    i.set_parameter(19, 0.0);
+    ticks(i);
+    assert!(play(i, &[480; 4], 60) < 1e-4, "slot 20 plays its parameter again");
+
+    // Learned in the other Performance: a slot the first does not have, and each keeps its own through a project.
+    i.pick(&lib.two);
+    ready(i, "a third loads");
+    let project = i.state().unwrap();
+    next.set_state(&project).unwrap();
+    ready(next, "saved while the third plays");
+    assert!(next.learned().is_empty());
+    next.pick(&lib.edited);
+    ready(next, "the first, in the project opened again");
+    assert_eq!(next.learned(), slots, "the slots of a Performance not playing are saved too");
+    // A pick that fails leaves the slots as they are.
+    next.pick("no-such-performance");
+    assert!(!settle(next).0 && next.learned() == slots);
+    // One more edited Performance, whose slots do not take the first's lanes.
+    next.pick(&lib.edited_too);
+    ready(next, "the second Edited Synth loads");
+    next.learn(true);
+    hand(next, 2, 127);
+    assert_eq!(next.learned(), [(22, slot("plugin 0", 2, "Level", false))].into(), "the next slot free in both");
+}
+
 /// Picks one on another: loading until the last is there, which is the one told of.
 fn queued(i: &Instance, lib: &Library) {
     let end = |picks: [&str; 2]| {
@@ -580,10 +731,11 @@ fn hostile(i: &Instance, lib: &Library, saved: &[u8]) {
     assert!(i.set_state(&[saved, b"x"].concat()).is_err(), "and one a byte too long");
     let text = |s: &[u8]| [&(s.len() as u32).to_le_bytes()[..], s].concat();
     let state = |files: &[(&[u8], &[u8])], values: &[(u32, f32)]| {
-        let mut out = [&b"OSPS\x02\0\0\0"[..], &text(b"id"), &text(b"name"), &(files.len() as u32).to_le_bytes()].concat();
+        let mut out = [&b"OSPS\x03\0\0\0"[..], &text(b"id"), &text(b"name"), &(files.len() as u32).to_le_bytes()].concat();
         files.iter().for_each(|(path, bytes)| out.extend([text(path), text(bytes)].concat()));
         out.extend((values.len() as u32).to_le_bytes());
         values.iter().for_each(|(id, v)| out.extend([id.to_le_bytes(), v.to_bits().to_le_bytes()].concat()));
+        out.extend([0; 4]); // no learned slots
         out
     };
     for path in [&b"../escaped"[..], b"/tmp/oscairn-escaped", b"a/../../escaped", b"a//b", b".", b"", b"a/"] {

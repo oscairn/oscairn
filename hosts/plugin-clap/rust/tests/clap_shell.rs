@@ -375,7 +375,7 @@ fn main() {
 
         // Parameters: the universal controls, a fixed list with stable IDs.
         let params: &clap_plugin_params = a.extension(CLAP_EXT_PARAMS).unwrap();
-        check(params.count.unwrap()(a.plugin) == 19, "19 parameters: 8 knobs, 8 sliders, 2 wheels, the scene");
+        check(params.count.unwrap()(a.plugin) == 256, "the parameters: 8 knobs, 8 sliders, 2 wheels, the scene, and the slots to learn");
         let (names, ids) = (["Knob 1", "Knob 8", "Slider 1", "Slider 8", "Pitch Wheel", "Mod Wheel", "Scene"], [0u32, 7, 8, 15, 16, 17, 18]);
         let mut info = std::mem::zeroed::<clap_param_info>();
         for (name, id) in names.iter().zip(ids) {
@@ -385,9 +385,19 @@ fn main() {
             );
             check((info.flags & CLAP_PARAM_IS_STEPPED != 0) == (id == 18), format!("{name} is {}", if id == 18 { "stepped" } else { "continuous" }));
         }
-        check(!params.get_info.unwrap()(a.plugin, 19, &mut info), "no 20th parameter");
+        check(!params.get_info.unwrap()(a.plugin, 256, &mut info), "no parameter past them");
+        for i in 19..256 {
+            check(
+                params.get_info.unwrap()(a.plugin, i, &mut info)
+                    && info.id == i
+                    && text_of(&info.name) == format!("Slot {} (unassigned)", i + 1)
+                    && (info.min_value, info.max_value) == (0.0, 1.0)
+                    && info.flags == CLAP_PARAM_IS_AUTOMATABLE,
+                format!("slot {} waits to be learned", i + 1),
+            );
+        }
         check(
-            a.param(8) == Some(1.0) && a.param(16) == Some(0.5) && a.param(99).is_none(),
+            a.param(8) == Some(1.0) && a.param(16) == Some(0.5) && a.param(300).is_none(),
             "defaults: slider 1 up, the pitch wheel centered; an unknown ID has none",
         );
         let (mut text, mut value) = ([0 as c_char; 64], 0.0);
@@ -474,7 +484,7 @@ fn main() {
     a.block(128, vec![param_event(0, 8, 1.0)]);
     ticks(&mut a);
     check(a.play(&[128, 128, 128], false) > 0.01, "and up brings it back");
-    a.block(128, vec![param_event(0, 17, 0.7), param_event(1, 16, 0.9), param_event(2, 0, 0.3), param_event(3, 18, 2.0), param_event(4, 99, 1.0)]);
+    a.block(128, vec![param_event(0, 17, 0.7), param_event(1, 16, 0.9), param_event(2, 0, 0.3), param_event(3, 18, 2.0), param_event(4, 300, 1.0)]);
     ticks(&mut a);
     check(a.play(&[128, 128], false) > 0.01, "the wheels, a knob, a scene the Performance does not have and an unknown ID change nothing that silences it");
     a.block(128, vec![param_event(0, 16, 0.5), param_event(1, 17, 0.0)]);

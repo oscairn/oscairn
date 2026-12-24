@@ -17,8 +17,8 @@ Checked when built and tested; the sections below say how.
 - [ ] 3. VST3 format (#295): Oscairn.vst3 through clap-wrapper (`OSCAIRN_DAW_FORMATS`) on macOS and Linux, around the C++ CLAP shell and the Rust one, passing the VST 3 SDK's validator and a test host that plays a Performance, automates it and restores its state; Windows waits for the core's port (RFC 0041); a run in a real VST3 host is left
 - [ ] 4. AU format (#296): Oscairn.component (AU v2) through clap-wrapper on macOS, around either shell, checked by auval in CI and by the same test host; a run in Logic Pro is left
 - [ ] 5. AAX format, after the first public release if need be (#297)
-- [ ] 6. Parameter slots and learn (#298)
-- [ ] 7. Performance switching with slot handling (#299)
+- [ ] 6. Parameter slots and learn (#298): built and tested in the Rust core and CLAP shell; turning learn on waits for the editor (step 12)
+- [ ] 7. Performance switching with slot handling (#299): built and tested in the Rust core; the editor shows the warning (step 12)
 - [ ] 8. Project state save and collect (#300)
 - [ ] 9. Offline render without shedding (#301)
 - [ ] 10. Output buses and routing (#302): built and tested in the Rust core and CLAP shell; choosing a part's out waits for the editor (step 12), a run in a real host is left
@@ -60,10 +60,17 @@ stable IDs:
   so reaching a plugin parameter from the DAW stays one step.
 - Learned slots are saved with the Performance.
 
-The pool size is fixed in step 6 (the first proposal was 256). Built so far (#294): 19 slots, IDs 0 to 18:
+The pool is 256 parameters, IDs 0 to 255, announced once. IDs 0 to 18 are the universal controls (#294):
 Knob 1 to 8, Slider 1 to 8 (the faders: part levels by default), the pitch and mod wheels, and Scene (stepped,
 0 for none, N for the Performance's Nth scene). The DAW's value plays at once, without the panel controls'
 pickup, and the values are saved in the state.
+
+IDs 19 to 255 are for learn (#298), named "Slot 20 (unassigned)" and on until learned, then "Slot 20: Lead Level" after
+the part and its parameter. While learn is on, a parameter whose gesture begins in a plugin (its editor's knob
+grabbed) takes the first slot free in every Performance of the project, so no slot plays two of them. A parameter
+that has a slot keeps it. The DAW's value plays the parameter without becoming an undo step, and a
+control moved in the plugin shows on its slot. A parameter a plugin changes without a gesture is not learned.
+The CLAP shell asks the host to read names and values again (a rescan of both); the IDs and ranges never change.
 
 ### Switching Performances
 
@@ -73,6 +80,10 @@ pickup, and the values are saved in the state.
   unassigned: the DAW keeps the lane, it drives nothing. They come back when that Performance is
   selected again.
 - The editor warns before a switch that would leave automated learned slots unassigned.
+
+The core keeps every Performance's learned slots in the project state, by Performance ID (#299). A slot counts as
+automated once the DAW has moved it. `Instance::unassigned_by` names the slots a pick would leave so, for
+the editor to ask with. After a switch back a slot has the Performance's value until the DAW moves it.
 
 ### What the project saves
 

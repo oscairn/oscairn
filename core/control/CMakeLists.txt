@@ -430,7 +430,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         if(worker_timing)
             list(APPEND control_timing_env CI=1)
         endif()
-        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host -- --include-ignored
+        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced --test plugin_hosts --test plugin_groups_graph --test worker_host --test voice_budget -- --include-ignored
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-timing PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
         # The engine side's per-block cost counters (the engine crate's cost-counters feature) are built into this test's engine alone.

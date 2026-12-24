@@ -2371,7 +2371,9 @@ fn duplicated(v: &Value) -> bool {
     match v {
         Value::Array(items) => items.iter().any(duplicated),
         Value::Object(members) => {
-            members.iter().enumerate().any(|(i, (name, value))| members.iter().take(i).any(|(seen, _)| seen == name) || duplicated(value))
+            // A set, not a search: any app's request comes here, thousands of members in one.
+            let mut seen = std::collections::HashSet::with_capacity(members.len());
+            members.iter().any(|(name, value)| !seen.insert(name.as_str()) || duplicated(value))
         }
         _ => false,
     }
@@ -2931,6 +2933,17 @@ mod tests {
         let map = format!(r#"{{"bank":0,"banks":[{}]}}"#, [bank.as_str(); 8].join(","));
         let answer = call(&mut JsonRpc::new(), &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"pads.set","params":{{"map":{map}}}}}"#)).unwrap_or_default();
         assert!(answer.contains(r#""message":"Invalid pad map""#), "{answer}");
+    }
+
+    /// An app without a grant reaches this check, so its cost must follow the request's size: 100,000 members took minutes.
+    #[test]
+    fn a_request_of_many_members_is_checked_quickly() {
+        let mut members: Vec<(String, Value)> = (0..100_000).map(|i| (format!("k{i}"), Value::Null)).collect();
+        let started = std::time::Instant::now();
+        assert!(!duplicated(&Value::Object(members.clone())));
+        members.push(("k0".into(), Value::Null));
+        assert!(duplicated(&Value::Array(vec![Value::Object(members)])));
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 
     #[test]

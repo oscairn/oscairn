@@ -75,6 +75,7 @@ fn a_stall_that_sleeps_does_not_move_the_rest_and_one_that_computes_wears_off() 
     let home = Home::new("estimates-stalls")?;
     place(&worker, 0);
     std::env::set_var("OSCAIRN_WORKER_BUDGET_US", "10000");
+    fixture_env("OSCAIRN_WORKER_REST", Some("all")); // the default, but set: read on the audio thread it would allocate on every system
     // A 100 ms sleep in a block: the thread was not running, the block's CPU time says so. Judged against this run's own figures:
     // the rest's noise over ordinary blocks, and the same stall made to compute.
     let asleep = stall(&home.0.join("asleep"), &fixture, "2500:100000:0:0")?;

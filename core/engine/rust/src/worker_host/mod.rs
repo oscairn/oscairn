@@ -434,6 +434,9 @@ const MIB64: u64 = 64 << 20;
 
 impl Process {
     pub fn new(program: &str, rate: f64, frames: u32, offline: bool, memory_limit: u64) -> R<Arc<Process>> {
+        // What the audio thread reads of these is read here first: reading a setting allocates (on Windows also one not set).
+        LazyLock::force(&WORKER_REST);
+        LazyLock::force(&CORES);
         // Read here, on the creating thread: OSCAIRN_WORKER_REPLY_SECONDS shortens it for tests; a day at most, so the
         // deadlines' nanoseconds cannot overflow.
         let reply_seconds = std::env::var("OSCAIRN_WORKER_REPLY_SECONDS").ok().map_or(30, |s| atol(&s).clamp(1, 86_400));

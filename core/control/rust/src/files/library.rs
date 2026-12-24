@@ -260,6 +260,18 @@ fn entries(folder: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(folder).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
+/// A saved item a crash left set aside (versions::replace_folder), put back where nothing took its place.
+fn restore_set_aside(folder: &Path) {
+    for old in entries(folder) {
+        let name = name_of(&old);
+        let Some(item) = name.strip_prefix('.').and_then(|n| n.strip_suffix(".old")).filter(|n| !n.is_empty()) else { continue };
+        let item = folder.join(item);
+        if real_dir(&old) && std::fs::symlink_metadata(&item).is_err() {
+            let _ = std::fs::rename(&old, &item);
+        }
+    }
+}
+
 // A directory itself, not a link to one: package folders are never followed out of the data folder.
 fn real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
@@ -1037,6 +1049,9 @@ impl Library {
         for (folder, t, library) in &folders {
             if !is_dir(folder) {
                 continue;
+            }
+            if library.is_empty() {
+                restore_set_aside(folder);
             }
             for entry in entries(folder) {
                 let manifest = entry.join(&t.document);

@@ -850,19 +850,20 @@ impl Session {
         if !self.performance.info.id.is_empty() && l.find(&self.performance.info.id).is_some_and(|open| !open.library.is_empty()) {
             as_new = true;
         }
+        let mut info = self.performance.info.clone(); // the open Performance's changes only once it is saved
         if as_new {
-            self.performance.info.id.clear();
-            self.performance.info.revision.clear();
-            self.performance.info.origin = Origin::default();
+            info.id.clear();
+            info.revision.clear();
+            info.origin = Origin::default();
         }
         if !name.is_empty() {
-            self.performance.info.name = name.to_owned();
+            info.name = name.to_owned();
         }
-        let existing_path = if self.performance.info.id.is_empty() { None } else { l.find(&self.performance.info.id).map(|i| i.path.clone()) };
+        let existing_path = if info.id.is_empty() { None } else { l.find(&info.id).map(|i| i.path.clone()) };
         let folder = match &existing_path {
             Some(path) => PathBuf::from(path),
             None => {
-                let label = if self.performance.info.name.is_empty() { "Performance" } else { &self.performance.info.name };
+                let label = if info.name.is_empty() { "Performance" } else { &info.name };
                 l.new_folder(label, "performance")?
             }
         };
@@ -870,8 +871,8 @@ impl Session {
             fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
         if existing_path.is_none() {
-            let (info, _) = self.write_document(&folder.to_string_lossy(), self.performance.info.clone())?;
-            self.performance.info = info;
+            info = self.write_document(&folder.to_string_lossy(), info)?.0;
+            crate::files::versions::sync_tree(&folder);
         } else {
             // Saving refuses an existing folder, so save beside it and swap; the old one goes only once the new is in place.
             let parent = folder.parent().ok_or_else(|| bad("invalid library folder"))?;
@@ -884,12 +885,10 @@ impl Session {
             if fs::symlink_metadata(&old).is_ok() {
                 fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
             }
-            let (info, _) = self.write_document(&fresh.to_string_lossy(), self.performance.info.clone())?;
-            self.performance.info = info;
-            fs::rename(&folder, &old).map_err(|e| e.to_string())?;
-            fs::rename(&fresh, &folder).map_err(|e| e.to_string())?;
-            let _ = fs::remove_dir_all(&old);
+            info = self.write_document(&fresh.to_string_lossy(), info)?.0;
+            crate::files::versions::replace_folder(&fresh, &folder, &old)?;
         }
+        self.performance.info = info;
         self.mark_saved();
         l.rescan();
         l.used(&self.performance.info.id)?;

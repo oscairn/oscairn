@@ -2,6 +2,7 @@
 //! Integration tests for RFC 0049 Stage 4 Section 6 slice 2 (library browsing, folders, metadata).
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
+use oscairn_control::files::library::LibraryQuery;
 use oscairn_control::json::{self, Value};
 use oscairn_control::{JsonRpc, Session};
 use std::path::{Path, PathBuf};
@@ -455,4 +456,48 @@ fn oscairn_managed_items_hash_every_file() {
     assert_eq!(items.len(), 1);
     let expected = oscairn_control::files::info::managed_content_hash_file(&dir.join("performance.json")).unwrap();
     assert_eq!(str_field(&items[0], "sha256"), expected);
+}
+
+/// Between a save's two renames the item is only at `.X.old`: a crash there, and the next start lists it again. One in place
+/// keeps its place, and one deleted does not come back.
+#[test]
+fn a_save_cut_off_by_a_crash_leaves_the_item_in_the_library() {
+    let home = TempHome::new("cut-off");
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let id = session.save_performance_to_library("Song", false).unwrap();
+    let folder = |s: &mut Session| s.library_query(&LibraryQuery { id: id.clone(), ..Default::default() }).unwrap().items.first().map(|i| PathBuf::from(&i.item.path));
+    let at = folder(&mut session).unwrap();
+    assert!(at.starts_with(&home.path));
+    let aside = at.with_file_name(format!(".{}.old", at.file_name().unwrap().to_string_lossy()));
+    drop(session);
+
+    std::fs::rename(&at, &aside).unwrap(); // the crash
+    let mut session = Session::new(48000.0, 512).unwrap();
+    assert_eq!(folder(&mut session).as_ref(), Some(&at));
+    assert!(!aside.exists());
+
+    session.load_performance_from_library(&id, true).unwrap();
+    assert_eq!(session.save_performance_to_library("", false).unwrap(), id, "saved over");
+    assert!(at.join("performance.json").is_file() && !aside.exists());
+
+    std::fs::create_dir(&aside).unwrap();
+    session.delete_library_item(&id).unwrap();
+    assert!(!at.exists() && !aside.exists(), "deleted, with what a crash had left of it");
+}
+
+/// Save As New that fails leaves the open Performance the item it was, so a plain Save still updates that one.
+#[test]
+fn a_failed_save_as_new_leaves_the_open_performance_its_item() {
+    let home = TempHome::new("as-new");
+    let mut session = Session::new(48000.0, 512).unwrap();
+    let id = session.save_performance_to_library("Song", false).unwrap();
+    let (folder, away) = (home.path.join("Performances"), home.path.join("Away"));
+    std::fs::rename(&folder, &away).unwrap();
+    std::fs::write(&folder, b"in the way").unwrap();
+    assert!(session.save_performance_to_library("Copy", true).is_err());
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&away, &folder).unwrap();
+    let info = session.performance_info();
+    assert_eq!((info.id.as_str(), info.name.as_str()), (id.as_str(), "Song"));
+    assert_eq!(session.save_performance_to_library("", false).unwrap(), id);
 }

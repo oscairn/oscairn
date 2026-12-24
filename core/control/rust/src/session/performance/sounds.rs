@@ -605,9 +605,7 @@ impl Session {
             remove_all(&fresh)?;
             remove_all(&old)?;
             let (written, _, left) = self.write_document_inner(&fresh.to_string_lossy(), info, Some(&part))?;
-            std::fs::rename(&folder, &old).map_err(|e| e.to_string())?;
-            std::fs::rename(&fresh, &folder).map_err(|e| e.to_string())?;
-            remove_all(&old)?;
+            crate::files::versions::replace_folder(&fresh, &folder, &old)?;
             (written, left)
         } else {
             let folder = self.library()?.new_folder(&info.name, "sound")?;
@@ -615,6 +613,7 @@ impl Session {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let (written, _, left) = self.write_document_inner(&folder.to_string_lossy(), info, Some(&part))?;
+            crate::files::versions::sync_tree(&folder);
             (written, left)
         };
         self.library()?.rescan();

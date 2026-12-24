@@ -330,6 +330,36 @@ pub(crate) fn sync_path(p: &Path) {
     let _ = std::fs::File::open(p).and_then(|f| f.sync_all());
 }
 
+/// A folder just written and all it holds, on the drive, and its name in its parent.
+pub(crate) fn sync_tree(folder: &Path) {
+    fn down(folder: &Path) {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => down(&entry.path()),
+                Ok(t) if t.is_file() => sync_path(&entry.path()),
+                _ => {}
+            }
+        }
+        sync_path(folder);
+    }
+    down(folder);
+    sync_path(folder.parent().unwrap_or(Path::new("")));
+}
+
+/// The item just saved as `fresh` in the place of `folder`'s, which waits as `old` until the new one is on the drive and in
+/// its place, and is put back when it cannot be. A crash between the two leaves `old`, which the library's next scan puts back.
+pub(crate) fn replace_folder(fresh: &Path, folder: &Path, old: &Path) -> Result<(), String> {
+    sync_tree(fresh);
+    std::fs::rename(folder, old).map_err(|e| rename_error(folder, old, &e))?;
+    if let Err(e) = std::fs::rename(fresh, folder) {
+        let _ = std::fs::rename(old, folder);
+        return Err(rename_error(fresh, folder, &e));
+    }
+    sync_path(folder.parent().unwrap_or(Path::new("")));
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
 fn write_durably(file: &Path, text: &str) -> Result<(), String> {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temporary = file.parent().unwrap_or(Path::new("")).join(format!(".{name}.tmp"));
@@ -601,6 +631,23 @@ pub fn settle_undo(j: &mut Journal) -> Result<BTreeSet<String>, String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// The new item cannot take its place: the old one is back in it.
+    #[test]
+    fn an_item_not_replaced_is_put_back() {
+        let home = std::env::temp_dir().join(format!("oscairn-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (folder, old) = (home.join("Song"), home.join(".Song.old"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("kept"), b"1").unwrap();
+        assert!(replace_folder(&home.join("missing"), &folder, &old).is_err());
+        assert!(folder.join("kept").is_file() && !old.exists());
+        let fresh = home.join(".Song.new");
+        std::fs::create_dir(&fresh).unwrap();
+        replace_folder(&fresh, &folder, &old).unwrap();
+        assert!(folder.is_dir() && !folder.join("kept").exists() && !old.exists() && !fresh.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn rooted_is_more_than_absolute_on_windows() {

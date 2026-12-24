@@ -419,7 +419,23 @@ unsafe impl Send for Process {}
 unsafe impl Sync for Process {}
 
 pub(crate) static COUNTER: AtomicU32 = AtomicU32::new(0); // Process::counter: names of shared mappings and record folders
-pub(crate) static SLOTS: AtomicI32 = AtomicI32::new(0);
+/// The slots of the live `chain` and `pool` processes. A worker's audio thread keeps to the core its slot picks among the
+/// workers' cores, so the lowest free one is taken: numbers only ever counted up left the processes that outlive a
+/// Performance change on whatever cores their old numbers fell on, several on one with another idle.
+static SLOTS: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+fn take_slot(slots: &mut Vec<bool>) -> i32 {
+    let at = slots.iter().position(|used| !used).unwrap_or(slots.len());
+    if at == slots.len() {
+        slots.push(false);
+    }
+    slots[at] = true;
+    at as i32
+}
+fn free_slot(slots: &mut [bool], slot: i32) {
+    if let Some(used) = usize::try_from(slot).ok().and_then(|at| slots.get_mut(at)) {
+        *used = false;
+    }
+}
 /// Every worker with a node, one audio thread each, counts toward whether workers may spin (audioThreads, against the cores).
 pub(crate) static AUDIO_THREADS: AtomicU32 = AtomicU32::new(0);
 pub(crate) static CORES: LazyLock<u32> = LazyLock::new(os::usable_cores);
@@ -1456,6 +1472,7 @@ impl Drop for Process {
             self.reaped.store(true, SeqCst);
         }
         self.leave_cgroup();
+        free_slot(&mut lock(&SLOTS), self.slot.load(SeqCst)); // its audio thread is gone with it
         let _ = std::fs::remove_dir_all(&self.records);
         os::undoorbell(self.bell_fd, self.bell.cast(), size_of::<Doorbell>(), self.bell_event);
     }
@@ -1676,7 +1693,7 @@ pub(crate) mod pool {
         }
         let p = Process::new(program, rate, frames, false, limit)?;
         p.pooled.store(true, SeqCst);
-        p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
+        p.slot.store(take_slot(&mut lock(&SLOTS)), SeqCst);
         let member = group(&mut h, key, &p);
         Ok((started(p, h, |_, _| (), |h, _| drop(h.groups.remove(key)))?, member))
     }
@@ -1731,7 +1748,7 @@ pub(crate) mod pool {
         let p = Process::new(program, rate, frames, false, limit)?;
         p.pooled.store(true, SeqCst);
         p.alone.store(alone, SeqCst);
-        p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst);
+        p.slot.store(take_slot(&mut lock(&SLOTS)), SeqCst);
         let member = group(&mut h, key, &p);
         Ok(Some((started(p, h, |h, p| h.hosts.push(p.clone()), |h, p| h.hosts.retain(|q| !Arc::ptr_eq(q, p)))?, member)))
     }
@@ -1842,7 +1859,7 @@ pub(crate) fn prestart(program: &str, rate: f64, frames: u32, memory_limit: u64,
         let Ok(p) = Process::new(program, rate, frames, false, memory_limit) else { break };
         if chain {
             p.pooled.store(true, SeqCst);
-            p.slot.store(SLOTS.fetch_add(1, SeqCst), SeqCst); // as chain makes a group's
+            p.slot.store(take_slot(&mut lock(&SLOTS)), SeqCst); // as chain makes a group's
         }
         let spawned = {
             let _control = p.lock_control();
@@ -1884,6 +1901,25 @@ pub(crate) fn cost(h: &pool::Hosts, p: &Process) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_new_process_takes_the_lowest_free_slot_so_those_that_stay_share_no_core() {
+        // Three worker cores. A Performance of six chains, of which those on slots 0 and 3 are kept through the change (both
+        // on core 0); the next Performance's two chains must not join them there.
+        let mut slots = Vec::new();
+        let first: Vec<i32> = (0..6).map(|_| take_slot(&mut slots)).collect();
+        assert_eq!(first, [0, 1, 2, 3, 4, 5]);
+        for gone in [1, 2, 4, 5] {
+            free_slot(&mut slots, gone);
+        }
+        let next = [take_slot(&mut slots), take_slot(&mut slots)];
+        assert_eq!(next, [1, 2], "the freed slots, lowest first");
+        let mut cores = [0; 3];
+        [0, 3, next[0], next[1]].iter().for_each(|s| cores[*s as usize % 3] += 1);
+        assert_eq!(cores, [2, 1, 1], "four processes on three cores: no core idle");
+        free_slot(&mut slots, -1); // a process with no slot frees none
+        free_slot(&mut slots, 99);
+        assert_eq!(take_slot(&mut slots), 4);
+    }
     #[test]
     fn allowance_is_half_the_period_or_a_valid_override() {
         assert_eq!(worker_allowance(128, 48000.0, None), 1_333_333, "half the block's period");

@@ -408,8 +408,6 @@ if(NOT CMAKE_CROSSCOMPILING)
         list(APPEND control_rust_env OSCAIRN_TEST_HOSTILE_WORKER=$<TARGET_FILE:oscairn-protocol-hostile-worker> OSCAIRN_TEST_SYSEX=$<TARGET_FILE:oscairn-sysex-fixture>
             OSCAIRN_TEST_STALLING_WORKER=$<TARGET_FILE:oscairn-stalling-worker> OSCAIRN_TEST_VOICE_HOSTILE_WORKER=$<TARGET_FILE:oscairn-hostile-worker>)
         list(APPEND control_rust_env OSCAIRN_TEST_HANG=$<TARGET_FILE:kick-clap-fixture-process_hang> OSCAIRN_TEST_SLOW=$<TARGET_FILE:kick-clap-fixture-slow>
-            OSCAIRN_TEST_LEAK=$<TARGET_FILE:kick-clap-fixture-leak>) # for worker_failures.rs
-            OSCAIRN_TEST_LEAK=$<TARGET_FILE:kick-clap-fixture-leak> OSCAIRN_TEST_FOLLOWER=$<TARGET_FILE:oscairn-follower-fixture>) # for worker_failures.rs and worker_timing_events.rs
             OSCAIRN_TEST_LEAK=$<TARGET_FILE:kick-clap-fixture-leak> OSCAIRN_TEST_FOLLOWER=$<TARGET_FILE:oscairn-follower-fixture>
             OSCAIRN_TEST_SNAPSHOTS=$<TARGET_FILE:oscairn-sound-snapshots-fixture> OSCAIRN_TEST_RECORDER=$<TARGET_FILE:oscairn-recording-fixture>) # for worker_failures.rs, worker_timing_events.rs and worker_sleep*.rs
         list(APPEND control_rust_env OSCAIRN_TEST_CRASH=$<TARGET_FILE:kick-clap-fixture-process_crash> OSCAIRN_TEST_CONTROL=$<TARGET_FILE:oscairn-control-fixture> OSCAIRN_TEST_SCAN=$<$<TARGET_EXISTS:oscairn-plugin-scan>:$<TARGET_FILE:oscairn-plugin-scan>>
@@ -431,7 +429,7 @@ if(NOT CMAKE_CROSSCOMPILING)
         if(worker_timing)
             list(APPEND control_timing_env CI=1)
         endif()
-        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake -- --include-ignored
+        add_test(NAME control-rust-timing COMMAND ${control_timing_env} ${control_cargo} --offline --test worker_timing --test worker_deadline --test graph_guard --test graph_load_guard --test graph_voices --test graph_scenario --test worker_service --test worker_failures --test worker_wake --test extra_block_paced -- --include-ignored
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/rust")
         set_tests_properties(control-rust-timing PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE)
     endif()

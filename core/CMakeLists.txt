@@ -179,6 +179,15 @@ function(oscairn_strip_unused target)
         target_link_options(${target} PRIVATE $<IF:$<PLATFORM_ID:Darwin>,-Wl$<COMMA>-dead_strip,-Wl$<COMMA>--gc-sections>)
     endif()
 endfunction()
+# On Windows, paths over MAX_PATH (260 characters) for the program's own file calls and its plugins' (#837), where the system
+# allows them (LongPathsEnabled in the registry): MSVC's tools merge the manifest into the program, others leave it out.
+# Rust's std needs neither.
+function(oscairn_long_paths target)
+    target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/core/plugin-host/src/long_paths.manifest")
+    if(MSVC)
+        add_test(NAME ${target}-long-paths COMMAND ${CMAKE_COMMAND} "-DPROGRAM=$<TARGET_FILE:${target}>" -P "${PROJECT_SOURCE_DIR}/core/plugin-host/tests/long_paths.cmake")
+    endif()
+endfunction()
 # A program of the Rust worker: rust_worker_main.c calling `entry`, the plugin worker's or a test worker's (hostile.rs).
 function(oscairn_rust_worker name entry)
     add_executable(${name} plugin-host/src/rust_worker_main.c)
@@ -189,6 +198,7 @@ function(oscairn_rust_worker name entry)
     oscairn_strip_unused(${name})
 endfunction()
 oscairn_rust_worker(oscairn-plugin-worker oscairn_plugin_worker_main)
+oscairn_long_paths(oscairn-plugin-worker)
 install(TARGETS oscairn-plugin-worker RUNTIME DESTINATION bin)
 
 # #23 stage 2's recorded vectors (engine/rust/src/worker/replay.rs): worker-vectors replays this target's transcripts in

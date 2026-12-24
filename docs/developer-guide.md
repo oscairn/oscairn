@@ -598,6 +598,8 @@ Two checks run on a plugin as built, CLAP or LV2, without writing tests:
   effect must send notes on instead of making sound. An effect's side audio inputs are fed a signal of their own. An LV2 plugin stops after the export. `--juce-state NAME=VALUE` sets an attribute in a JUCE
   plugin's saved state; `--add-build PLATFORM=PATH --keep-archive FILE` carries another
   platform's build, and `--install FILE synth|effect` on that platform checks it there.
+  On Windows a package's staged files nest deep: with a long `TEMP`, let paths pass 260 characters
+  (`LongPathsEnabled` in the registry, as GitHub's runners have it).
 - `core/lv2-host/tests/production/run.py PROBE OUT --case NAME,PATH,ID,synth|effect,PARAM,VALUE`
   renders at two rates, two block sizes, offline and realtime, repeats with a fresh instance
   and checks that a parameter edit changes the sound. Its probe is built only with

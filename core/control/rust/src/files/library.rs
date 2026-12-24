@@ -1526,9 +1526,10 @@ pub(crate) fn reserved_name(component: &str) -> bool {
 }
 
 /// A new folder name in the data folder for an install's or export's unpacked files (`kind`
-/// "install" or "export"): ".<kind>-<this process's ID>-<random>", nothing made yet.
+/// "install" or "export"): ".<kind>-<this process's ID>-<random>", nothing made yet. One number, as every character
+/// counts under Windows' MAX_PATH: a staged file's path has two 64-digit names below it.
 pub fn staging_folder(kind: &str) -> Result<PathBuf, String> {
-    Ok(super::data_home()?.join(format!(".{kind}-{}-{}{}", std::process::id(), random(), random())))
+    Ok(super::data_home()?.join(format!(".{kind}-{}-{}", std::process::id(), random())))
 }
 
 /// Whether the wall clock is known to be right (RFC 0035's time state): OSCAIRN_TIME says "known"
@@ -1602,6 +1603,14 @@ mod folder_name_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use crate::files::item_types::built_in;
+
+    #[test]
+    fn a_staging_folder_s_name_is_short_for_windows_paths() {
+        let folder = staging_folder("install").unwrap();
+        let random = name_of(&folder).strip_prefix(&format!(".install-{}-", std::process::id())).unwrap().to_owned();
+        assert!((1..=10).contains(&random.len()) && random.bytes().all(|c| c.is_ascii_digit()), "{random}");
+        assert_ne!(folder, staging_folder("install").unwrap(), "each its own");
+    }
 
     #[test]
     fn a_new_folder_s_name_is_one_every_platform_can_hold() {

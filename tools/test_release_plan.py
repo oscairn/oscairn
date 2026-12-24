@@ -3,9 +3,12 @@
 target has what its row names."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import textwrap
 
 here = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("release_plan", here / "release-plan.py")
@@ -69,4 +72,33 @@ ok = run(**hand, TARGETS="fantom-0")
 assert ok.returncode == 0 and [line.split("=")[0] for line in ok.stdout.splitlines()] == ["matrix", "publish", "tag"], ok
 bad = run(**hand, TARGETS="nothing")
 assert bad.returncode == 1 and not bad.stdout and bad.stderr.startswith("::error::unknown target"), bad
+
+# The workflow's tag check, its own script (#822): no target makes every kind of file, and each file has the tag's whole version.
+step = (here.parent / ".github/workflows/release.yml").read_text(encoding="utf-8").split("- name: Check the tag names this version\n")[1]
+script = textwrap.dedent(step.split("run: |\n")[1].split("        env:\n")[0])
+
+
+def tag_check(tag, target, *files):
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "build-release").mkdir()
+        for f in files:
+            (Path(folder) / "build-release" / f).touch()
+        return subprocess.run(["bash", "-e", "-c", script], cwd=folder, env={**os.environ, "TAG": tag, "TARGET": target}, capture_output=True, text=True)
+
+
+made = {
+    "macos-arm64": ["Oscairn-{}-macos-arm64.dmg", "Oscairn-{}-macos-arm64.pkg"],
+    "linux-arm64": ["oscairn-{}-linux-arm64.tar.gz"],
+    "linux-x86_64": ["oscairn-{}-linux-x86_64.tar.gz"],
+    "fantom-0": ["oscairn-{}-fantom-0-bundle.tar.gz", "oscairn-{}-fantom-0-sources.tar"],
+}
+assert list(made) == every, "a new target's files are not checked here"
+for target, names in made.items() if os.name != "nt" else ():  # no release job runs on Windows, whose bash may be WSL's
+    for version in ("0.1.0", "0.1.0-alpha.1"):
+        done = tag_check(f"v{version}", target, *[n.format(version) for n in names])
+        assert done.returncode == 0, f"{target} {version}: {done}"
+    for name in names: # each kind of file alone, and versions the tag's is only a part of
+        for other in ("0.2.0", "0.1.0-alpha.1", "10.1.0", "0.1.01"):
+            done = tag_check("v0.1.0", target, *[n.format(other if n == name else "0.1.0") for n in names])
+            assert done.returncode == 1 and "does not carry the version of v0.1.0" in done.stdout, f"{name} {other}: {done}"
 print("release plan: ok")

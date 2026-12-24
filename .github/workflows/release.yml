@@ -351,7 +351,7 @@ jobs:
           set -e
           files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' -o -name '*.tar' -o -name '*.zip' ')')
           for f in $files; do
-            case $f in (*"${TAG#v}"*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
+            case $f in (*-"${TAG#v}-$TARGET"[-.]*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
           done
         env:
           TAG: ${{ needs.plan.outputs.tag }}

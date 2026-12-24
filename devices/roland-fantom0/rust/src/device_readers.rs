@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // The FANTOM-0's panel and keys for a Rust engine host, ported from
-// devices/roland-fantom0/src/DeviceReaders.cpp (hosts/audio/DeviceReaders.h says what each does):
+// devices/roland-fantom0/src/DeviceReaders.cpp, since deleted:
 // `openPanel`, `openKeyboard`, `panelLamps` and `openInputKeys` around the readers of this crate.
-// The C++ engine still calls the C++.
 
 use std::ffi::{CString, OsStr};
 use std::io::{Read, Write};

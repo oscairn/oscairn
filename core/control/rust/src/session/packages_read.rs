@@ -274,7 +274,11 @@ pub(super) fn app_folder(id: &str, version: &str) -> Result<PathBuf, String> {
 pub(super) struct AppRecord {
     pub(super) listing: String,
     pub(super) name: String,
+    /// The key that signed it; empty when it was installed unsigned.
+    pub(super) key: String,
     pub(super) installed: u64,
+    /// When the person confirmed what it may do (Unix time); 0 when they never did.
+    pub(super) confirmed: u64,
     pub(super) status: String,
     pub(super) permissions: Vec<String>,
 }
@@ -291,7 +295,7 @@ pub(super) fn app_record(id: &str, version: &str) -> Option<AppRecord> {
             return Err("invalid installed timestamp".to_owned());
         }
         let installed = installed_num as u64;
-        let _ = text(Some(field(Some(&doc), "key")?))?;
+        let key = text(Some(field(Some(&doc), "key")?))?;
         let mut status = String::new();
         if let Some(s) = doc.member("status") {
             let v = text(Some(s))?;
@@ -303,10 +307,8 @@ pub(super) fn app_record(id: &str, version: &str) -> Option<AppRecord> {
         for k in array(Some(field(Some(&doc), "permissions")?), 64)? {
             permissions.push(text(Some(k))?);
         }
-        if let Some(c) = doc.member("confirmed") {
-            let _ = number(Some(c))?;
-        }
-        Ok(AppRecord { listing, name, installed, status, permissions })
+        let confirmed = if let Some(c) = doc.member("confirmed") { number(Some(c))? as u64 } else { 0 };
+        Ok(AppRecord { listing, name, key, installed, confirmed, status, permissions })
     };
     parse().ok()
 }

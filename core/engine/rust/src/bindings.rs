@@ -3,7 +3,6 @@
     non_camel_case_types,
     non_snake_case,
     non_upper_case_globals,
-    dead_code,
     clippy::all,
     clippy::undocumented_unsafe_blocks,
     unpredictable_function_pointer_comparisons
@@ -11,15 +10,11 @@
 pub type oscairn_event = crate::event::Event;
 pub type oscairn_zones = crate::route::Zones;
 pub type oscairn_activity = crate::budget::Activity;
-pub type oscairn_key = crate::notes::Key;
 pub type oscairn_block = crate::notes::Timing;
 pub type oscairn_voice_budget_note_t = crate::notes::VoiceNote;
 pub type oscairn_bus = crate::audio::Bus;
 pub type oscairn_peaks = crate::audio::Peaks;
 pub type oscairn_route = crate::route::NoteRoute;
-pub type oscairn_notes = crate::notes::Notes;
-pub type oscairn_audio = crate::audio::Audio;
-pub type oscairn_run = crate::run::Run;
 pub type oscairn_harmony = crate::run::Harmony;
 pub type oscairn_atomic_u32 = core::sync::atomic::AtomicU32;
 pub type oscairn_atomic_u64 = core::sync::atomic::AtomicU64;

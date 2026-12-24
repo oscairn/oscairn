@@ -12,7 +12,7 @@ use super::export::{assets_of, content_ref, resolve_asset, with_build_names};
 use super::packages_fetch::{fetch_all, reuse, Download, CANCELED};
 use super::packages_choose;
 use super::packages_read::{
-    app_folder, app_versions, asset_installed_libraries, asset_library_root, asset_library_version, bad, make_tree_writable, open_library, present,
+    app_folder, app_record, app_versions, asset_installed_libraries, asset_library_root, asset_library_version, bad, make_tree_writable, open_library, present,
     read_bounded, read_recorded, recorded_file, remove_app, same_version, settle_apps, store_folder, stored_builds, stored_plugin, write_recorded,
     InstalledPackage, PackagePartInfo, PluginKey, Recorded, RECORDED_MUTEX,
 };
@@ -265,20 +265,6 @@ pub(super) struct State {
     pub(super) preinstall: super::Preinstall,
 }
 
-/// `AppRecord` (`performance.cpp`): `Apps/<id>@<version>/installed.json`.
-#[allow(dead_code)]
-#[derive(Clone, Debug, Default)]
-pub(super) struct AppRecord {
-    pub(super) read: bool,
-    pub(super) listing: String,
-    pub(super) name: String,
-    pub(super) key: String,
-    pub(super) status: String,
-    pub(super) installed: u64,
-    pub(super) confirmed: u64,
-    pub(super) permissions: Vec<String>,
-}
-
 fn json_text(v: Option<&Value>) -> Result<String, String> {
     match v {
         Some(Value::String(s)) if s.len() <= 4096 && !s.contains('\0') => Ok(s.clone()),
@@ -300,44 +286,6 @@ fn json_array(v: Option<&Value>, limit: usize) -> Result<&[Value], String> {
         Some(Value::Array(_)) => Err(bad("too many entries")),
         _ => Err(bad("expected array")),
     }
-}
-
-fn json_number(v: Option<&Value>) -> Result<f64, String> {
-    match v {
-        Some(Value::Number(s)) => {
-            let n: f64 = s.parse().map_err(|_| bad("invalid number"))?;
-            if !n.is_finite() {
-                return Err(bad("invalid number"));
-            }
-            Ok(n)
-        }
-        _ => Err(bad("expected number")),
-    }
-}
-
-pub(super) fn app_record(id: &str, version: &str) -> AppRecord {
-    let parse = || -> Result<AppRecord, String> {
-        let bytes = read_bounded(&app_folder(id, version)?.join("installed.json"), 64 * 1024)?;
-        let doc = json::parse(&bytes).ok_or_else(|| "invalid JSON".to_owned())?;
-        let listing = json_text(Some(json_field(Some(&doc), "listing")?))?;
-        let name = json_text(Some(json_field(Some(&doc), "name")?))?;
-        let installed = json_number(Some(json_field(Some(&doc), "installed")?))? as u64;
-        let key = json_text(Some(json_field(Some(&doc), "key")?))?;
-        let mut status = String::new();
-        if let Some(s) = doc.member("status") {
-            let v = json_text(Some(s))?;
-            if matches!(v.as_str(), "trusted" | "unknown" | "unsigned") {
-                status = v;
-            }
-        }
-        let mut permissions = Vec::new();
-        for k in json_array(Some(json_field(Some(&doc), "permissions")?), 64)? {
-            permissions.push(json_text(Some(k))?);
-        }
-        let confirmed = if let Some(c) = doc.member("confirmed") { json_number(Some(c))? as u64 } else { 0 };
-        Ok(AppRecord { read: true, listing, name, key, status, installed, confirmed, permissions })
-    };
-    parse().unwrap_or_default()
 }
 
 fn owner_file(id: &str) -> Result<PathBuf, String> {
@@ -1947,8 +1895,7 @@ impl Session {
                     }
                     "app" => {
                         q.platform == this_platform && {
-                            let a = app_record(&q.id, &q.version);
-                            a.read && a.listing == *listing
+                            app_record(&q.id, &q.version).is_some_and(|a| a.listing == *listing)
                         }
                     }
                     _ => false,
@@ -2027,10 +1974,7 @@ impl Session {
             }
             let mut grants = Vec::new();
             if part.kind == Kind::App {
-                let here = app_record(&part.id, &part.version);
-                if !here.read || here.listing != part.listing {
-                    continue;
-                }
+                let Some(here) = app_record(&part.id, &part.version).filter(|a| a.listing == part.listing) else { continue };
                 grants = app_grants.get(&part.id).cloned().unwrap_or(here.permissions);
             }
             let mut builds = Vec::new();
@@ -2738,10 +2682,9 @@ impl Session {
                 return Err(InstallError::Failed(refuse(format!("{what} is signed by a revoked key ({})", s.key))));
             }
             let PartState::Read { root, .. } = state else {
-                let here = app_record(&part.id, &part.version);
-                if !here.read || here.listing != part.listing {
+                let Some(here) = app_record(&part.id, &part.version).filter(|a| a.listing == part.listing) else {
                     return Err(InstallError::Failed(refuse(format!("{what} is not installed here"))));
-                }
+                };
                 app_grants.insert(part.id.clone(), here.permissions);
                 continue;
             };
@@ -2774,10 +2717,9 @@ impl Session {
             let mut granted: Option<Vec<String>> = None;
             let mut confirmed: u64 = 0;
             if versions.iter().any(|v| v == &part.version) {
-                let here = app_record(&part.id, &part.version);
-                if !here.read {
+                let Some(here) = app_record(&part.id, &part.version) else {
                     return Err(InstallError::Failed(refuse(format!("the record of {what} here cannot be read; remove it and install it again"))));
-                }
+                };
                 if here.listing != part.listing {
                     return Err(InstallError::Failed(refuse(format!(
                         "{what} here is not the one this package carries: one version has one set of files"
@@ -2798,13 +2740,12 @@ impl Session {
                         part.name, part.version
                     ))));
                 }
-                let here = app_record(&part.id, newest);
-                if !here.read {
+                let Some(here) = app_record(&part.id, newest) else {
                     return Err(InstallError::Failed(refuse(format!(
                         "the record of the app {} {newest} here cannot be read, so no update can be held to its publisher; remove it and install it again",
                         part.name
                     ))));
-                }
+                };
                 if here.key.is_empty() {
                     return Err(InstallError::Failed(refuse(format!(
                         "the app {} {newest} here was installed unsigned, so no update can be shown to be its publisher's; remove it first",
@@ -3217,12 +3158,11 @@ impl Session {
             out.missing_items = missing_items_of(std::mem::take(&mut out.missing_items), &lib.types, lib.all_items());
             return Ok(out);
         }
-        // shortcut: legacy format 3 archive install (package.cpp's readPackage) is not ported to Rust yet.
         let is_dir = fs::metadata(path).is_ok_and(|m| m.is_dir());
         if !is_dir && !looks_like_zip(path) {
             return Err(InstallError::Failed("not a usable Oscairn archive: it is not a zip archive".to_owned()));
         }
-        Err(InstallError::Failed("not a usable Oscairn archive: format 3 archives are not supported by the Rust session yet".to_owned()))
+        Err(InstallError::Failed("not a usable Oscairn archive: format 3 archives are not supported".to_owned()))
     }
 
     /// RFC 0052's catalog lookup by type and hash, with optional same-ID inexact matches.
@@ -3636,8 +3576,7 @@ impl Session {
                 }
                 chosen = pick.version.clone();
                 if index.format != 2 {
-                    // shortcut: legacy format 3 repository install (package.cpp's readPackage) is not ported to Rust yet.
-                    return Err("not a usable Oscairn archive: format 3 archives are not supported by the Rust session yet".to_owned());
+                    return Err("not a usable Oscairn archive: format 3 archives are not supported".to_owned());
                 }
                 let mut ctx = ResolveCtx {
                     from: &mut *from,

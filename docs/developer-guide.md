@@ -425,7 +425,7 @@ Complete projects are still future work. Sounds, Performances and the library ar
 ## Packaging and portability
 
 Built today ([RFC 0006](rfcs/0006-packages-and-portability.md)): an exported Performance or
-Sound is a [library archive](library-archive.md) (format 3) that carries every build of each
+Sound is a [library archive](library-archive.md#version-4) (format 4) that carries every build of each
 CLAP plugin it uses that the exporting machine has, each file hashed. Installing one puts the
 builds in the data folder's plugin store, and a Performance's `lock` records each build's
 digest ([format](performance-format.md)). A plugin that is missing, in another version, or

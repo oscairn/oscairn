@@ -2011,9 +2011,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   no package. The plugin builds a library archive carried go into the plugin store and stay there when
   the library is removed: `plugins.list`, `plugins.remove`.)
 - **Packages with parts** (package format 4, [RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)).
-  The Rust reader (`core/package/rust`) reads them; version 3 archives still install as above until the
-  cutover (#541). `library.contents` of one returns `kind` `package`, `format` 4, `release` (the
-  package's own version) and `parts`, each `{kind,role,id,version,name,platform,items,size,installed,here}`:
+  `core/package/rust` reads them; a version 3 archive is refused (#541).
+  `library.contents` of one returns `kind` `package`, `format` 4, `release` (the package's own version) and `parts`, each `{kind,role,id,version,name,platform,items,size,installed,here}`:
   `kind` `build`, `assets`, `library`, `licenses` or `app`, `role` `required` or `optional` (only a library part
   may be optional: an example library), `items` a library part's item count, `installed` the bytes it
   installs and `here` whether the archive holds it (an archive made for one device leaves out other

@@ -1474,7 +1474,8 @@ impl Recorder {
         self.committed.load(Ordering::SeqCst)
     }
 
-    pub fn set_ring_seconds(&mut self, seconds: f64) {
+    #[cfg(test)]
+    fn set_ring_seconds(&mut self, seconds: f64) {
         self.ring_seconds = seconds;
     }
 
@@ -1486,7 +1487,8 @@ impl Recorder {
         Self::retro_bytes(self.retro_seconds, &self.retro.taps, self.sample_rate, self.max_frames)
     }
 
-    pub fn set_disk_reserve(&mut self, bytes: u64) {
+    #[cfg(test)]
+    fn set_disk_reserve(&mut self, bytes: u64) {
         self.reserve = bytes;
     }
 
@@ -1495,8 +1497,9 @@ impl Recorder {
         self.disk_space = Some(f);
     }
 
-    /// For tests: stalls or releases the writer thread.
-    pub fn hold_writer(&self, hold: bool) {
+    /// Stalls or releases the writer thread.
+    #[cfg(test)]
+    fn hold_writer(&self, hold: bool) {
         self.shared.hold.store(hold, Ordering::SeqCst);
     }
 

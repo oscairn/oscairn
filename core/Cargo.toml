@@ -5,7 +5,7 @@
 [workspace]
 resolver = "2"
 members = ["engine/rust", "clap-host/rust", "package/rust", "control/rust", "plugin-scan/rust", "layout/rust", "hardware/rust", "private-file/rust", "factory-reset/rust", "../hosts/plugin-core/rust", "../hosts/plugin-clap/rust", "../hosts/common/rust", "../hosts/render/rust", "../hosts/engine/rust", "../tools/engine-timing/rust", "lv2-host/rust", "log/rust"]
-exclude = ["engine/rust/bindgen", "clap-host/rust/vendor", "control/rust/vendor"]
+exclude = ["clap-host/rust/vendor", "control/rust/vendor"]
 
 # The UI's own patch (ui/Cargo.toml), which the DAW plugin's editor brings into this lock; not built here.
 [patch.crates-io]

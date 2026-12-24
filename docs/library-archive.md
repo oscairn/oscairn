@@ -1,8 +1,8 @@
 # Library archive format, version 3
 
 Version 4, packages with several part types ([RFC 0050](rfcs/0050-packages-with-multiple-part-types.md)),
-is being built: its format is [below](#version-4), read and written by `core/package/rust`. Devices
-read version 3 until the cutover (#541), when this document is rewritten as version 4.
+is the format in use: it is [below](#version-4), read and written by `core/package/rust`. Version 3, which most
+of this document describes, is no longer read (#541); version 4 still refers to its rules.
 
 A library, an exported Performance, Sound or setlist, or a plugin package is one archive file
 ([RFC 0021](rfcs/0021-sounds-performances-and-library.md#libraries)): a zip holding

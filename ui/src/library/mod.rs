@@ -34,7 +34,6 @@ mod side;
 
 pub use filters::Installed;
 pub use catalog::{offers, older, why_not, CodeQuestion, Installed as InstalledPackage, Listing, Offer, Package};
-#[allow(unused_imports)] // add_part_params / AddPartCtx are ready for RFC 0050's part-picker UI (#718).
 pub use catalog_flow::{install_ended, install_params, progress_text, trust_params, Ctx as InstallCtx, Ended, CANCELED};
 #[cfg(test)]
 pub use catalog_flow::AddPartCtx;

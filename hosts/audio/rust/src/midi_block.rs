@@ -139,10 +139,6 @@ impl MidiBlock {
         self.events[self.count as usize] = event;
         self.count += 1;
     }
-
-    pub fn append_untagged(&mut self, bytes: &[u8]) {
-        self.append(bytes, UNTAGGED_SOURCE);
-    }
 }
 
 #[cfg(test)]

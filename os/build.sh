@@ -25,8 +25,12 @@ docker build -q -t oscairn-os-builder "$here/docker" > /dev/null
 volume=${OSCAIRN_OS_VOLUME:-oscairn-os}
 case $volume in /*) mkdir -p "$volume" ;; *) docker volume create "$volume" > /dev/null ;; esac # a path is a folder the CI caches
 mkdir -p "$repo/build-os"
+# In a git worktree .git is a file that points into the main checkout: mount that too, at its own path, so the
+# container's git finds the repository (container-build.sh lists the files to build from with it).
+git_dir=$(cd "$repo" && cd "$(git rev-parse --git-common-dir 2> /dev/null)" 2> /dev/null && pwd) || git_dir=
+case $git_dir in "" | "$repo"/*) git_dir= ;; esac
 run() {
-	docker run --rm -v "$volume":/work -v "$repo":/src:ro -v "$repo/build-os":/out -e HOME=/tmp -e OSCAIRN_BASE_MODE -e OSCAIRN_BASE_PRUNE oscairn-os-builder \
+	docker run --rm -v "$volume":/work -v "$repo":/src:ro ${git_dir:+-v "$git_dir:$git_dir:ro"} -v "$repo/build-os":/out -e HOME=/tmp -e OSCAIRN_BASE_MODE -e OSCAIRN_BASE_PRUNE oscairn-os-builder \
 		sh -c "chown builder: /work /out && exec runuser -u builder -- env HOME=/tmp $*"
 }
 

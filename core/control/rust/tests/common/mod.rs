@@ -318,7 +318,8 @@ impl GraphRig {
     pub fn wire(&mut self, from: u32, to: u32) -> Res {
         // As many channels as the source has, at most two (the fixtures' one-channel instruments are heard on the left).
         let channels = self.graph.node(from).map_or(2, |h| h.audio_outputs.clamp(1, 2));
-        let c = oscairn_engine_core::graph::Connection { from: (from, 0, 0), to: (to, 0, 0), channels, gain: 1.0, live: [0; 4] };
+        let port = self.graph.node(from).and_then(|h| h.host.ports(false, |ps| ps.first().map(|p| p.id))).unwrap_or(0); // the first, whatever its id
+        let c = oscairn_engine_core::graph::Connection { from: (from, port, 0), to: (to, 0, 0), channels, gain: 1.0, live: [0; 4] };
         self.graph.connect_audio(&c).map_err(|r| r.0.to_owned())
     }
     /// Notes from the graph input to `to`, through `zone` (none: every note).

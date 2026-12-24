@@ -392,7 +392,7 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
     use super::*;
 
     #[test]
@@ -424,6 +424,96 @@ mod tests {
         assert_eq!(got, b"hello");
         assert!(Zip::open(&path, 1).is_err());
         assert!(Writer::create(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bytes to write over a file's, each at its offset.
+    type Changes<'a> = &'a [(usize, &'a [u8])];
+
+    /// Two stored entries, `a` (3 bytes) and `b` (5), and where each record starts: both local headers, both central ones, the end.
+    fn two(dir: &Path) -> (std::path::PathBuf, Vec<u8>, [usize; 5]) {
+        let path = dir.join("two.zip");
+        let _ = std::fs::remove_file(&path);
+        let mut w = Writer::create(&path).unwrap();
+        w.add("a", 3, &mut &b"aaa"[..]).unwrap();
+        w.add("b", 5, &mut &b"bbbbb"[..]).unwrap();
+        w.finish().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        (path, bytes, [0, 34, 70, 117, 164])
+    }
+
+    #[test]
+    fn records_that_disagree_are_refused() {
+        let dir = std::env::temp_dir().join(format!("oscairn-zip-records-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, good, [a, b, cd_a, cd_b, end]) = two(&dir);
+        assert!(good[a..].starts_with(b"PK\x03\x04") && good[b..].starts_with(b"PK\x03\x04"));
+        assert!(good[cd_a..].starts_with(b"PK\x01\x02") && good[cd_b..].starts_with(b"PK\x01\x02") && good[end..].starts_with(b"PK\x05\x06"));
+        // Opens it with these bytes changed and reads every entry whole.
+        let read = |changes: Changes| -> Result<()> {
+            let mut bytes = good.clone();
+            for (at, new) in changes {
+                bytes[*at..*at + new.len()].copy_from_slice(new);
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            let z = Zip::open(&path, 10)?;
+            z.entries.iter().try_for_each(|e| z.read(e, |_| Ok(())))
+        };
+        read(&[]).unwrap();
+        let max = [0xFFu8; 4];
+        // The CRC-32 of `a`'s data read one byte late, so that only where it ends is wrong.
+        let mut late = Crc32::new();
+        late.update(&good[a + 32..a + 35]);
+        let late = late.value().to_le_bytes();
+        let cases: [(&str, &str, Changes); 11] = [
+            ("two entries over one span of data", "entries that overlap", &[(cd_b + 42, &[0])]),
+            ("data running into the next entry", "entries that overlap", &[(cd_a + 20, &[5]), (cd_a + 24, &[5])]),
+            ("data running into the directory", "entries that overlap", &[(cd_b + 20, &[60]), (cd_b + 24, &[60])]),
+            ("an entry past the end of the file", "entries that overlap", &[(cd_b + 42, &[0xF0, 0xFF, 0xFF, 0x7F])]),
+            ("a local header with another name", "an entry cannot be read", &[(b + 30, b"c")]),
+            ("no local header there", "an entry cannot be read", &[(b, b"XX")]),
+            ("a local extra field pushing the data into the next entry", "an entry cannot be read", &[(a + 28, &[1]), (cd_a + 16, &late)]),
+            ("another CRC-32", "an entry cannot be read", &[(cd_a + 16, &[0, 0, 0, 0])]),
+            ("a directory outside the file", "not a zip file", &[(end + 16, &[0xF0, 0xFF, 0xFF, 0x7F])]),
+            ("more entries than the directory holds", "an entry cannot be read", &[(end + 8, &[3]), (end + 10, &[3])]),
+            ("Zip64 values with no Zip64 record", "not a zip file", &[(end + 16, &max)]),
+        ];
+        for (what, why, changes) in cases {
+            let got = read(changes).expect_err(what).to_string();
+            assert!(got.contains(why), "{what}: {got}");
+        }
+
+        // The same file with Zip64 records: the record at `end`, its locator, then an end record that defers to it.
+        let mut big = good[..end].to_vec();
+        big.extend_from_slice(b"PK\x06\x06");
+        big.extend_from_slice(&44u64.to_le_bytes());
+        big.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        for v in [2, 2, (end - cd_a) as u64, cd_a as u64] {
+            big.extend_from_slice(&v.to_le_bytes());
+        }
+        big.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+        big.extend_from_slice(&(end as u64).to_le_bytes());
+        big.extend_from_slice(&1u32.to_le_bytes());
+        big.extend_from_slice(b"PK\x05\x06\0\0\0\0\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\0\0");
+        let open = |at: usize, new: &[u8]| {
+            let mut bytes = big.clone();
+            bytes[at..at + new.len()].copy_from_slice(new);
+            std::fs::write(&path, &bytes).unwrap();
+            Zip::open(&path, 10).map(|z| z.entries.len())
+        };
+        assert_eq!(open(0, b"P").unwrap(), 2);
+        for (what, at, new) in [
+            ("no Zip64 record there", end, &b"XX"[..]),
+            ("a Zip64 record on another disk", end + 16, &[1]),
+            ("a Zip64 record whose two counts differ", end + 24, &[1]),
+            ("a Zip64 directory outside the file", end + 48, &[0xFF; 8]),
+            ("no Zip64 locator there", end + 56, b"XX"),
+            ("a Zip64 locator that points past the file", end + 64, &[0xFF; 8]),
+        ] {
+            open(at, new).expect_err(what);
+        }
+        let many = open(end + 24, &[11, 0, 0, 0, 0, 0, 0, 0, 11]).unwrap_err().to_string();
+        assert!(many.contains("too many entries"), "{many}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

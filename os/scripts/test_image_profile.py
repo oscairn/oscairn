@@ -91,6 +91,17 @@ with tempfile.TemporaryDirectory(prefix="oscairn-image-") as temporary:
     fails("the simulated accelerator's service in a program", files=[("usr/bin/oscairn-engine", b"\x7fELF oscairn.sim/1\0")],
           needle="names oscairn.sim/")
 
+    # HTTPS (RFC 0039): libcurl and the CA bundle it reads.
+    curl = ("usr/lib/libcurl.so.4.8.0", b"\x7fELF /etc/ssl/certs/ca-certificates.crt\0")
+    bundle = ("etc/ssl/certs/ca-certificates.crt", b"-----BEGIN CERTIFICATE-----")
+    fails("libcurl without a CA bundle", files=[curl], needle="no CA bundle")
+    fails("libcurl with an empty CA bundle", files=[curl, (bundle[0], b"")], needle="no CA bundle")
+    fails("libcurl built to read no CA bundle", files=[(curl[0], b"\x7fELF"), bundle], needle="does not read")
+    for path, data in (curl, bundle):
+        (target / path).parent.mkdir(parents=True, exist_ok=True)
+        (target / path).write_bytes(data)
+    expect(check.check("pedal", base, pedal, kernel, str(target)) == [], "libcurl with the CA bundle it reads passes")
+
     # Declared but missing.
     fails("a FANTOM panel without the reader", profile={**pedal, "panel": {"protocol": "roland-i2c-slave"}},
           needle="BR2_PACKAGE_OSCAIRN_ROLAND_FANTOM0 is not set")

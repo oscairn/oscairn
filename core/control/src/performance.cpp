@@ -4325,10 +4325,13 @@ std::vector<Control::InstalledPackage> Session::installedPackages() {
     settleApps();
     const auto libraries=library().installed();
     std::vector<InstalledPackage> out;
+    std::vector<std::vector<std::string>> builds; // each recorded one's plugin builds here
     {
         std::lock_guard lock(recordedMutex);
         for(const auto& r:readRecorded())if(present(r,libraries,assets_)){
             out.push_back(r.package);
+            builds.emplace_back();
+            for(const auto& [format,id,version]:r.plugins)if(const auto at=storedPlugin(format,id,version);!at.empty())builds.back().push_back(at.string());
             // Recorded before records carried names: a plugin package's first plugin's.
             if(r.package.name.empty() && r.package.kind=="plugin" && !r.plugins.empty())out.back().name=storedName(std::get<0>(r.plugins.front()),std::get<1>(r.plugins.front()),std::get<2>(r.plugins.front()));
         }
@@ -4345,7 +4348,7 @@ std::vector<Control::InstalledPackage> Session::installedPackages() {
         else if(p.kind=="asset"){for(const auto& l:assetLibraries)if(l.id==p.id)p.name=l.name;}
     }
     for(auto& p:out)for(auto& q:p.parts)if(q.kind=="app"){const auto a=appRecord(q.id,q.version);if(a.read)q.status=a.status;}
-    markWithdrawn(out);
+    markWithdrawn(out,builds);
     return out;
 }
 

@@ -51,6 +51,9 @@ pub struct Layout {
     pub pickers: Vec<Picker>,
     /// The `palette`: each name and its color as the file writes it (`#RRGGBB`), for the host to hold to its theme.
     pub palette: Vec<(String, String)>,
+    /// How many `keyboard` elements the file has (#531). Keyboard `k`'s item's `param` comes after the pickers' as theirs
+    /// come after the selections': a key (0 to 127) of the host's own.
+    pub keyboards: usize,
 }
 
 /// An `item-picker` element as the host draws it: its id, item type, label (its `label`, else its id), built-in name
@@ -146,6 +149,8 @@ pub struct Item {
     pub text: Option<String>,
     /// A `button`'s icon (`ICONS`' place from 1; 0 none).
     pub icon: i32,
+    /// A key `range` with a learn button at each end (its `learn`).
+    pub learn: bool,
     /// The nested page it is on (an index into its page's `tabs`); None on a page of elements.
     pub tab: Option<usize>,
 }
@@ -175,10 +180,10 @@ pub struct Place {
     pub h: u32,
 }
 
-/// The layout a screen of `width` by `height` shows: the first mode whose `min` fits, full before compact (RFC 0048
-/// "The pick"); None (the generated editor) when none fits.
-pub fn pick(layouts: &[Layout], width: f32, height: f32) -> Option<usize> {
-    ["full", "compact"].iter().find_map(|mode| layouts.iter().position(|l| l.mode == *mode && l.min.0 <= width && l.min.1 <= height))
+/// The layout a screen of `width` by `height` (what each layout's own tabs leave it) shows: the first mode whose `min` fits,
+/// full before compact (RFC 0048 "The pick"); None (the generated editor) when none fits.
+pub fn pick(layouts: &[Layout], width: f32, height: impl Fn(&Layout) -> f32) -> Option<usize> {
+    ["full", "compact"].iter().find_map(|mode| layouts.iter().position(|l| l.mode == *mode && l.min.0 <= width && l.min.1 <= height(l)))
 }
 
 /// The folder inside a layout folder that holds its layouts' widget files (RFC 0051): reserved, never a plugin id's.
@@ -696,7 +701,8 @@ impl Walk<'_, '_> {
             match kind {
                 "knob" | "slider" | "drawbar" | "switch" | "list" | "stepper" => allowed.push("parameter"),
                 "button" => allowed.extend(["parameter", "icon"]),
-                "range" => allowed.extend(["parameter", "high"]),
+                "range" => allowed.extend(["parameter", "high", "learn"]),
+                "keyboard" => {}
                 "label" => allowed.push("text"),
                 "image" => allowed.push("source"),
                 "view" => allowed.push("name"),
@@ -793,6 +799,13 @@ impl Walk<'_, '_> {
                     if self.ps.get(l).map(kind_of) != self.ps.get(h).map(kind_of) {
                         return Err(problem(file, &here, "a range's low and high ends are of different kinds"));
                     }
+                    match el.member("learn") {
+                        None | Some(Value::Bool(false)) => {}
+                        Some(Value::Bool(true)) if self.ps.get(l).map(kind_of) != Some(1) => return Err(problem(file, &here, "\"learn\" needs a range of keys")),
+                        Some(Value::Bool(true)) if el.member("place").is_none() => return Err(problem(file, &here, "\"learn\" needs a \"place\"")),
+                        Some(Value::Bool(true)) => {}
+                        Some(_) => return Err(problem(file, &format!("{here}/learn"), "is not true or false")),
+                    }
                 }
                 "view" => {
                     let name = string_member(el, "name", file, &format!("{here}/name"))?;
@@ -801,9 +814,10 @@ impl Walk<'_, '_> {
                     }
                 }
                 "image" if !matches!(el.member("source"), Some(Value::String(s)) if !s.is_empty()) => return Err(missing(file, &here, "source")),
+                "keyboard" if el.member("place").is_none() => return Err(missing(file, &here, "place")),
                 "item-picker" => item_picker(el, file, &here, self.ps, self.pickers)?,
                 "widget" => self.widget(el, &here, rows)?,
-                _ => {} // a label, or an image with its source
+                _ => {} // a label, a keyboard, or an image with its source
             }
         }
         Ok(())
@@ -1093,7 +1107,7 @@ fn tabs_block(tabs: &Value, file: &str) -> Check<usize> {
 pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     let mut pickers = HashSet::new();
     let (doc, grid) = checked(text, file, ps, &mut pickers)?;
-    let mut drawn = Drawn { ps, count: 0, file, selections: vec![], pickers: vec![] };
+    let mut drawn = Drawn { ps, count: 0, file, selections: vec![], pickers: vec![], keyboards: 0 };
     let screen = doc.member("screen");
     let min = screen.and_then(|s| s.member("min"));
     let size = |k: &str| min.and_then(|m| m.member(k)).and_then(as_number).unwrap_or(0.) as f32;
@@ -1116,12 +1130,15 @@ pub fn read(text: &[u8], file: &str, ps: &[Param]) -> Result<Layout, String> {
     for item in pages.iter_mut().flat_map(|p| p.items.iter_mut()).filter(|i| i.widget == "picker") {
         item.param += own;
     }
+    for item in pages.iter_mut().flat_map(|p| p.items.iter_mut()).filter(|i| i.widget == "keyboard") {
+        item.param += own + drawn.pickers.len();
+    }
     let cells = |n: i64| u32::try_from(n).unwrap_or(0);
     let palette = match doc.member("palette") {
         Some(Value::Object(colors)) => colors.iter().filter_map(|(name, c)| Some((name.to_string(), as_str(c)?.to_owned()))).collect(),
         _ => vec![],
     };
-    Ok(Layout { mode, min: (size("width"), size("height")), grid: (cells(grid.columns), cells(grid.rows)), pages, places, selections: drawn.selections, pickers: drawn.pickers, palette })
+    Ok(Layout { mode, min: (size("width"), size("height")), grid: (cells(grid.columns), cells(grid.rows)), pages, places, selections: drawn.selections, pickers: drawn.pickers, palette, keyboards: drawn.keyboards })
 }
 
 fn as_str(v: &Value) -> Option<&str> {
@@ -1166,6 +1183,7 @@ struct Drawn<'a> {
     file: &'a str,
     selections: Vec<Selection>,
     pickers: Vec<Picker>,
+    keyboards: usize,
 }
 
 impl Drawn<'_> {
@@ -1294,6 +1312,7 @@ impl Drawn<'_> {
                         place: at,
                         text,
                         icon,
+                        learn: false,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1313,6 +1332,7 @@ impl Drawn<'_> {
                         place: at,
                         text: None,
                         icon: 0,
+                        learn: matches!(e.member("learn"), Some(Value::Bool(true))),
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1349,6 +1369,7 @@ impl Drawn<'_> {
                                 place: None,
                                 text: None,
                                 icon: 0,
+                                learn: false,
                                 tab: None,
                             };
                             self.push(&mut out.items, item)?;
@@ -1372,10 +1393,31 @@ impl Drawn<'_> {
                         place: at,
                         text: None,
                         icon: 0,
+                        learn: false,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
                     self.selections.push(Selection { id, count, name });
+                }
+                "keyboard" => {
+                    let item = Item {
+                        heading: heading.clone(),
+                        param: self.keyboards, // numbered after the pickers once all are read (`read`)
+                        high: None,
+                        widget: "keyboard",
+                        visible,
+                        rows,
+                        table: None,
+                        detail: None,
+                        label: label_of(e),
+                        place: at,
+                        text: None,
+                        icon: 0,
+                        learn: false,
+                        tab: None,
+                    };
+                    self.push(&mut out.items, item)?;
+                    self.keyboards += 1;
                 }
                 "item-picker" => {
                     let id = text_of(e, "id").unwrap_or_default().to_owned();
@@ -1394,6 +1436,7 @@ impl Drawn<'_> {
                         place: at,
                         text: None,
                         icon: 0,
+                        learn: false,
                         tab: None,
                     };
                     self.push(&mut out.items, item)?;
@@ -1437,6 +1480,7 @@ impl Drawn<'_> {
                                 place: None,
                                 text: None,
                                 icon: 0,
+                                learn: false,
                                 tab: None,
                             };
                             self.push(&mut out.items, item)?;
@@ -1466,6 +1510,7 @@ impl Drawn<'_> {
                             place: None,
                             text: None,
                             icon: 0,
+                            learn: false,
                             tab: None,
                         };
                         self.push(&mut out.items, item)?;

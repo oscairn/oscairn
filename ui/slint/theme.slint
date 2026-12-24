@@ -1266,7 +1266,7 @@ export component TabPages inherits Rectangle {
     // The host's placement: 0 strips on top, 1 rails at the left, 2 strips along the bottom (the sides' numbers).
     out property <int> mode: root.placed == TabPlacement.bottom ? 2 : root.placed == TabPlacement.top ? 0 : root.placed == TabPlacement.side ? 1 : root.side-area > root.top-area ? 1 : 0;
     // Along the bottom, docked flush (the Pane rule): each strip shorter than a row on top and sharing the whole width.
-    property <length> strip-h: Theme.touch * 0.77;
+    out property <length> strip-h: Theme.touch * 0.77;
     pure function rail-side(side: int) -> bool {
         return side == 1 || side == 3;
     }
@@ -1426,6 +1426,7 @@ export component RowMark inherits Rectangle {
 export component SliderBar inherits Rectangle {
     in property <float> norm;
     in property <float> high: -1;
+    in property <int> end: -1; // the end of a range being changed: 0 low, 1 high
     in property <bool> bipolar;
     in property <bool> upright;
     in property <bool> from-top;
@@ -1471,6 +1472,17 @@ export component SliderBar inherits Rectangle {
         upright: root.upright;
         x: upright ? (parent.width - self.width) / 2 : v * root.along - self.width / 2;
         y: upright ? (1 - v) * root.along - self.height / 2 : (parent.height - self.height) / 2;
+    }
+    // The end of a range the dial has: a ring round its thumb.
+    if root.high >= 0 && root.end >= 0: Rectangle {
+        property <length> side: Theme.thumb + 2 * Theme.pad-tight;
+        x: (root.end == 1 ? root.high : root.norm) * root.along - self.side / 2;
+        y: (parent.height - self.side) / 2;
+        width: self.side;
+        height: self.side;
+        border-radius: self.side / 2;
+        border-width: Theme.cursor-width;
+        border-color: Theme.focus;
     }
     // Over the value's thumb, so it shows where the two overlap.
     if root.ghost >= 0: Thumb {

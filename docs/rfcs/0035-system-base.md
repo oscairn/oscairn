@@ -45,6 +45,18 @@ and reports the engine's `audioUnderruns` from `session.status` beside it. Not d
 `CONFIG_PREEMPT`, and nothing has run on a device (the procedure is in
 [docs/kick.md](../kick.md#measuring-latency)), so neither box is ticked: both gates need a device.
 
+Steps 7 and 8, partly built (2026-12-22; os/README.md, "Licenses" and "Known vulnerabilities").
+Step 7: `os/build.sh cve` lists the known vulnerabilities of an image's packages (Buildroot's
+`show-info`, `generate-cyclonedx` and `cve-check`), a workflow runs it weekly for the three images,
+and libcurl 7.80.0 put in on purpose was reported; the version policy is in os/README.md. Not built:
+the report beside a release, an issue opened for a new CVE, a check of the vendored libraries and
+crates, signed security images. Step 8: every whole image build collects `legal-info` and stops on a
+missing license file or an unreviewed warning; the image carries the texts, Settings > About >
+Licenses shows every package the manifest names with the written offer, and the release workflow
+publishes the source archive beside the FANTOM bundle. Not done: an image built from that archive
+alone, the offer's text confirmed by the owner, the offer in printed documentation. Neither box is
+ticked.
+
 Steps 3 and 4, partly built (2026-11-08; os/README.md, "Audio cores"). From the profile's
 `realtimeCores` (the last cores; core 3 of four) at `instrument` and `pass-through`: `nohz_full=`
 and `irqaffinity=` on the kernel's command line, the session's isolated cpuset partition, which
@@ -616,7 +628,7 @@ not contain its code, and apps and services that use it handle its absence grace
 ### Where things stand
 
 The image already works this way for two things: CMake options (`OSCAIRN_STANDALONE`,
-`OSCAIRN_ENGINE`, `OSCAIRN_MODULAR`, `OSCAIRN_LV2`) and the Buildroot options that set them
+`OSCAIRN_ENGINE`, `OSCAIRN_LV2`) and the Buildroot options that set them
 (`BR2_PACKAGE_OSCAIRN_STANDALONE` brings JUCE and X11 only when chosen, `BR2_PACKAGE_OSCAIRN_LV2`
 brings Lilv). Profiles describe hardware (`screens`, `network.wifi`, `power.battery`,
 `midi.usbDevice`, RFC 0024). `session.hello` returns protocol capabilities, not hardware ones.

@@ -986,3 +986,53 @@ fn picker_polish_screenshots() {
     p.s.frame();
     png_of(&dir, &p.s.pixels, p.s.w, p.s.h, &format!("{prefix}-picker"));
 }
+
+// A cursor step inside the view repaints the two rows it is about and nothing else (the line under the list used to be
+// repainted with them, unchanged), and the view turns instead of following each step by a row, so a walk down the 1000 items
+// repaints the whole list once a view. At the FANTOM-07's size and scale, whose frame is dear by the pixel (#775).
+#[test]
+fn a_cursor_step_repaints_two_rows() {
+    fit_to_window();
+    let mut p = Picker::new(stock(3000));
+    app_theme(&p.s);
+    p.s.set_scale(1.55);
+    p.s.ui.set_screen(13);
+    p.answer();
+    for _ in 0..3 {
+        p.s.frame();
+        p.c.show();
+    }
+    let ui = p.ui().clone_strong();
+    let state = ui.global::<PartState>();
+    let per = state.get_rows_per_view() as usize;
+    assert!(per > 8, "a view of rows: {per}");
+    let row = (ui.global::<crate::Theme>().get_list_row() * 1.55).ceil() as usize * W;
+    p.act(Action::Move { pane: None, by: 1 });
+    p.s.frame();
+    for by in [1, -1] {
+        let (mut turns, steps) = (0, 4 * per);
+        for step in 0..steps {
+            let first = state.get_first();
+            p.act(Action::Move { pane: None, by });
+            p.s.frame().expect("the cursor moved");
+            assert!(rows(&ui).iter().any(|r| r.cursor));
+            if state.get_first() == first {
+                assert!(p.s.painted <= 2 * row, "step {step} by {by}: {} pixels repainted, two rows are {}", p.s.painted, 2 * row);
+            } else {
+                turns += 1;
+            }
+        }
+        assert!(turns <= steps / (per - 1) + 1, "by {by}: the whole list repainted {turns} times in {steps} steps, {per} rows a view");
+    }
+    // The Library's own list, after the picker, follows the cursor by a row as every list does.
+    p.c.hidden();
+    p.c.open();
+    p.c.shown();
+    p.ask();
+    p.answer();
+    p.act(Action::Move { pane: None, by: 1 });
+    p.act(Action::Move { pane: None, by: per as i32 });
+    let first = state.get_first();
+    p.act(Action::Move { pane: None, by: 1 });
+    assert_eq!(state.get_first(), first + 1);
+}

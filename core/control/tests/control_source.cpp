@@ -37,7 +37,7 @@ namespace
     constexpr uint32_t maxFrames = 256;
     constexpr clap_id gain = 7; // the fixture's
     constexpr size_t step = 6000, gate = 3000; // a sixteenth at 120 BPM, and its gate
-    // The sequencer's Lock A values (plugins/step-sequencer/step_sequencer.cpp).
+    // The sequencer's Lock A values (core/engine/tests/test_sequencer.cpp).
     constexpr std::array<double, 16> locks{.8, .2, .5, .35, .8, .2, .5, .35, .65, .15, .4, .25, .65, .15, .4, .25};
     // Two outputs: Main (the fixture A) and B (the fixture B), each fixture's left channel on its own.
     const AudioLayout twoOutputs{{}, {{0, "Main", 2, 0}, {1, "B", 2, 0}}};

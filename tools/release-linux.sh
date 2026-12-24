@@ -36,7 +36,7 @@ if [ -n "${OSCAIRN_KEEP_CARGO:-}" ] && [ -d "$build" ]; then
 else
 	rm -rf "$build"
 fi
-cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_MODULAR=ON \
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON \
 	-DOSCAIRN_UI=ON -DOSCAIRN_DAW_FORMATS=ON -DOSCAIRN_SOURCE_COMMIT="$commit"
 cmake --build "$build" --target oscairn_standalone oscairn_ui oscairn_package_sign \
 	oscairn_clap oscairn_vst3 oscairn_vst3_validator ${OSCAIRN_BUILD_JOBS:+-j "$OSCAIRN_BUILD_JOBS"}
@@ -75,7 +75,6 @@ NO WARRANTY.
 
 Its complete source code, and the script that built this folder (tools/release-linux.sh), are at
 https://github.com/oscairn/oscairn/tree/$commit
-The Modular instrument is built with JUCE 9.0.4 (https://github.com/juce-framework/JUCE/tree/9.0.4)
 EOF
 
 # The packages that come with the release (RFC 0031, docs/releasing.md), beside the programs where the

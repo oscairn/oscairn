@@ -127,6 +127,18 @@ int main()
               "a range with one parameter at both ends is refused");
         check(err(R"({"element":"range","parameter":)" + keys + R"(,"high":)" + highKey + R"(,"low":)" + keys + "}").find("is a field the format does not define for a range") != std::string::npos,
               "a range's field the format does not define is refused");
+        // Learn at each end of a key range, and the keys drawn (#531).
+        const std::string keyRange = R"({"element":"range","parameter":)" + keys + R"(,"high":)" + highKey, at = R"(,"place":{"x":0,"y":0,"w":4,"h":1})";
+        check(err(keyRange + at + R"(,"learn":true})").empty(), "a key range with learn passes");
+        check(err(keyRange + R"(,"learn":false})").empty(), "learn false needs no place");
+        check(err(keyRange + R"(,"learn":true})").find("\"learn\" needs a \"place\"") != std::string::npos, "learn without a place is refused");
+        check(err(keyRange + at + R"(,"learn":1})").find("is not true or false") != std::string::npos, "learn that is no yes or no is refused");
+        check(err(R"({"element":"range","parameter":)" + velocities + R"(,"high":)" + highVelocity + at + R"(,"learn":true})").find("\"learn\" needs a range of keys") != std::string::npos,
+              "learn on a velocity range is refused");
+        check(err(R"({"element":"keyboard")" + at + "}").empty(), "a keyboard passes");
+        check(err(R"({"element":"keyboard","parameter":)" + keys + "}").find("is a field the format does not define for a keyboard") != std::string::npos,
+              "a keyboard takes no parameter");
+        check(err(R"({"element":"keyboard"})").find("needs a \"place\"") != std::string::npos, "a keyboard without a place is refused");
         // A button (#531): a whole-number parameter as one button, with an icon the host draws.
         check(err(R"({"element":"button","label":"","icon":"power","parameter":{"module":"Part","field":"","index":0}})").empty(),
               "a button on a whole-number parameter, with an icon, passes");
@@ -152,6 +164,13 @@ int main()
         };
         for(uint32_t id = 1; id < 100; ++id)
             if(id < 8 || id > 11) add(id);
+        // Zone n's range (ui/src/part/page.rs ZONE): its keys, its velocities and whether it shows.
+        for(uint32_t n = 1; n <= 8; ++n)
+        {
+            const uint32_t at = 100 + 10 * n;
+            add(at, F_KEY_LOW, n + 1); add(at + 1, F_KEY_HIGH, n + 1); add(at + 2, F_VELOCITY_LOW, n + 1); add(at + 3, F_VELOCITY_HIGH, n + 1);
+            add(at + 4);
+        }
         add(8, F_KEY_LOW, 1); add(9, F_KEY_HIGH, 1); add(10, F_VELOCITY_LOW, 1); add(11, F_VELOCITY_HIGH, 1);
         std::FILE* in = std::fopen(OSCAIRN_PART_LAYOUT, "rb");
         std::string text;

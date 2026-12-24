@@ -135,6 +135,9 @@ pub struct Settings {
     pub offers: Vec<(String, Vec<Value>)>,
     /// How many times a listing job is asked about before it ends.
     pub job_polls: u32,
+    /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
+    pub progress: Option<(u64, u64)>,
+    pub canceled: Vec<u64>,
     jobs: Vec<(u64, JobKind)>,
     /// What `packages.install` brings, by `source|id|version`: the done job's `installed` object and the new
     /// `packages.installed` record. Empty: with nothing to install, the job ends failed asking a dependency.
@@ -164,6 +167,9 @@ pub struct Settings {
     /// What `transport.get` answers for `clockOutputs`: the device rules the clock goes to.
     pub clock_outputs: Vec<Value>,
     next_key: u32,
+    /// `graph.get` and `performance.info`, for the support file.
+    pub graph: Value,
+    pub performance: Value,
 }
 
 impl Settings {
@@ -197,6 +203,8 @@ impl Settings {
             sources: vec![],
             offers: vec![],
             job_polls: 1,
+            progress: None,
+            canceled: vec![],
             jobs: vec![],
             installs: vec![],
             install_busy: false,
@@ -213,6 +221,8 @@ impl Settings {
             midi_outputs: vec![],
             clock_outputs: vec![],
             next_key: 1,
+            graph: json!({"nodes": []}),
+            performance: json!({"id": "", "name": "", "unsaved": false}),
         }
     }
 
@@ -466,6 +476,11 @@ impl Settings {
                 self.jobs.push((job, JobKind::Install { source, id, version, accept, grant, polls: 0, installed, record }));
                 Ok(json!({"job": job}))
             }
+            "packages.cancel" => {
+                self.fields(p, &["job"])?;
+                self.canceled.extend(p["job"].as_u64());
+                Ok(json!({"accepted": true}))
+            }
             "packages.job" => {
                 self.fields(p, &["job"])?;
                 let id = p.get("job").and_then(Value::as_u64).unwrap_or(0);
@@ -505,9 +520,19 @@ impl Settings {
                         Ok(answer)
                     }
                     JobKind::Install { source, id: pid, version, accept, grant, polls, installed, record } => {
+                        if self.canceled.contains(&id) {
+                            *polls = u32::MAX;
+                            let mut answer = self.job_json(id, "failed", "the install was canceled; nothing was installed", "", "");
+                            answer["reason"] = "canceled".into();
+                            return Ok(answer);
+                        }
                         if *polls != u32::MAX && *polls < limit {
                             *polls += 1;
-                            return Ok(self.job_json(id, "running", "", "", ""));
+                            let mut answer = self.job_json(id, "running", "", "", "");
+                            if let Some((here, total)) = self.progress {
+                                answer["progress"] = json!({"downloaded": here, "total": total});
+                            }
+                            return Ok(answer);
                         }
                         *polls = u32::MAX;
                         // Asking about it once it has unpacked moves it into place (docs).
@@ -688,6 +713,10 @@ impl Settings {
                 }
                 Ok(json!({"accepted": true}))
             }
+            "session.status" => Ok(self.status()),
+            "record.storage" => Ok(json!({"free": 3u64 << 30, "capacity": 8u64 << 30})),
+            "graph.get" => Ok(self.graph.clone()),
+            "performance.info" => Ok(self.performance.clone()),
             _ => Err(refused(-32601, "Method not found")),
         }
     }

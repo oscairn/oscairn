@@ -254,8 +254,9 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
         .map(|(id, version)| format!(r#"{{"id":{},"version":{}}}"#, quote(id), quote(version)))
         .collect();
     let mf = models_for_json(j.installed.models_for.as_ref());
+    let progress = j.progress.map_or_else(String::new, |(here, total)| format!(r#","progress":{{"downloaded":{here},"total":{total}}}"#));
     Ok(format!(
-        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{mf}}}}}"#,
+        r#"{{"job":{},"state":{},"error":{},"reason":{},"repository":{},"name":{},"claimedName":{},"rootKey":{},"serial":{},"packages":{},"package":{},"version":{},"installed":{{"added":{},"skipped":{},"notes":{},"code":{},"dependencies":{}{mf}}}{progress}}}"#,
         j.id,
         quote(&j.state),
         quote(&j.error),
@@ -274,4 +275,12 @@ pub(super) fn packages_job(session: &mut Session, p: &Value) -> Result<String> {
         code_json(&j.installed.code),
         join(&dependencies),
     ))
+}
+
+/// Stops an install the user canceled (RFC 0050): `packages.job` then says `failed`, `reason` `canceled`.
+pub(super) fn packages_cancel(session: &mut Session, p: &Value) -> Result<String> {
+    fields(p, &["job"])?;
+    let id = u64::from(integer(p.member("job"), u32::MAX)?);
+    session.cancel_package_job(id).map_err(|m| Failure::new(-32602, m))?;
+    Ok(r#"{"accepted":true}"#.to_owned())
 }

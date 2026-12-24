@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Oscairn's metadata extractors (RFC 0023 step 4), as `oscairn-plugin-scan --extract <extractor>
 //! <file>` answers them: one JSON object, `{"identity": <SHA-256 hex>, "fields": {...}}`.
-//! This is the Rust port of core/plugin-host/src/extract.cpp and its Extract.h; the C++ stays in
-//! use (core/plugin-host/src/scan.cpp calls it) and tests/extract.rs compares the two on every
-//! input the C++ tests use and on generated hostile files.
+//! The scan helper (core/plugin-host/src/scan.cpp) runs it through the engine's C call, one untrusted file per process.
+//! Ported statement by statement from the C++ it replaced, whose answers tests/extract.rs keeps (tests/extract-answers.txt).
 //!
 //! Untrusted input: every read is bounded by the file's size, every length is checked before it is
-//! used, and nothing here panics or writes. The limits are the C++'s, each noted where it is used.
-//! The port is statement by statement, so it slices and indexes as the C++ does; the checks that
-//! bound each one are the C++'s, and the differential (tests/extract.rs) is what holds it to them.
+//! used, and nothing here panics or writes. It slices and indexes as the C++ did, each behind its check.
 #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// The file, read only where asked and never past its end (extract.cpp:21-40).
+/// The file, read only where asked and never past its end.
 struct File_ {
     file: File,
     size: u64,
@@ -39,7 +36,7 @@ impl File_ {
     }
 }
 
-// extract.cpp:41-43. `at + n` is checked, not wrapped: a length that would wrap is refused.
+// `at + n` is checked, not wrapped: a length that would wrap is refused.
 fn le(s: &[u8], at: usize, n: usize) -> Result<u32, String> {
     if at.checked_add(n).is_none_or(|end| end > s.len()) {
         return Err("the file ends early".to_owned());
@@ -67,7 +64,6 @@ fn syncsafe(s: &[u8], at: usize) -> Result<u32, String> {
     Ok((v & 0x7f) | (v >> 1 & 0x3f80) | (v >> 2 & 0x1fc000) | (v >> 3 & 0xfe00000))
 }
 
-// extract.cpp:45-51.
 fn utf8(out: &mut Vec<u8>, c: u32) {
     if c < 0x80 {
         out.push(c as u8);
@@ -86,7 +82,6 @@ fn utf8(out: &mut Vec<u8>, c: u32) {
     }
 }
 
-// extract.cpp:52-65.
 fn valid_utf8(s: &[u8]) -> bool {
     let mut i = 0usize;
     while i < s.len() {
@@ -123,7 +118,6 @@ fn valid_utf8(s: &[u8]) -> bool {
     true
 }
 
-// extract.cpp:66.
 fn latin1(s: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for &c in s {
@@ -132,7 +126,6 @@ fn latin1(s: &[u8]) -> Vec<u8> {
     out
 }
 
-// extract.cpp:67-82.
 fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -155,7 +148,7 @@ fn utf16(s: &[u8], big_endian: bool) -> Vec<u8> {
     out
 }
 
-// extract.cpp:83-94: tag text as the library takes it.
+// Tag text as the library takes it.
 fn text(s: &[u8]) -> Vec<u8> {
     let s = &s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())];
     let s = if valid_utf8(s) { s.to_vec() } else { latin1(s) };
@@ -178,7 +171,6 @@ fn text(s: &[u8]) -> Vec<u8> {
     s
 }
 
-// extract.cpp:95-100.
 fn quote(s: &[u8]) -> Vec<u8> {
     let mut out = b"\"".to_vec();
     for &c in s {
@@ -201,7 +193,6 @@ struct Audio {
     channels: u32,
 }
 
-// extract.cpp:104-137.
 fn wav(f: &mut File_) -> Result<Audio, String> {
     let mut a = Audio::default();
     let mut align = 0u32;
@@ -256,7 +247,6 @@ fn wav(f: &mut File_) -> Result<Audio, String> {
     Ok(a)
 }
 
-// extract.cpp:139-172.
 fn aiff(f: &mut File_) -> Result<Audio, String> {
     let mut a = Audio::default();
     let mut frames = 0u32;
@@ -311,7 +301,7 @@ fn aiff(f: &mut File_) -> Result<Audio, String> {
     Ok(a)
 }
 
-// extract.cpp:174-211: ID3v2 tags at the start; where the audio starts.
+// ID3v2 tags at the start; where the audio starts.
 fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
     let mut at = 0u64;
     let mut n = 0;
@@ -375,7 +365,7 @@ fn id3(f: &mut File_, a: &mut Audio) -> Result<u64, String> {
     Ok(at)
 }
 
-// extract.cpp:212-230: tags at the end, which retagging changes. Where the audio ends.
+// Tags at the end, which retagging changes. Where the audio ends.
 fn trailing_tags(f: &mut File_, from: u64, a: &mut Audio) -> Result<u64, String> {
     let mut end = f.size;
     if end - from >= 128 && f.read(end - 128, 3)? == b"TAG" {
@@ -401,7 +391,6 @@ fn trailing_tags(f: &mut File_, from: u64, a: &mut Audio) -> Result<u64, String>
     Ok(end)
 }
 
-// extract.cpp:232-280.
 fn flac(f: &mut File_, at: u64) -> Result<Audio, String> {
     let mut a = Audio::default();
     if f.read(at, 4)? != b"fLaC" {
@@ -464,7 +453,6 @@ fn flac(f: &mut File_, at: u64) -> Result<Audio, String> {
     Ok(a)
 }
 
-// extract.cpp:282-290.
 fn mp3(f: &mut File_, start: u64, mut a: Audio) -> Result<Audio, String> {
     let end = trailing_tags(f, start, &mut a)?;
     if end - start < 4 {
@@ -478,7 +466,6 @@ fn mp3(f: &mut File_, start: u64, mut a: Audio) -> Result<Audio, String> {
     Ok(a)
 }
 
-// extract.cpp:292-315.
 fn audio(path: &Path) -> Result<Vec<u8>, String> {
     let mut f = File_::open(path)?;
     if f.size < 12 {
@@ -535,7 +522,7 @@ fn audio(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// What the extractor `extractor` answers for `file`, or why it cannot read it (Extract.h): the
+/// What the extractor `extractor` answers for `file`, or why it cannot read it (RFC 0023 step 4): the
 /// JSON object as bytes, since a tag's text is not always UTF-8.
 pub fn extract(extractor: &str, file: &Path) -> Result<Vec<u8>, String> {
     if extractor == "audio" {
@@ -545,20 +532,21 @@ pub fn extract(extractor: &str, file: &Path) -> Result<Vec<u8>, String> {
     }
 }
 
-// assets::sha256File(file, offset, length) (core/plugin-host/src/assets.cpp:167): the SHA-256 of
-// length bytes from offset, lowercase hex.
+/// The SHA-256 of `length` bytes from `offset`, lowercase hex.
 fn sha256_file(f: &mut File_, offset: u64, length: u64) -> Result<String, String> {
     use sha2::{Digest, Sha256};
+    if offset > f.size || length > f.size - offset {
+        return Err("the file ends early".to_owned());
+    }
+    f.file.seek(SeekFrom::Start(offset)).map_err(|_| "cannot read the file".to_owned())?;
     let mut hash = Sha256::new();
     let mut left = length;
-    let mut at = offset;
-    let buf = [0u8; 1 << 16];
+    let mut buf = vec![0u8; length.min(1 << 20) as usize];
     while left > 0 {
-        let n = std::cmp::min(left, buf.len() as u64) as usize;
-        let bytes = f.read(at, n as u64)?;
-        hash.update(&bytes[..n]);
-        at += n as u64;
+        let n = left.min(buf.len() as u64) as usize;
+        f.file.read_exact(&mut buf[..n]).map_err(|_| "cannot read the file".to_owned())?;
+        hash.update(&buf[..n]);
         left -= n as u64;
     }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::hex(&hash.finalize()))
 }

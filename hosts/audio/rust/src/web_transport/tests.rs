@@ -6,8 +6,8 @@ use super::*;
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -262,4 +262,99 @@ fn a_server_that_stalls_or_drips_does_not_hold_the_fetch() {
     let (_, body) = limited(&format!("{}/drip", server.base), 0, &Limits { whole: 2, ..LIMITS });
     assert!(body < 1000);
     assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+}
+
+fn openssl(folder: &Path, args: &str) {
+    let out = Command::new("openssl").args(args.split(' ')).current_dir(folder).output().expect("runs openssl");
+    assert!(out.status.success(), "openssl {args}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// `openssl s_server` for localhost, which answers any GET with a page of its own.
+struct Secure {
+    process: Child,
+    port: u16,
+}
+
+impl Drop for Secure {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// Serves `name`.pem and `name`.key of `folder`, once a client that trusts `authority` has seen it answer.
+fn secure(folder: &Path, name: &str, authority: &Path) -> Secure {
+    let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a free port").port();
+    let server = format!("s_server -www -accept {port} -cert {name}.pem -key {name}.key");
+    let process = Command::new("openssl").args(server.split(' ')).current_dir(folder).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let secure = Secure { process: process.expect("runs openssl"), port };
+    let start = Instant::now();
+    loop {
+        let client =
+            Command::new("openssl").args(["s_client", "-connect", &format!("127.0.0.1:{port}"), "-CAfile"]).arg(authority).stdin(Stdio::null()).output();
+        // An expired certificate still shows the server is up: its chain is this authority's.
+        let said = String::from_utf8_lossy(&client.expect("runs openssl").stdout).into_owned();
+        if said.contains("Verify return code: 0 (ok)") || said.contains("Verify return code: 10 ") {
+            return secure;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "the HTTPS server does not answer: {said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("oscairn-web-transport-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a scratch folder");
+    folder
+}
+
+#[track_caller]
+fn not_reached(url: &str) {
+    let got = limited(url, 0, &LIMITS);
+    assert!(got.0.is_err() && got.1 == 0, "{url}: {got:?}");
+    assert_eq!(ours(url, 0, false), theirs(url, 0, false));
+}
+
+#[test]
+fn a_certificate_the_system_does_not_trust_is_refused() {
+    let folder = scratch("unknown");
+    openssl(&folder, "req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout own.key -out own.pem");
+    let server = secure(&folder, "own", &folder.join("own.pem"));
+    not_reached(&format!("https://localhost:{}/", server.port));
+    std::fs::remove_dir_all(folder).expect("removes the scratch folder");
+}
+
+/// Where the system trusts a test authority: OSCAIRN_TEST_CA names a folder with its ca.pem and ca.key, as for
+/// control-repository-web (core/control/tests/repository.py).
+#[test]
+fn a_trusted_certificate_is_accepted_for_its_name_and_dates_alone() {
+    let Some(ca) = std::env::var_os("OSCAIRN_TEST_CA").map(PathBuf::from) else {
+        println!("OSCAIRN_TEST_CA not set; a trusted certificate, a wrong host name and an expired one not checked");
+        return;
+    };
+    let folder = scratch("trusted");
+    for file in ["ca.pem", "ca.key"] {
+        std::fs::copy(ca.join(file), folder.join(file)).expect("the test authority");
+    }
+    std::fs::write(folder.join("ext"), "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n").expect("writes");
+    for (name, days) in [("good", 2), ("expired", -1)] {
+        openssl(&folder, &format!("req -new -newkey rsa:2048 -nodes -subj /CN=localhost -keyout {name}.key -out {name}.csr"));
+        openssl(&folder, &format!("x509 -req -days {days} -set_serial {} -in {name}.csr -CA ca.pem -CAkey ca.key -extfile ext -out {name}.pem", days + 9));
+    }
+    let good = secure(&folder, "good", &folder.join("ca.pem"));
+    let got = limited(&format!("https://localhost:{}/", good.port), 0, &LIMITS);
+    assert!(got.0 == Ok(200) && got.1 > 0, "a trusted certificate: {got:?}");
+    not_reached(&format!("https://127.0.0.1:{}/", good.port));
+    let expired = secure(&folder, "expired", &folder.join("ca.pem"));
+    not_reached(&format!("https://localhost:{}/", expired.port));
+    std::fs::remove_dir_all(folder).expect("removes the scratch folder");
+}
+
+#[test]
+fn a_server_that_never_answers_the_tls_handshake_does_not_hold_the_fetch() {
+    let server = server(); // plain HTTP: it waits for a request's end, which a TLS hello does not have
+    let start = Instant::now();
+    let got = limited(&server.base.replace("http:", "https:"), 0, &Limits { idle: 1, ..LIMITS });
+    assert!(got.0.is_err() && got.1 == 0, "{got:?}");
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
 }

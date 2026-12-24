@@ -39,9 +39,9 @@ while [ "$k" -lt "$shards" ]; do
   printf '%s\n' "$re" > "$dir/shards-$k.re"
   ctest --test-dir "$dir" -N -R "$re" | sed -n 's/^ *Test *#[0-9]*: \(.*\)$/\1/p' > "$dir/shards-sel.txt"
   awk -v k="$k" 'NR == FNR { if ($1 == k) own[$2] = 1; next } ($1 in own) { print $1 }' "$dir/shards-plan.txt" "$dir/shards-sel.txt" >> "$dir/shards-own.txt"
-  # what ctest selected beyond the shard's own tests are fixture setup/cleanup tests, a few
+  # what ctest selected beyond the shard's own tests are fixture setup/cleanup tests, a few (15 in all, 2026-12)
   extra=$(( $(wc -l < "$dir/shards-sel.txt") - $(awk -v k="$k" '$1 == k' "$dir/shards-plan.txt" | wc -l) ))
-  [ "$extra" -le 10 ] || { echo "shard $k: ctest selected $extra tests beyond its own" >&2; exit 1; }
+  [ "$extra" -le 15 ] || { echo "shard $k: ctest selected $extra tests beyond its own" >&2; exit 1; }
   k=$((k + 1))
 done
 sort "$dir/shards-own.txt" -o "$dir/shards-own.txt"

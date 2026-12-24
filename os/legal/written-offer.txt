@@ -1,0 +1,7 @@
+This device runs Oscairn @VERSION@ and the free software listed here, each under its own license.
+
+You can download the complete source code of this version, with the scripts that build it, from the release named @VERSION@ at https://github.com/oscairn/oscairn
+
+If you got this software installed on a device or on a disk, the Oscairn project also offers any third party, for at least three years from the day it was distributed to you, a complete machine-readable copy of that source code on a medium customarily used for software interchange, for no more than the cost of making and sending it. Ask at the same address, in an issue, and name the version above.
+
+The software comes with no warranty, as far as the law allows. Each license says so in its own words.

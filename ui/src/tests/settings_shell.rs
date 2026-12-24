@@ -110,7 +110,7 @@ fn the_tile_opens_the_rust_app() {
     assert_eq!(ui.get_screen(), 14);
     assert_eq!(title(&ui), "Settings › Appearance");
     assert!(ui.global::<Bar>().get_back() && ui.global::<Bar>().get_home_button());
-    assert_eq!(tabs(&ui), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "About"], "the keyboard fixes its audio device: the page shows it read-only");
+    assert_eq!(tabs(&ui), ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"], "the keyboard fixes its audio device: the page shows it read-only");
     let actions: Vec<String> = ui.global::<Bar>().get_actions().iter().map(|a| a.label.to_string()).collect();
     assert_eq!(actions, ["Install...", "Record", "Capture"], "the page's own action and the two every screen has; Undo, Redo and Save are the Performance app's");
     // Back goes Home.
@@ -322,7 +322,7 @@ fn every_page_is_reached_by_moves_alone() {
         assert!(!ui.global::<crate::Theme>().get_bar_cursor(), "the top bar did not take the move");
     };
     open_settings(&mut s, &mut nav);
-    let pages = ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "About"];
+    let pages = ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"];
     let last = pages.len() as i32 - 1;
     for (want, name) in pages.iter().enumerate() {
         let want = want as i32;

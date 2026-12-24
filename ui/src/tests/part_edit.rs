@@ -229,7 +229,7 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     shell::act(Action::Confirm(None));
     f.screen.frame();
     let labels = |ui: &Shell| menu_rows(ui).into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
-    assert_eq!(labels(&ui), [("Effect after Rhodes".to_string(), true), ("MIDI effect before Rhodes".into(), true), ("Send (no bus to send to)".into(), false)]);
+    assert_eq!(labels(&ui), [("Effect after Rhodes".to_string(), true), ("MIDI effect before Rhodes".into(), true), ("Zone".into(), true), ("Send (no bus to send to)".into(), false)]);
     // MIDI effect: only the note effect; Effect: the audio effects, never an instrument.
     shell::act(Action::Move { pane: None, by: 1 });
     shell::act(Action::Confirm(None));
@@ -273,8 +273,8 @@ fn part_edit_add_menu_by_the_dial_and_touch() {
     assert_eq!(at(&ui).1, "Part 2 · Low");
     ui.global::<EditState>().invoke_tapped(tiles(&ui).iter().position(|t| t == "+ Add").unwrap() as i32);
     f.screen.frame();
-    assert_eq!(menu_rows(&ui).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Effect at the end", "MIDI effect before Bass", "Send"], "PART was chosen last: the end");
-    ui.global::<crate::MenuState>().invoke_tapped(2);
+    assert_eq!(menu_rows(&ui).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Effect at the end", "MIDI effect before Bass", "Zone", "Send"], "PART was chosen last: the end");
+    ui.global::<crate::MenuState>().invoke_tapped(3);
     f.screen.frame();
     ui.global::<crate::MenuState>().invoke_tapped(0);
     serve(&mut f, &added, &mut saw);

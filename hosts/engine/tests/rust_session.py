@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as home:
         assert rpc(path, 'performance.info')['name'] == 'Rust', 'the saved Performance is open'
         graph = rpc(path, 'graph.get')
         names = {n['name'] for n in graph['nodes']}
-        assert {'synth', 'delay', 'sequencer'} <= names, names
+        assert {'synth'} <= names, names
         assert graph['audioOutputs'][0]['name'] == 'Device outputs', graph['audioOutputs']
 
         take = rpc(path, 'record.start')['take']

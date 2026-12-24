@@ -1,0 +1,68 @@
+{
+  "format": "oscairn.layout", "version": 1,
+  "screen": {"mode": "full", "min": {"width": 320, "height": 200}, "grid": {"columns": 24, "rows": 8}},
+  "pages": [
+    {"id": "main", "title": "Main", "elements": [
+      {"element": "button", "parameter": {"id": 1}, "icon": "edit", "place": {"x": 0, "y": 0, "w": 15, "h": 1}},
+      {"element": "button", "label": "", "parameter": {"id": 2}, "icon": "power", "place": {"x": 15, "y": 0, "w": 3, "h": 1}, "visible": {"parameter": {"id": 94}, "value": 1}},
+      {"element": "button", "label": "Mute", "parameter": {"id": 3}, "place": {"x": 18, "y": 0, "w": 3, "h": 1}},
+      {"element": "button", "label": "Solo", "parameter": {"id": 4}, "place": {"x": 21, "y": 0, "w": 3, "h": 1}},
+      {"element": "list", "parameter": {"id": 5}, "place": {"x": 0, "y": 1, "w": 6, "h": 1}},
+      {"element": "button", "parameter": {"id": 14}, "place": {"x": 6, "y": 1, "w": 6, "h": 1}},
+      {"element": "button", "parameter": {"id": 15}, "place": {"x": 12, "y": 1, "w": 6, "h": 1}},
+      {"element": "button", "parameter": {"id": 16}, "place": {"x": 18, "y": 1, "w": 6, "h": 1}},
+      {"element": "slider", "parameter": {"id": 6}, "place": {"x": 0, "y": 2, "w": 12, "h": 1}},
+      {"element": "slider", "parameter": {"id": 7}, "place": {"x": 12, "y": 2, "w": 12, "h": 1}},
+      {"element": "range", "label": "Range", "parameter": {"module": "Part", "field": "keyLow", "index": 1}, "high": {"module": "Part", "field": "keyHigh", "index": 1}, "place": {"x": 0, "y": 3, "w": 24, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "range", "label": "Velocity", "parameter": {"module": "Part", "field": "velocityLow", "index": 1}, "high": {"module": "Part", "field": "velocityHigh", "index": 1}, "place": {"x": 0, "y": 4, "w": 12, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "stepper", "parameter": {"id": 12}, "place": {"x": 12, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "stepper", "parameter": {"id": 13}, "place": {"x": 18, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "button", "parameter": {"id": 17}, "place": {"x": 0, "y": 5, "w": 9, "h": 1}, "visible": {"parameter": {"id": 91}, "value": 1}},
+      {"element": "button", "parameter": {"id": 18}, "place": {"x": 15, "y": 5, "w": 9, "h": 1}}
+    ]},
+    {"id": "input", "title": "Input", "elements": [
+      {"element": "label", "text": "Input", "place": {"x": 0, "y": 0, "w": 24, "h": 1}},
+      {"element": "list", "parameter": {"id": 20}, "place": {"x": 0, "y": 1, "w": 12, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "list", "parameter": {"id": 21}, "place": {"x": 12, "y": 1, "w": 12, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 22}, "place": {"x": 0, "y": 2, "w": 12, "h": 1}, "visible": {"parameter": {"id": 92}, "value": 1}},
+      {"element": "list", "parameter": {"id": 33}, "place": {"x": 12, "y": 2, "w": 12, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "label", "text": "Receives", "place": {"x": 0, "y": 3, "w": 24, "h": 1}},
+      {"element": "switch", "parameter": {"id": 26}, "place": {"x": 0, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 27}, "place": {"x": 6, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 28}, "place": {"x": 12, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 29}, "place": {"x": 18, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 30}, "place": {"x": 0, "y": 5, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 31}, "place": {"x": 6, "y": 5, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "switch", "parameter": {"id": 32}, "place": {"x": 12, "y": 5, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "label", "text": "Pedals", "place": {"x": 0, "y": 6, "w": 24, "h": 1}},
+      {"element": "list", "parameter": {"id": 23}, "place": {"x": 0, "y": 7, "w": 8, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "list", "parameter": {"id": 24}, "place": {"x": 8, "y": 7, "w": 8, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "list", "parameter": {"id": 25}, "place": {"x": 16, "y": 7, "w": 8, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}}
+    ]},
+    {"id": "output", "title": "Output", "elements": [
+      {"element": "label", "text": "Output"},
+      {"element": "list", "parameter": {"id": 40}},
+      {"element": "label", "text": "Sends"},
+      {"element": "slider", "parameter": {"id": 51}, "visible": {"parameter": {"id": 61}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 52}, "visible": {"parameter": {"id": 62}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 53}, "visible": {"parameter": {"id": 63}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 54}, "visible": {"parameter": {"id": 64}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 55}, "visible": {"parameter": {"id": 65}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 56}, "visible": {"parameter": {"id": 66}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 57}, "visible": {"parameter": {"id": 67}, "value": 1}},
+      {"element": "slider", "parameter": {"id": 58}, "visible": {"parameter": {"id": 68}, "value": 1}},
+      {"element": "label", "text": "MIDI out"},
+      {"element": "list", "parameter": {"id": 41}, "visible": {"parameter": {"id": 91}, "value": 1}},
+      {"element": "list", "parameter": {"id": 42}, "visible": {"parameter": {"id": 91}, "value": 1}}
+    ]},
+    {"id": "voices", "title": "Voices", "elements": [
+      {"element": "list", "parameter": {"id": 70}, "place": {"x": 0, "y": 0, "w": 7, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "list", "parameter": {"id": 71}, "place": {"x": 7, "y": 0, "w": 7, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "stepper", "parameter": {"id": 72}, "place": {"x": 14, "y": 0, "w": 10, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}}
+    ]},
+    {"id": "key", "title": "Key", "elements": [
+      {"element": "list", "parameter": {"id": 80}, "place": {"x": 0, "y": 0, "w": 12, "h": 1}},
+      {"element": "list", "parameter": {"id": 81}, "place": {"x": 12, "y": 0, "w": 12, "h": 1}, "visible": {"parameter": {"id": 93}, "value": 1}}
+    ]}
+  ]
+}

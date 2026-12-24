@@ -2,7 +2,7 @@
 #include "oscairn/session.h"
 #include "oscairn/library.h"
 #include "oscairn/package.h"
-#include "../../../plugins/step-sequencer/Parameters.h"
+#include "../../engine/tests/test_sequencer.h"
 #include "../../plugin-host/src/StateFiles.h"
 #include "AllocationGuard.h"
 #include <algorithm>

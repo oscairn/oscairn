@@ -12,7 +12,7 @@
 use crate::client::Error;
 use crate::library::files::size_text;
 use crate::apps::prompt::{Answer, Prompt};
-use crate::library::{install_ended, install_params, offers, older, trust_params, why_not, CodeQuestion, Ended, InstallCtx, InstalledPackage, Listing, Package};
+use crate::library::{install_ended, install_params, offers, older, progress_text, trust_params, why_not, CodeQuestion, CANCELED, Ended, InstallCtx, InstalledPackage, Listing, Package};
 use crate::settings_app::{failed, faint, head, line, row, said, Ctx, Page, Step as Any};
 use crate::settings_installed::kind_word;
 use crate::topbar::Tool;
@@ -39,6 +39,8 @@ pub enum Step {
     TrustList(InstallCtx, Vec<(String, String)>),
     /// trust.set of one of them.
     TrustSet(InstallCtx),
+    /// packages.cancel of the install under way.
+    Cancel,
 }
 
 /// The question out: an install or update, or the code this device does not trust.
@@ -129,6 +131,8 @@ pub struct Available {
     trusting_left: usize,
     /// An install job is out: the rows are faint and a second cannot start.
     active_install: bool,
+    /// Its job, while it can be canceled.
+    job: Option<u64>,
     /// What a done install said: "NAME VERSION installed." and the job's notes.
     said: String,
     /// A failed install, or one a job already running refused: the engine's words.
@@ -149,6 +153,7 @@ impl Available {
         self.progress.clear();
         self.asking = None;
         self.active_install = false;
+        self.job = None;
         self.said.clear();
         self.failed_install.clear();
     }
@@ -216,6 +221,7 @@ impl Available {
     /// No install job out any more; `error` the engine's words when it failed.
     fn install_over(&mut self, error: &str) {
         self.active_install = false;
+        self.job = None;
         self.progress.clear();
         self.failed_install = error.to_string();
     }
@@ -244,6 +250,12 @@ impl Available {
     fn install_poll(&mut self, ctx: InstallCtx, job: u64, state: &Value, c: &mut Ctx) {
         let said = match install_ended(state, &ctx) {
             Ended::Running => {
+                if state["progress"].is_object() {
+                    self.job = Some(job);
+                }
+                if let Some(text) = progress_text(state) {
+                    self.progress = format!("Installing {} {}... {text}", self.naming, ctx.version);
+                }
                 c.ask_after(Duration::from_millis(100), Any::Available(Step::InstallPoll(ctx, job)), "packages.job", json!({"job": job}));
                 return;
             }
@@ -258,6 +270,7 @@ impl Available {
                 self.ask_apps(ctx, *p, c);
                 return;
             }
+            Ended::Canceled => return self.install_over(CANCELED),
             Ended::Failed(error) => return self.install_over(&error),
             Ended::Done(said) => said,
         };
@@ -363,12 +376,19 @@ impl Page for Available {
         if let Some(label) = action {
             v.push(Tool { label: label.into(), enabled: !busy, on: false });
         }
+        if self.job.is_some() {
+            v.push(Tool::new("Cancel install"));
+        }
         v
     }
 
     fn tool(&mut self, i: usize, at: Option<usize>, c: &mut Ctx) {
         let busy = self.reading || self.active || self.active_install;
         if busy {
+            // Cancel is last, and the only one that does anything meanwhile.
+            if let Some(job) = self.job.filter(|_| i + 1 == self.tools(at).len()) {
+                c.ask(Any::Available(Step::Cancel), "packages.cancel", json!({"job": job}));
+            }
             return;
         }
         if i == 0 {
@@ -398,7 +418,7 @@ impl Page for Available {
             (Some(Ask::Install(o)), Some(0)) => {
                 self.naming = o.name().to_string();
                 let p = &o.offer.package;
-                let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, grant: Value::Null };
+                let ctx = InstallCtx { source: o.offer.source.clone(), id: p.id.clone(), version: o.offer.version.version.clone(), publisher: p.publisher.clone(), publisher_key: p.publisher_key.clone(), replace: false, accept: false, grant: Value::Null, optional: None };
                 self.install(ctx, c);
             }
             // The code question, answered as the Library's is (actions.rs `code_answer`): install anyway, or trust the keys
@@ -497,6 +517,11 @@ impl Available {
                 self.trusting_left = keys.len();
                 for params in trust_params(&ctx, &keys, &had) {
                     c.ask(Any::Available(Step::TrustSet(ctx.clone())), "trust.set", params);
+                }
+            }
+            (Step::Cancel, result) => {
+                if let Err(e) = result {
+                    self.failed_install = e.message; // the job goes on, and its end is said
                 }
             }
             (Step::TrustList(..), Err(e)) | (Step::TrustSet(_), Err(e)) => self.install_over(&e.message),

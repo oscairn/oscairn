@@ -27,8 +27,8 @@ git subtree pull --prefix=plugins/modular/upstream /tmp/modular desktop-build
 
 ## Oscairn plugin
 
-`org.oscairn.modular` ([src/modular.cpp](src/modular.cpp)), built with `-DOSCAIRN_MODULAR=ON`
-or with the desktop app, which bundles it. It links JUCE 9 (`juce_core`,
+`org.oscairn.modular` ([src/modular.cpp](src/modular.cpp)). Oscairn no longer builds it: it is moving
+to a repository of its own (#441). It links JUCE 9 (`juce_core`,
 `juce_audio_basics`, `juce_data_structures`); [src/prefix.h](src/prefix.h) supplies what
 KICK's build included for the upstream files, and [src/compat.cpp](src/compat.cpp) puts
 user presets under Oscairn's data directory.

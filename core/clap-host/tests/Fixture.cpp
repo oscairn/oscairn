@@ -336,6 +336,9 @@ struct Plugin {
         if (k == 13) ++memoryInstances;
         api.desc = &descriptors[k]; api.plugin_data = this;
         api.init = [](const clap_plugin_t* p) {
+#ifdef FIXTURE_noisy
+            std::fputs("noisy loads\n", stderr);
+#endif
             auto& s = get(p);
             if (s.late.process) s.api = s.late;
             s.check = static_cast<const clap_host_thread_check_t*>(s.host->get_extension(s.host, CLAP_EXT_THREAD_CHECK));
@@ -395,6 +398,11 @@ struct Plugin {
                 } else engineShared->assign(bytes, 1);
                 s.shared = engineShared; s.context.assign(contextBytes(s.gain, rate), 1);
             }
+#ifdef FIXTURE_noisy
+            // Prints as fast as it can, from a thread of its own, for the process's life (worker_logs.cpp).
+            static const bool printing = [] { std::thread([] { const std::string lines = [] { std::string s; for(int i = 0; i < 64; ++i) s += "<4>noise noise noise noise noise noise noise noise noise noise\n"; return s; }();
+                                                               while(std::fwrite(lines.data(), 1, lines.size(), stderr)) {} }).detach(); return true; }(); (void)printing;
+#endif
             s.active = true; s.maxFrames = max; activatedRate = rate; return true;
         };
         api.deactivate = [](const clap_plugin_t* p) { auto& s = get(p); s.main(); if (s.processing) ++threadErrors; s.active = false; for (auto& pk : s.pickers) pk.drainMain(); s.shared.reset(); std::vector<char>().swap(s.context); };

@@ -886,7 +886,7 @@ its own files in `Layouts/<plugin id>/`; a plugin without a folder of its own re
 `min` fits the screen (full before compact) in place of the generated editor, and the generated
 editor where no file fits or a file does not read against the plugin's parameters. Drawn today:
 pages, `label` as a heading, `knob`, `slider`, `drawbar` (a vertical organ drawbar, pulled down for
-more), `switch` and `list`, a `table` as a heading per row
+more), `switch` and `list`, a `range` of keys with `learn` buttons and the `keyboard` they are learned on, a `table` as a heading per row
 with its columns, a `visible` rule on a parameter's value, an element's own `label` (the tile's
 name) and `place` (a control at its cells of `screen.grid`, 12 by 8 where the file gives none; a
 cell is at least a tile, so a page that does not fit scrolls; controls without a `place` flow under
@@ -1840,7 +1840,8 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
   and MIDI note dialects, `oscairn.ui` hints with roles (Brightness is its cutoff, Level its
   level, the envelope's stages attack to release) and its envelope as an ADSR view, pitch bend and the mod wheel through `followControls`, choke fades through
   `amplitude`.
-- **Delay** (`plugins/delay/delay.cpp`): an effect with native effect contexts (`create` and
+- **Test Delay** (`core/engine/tests/test_delay.cpp`, built for the tests, not bundled; Oscairn Delay ships from
+  oscairn/effects): an effect with native effect contexts (`create` and
   `resources` with its tail), the state extension, and Wet declared as its `mix` role.
 - **Step Sequencer** (`plugins/step-sequencer/step_sequencer.cpp`): a note-only plugin with
   parameter-target lanes.
@@ -1871,4 +1872,4 @@ The bundled plugins are working references ([plugins](../plugins/README.md)):
 
 Keep a reused engine's license and notices with it and credit its authors in
 [CREDITS](../CREDITS.md). Chillbeast's Modular shows the pattern: imported unchanged with its
-history, wrapped as a CLAP plugin beside it ([plugins/modular](../plugins/modular/README.md)).
+history, wrapped as a CLAP plugin beside it.

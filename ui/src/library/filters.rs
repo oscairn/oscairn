@@ -28,7 +28,10 @@ pub struct Filters {
 impl Filters {
     /// `library.query`'s parameters for `kind`: the most it takes (1000) at a time.
     pub fn params(&self, kind: Kind) -> Value {
-        let mut params = json!({"kind": kind.key(), "limit": 1000});
+        let mut params = json!({"limit": 1000});
+        if kind != Kind::Inactive {
+            params["kind"] = json!(kind.key());
+        }
         if !self.search.is_empty() {
             params["text"] = json!(self.search);
         }

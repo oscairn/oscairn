@@ -166,18 +166,35 @@ void keepRevocations(const repository::Index& index){
     writeAtomically(kept()/index.rootKey/(index.repository+".revocations.json"),index.revocationsJson);
 }
 // The lists last read from repositories with this root key, one per repository ID its roots gave.
-// One that no longer reads (damaged on disk) is left out until the next listing keeps it again.
 std::vector<repository::Revocations> keptRevocations(const std::string& rootKey){
-    std::vector<repository::Revocations> out;
-    if(signing::keyId(rootKey).empty())return out; // a path from a key: 64 hex digits only
+    if(signing::keyId(rootKey).empty())return {}; // a path from a key: 64 hex digits only
+    std::lock_guard lock(knownMutex);
+    return repository::keptRevocations(kept()/rootKey);
+}
+// The mirrors the last root read from a repository named (RFC 0031, "Mirrors"), kept by its address so they are known
+// while that address is down: Repositories/<root key>/<SHA-256 of the address>.mirrors.json, a list of web addresses.
+// Only the first maxMirrors are tried.
+constexpr size_t maxMirrors=8;
+fs::path mirrorsFile(const Control::Repository& r){return kept()/r.key/(assets::sha256(r.address)+".mirrors.json");}
+void keepMirrors(const Control::Repository& r,const std::vector<std::string>& mirrors){
+    std::string out;
+    size_t n=0;
+    for(const auto& m:mirrors)if(web(m) && n<maxMirrors){out+=(n?",":"")+detail::quote(m);++n;}
     std::lock_guard lock(knownMutex);
     std::error_code e;
-    for(fs::directory_iterator i(kept()/rootKey,e),end;!e && i!=end;i.increment(e)){
-        const auto file=i->path();
-        if(!file.filename().string().ends_with(".revocations.json") || fs::file_size(file,e)>(4u<<20) || e)continue;
-        std::ifstream in(file,std::ios::binary);
-        try{out.push_back(repository::revocations({std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()}));}catch(const std::runtime_error&){}
-    }
+    fs::create_directories(kept()/r.key,e);
+    writeAtomically(mirrorsFile(r),"["+out+"]\n");
+}
+std::vector<std::string> keptMirrors(const Control::Repository& r){
+    std::vector<std::string> out;
+    std::lock_guard lock(knownMutex);
+    std::error_code e;
+    if(!fs::is_regular_file(mirrorsFile(r),e) || fs::file_size(mirrorsFile(r),e)>1024*1024)return out;
+    std::ifstream in(mirrorsFile(r),std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+    if(!detail::jsonPreflight(bytes,4).empty())return out;
+    const std::unique_ptr<json_value_s,decltype(&std::free)> doc{json_parse(bytes.data(),bytes.size()),&std::free};
+    if(doc && doc->type==json_type_array)for(auto* x=static_cast<const json_array_s*>(doc->payload)->start;x && out.size()<maxMirrors;x=x->next)if(web(str(x->value)))out.push_back(str(x->value));
     return out;
 }
 // The revocation lists that apply to a release (RFC 0031): those of the repository it is from
@@ -204,6 +221,36 @@ std::string withdrawnSaying(const std::string& id,const std::string& version,con
 using namespace files;
 
 namespace {
+// The keys a repository is read with: those trusted for repositories, those revoked, and the only ones its source may have.
+struct RootKeys { std::vector<std::string> trusted, revoked, expected; };
+// A repository's root and index read and checked from `source`, its serial taken, and its revocation list and mirrors kept.
+// When a known repository's web address fails, each mirror its last root named is read in its place: held to the root key
+// recorded for that address and to the serials seen, so a mirror can serve this repository, not older than seen, or
+// nothing. `from` is left at the place that answered.
+repository::Index readRepository(std::unique_ptr<repository::Source>& from,const std::string& source,const std::atomic<bool>* cancel,const RootKeys& keys,const std::vector<Control::Repository>& known,std::string& rootKey,std::string& claimed){
+    auto read=[&](const std::string& place){
+        from=sourceFor(place,cancel);
+        auto index=repository::open(*from,keys.trusted,keys.revoked,rootKey,claimed,kept(),keys.expected);
+        see(index.rootKey,index.repository,index.serial,keys.trusted);
+        keepRevocations(index);
+        if(const auto* r=knownAs(known,source,index.rootKey))keepMirrors(*r,index.mirrors);
+        return index;
+    };
+    std::string why;
+    try{return read(source);}
+    catch(const std::runtime_error& e){
+        const auto at=std::find_if(known.begin(),known.end(),[&](const auto& r){return r.address==addressOf(source);});
+        const auto mirrors=web(source) && timeKnown() && at!=known.end()?keptMirrors(*at):std::vector<std::string>{};
+        why=e.what();
+        const auto failedKey=rootKey,failedName=claimed;
+        for(const auto& m:mirrors){
+            if(cancel && *cancel)break;
+            try{return read(m);}catch(const std::exception& x){why+="; its mirror "+m+": "+x.what();}
+        }
+        rootKey=failedKey;claimed=failedName; // what the repository's own address said, for the refusal
+    }
+    throw std::runtime_error(why);
+}
 // A file removed when it goes out of scope, unless kept.
 struct Gone{fs::path p;~Gone(){std::error_code e;if(!p.empty())fs::remove(p,e);}};
 // A blob as a file, the size and SHA-256 the signed index's chain gives: read in place from a
@@ -272,17 +319,21 @@ Package restore(repository::Source& from,const repository::Package& package,cons
     return readPackage(into,into); // in place: every path, hash and signature, this device's builds there
 }
 // The download cache (RFC 0050, "Download behavior"): each blob whole and checked as <sha256>, one being fetched as
-// <sha256>.partial, resumed by the next attempt; cleared when an install succeeds.
-// shortcut: not yet cleared on cancel, after 7 days unused or before another package's install; blobs are fetched one at a
-// time, not 4 in parallel, and not reused from the asset store or kept listings (RFC 0050 step 4).
+// <sha256>.partial, resumed by the next attempt; cleared when an install succeeds or is canceled, before another
+// package's, and after 7 days unused (removeStaleStaging).
+// shortcut: blobs are fetched one at a time, not 4 in parallel, and not reused from the asset store or kept listings
+// (RFC 0050 step 4): the Rust Session does both (packages_fetch.rs), and replaces this one (RFC 0049 step 4).
 fs::path downloads(){return dataHome()/".download";}
+void clearDownloads(){std::error_code e;fs::remove_all(downloads(),e);}
+// A job's bytes downloaded, and to download in all as far as known yet.
+struct Progress{std::atomic<uint64_t> here=0,total=0;};
 // A release with parts (RFC 0050) fetched and staged into `into`: its manifest and signature, the index's, by the
 // publisher's key the index names, before anything large; then the listings of the parts this device needs, then room
 // for what is left to fetch and what it installs, then the blobs, each checked as it lands, one at a time; then the
 // Rust reader checks it all and stages the parts. A folder repository's blobs are read in place. `skip`: parts this device has;
 // assetVersions: the asset libraries here, by ID.
 Package4 restore4(repository::Source& from,const repository::Package& package,const repository::Version& pick,const fs::path& into,const std::vector<std::string>& optional,std::vector<HeldPart> skip,
-                  const std::map<std::string,std::string>& assetVersions){
+                  const std::map<std::string,std::string>& assetVersions,const Lists& lists,Progress& progress){
     const auto what=package.id+" "+pick.version;
     const auto manifestBytes=blobBytes(from,pick.manifestSha256,pick.manifestSize,what),signatureBytes=blobBytes(from,pick.signatureSha256,pick.signatureSize,what);
     {
@@ -299,14 +350,21 @@ Package4 restore4(repository::Source& from,const repository::Package& package,co
     if(const auto local=from.local(repository::blobPath(pick.manifestSha256));!local.empty())source.trees.push_back(local.parent_path().parent_path().parent_path()); // <root>/blobs/<ab>/<sha256>
     const auto manifest=openPackage4(box);
     if(!manifest)throw std::runtime_error("refused: "+what+" is not a package with parts, though its index says so");
+    // Refused before anything is fetched: a repository no longer has a revoked build's files.
+    std::vector<std::string> signers{package.publisherKey},builds;
+    for(const auto& q:manifest->parts)for(const auto& b:q.builds){if(q.platform==platform())builds.push_back(b.sha256);for(const auto& s:b.signatures)signers.push_back(signing::keyId(s.key));}
+    if(const auto w=withdrawal(lists,package.id,pick.version,signers,builds);!w.reason.empty())throw std::runtime_error("refused: "+withdrawnSaying(package.id,pick.version,w));
     // An asset library newer here than the one it carries stays (RFC 0050, decision 7): that part is not fetched.
     for(const auto& q:manifest->parts)
         if(const auto a=assetVersions.find(q.id);q.kind=="assets" && a!=assetVersions.end() && repository::older(q.version,a->second))skip.push_back({q.kind,q.id,q.version,q.platform,q.listing});
     auto isSkipped=[&](const Package4::Part& q){
         return std::any_of(skip.begin(),skip.end(),[&](const HeldPart& h){return h.kind==q.kind && h.id==q.id && h.version==q.version && h.platform==q.platform && h.listing==q.listing && holdsBuilds(q,h.builds);});
     };
+    // What the reader refuses is not kept: a damaged blob in the cache would refuse every attempt after. A package there is
+    // no room for (the reader's NO_ROOM) is sound, and its downloads wait for the user to make room.
+    auto checked=[](auto read){try{return read();}catch(const std::exception& e){if(const std::string_view why=e.what();why.starts_with("not a usable") && why.find("there is not room for it")==why.npos)clearDownloads();throw;}};
     for(int round=0;;++round){
-        const auto missing=missingBlobs(source,platform(),optional,skip);
+        const auto missing=checked([&]{return missingBlobs(source,platform(),optional,skip);});
         if(missing.empty())break;
         if(round==2)throw std::runtime_error("refused: the repository does not hold every file of "+what);
         if(round==1){
@@ -318,13 +376,15 @@ Package4 restore4(repository::Source& from,const repository::Package& package,co
             if(fs::space(cache).available<bytes)
                 throw std::runtime_error("not a usable Oscairn package: there is not room for it on this device: it needs "+std::to_string(bytes>>20)+" MiB");
         }
+        for(const auto& m:missing)progress.total+=m.second;
         for(const auto& [sha256,size]:missing){
             const auto partial=cache/(sha256+".partial");
-            from.fetch(sha256,size,partial); // checked by its hash, resumed where an earlier attempt stopped
+            const uint64_t before=progress.here;
+            from.fetch(sha256,size,partial,[&](uint64_t here){progress.here=before+here;}); // checked by its hash, resumed where an earlier attempt stopped
             fs::rename(partial,cache/sha256);
         }
     }
-    return readPackage4(source,into,platform(),optional,dataHome()/"Parts",skip);
+    return checked([&]{return readPackage4(source,into,platform(),optional,dataHome()/"Parts",skip);});
 }
 }
 
@@ -345,7 +405,18 @@ struct Session::PackageWork {
     bool replace=false;      // the user chose the repository's build over a different one installed
     std::string source;      // the repository's address, recorded with what it installs
     bool modelsForInRepo=false; // RFC 0052: the repository being installed from has the top package's modelsFor target
-    std::atomic<bool> cancel=false; // set when the session goes: a download stops
+    std::atomic<bool> cancel=false; // set when the session goes, or the user cancels: a download stops
+    bool install=false;      // not a listing; set before the thread starts
+    bool canceled=false;     // guarded by mutex: the user canceled it (cancelPackageJob), so its downloads go too
+    Progress progress;
+    // Ends a canceled install, its thread done, mutex held: what it staged and downloaded is removed (RFC 0050).
+    void endCanceled(){
+        std::error_code e;
+        for(const auto& p:packages)fs::remove_all(p.second,e);
+        for(const auto& x:parts)fs::remove_all(x.into,e);
+        packages.clear();parts.clear();unpacked=false;clearDownloads();
+        job.state="failed";job.error="the install was canceled; nothing was installed";job.reason="canceled";
+    }
     std::thread thread;
     ~PackageWork(){cancel=true;if(thread.joinable())thread.join();for(const auto& [p,into]:packages){std::error_code e;fs::remove_all(into,e);}for(const auto& x:parts){std::error_code e;fs::remove_all(x.into,e);}}
 };
@@ -468,10 +539,8 @@ uint64_t Session::listRepository(const std::string& source){
     w->thread=std::thread([w,source,trusted,revoked,known,have,expected,officialName=known.front().name]{
         PackageJob out;
         try{
-            auto from=sourceFor(source,&w->cancel);
-            const auto index=repository::open(*from,trusted,revoked,out.rootKey,out.claimedName,kept(),expected);
-            see(index.rootKey,index.repository,index.serial,trusted);
-            keepRevocations(index);
+            std::unique_ptr<repository::Source> from;
+            const auto index=readRepository(from,source,&w->cancel,{trusted,revoked,expected},known,out.rootKey,out.claimedName);
             if(const auto* r=knownAs(known,source,index.rootKey))out.name=r->name;
             out.repository=index.repository;out.serial=index.serial;
             const Lists lists{{index.revoked},index.rootKey==official.key?std::vector<repository::Revocations>{}:keptRevocations(official.key),out.name.empty()?addressOf(source):out.name,officialName};
@@ -523,12 +592,9 @@ std::vector<Control::FoundItem> Session::findItem(const std::string& type,const 
     std::vector<Control::FoundItem> out;
     for(const auto& r:known){
         if(!r.enabled)continue;
-        auto from=sourceFor(r.address,nullptr);
-        const auto expected=recordedKeys(known,ships,r.address,preinstallFolder_);
+        std::unique_ptr<repository::Source> from;
         std::string rootKey,name;
-        const auto index=repository::open(*from,trusted,revoked,rootKey,name,kept(),expected);
-        see(index.rootKey,index.repository,index.serial,trusted);
-        keepRevocations(index);
+        const auto index=readRepository(from,r.address,nullptr,{trusted,revoked,recordedKeys(known,ships,r.address,preinstallFolder_)},known,rootKey,name);
         for(const auto& p:index.packages)for(const auto& v:p.versions){
             if(!v.yanked.empty() || (!v.channel.empty() && v.channel!="stable"))continue; // stable, non-yanked catalog releases
             for(const auto& q:v.parts){
@@ -564,7 +630,7 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
     if(id.empty())throw std::invalid_argument("which package?");
     std::vector<std::string> trusted,revoked;keys(trustedKeys(),trusted,revoked);
     auto work=std::make_shared<PackageWork>();
-    work->id=work->job.id=++packageJobs_;work->job.state="running";work->acceptUnsignedCode=acceptUnsignedCode;work->consent=appConsent_;work->replace=replace;work->source=addressOf(source);
+    work->id=work->job.id=++packageJobs_;work->job.state="running";work->install=true;work->acceptUnsignedCode=acceptUnsignedCode;work->consent=appConsent_;work->replace=replace;work->source=addressOf(source);
     auto* w=work.get();
     packageWork_.reset();
     const auto assetRoot=assets_.root(); // read on the control thread; the job stages asset libraries with its own Store
@@ -584,10 +650,8 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
         std::map<std::string,std::string> manifests,versions;
         std::vector<PackageWork::Staged4> staged4; // a package with parts and those it needs, as found
         try{
-            auto from=sourceFor(source,&w->cancel);
-            const auto index=repository::open(*from,trusted,revoked,rootKey,claimed,kept(),expected);
-            see(index.rootKey,index.repository,index.serial,trusted);
-            keepRevocations(index);
+            std::unique_ptr<repository::Source> from;
+            const auto index=readRepository(from,source,&w->cancel,{trusted,revoked,expected},known,rootKey,claimed);
             repositoryId=index.repository;serial=index.serial;
             if(const auto* r=knownAs(known,source,index.rootKey))name=r->name;
             const auto called=name.empty()?addressOf(source):name; // never the name its root claims
@@ -640,15 +704,14 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
                     }
                     staged4.push_back({{},{},scratch(""),picked});
                     auto& back=staged4.back();
-                    back.package=restore4(*from,p,v,back.into,picked,skip,assetVersions);
+                    back.package=restore4(*from,p,v,back.into,picked,skip,assetVersions,lists,w->progress);
                     const auto& got=back.package;
                     if(got.manifestSha256!=v.manifestSha256 || got.id!=p.id || got.release!=v.version)
                         throw std::runtime_error("refused: the package file for "+p.id+" "+v.version+" is not the release the index names");
-                    std::vector<std::string> signers{p.publisherKey},builds;
-                    for(const auto& q:got.parts)for(const auto& b:q.builds){if(q.platform==platform())builds.push_back(b.sha256);for(const auto& s:b.signatures)signers.push_back(signing::keyId(s.key));}
-                    if(const auto w=withdrawal(lists,p.id,v.version,signers,builds);!w.reason.empty())throw std::runtime_error("refused: "+withdrawnSaying(p.id,v.version,w));
                     manifests[p.id]=v.manifestSha256;versions[p.id]=v.version;
                 };
+                // The cache holds one package's downloads: another's, left by an attempt that failed, go first.
+                if(!fs::exists(downloads()/("manifest-"+pick->manifestSha256)))clearDownloads();
                 fetch(*package,*pick,optional);
                 constexpr size_t deepest=16;
                 std::vector<std::string> chain{id};
@@ -749,6 +812,7 @@ uint64_t Session::installFromRepository(const std::string& source,const std::str
             }
         }catch(const std::exception& x){error=x.what();for(const auto& [p,into]:unpacked){std::error_code e;fs::remove_all(into,e);}unpacked.clear();for(const auto& s:staged4){std::error_code e;fs::remove_all(s.into,e);}staged4.clear();}
         std::lock_guard lock(w->mutex);
+        struct Canceled{PackageWork& w;~Canceled(){if(w.canceled)w.endCanceled();}} canceled{*w}; // however it ended, the mutex still held
         // A folder holding a copy of a repository this device ships (a USB drive, or the packages
         // that come with the app) is recorded as that repository, where updates come from.
         if(!web(source))for(const auto& s:ships)if(!rootKey.empty() && s.key==rootKey)w->source=s.address;
@@ -857,18 +921,23 @@ Control::ModelsFor Session::describeModelsFor(const std::string& id,const std::s
     return out;
 }
 
-// What is installed and withdrawn since (RFC 0031), by the lists last read: said, never acted on.
-void Session::markWithdrawn(std::vector<InstalledPackage>& packages){
+// What is installed and withdrawn since (RFC 0031), by the lists last read: said, never acted on. A revoked build is
+// known by the digest of the build that is here, read only when a list that applies names builds.
+void Session::markWithdrawn(std::vector<InstalledPackage>& packages,const std::vector<std::vector<std::string>>& builds){
     const auto known=repositories();
     const Lists base{{},keptRevocations(official.key),{},known.front().name};
     std::map<std::string,std::vector<repository::Revocations>> byKey;
-    for(auto& p:packages){
+    for(size_t i=0;i<packages.size();++i){
+        auto& p=packages[i];
         auto lists=base;
         for(const auto& r:known)if(r.address==p.repository){
             if(!byKey.count(r.key))byKey[r.key]=keptRevocations(r.key);
             lists.own=byKey[r.key];lists.ownName=r.name;break;
         }
-        p.withdrawn=withdrawal(lists,p.id,p.version,p.signers);
+        std::vector<std::string> digests;
+        const auto named=[](const auto& all){return std::any_of(all.begin(),all.end(),[](const auto& r){return !r.builds.empty();});};
+        if(i<builds.size() && (named(lists.own) || named(lists.official)))for(const auto& path:builds[i])digests.push_back(buildDigest(path));
+        p.withdrawn=withdrawal(lists,p.id,p.version,p.signers,digests);
     }
 }
 
@@ -910,8 +979,7 @@ Control::PackageJob Session::packageJob(uint64_t id){
                 catch(const std::exception& e){done.state="failed";done.error=e.what();}
                 std::error_code e;fs::remove_all(x.into,e);
             }
-            std::error_code e;
-            if(done.state=="done")fs::remove_all(downloads(),e); // the cache is cleared once the install succeeds; kept to resume otherwise
+            if(done.state=="done")clearDownloads(); // the cache is cleared once the install succeeds; kept to resume otherwise
             std::lock_guard lock(w.mutex);w.job.state=done.state;w.job.error=done.error;w.job.reason=done.reason;w.job.installed=done.installed;
             return w.job;
         }
@@ -943,6 +1011,17 @@ Control::PackageJob Session::packageJob(uint64_t id){
         std::lock_guard lock(w.mutex);w.job.state=done.state;w.job.error=done.error;w.job.reason=done.reason;w.job.installed=done.installed;
     }
     std::lock_guard lock(w.mutex);
-    return w.job;
+    auto job=w.job;
+    if(w.install && job.state=="running")job.progress={w.progress.here,w.progress.total};
+    return job;
+}
+
+void Session::cancelPackageJob(uint64_t id){
+    if(!packageWork_ || packageWork_->id!=id)throw std::invalid_argument("no package job "+std::to_string(id));
+    auto& w=*packageWork_;
+    std::lock_guard lock(w.mutex);
+    if(!w.install || w.job.state!="running")return;
+    w.canceled=true;w.cancel=true;
+    if(w.unpacked)w.endCanceled(); // its thread is done; else the thread ends it
 }
 }

@@ -52,6 +52,9 @@ namespace
 int main(int argc,char** argv)
 {
     oscairn::ignoreTickSignal();
+#ifndef _WIN32
+    std::signal(SIGPIPE,SIG_IGN); // its output may be a log reader's pipe (RFC 0038): the engine plays on when the reader is gone
+#endif
     std::string plugins,socket;
     bool managed=false,startup=false,play=false;
     oscairn::host::AudioConfiguration audioConfig;
@@ -150,5 +153,5 @@ int main(int argc,char** argv)
         return pump.result;
 #endif
     }
-    catch(const std::exception& e){std::cerr<<"oscairn-engine: "<<e.what()<<'\n';return 1;}
+    catch(const std::exception& e){std::cerr<<(std::getenv("OSCAIRN_LOG_DIR")?"<3>":"")<<"oscairn-engine: "<<e.what()<<'\n';return 1;}
 }

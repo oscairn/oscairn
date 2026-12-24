@@ -152,7 +152,7 @@ fn main() {
         let node = s.add(&format!("plugin {at}"), path, "").unwrap();
         s.insert_into_part(part, at, node, ChainPlace::default()).unwrap();
         if at == 0 {
-            // step-sequencer/Parameters.h: track 1's steps 2 to 16 off, and track 2 muted.
+            // core/engine/tests/test_sequencer.h: track 1's steps 2 to 16 off, and track 2 muted.
             assert!((101..116).all(|step| s.set_parameter(node, step, 0.0).unwrap()));
             assert!(s.set_parameter(node, 21, 1.0).unwrap());
         }

@@ -21,6 +21,8 @@ pub enum Kind {
     Other = 3,
     Send = 4,
     Add = 5,
+    /// A zone's header, over its plugins: the cursor passes it.
+    Zone = 6,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub enum Look {
     Bypassed = 1,
     /// Off, and nothing passes (`offMode` `silent`).
     Silent = 2,
+    /// PART while the part's power is off: all its plugins are.
+    Asleep = 3,
 }
 
 /// What the engine says a plugin does while off: `graph.get`'s `offMode` (`bypassTrails`, `bypassNoTrails` or
@@ -70,12 +74,16 @@ pub struct Tile {
     /// Whether the tile carries audio: its level bars are the part's meter's, one per channel; a MIDI effect
     /// carries none (owner, 2026-12-13).
     pub audio: bool,
+    /// Its row in the column, and its place and width across it (0 to 1): the two lanes of a split share rows.
+    pub row: usize,
+    pub x: f32,
+    pub w: f32,
 }
 
 impl Tile {
-    /// A tile that is not a plugin: PART, a send or Add.
-    fn plain(name: String, kind: Kind) -> Tile {
-        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send) }
+    /// A tile that is not a plugin: PART, a zone's header, a send or Add.
+    fn plain(name: String, kind: Kind, row: usize) -> Tile {
+        Tile { node: 0, name, kind, look: Look::Plays, branch: String::new(), split: 0, lane: 0, index: 0, count: 0, audio: matches!(kind, Kind::Part | Kind::Send), row, x: 0., w: 1. }
     }
 
     /// A plugin tile: a plugin moves, PART, a send and Add never do.
@@ -84,42 +92,140 @@ impl Tile {
     }
 }
 
-/// The part's tiles in signal order. A split's lanes are listed one after another, each node
-/// marked with its lane (shortcut: no side-by-side branches or zone headers yet; #531 step 3 draws them).
+/// The split that makes the part's zones (#531): the first of its own chain that copies the notes to lanes with an
+/// instrument, with no instrument before it. Any other split divides a sound already made.
+pub fn zone_split<'a>(graph: &Value, part: &'a Value) -> Option<&'a Value> {
+    for e in part["chain"].as_array()? {
+        match e.as_u64() {
+            Some(n) if instrument_name(graph, &[n]).is_some() => return None,
+            Some(_) => {}
+            None => {
+                let split = part["splits"].as_array()?.iter().find(|s| s["id"] == e["split"])?;
+                let zones = split["kind"].as_str().unwrap_or("copy") == "copy" && split["lanes"].as_array()?.iter().any(|l| instrument_name(graph, &nodes_of(part, &l["chain"])).is_some());
+                return zones.then_some(split);
+            }
+        }
+    }
+    None
+}
+
+fn nodes_of(part: &Value, chain: &Value) -> Vec<u64> {
+    let mut flat = Vec::new();
+    crate::play::chain_nodes(chain, &part["splits"], 0, &mut flat);
+    flat
+}
+
+fn node_of(graph: &Value, id: u64) -> Option<&Value> {
+    graph["nodes"].as_array()?.iter().find(|n| n["id"].as_u64() == Some(id))
+}
+
+fn instrument_name(graph: &Value, nodes: &[u64]) -> Option<String> {
+    nodes.iter().filter_map(|n| node_of(graph, *n)).find(|n| crate::play::is_instrument(n)).map(|n| n["name"].as_str().unwrap_or_default().to_string())
+}
+
+/// What a zone is called after its number: its first instrument.
+pub fn lane_name(graph: &Value, part: &Value, lane: &Value) -> String {
+    instrument_name(graph, &nodes_of(part, &lane["chain"])).unwrap_or_else(|| "Empty".into())
+}
+
+/// The part's power is off (#531): it has an instrument, and every plugin of it is off.
+pub fn asleep(graph: &Value, part: &Value) -> bool {
+    let nodes = nodes_of(part, &part["chain"]);
+    instrument_name(graph, &nodes).is_some() && nodes.iter().filter_map(|n| node_of(graph, *n)).all(|n| n["enabled"] == false)
+}
+
+/// The key a new zone of a split starts at, as the zones see it: C4 as played, else an octave above where the highest zone
+/// starts. None when the highest zone has no room for it.
+fn zone_start(graph: &Value, part: &Value) -> Option<i64> {
+    let transpose = part["input"]["zones"][0]["transpose"].as_i64().unwrap_or(0);
+    let lanes = zone_split(graph, part).and_then(|s| s["lanes"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    let (low, high) = lanes.iter().map(crate::chain::keys_of).max_by_key(|k| k.0).unwrap_or((0, 127));
+    let start = crate::part::sounding(60, transpose).max(low + 12);
+    (start <= high).then_some(start)
+}
+
+/// The part's tiles in signal order. Each zone's plugins are under its header; the two lanes of another split are side by
+/// side, on the same rows.
 pub fn tiles(graph: &Value, part: u32) -> Vec<Tile> {
     let parts = graph["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
     let Some(p) = parts.iter().find(|p| p["id"].as_u64() == Some(part as u64)) else { return vec![] };
-    let mut out = vec![Tile::plain("PART".into(), Kind::Part)];
-    chain(graph, p, &p["chain"], "", 0, 0, 0, &mut out);
+    let power = if asleep(graph, p) { Look::Asleep } else { Look::Plays };
+    let mut walk = Walk { graph, part: p, zones: zone_split(graph, p).filter(|s| s["lanes"].as_array().is_some_and(|l| l.len() > 1)).and_then(|s| s["id"].as_u64()), row: 1, out: vec![Tile { look: power, ..Tile::plain("PART".into(), Kind::Part, 0) }] };
+    walk.chain(&p["chain"], Lane { branch: String::new(), split: 0, lane: 0, depth: 0, x: 0., w: 1. });
+    let Walk { mut row, mut out, .. } = walk;
     for s in p["sends"].as_array().into_iter().flatten() {
         let bus = parts.iter().find(|b| b["id"] == s["bus"]).and_then(|b| b["name"].as_str()).unwrap_or("a bus");
-        out.push(Tile::plain(format!("Send to {bus}"), Kind::Send));
+        out.push(Tile::plain(format!("Send to {bus}"), Kind::Send, row));
+        row += 1;
     }
-    out.push(Tile::plain("+ Add".into(), Kind::Add));
+    out.push(Tile::plain("+ Add".into(), Kind::Add, row));
     out
 }
 
-#[allow(clippy::too_many_arguments)] // a recursive walk: where it is (split, lane, depth) travels with it
-fn chain(graph: &Value, part: &Value, chain: &Value, branch: &str, split: u64, lane: usize, depth: usize, out: &mut Vec<Tile>) {
-    let entries = chain.as_array().map(Vec::as_slice).unwrap_or_default();
-    for (index, e) in entries.iter().enumerate() {
-        if let Some(n) = e.as_u64() {
-            let Some(node) = graph["nodes"].as_array().and_then(|l| l.iter().find(|x| x["id"].as_u64() == Some(n))) else { continue };
-            let kind = match crate::parts::role_of(node) {
-                "Instrument" => Kind::Instrument,
-                "Effect" => Kind::Effect,
-                _ => Kind::Other,
-            };
-            let name = node["name"].as_str().unwrap_or("a plugin").into();
-            out.push(Tile { node: n, name, kind, look: look(node), branch: branch.into(), split, lane, index, count: entries.len(), audio: audio(node) });
-        } else if let Some(s) = part["splits"].as_array().and_then(|s| s.iter().find(|s| s["id"] == e["split"])).filter(|_| depth < 8) {
-            let word = if s["kind"].as_str().unwrap_or("copy") == "copy" { "Zone" } else { "Lane" };
-            let id = s["id"].as_u64().unwrap_or(0);
-            for (k, lane) in s["lanes"].as_array().into_iter().flatten().enumerate() {
-                let name = if branch.is_empty() { format!("{word} {}", k + 1) } else { format!("{branch}.{}", k + 1) };
-                self::chain(graph, part, &lane["chain"], &name, id, k, depth + 1, out);
+/// The walk down a part's chain: the split that makes its zones, the row reached and the tiles so far.
+struct Walk<'a> {
+    graph: &'a Value,
+    part: &'a Value,
+    zones: Option<u64>,
+    row: usize,
+    out: Vec<Tile>,
+}
+
+/// Where the walk is: the lane's name ("" in the part's own chain), its split and place in it, how deep, and the share of
+/// the column's width it has.
+struct Lane {
+    branch: String,
+    split: u64,
+    lane: usize,
+    depth: usize,
+    x: f32,
+    w: f32,
+}
+
+impl Walk<'_> {
+    fn chain(&mut self, chain: &Value, at: Lane) {
+        let entries = chain.as_array().map(Vec::as_slice).unwrap_or_default();
+        for (index, e) in entries.iter().enumerate() {
+            if let Some(n) = e.as_u64() {
+                let Some(node) = node_of(self.graph, n) else { continue };
+                let kind = match crate::parts::role_of(node) {
+                    "Instrument" => Kind::Instrument,
+                    "Effect" => Kind::Effect,
+                    _ => Kind::Other,
+                };
+                let name = node["name"].as_str().unwrap_or("a plugin").into();
+                self.out.push(Tile { node: n, name, kind, look: look(node), branch: at.branch.clone(), split: at.split, lane: at.lane, index, count: entries.len(), audio: audio(node), row: self.row, x: at.x, w: at.w });
+                self.row += 1;
+            } else if let Some(s) = self.part["splits"].as_array().and_then(|s| s.iter().find(|s| s["id"] == e["split"])).filter(|_| at.depth < 8) {
+                self.split(s, &at);
             }
         }
+    }
+
+    fn split(&mut self, s: &Value, at: &Lane) {
+        let lanes = s["lanes"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let id = s["id"].as_u64().unwrap_or(0);
+        let zones = self.zones == Some(id);
+        // shortcut: three lanes or more, and a split inside a lane drawn at half width, are listed in order: the column has
+        // room for two tiles across.
+        let beside = !zones && lanes.len() == 2 && at.w == 1.;
+        let (top, mut foot) = (self.row, self.row);
+        for (k, lane) in lanes.iter().enumerate() {
+            let word = if zones { "Zone" } else { "Lane" };
+            let branch = if at.branch.is_empty() { format!("{word} {}", k + 1) } else { format!("{}.{}", at.branch, k + 1) };
+            if zones {
+                let name = format!("{} {}", k + 1, lane_name(self.graph, self.part, lane));
+                self.out.push(Tile::plain(name, Kind::Zone, self.row));
+                self.row += 1;
+            }
+            if beside {
+                self.row = top;
+            }
+            let (x, w) = if beside { (k as f32 / 2., 0.5) } else { (at.x, at.w) };
+            self.chain(&lane["chain"], Lane { branch, split: id, lane: k, depth: at.depth + 1, x, w });
+            foot = foot.max(self.row);
+        }
+        self.row = foot;
     }
 }
 
@@ -151,6 +257,9 @@ pub struct Column {
 pub enum Add {
     /// A plugin inserted after (or before) a node; node 0: at the end of the part's chain.
     Plugin { node: u64, after: bool, plugin: crate::scan::Plugin },
+    /// A zone with this instrument (#531): from this key up (as the zones see keys), those below it left to the others; None,
+    /// a layer over every key. The part's chain becomes zone 1 when it has none yet.
+    Zone { from: Option<i64>, plugin: crate::scan::Plugin },
     /// A send to a bus.
     Send(u64),
 }
@@ -174,7 +283,7 @@ impl Column {
     /// The graph read again: the tiles anew, the same plugin kept chosen when it is still there.
     /// Whether what "+ Add" added is there now and chosen.
     pub fn graph(&mut self, graph: &Value) -> bool {
-        let (was, was_at) = (self.chosen().cloned(), self.at);
+        let (was, was_row) = (self.chosen().cloned(), self.chosen_row());
         self.tiles = tiles(graph, self.part);
         self.at = was.and_then(|w| self.tiles.iter().position(|t| (t.node != 0 && t.node == w.node) || (t.node == 0 && t.kind == w.kind && t.name == w.name))).unwrap_or(0);
         let wanted = self.want.as_ref().and_then(|(n, name)| self.tiles.iter().position(|t| if *n != 0 { t.node == *n } else { t.name == *name }));
@@ -183,7 +292,7 @@ impl Column {
             self.want = None;
         }
         // A graph read again leaves a scrolled view alone, unless the chosen tile moved.
-        self.follow |= self.at != was_at;
+        self.follow |= self.chosen_row() != was_row;
         wanted.is_some()
     }
 
@@ -230,14 +339,17 @@ impl Column {
         match self.chosen().map(|t| t.look) {
             Some(Look::Bypassed) => ("Bypassed · passes through", false),
             Some(Look::Silent) => ("Off · silent", true),
+            Some(Look::Asleep) => ("Off · plugins asleep", false),
             _ => ("", false),
         }
     }
 
-    /// The cursor moved by `by` tiles, held at the ends; whether it moved.
+    /// The cursor moved by `by` tiles, a zone's header not one of them, held at the ends; whether it moved.
     pub fn step(&mut self, by: i32) -> bool {
-        let to = (self.at as i64 + by as i64).clamp(0, self.tiles.len().saturating_sub(1) as i64) as usize;
-        self.go(to)
+        let stops: Vec<usize> = (0..self.tiles.len()).filter(|i| self.tiles[*i].kind != Kind::Zone).collect();
+        let at = stops.iter().position(|i| *i == self.at).unwrap_or(0);
+        let to = (at as i64 + by as i64).clamp(0, stops.len().saturating_sub(1) as i64) as usize;
+        self.go(stops.get(to).copied().unwrap_or(0))
     }
 
     /// The cursor to tile `to`, the plugin it leaves remembered for "+ Add"; whether it moved.
@@ -250,13 +362,13 @@ impl Column {
     }
 
     /// The "+ Add" menu (#531): Effect after the plugin chosen last (else at the chain's end), MIDI effect before the
-    /// instrument, Send to a bus not sent to yet, each a submenu of what fits, recently added plugins first. The
-    /// menu's items, and what each choice's id adds. shortcut: no Zone (Split / Layer) yet, it needs zone keys the chain screen does not set.
+    /// instrument, Zone with an instrument of its own (Split or Layer), Send to a bus not sent to yet, each a
+    /// submenu of what fits, recently added plugins first. The menu's items, and what each choice's id adds.
     pub fn add_menu(&self, graph: &Value, found: (&[crate::scan::Plugin], bool), recent: &[String]) -> (Vec<crate::menu::Item>, Vec<Add>) {
         use crate::menu::Item;
         let (plugins, scanning) = found;
         let mut adds = Vec::new();
-        let sub = |fits: &dyn Fn(&crate::scan::Plugin) -> bool, node: u64, after: bool, adds: &mut Vec<Add>| -> Vec<Item> {
+        let sub = |fits: &dyn Fn(&crate::scan::Plugin) -> bool, add: &dyn Fn(crate::scan::Plugin) -> Add, adds: &mut Vec<Add>| -> Vec<Item> {
             let mut list: Vec<&crate::scan::Plugin> = plugins.iter().filter(|p| p.id != crate::chain::SPLIT_PLUGIN && p.id != crate::chain::JOIN_PLUGIN && fits(p)).collect();
             list.sort_by_key(|p| recent.iter().position(|r| *r == p.id).unwrap_or(usize::MAX));
             if list.is_empty() {
@@ -264,7 +376,7 @@ impl Column {
             }
             list.into_iter()
                 .map(|p| {
-                    adds.push(Add::Plugin { node, after, plugin: p.clone() });
+                    adds.push(add(p.clone()));
                     Item::choice(p.name.as_str(), adds.len() - 1)
                 })
                 .collect()
@@ -277,12 +389,23 @@ impl Column {
             None => "Effect at the end".into(),
         };
         let node = if name(self.last).is_some() { self.last } else { 0 };
-        items.push(Item::sub(effect, sub(&|p| !p.is_instrument() && !midi(p), node, true, &mut adds)));
+        items.push(Item::sub(effect, sub(&|p| !p.is_instrument() && !midi(p), &|plugin| Add::Plugin { node, after: true, plugin }, &mut adds)));
         if let Some(i) = self.tiles.iter().find(|t| t.kind == Kind::Instrument) {
-            items.push(Item::sub(format!("MIDI effect before {}", i.name), sub(&midi, i.node, false, &mut adds)));
+            items.push(Item::sub(format!("MIDI effect before {}", i.name), sub(&midi, &|plugin| Add::Plugin { node: i.node, after: false, plugin }, &mut adds)));
         }
         let parts = graph["parts"].as_array().map(Vec::as_slice).unwrap_or_default();
         let me = parts.iter().find(|p| p["id"].as_u64() == Some(self.part as u64));
+        // Zones: the part has some, or its instrument is in its own chain with no split before it, so the chain can be zone 1.
+        let zoned = |p: &Value| zone_split(graph, p).map_or_else(|| p["chain"].as_array().is_some_and(|c| instrument_name(graph, &c.iter().map_while(Value::as_u64).collect::<Vec<_>>()).is_some()), |s| s["lanes"].as_array().is_some_and(|l| l.len() < 16));
+        if let Some(p) = me.filter(|p| p["input"]["kind"] == "notes" && zoned(p)) {
+            let mut ways = Vec::new();
+            if let Some(from) = zone_start(graph, p) {
+                let key = crate::play::note_name(crate::part::played(from, p["input"]["zones"][0]["transpose"].as_i64().unwrap_or(0)));
+                ways.push(Item::sub(format!("Split at {key}"), sub(&|p| p.is_instrument(), &|plugin| Add::Zone { from: Some(from), plugin }, &mut adds)));
+            }
+            ways.push(Item::sub("Layer", sub(&|p| p.is_instrument(), &|plugin| Add::Zone { from: None, plugin }, &mut adds)));
+            items.push(Item::sub("Zone", ways));
+        }
         let sent = |bus: &Value| me.and_then(|p| p["sends"].as_array()).is_some_and(|s| s.iter().any(|s| s["bus"] == *bus));
         let buses: Vec<Item> = parts
             .iter()
@@ -350,7 +473,21 @@ impl Column {
         self.follow |= !pane;
     }
 
-    /// The view at `offset` (thousandths of a tile), held between the ends: the bar or a finger; nothing is chosen.
+    /// The rows of the column: the two lanes of a split share theirs.
+    fn rows(&self) -> usize {
+        self.tiles.last().map_or(0, |t| t.row + 1)
+    }
+
+    fn chosen_row(&self) -> usize {
+        self.chosen().map_or(0, |t| t.row)
+    }
+
+    /// The tile on row `row`, `x` across the column (0 to 1).
+    pub fn tile_at(&self, row: i32, x: f32) -> Option<usize> {
+        self.tiles.iter().position(|t| t.row as i32 == row && x >= t.x && x < t.x + t.w)
+    }
+
+    /// The view at `offset` (thousandths of a row), held between the ends: the bar or a finger; nothing is chosen.
     pub fn scroll_to(&mut self, offset: i32) {
         self.scroll = self.scroll.scrolled(offset.max(0) as usize);
     }
@@ -359,17 +496,22 @@ impl Column {
         let state = ui.global::<EditState>();
         let view = state.get_rows_view().max(0) as usize;
         self.follow |= view != self.scroll.view;
-        self.scroll = self.scroll.fitted(self.tiles.len(), view / UNIT, view);
+        self.scroll = self.scroll.fitted(self.rows(), view / UNIT, view);
         if std::mem::take(&mut self.follow) {
-            self.scroll = self.scroll.to(self.at).clear();
+            self.scroll = self.scroll.to(self.chosen_row()).clear();
         }
+        state.set_rows(self.rows() as i32);
         state.set_offset(self.scroll.offset() as i32);
         let rows: Vec<EditTile> = self.tiles.iter().map(|t| EditTile {
-            name: t.name.as_str().into(),
+            // Beside the other lane there is no room for the lane's name; under a header it is said already.
+            name: if t.w < 1. || t.branch.is_empty() || t.branch.starts_with("Zone ") && !t.branch.contains('.') { t.name.clone() } else { format!("⑂ {} · {}", t.branch, t.name) }.into(),
             kind: t.kind as i32,
             look: t.look as i32,
             failed: false,
-            branch: t.branch.as_str().into(),
+            indent: !t.branch.is_empty() && t.w == 1.,
+            row: t.row as i32,
+            x: t.x,
+            w: t.w,
             peaks: ModelRc::new(VecModel::from(self.bars(t))),
         }).collect();
         // Tiles as they were but for their level bars: the bars' values written into their own rows, so a meter tick
@@ -425,7 +567,7 @@ mod tests {
         let names: Vec<(&str, Kind, Look, &str)> = t.iter().map(|t| (t.name.as_str(), t.kind, t.look, t.branch.as_str())).collect();
         assert_eq!(
             names,
-            [("PART", Kind::Part, Look::Plays, ""), ("B3", Kind::Instrument, Look::Plays, ""), ("Drive", Kind::Effect, Look::Bypassed, ""), ("Delay", Kind::Effect, Look::Plays, "Zone 1"), ("Chorus", Kind::Effect, Look::Plays, "Zone 2"), ("Send to Reverb", Kind::Send, Look::Plays, ""), ("+ Add", Kind::Add, Look::Plays, "")]
+            [("PART", Kind::Part, Look::Plays, ""), ("B3", Kind::Instrument, Look::Plays, ""), ("Drive", Kind::Effect, Look::Bypassed, ""), ("Delay", Kind::Effect, Look::Plays, "Lane 1"), ("Chorus", Kind::Effect, Look::Plays, "Lane 2"), ("Send to Reverb", Kind::Send, Look::Plays, ""), ("+ Add", Kind::Add, Look::Plays, "")]
         );
     }
 

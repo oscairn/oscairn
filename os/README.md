@@ -40,7 +40,8 @@ image is built for the Cortex-A53. See [running on a KICK](../docs/kick.md).
   `/etc/default/oscairn` (`--profile qemu-aarch64`: the image's
   [device profile](../docs/rfcs/0024-device-profiles.md), which fills the screen with the KICK's
   screen layout, starting at Home, and asks for 128-frame audio blocks). Logs: `/var/log/oscairn-engine.log` and
-  `/var/log/oscairn-ui.log`. X.org is still built into the image, unused. Without a display it runs [headless](#headless).
+  `/var/log/oscairn-ui.log`, which lead to rings in RAM ([RFC 0038](../docs/rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file));
+  warnings and errors are kept in `Logs/system.log` in the data folder. X.org is still built into the image, unused. Without a display it runs [headless](#headless).
 - HTTPS for package repositories: Mbed TLS, libcurl built against it, `ca-certificates`, and
   the `curl` tool for development ([RFC 0039](../docs/rfcs/0039-network-security.md#progress)).
 - Sound through ALSA. The QEMU image uses the kernel's dummy sound card, which plays
@@ -107,6 +108,7 @@ because Buildroot needs a case-sensitive Linux file system.
 ```sh
 os/build.sh                       # build oscairn_qemu_aarch64_defconfig
 os/build.sh test                  # boot it in QEMU and check that Oscairn starts
+os/build.sh test-https            # boot it in QEMU and check fetching packages over HTTPS
 ```
 
 A clean build took 12 minutes on a 16-core Mac (Docker with 8 GB of memory) with the
@@ -122,6 +124,12 @@ started in the guest shows its window below the top bar, with the UI back after 
 checks.
 Results: `build-os/test` (console log and screenshots).
 
+`os/build.sh test-https` boots the image with a network card and has its engine fetch from an HTTPS
+server beside QEMU. It passes when a certificate from a test authority is refused until the image's CA
+bundle has that authority and accepted after, one for another host name, expired or not yet valid is
+refused, a server that never answers ends the fetch, and nothing is fetched while the clock is not set.
+The console log is in `build-os/https`.
+
 To hear what the image plays, `os/build.sh record [SECONDS]` boots it with a virtio sound
 card and QEMU writes everything Oscairn plays to `build-os/record/oscairn.wav` (44.1 kHz,
 the rate the app opens the card at). `os/scripts/compare-audio.py` checks the recording
@@ -131,7 +139,7 @@ against an offline render of the same pattern:
 os/build.sh record 20
 build/hosts/oscairn-render build-os/record/reference.wav --seconds 40 --rate 44100 \
     --map 0.0=1.Brightness build/plugins/oscairn-step-sequencer.clap \
-    build/plugins/oscairn-basic-synth.clap build/plugins/oscairn-delay.clap
+    build/plugins/oscairn-basic-synth.clap
 python3 os/scripts/compare-audio.py build-os/record/oscairn.wav build-os/record/reference.wav
 ```
 
@@ -140,6 +148,49 @@ nothing dropped or repeated), not whether the VM kept up in real time.
 
 Other Buildroot targets go after the defconfig, for example
 `os/build.sh oscairn_qemu_aarch64_defconfig oscairn-rebuild all`.
+
+## Licenses
+
+Every image holds, in `/usr/share/oscairn/licenses`, the license texts of everything in it, which
+Settings > About > Licenses shows with the written offer of the source (`os/legal/written-offer.txt`).
+Building a whole image collects them first with Buildroot's `legal-info`, in an output folder of its
+own (`<defconfig>-legal`; about two minutes, again only when `os/` or a `Cargo.lock` changed), and
+`os/scripts/device-licenses.py` makes the device's files from its manifest. The build stops when a
+package's license file is missing, when one of the packages in `os/buildroot/package` is not in the
+manifest, or when `legal-info` gives a warning that `os/legal/reviewed-warnings.txt` does not list:
+look at what it says, then fix the package or add the line with the reason.
+
+Code vendored into this repository belongs in `OSCAIRN_LICENSE` and `OSCAIRN_LICENSE_FILES`
+(`os/buildroot/package/oscairn/oscairn.mk`); the crates' notices are collected from the crates.
+
+Whoever hands out an image publishes its source beside it:
+
+```sh
+os/build.sh sources oscairn_fantom_bundle_defconfig    # build-os/<defconfig>-sources.tar
+```
+
+The archive has the source and patches of every package and build tool, Oscairn with these
+scripts, Buildroot, and the configuration. The Rust compiler's source is not in it.
+
+## Known vulnerabilities
+
+```sh
+os/build.sh cve oscairn_fantom_bundle_defconfig        # build-os/cve/<defconfig>.md and .cdx.json
+```
+
+It matches the image's packages, by version, with the NVD's database (4 GB, cloned on the first run)
+through Buildroot's `cve-check`, and lists what affects them, the worst first. The Image CVEs workflow
+runs it for the images every Monday. It cannot see inside the `oscairn` package: the vendored libraries
+(each `upstream.json` names its version) and the crates are not checked.
+
+A CVE that a patch fixes, or that cannot apply, goes in the package's `<PKG>_IGNORE_CVES` with the
+reason in a comment. What counts is what is reachable: the kernel's USB, the TLS library, and whatever
+parses files a player imports come first.
+
+Versions ([RFC 0035](../docs/rfcs/0035-system-base.md#versions)): the kernel stays on a longterm series
+and takes its newest point release in each security image; Buildroot follows its quarterly releases until
+a product's first release, which moves to the newest long-term series. The FANTOM bundle has no kernel of
+its own: Roland's 4.19 stays, and its vulnerabilities are not ours to fix or in this report.
 
 ## Kernels
 

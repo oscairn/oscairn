@@ -34,7 +34,9 @@ mod side;
 pub use filters::Installed;
 pub use catalog::{offers, older, why_not, CodeQuestion, Installed as InstalledPackage, Listing, Offer, Package};
 #[allow(unused_imports)] // add_part_params / AddPartCtx are ready for RFC 0050's part-picker UI (#718).
-pub use catalog_flow::{add_part_params, install_ended, install_params, trust_params, AddPartCtx, Ctx as InstallCtx, Ended};
+pub use catalog_flow::{install_ended, install_params, progress_text, trust_params, Ctx as InstallCtx, Ended, CANCELED};
+#[cfg(test)]
+pub use catalog_flow::AddPartCtx;
 pub use pick::Pick;
 pub use install::{describe_signer, fingerprint, Signer};
 pub use item::{count, empty_saying, library_line, wrap, Item, Kind, INFO_WIDTH};
@@ -61,6 +63,8 @@ use std::time::Duration;
 pub enum Request {
     /// library.query: the generation it was asked in, so a late answer to an older query is let go.
     Query(u64),
+    /// library.query of every kind: whether any item is inactive, which shows their tab.
+    Inactive,
     /// library.libraries: the installed libraries, for the Library filter.
     Libraries,
     /// packages.installed: the plugin packages installed, which the empty list and Home's line count.
@@ -207,6 +211,8 @@ enum NoticeFor {
     RemovePlugin(Box<libraries::PluginRef>),
     /// A library to uninstall: its ID and name.
     Uninstall(String, String),
+    /// An optional part to remove (RFC 0050): its package's ID, its own, and its name.
+    RemovePart(String, String, String),
     /// A different build installed: the repository's is offered over it.
     Replace(Box<catalog::Offer>),
     /// Code this device does not trust: the install and the question.
@@ -221,7 +227,6 @@ pub(crate) enum AppsAfter {
     /// A repository's package (packages.install).
     Catalog(catalog_flow::Ctx),
     /// An optional part of an installed package (packages.addPart, #718).
-    #[allow(dead_code)]
     AddPart(catalog_flow::AddPartCtx),
     /// An archive (library.install): its request.
     Archive(Value),
@@ -235,6 +240,8 @@ enum Act {
     Options,
     Install,
     Libraries,
+    /// Stops the package install under way.
+    Cancel,
 }
 
 /// The Performance or Sound being tried, as `audition.get` says.
@@ -249,6 +256,8 @@ pub struct Screen {
     ui: slint::Weak<Shell>,
     b: Browser,
     kind: Kind,
+    /// Some item's plugin is not installed: the tab of inactive items shows.
+    inactive: bool,
     filters: Filters,
     mode: Mode,
     /// The query asked last, and the last one answered (a picker shows a loading row between).
@@ -340,6 +349,8 @@ pub struct Screen {
     want_scan: bool,
     /// Keys still being trusted before an install is tried again.
     trusting_left: usize,
+    /// The job of the package install under way, while it can be canceled.
+    installing: Option<u64>,
     /// The Performance whose parts and scenes are being read: its name and folder.
     importing: Option<(String, String)>,
     pub out: Vec<Out>,
@@ -351,6 +362,7 @@ impl Screen {
             ui: ui.as_weak(),
             b: Browser::new(ui),
             kind: Kind::Performance,
+            inactive: false,
             filters: Filters::default(),
             mode: Mode::List,
             generation: 0,
@@ -408,6 +420,7 @@ impl Screen {
             bundled: Default::default(),
             want_scan: false,
             trusting_left: 0,
+            installing: None,
             importing: None,
             out: vec![],
         }
@@ -461,6 +474,7 @@ impl Screen {
         self.hidden.clear();
         self.selected = None;
         self.pick = Some(pick);
+        self.b.turns = true;
     }
 
     /// Whether the screen is a plugin's item picker.
@@ -517,6 +531,20 @@ impl Screen {
         self.push(Request::Libraries, "library.libraries", json!({}));
         self.push(Request::Plugins, "packages.installed", json!({}));
         self.push(Request::Setup, "packages.preinstalled", json!({}));
+        self.look_inactive();
+    }
+
+    /// Asks whether any item is inactive (a picker never lists them).
+    fn look_inactive(&mut self) {
+        if self.pick.is_none() {
+            self.push(Request::Inactive, "library.query", Filters::default().params(Kind::Inactive));
+        }
+    }
+
+    /// The kinds with a tab: the inactive items' only while there are some.
+    fn kinds(&self) -> &'static [Kind] {
+        const WITH_INACTIVE: [Kind; 3] = [Kind::Performance, Kind::Sound, Kind::Inactive];
+        if self.inactive { &WITH_INACTIVE } else { &Kind::ALL }
     }
 
     /// How many plugin packages are installed (`packages.installed`), as Home's line counts them.
@@ -531,7 +559,7 @@ impl Screen {
             self.catalog_tab(page);
             return self.show();
         }
-        let Some(kind) = Kind::ALL.get(page).copied().filter(|_| self.pick.is_none()) else { return self.show() };
+        let Some(kind) = self.kinds().get(page).copied().filter(|_| self.pick.is_none()) else { return self.show() };
         self.tab_at = None;
         if kind != self.kind {
             // The tags chosen for another kind are cleared (LibraryPane.cpp `showKind`).
@@ -560,7 +588,7 @@ impl Screen {
     fn tab_names(&self) -> Vec<String> {
         match &self.mode {
             Mode::List if self.pick.is_some() => self.pick.iter().map(|p| p.label.clone()).collect(),
-            Mode::List => Kind::ALL.iter().map(|k| k.plural().to_string()).collect(),
+            Mode::List => self.kinds().iter().map(|k| k.plural().to_string()).collect(),
             Mode::Catalog(_) => catalog_flow::TABS.iter().map(|t| t.1.to_string()).collect(),
             _ => vec![],
         }
@@ -570,7 +598,7 @@ impl Screen {
         match &self.mode {
             Mode::Catalog(c) => catalog_flow::TABS.iter().position(|t| t.0 == c.kind).unwrap_or(0),
             _ if self.pick.is_some() => 0,
-            _ => Kind::ALL.iter().position(|k| *k == self.kind).unwrap_or(0),
+            _ => self.kinds().iter().position(|k| *k == self.kind).unwrap_or(0),
         }
     }
 
@@ -607,6 +635,7 @@ impl Screen {
         self.stack.clear();
         self.waiting_menu = None;
         if self.pick.take().is_some() {
+            self.b.turns = false;
             // A late query answer must not repopulate a later normal Library or show the picker's tags.
             self.generation = self.generation.wrapping_add(1);
             self.answered = 0;
@@ -641,7 +670,9 @@ impl Screen {
         let sep = "  ·  ";
         let mut detail = item.tags.join(sep);
         let first = |what: &str, detail: String| if detail.is_empty() { what.to_string() } else { format!("{what}{sep}{detail}") };
-        if !item.library.is_empty() {
+        if item.inactive() {
+            detail = first(item::NEEDS_PLUGIN, detail);
+        } else if !item.library.is_empty() {
             detail = first("Locked", detail);
         }
         if item.id == self.auditioning.id && !item.id.is_empty() {
@@ -695,7 +726,7 @@ impl Screen {
         }
         if let Some(item) = self.items.get(at) {
             let tint = color(&item.color);
-            return Some((Row::Item(at), SettingData { tint: tint.unwrap_or_default(), tinted: tint.is_some(), detail: item.description.as_str().into(), warn: !item.unfit.is_empty(), star: item.favorite, reason: item.unfit.as_str().into(), fluid: true, busy: self.opening_name().is_some() && self.job.as_ref().is_some_and(|j| j.id == item.id), ..row(item.title().into(), self.detail(item), 2) }));
+            return Some((Row::Item(at), SettingData { tint: tint.unwrap_or_default(), tinted: tint.is_some(), detail: item.description.as_str().into(), warn: !item.unfit.is_empty(), star: item.favorite, off: item.inactive(), accessible: if item.inactive() { format!("{}, {}", item.title(), item::NEEDS_PLUGIN).into() } else { Default::default() }, reason: item.unfit.as_str().into(), fluid: true, busy: self.opening_name().is_some() && self.job.as_ref().is_some_and(|j| j.id == item.id), ..row(item.title().into(), self.detail(item), 2) }));
         }
         // Nothing of the kind and nothing narrowing it: a way to the Catalog (LibraryPane.cpp: "Browse the Catalog").
         (at == self.items.len() && self.total == 0 && !self.filters.narrowed()).then(|| (Row::Browse, row("Browse the Catalog".into(), String::new(), 2)))
@@ -742,6 +773,9 @@ impl Screen {
         let mut parts = Vec::new();
         if !item.unfit.is_empty() {
             parts.push(format!("Does not fit this device: {}", item.unfit));
+        }
+        if item.inactive() {
+            parts.push(item::NEEDS_PLUGIN.to_string());
         }
         if !item.own() {
             parts.push(format!("Locked: {}", self.filters.source_name(&item.library, &self.libraries)));
@@ -791,6 +825,9 @@ impl Screen {
             lines.extend(wrap(&item.description, INFO_WIDTH).into_iter().map(line));
             let from = if item.own() { "My own".to_string() } else { format!("Locked: {}", self.filters.source_name(&item.library, &self.libraries)) };
             lines.push(line(from));
+            if item.inactive() {
+                lines.push(line(item::NEEDS_PLUGIN.into()));
+            }
             if item.in_place {
                 lines.push(line("A folder indexed in place".into()));
             }
@@ -891,6 +928,7 @@ impl Screen {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let set = match &self.mode {
             Mode::List if self.pick.is_some() => 3,
+            Mode::List if self.inactive => 4,
             Mode::List => 1,
             Mode::Catalog(_) => 2,
             _ => 0,
@@ -930,6 +968,19 @@ impl Screen {
         lib.set_info_cursor(stop.is_some() && stop == self.info_stop());
     }
 
+    /// The line under the list counts the items (LibraryPane.cpp: "N Performances"): row k is item k.
+    fn view_line(&self) -> String {
+        let shown = self.b.cursor.whole();
+        let (from, to) = (shown.start + 1, shown.end);
+        let loading = self.pick.is_some() && self.answered != self.generation;
+        let (noun, count) = if self.pick.is_some() { ("Choices", if loading { 2 } else { self.items.len() + 1 }) } else { (self.kind.plural(), self.items.len()) };
+        let text = if to >= from { format!("{noun} {from}–{to} of {count}") } else { String::new() };
+        let text = if self.total > self.items.len() as u64 { format!("{text}, {} in all", self.total) } else { text };
+        // With the panel hidden, what it would say that nothing else does follows the line while the cursor is on the row.
+        let note = self.cursor_note();
+        if note.is_empty() || self.info_on { text } else { format!("{text}   ·   {note}") }
+    }
+
     /// The list, the tabs and the panel, each row set only when it changed.
     pub fn show(&mut self) {
         self.show_tabs();
@@ -958,7 +1009,6 @@ impl Screen {
         };
         let info = self.info();
         let title = self.path().last().cloned().unwrap_or_default();
-        let items_view = self.mode == Mode::List;
         if self.mode == Mode::List {
             let count = self.row_count();
             if let Some(cursor) = self.b.cursor_for(count) {
@@ -971,26 +1021,13 @@ impl Screen {
                     data.editing = editing && at == Some(i);
                     data
                 }).collect();
-                self.b.show_prepared("", &title, noun, count, cursor, rows, info);
+                self.b.cursor = cursor;
+                let view = self.view_line();
+                self.b.show_prepared("", &title, view, count, cursor, rows, info);
             }
         } else {
             let rows: Vec<SettingData> = self.rows().into_iter().map(|r| r.1).collect();
             self.b.show("", &title, noun, rows, info);
-        }
-        // The footer counts the items (LibraryPane.cpp: "N Performances"): row k is item k.
-        if items_view {
-            if let Some(ui) = self.ui.upgrade() {
-                let shown = self.b.cursor.whole();
-                let (from, to) = (shown.start + 1, shown.end);
-                let loading = self.pick.is_some() && self.answered != self.generation;
-                let (noun, count) = if self.pick.is_some() { ("Choices", if loading { 2 } else { self.items.len() + 1 }) } else { (self.kind.plural(), self.items.len()) };
-                let text = if to >= from { format!("{noun} {from}–{to} of {count}") } else { String::new() };
-                let text = if self.total > self.items.len() as u64 { format!("{text}, {} in all", self.total) } else { text };
-                // With the panel hidden, what it would say that nothing else does follows the line while the cursor is on the row.
-                let note = self.cursor_note();
-                let text = if note.is_empty() || self.info_on { text } else { format!("{text}   ·   {note}") };
-                ui.global::<crate::PartState>().set_view(text.into());
-            }
         }
         let message = self.message.clone();
         self.b.say(&message);
@@ -1004,6 +1041,9 @@ impl Screen {
             acts.push(Act::Keep);
         }
         acts.extend([Act::Options, Act::Install, Act::Libraries]);
+        if self.installing.is_some() {
+            acts.push(Act::Cancel);
+        }
         acts
     }
 
@@ -1022,6 +1062,7 @@ impl Screen {
                 Act::Options => Tool { label: "Options".into(), enabled: target, on: false },
                 Act::Install => Tool::new("Install..."),
                 Act::Libraries => Tool::new("Libraries..."),
+                Act::Cancel => Tool::new("Cancel install"),
             })
             .collect()
     }
@@ -1041,6 +1082,7 @@ impl Screen {
             }
             Act::Install => self.install_menu(),
             Act::Libraries => self.libraries_menu_start(),
+            Act::Cancel => self.cancel_install(),
         }
         self.show();
         Outcome::Stay
@@ -1076,6 +1118,16 @@ impl Screen {
                         self.say(crate::client::refusal(&e))
                     }
                     _ => {}
+                }
+                false
+            }
+            Request::Inactive => {
+                if let Ok(r) = result {
+                    // shortcut: seen among the first 1000 items by name (`library.query`'s most); a larger library needs a filter in the engine.
+                    self.inactive = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).any(|i| i.inactive());
+                    if !self.inactive && self.kind == Kind::Inactive {
+                        self.show_page(0); // their plugins came, or they went
+                    }
                 }
                 false
             }
@@ -1123,6 +1175,15 @@ impl Screen {
         self.items = r["items"].as_array().into_iter().flatten().filter_map(Item::from_json).collect();
         self.total = r["total"].as_u64().unwrap_or(self.items.len() as u64);
         self.tags = r["tags"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["count"].as_u64().unwrap_or(0)))).collect();
+        if self.kind == Kind::Inactive && self.pick.is_none() {
+            // The engine gave every kind: the inactive ones are kept, and the counts are theirs.
+            self.items.retain(Item::inactive);
+            self.total = self.items.len() as u64;
+            for (tag, n) in &mut self.tags {
+                *n = self.items.iter().filter(|i| i.tags.contains(tag)).count() as u64;
+            }
+            self.tags.retain(|t| t.1 > 0);
+        }
         self.tag_colors = r["tagColors"].as_array().into_iter().flatten().filter_map(|t| Some((t["tag"].as_str()?.to_string(), t["color"].as_str().unwrap_or_default().to_string()))).collect();
         self.hidden = r["hiddenTags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
         if let (Some(id), Mode::List) = (on, &self.mode) {
@@ -1533,7 +1594,7 @@ mod tests {
             assert!(Screen::waits(&r), "{r:?}");
         }
         for r in [
-            Request::Query(0), Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
+            Request::Query(0), Request::Inactive, Request::Libraries, Request::Plugins, Request::Setup, Request::Open(open::Step::Info),
             Request::Audition(open::Aud::Get),
             Request::Setlist(setlist::Step::Find(setlist::Add { id: "a".into(), name: "A".into(), current: None })),
             Request::Lib(libraries::Req::Folders),

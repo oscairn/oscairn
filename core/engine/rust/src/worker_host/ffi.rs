@@ -578,7 +578,7 @@ pub unsafe extern "C" fn oscairn_worker_host_statistics(n: *const Node, out: *mu
         processErrors: s.processErrors.load(SeqCst),
         lastMicroseconds: f(&s.lastMicroseconds),
         maximumMicroseconds: f(&s.maximumMicroseconds),
-        deadlineMisses: s.deadlineMisses.load(SeqCst) + late + silent,
+        deadlineMisses: n.deadline_misses(),
         controlSilences: s.controlSilences.load(SeqCst),
         idleBlocks: s.idleBlocks.load(SeqCst),
         restarts: n.process().restarted.load(Relaxed),

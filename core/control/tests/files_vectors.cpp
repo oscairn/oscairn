@@ -1425,6 +1425,8 @@ namespace
                     for(const auto& d : dumps) l += "\n" + d;
                     return l;
                 }
+                if(name == "keepMirrors") { files::keepMirrors(repositoriesOf(at(arg, 0)).at(0), stringsOf(at(arg, 1))); return "kept"; }
+                if(name == "keptMirrors") return join(files::keptMirrors(repositoriesOf(arg).at(0)));
                 if(name == "withdrawal")
                 {
                     files::Lists lists;
@@ -2002,6 +2004,19 @@ namespace
                       R"("steps":[{"keep":[")" + keyA + R"(","org.example",)" + q(list1) + R"(]},{"keep":[")" + keyA + R"(","org.second",)" + q(list2) + R"(]},{"keep":[")" + keyA + R"(","../escape","x"]},)"
                       R"({"keep":[")" + keyA + R"(",".hidden","x"]},{"keep":[")" + keyA + R"(","","x"]},{"keep":[")" + keyA + R"(",")" + std::string(65, 'r') + R"(","x"]},{"keep":[")" + keyA + R"(",")" + std::string(64, 'r') + R"(","not a list"]},)"
                       R"({"kept":")" + keyA + R"("},{"kept":")" + keyB + R"("},{"kept":"../)" + keyA.substr(3) + R"("},{"kept":")" + std::string(64, 'A') + R"("},"tree"]})");
+        // Mirrors kept by a repository's address: web addresses only, the first eight; damaged, not a list or too large (1 MiB) is none.
+        {
+            const std::string r = "[" + repo("https://repo.example/r", "Web", keyA) + "]", other = "[" + repo("https://else.example", "Else", keyA) + "]";
+            const auto file = "Repositories/" + keyA + "/" + assets::sha256("https://repo.example/r") + ".mirrors.json";
+            std::string ten;
+            for(int i = 0; i < 10; ++i) ten += std::string(i ? "," : "") + R"("https://m)" + std::to_string(i) + R"(.example")";
+            out.push_back(R"({"steps":[{"keptMirrors":)" + r + R"(},{"keepMirrors":[)" + r + R"(,["https://a.example/x","/folder","","ftp://b","http://c.example"]]},{"keptMirrors":)" + r + R"(},{"keptMirrors":)" + other +
+                          R"(},{"keepMirrors":[)" + r + ",[" + ten + R"(]]},{"keptMirrors":)" + r + R"(},"tree",{"keepMirrors":[)" + r + R"(,[]]},{"keptMirrors":)" + r + "}]}");
+            for(const std::string bytes : {std::string("[" + ten + "]"), std::string(R"(["/folder",7,"https://a.example",null])"), std::string("{}"), std::string("not json"), std::string("[[[[[[]]]]]]"), std::string()})
+                out.push_back(R"({"files":[[")" + file + R"(",)" + q(bytes) + R"(]],"steps":[{"keptMirrors":)" + r + "}]}");
+            for(const size_t size : {size_t(1) << 20, (size_t(1) << 20) + 1})
+                out.push_back(R"({"files":[[")" + file + R"(",)" + q("[" + ten + "]") + "," + std::to_string(size - ten.size() - 2) + R"(]],"steps":[{"keptMirrors":)" + r + "}]}");
+        }
         // Withdrawals: the repository's own list for versions, keys and builds; the official one's for keys and builds only.
         const std::string w = R"("own":[)" + q(list1) + "," + q(list2) + R"(],"official":[)" + q(list2) + "," + q(revocationList(R"({"key":")" + keyA + R"(","reason":"official says","date":"2026-04-05"})", "", "")) + R"(],"ownName":"Mine","officialName":"Oscairn")";
         std::string withdrawals;
@@ -2300,6 +2315,9 @@ namespace
                 const auto listText = seed.substr(revStart, revEnd - revStart);
                 out.push_back({"repository", "", seed.substr(0, seed.size() - 1) + R"(,"keptRevocations":)" + listText + "}"});
                 out.push_back({"repository", "", seed.substr(0, seed.size() - 1) + R"(,"keptRevocations":{"x":1}})"});
+                // A kept list revoking the index key refuses the newer root whose own list leaves it out; one revoking another key does not.
+                for(const char* key : {"$INDEXKEY", "$OTHERKEY"})
+                    out.push_back({"repository", "", seed.substr(0, seed.size() - 1) + R"(,"keptRevocations":)" + revocationList(std::string(R"({"key":")") + key + R"(","reason":"stolen","date":"2026-01-02"})", "", "") + "}"});
             }
             // The root (1 MiB), its signatures (64 KiB) and the kept index (256 MiB) at their limits and one byte over.
             for(const auto& [key, most] : std::vector<std::pair<std::string, uint64_t>>{{"rootSize", 1u << 20}, {"sigSize", 64u << 10}, {"keptSize", 256ull << 20}})
@@ -2349,9 +2367,10 @@ namespace
         all("layout", "check", "layout-check", checkLayout());
         all("layout", "widgets", "layout-widgets", widgetsLayout());
         all("layout", "gain", "layout-gain", repoFile("sdk/rust/examples/gain/Layouts/gain.json"));
+        // part-layout.json is ui/layouts/part.json as it was when layouts-drawn.txt was recorded (its reader is gone); layout_check reads today's.
         for(const auto& [set, file] : std::vector<std::pair<std::string, std::string>>{{"fm", "ui/tests/fixtures/fm-layout.json"}, {"fm", "ui/tests/fixtures/fm-layout-compact.json"},
                                                                                        {"organ", "ui/tests/fixtures/organ-layout.json"}, {"organ", "ui/tests/fixtures/organ-layout-compact.json"},
-                                                                                       {"part10", "ui/layouts/part.json"}, {"part12", "ui/layouts/part.json"}})
+                                                                                       {"part10", "core/control/tests/vectors/part-layout.json"}, {"part12", "core/control/tests/vectors/part-layout.json"}})
         {
             const auto text = repoFile(file);
             if(text.empty()) throw std::logic_error("cannot read " + file);

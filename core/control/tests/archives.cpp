@@ -333,8 +333,14 @@ int main(int argc, char** argv)
             const auto outside = temp.path / "o-outside";
             fs::create_directories(outside); std::ofstream(outside / "keep.bin") << "x";
             fs::create_directory_symlink(outside, home / (".install-" + dead + "-8"));
+            // The package downloads (RFC 0050) go once nothing was added to them for 7 days.
+            const auto downloads = home / ".download";
+            auto left = [&](int days) { fs::create_directories(downloads); std::ofstream(downloads / "blob") << "x"; fs::last_write_time(downloads, fs::file_time_type::clock::now() - std::chrono::hours(24 * days)); };
+            left(8);
             Session o(48000, 64);
             check(items(o, "sound").empty(), "the library starts");
+            check(!fs::exists(downloads), "package downloads unused for over 7 days are cleared");
+            left(6);
             check(!fs::exists(home / ".install-1") && !fs::exists(home / ".export-1"), "an install's and an export's folder over a day old are cleared");
             check(!fs::exists(home / names[4]) && !fs::exists(home / names[5]), "an install's and an export's folder whose process is gone are cleared");
             check(fs::is_directory(home / ".install-2") && fs::is_directory(home / ".other-1") && fs::is_directory(home / names[6]), "a newer one, one of a running process, and any other hidden folder, stay");
@@ -342,6 +348,7 @@ int main(int argc, char** argv)
             fs::create_directories(home / names[4] / "Sounds");
             try { o.installArchive((temp.path / "missing.olib").string(), false); } catch(const std::exception&) {}
             check(!fs::exists(home / names[4]), "and before an install");
+            check(fs::exists(downloads / "blob"), "package downloads used within 7 days stay to be resumed");
         }
         // Device E: the library's index is used, the file not read again while it is unchanged:
         // a name only the index holds comes back (RFC 0023 step 5: SQLite).

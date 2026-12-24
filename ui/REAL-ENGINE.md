@@ -42,7 +42,7 @@ OSCAIRN_CONFIG_HOME=/tmp/oscairn-root/config OSCAIRN_REAL_ENGINE=/path/to/oscair
 with invented names: `real_engine` the Performance "Real Engine Check" (Lead, Sequencer, Split with two lanes, Empty, Bus A,
 scenes Verse and Chorus, a control with two targets) and `real_library` Brass Hall, Glass Choir and Night Strings, the Sound
 Soft Felt and the setlist Friday Set. They use the plugins in `OSCAIRN_REAL_PLUGINS` (a folder with the built
-`oscairn-basic-synth.clap`, `oscairn-delay.clap`, `oscairn-transpose.clap` and the rest of `build/plugins/*.clap`; the engine
+`oscairn-basic-synth.clap`, `oscairn-test-delay.clap`, `oscairn-transpose.clap` and the rest of `build/plugins/*.clap`; the engine
 also starts from it). Nothing depends on an earlier run.
 
 Runs under the guard (2026-11-16, engine built from main e16f7e4d, `--audio null`, each in a fresh root): `real_settings` for

@@ -336,7 +336,8 @@ namespace oscairn
                     std::vector<const char*> allowed{"element", "label", "id", "place", "visible"};
                     if(kind == "knob" || kind == "slider" || kind == "drawbar" || kind == "switch" || kind == "list" || kind == "stepper") allowed.push_back("parameter");
                     else if(kind == "button") allowed.insert(allowed.end(), {"parameter", "icon"});
-                    else if(kind == "range") allowed.insert(allowed.end(), {"parameter", "high"});
+                    else if(kind == "range") allowed.insert(allowed.end(), {"parameter", "high", "learn"});
+                    else if(kind == "keyboard") {}
                     else if(kind == "label") allowed.push_back("text");
                     else if(kind == "image") allowed.push_back("source");
                     else if(kind == "view") allowed.push_back("name");
@@ -445,6 +446,12 @@ namespace oscairn
                             if(l == h) return problem(file, here, "a range's ends are the same parameter");
                             if(kindOf(l->field) != kindOf(h->field)) return problem(file, here, "a range's low and high ends are of different kinds");
                         }
+                        if(const V learn = detail::member(el, "learn"); learn && learn->type != json_type_false)
+                        {
+                            if(learn->type != json_type_true) return problem(file, here + "/learn", "is not true or false");
+                            if(l && kindOf(l->field) != 1) return problem(file, here, "\"learn\" needs a range of keys");
+                            if(!detail::member(el, "place")) return problem(file, here, "\"learn\" needs a \"place\"");
+                        }
                     }
                     else if(kind == "view")
                     {
@@ -547,6 +554,10 @@ namespace oscairn
                         json_array_s list{&one, 1};
                         json_value_s wrapped{&list, json_type_array};
                         if(auto e = elements(&wrapped, file, here + "/fallback", rows, ps, tables, grid, two, pickerIds); e) return e;
+                    }
+                    else if(kind == "keyboard")
+                    {
+                        if(!detail::member(el, "place")) return missing(file, here, "place");
                     }
                     else if(kind == "item-picker")
                     {

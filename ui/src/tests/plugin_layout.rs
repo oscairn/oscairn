@@ -232,9 +232,9 @@ fn reading_a_layout_names_what_is_wrong() {
     let l = crate::plugin_layout::parse(&full(), &params).unwrap();
     let c = crate::plugin_layout::parse(&compact(), &params).unwrap();
     let both = [c, l];
-    assert_eq!(crate::plugin_layout::pick(&both, 1000., 500.), Some(1), "full first where it fits");
-    assert_eq!(crate::plugin_layout::pick(&both, 500., 300.), Some(0));
-    assert_eq!(crate::plugin_layout::pick(&both, 200., 100.), None);
+    assert_eq!(crate::plugin_layout::pick(&both, 1000., |_| 500.), Some(1), "full first where it fits");
+    assert_eq!(crate::plugin_layout::pick(&both, 500., |_| 300.), Some(0));
+    assert_eq!(crate::plugin_layout::pick(&both, 200., |_| 100.), None);
 }
 
 #[test]
@@ -522,4 +522,59 @@ fn directory_bundle_falls_back_to_parent_layouts() {
     assert_eq!(crate::plugin_layout::files(bundle_str, "org.example.fm"), vec![compact()]);
 
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+// #825: Part Edit on the FANTOM-07 (1280x720 at 1.55, the screen knobs' bar shown) has 347 units of height for a layout of
+// several pages, and the message line takes 44 of them. A layout for 640 by 340 is used there: neither the line that says the
+// parameters are being read nor the one that says no layout fits counts against it. One for 360 is not.
+#[test]
+fn a_message_line_does_not_refuse_a_layout_that_fits_part_edit() {
+    use super::tab_placement::{in_part_edit, FANTOM};
+    use crate::{GridState, KnobEdge, ScreenKnobs};
+    fit_to_window();
+    let list = super::tabs::five_pages();
+    let layout = |min: u32| {
+        let page = |id: &str, n: u64| json!({"id": id, "title": id, "elements": [{"element": "knob", "parameter": {"id": n}}]});
+        json!({"format": "oscairn.layout", "version": 1, "screen": {"mode": "full", "min": {"width": 640, "height": min}}, "pages": [page("One", 10), page("Two", 20), page("Three", 30)]}).to_string()
+    };
+    for (min, used) in [(340, true), (360, false)] {
+        let (w, h, scale) = FANTOM;
+        let mut s = Screen::sized(w, h);
+        theme::apply(&s.ui, &theme::chosen(&theme::Places::default(), "oscairn-block", ""));
+        s.set_scale(scale);
+        s.ui.set_screen(7);
+        let knobs = s.ui.global::<ScreenKnobs>();
+        knobs.set_count(8);
+        knobs.set_edge(KnobEdge::Bottom);
+        in_part_edit(&mut s, true);
+        let ui = s.ui.clone_strong();
+        let g = ui.global::<GridState>();
+        let mut p = crate::params::Screen::new(&s.ui);
+        // As the shell does it: shown again each time the area's size changed.
+        let settle = |s: &mut Screen, p: &mut crate::params::Screen| {
+            for _ in 0..4 {
+                s.frame();
+                p.shown();
+            }
+        };
+        p.open(2, "EQ");
+        p.set_layouts(vec![layout(min)]);
+        p.shown();
+        settle(&mut s, &mut p);
+        assert_eq!(g.get_message(), "Reading the parameters...");
+        p.reply(Request::List, Ok(list.clone()));
+        settle(&mut s, &mut p);
+        assert_eq!(pages(&ui) == ["One", "Two", "Three"], used, "min {min}: {:?}, {:?}", pages(&ui), g.get_message());
+        assert_eq!(g.get_message().is_empty(), used, "min {min}");
+        // The generated editor by the view toggle, whose two strips of tabs leave less than 340, and the layout again.
+        if used {
+            let toggle = p.bar_tools().len() - 1;
+            p.tool(toggle);
+            settle(&mut s, &mut p);
+            assert!(pages(&ui).len() == 5 && g.get_tabs().row_count() > 1 && g.get_view_height() < 340.);
+            p.tool(toggle);
+            settle(&mut s, &mut p);
+            assert_eq!(pages(&ui), ["One", "Two", "Three"], "the layout again");
+        }
+    }
 }

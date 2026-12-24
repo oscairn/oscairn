@@ -1,69 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The Rust port (core/package/rust/src/extract.rs) against the C++ (core/plugin-host/src/extract.cpp):
-// the same file through both, every byte of the answer compared. The C++ side is tests/extract_oracle.cpp,
-// built once here with the system C++ compiler (extract.cpp itself, with sha256File supplied), the way
-// core/lv2-host/rust/tests/worker.rs builds its oracle; nothing opens a device.
+// The extractor (src/extract.rs) answers what the C++ it replaced (core/plugin-host/src/extract.cpp, deleted with #24)
+// answered: tests/extract-answers.txt holds the C++'s answer to every input made here, a line each, compared whole.
 //
-// The inputs are the audio files the C++ tests use (core/control/tests/extractors.cpp, "Oscairn's audio
-// extractor, in the scan helper") and generated hostile ones: every truncation, oversized lengths,
-// duplicate and zero-length chunks, tags that run past the end, text that is not UTF-8, and files that
-// are only a header. The extractor writes nothing, so the folder the inputs are in is compared before
-// and after.
-// The oracle is built with the POSIX `c++`, so the file is built only where there is one (the Windows build has none).
-#![cfg(unix)]
+// The inputs are the audio files core/control/tests/extractors.cpp uses and generated hostile ones: every truncation,
+// oversized lengths, doubled chunks, tags that run past the end, text that is not UTF-8, and files that are only a
+// header. The extractor writes nothing, so the folder the inputs are in is compared before and after.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::panic)]
 
 use oscairn_package::extract::extract;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::LazyLock;
-
-#[path = "../../../test-support/recorded.rs"]
-mod recorded;
-/// What the C++ answered; it is built and asked only with OSCAIRN_ORACLE set.
-static CPP: recorded::Recorded = recorded::Recorded::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/recorded/extract.txt"));
-
-/// The oracle, built once: extract.cpp as a program answering `--extract <extractor> <file>`.
-static ORACLE: LazyLock<PathBuf> = LazyLock::new(|| {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("tests/extract_oracle.cpp");
-    let stub = manifest.join("tests/oracle-stub");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| manifest.join("target"), PathBuf::from);
-    std::fs::create_dir_all(&target).expect("the target directory");
-    let out = target.join("extract-oracle");
-    let cxx = std::env::var("CXX").unwrap_or_else(|_| "c++".into());
-    let built = Command::new(cxx).args(["-std=c++20", "-O0"]).arg("-I").arg(&stub).arg(&source).arg("-o").arg(&out).output().expect("runs the C++ compiler");
-    assert!(built.status.success(), "the oracle does not build:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-    out
-});
-
-/// What the C++ answers for `path`: whether it answered, and its stdout.
-fn oracle(extractor: &str, path: &Path) -> (bool, Vec<u8>) {
-    let file = std::fs::read(path).expect("the file");
-    let mut answer = CPP.answer([extractor.as_bytes(), b"\n", &file].concat(), || {
-        let out = Command::new(&*ORACLE).args(["--extract", extractor]).arg(path).stdin(Stdio::null()).output().expect("runs the oracle");
-        [vec![u8::from(out.status.success()) + b'0'], out.stdout].concat()
-    });
-    (answer.remove(0) == b'1', answer)
-}
-
-/// The same file through both, every byte compared.
-fn compare(path: &Path) {
-    let (ok, want) = oracle("audio", path);
-    let got = extract("audio", path);
-    assert_eq!(ok, got.is_ok(), "{}: the C++ answered {} and the Rust {:?}", path.display(), ok, got);
-    if let Ok(got) = got {
-        assert!(
-            got == want,
-            "{}: the answers differ\n--- C++\n{}\n--- Rust\n{}",
-            path.display(),
-            String::from_utf8_lossy(&want),
-            String::from_utf8_lossy(&got)
-        );
-    }
-}
 
 // The fixtures of core/control/tests/extractors.cpp, byte for byte.
 fn le(v: u32, n: usize) -> Vec<u8> {
@@ -214,9 +161,9 @@ fn tree(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
     out
 }
 
-#[test]
-fn the_rust_port_answers_what_the_cpp_does() {
-    let scratch = Scratch::new();
+/// Every input, by a name its recorded answer has too.
+fn inputs() -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let audio = vec![0x11u8; 4000];
     let other = vec![0x22u8; 4000];
     let frames = [b"\xff\xfb\x90\x00".to_vec(), audio.clone()].concat();
@@ -236,9 +183,7 @@ fn the_rust_port_answers_what_the_cpp_does() {
         ("a/empty.wav", Vec::new()),
         ("a/short.wav", b"RIFF".to_vec()),
     ];
-    for (name, bytes) in &fixtures {
-        compare(&scratch.file(name, bytes));
-    }
+    out.extend(fixtures.iter().map(|(name, bytes)| ((*name).to_owned(), bytes.clone())));
 
     // Generated hostile files: a fixed seed, so a failure is repeatable.
     let mut state = 0x243f6a8885a308d3u64;
@@ -247,44 +192,34 @@ fn the_rust_port_answers_what_the_cpp_does() {
         (state >> 33) as u32
     };
     let bases: Vec<Vec<u8>> = fixtures.iter().map(|(_, b)| b.clone()).collect();
-    let mut hostile = 0;
     for (index, base) in bases.iter().enumerate() {
         // Every truncation of the small ones, and a spread of the larger ones.
         let step = if base.len() <= 600 { 1 } else { 97 };
         for at in (0..base.len()).step_by(step) {
-            let path = scratch.file(&format!("h/{index}-{at}.bin"), &base[..at]);
-            compare(&path);
-            hostile += 1;
+            out.push((format!("h/{index}-{at}.bin"), base[..at].to_vec()));
         }
         // A byte changed, a chunk length overwritten, a chunk doubled, a chunk emptied.
-        for _ in 0..24 {
+        for n in 0..24 {
             let mut changed = base.clone();
             if changed.is_empty() {
                 continue;
             }
             let at = (next() as usize) % changed.len();
             changed[at] = next() as u8;
-            let path = scratch.file(&format!("h/{index}-x{at}.bin"), &changed);
-            compare(&path);
-            hostile += 1;
+            out.push((format!("h/{index}-x{n}-{at}.bin"), changed));
         }
         for (at, value) in [(4usize, 0xffffffffu32), (4, 0x7fffffff), (8, 0x00ffffff), (12, 0xfffffff0)] {
             if base.len() >= at + 4 {
                 let mut changed = base.clone();
                 changed[at..at + 4].copy_from_slice(&le(value, 4));
-                let path = scratch.file(&format!("h/{index}-l{at}-{value}.bin"), &changed);
-                compare(&path);
-                hostile += 1;
+                out.push((format!("h/{index}-l{at}-{value}.bin"), changed));
             }
         }
         let doubled = [base.clone(), base.clone()].concat();
-        compare(&scratch.file(&format!("h/{index}-double.bin"), &doubled));
-        hostile += 1;
+        out.push((format!("h/{index}-double.bin"), doubled));
         let zeroed = [base.clone(), Vec::new(), base.clone()].concat();
-        compare(&scratch.file(&format!("h/{index}-zero.bin"), &zeroed));
-        hostile += 1;
+        out.push((format!("h/{index}-zero.bin"), zeroed));
     }
-    assert!(hostile >= 200, "only {hostile} hostile files were generated");
 
     // A LIST chunk at the C++'s 1 MiB limit, one just over it and one just under it, each with an
     // INAM inside: the limit decides whether the title is read.
@@ -307,27 +242,47 @@ fn the_rust_port_answers_what_the_cpp_does() {
         body.extend_from_slice(b"data");
         body.extend_from_slice(&le(4, 4));
         body.extend_from_slice(&[1, 2, 3, 4]);
-        let mut out = b"RIFF".to_vec();
-        out.extend_from_slice(&le(body.len() as u32, 4));
-        out.extend_from_slice(&body);
-        compare(&scratch.file(&format!("h/list-{size}.wav"), &out));
-        hostile += 1;
+        let mut file = b"RIFF".to_vec();
+        file.extend_from_slice(&le(body.len() as u32, 4));
+        file.extend_from_slice(&body);
+        out.push((format!("h/list-{size}.wav"), file));
     }
-    // Text at the C++'s 256-byte limit (extract.cpp:92), and one byte over it.
+    // Text at the C++'s 256-byte limit, and one byte over it.
     for len in [256usize, 257, 300] {
         let title = "a".repeat(len);
-        compare(&scratch.file(&format!("h/title-{len}.wav"), &wav(&title, &audio)));
-        hostile += 1;
+        out.push((format!("h/title-{len}.wav"), wav(&title, &audio)));
     }
-    assert!(hostile >= 200, "only {hostile} hostile files were generated");
+    // Audio longer than the buffer it is hashed through, not a multiple of it.
+    let long: Vec<u8> = (0..(5usize << 19) + 3).map(|i| (i % 251) as u8).collect();
+    out.push(("h/long.wav".to_owned(), wav("Long", &long)));
+    // An AIFF's audio starting at its chunk's last byte, at its end, and past it, where the file goes on.
+    for offset in [3999u32, 4000, 4001] {
+        let mut file = aiff("One", &audio);
+        let at = file.windows(4).position(|w| w == b"SSND").unwrap() + 8;
+        file[at..at + 4].copy_from_slice(&be(offset, 4));
+        file.extend_from_slice(b"xxxxxxxxxxxxxxxx");
+        out.push((format!("h/ssnd-{offset}.aiff"), file));
+    }
+    out
+}
 
-    // An extractor it does not have: both refuse.
-    let path = scratch.file("a/one.wav", &wav("One", &audio));
-    assert!(extract("nope", &path).is_err(), "the Rust refuses an extractor it does not have");
-    assert!(!oracle("nope", &path).0, "the C++ refuses an extractor it does not have");
+/// An answer as one line of the recorded file: its text escaped, or `refused`.
+fn line(name: &str, answer: Option<&[u8]>) -> String {
+    format!("{name}\t{}", answer.map_or_else(|| "refused".to_owned(), |a| a.escape_ascii().to_string()))
+}
 
-    // Nothing is written: the extractor reads, so the folder is as it was.
+#[test]
+fn the_extractor_answers_what_the_cpp_did() {
+    let scratch = Scratch::new();
+    let files: Vec<(String, PathBuf)> = inputs().into_iter().map(|(name, bytes)| (name.clone(), scratch.file(&name, &bytes))).collect();
     let before = tree(&scratch.0);
-    compare(&path);
+    let got: Vec<String> = files.iter().map(|(name, path)| line(name, extract("audio", path).ok().as_deref())).collect();
+    let want: Vec<&str> = include_str!("extract-answers.txt").lines().collect();
+    for (got, want) in got.iter().zip(&want) {
+        assert_eq!(got, want, "not the C++'s recorded answer");
+    }
+    assert_eq!(got.len(), want.len(), "an input without its recorded answer, or an answer without its input");
     assert_eq!(before, tree(&scratch.0), "the extractor wrote something");
+    // An extractor it does not have.
+    assert!(extract("nope", &scratch.file("one.wav", &wav("One", &[0; 4]))).is_err());
 }

@@ -504,8 +504,14 @@ case "$*" in
 	echo tickgen-reset >> "$root/ran"
 	[ ! -e "$root/reset-fails" ] || { echo "tickgen stand-in: refused" >&2; exit 1; }
 	echo "tickgen stand-in: reset" ;;
+*/usr/bin/oscairn-log*)
+	echo "$*" >> "$root/ran"
+	[ ! -e "$root/reader-fails" ] || exit 1
+	src=${*#*--log }; mkdir -p "$root/run/oscairn/log"; exec cat >> "$root/run/oscairn/log/${src%% *}.log" ;;
 *oscairn-engine-run*)
 	echo engine started >> "$root/ran"
+	echo "engine stand-in: says this"
+	head -c 200000 /dev/zero | tr '\0' x; echo; echo wrote it all >> "$root/ran" # more than a pipe holds
 	mkdir -p "$root/run/oscairn"
 	[ -S "$root/run/oscairn/engine.sock" ] || python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$root/run/oscairn/engine.sock"
 	until [ -e "$root/engine-done" ]; do sleep 0.2; done ;;
@@ -559,6 +565,22 @@ i=0; until grep -q 'ui started' "$bundle/ran" || [ $i -ge 20 ]; do sleep 0.5; i=
 check "a compositor that can show nothing: the Rust UI straight on the display, at once" "[ $status = 0 ] && [ \"\$(grep -e compositor -e 'ui started' '$bundle/ran' | tr '\\n' ' ')\" = 'compositor started ui started ' ]"
 : > "$bundle/engine-done"; : > "$bundle/crash"
 OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" > /dev/null 2>&1
+check "with no log reader in the bundle: the engine's log a file as before" "[ ! -L '$bundle/var/oscairn/log/oscairn-engine.log' ] && grep -q 'says this' '$bundle/var/oscairn/log/oscairn-engine.log'"
+# With the log reader (RFC 0038): the output in RAM, the old names lead there, and a reader that fails stalls nothing.
+sleep 1; mkdir -p "$bundle/usr/bin"; ln -s oscairn-ui "$bundle/usr/bin/oscairn-log"; : > "$bundle/usr/bin/oscairn-ui"; chmod +x "$bundle/usr/bin/oscairn-ui"
+for how in reads fails; do
+	rm -f "$bundle/engine-done" "$bundle/crash" "$bundle/ran"
+	[ $how = reads ] || : > "$bundle/reader-fails"
+	out=$(OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-start" 2>&1); status=$?
+	sleep 1
+	check "the log reader $how: the start succeeds, a reader each for the engine and the UI" "[ $status = 0 ] && grep -q 'OSCAIRN_LOG_DIR=/run/oscairn/log /usr/bin/oscairn-log --log engine --pid [0-9]' '$bundle/ran' && grep -q 'oscairn-log --log shell --pid [0-9]' '$bundle/ran'"
+	check "the log reader $how: the engine is not held up and the UI runs" "grep -q 'wrote it all' '$bundle/ran' && grep -q 'ui started' '$bundle/ran'"
+	[ $how = fails ] || check "the engine's output is in RAM, its old name leads there" "[ -L '$bundle/var/oscairn/log/oscairn-engine.log' ] && grep -q 'says this' '$bundle/var/oscairn/log/oscairn-engine.log' && grep -q 'says this' '$bundle/run/oscairn/log/engine.log'"
+	: > "$bundle/engine-done"; : > "$bundle/crash"
+	OSCAIRN_PROC=$live OSCAIRN_SYS=$bundle/nosys "$bundle/oscairn-fantom-stop" > /dev/null 2>&1
+	sleep 1
+done
+rm -f "$bundle/usr/bin/oscairn-log" "$bundle/usr/bin/oscairn-ui" "$bundle/reader-fails"
 check "start, a UI crash loop, a stop and a start again left the bundle's data folder untouched" "[ \"\$(snap '$data')\" = \"\$before\" ]"
 cp "$bundle/usr/bin/oscairn-panel-holder" "$live/77/exe"
 out=$(OSCAIRN_PROC=$live "$bundle/oscairn-fantom-start" --dry-run 2>&1)

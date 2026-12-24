@@ -1,0 +1,5 @@
+# The warnings of Buildroot's legal-info (its README) that somebody looked at and found harmless, each with why. An
+# image is not made with a warning that is not here (os/scripts/device-licenses.py).
+
+# os/build.sh sources adds Buildroot's own source to the archive.
+WARNING: the Buildroot source code has not been saved

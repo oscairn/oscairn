@@ -11,8 +11,8 @@ add_executable(oscairn-lv2-test host.cpp)
 target_include_directories(oscairn-lv2-test PRIVATE ../../clap-host/tests)
 target_link_libraries(oscairn-lv2-test PRIVATE oscairn_control_json PkgConfig::LILV)
 target_compile_options(oscairn-lv2-test PRIVATE -Wall -Wextra)
-add_dependencies(oscairn-lv2-test oscairn-lv2-fixture oscairn_step_sequencer oscairn_basic_synth)
-add_test(NAME lv2-host COMMAND oscairn-lv2-test "${bundle}" $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>)
+add_dependencies(oscairn-lv2-test oscairn-lv2-fixture oscairn-test-sequencer oscairn_basic_synth)
+add_test(NAME lv2-host COMMAND oscairn-lv2-test "${bundle}" $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(lv2-host PROPERTIES TIMEOUT 30)
 
 # The C++ LV2 host through a fixed script, recorded (core/lv2-host/tests/vectors, one file per target): the proof a later

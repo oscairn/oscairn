@@ -51,7 +51,8 @@ stepper = {'element': 'stepper', 'label': 'Transpose', 'parameter': {'module': '
 range_ = {'element': 'range', 'label': 'Keys',
           'parameter': {'module': 'Part', 'field': 'keyLow', 'index': 1},
           'high': {'module': 'Part', 'field': 'keyHigh', 'index': 1}}
-good = {**base, 'pages': [{'id': 'p', 'title': 'Part', 'elements': [stepper, range_]}]}
+good = {**base, 'pages': [{'id': 'p', 'title': 'Part', 'elements': [
+    stepper, range_, {**range_, 'learn': True, 'place': {'x': 0, 'y': 0, 'w': 4, 'h': 1}}, {'element': 'keyboard', 'place': {'x': 0, 'y': 1, 'w': 4, 'h': 1}}]}]}
 assert refused(good) == [], refused(good)
 
 assert refused({**base, 'pages': [{'id': 'p', 'title': 'Part', 'elements': [{'element': 'stepper'}]}]}), \
@@ -62,6 +63,10 @@ assert refused({**base, 'pages': [{'id': 'p', 'title': 'Part',
 assert refused({**base, 'pages': [{'id': 'p', 'title': 'Part',
                                    'elements': [{'element': 'range', 'high': range_['high']}]}]}), \
     'a range without its low end is refused'
+assert refused({**base, 'pages': [{'id': 'p', 'title': 'Part', 'elements': [{**range_, 'learn': 1}]}]}), \
+    'learn is true or false'
+assert refused({**base, 'pages': [{'id': 'p', 'title': 'Part', 'elements': [{'element': 'keyboard'}]}]}), \
+    'a keyboard without a place is refused'
 
 # The item picker (RFC 0052): the schema checks its shape and grammar; the parameter checks stay in
 # layout.cpp/oscairn_layout, as for the other elements.

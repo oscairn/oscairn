@@ -4,11 +4,13 @@
 //! makes one (its name typed on the keyboard; the private half never leaves the device). About says which Oscairn this
 //! is, which engine it is connected to and under what license; on a device whose profile says it can
 //! (`rolandNextBoot`, the FANTOM-07's; the engine answers `system.rolandNextBoot`), its last row starts Roland's own
-//! system at the next power-on, asked first.
+//! system at the next power-on, asked first. On a device image, Licenses opens what the image is made of
+//! (settings_licenses.rs).
 
 use crate::client::Error;
 use crate::library::fingerprint;
 use crate::settings_app::{choice, failed, head, row, said, Ctx, Page, Step as Any};
+use crate::settings_licenses::Licenses;
 use crate::{InfoLine, SettingData};
 use serde_json::{json, Value};
 
@@ -150,9 +152,11 @@ pub struct About {
     /// A change of it is out.
     roland_busy: bool,
     roland_error: String,
+    licenses: Licenses,
 }
 
-const ROLAND_ROW: usize = 4;
+/// The first row after the four every Oscairn has: Licenses, where there are any, then Roland's system.
+const LICENSES_ROW: usize = 4;
 
 impl About {
     pub fn new() -> About {
@@ -161,7 +165,7 @@ impl About {
     }
 
     pub fn with(release: &str, commit: &str) -> About {
-        About { release: release.into(), commit: commit.into(), engine: None, rolands_system: false, roland: None, roland_asking: false, roland_busy: false, roland_error: String::new() }
+        About { release: release.into(), commit: commit.into(), engine: None, rolands_system: false, roland: None, roland_asking: false, roland_busy: false, roland_error: String::new(), licenses: Licenses::default() }
     }
 
     /// The profile says the device can start Roland's system (its rolandNextBoot): the engine is asked about it.
@@ -185,6 +189,15 @@ impl About {
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    pub fn set_licenses(&mut self, dir: std::path::PathBuf) {
+        self.licenses = Licenses::at(dir);
+    }
+
+    fn roland_row(&self) -> usize {
+        LICENSES_ROW + usize::from(self.licenses.offered())
     }
 
     fn set_roland(&mut self, set: bool, c: &mut Ctx) {
@@ -211,19 +224,48 @@ impl Page for About {
     fn open(&mut self, c: &mut Ctx) {
         self.engine = None;
         self.roland_asking = false;
+        self.licenses.look();
         c.ask(Any::About(AboutStep::Engine), "packages.preinstalled", json!({}));
         if self.rolands_system {
             c.ask(Any::About(AboutStep::Roland), "system.rolandNextBoot", json!({}));
         }
     }
 
+    fn text(&self) -> Option<&[String]> {
+        self.licenses.text()
+    }
+
+    fn noun(&self) -> &'static str {
+        self.licenses.noun().unwrap_or("Settings")
+    }
+
+    fn path(&self) -> Vec<String> {
+        self.licenses.path()
+    }
+
+    fn back(&mut self, c: &mut Ctx) -> bool {
+        match self.licenses.back() {
+            Some(row) => {
+                c.level = Some(Some(row.unwrap_or(LICENSES_ROW)));
+                true
+            }
+            None => false,
+        }
+    }
+
     fn rows(&self) -> Vec<SettingData> {
+        if let Some(rows) = self.licenses.rows() {
+            return rows;
+        }
         let engine = match &self.engine {
             None => "Reading...".to_string(),
             Some(Ok(release)) => release.clone(),
             Some(Err(_)) => "Unknown".into(),
         };
         let mut rows = vec![row("Oscairn", self.release.as_str()), row("Source", self.source()), row("Engine", engine), row("License", "AGPL-3.0-or-later")];
+        if self.licenses.offered() {
+            rows.push(choice("Licenses", "Everything on this device"));
+        }
         if let Some(set) = self.roland {
             let r = choice("Roland's system", if set { "Next power-on" } else { "Off" });
             rows.push(if self.roland_busy { crate::settings_app::faint(r) } else { r });
@@ -232,6 +274,9 @@ impl Page for About {
     }
 
     fn info(&self, at: Option<usize>) -> Vec<InfoLine> {
+        if let Some(lines) = self.licenses.info(at) {
+            return lines;
+        }
         let mut lines = vec![];
         let section = |name: &str, text: String, lines: &mut Vec<InfoLine>| {
             lines.push(head(name));
@@ -259,7 +304,13 @@ impl Page for About {
                 &mut lines,
             );
         }
-        if let Some(set) = self.roland.filter(|_| all || at == Some(ROLAND_ROW)) {
+        if self.licenses.offered() && (all || at == Some(LICENSES_ROW)) {
+            section("Licenses", "Every program and library on this device, each with its license, and how to get their source code. Press to read them.".into(), &mut lines);
+            if !self.licenses.error().is_empty() {
+                lines.extend(failed(&format!("The licenses could not be read: {}", self.licenses.error())));
+            }
+        }
+        if let Some(set) = self.roland.filter(|_| all || at == Some(self.roland_row())) {
             let text = match set {
                 true => "Roland's own system starts at the next power-on, once; Oscairn again at the one after. Press to take it back.",
                 false => "Start Roland's own system at the next power-on, once, instead of Oscairn. Asked first.",
@@ -273,7 +324,13 @@ impl Page for About {
     }
 
     fn press(&mut self, at: usize, c: &mut Ctx) {
-        if at != ROLAND_ROW || self.roland_busy {
+        if self.licenses.opened() || (self.licenses.offered() && at == LICENSES_ROW) {
+            if self.licenses.press(at) {
+                c.level = Some(None);
+            }
+            return;
+        }
+        if at != self.roland_row() || self.roland_busy {
             return;
         }
         match self.roland {

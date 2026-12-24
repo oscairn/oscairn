@@ -2,7 +2,7 @@
 //! The Settings app (RFC 0022; hosts/standalone/apps/settings/ (deleted in #285) was the reference, ui/SETTINGS-APP.md the checklist):
 //! the pages a player sets the instrument with, each of a kind (universal, per desktop OS, per hardware target) and
 //! shown only where the device profile says it applies: Appearance (the theme), Top bar, MIDI controllers, Audio,
-//! Package repositories, Signing keys, Apps and About.
+//! Package repositories, Signing keys, Apps, Diagnostics and About.
 //!
 //! On the shared list screen (`browser.rs`, the Part screen's component) with the pages as the shared tab family
 //! (`slint/settings.slint`, the theme's `tabPlacement` putting them in a strip or a rail), as the Library app is. A
@@ -22,6 +22,7 @@ use crate::settings_controllers::Controllers;
 use crate::settings_installed::Installed;
 use crate::settings_available::Available;
 use crate::settings_keys::{About, Keys};
+use crate::settings_diagnostics::Diagnostics;
 use crate::settings_look::{Appearance, Start, TopBarPage};
 use crate::menu;
 use crate::nav::Action;
@@ -48,11 +49,12 @@ pub enum Id {
     Apps,
     About,
     Start,
+    Diagnostics,
 }
 
 impl Id {
     /// In the order the tabs show them: what a player changes most first.
-    pub const ALL: [Id; 11] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Keys, Id::Apps, Id::Start, Id::About];
+    pub const ALL: [Id; 12] = [Id::Appearance, Id::TopBar, Id::Controllers, Id::Audio, Id::Repositories, Id::Installed, Id::Available, Id::Keys, Id::Apps, Id::Start, Id::Diagnostics, Id::About];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -67,6 +69,7 @@ impl Id {
             Id::Apps => "Apps",
             Id::About => "About",
             Id::Start => "Start",
+            Id::Diagnostics => "Diagnostics",
         }
     }
 
@@ -87,6 +90,7 @@ pub enum Step {
     Available(crate::settings_available::Step),
     Keys(crate::settings_keys::Step),
     About(crate::settings_keys::AboutStep),
+    Diagnostics(crate::settings_diagnostics::Step),
 }
 
 /// A request as the shell sends it, kept whole so a busy engine's refusal can be answered by asking it again.
@@ -102,6 +106,9 @@ pub struct Send {
     pub call: Call,
     pub after: Option<Duration>,
 }
+
+/// Work of the Diagnostics page off the UI thread: files read and written.
+pub type Work = Box<dyn FnOnce() -> crate::settings_diagnostics::Done + std::marker::Send>;
 
 /// What a page asks of the screen: requests, a menu, a question, text from the keyboard, a line to say, and what it
 /// changed in the shell itself.
@@ -124,6 +131,13 @@ pub struct Ctx {
     pub placement: Option<crate::TabPlacement>,
     /// The last status the shell saw, so a page opened after it (the status does not repeat) still reads the MIDI outputs.
     pub status: Value,
+    /// The page went to another level, whose list starts over with the cursor on this row (none: on no row).
+    pub level: Option<Option<usize>>,
+    pub work: Vec<Work>,
+    /// Told to the Diagnostics page after a while.
+    pub later: Vec<(Duration, crate::settings_diagnostics::Done)>,
+    /// The rows are another list now, with the cursor on this one.
+    pub cursor: Option<usize>,
 }
 
 impl Ctx {
@@ -141,6 +155,10 @@ pub trait Page {
     /// The page is shown (or shown again): it reads what it shows.
     fn open(&mut self, c: &mut Ctx);
     fn rows(&self) -> Vec<SettingData>;
+    /// Lines of text to read in place of the rows (a license's thousands: only those in view are made).
+    fn text(&self) -> Option<&[String]> {
+        None
+    }
     /// The panel: what the row under the cursor (`at`) is and says.
     fn info(&self, at: Option<usize>) -> Vec<InfoLine>;
     fn press(&mut self, at: usize, c: &mut Ctx);
@@ -241,6 +259,7 @@ pub struct Screen {
     keys: Keys,
     apps: crate::settings_apps::Apps,
     about: About,
+    diagnostics: Diagnostics,
     ctx: Ctx,
     /// Whether this screen is the one shown: the list and the tabs are written only then.
     active: bool,
@@ -269,6 +288,7 @@ impl Screen {
             keys: Keys::default(),
             apps: Default::default(),
             about: About::new().rolands_system(profile.roland_next_boot),
+            diagnostics: Diagnostics::new(&profile.id, profile.on_device),
             ctx: Ctx::default(),
             active: false,
             tabs_shown: None,
@@ -281,13 +301,23 @@ impl Screen {
     pub fn set_folders(&mut self, config: Option<std::path::PathBuf>, places: crate::theme::Places) {
         self.appearance.set_folders(config.clone(), places);
         self.top_bar.set_folder(config.clone());
+        if let Some(c) = &config {
+            self.diagnostics.set_folders(c.join("log"), c.join("data"));
+        }
         self.apps.set_folders(None, config.clone());
         self.start.set_folder(config);
     }
 
-    /// Tests: where the theme chooser starts.
+    /// Tests: where the image's licenses are.
+    #[cfg(test)]
+    pub fn set_licenses(&mut self, dir: std::path::PathBuf) {
+        self.about.set_licenses(dir);
+    }
+
+    /// Tests: where the theme chooser and the support file's start.
     #[cfg(test)]
     pub fn set_files_dir(&mut self, dir: std::path::PathBuf) {
+        self.diagnostics.files_dir = Some(dir.clone());
         self.appearance.set_files_dir(dir);
     }
 
@@ -327,6 +357,7 @@ impl Screen {
             Id::Apps => &self.apps,
             Id::About => &self.about,
             Id::Start => &self.start,
+            Id::Diagnostics => &self.diagnostics,
         }
     }
 
@@ -344,6 +375,7 @@ impl Screen {
             Id::Apps => f(&mut self.apps, &mut self.ctx),
             Id::About => f(&mut self.about, &mut self.ctx),
             Id::Start => f(&mut self.start, &mut self.ctx),
+            Id::Diagnostics => f(&mut self.diagnostics, &mut self.ctx),
         };
         self.take_up();
         r
@@ -352,6 +384,14 @@ impl Screen {
     /// What the pages asked of the shell: the requests out. The theme and the bar's meters are taken by `take_look`.
     fn take_up(&mut self) {
         self.out.append(&mut self.ctx.out);
+        if let Some(at) = self.ctx.level.take() {
+            self.b.reset();
+            self.b.cursor.at = at;
+        }
+        if let Some(row) = self.ctx.cursor.take() {
+            self.b.reset_cursor();
+            self.b.cursor.at = Some(row);
+        }
         if let Some(text) = self.ctx.message.take() {
             self.b.say(&text);
         }
@@ -361,6 +401,21 @@ impl Screen {
     /// theme in the window runs the screens' handlers, which the shell cannot be inside of.
     pub fn take_look(&mut self) -> (Option<crate::theme::Loaded>, Option<MeterSettings>, Option<bool>, Option<crate::TabPlacement>) {
         (self.ctx.theme.take(), self.ctx.meters.take(), self.ctx.popup.take(), self.ctx.placement.take())
+    }
+
+    /// The work the pages asked for, to run on a thread; `worked` takes what it brings.
+    pub fn take_work(&mut self) -> Vec<Work> {
+        std::mem::take(&mut self.ctx.work)
+    }
+
+    pub fn take_later(&mut self) -> Vec<(Duration, crate::settings_diagnostics::Done)> {
+        std::mem::take(&mut self.ctx.later)
+    }
+
+    pub fn worked(&mut self, done: crate::settings_diagnostics::Done) {
+        self.diagnostics.done(done, &mut self.ctx);
+        self.take_up();
+        self.show();
     }
 
     /// The app opens: the first page, read.
@@ -452,12 +507,20 @@ impl Screen {
         if self.tab_at.is_some() {
             self.b.cursor = self.b.cursor.clear();
         }
-        let rows = self.rows();
         let info = self.page().info(self.b.cursor.at);
         let title = self.path().last().cloned().unwrap_or_default();
         let noun = self.page().noun();
         let message = self.page().message();
-        self.b.show("", &title, noun, rows, info);
+        if let Some(lines) = self.page().text() {
+            let count = lines.len();
+            let Some(cursor) = self.b.cursor_for(count) else { return };
+            let shown = cursor.range().filter_map(|i| lines.get(i).map(|l| SettingData { cursor: cursor.at == Some(i), fluid: true, ..row(l.as_str(), "") })).collect();
+            let view = crate::browser::view_line(noun, count, &cursor);
+            self.b.show_prepared("", &title, view, count, cursor, shown, info);
+        } else {
+            let rows = self.rows();
+            self.b.show("", &title, noun, rows, info);
+        }
         self.b.say(&message);
     }
 
@@ -647,6 +710,7 @@ impl Screen {
             Step::Available(s) => self.available.reply(s, result, &mut self.ctx),
             Step::Keys(s) => self.keys.reply(s, result, &mut self.ctx),
             Step::About(s) => self.about.reply(s, result, &mut self.ctx),
+            Step::Diagnostics(s) => self.diagnostics.reply(s, result, &mut self.ctx),
         }
         self.take_up();
         self.show();
@@ -660,7 +724,7 @@ mod tests {
     #[test]
     fn the_pages_are_the_tabs_each_its_own_title() {
         let titles: Vec<&'static str> = Id::ALL.iter().map(|&id| id.title()).collect();
-        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "About"]);
+        assert_eq!(titles, ["Appearance", "Top bar", "MIDI controllers", "Audio", "Package repositories", "Installed", "Available", "Signing keys", "Apps", "Start", "Diagnostics", "About"]);
         let mut sorted = titles.clone();
         sorted.sort_unstable();
         sorted.dedup();

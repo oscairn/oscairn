@@ -3,18 +3,24 @@
 """Configure a fresh demo engine with two sound buses and shared Delay contexts.
 
 Run against a disposable engine session; this edits its graph and prepared sounds.
+--delay is the build's plugins/oscairn-test-delay.clap: the Oscairn Delay released from oscairn/effects
+has no native effect contexts (0.5.2).
 Use --play for a 26-second listening demonstration. Otherwise configure only.
 """
 import argparse
 import json
+import os
 import socket
 import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('socket')
+parser.add_argument('--delay', metavar='PLUGIN.clap', help='oscairn-test-delay.clap; needed unless --play-only')
 parser.add_argument('--play', action='store_true')
 parser.add_argument('--play-only', action='store_true', help='Replay an already configured demo')
 args = parser.parse_args()
+if not args.play_only and not args.delay:
+    parser.error('--delay is needed to configure the demo')
 with socket.socket(socket.AF_UNIX) as connection:
     connection.settimeout(10)
     connection.connect(args.socket)
@@ -38,9 +44,11 @@ with socket.socket(socket.AF_UNIX) as connection:
         # Validate the intended demo nodes before mutating a running session.
         nodes = {n['name']: n for n in graph['nodes']}
         assert nodes['synth']['plugin']['id'] == 'org.oscairn.basic-synth', 'Requires Basic Synth'
-        assert nodes['delay']['plugin']['id'] == 'org.oscairn.delay', 'Requires native Delay'
         if not args.play_only:
-            assert 'long-echo' not in nodes, 'Use a fresh engine session'
+            assert 'delay' not in nodes and 'long-echo' not in nodes, 'Use a fresh engine session'
+            delay = rpc('graph.add', {'name': 'delay', 'path': os.path.abspath(args.delay), 'pluginId': 'org.oscairn.delay'})['node']
+            part = next(p['id'] for p in graph['parts'] if nodes['synth']['id'] in p['chain'])
+            rpc('parts.insert', {'part': part, 'index': 1, 'node': delay})
             rpc('transport.set', {'playing': False, 'tempo': 120})
             rpc('graph.unmap', {'from': 'sequencer', 'lane': 0})
             sibling = rpc('effects.create', {'source': 'delay', 'name': 'long-echo'})['node']

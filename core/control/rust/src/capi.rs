@@ -69,7 +69,7 @@ unsafe fn slice<'a, T>(p: *const T, n: usize) -> &'a [T] {
 }
 
 /// A session of `rate` Hz and blocks of up to `frames`, the audio layout's `inputs` and `outputs` (none: a stereo main), its plugins' helpers set (`worker`, `scan`; empty or null: the
-/// environment's), and the startup Performance from `plugins` (AudioEngine's): a Synth part, the synth into the delay, and a
+/// environment's), and the startup Performance from `plugins` (AudioEngine's): a Synth part with the synth, and a
 /// Sequencer part whose step sequencer plays the synth, with undo starting there. Null with `error` set if it fails.
 #[no_mangle]
 pub unsafe extern "C" fn oscairn_session_new(

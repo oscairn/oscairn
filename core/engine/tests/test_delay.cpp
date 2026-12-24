@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Oscairn Delay: a tempo-synced stereo ping-pong delay (CLAP audio effect).
+// The host tests' effect: Oscairn Delay 0.1.0 as this repository last shipped it, now released from oscairn/effects.
+// A tempo-synced stereo ping-pong delay (CLAP audio effect) with native effect contexts.
 // The default delay time is a dotted eighth note at the transport tempo (375 ms when
 // the host gives no tempo); parameters choose beats, feedback and wet level. Each repeat crosses to the other side. The output does not depend
 // on the host's block size.

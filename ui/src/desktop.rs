@@ -39,6 +39,8 @@ const RESTARTS: usize = 3;
 const WINDOW: Duration = Duration::from_secs(60);
 /// How long a stopping engine has to end after SIGTERM (Windows: its stop event) before SIGKILL (TerminateProcess).
 const GRACE: Duration = Duration::from_secs(5);
+/// How long an engine that ended has for its last lines to be kept before this program goes on.
+const LOG_GRACE: Duration = Duration::from_secs(2);
 
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
@@ -77,7 +79,23 @@ struct Owner {
 
 struct Shared {
     stop: AtomicBool,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<Running>>,
+}
+
+/// An engine and what keeps its output (logs.rs).
+struct Running {
+    engine: Child,
+    log: std::thread::JoinHandle<()>,
+}
+
+impl Running {
+    /// The engine has ended: its last lines are kept. Not waited for long: the disk may be slow.
+    fn kept(self) {
+        let until = Instant::now() + LOG_GRACE;
+        while Instant::now() < until && !self.log.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 impl Engine {
@@ -99,7 +117,8 @@ impl Engine {
         }
         let child = owner.shared.child.lock().unwrap().take();
         if let Some(mut child) = child {
-            end(&mut child);
+            end(&mut child.engine);
+            child.kept();
         }
     }
 }
@@ -162,7 +181,7 @@ fn private_dir(path: &Path) -> Result<(), String> {
 
 /// Made with a DACL for the user and SYSTEM, as the engine's own private folders (core/control/src/local_transport.cpp).
 /// shortcut: a folder already there is not checked here; the engine refuses one that is not private, so it ends and is
-/// given up with the reason in engine.log. Check it here (GetNamedSecurityInfoW) if that message proves too far away.
+/// given up with the reason in its log. Check it here (GetNamedSecurityInfoW) if that message proves too far away.
 #[cfg(windows)]
 fn private_dir(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
@@ -181,11 +200,10 @@ fn private_dir(path: &Path) -> Result<(), String> {
 
 /// A private file of this user's, made if it is not there.
 #[cfg(unix)]
-fn private_file(path: &Path, append: bool) -> Result<File, String> {
+fn private_file(path: &Path) -> Result<File, String> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .append(append)
         .create(true)
         .truncate(false)
         .mode(0o600)
@@ -201,13 +219,12 @@ fn private_file(path: &Path, append: bool) -> Result<File, String> {
 
 /// A file in the private runtime folder (its DACL is inherited), not a link to one elsewhere.
 #[cfg(windows)]
-fn private_file(path: &Path, append: bool) -> Result<File, String> {
+fn private_file(path: &Path) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000; // O_NOFOLLOW's counterpart
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .append(append)
         .create(true)
         .truncate(false)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -235,7 +252,7 @@ fn engine_program() -> Result<PathBuf, String> {
     }
 }
 
-fn spawn(engine: &Path, socket: &Path, log: &Path, args: &[String]) -> Result<Child, String> {
+fn spawn(engine: &Path, socket: &Path, args: &[String]) -> Result<Running, String> {
     // A socket left by an engine that ended: only under the lock, only a socket.
     #[cfg(unix)]
     if let Ok(meta) = std::fs::symlink_metadata(socket) {
@@ -249,16 +266,19 @@ fn spawn(engine: &Path, socket: &Path, log: &Path, args: &[String]) -> Result<Ch
     if std::fs::symlink_metadata(socket).is_ok() && !reachable(socket) {
         let _ = std::fs::remove_file(socket);
     }
-    let out = private_file(log, true)?;
+    let (from, out) = crate::logs::pipe().map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
+    let folder = crate::logs::folder_of(socket);
     let mut command = Command::new(engine);
-    command.arg("--socket").arg(socket).args(args).stdin(Stdio::null()).stdout(out).stderr(err);
+    command.arg("--socket").arg(socket).args(args).stdin(Stdio::null()).stdout(out).stderr(err).env(oscairn_log::FOLDER, &folder);
     #[cfg(unix)]
     command.process_group(0);
     // Its own process group (no console Ctrl-C reaches it), and no console window of its own.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, windows::DETACHED);
-    crate::apps::spawn(&mut command).map_err(|e| format!("the engine did not start: {e}"))
+    let engine = crate::apps::spawn(&mut command).map_err(|e| format!("the engine did not start: {e}"))?;
+    let log = crate::logs::keep_engine(&folder, engine.id(), from);
+    Ok(Running { engine, log })
 }
 
 /// Starts the engine (or finds the one running) and, when this instance started it, the thread that keeps it running.
@@ -267,31 +287,34 @@ pub fn start(args: Vec<String>, on_change: impl Fn() + Send + 'static) -> Result
     let engine = engine_program()?;
     let dir = runtime_dir();
     private_dir(&dir)?;
-    let (socket, log) = (dir.join("engine.sock"), dir.join("engine.log"));
-    let lock = private_file(&dir.join("engine.sock.lock"), false)?;
+    let socket = dir.join("engine.sock");
+    crate::logs::capture_shell(&crate::logs::folder_of(&socket));
+    let lock = private_file(&dir.join("engine.sock.lock"))?;
     let held = lock.try_lock().is_ok(); // flock; LockFileEx on Windows
     if !held || reachable(&socket) {
         return Ok(Engine { socket, owner: None });
     }
     GIVEN_UP.store(false, Ordering::Relaxed);
-    let shared = Arc::new(Shared { stop: AtomicBool::new(false), child: Mutex::new(Some(spawn(&engine, &socket, &log, &args)?)) });
+    let shared = Arc::new(Shared { stop: AtomicBool::new(false), child: Mutex::new(Some(spawn(&engine, &socket, &args)?)) });
     let watcher = {
-        let (shared, socket, log) = (shared.clone(), socket.clone(), log.clone());
-        std::thread::spawn(move || watch(&shared, &engine, &socket, &log, &args, on_change))
+        let (shared, socket) = (shared.clone(), socket.clone());
+        std::thread::spawn(move || watch(&shared, &engine, &socket, &args, on_change))
     };
     Ok(Engine { socket, owner: Some(Owner { _lock: lock, shared, watcher: Some(watcher) }) })
 }
 
 /// The boot supervisor's rules, for the engine: an end nobody asked for starts it again; the fourth within a minute gives up.
-fn watch(shared: &Shared, engine: &Path, socket: &Path, log: &Path, args: &[String], on_change: impl Fn()) {
+fn watch(shared: &Shared, engine: &Path, socket: &Path, args: &[String], on_change: impl Fn()) {
     let mut ends: Vec<Instant> = Vec::new();
     while !shared.stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
         let status = {
             let mut child = shared.child.lock().unwrap();
-            match child.as_mut().map(Child::try_wait) {
+            match child.as_mut().map(|c| c.engine.try_wait()) {
                 Some(Ok(Some(status))) => {
-                    *child = None;
+                    if let Some(ended) = child.take() {
+                        ended.kept();
+                    }
                     status
                 }
                 _ => continue,
@@ -300,11 +323,11 @@ fn watch(shared: &Shared, engine: &Path, socket: &Path, log: &Path, args: &[Stri
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        eprintln!("oscairn: the engine ended ({status}); see {}", log.display());
+        eprintln!("<3>oscairn: the engine ended ({status}); see {}", crate::logs::folder_of(socket).join("engine.log").display());
         ends.retain(|t| t.elapsed() < WINDOW);
         ends.push(Instant::now());
         if ends.len() > RESTARTS {
-            eprintln!("oscairn: the engine ended {} times within a minute: not started again", ends.len());
+            eprintln!("<3>oscairn: the engine ended {} times within a minute: not started again", ends.len());
             GIVEN_UP.store(true, Ordering::Relaxed);
             on_change();
             return;
@@ -313,7 +336,7 @@ fn watch(shared: &Shared, engine: &Path, socket: &Path, log: &Path, args: &[Stri
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        match spawn(engine, socket, log, args) {
+        match spawn(engine, socket, args) {
             Ok(c) => *shared.child.lock().unwrap() = Some(c),
             Err(e) => {
                 eprintln!("oscairn: {e}");

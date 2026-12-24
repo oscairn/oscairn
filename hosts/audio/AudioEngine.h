@@ -44,8 +44,8 @@ namespace oscairn::host
     using EngineSession = Session;
     using EngineSurfaces = ControllerSurfaces;
 #endif
-    /// The demo instrument: the step sequencer and pads playing the basic synth, through
-    /// the delay, on the default audio device, with every MIDI input as a source of notes,
+    /// The demo instrument: the step sequencer and pads playing the basic synth,
+    /// on the default audio device, with every MIDI input as a source of notes,
     /// aftertouch and clock.
     ///
     /// Device ownership shared by the standalone in-process mode and engine helper.

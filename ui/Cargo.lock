@@ -2929,6 +2929,10 @@ name = "oscairn-layout"
 version = "0.1.0"
 
 [[package]]
+name = "oscairn-log"
+version = "0.1.0"
+
+[[package]]
 name = "oscairn-ui"
 version = "0.1.0"
 dependencies = [
@@ -2937,6 +2941,7 @@ dependencies = [
  "libc",
  "objc2 0.5.3",
  "oscairn-layout",
+ "oscairn-log",
  "regex",
  "serde_json",
  "slint",

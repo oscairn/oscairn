@@ -5,10 +5,10 @@
 Oscairn is an open instrument platform: one realtime host for synthesis engines, samplers,
 effects and sequencers, made for hardware instruments, the desktop and the DAW. It is one
 person's own open-source, noncommercial project, licensed under the AGPL-3.0-or-later
-([License](#license)). It is not affiliated with Roland, Yamaha, Behringer or any other company,
-and this repository distributes no vendor firmware, samples or presets.
+([License](#license)). It is not affiliated with Roland or any other company, and this repository
+distributes no vendor firmware, samples or presets.
 
-Quick links: [build and run on a desktop](#try-it) · [the state of the hardware target](#the-hardware-target)
+Quick links: [getting started](docs/getting-started.md) · [supported devices](docs/supported-devices.md)
 · [where plugins and packages live](#where-plugins-and-packages-live) · [how to contribute](#contributing)
 · [license](#license).
 
@@ -29,7 +29,7 @@ Oscairn sets out to solve both. How, and how much of it is built today:
   Sound contexts are a CLAP extension (`oscairn.sound-contexts`, a draft whose
   [header](core/clap-ext/include/oscairn-clap/sound-contexts.h) any plugin can implement), so
   third-party instruments can be built to do it too. Oscairn's own Basic Synth and Delay do, and
-  so do Oscairn FM, VA and the Sampler from [the package repository](#the-package-repository)
+  so do Oscairn FM, VA and the Sampler from [the package repository](#the-package-repository).
   A third-party plugin without it still switches instantly, through a
   spare instance per prepared sound, each with its own memory.
 
@@ -51,7 +51,7 @@ Oscairn sets out to solve both. How, and how much of it is built today:
 - **Your sounds are files.** Sounds and Performances are plain folders in a
   [documented format](docs/performance-format.md); each plugin's state inside is that
   plugin's own data. A library, or a Performance with its Sounds and samples, exports to and
-  installs from one [archive file](docs/library-archive.md).
+  installs from one `.olib` file, a [format 4 package](docs/library-archive.md#version-4).
 - **Sounds that move between devices** (in part). An exported Performance or Sound carries
   its samples and every build of each CLAP plugin it uses that the exporting machine has,
   hashed and optionally signed; installing it puts the builds in a plugin store, and a plugin
@@ -69,39 +69,40 @@ Oscairn sets out to solve both. How, and how much of it is built today:
   worker process of its own: a crash, hang or overrun stays in that plugin, which restarts
   with its sounds ([RFC 0010](docs/rfcs/0010-plugin-worker-isolation.md)). Tested on macOS
   and in a Linux arm64 VM; not yet for LV2.
-- **Engines that also run in a DAW.** Oscairn hosts CLAP plugins, and LV2 as a build option.
-  Its own engines and effects are CLAP plugins, so a DAW that hosts CLAP can load them (not
-  tested in a DAW yet). VST3 and AU hosting, and Oscairn itself as a DAW plugin, are planned.
+- **Oscairn in a DAW** (in progress). One Performance runs as a plugin: CLAP, VST3 and, on macOS, AU
+  ([RFC 0047](docs/rfcs/0047-daw-plugin.md)). The formats build and pass their validators, but
+  the plugin has no editor yet and has not been tried in a DAW
+  ([what it does today](docs/getting-started.md#the-daw-plugin)). Oscairn's own engines and effects are
+  CLAP plugins too. Oscairn hosts CLAP plugins, and LV2 as a build option; hosting VST3 and AU
+  plugins is planned.
 
-Oscairn is an independent, unofficial project. It is not affiliated with or endorsed by
-Roland, Yamaha, Behringer, Klark Teknik, Music Tribe or any other company. KICK is a product of
-Klark Teknik, and FANTOM, MODX, MONTAGE and ESP are names of Roland and Yamaha products; the names
-are used here only to describe compatibility or what the documents compare with.
+FANTOM is a trademark of Roland, used here only to name a device Oscairn runs on. VST is a trademark of
+Steinberg Media Technologies GmbH.
 
-> **Status:** alpha, and moving quickly (November 2026). There is no release to download yet:
-> build it from source ([Try it](#try-it)). The desktop app is tested on macOS; Linux builds and
-> passes its tests in CI, but the app itself is untested there. What runs today:
+> **Status:** alpha, and moving quickly (December 2026). There is no public release to download yet:
+> build it from source ([getting started](docs/getting-started.md)). The desktop app is tested on
+> macOS; Linux builds and passes its tests in CI, but the app itself is untested there; the Windows
+> build is partial. What runs today:
 >
 > - a graph of CLAP plugins, with optional LV2, played sample-accurately live or rendered
 >   offline, following its own tempo or an external MIDI clock, with CLAP plugins isolated
 >   in worker processes in the desktop app;
-> - **instruments and effects** to install from the Library's Catalog: Oscairn FM, VA, the Sampler, effects and an
->   arpeggiator, besides those that come with the app (the Basic Synth, Modular, Delay, an
->   LFO, a step sequencer, and MIDI transpose, delay and splitters);
+> - **instruments and effects** to install from the Library's Catalog: Oscairn FM, VA, the Organ, the
+>   Sampler, effects and an arpeggiator, besides those that come with the app (the Basic Synth,
+>   an LFO, a step sequencer, MIDI transpose and delay, and splitters);
 > - **Performances** of parts and buses (splits, layers, sends, scenes with transitions,
 >   controls such as Super Knobs, undo), saved as [folders](docs/performance-format.md) and
 >   changed seamlessly while notes and tails ring out;
 > - a **library** of Performances and Sounds with tags, favorites, editing, audition, and
->   installable or exportable [archives](docs/library-archive.md);
+>   installable or exportable [packages](docs/library-archive.md);
 > - **resource budgets** measured on the device, refusing what would not fit;
-> - a **desktop app** that starts at Home, with the Performance, Library and Setlist
->   apps, themes, and the panel layouts of the KICK, the Ignite, a MODX M screen and a 49-key
->   keyboard; and **device profiles** that make it a device's screen;
+> - **one UI, in Rust** ([Rust UI](docs/rust-ui.md)), for the desktop and for a device's own screen:
+>   Home, and the Performance, Library, Setlist, Recordings and Settings apps, with themes;
+> - **a hardware instrument**: the Roland FANTOM-07 ([supported devices](docs/supported-devices.md));
 > - a **Linux image** that boots into it, tested in QEMU ([`os/`](os/README.md)).
 >
-> Not yet: an Oscairn image of its own for a keyboard, running on a KICK's board (see
-> [running on a KICK](docs/kick.md)), VST3 and AU hosting, and most of the system shell's top bar.
-> The one hardware target tried so far is described under [The hardware target](#the-hardware-target).
+> Not yet: a Windows release, the DAW plugin's editor, VST3 and AU hosting, and an installer for
+> hardware.
 
 See the [roadmap](docs/roadmap.md) for implementation status and planned work.
 For plugins, controllers and integrations, start with the [developer guide](docs/developer-guide.md)
@@ -109,50 +110,34 @@ and [documentation index](docs/README.md).
 
 ## Try it
 
-Needs CMake 3.21+, Ninja and a C++20 compiler (on macOS: Xcode command line tools, and
-`brew install cmake ninja`), and Rust 1.95.0 through rustup (`tools/install-rust.sh` installs it;
-configuring says so when it is missing). Every build needs Rust: the sample pack library and the
-engine core, which holds the engine thread's note routing and voice budget, the graph's audio
-(buffers, mixing, output guard, meters) and its run loop, are Rust. The CLAP host
-is Rust too (`core/clap-host/rust`); the C++ host it replaced is deleted, its behavior kept as recorded vectors
-that the Rust host is tested against. The plugin worker's process is C++.
-
-### The desktop app
-
-Builds the app and starts it at Home: tap Performance to play and edit the open Performance,
-or the Library or Setlist. The app is the Rust UI (`oscairn-ui`): it starts the engine beside it, keeps it
-running and stops it when you quit. The
-first build downloads the Rust crates (the audio and MIDI devices, the UI) and takes a few minutes. Tested on
-macOS; the Linux build is untested so far. On Linux it needs libcurl's development files (Debian
-and Ubuntu: `libcurl4-openssl-dev`).
+[Getting started](docs/getting-started.md) has the steps for macOS, Linux and Windows, the DAW plugin
+and hardware. In short, on macOS (Xcode command line tools, and `brew install cmake ninja`):
 
 ```bash
+tools/install-rust.sh
 cmake -S . -B build-app -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
 ninja -C build-app oscairn_standalone
 open build-app/hosts/standalone/app/Oscairn.app
 ```
 
-It plays through the default audio output, and any connected MIDI device plays it (on Linux
-through the ALSA sequencer, or, on a kernel without one, ALSA raw MIDI). With no MIDI device the
-Rust UI's playing keyboard (Play's keyboard link) is the way to play.
+### The desktop app
 
-Options: `--profile kick` (the device whose block size and settings the engine runs with; see
-[running on a KICK](docs/kick.md)), `--play` (start the transport at launch, so the sequencer
-part plays: nothing plays at start without it), `--plugins DIR`, `--connect SOCKET` (use a running
-engine), and `--audio null` (the engine on a device that writes nowhere, with no MIDI device
-opened: for tests and scripted checks).
+The app is the Rust UI (`oscairn-ui`): it starts the engine beside it, keeps it running and stops it
+when you quit ([Rust UI](docs/rust-ui.md#on-a-computer)). **Home**, where it starts, has the apps as
+tiles; on a computer each app opens in a window of its own:
 
-### The Rust UI
+![Home](docs/images/desktop/home.png)
 
-The UI is Rust ([Rust UI](docs/rust-ui.md)): `oscairn-ui` is the interface on a device and on a
-computer. The desktop app carries it (`-DOSCAIRN_UI=ON`; cargo downloads its crates on the first
-build) and starts it against its own engine; or run `cd ui && cargo build` and
-`oscairn-ui --socket PATH` against a running engine. The `ui-rust` test is registered only with
-`-DOSCAIRN_UI=ON`.
+The **Performance** app plays and edits the open Performance. Its Mixer, with a strip for each part
+and bus:
 
-The display's sound picker prepares Basic Synth variations (or a loaded instrument's
-presets), switches new notes while preserving held notes, and retires unused sounds.
-See [the picker workflow and current limits](hosts/README.md#desktop-sound-picker).
+![Mixer](docs/images/desktop/mixer.png)
+
+Its Routing view, the graph laid out by signal flow:
+
+![Routing](docs/images/desktop/routing.png)
+
+These pictures are drawn by the UI's own tests from example data, so the CPU and RAM meters are empty.
 
 ### LV2 plugins
 
@@ -160,7 +145,7 @@ Enable the initial LV2 host with `-DOSCAIRN_LV2=ON` for the core, renderer or de
 Install `lilv` and `lv2` with Homebrew, or `liblilv-dev` and `lv2-dev` on Debian/Ubuntu.
 It defaults to OFF so CLAP-only builds keep their existing dependency set.
 See [LV2 hosting](core/lv2-host/README.md) for loading bundles, supported extensions,
-limits and examples. The desktop's default demo uses CLAP plugins.
+limits and examples.
 
 ### The package repository
 
@@ -180,7 +165,7 @@ stays one switch away, and leaves the official publisher's key out of the trust 
 through the control API (`packages.list`, `packages.install`; see the
 [control protocol](docs/control-protocol.md)). In the desktop app, the Library's **Install…**
 offers the **Catalog**, the packages of the repositories turned on by tab (Performances, Sounds,
-Plugins, and Content: the asset libraries an instrument reads, such as FM's cartridges), each
+Plugins, and Content: the asset libraries an instrument reads), each
 with its details and Install, or Installed with its version, and a **File**. A plugin from a publisher you have not trusted asks
 first: signed by the key the repository lists as the publisher's, whether to trust that publisher
 (by name and fingerprint); else whether to install it anyway. **Settings** lists the repositories, each
@@ -198,41 +183,22 @@ never offered or installed (the official repository's revoked keys count for eve
 What you installed before is kept and never disabled; the Catalog says who withdrew it and why,
 and offers an update when there is one. Installing from a local file goes through the Library's **Install… > File**.
 
-A release comes with Oscairn's own instruments and effects already in it: FM, VA, the
-Sampler, Effects and the Arpeggiator, with the FM cartridges, as
-the official repository published them ([preinstalled packages](docs/rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
+A package is one signed manifest of typed parts (plugin builds for each platform, asset libraries,
+libraries of Sounds and Performances, licenses, apps), each part checked by its hash:
+[format 4](docs/library-archive.md#version-4), which the Library's exports use too.
+
+A release comes with Oscairn's own instruments and effects already in it: FM, VA, the Organ, the
+Sampler, Effects and the Arpeggiator, as the official repository published them ([preinstalled packages](docs/rfcs/0031-package-repository-and-distribution.md#preinstalled-packages)).
 The engine installs them once, at its first start, from the app itself and without the network,
 checking every signature and hash as for any install; the Library says "Setting up the
 instruments that come with Oscairn…" meanwhile. They are ordinary packages: listed as installed,
 updated from the Catalog, removable, and one you remove is not installed again. A build from
 source has none.
 
-### The desktop app's screens
-
-**Home**, where the app starts: the apps as tiles, each with a line of its state.
-
-![Home](docs/images/desktop/home.png)
-
-The **Performance** app's Part view (a part's chain, inputs, keys and levels) and its Routing
-view (the whole graph, laid out by signal flow):
-
-![Part view](docs/images/desktop/part.png)
-
-![Routing view](docs/images/desktop/routing.png)
-
-The **Library** app: Performances and Sounds by source and tag, with audition. Its tile on Home
-counts the instrument and effect packages installed beside the Performances ("5 instruments and
-effects · 0 Performances"); an empty list says so, and what is installed, with a button to the
-Catalog:
-
-![Library](docs/images/desktop/library.png)
-
-These were captured from the JUCE app, which no longer has them (#285); the Rust UI has the apps now.
-
 ### The core, tests and offline renderer
 
-CI builds and tests on Ubuntu 24.04 (GCC) and macOS 15 (Apple clang), plus a
-ThreadSanitizer run.
+CI builds and tests on Ubuntu 24.04 (GCC) and macOS 15 (Apple clang), with a ThreadSanitizer run, and
+builds and tests on Windows (MSVC) the parts ported so far.
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -241,15 +207,15 @@ ctest --test-dir build
 
 P=build/plugins
 build/hosts/oscairn-render demo.wav --seconds 16 --tempo 120 \
-    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap $P/oscairn-delay.clap
+    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap
 
 # With per-step parameter locks: the sequencer's lane 0 controls the synth's Brightness:
 build/hosts/oscairn-render demo-locks.wav --seconds 16 --map 0.0=1.Brightness \
-    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap $P/oscairn-delay.clap
+    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap
 
 # The same chain following a (simulated) external MIDI clock at 140 BPM:
 build/hosts/oscairn-render demo-140.wav --seconds 16 --midi-clock 140 \
-    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap $P/oscairn-delay.clap
+    $P/oscairn-step-sequencer.clap $P/oscairn-basic-synth.clap
 ```
 
 `oscairn-render` chains the plugins in the order given: each one plays the notes of the
@@ -258,34 +224,23 @@ can go in the chain (`path.clap#plugin-id` picks one plugin from a module).
 
 What is in place:
 
-- **CLAP hosting** (`core/clap-host`): Randy Chabot's host core from
-  [KICK PR #13](https://github.com/MusicTribeOpenSource/0700-AAM/pull/13), imported with its
-  history. Parameters, state, latency, tail, note and audio ports, timers, thread checks,
-  sample-accurate events, out-of-process plugin scanning with crash and timeout isolation.
-  Changed here so that note-only plugins (sequencers) load and their notes reach the next
-  plugin in the same block, concurrent CLAP state saves avoid gating audio (exclusive native/LV2
-  snapshots may briefly silence a node), a bad
-  event no longer resets the plugin.
-  The JUCE session, touchscreen panel, player and audio-device benchmark that came with it
-  were removed as unused on 2026-11-12.
+- **CLAP hosting** (`core/clap-host`): a Rust host, held by recorded vectors to the behavior of the C++
+  host it replaced, which began as Randy Chabot's host core from
+  [KICK PR #13](https://github.com/MusicTribeOpenSource/0700-AAM/pull/13). Parameters, state, latency,
+  tail, note and audio ports, timers, thread checks, sample-accurate events, and out-of-process plugin
+  scanning with crash and timeout isolation. Note-only plugins (sequencers) load and their notes reach
+  the next plugin in the same block.
 - **Engine** (`core/engine`): the graph (plugin nodes; audio connections summed, note
   connections merged; processed in dependency order each block; edited while audio runs,
   without locks) and the transport (tempo, time signature, position; its own tempo or an
   external MIDI clock). `oscairn-render` builds a straight chain on the graph.
-- **Control foundation** (`core/control`): a JUCE-free session owns the graph, transport
-  and UI note queue. The desktop adapter uses its typed `Control` interface for
-  parameter metadata/values, transport and UI notes; physical MIDI enters the audio path
-  directly. A JSON-RPC adapter exposes controls and staged graph edits, with parameter coalescing,
-  ordered gestures, per-client notifications and a
-  [wire contract and schema](docs/control-protocol.md). A bounded Unix socket server,
-  cached remote client and separate `oscairn-engine` helper support explicit desktop
-  connections via `--connect SOCKET` ([instructions](hosts/README.md)). The desktop now
-  starts or reconnects to its bundled helper by default, keeps playing if the UI crashes and stops it when the app quits,
-  and offers fresh-session recovery after helper failure ([RFC 0003](docs/rfcs/0003-control-api.md)).
-- **Desktop workflow:** isolated CLAP/LV2 discovery, plugin selection for the demo instrument
-  and effect, generic parameter/preset controls, and prepared sound switching. A shared
-  [design language](docs/design-language.md) covers all layouts and generated editors;
-  users can install themes (data plus their own fonts) and apply them throughout Oscairn.
+- **Control** (`core/control`): a session owns the graph, transport, library and packages, and
+  clients drive it over JSON-RPC on a local socket, with parameter coalescing, ordered gestures and
+  notifications ([control protocol](docs/control-protocol.md)). The UI is such a client; the engine is a
+  process of its own (`oscairn-engine`). The layer is moving from C++ to Rust
+  ([RFC 0049](docs/rfcs/0049-control-layer-in-rust.md)).
+- **UI** (`ui`): Oscairn's own screens, in Rust with Slint, sharing one
+  [design language](docs/design-language.md) and installable themes (data plus their own fonts).
 - **oscairn.param-target** ([RFC 0002](docs/rfcs/0002-param-target.md)): a CLAP
   extension for parameter changes between plugins, such as a sequencer's per-step locks,
   routed by the graph to the target's parameter in the same block.
@@ -293,9 +248,8 @@ What is in place:
   independent lengths/MIDI channels/mutes and bar-boundary launches; all edits are parameters), Oscairn Basic Synth (saw, detuned saw pair or square oscillators, per-sound
   pitch LFO, Brightness, Level and Pressure parameters; aftertouch
   opens each voice's filter; prepared sound contexts preserve held notes across patch
-  changes, with independent channel parts and eight separate sound buses) and Oscairn Delay
-  (tempo-synced ping-pong with parameters/state, smooth tempo changes and independent
-  native effect contexts; [contract and measured costs](docs/rfcs/0007-effect-contexts.md)).
+  changes, with independent channel parts and eight separate sound buses). Oscairn Delay
+  ships in the Effects package ([oscairn/effects](https://github.com/oscairn/effects)).
 - **Tests:** every sequencer note lands on its exact sample when processed in uneven blocks;
   rendering with 512- and 37-sample blocks gives byte-identical files; following a 140 BPM
   MIDI clock, steps land within 2 samples of their pulses; graph fan-out, summing, note
@@ -315,14 +269,12 @@ State export, preset enumeration and typed patch properties are available throug
 
 ## The hardware target
 
-The only hardware tried so far is a Roland FANTOM-07 (the FANTOM-06, -07 and -08 share one board and
-firmware). Oscairn first ran on one on November 12, 2026, as a bundle in a chroot beside the
-unit's own system: it stops the stock application, reads the panel and keys, and plays through
-the unit's audio device. The bundle does not replace or modify Roland's firmware, and there is no
-Oscairn image of its own for the FANTOM. What was tried on the unit and what has not been (the
-unit's audio inputs, MAIN OUT and SUB OUT, several controls, starting at power-on) is in
-[running on a FANTOM-0](docs/fantom-0.md); what is not listed there as tried is untested. Nothing
-has run on a KICK ([running on a KICK](docs/kick.md)).
+Oscairn runs on a Roland FANTOM-07, the only hardware tried so far, as a bundle in a chroot beside the
+unit's own system: it stops the stock application, reads the panel and keys, and plays through the
+unit's audio device. The bundle does not replace or modify Roland's firmware.
+[Supported devices](docs/supported-devices.md) says what works there, what is known about the FANTOM-06
+and -08 and about Roland's version 1.50, and how a new device is added;
+[running on a FANTOM-0](docs/fantom-0.md) has the measurements and the steps.
 
 **Installing Oscairn on a keyboard is at your own risk.** It is alpha software and the project gives no warranty
 (see [`LICENSE`](LICENSE)). Read the FANTOM-0 page before you try it.
@@ -330,13 +282,14 @@ has run on a KICK ([running on a KICK](docs/kick.md)).
 ## Where plugins and packages live
 
 - **In this repository** ([`plugins/`](plugins/README.md)): the reference plugins (Basic Synth, Step
-  Sequencer, Delay, LFO, Split and Join, MIDI effects) and the Modular wrapper.
+  Sequencer, LFO, Split and Join, MIDI effects).
 - **[oscairn/packages](https://github.com/oscairn/packages):** the package repository's submissions,
   publishers and signed index, served at packages.oscairn.org ([the package repository](#the-package-repository)).
 - **[oscairn/oscairn-clap](https://github.com/oscairn/oscairn-clap):** Oscairn's CLAP extension
   headers and SDK helpers (MIT), with the extensions' reference pages and example plugins.
 - **The engines' own repositories** (CLAP plugins): [fm](https://github.com/oscairn/fm),
-  [sampler](https://github.com/oscairn/sampler), [va](https://github.com/oscairn/va) and
+  [organ](https://github.com/oscairn/organ), [sampler](https://github.com/oscairn/sampler),
+  [va](https://github.com/oscairn/va), [effects](https://github.com/oscairn/effects) and
   [arpeggiator](https://github.com/oscairn/arpeggiator); the package list is
   [`tools/preinstalled.txt`](tools/preinstalled.txt) and the packages repository. The sample pack format's reader is
   [samplepack](https://github.com/oscairn/samplepack), which this build fetches.
@@ -378,10 +331,12 @@ The design the code is built towards; parts of it are not built yet. In full:
 
 | Folder | Contents |
 | --- | --- |
-| `core/` | Graph, transport and clock, event routing, plugin hosting, the control API and the Sounds and Performances library. A library. |
-| `hosts/` | Programs built on the core: headless (render to file, for CI), desktop, later device and plugin builds. |
+| `core/` | The core as a library: graph, transport and clock, event routing, plugin hosting, packages, the control API and the Sounds and Performances library. |
+| `hosts/` | Programs built on the core: the offline renderer, the engine, the desktop app's bundle and the DAW plugin; device profiles and themes. |
+| `ui/` | The Rust UI, the same on a computer and a device ([Rust UI](docs/rust-ui.md)). |
+| `os/` | The Linux images and the FANTOM bundle, built with Buildroot ([OS images](os/README.md)). |
 | `devices/` | Code for one device family's own hardware, outside the core: `roland-fantom0/` reads the Roland FANTOM-06, -07 and -08's panel and keys, built in only with `OSCAIRN_ROLAND_FANTOM0` ([running on a FANTOM-0](docs/fantom-0.md)). |
-| `plugins/` | First-party plugins: step sequencer, basic synth, delay, split and join, MIDI effects, the Modular wrapper; Oscairn's arpeggiator is a package built in its own repository (see [where plugins and packages live](#where-plugins-and-packages-live)). |
+| `plugins/` | First-party plugins: step sequencer, basic synth, split and join, MIDI effects; Oscairn's arpeggiator is a package built in its own repository (see [where plugins and packages live](#where-plugins-and-packages-live)). |
 | `tools/` | Developer tools: `oscairn-sign` (signing keys and plugin builds), the MIDI monitor and the worker hand-off bench ([developer guide](docs/developer-guide.md#tools)). |
 | `docs/` | [Architecture](docs/architecture.md), [roadmap](docs/roadmap.md), and design decisions in [`rfcs/`](docs/rfcs/README.md). |
 

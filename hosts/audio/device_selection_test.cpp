@@ -140,7 +140,6 @@ int main( int argc, char** argv )
             check( double( set["sampleRate"] ) == 96000 && double( call( rpc, "session.status" )["result"]["sampleRate"] ) == 96000, "the device runs at 96 kHz" );
             check( static_cast<oscairn::Session&>( engine.control() ).sampleRate() == 96000, "the Session runs at 96 kHz" );
             check( ( argc > 2 ) == !call( rpc, "session.status" )["result"]["workers"].items().empty(), "the plugins run in workers only when given one" );
-            call( rpc, "graph.enable", R"({"node":"delay","enabled":false})" );
             call( rpc, "notes.send", R"({"on":true,"key":57,"velocity":0.8})" );
             const auto at96 = render( .5 );
             const auto measured = pitch( at96, 96000 );

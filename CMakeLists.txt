@@ -12,7 +12,7 @@ endif()
 # The commit a release is built from (tools/release-macos.sh sets it), for About; empty: a development build.
 set(OSCAIRN_SOURCE_COMMIT "" CACHE STRING "The commit this build's source is, for a release; empty for a development build")
 if(APPLE)
-    enable_language(OBJCXX) # the CLAP host's plugin windows (core/clap-host/src/Window.mm), and Modular's JUCE
+    enable_language(OBJCXX) # the CLAP host's plugin windows (core/clap-host/src/Window.mm)
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -22,11 +22,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON) # the static core libraries link into Os
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # The desktop app's programs and the audio/MIDI engine. Off by default: they need platform device
-# libraries. Modular is the one component that downloads JUCE (its upstream engine uses it), only
-# with OSCAIRN_MODULAR; a build without it fetches no JUCE.
+# libraries.
 option(OSCAIRN_STANDALONE "Build the desktop app's programs (the engine, with the Rust UI: OSCAIRN_UI)" OFF)
 option(OSCAIRN_ENGINE "Build the separate audio/MIDI engine helper" OFF)
-option(OSCAIRN_MODULAR "Build the Modular instrument plugin (downloads JUCE)" OFF)
 option(OSCAIRN_LV2 "Enable LV2 hosting (requires Lilv and LV2 development packages)" OFF)
 # Optional hardware is compiled out of products without it: on for an image whose profile has a
 # panel of protocol roland-i2c-slave (the FANTOM-0), which the engine then reads; the reader is

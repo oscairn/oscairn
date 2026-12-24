@@ -14,12 +14,18 @@ function(oscairn_add_plugin target output source)
 endfunction()
 
 oscairn_add_plugin(oscairn_step_sequencer oscairn-step-sequencer step-sequencer/step_sequencer.cpp)
+# The sequencer the host's tests use: a copy of the plugin above, which is moving to a repository of its own (#441), with the
+# ID and state the recorded transcripts hold. Not installed, and in a folder of its own: a folder is read for one plugin per ID.
+add_library(oscairn-test-sequencer MODULE ../core/engine/tests/test_sequencer.cpp)
+target_link_libraries(oscairn-test-sequencer PRIVATE oscairn_clap_headers)
+target_compile_options(oscairn-test-sequencer PRIVATE "$<IF:$<CXX_COMPILER_ID:MSVC>,/W4,-Wall;-Wextra>")
+set_target_properties(oscairn-test-sequencer PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugins")
 oscairn_add_plugin(oscairn_basic_synth oscairn-basic-synth basic-synth/basic_synth.cpp)
 # Its layout file goes in Layouts/<its CLAP id>/ beside the build (docs/layout-file.md), so the plugins sharing the folder
 # do not read it, and is installed the same way.
 add_custom_command(TARGET oscairn_basic_synth POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/basic-synth/Layouts" "$<TARGET_FILE_DIR:oscairn_basic_synth>/Layouts")
 install(DIRECTORY basic-synth/Layouts DESTINATION lib/clap)
-oscairn_add_plugin(oscairn_delay oscairn-delay delay/delay.cpp)
 # A modulator with no sound: sends on a param-target lane (RFC 0002) to parameters and controls.
 oscairn_add_plugin(oscairn_lfo oscairn-lfo lfo/lfo.cpp)
 # Keep the LFO's arithmetic unfused like Rust's default, so the Rust differential compares exact bits
@@ -102,6 +108,12 @@ endif()
 add_library(oscairn-test-sampler MODULE ../core/engine/tests/test_sampler.cpp)
 target_link_libraries(oscairn-test-sampler PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-test-sampler PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+
+# The effect the host's tests use, with native effect contexts, a tail and a state: a stand-in for org.oscairn.delay, which
+# ships from oscairn/effects. It keeps the 0.1.0 ID and state the recorded transcripts hold; not installed.
+add_library(oscairn-test-delay MODULE ../core/engine/tests/test_delay.cpp)
+target_link_libraries(oscairn-test-delay PRIVATE oscairn_clap_headers)
+set_target_properties(oscairn-test-delay PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # The Rust port of Split and Join (issue #452): built with cargo as its own crate, and proven equal to the C++ build
 # through the CLAP C API by a differential over scripted and hostile inputs. For this computer only.
@@ -188,9 +200,4 @@ if(OSCAIRN_POSIX_HOST AND NOT CMAKE_CROSSCOMPILING)
             test --release --locked --offline --target-dir "${basic_synth_rust_target}"
         WORKING_DIRECTORY "${basic_synth_rust_dir}")
     set_tests_properties(basic-synth-rust-cargo PROPERTIES TIMEOUT 300)
-endif()
-
-# Modular instrument (plugins/modular): downloads JUCE, so only when asked for.
-if(OSCAIRN_MODULAR)
-    add_subdirectory(modular)
 endif()

@@ -1466,7 +1466,12 @@ fn walk(root: &Path, walked: &mut usize, visit: &mut dyn FnMut(&Path)) -> bool {
 /// Folders an install, export or move left in `home` (".install-<pid>-...", ".export-", ".move-")
 /// by a process that is gone are removed, and those of another form older than a day; one of a
 /// process still running never. Only real folders directly in `home`; links are not followed.
+/// And the package downloads (".download", RFC 0050) nothing has been added to for 7 days.
 pub fn remove_stale_staging(home: &Path) {
+    let downloads = home.join(".download");
+    if std::fs::metadata(&downloads).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(7 * 24 * 3600))) {
+        let _ = std::fs::remove_dir_all(&downloads);
+    }
     let day_ago = SystemTime::now().checked_sub(Duration::from_secs(24 * 3600));
     for entry in entries(home) {
         let name = name_of(&entry);

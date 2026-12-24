@@ -122,7 +122,7 @@ def until(done, seconds=30):
 def answers(engine):
     """What a client is told of the host, and how the engine ends."""
     with Engine(engine, "--device-profile", profile) as e:
-        assert until(lambda: e.call("session.status").get("audioReady") and len(e.call("session.status")["workers"]) == 3), "the null device plays, its plugins with it"
+        assert until(lambda: e.call("session.status").get("audioReady") and len(e.call("session.status")["workers"]) == 2), "the null device plays, its plugins with it"
         # A worker's allowance is half its longest block until the running length has come twice: compared once it has.
         def paced(status):
             return all(abs(w["allowance"] - .5e6 * status["bufferSize"] / status["sampleRate"]) < 1 for w in status["workers"])

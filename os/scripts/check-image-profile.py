@@ -7,6 +7,8 @@ Buildroot package, no kernel option, no file, and no program or library naming i
 A profile that declares a feature must have the Oscairn option and the kernel support for it.
 Accelerators (RFC 0004) follow the same rule: each one's service is a feature of its own, and the
 simulated accelerator, for tests only, is never in an image nor declared by a product's profile.
+An image with libcurl must also have the CA bundle libcurl was built to read (RFC 0039), whatever its
+profile: without it every HTTPS fetch is refused.
 
     check-image-profile.py --br2-config FILE --profile FILE [--kernel-config FILE] [--target DIR]
     check-image-profile.py --defconfigs DIR --profiles DIR
@@ -35,6 +37,9 @@ class Feature:
     files: list = field(default_factory=list)  # globs in the target: absent when not declared
     libraries: list = field(default_factory=list)  # names no file in the target may contain when not declared
     test_only: bool = False  # never in a product: declaring it is itself a mismatch
+
+
+CA_BUNDLE = "etc/ssl/certs/ca-certificates.crt"
 
 
 def screens(p):
@@ -168,6 +173,15 @@ def check(name, br2, profile, kernel=None, target=None):
                     for library in f.libraries:
                         if library.encode() in data:
                             problem(f, f"not in the profile, but /{os.path.relpath(path, target)} names {library}")
+    if target is not None:
+        bundle = os.path.join(target, CA_BUNDLE)
+        for path in sorted(glob.glob(os.path.join(target, "usr/lib/libcurl.so.*"))):
+            if os.path.islink(path):
+                continue
+            if f"/{CA_BUNDLE}".encode() not in open(path, "rb").read():
+                problems.append(f"{name}: libcurl does not read /{CA_BUNDLE}, so it refuses every certificate (os/buildroot/external.mk)")
+            if not os.path.isfile(bundle) or os.path.getsize(bundle) == 0:
+                problems.append(f"{name}: libcurl has no CA bundle at /{CA_BUNDLE}, so it refuses every certificate")
     return problems
 
 

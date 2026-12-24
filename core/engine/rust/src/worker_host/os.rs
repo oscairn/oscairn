@@ -6,6 +6,7 @@
 #![allow(non_camel_case_types)]
 use crate::worker::sys::{self, Socket};
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::os::fd::AsRawFd;
 use std::sync::Mutex;
 
 pub type Pid = c_int;
@@ -87,7 +88,8 @@ fn descriptors() -> super::Held<'static, ()> {
 /// and nothing else does: a descriptor another part of the process left inheritable (a popen's pipe) kept open in a worker
 /// for its life would hold that pipe or socket open after its owner closed it. Its arguments: "3", the policy's memory
 /// limit (an address-space backstop on Linux) and its slot; then, unless `user` is 0, the user it becomes and its folder.
-pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::path::Path) -> Result<(Socket, Pid), String> {
+/// `capture`: its output is a pipe, whose read end is given back; else it is the engine's.
+pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::path::Path, capture: bool) -> Result<(Socket, Pid, Option<std::io::PipeReader>), String> {
     let fail = || format!("Cannot start plugin worker {program}");
     let path = CString::new(program).map_err(|_| fail())?;
     let args = [CString::new("3").unwrap_or_default(), CString::new(limit).unwrap_or_default(), CString::new(slot).unwrap_or_default()];
@@ -112,6 +114,7 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
             }
         }
     }
+    let (from, to) = if capture { std::io::pipe().ok() } else { None }.unzip(); // with no pipe to be had, the engine's output
     let mut actions = [0u64; 32]; // posix_spawn_file_actions_t: 8 bytes on macOS, 80 on glibc
     let mut attributes = [0u64; 64]; // posix_spawnattr_t: 8 bytes on macOS, 336 on glibc
     let mut pid: Pid = 0;
@@ -120,6 +123,10 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         let a = actions.as_mut_ptr().cast::<c_void>();
         let t = attributes.as_mut_ptr().cast::<c_void>();
         posix_spawn_file_actions_init(a);
+        if let Some(to) = &to {
+            posix_spawn_file_actions_adddup2(a, to.as_raw_fd(), 1);
+            posix_spawn_file_actions_adddup2(a, to.as_raw_fd(), 2);
+        }
         posix_spawn_file_actions_adddup2(a, pair[1], 3);
         posix_spawnattr_init(t);
         #[cfg(target_os = "macos")]
@@ -148,7 +155,7 @@ pub fn spawn(program: &str, limit: &str, slot: &str, user: u32, folder: &std::pa
         sys::close_socket(pair[0]);
         return Err(fail());
     }
-    Ok((pair[0], pid))
+    Ok((pair[0], pid, from))
 }
 /// The user the next worker runs as and the folder that is its own: a root engine's (Linux) a user apart from the engine's
 /// and from the other workers', its folder made here, no one else's to open; else 0, the engine's own, and `folder` as

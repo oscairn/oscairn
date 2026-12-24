@@ -73,7 +73,8 @@ folder named for an id the bundle does not have, since its files are never read.
 
 The host uses the same format for a page of its own: the PART page of Part Edit (#531) is
 `ui/layouts/part.json`, read against the part's settings as parameters (module `Part`, referred to
-by id, the key and velocity ranges by their fields of zone 1; `ui/src/part/page.rs`) and checked
+by id, the key and velocity ranges by their fields: zone 1's are the part's own, the next eight its lanes';
+`ui/src/part/page.rs`) and checked
 by the same validation (`control-layout-check`). Its pages are tabs along the bottom of the pane, a bar docked
 flush to the pane's edges: joined cells sharing its width, the selected one filled.
 
@@ -96,7 +97,8 @@ flush to the pane's edges: joined cells sharing its width, the selected one fill
 ```
 
 `screen.mode` is `full` or `compact`, the two modes RFC 0048 defines for a plugin's own screen;
-`screen.min` is the smallest surface the file lays out; `screen.grid` divides the screen into the
+`screen.min` is the smallest surface the file lays out (the screen's area for the controls: what the
+file's own tabs leave, with no message line counted); `screen.grid` divides the screen into the
 cells an element's `place` counts in (1 to 64 each way).
 
 The format is **strict**: a field this document does not define, at any level, is refused (a
@@ -160,7 +162,8 @@ as the controls on it need, and share the height left: a row of drawbars or upri
 share, any other at most a fifth of a tile, so a tall window does not stretch them. A row of buttons and read-only values is one line high. When a
 page's rows do not fit the screen, every row of one-row controls (no knob, drawbar or upright slider)
 is drawn as a line: each control's name at its left and the control beside it, a slider's or range's
-value at the right. A page that still does not fit scrolls. A `label` with a `place` is a heading at
+value at the right. A page that still does not fit scrolls. A row whose controls are all hidden by their
+`visible` rules takes no room; a row the page puts nothing in is a gap one control high. A `label` with a `place` is a heading at
 its cells; without one it heads the flowed controls after it.
 
 ### Elements
@@ -196,7 +199,8 @@ plugin declares.
 | `drawbar` | `parameter` (+ optional `label`) | a vertical drawbar, as on an organ: a column pulled **down** for more, its minimum at the top and its maximum at the bottom, the fill running down from the top to the handle; `label` names it (an organ's footage, `16'`). Give it a `place` taller than it is wide; a row of them side by side is a drawbar set |
 | `stepper` | `parameter` (+ optional `label`) | a whole-number parameter's value between a minus and a plus button; a tap on either steps it by one, a long press repeats, and the dial or screen knobs step it too |
 | `button` | `parameter` (+ optional `label`, `icon`) | a two-valued whole-number parameter as one button, lit while on; a press (a tap, or the dial's press) switches it, so a plugin's toggle or an action it takes when the value is set. Its text is `label`, or the parameter's value text when there is none; `icon` (`power` or `edit`) is drawn before the text, alone when `label` is `""`, and a lit `power` button takes the theme's positive color. No screen knob plays a button |
-| `range` | `parameter` (the low end), `high` (the high end) (+ optional `label`) | one thin lane with two draggable ends for a parameter pair (a key range, a velocity range); the dial moves the end a press chose, and neither a drag nor the dial takes one end past the other (a screen knob turns the low end alone, stopped at the high end); its text at the right reads the pair, keys as notes (`C-1–G9`) and other pairs as plain numbers |
+| `range` | `parameter` (the low end), `high` (the high end) (+ optional `label`, `learn`) | one thin lane with two draggable ends for a parameter pair (a key range, a velocity range); the dial moves the end a press chose, and neither a drag nor the dial takes one end past the other (a screen knob turns the low end alone, stopped at the high end); its text at the right reads the pair, keys as notes (`C-1–G9`) and other pairs as plain numbers. `learn` (`true` or `false`; a range of keys with a `place` only) puts a learn button at each end: a press lights it, and the next key played sets that end alone, as does a key tapped on the page's `keyboard`, or the key the dial moves to and a press sets; Cancel leaves the end as it was |
+| `keyboard` | `place` (+ optional `label`) | the 128 keys, those in the page's key ranges tinted: the range on the cursor's row (else the first) in the accent, the others fainter. While a range's end is learned the key that would be set is lit, and a tap on a key sets it. It sets nothing otherwise, and no screen knob plays it |
 | `label` | (optional `text`) | static text |
 | `image` | `source` | an image from the package |
 | `view` | `name` — `fm`, `envelope`, `keymap` or `waveform` | the parameters of a rich view of `oscairn.ui`, drawn as [below](#the-rich-views) |
@@ -397,7 +401,7 @@ the JSON path and the problem, when:
   not `top`, `bottom`, `left`, `right` or `host`, or `levels` has more than three entries or more than
   the file's pages have levels;
 - an element's `element` is not one of `knob`, `slider`, `drawbar`, `switch`, `list`, `stepper`, `button`, `range`,
-  `label`, `image`, `table`, `detail`, `view`, `item-picker`, or `widget` or `selection` in a version 2 file;
+  `keyboard`, `label`, `image`, `table`, `detail`, `view`, `item-picker`, or `widget` or `selection` in a version 2 file;
 - a `widget`'s `source` is not a `.slint` file under its layout folder's `widgets/` of plain names, its `component`
   is not a name, its `api` is not a whole number from 1, it lacks a `place` or a `fallback`, it binds more than 128
   `parameters`, `data` is not a list of names, its `selection` is no selection or table on the page, its `knobs` lacks a
@@ -414,6 +418,8 @@ the JSON path and the problem, when:
 - a `stepper` or a `button` names a parameter that is not a whole-number one, a `button`'s `icon` is not one the
   host draws, or a `range` misses its `high` end, has the same parameter at both ends, or pairs ends of different
   kinds (a key field with a velocity field);
+- a `range`'s `learn` is not `true` or `false`, or is `true` on a range that is not of keys or has no `place`,
+  or a `keyboard` has no `place`;
 - a `view` names a rich view other than `fm`, `envelope`, `keymap` or `waveform`;
 - a `table` lacks `id`, `rows` (a whole number of one or more) or `columns`, two tables or selections of a page share
   an `id`, or a `detail` points to a `from` that is no table or selection on the page;

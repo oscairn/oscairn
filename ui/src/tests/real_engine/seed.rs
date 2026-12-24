@@ -17,7 +17,7 @@ pub enum Seed {
 
 fn plugin(dir: &str, name: &str) -> String {
     let path = std::path::Path::new(dir).join(format!("oscairn-{name}.clap"));
-    assert!(path.is_file(), "{} is not there: OSCAIRN_REAL_PLUGINS must be a folder with the built plugins (basic-synth, delay, transpose)", path.display());
+    assert!(path.is_file(), "{} is not there: OSCAIRN_REAL_PLUGINS must be a folder with the built plugins (basic-synth, test-delay, transpose)", path.display());
     path.to_string_lossy().into_owned()
 }
 
@@ -40,6 +40,8 @@ fn check(e: &mut Direct, plugins: &str) {
     let g = e.graph();
     let (lead, synth) = (id(&g["parts"][0], "id"), g["nodes"].as_array().unwrap().iter().find(|n| n["name"] == "synth").map(|n| id(n, "id")).expect("the first Performance has a synth"));
     e.call("parts.name", json!({"part": lead, "name": "Lead"}));
+    let delay = id(&e.call("graph.add", json!({"path": plugin(plugins, "test-delay"), "name": "delay"})), "node");
+    e.call("parts.insert", json!({"part": lead, "index": 1, "node": delay}));
     let split = id(&e.call("parts.add", json!({"name": "Split"})), "part");
     let low = id(&e.call("graph.add", json!({"path": plugin(plugins, "basic-synth"), "name": "Low Synth"})), "node");
     let high = id(&e.call("graph.add", json!({"path": plugin(plugins, "basic-synth"), "name": "High Synth"})), "node");
@@ -53,7 +55,7 @@ fn check(e: &mut Direct, plugins: &str) {
     e.call("parts.add", json!({"name": "Empty"}));
     let bus_input = json!({"kind": "bus", "port": 0, "zones": [], "devices": [], "maxNotes": 0, "reserve": 0, "priority": 0, "receive": {}});
     let bus = id(&e.call("parts.add", json!({"name": "Bus A", "input": bus_input})), "part");
-    let echo = id(&e.call("graph.add", json!({"path": plugin(plugins, "delay"), "name": "Bus Echo"})), "node");
+    let echo = id(&e.call("graph.add", json!({"path": plugin(plugins, "test-delay"), "name": "Bus Echo"})), "node");
     e.call("parts.insert", json!({"part": bus, "index": 0, "node": echo}));
     e.call("parts.send", json!({"part": lead, "bus": bus, "level": 0.4}));
     e.call("graph.commit", json!({}));

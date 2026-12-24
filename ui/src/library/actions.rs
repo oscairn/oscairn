@@ -216,7 +216,7 @@ impl Screen {
                 self.apps_answer(after, *prompt, choice);
                 Outcome::Stay
             }
-            Some(other @ (NoticeFor::Overwrite(..) | NoticeFor::RemovePlugin(_) | NoticeFor::Uninstall(..))) => {
+            Some(other @ (NoticeFor::Overwrite(..) | NoticeFor::RemovePlugin(_) | NoticeFor::Uninstall(..) | NoticeFor::RemovePart(..))) => {
                 self.library_noticed(other, choice);
                 Outcome::Stay
             }

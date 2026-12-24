@@ -91,7 +91,7 @@ then run from the Oscairn root (replace the two source paths):
 
 ```sh
 python3 core/lv2-host/tests/production/build_mod_mda.py /path/to/mda-lv2 build/production-lv2 --mod-data /path/to/mod-lv2-data
-python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --renderer build/hosts/oscairn-render --sequencer build/plugins/oscairn-step-sequencer.clap
+python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --renderer build/hosts/oscairn-render --sequencer build/test-plugins/oscairn-test-sequencer.clap
 ```
 
 For Debian package coverage, install `zam-plugins guitarix-lv2 x42-plugins` in a

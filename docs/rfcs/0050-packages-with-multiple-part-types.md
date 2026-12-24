@@ -1,7 +1,7 @@
 # RFC 0050: Repository packages with multiple part types
 
 Status: accepted by the owner on 2026-12-06, from the design he approved that day; built as RFC 0049's step 2. The owner answered its
-questions and added part roles the same day ([decided](#decided-by-the-owner-2026-12-06)); not built.
+questions and added part roles the same day ([decided](#decided-by-the-owner-2026-12-06)); being built ([progress](#progress)).
 Tracker: #541.
 Builds on the library archive ([format](../library-archive.md)), packages and signatures
 ([RFC 0006](0006-packages-and-portability.md)), sound assets
@@ -25,11 +25,16 @@ Checked when built and tested; the sections below say how.
       shared asset libraries and their holders, rollback across parts, `packages.json` version 2 and
       its migration (#541)
 - [ ] 4. Downloads: parallel and resumable per blob, chunks, reuse of what the device already has,
-      the download cache, free space (#541)
+      the download cache, free space (#541). Built, with byte progress and `packages.cancel`, in the Rust
+      control layer. The C++ one, the default until RFC 0049's step 4, has all but the parallel fetches and
+      the reuse of chunks and files. Not built: a profile's lower number of fetches at once, and reuse of a
+      pack's small files.
 - [ ] 5. `oscairn-sign`: `package`, the `part` lines in `verify`, and the one-kind commands writing
       version 4 (#541)
 - [ ] 6. Rust: the package reader of #24 reads version 4; the Rust Library app shows parts and the
-      optional parts' checkboxes (#541)
+      optional parts' checkboxes (#541). Built: the reader, and the checkboxes when installing from a file and on
+      a package's page in the Catalog. Not built: what an update downloads part by part, and why an asset
+      library stays.
 - [ ] 7. Repository tooling: `build-index.py`, the index's version 2, ready-made archives from parts (#541)
 - [ ] 8. `oscairn/packages`: the release schema's parts, the import workflow, the rebuild (#541)
 - [ ] 9. Engine release tooling: the organ's voicings as the first assets part, then the other forks (#541)

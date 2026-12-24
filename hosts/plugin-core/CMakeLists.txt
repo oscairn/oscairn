@@ -8,9 +8,9 @@ add_executable(oscairn-plugin-core-test tests/plugin_core.cpp)
 target_include_directories(oscairn-plugin-core-test PRIVATE ${PROJECT_SOURCE_DIR}/core/clap-host/tests) # AllocationGuard.h
 target_link_libraries(oscairn-plugin-core-test PRIVATE oscairn_plugin_core oscairn_control)
 target_compile_options(oscairn-plugin-core-test PRIVATE -Wall -Wextra)
-add_test(NAME plugin-core COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
+add_test(NAME plugin-core COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay>)
 # Every plugin in a worker process, as on the device, through the core's own setting.
-add_test(NAME plugin-core-workers COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:oscairn-plugin-worker>)
+add_test(NAME plugin-core-workers COMMAND oscairn-plugin-core-test $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-core plugin-core-workers PROPERTIES TIMEOUT 120)
 set_tests_properties(plugin-core-workers PROPERTIES ENVIRONMENT "OSCAIRN_PLUGIN_SCAN=$<TARGET_FILE:oscairn-plugin-scan>;OSCAIRN_WORKER_BUDGET_US=50000")
 
@@ -54,8 +54,8 @@ add_dependencies(oscairn_plugin_rust oscairn_plugin_rust_build)
 add_library(oscairn-plugin-core-asset-synth MODULE ../engine/tests/asset_synth.cpp)
 target_link_libraries(oscairn-plugin-core-asset-synth PRIVATE oscairn_clap_headers)
 set_target_properties(oscairn-plugin-core-asset-synth PROPERTIES PREFIX "" SUFFIX ".clap" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-set(run "${plugin_core_test}" $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:oscairn-plugin-core-asset-synth>
-    $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_transpose>)
+set(run "${plugin_core_test}" $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-plugin-core-asset-synth>
+    $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_transpose>)
 add_test(NAME plugin-core-rust COMMAND ${run})
 add_test(NAME plugin-core-workers-rust COMMAND ${run} $<TARGET_FILE:oscairn-plugin-worker>)
 set_tests_properties(plugin-core-rust plugin-core-workers-rust PROPERTIES TIMEOUT 120)

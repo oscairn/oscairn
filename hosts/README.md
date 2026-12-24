@@ -30,9 +30,10 @@ Programs built on the core: a file renderer, a live audio/MIDI engine and a desk
   Its own `Cargo.lock`; the device bundle builds it offline from `oscairn-ui-crates`.
   On Linux without the ALSA sequencer it reads ALSA raw MIDI devices itself (`RawMidi.h`,
   parsed by `MidiStream.h`) into the same path.
-  The startup Performance has two parts: Synth (the keys play the Basic Synth into the
-  Delay) and Sequencer (the step sequencer, also playing that synth). Its nodes are named
-  `sequencer`, `synth` and `delay`, which the panel layouts bind to.
+  The startup Performance has two parts: Synth (the keys play the Basic Synth)
+  and Sequencer (the step sequencer, also playing that synth). Its nodes are named
+  `sequencer` and `synth`, which the panel layouts bind to. The step sequencer is moving to a
+  repository of its own (#441): when its file is not in the plugins folder there is no Sequencer part.
   MIDI notes, polyphonic/channel pressure, sustain (CC64), emergency releases (CC120/123)
   and optional MIDI clock enter here.
   `rust/` is its Rust port (RFC 0049), beside it until step 5 deletes it: the parts, their tests against the C++, and
@@ -470,7 +471,7 @@ Mac is separate from the existing helper/plugin copying step.
 
 The JUCE plugin browser, its theme install and the app's splash screen are gone (#285). The Rust Settings has the
 theme choice and install, Installed packages and Chain's replace; adding plugin folders to scan
-(`plugin-folders.txt` in the Oscairn configuration directory) and the demo graph's synth/delay slot editor are not in the
+(`plugin-folders.txt` in the Oscairn configuration directory) and the demo graph's slot editor are not in the
 Rust UI. Stable identity is `(format, plugin ID)` (CLAP ID or LV2 URI), displayed separately from its
 current installation path. Scanning does not promise that a plugin is compatible with the
 engine or hardware; the loader checks ports and requirements. Plugin code during loading
@@ -498,8 +499,10 @@ and subsequent full-suite runs passed without a code change to that subsystem.
 
 ### Shared native effect demonstration
 
-On a fresh disposable engine session running Basic Synth and native Delay, run
-`python3 hosts/engine/examples/shared-effects.py /path/to/control.sock` from the repo root.
+On a fresh disposable engine session running its startup Performance, run
+`python3 hosts/engine/examples/shared-effects.py /path/to/control.sock --delay build/plugins/oscairn-test-delay.clap`
+from the repo root. It needs the Test Delay, which the tests build: the Oscairn Delay released from oscairn/effects
+has no native effect contexts (0.5.2).
 This configures Saws / short echo and Square / long echo as prepared sounds on buses 1/2,
 with two independent Delay contexts sharing an engine. It prints graph routes, actual
 parameter values and resource telemetry. Open the KICK UI on that socket and select the

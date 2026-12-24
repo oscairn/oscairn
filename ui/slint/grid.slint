@@ -8,6 +8,7 @@
 
 import { Theme, Section, Button, Cursor, EditedMark, Field, FitText, TabPages, TabLabel, TabPlacement, Thumb, SliderBar, SliderStyle, DepthStyle, SectionStyle } from "theme.slint";
 import { Row, ScrollBar } from "part.slint";
+import { StripState } from "strip.slint";
 import { WidgetLayer } from "@oscairn-widgets/slot.slint";
 
 export struct GridTile {
@@ -17,6 +18,7 @@ export struct GridTile {
     h: length,
     kind: int, // 0 slider, 1 knob, 2 buttons, 3 switch, 4 list, 5 range, 6 value, 7 upright slider, 8 drawbar, 9 stepper, 10 button,
               // 11 a widget's focus stop (the widget draws it: the tile is its cursor and its accessible node),
+              // 13 the keyboard with the page's key ranges tinted (`chosen` the key a learned end would take, -1 none),
               // 12 an item picker (the Library's item row: its label and what it plays; `symbol` its mark)
     name: string,
     value: string,
@@ -34,7 +36,7 @@ export struct GridTile {
     part: int, // a range being changed: 0 its low end, 1 its high end
     linked: bool,
     line: bool, // a layout's control on one line (src/grid.rs `LINE`): its name at the left, the control beside it
-    symbol: int, // a button's icon: 0 none, 1 power, 2 edit (src/plugin_layout.rs `ICONS`); an item picker's mark: 1 changed, 2 missing
+    symbol: int, // a button's icon: 0 none, 1 power, 2 edit (src/plugin_layout.rs `ICONS`), 3 learn; an item picker's mark: 1 changed, 2 missing
     accessible: string, // the picker's accurate accessible label; empty uses the Row's generic label
     default: bool, // the value differs from the parameter's reported default (`params.list` `defaultValue`): a marker on a list row (#511)
     ghost: float, // where a physical control waiting to pick the value up sits, 0 to 1 as `norm` (-1: none): a hollow handle (#545)
@@ -134,6 +136,8 @@ export global GridState {
     // The generated editor (no layout file): the tiles are a compact list's rows, each its name and value (#509).
     in property <bool> list-rows;
     callback wheel(int, int); // a wheel over a row: the row and -1 or 1
+    // The keyboard's keys (kind 13): 0 in no key range of the page, 1 in one, 2 in the chosen one.
+    in property <[int]> key-tints;
     in property <[GridCard]> cards;
     in property <[GridHeading]> headings;
     in property <[GridPanel]> panels;
@@ -155,6 +159,10 @@ export global GridState {
     // The tiles' area, set by the screen: what grid.rs lays out for and scrolls within.
     in-out property <length> view-width: 600px;
     in-out property <length> view-height: 400px;
+    // The height for the tiles, their strips of tabs and the message line together, and a docked strip's own: a layout file's
+    // `min` is held against it less the layout's own strips, whatever the page shown now has (#825).
+    in-out property <length> room-height: 400px;
+    in-out property <length> strip-height;
     in-out property <int> list-per-view: 6;
     in-out property <int> list-view: 1000; // the dropdown's view height, in thousandths of a value
     callback grab(int, int); // a tile and its part (a range's end): a drag begins
@@ -437,7 +445,7 @@ component Tile inherits Rectangle {
     // On one line (a layout's row that would not fit as tiles): the name at the left as wide as it needs (at most 45%,
     // 60% beside a switch or a stepper, whose value is short),
     // the control beside it, a slider's or range's value at the right; a button has no name line either way.
-    property <bool> line: data.line && data.kind != 10 && data.kind != 12;
+    property <bool> line: data.line && data.kind != 10 && data.kind != 12 && data.kind != 13;
     property <length> name-w: root.line ? min(name-measure.preferred-width, self.width * (data.kind == 3 || data.kind == 9 ? 0.6 : 0.45)) : 0px;
     property <length> value-w: root.line && (data.kind == 0 || data.kind == 5) ? min(value-measure.preferred-width, self.width * 0.3) + Theme.pad-narrow : 0px;
     property <length> pad: Theme.pad;
@@ -480,7 +488,7 @@ component Tile inherits Rectangle {
     // the value says.
     property <length> beside-w: max(self.width - 2 * root.pad - name-measure.preferred-width - Theme.pad-narrow, min(root.value-room, (self.width - 2 * root.pad) * 0.45));
     // A tile alone is a section; one in a run is drawn by its card.
-    if !data.linked && data.kind != 10 && data.kind != 11 && data.kind != 12: Section {
+    if !data.linked && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13: Section {
         width: parent.width;
         height: parent.height;
     }
@@ -508,7 +516,7 @@ component Tile inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12: Text {
+    if !root.line && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13: Text {
         x: root.pad;
         y: root.name-y;
         width: (data.kind == 2 && !root.says) || data.kind == 3 || data.kind == 4 || data.kind == 9 || root.upright || root.stacked ? parent.width - 2 * root.pad : parent.width - 2 * root.pad - root.beside-w;
@@ -520,7 +528,7 @@ component Tile inherits Rectangle {
         overflow: elide;
     }
     // The value as the plugin writes it (the control says it for lists, switches and buttons).
-    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12) || root.says) && !root.line && !root.upright && !root.stacked: Text {
+    if ((data.kind != 2 && data.kind != 3 && data.kind != 4 && data.kind != 9 && data.kind != 10 && data.kind != 11 && data.kind != 12 && data.kind != 13) || root.says) && !root.line && !root.upright && !root.stacked: Text {
         x: parent.width - root.pad - root.beside-w;
         y: root.name-y;
         width: root.beside-w;
@@ -560,6 +568,7 @@ component Tile inherits Rectangle {
         height: root.control-h;
         norm: data.norm;
         high: data.kind == 5 ? data.high : -1;
+        end: data.editing ? data.part : -1;
         bipolar: data.bipolar;
         lit: root.lit;
         ink: root.ink;
@@ -700,7 +709,7 @@ component Tile inherits Rectangle {
             padding-right: Theme.pad;
             if data.symbol > 0: Image {
                 width: Theme.button * 1.3;
-                source: data.symbol == 1 ? @image-url("../../hosts/standalone/icons/power.svg") : @image-url("../../hosts/standalone/icons/pencil.svg");
+                source: data.symbol == 1 ? @image-url("../../hosts/standalone/icons/power.svg") : data.symbol == 2 ? @image-url("../../hosts/standalone/icons/pencil.svg") : @image-url("../../hosts/standalone/icons/crosshair.svg");
                 image-fit: contain;
                 colorize: button.ink;
             }
@@ -713,6 +722,36 @@ component Tile inherits Rectangle {
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+        }
+    }
+    // The keyboard (a layout file's `keyboard`): the white keys, the black ones over them from the top edge, each a touch of
+    // its own; a key in a range tinted, the key a learned end would take in the positive color.
+    if data.kind == 13: board := Rectangle {
+        background: Theme.border; // seen between the keys, in a light theme too
+        property <length> white: self.width / StripState.whites;
+        clip: true;
+        accessible-role: slider;
+        accessible-label: data.name;
+        accessible-value: data.value;
+        for layer in 2: Rectangle {
+            for k in StripState.keys: Rectangle {
+                if k.black == (layer == 1): Rectangle {
+                    property <int> tint: GridState.key-tints[k.key];
+                    x: k.x * board.white;
+                    y: 0px;
+                    width: max(1px, k.w * board.white - (k.black ? 0px : Theme.hair));
+                    height: board.height * (k.black ? 0.6 : 1);
+                    background: k.black ? Theme.black-key : Theme.white-key;
+                    Rectangle {
+                        background: k.key == data.chosen ? Theme.positive : tint == 2 ? Theme.accent : Theme.accent.with-alpha(0.4);
+                        visible: k.key == data.chosen || tint > 0;
+                        opacity: k.black && k.key != data.chosen ? 0.6 : 1;
+                    }
+                    TouchArea {
+                        clicked => { root.tap(root.index, k.key); }
+                    }
+                }
             }
         }
     }
@@ -740,7 +779,7 @@ component Tile inherits Rectangle {
     }
     // Touch: drag on knobs and sliders (a range takes the nearer end), tap on switches and dropdowns; a stepper's
     // minus and plus take their own taps.
-    if data.kind != 2 && data.kind != 6 && data.kind != 9 && data.kind != 11 && data.kind != 12: TouchArea {
+    if data.kind != 2 && data.kind != 6 && data.kind != 9 && data.kind != 11 && data.kind != 12 && data.kind != 13: TouchArea {
         property <float> start;
         property <int> end;
         property <float> across: (self.mouse-x - root.cx - root.reach) / max(1px, root.cw - 2 * root.reach);
@@ -931,6 +970,13 @@ export component Grid inherits Rectangle {
         GridState.view-height = area-height;
         GridState.resized();
     }
+    property <length> room-height: max(0px, root.height - 2 * Theme.margin);
+    changed room-height => {
+        GridState.room-height = root.room-height;
+        GridState.resized();
+    }
+    property <length> strip-height: tabs.strip-h;
+    changed strip-height => { GridState.strip-height = root.strip-height; }
     property <length> rail: tabs.rail;
     changed rail => { GridState.rail = root.rail; }
     property <float> pages-fit: tabs.pages-fit;
@@ -945,6 +991,8 @@ export component Grid inherits Rectangle {
         GridState.tab-fit = root.tabs-fit;
         GridState.view-width = area-width;
         GridState.view-height = area-height;
+        GridState.room-height = root.room-height;
+        GridState.strip-height = root.strip-height;
     }
 
     // The whole of the screen below the bar: the rails of the side placement run its full height.

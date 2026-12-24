@@ -82,6 +82,9 @@ else
 	say "the engine is not running"
 fi
 rm -f "$state/run/engine.pid" 2>/dev/null
+# The log readers end by themselves once they have kept the last lines: SIGTERM is nothing to them, SIGKILL after 5 s.
+reader=$(named oscairn-log)
+[ -z "$reader" ] || end 50 $reader
 
 saved=$state/run/governors
 if [ -f "$saved" ]; then

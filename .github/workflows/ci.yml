@@ -107,8 +107,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: core/ stays free of JUCE
-        run: tools/check-core-no-juce.sh
+      - name: The build stays free of JUCE
+        run: tools/check-no-juce.sh
 
       - name: Install Ninja (Linux)
         if: runner.os == 'Linux'
@@ -227,7 +227,7 @@ jobs:
       - name: Clippy (core Rust workspace)
         if: runner.os == 'Linux' && matrix.shard == 0
         working-directory: core
-        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -- -D warnings
+        run: cargo +$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' ../CMakeLists.txt) clippy --locked --no-deps --all-targets -p oscairn-layout -p oscairn-package -p oscairn-control -p oscairn-engine-core -p oscairn-clap-host -p oscairn-plugin-core -p oscairn-plugin-clap -p oscairn-hosts-common -p oscairn-render -p oscairn-engine-host -p oscairn-engine-timing -p oscairn-lv2-host -p oscairn-log -- -D warnings
 
       - name: Test
         run: tools/ci-ctest-shard.sh build ${{ matrix.shards }} ${{ matrix.shard }} "" tools/ci-costs/release.txt
@@ -272,7 +272,7 @@ jobs:
         if: matrix.shard == 0
         run: |
           python3 core/lv2-host/tests/production/build_mod_mda.py upstream-mod-mda build/production-lv2 --mod-data upstream-mod-data
-          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --prepared-probe build/core/oscairn-prepared-instances-test --renderer build/hosts/oscairn-render --sequencer build/plugins/oscairn-step-sequencer.clap
+          python3 core/lv2-host/tests/production/run.py build/core/lv2-host/tests/oscairn-lv2-production-probe build/production-results --mod-root build/production-lv2 --prepared-probe build/core/oscairn-prepared-instances-test --renderer build/hosts/oscairn-render --sequencer build/test-plugins/oscairn-test-sequencer.clap
 
       - name: Test production x42 EQ with larger Atom buffers (Linux)
         if: runner.os == 'Linux' && matrix.shard == 0
@@ -378,7 +378,7 @@ jobs:
           build-dir: build-standalone
 
       - name: Configure
-        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_MODULAR=ON -DOSCAIRN_UI=ON
+        run: cmake -S . -B build-standalone -G Ninja -DCMAKE_BUILD_TYPE=Release -DOSCAIRN_STANDALONE=ON -DOSCAIRN_UI=ON
       - name: Build
         run: cmake --build build-standalone
 
@@ -743,7 +743,18 @@ jobs:
       - name: Test
         # engine-midi and engine-midi-rust open ports through the ALSA sequencer, which a hosted runner lacks (no snd-seq
         # module for its kernel); they run on macOS (CoreMIDI) and on the device.
-        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|audio-rust$|plugin-clap)' -E '^engine-midi(-rust)?$'
+        run: ctest --test-dir build --output-on-failure -j3 -R '^(engine-|control-replay|plugin-clap)' -E '^engine-midi(-rust)?$'
+      - name: Trust a test authority
+        # With it, the next step checks that a good certificate is accepted, and one expired or for another name refused (RFC 0039).
+        run: |
+          ca="$RUNNER_TEMP/test-ca" && mkdir "$ca"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Oscairn test authority' -addext basicConstraints=critical,CA:TRUE \
+            -addext keyUsage=critical,keyCertSign -keyout "$ca/ca.key" -out "$ca/ca.pem"
+          sudo cp "$ca/ca.pem" /usr/local/share/ca-certificates/oscairn-test.crt && sudo update-ca-certificates
+          echo "OSCAIRN_TEST_CA=$ca" >> "$GITHUB_ENV"
+      - name: Test fetching over HTTPS
+        # No other job builds hosts/audio on Linux with its tests: the web transports, C++ and Rust.
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(control-repository-web|audio-rust)$'
       - name: ThreadSanitizer (the Rust engine core and control layer)
         # RFC 0049 step 5: what the C++ thread-sanitizer shards hold the C++ to, for the Rust that replaces it.
         if: matrix.control == 'rust'

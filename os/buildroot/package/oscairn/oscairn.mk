@@ -9,12 +9,14 @@ OSCAIRN_VERSION = local
 OSCAIRN_SITE = $(BR2_EXTERNAL_OSCAIRN_PATH)/../..
 OSCAIRN_SITE_METHOD = local
 OSCAIRN_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = --exclude '/build*' --exclude '/demo'
-OSCAIRN_LICENSE = AGPL-3.0-or-later, MIT (CLAP), MIT (oscairn-clap headers), MIT (miniz), BSD-2-Clause or CC0-1.0 (Monocypher), \
-	Unlicense (json.h), MIT (samplepack, in the oscairn-samplepack package's licenses), \
-	the Rust UI's, audio devices' and core workspace's crates (in the oscairn-ui-crates package's licenses)
-OSCAIRN_LICENSE_FILES = LICENSE core/clap-host/third_party/clap/LICENSE core/clap-ext/LICENSE \
-	core/control/third_party/miniz/LICENSE core/control/third_party/monocypher/LICENCE.md \
-	core/control/third_party/sheredom/json.h
+# No apostrophe here: legal-info writes these to its manifest through a single-quoted shell string. json.h and SQLite
+# are in the public domain and have no license file to show.
+OSCAIRN_LICENSE = AGPL-3.0-or-later, MIT (CLAP), MIT (oscairn-clap headers), MIT or Apache-2.0 (clap-sys), MIT (miniz), \
+	BSD-2-Clause or CC0-1.0 (Monocypher), Unlicense (json.h), Public Domain (SQLite), \
+	MIT (samplepack: see oscairn-samplepack), the Rust crates of crates.io (see oscairn-ui-crates)
+OSCAIRN_LICENSE_FILES = LICENSE CREDITS.md core/clap-host/third_party/clap/LICENSE core/clap-ext/LICENSE \
+	core/clap-host/rust/vendor/clap-sys-0.5.0/LICENSE-MIT \
+	core/control/third_party/miniz/LICENSE core/control/third_party/monocypher/LICENCE.md
 OSCAIRN_DEPENDENCIES = host-pkgconf oscairn-samplepack oscairn-ui-crates
 # The crates.io crates every cargo build here takes, offline: the Rust UI's, the audio devices' and the core workspace's
 # (core/Cargo.lock: the package reader's, which cargo resolves for the engine core too), from the oscairn-ui-crates package.
@@ -85,13 +87,29 @@ endif
 # libxkbcommon, libwayland-client and fontconfig. Installed as /usr/bin/oscairn-ui, with the device's
 # Wayland compositor (ui/compositor) as /usr/bin/oscairn-compositor.
 ifeq ($(BR2_PACKAGE_OSCAIRN_UI),y)
+OSCAIRN_LICENSE += , GPL-3.0 (Slint and its vendored KMS backend), ISC (Lucide icons)
+OSCAIRN_LICENSE_FILES += ui/vendor/i-slint-backend-linuxkms-1.18.1/LICENSES/GPL-3.0-only.txt hosts/standalone/icons/LICENSE
 OSCAIRN_DEPENDENCIES += udev libinput libxkbcommon wayland fontconfig
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=ON
 # Widgets a plugin ships in its layout files (RFC 0051), drawn on the device too (+5.7 MB, the owner's gate).
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI_WIDGETS=ON
+# The log reader (RFC 0038), a mode of the same program: a name of its own, so what counts or ends the UI by name does not
+# take it for one.
+define OSCAIRN_INSTALL_LOG_READER
+	ln -sf oscairn-ui $(TARGET_DIR)/usr/bin/oscairn-log
+endef
+OSCAIRN_POST_INSTALL_TARGET_HOOKS += OSCAIRN_INSTALL_LOG_READER
 else
 OSCAIRN_CONF_OPTS += -DOSCAIRN_UI=OFF
 endif
+
+# The repository snapshot os/scripts/container-build.sh put here, if there is one, where the engine looks: beside
+# the programs (hosts/audio/PreinstalledFolder.h). Replaced whole, so none of an earlier build's is left.
+define OSCAIRN_INSTALL_PREINSTALLED
+	rm -rf $(TARGET_DIR)/usr/bin/Preinstalled
+	[ ! -d $(@D)/os/Preinstalled ] || cp -R $(@D)/os/Preinstalled $(TARGET_DIR)/usr/bin/Preinstalled
+endef
+OSCAIRN_POST_INSTALL_TARGET_HOOKS += OSCAIRN_INSTALL_PREINSTALLED
 
 # The kernel follows the options (RFC 0035). REALTIME_KERNEL makes it real-time (step 2; nothing
 # in Oscairn changes with it). A board's kernel config lists all of its hardware; an option that

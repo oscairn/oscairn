@@ -588,7 +588,7 @@ impl Screen {
 
 /// Where the folder chooser for an export starts: where a drive is mounted if the system has such a folder, else the
 /// user's own.
-fn start_dir() -> std::path::PathBuf {
+pub fn start_dir() -> std::path::PathBuf {
     ["/media", "/run/media", "/Volumes"].iter().map(std::path::PathBuf::from).find(|p| p.is_dir()).unwrap_or_else(|| files::start_dir(false))
 }
 

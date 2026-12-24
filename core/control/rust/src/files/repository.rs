@@ -24,7 +24,7 @@ fn bad(why: &str) -> String {
     format!("not a usable repository: {why}")
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -94,12 +94,17 @@ fn member<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a Value> {
 }
 
 /// Where a repository's files come from: a folder (a disk, a USB drive or a share), or the web.
-pub trait Source {
+pub trait Source: Sync {
     /// A small file whole, refused past `max_bytes`.
     fn read(&mut self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String>;
     /// A blob of `size` bytes and this SHA-256 into the file `to`, resuming what an interrupted fetch left there; one
-    /// that does not verify is refused and removed.
-    fn fetch(&mut self, sha256: &str, size: u64, to: &Path) -> Result<(), String>;
+    /// that does not verify is refused and removed. `here` is told how many of its bytes are in `to` as they arrive
+    /// (fewer again when a place starts it over).
+    fn fetch(&self, sha256: &str, size: u64, to: &Path, here: &mut dyn FnMut(u64)) -> Result<(), String>;
+    /// How many blobs to fetch at once: one from a drive, where seeking costs more than it gains (RFC 0050).
+    fn at_once(&self) -> usize {
+        1
+    }
     /// The file itself, where it can be read in place (a folder): no copy is made first. Empty elsewhere.
     fn local(&self, _path: &str) -> Result<PathBuf, String> {
         Ok(PathBuf::new())
@@ -122,7 +127,7 @@ impl Source for Folder {
         }
         std::fs::read(&file).ok().filter(|b| b.len() as u64 == size).ok_or_else(|| bad(&format!("{path} cannot be read")))
     }
-    fn fetch(&mut self, sha256: &str, size: u64, to: &Path) -> Result<(), String> {
+    fn fetch(&self, sha256: &str, size: u64, to: &Path, here: &mut dyn FnMut(u64)) -> Result<(), String> {
         let file = self.local(&blob_path(sha256))?;
         if std::fs::metadata(&file).map(|m| m.len()).ok() != Some(size) {
             return Err(bad(&format!("the package file is not on this drive, or not the size the index gives: {}", blob_path(sha256))));
@@ -132,6 +137,7 @@ impl Source for Folder {
             let _ = std::fs::remove_file(to);
             return Err(bad(&format!("the package file is not the one the index names: {}", blob_path(sha256))));
         }
+        here(size);
         Ok(())
     }
     fn local(&self, path: &str) -> Result<PathBuf, String> {
@@ -231,7 +237,7 @@ impl Source for Web {
         }
         Err(bad(&format!("cannot fetch {path}: {why}")))
     }
-    fn fetch(&mut self, sha256: &str, size: u64, to: &Path) -> Result<(), String> {
+    fn fetch(&self, sha256: &str, size: u64, to: &Path, here: &mut dyn FnMut(u64)) -> Result<(), String> {
         let tail = format!("{}/{sha256}", sha256.get(..2).unwrap_or(sha256));
         let mut from: Vec<String> = self.mirrors.iter().map(|m| format!("{m}blobs/{tail}")).collect();
         if web_address(&self.blob_base) {
@@ -240,7 +246,7 @@ impl Source for Web {
         from.push(format!("{}blobs/{tail}", self.base));
         let mut why = String::new();
         for url in from {
-            match self.fetch_from(&url, sha256, size, to) {
+            match self.fetch_from(&url, sha256, size, to, here) {
                 Ok(true) => return Ok(()),
                 Ok(false) => {}
                 Err(e) => because(&mut why, &e),
@@ -250,6 +256,9 @@ impl Source for Web {
             }
         }
         Err(bad(&format!("cannot fetch the package file {sha256}: {why}")))
+    }
+    fn at_once(&self) -> usize {
+        4
     }
     fn places(&mut self, mirrors: &[String], blob_base: &str) {
         for m in mirrors.iter().filter(|m| web_address(m)) {
@@ -261,7 +270,7 @@ impl Source for Web {
 
 impl Web {
     /// One place's try: Ok(true) when the file is whole and verifies, Err with the reason otherwise.
-    fn fetch_from(&self, url: &str, sha256: &str, size: u64, to: &Path) -> Result<bool, String> {
+    fn fetch_from(&self, url: &str, sha256: &str, size: u64, to: &Path, here: &mut dyn FnMut(u64)) -> Result<bool, String> {
         use std::io::Write;
         // Resumed from what is there already: the hash says whether the whole is right.
         let mut have = std::fs::metadata(to).map(|m| m.len()).unwrap_or(0);
@@ -269,6 +278,7 @@ impl Web {
             let _ = std::fs::remove_file(to);
             have = 0;
         }
+        here(have);
         let mut out = std::fs::OpenOptions::new().create(true).append(true).open(to).ok();
         let status = if have == size {
             206
@@ -288,6 +298,7 @@ impl Web {
                     return false;
                 }
                 have += data.len() as u64;
+                here(have);
                 out.as_mut().is_some_and(|f| f.write_all(data).is_ok())
             });
             match got {
@@ -307,6 +318,7 @@ impl Web {
             return Ok(true);
         }
         let _ = std::fs::remove_file(to); // a mirror's bad copy: refused, and the next one tried
+        here(0);
         Err(format!("{url} served a file that is not the one the index names"))
     }
 }
@@ -407,6 +419,22 @@ pub fn revocations(json: &[u8]) -> Result<Revocations, String> {
             Ok(())
         })?,
     })
+}
+
+/// The revocation lists kept in a folder (<repository>.revocations.json, beside the kept index); one that no longer
+/// reads is left out until the next listing keeps it again.
+pub fn kept_revocations(folder: &Path) -> Vec<Revocations> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().map_while(Result::ok) {
+        let file = entry.path();
+        if !entry.file_name().to_string_lossy().ends_with(".revocations.json") || !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 4 << 20) {
+            continue;
+        }
+        if let Ok(r) = revocations(&std::fs::read(&file).unwrap_or_default()) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 /// A piece of a release (RFC 0031, "Pieces: the format").
@@ -736,7 +764,7 @@ pub struct Seen {
 /// the root keys this device trusts for repositories and `revoked` the keys it has revoked. With a `cache` folder, the
 /// index last read from this repository is kept there: used again while the root's serial is the same, and brought up
 /// to date by the delta the root names from its serial, else fetched whole. `expected`, when not empty, holds the only
-/// root keys this source may have.
+/// root keys this source may have. An index key revoked by a list kept in `cache` from this root key is refused too.
 pub fn open(source: &mut dyn Source, trusted: &[String], revoked: &[String], seen: &mut Seen, cache: Option<&Path>, expected: &[String]) -> Result<Index, String> {
     let root_bytes = source.read("repository.json", MAX_ROOT)?;
     let root = parse(&root_bytes, "repository.json")?;
@@ -773,6 +801,13 @@ pub fn open(source: &mut dyn Source, trusted: &[String], revoked: &[String], see
     for key in [&index.root_key, &index.index_key] {
         if revoked.contains(key) {
             return Err(bad(&format!("it is signed by a revoked key ({})", key_id(key))));
+        }
+    }
+    // An index key a list this device kept revokes stays revoked: whoever stole it could sign a newer root whose own list
+    // leaves it out. Every list from this root key counts, as such a root could claim another repository ID.
+    for list in cache.map(|c| kept_revocations(&c.join(&index.root_key))).unwrap_or_default() {
+        if let Some(k) = list.keys.iter().find(|k| k.key == index.index_key) {
+            return Err(bad(&format!("its index key {} was revoked by this repository ({}); nothing from it was used", key_id(&k.key), k.reason)));
         }
     }
     if !verify(&delegation, &index_message(format!("{}\n", index.index_key).as_bytes())) {
@@ -1115,12 +1150,12 @@ mod tests {
             Ok(206)
         })));
         let sha = "84d89877f0d4041efb6bf91a16f0248f2fd573e6af05c19f96bedb9f882f7882";
-        let lost = web("https://up/", None).unwrap().fetch(sha, 10, &to).unwrap_err();
+        let lost = web("https://up/", None).unwrap().fetch(sha, 10, &to, &mut |_| {}).unwrap_err();
         assert!(lost.contains("cut short; installing again resumes it") && !lost.contains("cannot reach"), "{lost}");
         assert_eq!(std::fs::read(&to).unwrap(), b"0123");
-        let down = web("https://down/", None).unwrap().fetch(sha, 10, &to).unwrap_err();
+        let down = web("https://down/", None).unwrap().fetch(sha, 10, &to, &mut |_| {}).unwrap_err();
         assert!(down.contains("cannot reach https://down/"), "{down}");
-        web("https://up/", None).unwrap().fetch(sha, 10, &to).unwrap();
+        web("https://up/", None).unwrap().fetch(sha, 10, &to, &mut |_| {}).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"0123456789");
         set_transport(None);
         std::fs::remove_file(&to).unwrap();

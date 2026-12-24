@@ -16,7 +16,8 @@ refused and reported while the rest still install; a second start does nothing; 
 removed is not installed again by the next release, and a failed one is tried again; a newer
 version the user has installed is kept; a copy of a repository the device ships is recorded as
 that repository; a snapshot older than the repository the device has seen is refused; a snapshot
-whose root key is not a shipped repository's is refused.
+whose root key is not a shipped repository's is refused; and a later snapshot holding the signed
+root, index and revocation list alone, as a system image does, withdraws what the list names.
 """
 import gzip
 import hashlib
@@ -124,9 +125,9 @@ with tempfile.TemporaryDirectory(prefix='oscairn-preinstall-') as temporary:
         'format': 'oscairn.repository-publisher', 'version': 1, 'id': 'org.kick', 'name': 'KICK', 'key': keys['publisher'][1],
         'verification': 'https://kick.example/.well-known/oscairn-publisher.json'}))
 
-    def published(name, serial):
+    def published(name, serial, *extra):
         out = temp / name
-        built = subprocess.run([sys.executable, '-I', builder, '--repo', repo, '--oscairn-sign', tool, '--cache', temp / 'cache', '--out', out, '--serial', str(serial)],
+        built = subprocess.run([sys.executable, '-I', builder, '--repo', repo, '--oscairn-sign', tool, '--cache', temp / 'cache', '--out', out, '--serial', str(serial), *extra],
                                capture_output=True, text=True, timeout=300)
         assert built.returncode == 0, built.stderr
         run(tool, 'file', temp / 'index.key', out / 'repository.json', out / 'repository.sig')
@@ -168,7 +169,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-preinstall-') as temporary:
     class Server:
         """SERVER on a data folder, the snapshot given when `preinstalled`, with the test repository
         shipped by the device (as the official one is by every device) unless not `shipped`."""
-        def __init__(self, home, preinstalled=True, shipped=True):
+        def __init__(self, home, preinstalled=True, shipped=True, snapshot=snapshot):
             command = [server, plugin, '--stdio'] if plugin else [server]
             given = [snapshot] + (['https://packages.example.org', keys['root'][1]] if shipped else []) if preinstalled else []
             self.p = subprocess.Popen([str(c) for c in command + given], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -322,6 +323,50 @@ with tempfile.TemporaryDirectory(prefix='oscairn-preinstall-') as temporary:
         check(result['state'] == 'done' and keys['root'][0] in result['error'] and '6a2dd1acf4d4e23c' in result['error'] and result['packages'] == [] and
               s.rpc('packages.installed')['packages'] == [], 'a snapshot whose root key is not a shipped repository\'s is refused, naming both keys: ' + result['error'])
         s.close()
+
+        # The step 4 gate from a system image, offline: a newer release's image carries the repository's signed root,
+        # index and revocation list and no packages. What it withdraws is reported where installed, and kept, and is
+        # neither offered nor installed; nothing is fetched (checked below).
+        home = temp / 'revoking'
+        trusting(home).close()
+        s = Server(home)
+        s.settled()
+        s.close()
+        (temp / 'none.txt').write_text('')
+        for serial, revoked, what in ((7, {'versions': [{'id': 'org.kick.synth', 'version': '1.0.0', 'reason': 'a test', 'date': '2026-11-11'}]}, {'org.kick.synth'}),
+                                      (8, {'keys': [{'key': keys['publisher'][1], 'reason': 'a test', 'date': '2026-11-11'}]}, {'org.kick.synth', 'org.kick.analog', 'org.kick.factory'})):
+            (repo / 'revoked.json').write_text(json.dumps({'format': 'oscairn.repository-revocations', 'version': 1, 'keys': [], 'versions': [], 'builds': [], **revoked}))
+            image = temp / f'Image{serial}'
+            made = subprocess.run([sys.executable, '-I', builder.parents[3] / 'preinstall-fetch.py', '--oscairn-sign', tool, '--out', image, '--platform', here, '--list', temp / 'none.txt',
+                                   '--repository', published(f'revoking{serial}', serial, '--previous', repo).as_uri(), '--root-key', keys['root'][1]], capture_output=True, text=True, timeout=300)
+            check(made.returncode == 0 and not (image / 'blobs').exists(), 'preinstall-fetch.py with nothing listed takes the root, index and revocation list alone: ' + made.stderr[-600:])
+            r = record(home)
+            r['releases'] = [f'0.0.0-before-{serial}']
+            (home / 'preinstalled.json').write_text(json.dumps(r))
+            s = Server(home, snapshot=image)
+            result, _ = s.settled()
+            packages = {p['id']: p['withdrawn'] for p in s.rpc('packages.installed')['packages']}
+            check(result['error'] == '' and set(packages) == {'org.kick.synth', 'org.kick.analog', 'org.kick.factory'} and {i for i, w in packages.items() if w} == what and
+                  all(w['reason'] == 'a test' for w in packages.values() if w) and len(s.rpc('plugins.list')['plugins']) == 2,
+                  f'an image\'s list reports what it withdraws where installed, and keeps it: {result["error"]} {json.dumps(packages)}')
+
+            def job(method, params):
+                number = s.rpc(method, params)['job']
+                for _ in range(600):
+                    state = s.rpc('packages.job', {'job': number})
+                    if state['state'] != 'running':
+                        return state
+                    time.sleep(0.05)
+                raise TimeoutError(method)
+            address = hashlib.sha256(b'https://packages.example.org').hexdigest()
+            check(json.loads((home / 'Repositories' / keys['root'][1] / f'{address}.mirrors.json').read_text()) == [base + 'mirror/'],
+                  'and tells a device that never reached the repository its mirrors')
+            offered = job('packages.list', {'source': str(image)})
+            listed = {p['id'] for p in offered['packages'] for v in p['versions'] if v['version'] == '1.0.0' and v['withdrawn']}
+            refused = job('packages.install', {'source': str(image), 'id': 'org.kick.synth', 'version': '1.0.0'})
+            check(offered['state'] == 'done' and what <= listed and refused['state'] == 'failed' and 'org.kick.synth 1.0.0 was withdrawn by' in refused['error'],
+                  'and neither offers nor installs it: ' + offered['error'] + ' ' + refused['error'])
+            s.close()
 
         check(requests == [], 'nothing reaches the network: ' + json.dumps(requests))
     finally:

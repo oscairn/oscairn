@@ -81,6 +81,16 @@ impl ModelsFor {
     }
 }
 
+impl Held {
+    /// An optional part (RFC 0050): its item count and size for its kind, on until the user says otherwise.
+    pub fn part(q: &Value) -> Held {
+        let items = q["items"].as_u64().unwrap_or_default();
+        let size = super::files::size_text(q["installed"].as_u64().unwrap_or_default());
+        let what = format!("{items} {}, {size}", if items == 1 { "item" } else { "items" });
+        Held { kind: what, id: q["id"].as_str().unwrap_or_default().into(), name: q["name"].as_str().unwrap_or_default().into(), ticked: true }
+    }
+}
+
 /// An archive's contents and the choices made so far.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Install {
@@ -121,12 +131,7 @@ impl Install {
             .into_iter()
             .flatten()
             .filter(|q| q["role"] == "optional" && q["here"] != false)
-            .map(|q| {
-                let items = q["items"].as_u64().unwrap_or_default();
-                let size = super::files::size_text(q["installed"].as_u64().unwrap_or_default());
-                let what = format!("{items} {}, {size}", if items == 1 { "item" } else { "items" });
-                Held { kind: what, id: q["id"].as_str().unwrap_or_default().into(), name: q["name"].as_str().unwrap_or_default().into(), ticked: true }
-            })
+            .map(Held::part)
             .collect();
         Install {
             file,

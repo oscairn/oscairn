@@ -170,7 +170,8 @@ room's temperature if the board throttles.
 
 ## What to report
 
-The session logs to `/var/log/oscairn-engine.log` and `/var/log/oscairn-ui.log` (the Rust UI).
+The session logs to `/var/log/oscairn-engine.log` and `/var/log/oscairn-ui.log` (the Rust UI),
+in RAM; `Logs/system.log` in the data folder keeps the warnings and errors across a power cut.
 Useful to know: whether the UI reaches Home, the audio block size it reports, whether touch
 reaches the app, whether the demo plays without dropouts, and the `budget.estimate` the
 [control API](control-protocol.md) gives for the open Performance.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include "../../../plugins/step-sequencer/Parameters.h"
+#include "test_sequencer.h"
 #include "oscairn/transport.h"
 #include "../../clap-host/tests/AllocationGuard.h"
 #include <kick_clap/Discovery.h>

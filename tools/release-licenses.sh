@@ -1,7 +1,7 @@
 # Sourced by tools/release-macos.sh and tools/release-linux.sh, from the repository's root:
 # copy_licenses DIR DEPS puts Oscairn's license and the notices of what is built into the
 # app (CREDITS.md says what and where) in DIR; DEPS is the build's _deps folder, where the
-# fetched sources are (samplepack, JUCE for the Modular instrument, and what carries the DAW plugin's formats).
+# fetched sources are (samplepack, and what carries the DAW plugin's formats).
 copy_licenses() {
 	licenses=$1 deps=$2
 	cp LICENSE "$licenses/Oscairn-AGPL-3.0.txt"
@@ -13,14 +13,6 @@ copy_licenses() {
 	cp hosts/standalone/icons/LICENSE "$licenses/Lucide-ISC.txt"
 	cp hosts/common/themes/oscairn-dark/fonts/OFL.txt "$licenses/Inter-OFL-1.1.txt"
 	cp "$deps/samplepack-src/LICENSE" "$licenses/samplepack-MIT.txt"
-	# The Modular instrument's JUCE (the modules it links: core, audio basics, data structures), and what juce_core carries of others.
-	juce=$deps/juce-src
-	if [ -d "$juce" ]; then
-		cp "$juce/LICENSE.md" "$licenses/JUCE.md"
-		cp "$juce/JUCE.spdx.json" "$licenses/JUCE.spdx.json"
-		mkdir "$licenses/JUCE"
-		cp "$juce/modules/juce_core/zip/zlib/LICENSE" "$licenses/JUCE/zlib.txt"
-	fi
 	# The DAW plugin's VST3 and, on macOS, AU (OSCAIRN_DAW_FORMATS).
 	if [ -d "$deps/clap_wrapper-src" ]; then
 		cp "$deps/clap_wrapper-src/LICENSE" "$licenses/clap-wrapper-MIT.txt"

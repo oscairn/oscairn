@@ -1830,7 +1830,10 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `mirrors` in turn, then its `blobBase`, then the address itself, each checked by its SHA-256,
   the next tried when one does not verify, and a download cut short is resumed by the next
   install with a range request. A server error (5xx) is asked again once, a second later; when
-  every place fails, the error names each one and its reason. On macOS this is the system's HTTPS, in a session that keeps
+  every place fails, the error names each one and its reason. When a known repository's own address fails, its root and
+  index are read from each mirror its last root named in turn (at most eight), under the same root key
+  and serial rules, and the job goes on as if from the address; when all fail, the error is the address's, then
+  "; its mirror <address>: <error>" for each. On macOS this is the system's HTTPS, in a session that keeps
   no cache, cookies or HSTS store on disk; on Linux, libcurl, which
   verify certificates against the system's CA bundle (`https://` and `http://`). A `source` that is a known repository's address (`packages.repositories`,
   enabled or not) is read only with the root key recorded for it: a root with any other key, even
@@ -1847,7 +1850,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   serials of its own and does not touch these. The revocation list the root names
   ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-revocation-list)) is checked by
   its SHA-256 and size and read with it; one missing or malformed fails the job for that repository,
-  and one revoking the root's own root or index key refuses the root. It is kept beside the index
+  and one revoking the root's own root or index key refuses the root, as does an index key that a list
+  kept from the same root key revoked ("its index key <key ID> was revoked by this repository (<reason>)"). It is kept beside the index
   once the serial is taken. An install takes `version`, or the newest `stable` version that is neither yanked nor withdrawn and
   that this device can install; one needing a newer Oscairn than this one (`requires.oscairn`)
   or bringing plugin code with no build for this device is refused, and so is a withdrawn one, even
@@ -1867,9 +1871,11 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   over it, which nothing does on its own. That is refused while the open Performance plays the
   build, as `plugins.remove` is. One job runs at a time; another is refused with reason `busy`.
 - `packages.job` takes `{job}` and returns `{job,state,error,reason,repository,name,claimedName,rootKey,serial,
-  packages,package,version,installed}`. `state` is `running`, `done` or `failed`, `error`
-  saying why; `reason` is `unknown-source` or `permissions` when `state` is `failed` for its code,
-  empty otherwise. `rootKey` is the repository's root key once read. `name` is this device's name for
+  packages,package,version,installed}`, and `progress` while an install runs. `state` is `running`, `done` or `failed`, `error`
+  saying why; `reason` is `unknown-source` or `permissions` when `state` is `failed` for its code, `canceled` when
+  `packages.cancel` ended it, empty otherwise. `progress` is `{downloaded,total}` in bytes: those of the blobs here so far
+  (a resumed blob's earlier bytes counted) and of all to download as far as known yet. `total` is 0 until the first
+  listings are read and grows as they, and each package it needs, name more; both stay 0 for a version 3 release. `rootKey` is the repository's root key once read. `name` is this device's name for
   the repository read, as `packages.repositories` gives it: the one at `source`'s address, or for
   a folder the one with the verified root key; empty when the device knows none. Show a
   repository by `name` alone. `claimedName` is the name its root gives itself, once its
@@ -1901,6 +1907,10 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   `publisherKey` is the key's ID only, as the index carries no public keys; the public key is
   in the package's signatures, which a listing does not fetch. An install unpacks off the
   control thread; asking about it once it has unpacked moves it into place.
+- `packages.cancel` (`{job}`) stops an install (`packages.install`, `packages.addPart`) the user canceled and returns
+  `{accepted:true}`: nothing is installed, what it staged and downloaded is removed, and `packages.job` then says `failed`
+  with reason `canceled`. A job that ended already is left as it ended, and so is a listing; one the device does not know
+  is `-32602`.
 - `packages.installed` (`{}`) returns `{packages}`: the packages installed on this device
   ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#several-repositories)), each
   `{id,version,kind,repository,sha256,signers,otherBuild,withdrawn,dependency,name}`: `name` is what to show (a
@@ -1916,8 +1926,8 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   is true when the install kept a different build of its plugins already here, so what is
   installed is not that archive's; its `sha256` and `signers` are then empty. `withdrawn` is `null`,
   or `{repository,reason,date}` when the revocation list last read from the repository it came
-  from withdraws its version or revokes a key in `signers`, or the official repository's revokes
-  such a key: a client tells the user ("<name> <version> was withdrawn by <repository>: <reason>")
+  from withdraws its version or revokes a key in `signers` or a plugin build of it that is here, or the official
+  repository's revokes such a key or build: a client tells the user ("<name> <version> was withdrawn by <repository>: <reason>")
   and offers to remove or replace it. Nothing removes or disables it. `dependency` is true for an
   asset library installed only because a package needed it, not by hand ([RFC
   0009](rfcs/0009-sound-assets-and-dependencies.md)). Each install records its package in `packages.json` in the data folder: from a
@@ -1972,8 +1982,12 @@ or a plugin package (`kind` `plugin`: plugin builds and no items).
   refused. From a repository (index version 2) the job fetches the manifest and its signature first, then
   the listings of the parts this device needs, then, once there is room for what is left and what it
   installs, only the blobs it lacks into `.download/` in the data folder, each checked as it arrives and
-  resumed by the next attempt; parts this device has are not fetched, and the cache is cleared once the
-  install succeeds. Each part's listing is kept in `Parts/<sha256>.json`. A plugin's asset libraries
+  resumed by the next attempt; parts this device has are not fetched. The cache holds one package's
+  downloads: it is cleared once the install succeeds or is canceled, before another package's install, when the
+  reader refuses what is in it (but not for want of room), and when nothing was added to it for 7 days (checked when the library is read and as an install starts). The Rust
+  control layer fetches up to 4 blobs at once from the web (one from a folder), and copies a file or a chunk this device
+  has, in the asset store or in an installed part by its kept listing, instead of fetching it, checked by its hash; the
+  C++ one fetches one at a time and reuses only whole parts. Each part's listing is kept in `Parts/<sha256>.json`. A plugin's asset libraries
   that the package does not carry come from the newest stable release of a package in the same
   repository carrying them. `packages.list`'s versions gain `parts` (the assets and library parts, with
   `size`, without names or platforms; absent for a version 3 release). `packages.installed` lists such a

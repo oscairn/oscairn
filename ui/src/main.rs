@@ -2,6 +2,7 @@
 //! Oscairn's UI in Rust (docs/rust-ui.md):
 //!   oscairn-ui [--profile ID|FILE] [--socket PATH] [--plugins DIR] [--play] [--single-window] [the engine's audio options]
 //!   oscairn-ui --version
+//!   oscairn-ui --log SOURCE   (the log reader, logs.rs)
 //!   oscairn-ui --check-widgets LAYOUT   (RFC 0051: the widget check oscairn-plugin-check runs, a widgets build only)
 //! The profile: a built-in's id or a file (else OSCAIRN_PROFILE; else this computer's). The
 //! engine's control socket: PATH, else /run/oscairn/engine.sock (a device's engine-only start).
@@ -34,6 +35,7 @@ mod keystrip;
 mod knobs;
 mod lamps;
 mod library;
+mod logs;
 mod menu;
 mod mixer;
 mod nav;
@@ -62,12 +64,15 @@ mod settings_app;
 mod settings_apps;
 mod settings_audio;
 mod settings_controllers;
+mod settings_diagnostics;
 mod settings_keys;
+mod settings_licenses;
 mod settings_available;
 mod settings_installed;
 mod settings_look;
 mod settings_repos;
 mod shell;
+mod support;
 mod theme;
 mod windows;
 mod topbar;
@@ -83,16 +88,20 @@ use profile::Profile;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(source) = arg("--log") {
+        logs::read(&source, arg, args.iter().any(|a| a == "--echo"));
+        return Ok(());
+    }
     // The wall clock in milliseconds, for a device run to lay beside the keeper's timing lines
     // (the backend prints "shell first frame" the same way, vendor/README.md).
     eprintln!("oscairn-timing: shell started ms={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()));
     // The device's compositor, when it started this program.
     #[cfg(unix)]
     let compositor = compositor::inherited();
-    let args: Vec<String> = std::env::args().collect();
-    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--version") {
-        println!("Oscairn {}", option_env!("OSCAIRN_RELEASE").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")));
+        println!("Oscairn {}", logs::RELEASE);
         return Ok(());
     }
     // RFC 0051's widget check (#625), which oscairn-plugin-check runs in a child process: one line a finding.
@@ -209,6 +218,7 @@ fn main() -> Result<(), slint::PlatformError> {
             socket
         }
     };
+    logs::beside(&socket);
     if !args.iter().any(|a| a == "--single-window") {
         windows::set_up(socket.clone(), &profile, &ui);
     }

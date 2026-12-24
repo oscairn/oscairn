@@ -58,13 +58,13 @@ jobs:
             echo "::error::The published tag is not an ancestor of this commit: an older commit is not published over a newer one."
             exit 1
           fi
-          git ls-tree -r -z refs/tags/published -- packages publishers |
+          git ls-tree -r -z refs/tags/published -- packages publishers revoked.json repository-config.json |
             while IFS= read -r -d '' entry; do
               read -r mode type object <<< "${entry%%$'\t'*}"
               path=${entry#*$'\t'}
               case "/$path/" in */../*) continue ;; esac
               [ "$type" = blob ] || continue
-              mkdir -p ".previous/${path%/*}"
+              mkdir -p "$(dirname ".previous/$path")"
               git cat-file blob "$object" > ".previous/$path"
             done
 
@@ -140,6 +140,21 @@ jobs:
             gh release upload "$tag" "$RUNNER_TEMP/cache/$sha"
           done < site/blobs.txt
           rm site/blobs.txt
+
+      - name: Remove the files of what was withdrawn
+        # The takedown policy (POLICY.md): the blobs only a withdrawn version, a revoked key's
+        # package or a revoked build has. Only what the builder names is removed, never what it
+        # does not know.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while read -r sha; do
+            tag="blobs-${sha:0:2}"
+            if gh release view "$tag" --json assets --jq '.assets[].name' 2> /dev/null | grep -qx "$sha"; then
+              gh release delete-asset "$tag" "$sha" --yes
+            fi
+          done < site/removed.txt
+          rm site/removed.txt
 
       - name: Upload the ready-made archives, and remove those no longer made
         # One release per package, exports-<package ID>, each asset a ready-made archive named

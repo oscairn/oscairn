@@ -314,7 +314,9 @@ fn accept_child(listener: Socket, process: Handle, pid: u32, timeout_ms: i64) ->
     }
 }
 /// A worker program started on a connection of its own: the engine's end, and its pid.
-pub fn spawn(program: &str, limit: &str, slot: &str, _user: u32, _folder: &std::path::Path) -> Result<(Socket, Pid), String> {
+/// shortcut: its output stays the engine's, so it is in the engine's ring, not one of its own; give it a pipe in the handle
+/// list (start_worker) when a Windows plugin's prints must be told apart.
+pub fn spawn(program: &str, limit: &str, slot: &str, _user: u32, _folder: &std::path::Path, _capture: bool) -> Result<(Socket, Pid, Option<std::io::PipeReader>), String> {
     let fail = |e: String| format!("Cannot start plugin worker {program}: {e}");
     let path = endpoint();
     let address = sys::address(&path).map_err(fail)?;
@@ -359,7 +361,7 @@ pub fn spawn(program: &str, limit: &str, slot: &str, _user: u32, _folder: &std::
     let pid = started.pid as Pid;
     let child = Child { process: started.process as usize, job: own_job(started.process, started.pid) };
     children().insert(pid, child);
-    Ok((socket, pid))
+    Ok((socket, pid, None))
 }
 
 /// POSIX's worker_user: every worker runs as the engine's user here.

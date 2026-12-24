@@ -300,6 +300,8 @@ pub struct App {
     params_from: Screen,
     /// Asks for the meters while Play is shown, and only then.
     meters: slint::Timer,
+    /// Runs while a range's end is learned (params.rs): which keys are held is asked.
+    learning: slint::Timer,
     /// The open Performance's library ID (performance.info), which the setlist's slot playing is compared with.
     performance_id: String,
     performance_name: String,
@@ -550,6 +552,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
     });
     let column = ui.global::<crate::EditState>();
     column.on_tapped(move |i| with_app(id, |a| a.edit_tap(i as usize)));
+    column.on_tapped_at(move |row, x| with_app(id, |a| a.edit_tap_at(row, x)));
     column.on_scrolled(move |offset| with_app(id, |a| a.edit_scroll_to(offset)));
     column.on_resized(move || with_app(id, |a| a.edit_shown()));
     let part = ui.global::<PartState>();
@@ -745,6 +748,7 @@ pub fn start(id: usize, ui: &Shell, socket: PathBuf, profile: &Profile, post: im
             params_from: Screen::Chain,
             edit: crate::edit::Column::default(),
             meters: slint::Timer::default(),
+            learning: slint::Timer::default(),
             performance_id: String::new(),
             performance_name: String::new(),
             history: topbar::History::default(),
@@ -979,13 +983,20 @@ impl App {
     }
 
     fn send(&mut self, request: Request, method: &str, params: Value) {
+        self.sent(request, method, params);
+    }
+
+    /// Sends it; false: there was no engine to send it to.
+    fn sent(&mut self, request: Request, method: &str, params: Value) -> bool {
         if wakes_meters(method) {
             self.wake_meters();
         }
         let waited = request.waited_on();
-        if self.client.send(request, method, params) && waited {
+        let sent = self.client.send(request, method, params);
+        if sent && waited {
             self.refresh_wait();
         }
+        sent
     }
 
     /// Asks unless the same is already out: an answer slower than the meters never piles up.
@@ -2534,6 +2545,11 @@ impl App {
         match self.on_routing(f) {
             routing::Outcome::Back => self.go(Screen::Parts),
             routing::Outcome::OpenPart(id) => self.open_part(id),
+            routing::Outcome::EditNode(part, node) => {
+                self.open_part(part);
+                self.edit.choose_node(Some(node));
+                self.edit_show_chosen();
+            }
             routing::Outcome::Keys(input) => self.open_piano(&input),
             routing::Outcome::Controls => self.go(Screen::Controls),
             routing::Outcome::Stay => {}
@@ -2755,6 +2771,9 @@ impl App {
     pub(crate) fn on_params<R>(&mut self, f: impl FnOnce(&mut params::Screen) -> R) -> R {
         let lists = self.params.lists();
         let r = f(&mut self.params);
+        if self.params.learning().is_some() && !self.learning.running() {
+            self.learning.start(slint::TimerMode::Repeated, params::LEARN_INTERVAL, later(App::poll_learn));
+        }
         if self.params.is_local() {
             // The PART page asks the engine nothing: the values it set are the part's edits (part/page.rs).
             let sets: Vec<(u32, f64)> = std::mem::take(&mut self.params.out)
@@ -2787,6 +2806,15 @@ impl App {
             self.show_bar();
         }
         r
+    }
+
+    /// While an end is learned, the keys held are asked for (`session.status`); then no more.
+    fn poll_learn(&mut self) {
+        if self.params.learning().is_none() {
+            self.learning.stop();
+        } else if self.params.ask_held() {
+            self.send(Request::Params(params::Request::Held), "session.status", json!({}));
+        }
     }
 
     /// A plugin's page, from the chain or Part Edit, which Back returns to.

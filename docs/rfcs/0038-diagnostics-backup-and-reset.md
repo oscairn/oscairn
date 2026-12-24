@@ -21,12 +21,16 @@ to it.
 Checked when built and tested; the sections below say how.
 
 - [ ] 1. Logs in RAM: every process's output captured by its supervisor, one line format, levels, a cap per source (#143)
+  (built: [Built](#built-logs-the-screen-and-the-support-file); not yet run on a device; a Windows engine's workers still print into the engine's ring)
 - [ ] 2. Bounded persistence: warnings and errors kept across a reboot or a power cut, the last boots kept, flash writes measured (#143)
+  (built, and measured on a computer; not yet on a device; no ramoops, and crash tails come with step 3)
 - [ ] 3. Crash reports: a minidump for any crashing process, symbolized off the device from a symbol store per release (#145)
 - [ ] 4. The diagnostics screen: versions, storage, recent problems and the deadline-miss history
   (begun: About in the Settings app shows Oscairn's version, its source commit, the engine's
-  version and the license) (#147)
+  version and the license; built: the Diagnostics page; left: what the graph missed as a whole, which Performance was
+  open, a warning when storage is low) (#147)
 - [ ] 5. The support file: one action, reviewed before it is written, saved to USB, the computer or the web UI (#147)
+  (built: the Diagnostics page saves it to a drive or a folder; there is no web UI yet, and no crash reports to put in)
 - [ ] 6. Backup and restore of the whole device, onto the same device, another model or the desktop (#149)
 - [ ] 7. Secrets in a backup: keys, pairings and network credentials, encrypted with a passphrase (#149)
 - [ ] 8. Factory reset: settings only, or everything, with an erase as thorough as the hardware allows (#205)
@@ -57,7 +61,7 @@ flash, the audio path and the user's privacy.
 
 ## Current state
 
-What the code does today (2026-11-07):
+What the code did on 2026-11-07, before steps 1, 2, 4 and 5 ([Built](#built-logs-the-screen-and-the-support-file) says what it does now):
 
 | Process | Where its output goes | Format | Bounded |
 | --- | --- | --- | --- |
@@ -166,6 +170,34 @@ Instruments are often switched off at the wall, so a clean shutdown cannot be re
   `Logs/boots/` at the next start. A board without it loses a panic's log.
 - **Budget:** `Logs/` is capped at 8 MiB on the device (proposed), oldest first out. Bytes
   written to flash per hour of play are measured in step 2 and stated per product.
+
+### Built: logs, the screen and the support file
+
+- **`core/log/rust`** (`oscairn-log`) has the rings, the line, the disk and their readers, for the engine and the UI. Rings are
+  files, moved to `.log.1` at half their size; every write takes the folder's lock, so several processes write one.
+- **The log reader** is `oscairn-ui --log SOURCE`, a process of its own that reads a program's output from a pipe, so a shell
+  that crashes leaves its last words. The desktop app starts one for the engine and one for its own stderr (the latter not on
+  Windows); on a device `oscairn-session` and `oscairn-fantom-start` start it as `oscairn-log`. A reader that dies stalls and ends
+  nothing: whoever started it reads on. An image without the UI has no reader, and keeps `/var/log/oscairn-engine.log`.
+- **Workers:** the engine reads each worker's stdout and stderr on a thread of its own when `OSCAIRN_LOG_DIR` names the rings'
+  folder; without it (a test, an engine started by hand) they go where the engine's own go. A worker that prints without end
+  is held up by its full pipe, which only its own printing threads wait on.
+- **A level** is a line's first characters, as in `sd-daemon`: `<3>` error, `<4>` warning, `<6>` info, `<7>` debug.
+- **Disk:** warnings and errors only, at most once a minute, or within about ten seconds of an error of Oscairn's own; at most
+  16 KiB a minute; one worker adds at most ten a minute.
+- **Missed blocks** are lines, `plugin ID missed N blocks`: the first of a minute at once, the rest of it together near its
+  end, so a plugin that misses all day writes two lines a minute. The screen's history and the support file's are read from
+  them. This takes the place of the per-minute buckets and of `system.events` below: it needs no request, and it works when the
+  engine has ended. Misses in a minute's last two seconds may be counted in the next. Only plugins in workers are counted.
+- **The support file** has the parts below but Crashes. The open Performance's document is the library's saved one, as asking
+  the engine to write one would count as saving it. A plugin's digest and signers are its package's.
+- **Flash writes:** with no warning and no error, nothing is written. By the limits above, never more than 16 KiB a minute
+  (960 KiB an hour) to `system.log`, plus the rings' tails when a log ends. Measured on a Mac under heavy load from other work,
+  not on a device: 11 minutes with the default Performance playing and its plugins missing blocks wrote 2713 bytes, about
+  15 KB an hour; the tail at the end was 3709 bytes. These are the bytes of text; what the file system writes around each
+  append is not counted.
+- **A power cut**, measured on the same Mac by killing the log reader 170 seconds into one warning a second: the file ended
+  47 seconds before the ring did. The disk itself did not lose power, so this rests on the append having been synced.
 
 ## Crash reports
 

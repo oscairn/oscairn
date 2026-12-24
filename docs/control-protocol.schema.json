@@ -5031,6 +5031,40 @@
               "$ref": "#/$defs/Id"
             },
             "method": {
+              "const": "packages.cancel",
+              "description": "Stops an install the user canceled: nothing is installed, its downloads are removed and the job fails with reason canceled; one that ended already, or a listing, is left as it is"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "job": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "job"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "method": {
               "const": "packages.installed",
               "description": "The packages installed on this device: each version's ID, version, kind, repository and the archive it came from; an app part also carries status, how its publisher was judged when installed (trusted, unknown or unsigned)"
             },

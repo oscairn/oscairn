@@ -720,7 +720,8 @@ namespace oscairn
         // "it calls itself ...". packages: a listing's;
         // package and version: what an install installed, and installed what installArchive returns.
         // reason: a failed code refusal's "unknown-source" or "permissions", empty otherwise.
-        struct PackageJob { uint64_t id = 0; std::string state, error, reason, repository, name, rootKey; uint64_t serial = 0; std::vector<RepositoryPackage> packages; std::string package, version; Installed installed; std::string claimedName; };
+        struct PackageJob { uint64_t id = 0; std::string state, error, reason, repository, name, rootKey; uint64_t serial = 0; std::vector<RepositoryPackage> packages; std::string package, version; Installed installed; std::string claimedName;
+                            std::optional<std::pair<uint64_t, uint64_t>> progress; }; // while an install runs: bytes downloaded, and to download in all as far as known yet
         virtual uint64_t listRepository(const std::string& source) = 0;
         // RFC 0052's catalog lookup: exact hash matches first, then optional same-ID inexact matches.
         struct FoundItem { std::string repository, package, release, part, id, sha256; bool exact = false; };
@@ -737,6 +738,9 @@ namespace oscairn
         virtual uint64_t addPackagePart(const std::string& id, const std::string& part) = 0;
         virtual std::vector<RemovalWarning> removePackagePart(const std::string& id, const std::string& part) = 0;
         virtual PackageJob packageJob(uint64_t id) = 0;
+        // Stops an install the user canceled: nothing is installed, its downloads are removed and the
+        // job fails with reason "canceled". One that ended already, or a listing, is left as it is.
+        virtual void cancelPackageJob(uint64_t id) = 0;
         // The packages installed here (RFC 0031), each version once: its ID, version, kind
         // ("plugin", "asset" or "library") and the repository's address it came from. Each install
         // records its package (packages.json in the data folder), and each removal its going.
@@ -750,7 +754,7 @@ namespace oscairn
         // the install kept a different build of its plugins already here, so what is installed is
         // not that archive's; sha256 and signers are then empty. withdrawn: the revocation list of the
         // repository it came from, or the official one's, withdraws this version or revokes a key that
-        // signed it, as each was last read (empty reason when not): said, never acted on, so the user
+        // signed it or a plugin build of it that is here, as each was last read (empty reason when not): said, never acted on, so the user
         // can remove or replace it; nothing removes or disables it. dependency: an asset library
         // installed only because a package needed it (RFC 0009), not by hand.
         // A format 4 package (RFC 0050) is kind "package", its version its release; parts: what it

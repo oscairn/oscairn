@@ -325,6 +325,26 @@ touch_rule() {
 	command -v udevadm > /dev/null 2>&1 && udevadm control --reload && udevadm trigger --subsystem-match=input --action=change ||
 		say "udevadm did not apply the touch rule: touch is turned once the input devices are added again"
 }
+# The engine's and the UI's output (docs/rfcs/0038-diagnostics-backup-and-reset.md): through a fifo to the log reader
+# (oscairn-log, the UI's program by another name), which keeps it in RAM in the bundle's run/oscairn/log and writes only
+# warnings to the flash; the old names in var/oscairn/log lead there. Without the reader in the bundle, those files as before.
+# sink NAME SOURCE: makes ready and sets $sink, what the program NAME writes to. read_log NAME SOURCE PID: reads it, once the
+# program is started (each waits for the other to open the fifo). Whatever becomes of the reader the cat reads on: a full
+# pipe would stall the engine, a closed one end it.
+logger="" logs=""
+if [ -x "$root/usr/bin/oscairn-log" ]; then logger=1 logs="OSCAIRN_LOG_DIR=/run/oscairn/log "; fi
+sink() {
+	sink=$state/log/$1.log
+	[ -n "$logger" ] || return 0
+	mkdir -m 700 -p "$root/run/oscairn"
+	ln -sf "../../../run/oscairn/log/$2.log" "$sink"
+	rm -f "$root/run/oscairn/$1.out"
+	if mkfifo -m 600 "$root/run/oscairn/$1.out"; then sink=$root/run/oscairn/$1.out; else sink=/dev/null; fi
+}
+read_log() {
+	[ -p "$root/run/oscairn/$1.out" ] && [ -n "$logger" ] || return 0
+	( trap '' HUP; "$root/start-chroot.sh" env HOME=/root $logs/usr/bin/oscairn-log --log "$2" --pid "$3"; exec cat ) < "$root/run/oscairn/$1.out" > /dev/null 2>&1 &
+}
 # The command that runs the Rust UI: straight on the display (Slint's KMS backend), or, with
 # OSCAIRN_COMPOSITOR=1 (the environment, or etc/default/oscairn-engine), in the device's Wayland
 # compositor (docs/rust-ui.md, "The device's compositor"), whose status 69 says it could show
@@ -333,9 +353,9 @@ touch_rule() {
 ui_command() {
 	ui="/usr/bin/oscairn-ui --profile $OSCAIRN_PROFILE --socket /run/oscairn/engine.sock"
 	if [ "$compositor" = 1 ]; then
-		echo "env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation $rotation -- $ui"
+		echo "env HOME=/root ${logs}XKB_CONFIG_ROOT=/usr/share/X11/xkb XDG_RUNTIME_DIR=/run/oscairn /usr/bin/oscairn-compositor --rotation $rotation -- $ui"
 	else
-		echo "env HOME=/root XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation $ui"
+		echo "env HOME=/root ${logs}XKB_CONFIG_ROOT=/usr/share/X11/xkb SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION=$rotation $ui"
 	fi
 }
 # Runs the Rust UI on the display, and again whenever it ends: after a crash, 1, 2 then 4 seconds later,
@@ -347,7 +367,11 @@ keep_ui() {
 	ours() { [ ! -e "$state/run/stopped" ] && read -r t < "$state/run/ui.keeper" && [ "$t" = "$token" ]; }
 	while ours; do
 		t0=$(date +%s)
-		"$root/start-chroot.sh" $(ui_command) < /dev/null >> "$state/log/oscairn-ui.log" 2>&1
+		sink oscairn-ui shell
+		"$root/start-chroot.sh" $(ui_command) < /dev/null >> "$sink" 2>&1 &
+		ui=$!
+		read_log oscairn-ui shell $ui
+		wait $ui
 		status=$?
 		ours || exit 0
 		if [ $status = 69 ] && [ "$compositor" = 1 ]; then
@@ -415,13 +439,15 @@ if [ -n "$dry" ]; then
 fi
 rm -f "$root/run/oscairn/engine.sock"
 eval "set -- $OSCAIRN_ENGINE_ARGS"
+sink oscairn-engine engine
 # setsid: the bundle's own, as the panel holder detaches itself with; the ssh session ending
 # then does not take the engine with it. OSCAIRN_ROLAND_NEXT_BOOT: where system.rolandNextBoot asks
 # for Roland's system at the next power-on, the bundle's var/oscairn as the chroot sees it (it cannot
 # see the boot folder), which oscairn-fantom-boot reads.
-"$root/start-chroot.sh" setsid env OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-instrument}" OSCAIRN_ROLAND_NEXT_BOOT=/var/oscairn/stock-next-boot ${cores:+OSCAIRN_AUDIO_THREAD_CORES="$cores"} ${tuning}${plug}oscairn-engine-run "$@" \
-	>> "$state/log/oscairn-engine.log" 2>&1 &
+"$root/start-chroot.sh" setsid env OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-instrument}" OSCAIRN_ROLAND_NEXT_BOOT=/var/oscairn/stock-next-boot ${cores:+OSCAIRN_AUDIO_THREAD_CORES="$cores"} ${logs}${tuning}${plug}oscairn-engine-run "$@" \
+	>> "$sink" 2>&1 &
 echo $! > "$state/run/engine.pid"
+read_log oscairn-engine engine $!
 
 # 7. Whether it came up: its control socket, then an answer to session.status, all within 20
 # seconds (the request is killed if it hangs). Refused as busy is an answer too: the engine opening

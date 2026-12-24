@@ -4,7 +4,7 @@
 //! `facts`, `replaceQuestion`, `codeQuestion` and `downloads`; the screen that shows it and the requests that fill it
 //! are catalog_flow.rs.
 
-use super::install::{fingerprint, Signer};
+use super::install::{fingerprint, Held, Signer};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -73,6 +73,8 @@ pub struct Version {
     pub withdrawn: Option<Withdrawn>,
     /// Ready-made archives: platform ("" for all), address.
     pub exports: Vec<(String, String)>,
+    /// Its optional parts (RFC 0050), ticked as an install or update from here takes them.
+    pub parts: Vec<Held>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -115,6 +117,7 @@ impl Package {
                     dependencies: v["dependencies"].as_array().into_iter().flatten().map(|d| (text(d, "id"), text(d, "version"))).collect(),
                     withdrawn: Withdrawn::from_json(&v["withdrawn"]),
                     exports: v["exports"].as_array().into_iter().flatten().map(|e| (text(e, "platform"), text(e, "address"))).collect(),
+                    parts: v["parts"].as_array().into_iter().flatten().filter(|q| q["role"] == "optional").map(Held::part).collect(),
                 })
                 .collect(),
         }
@@ -133,6 +136,8 @@ pub struct Installed {
     pub other_build: bool,
     pub withdrawn: Option<Withdrawn>,
     pub dependency: bool,
+    /// The parts a package with parts holds here: each one's ID and name.
+    pub parts: Vec<(String, String)>,
 }
 
 impl Installed {
@@ -148,6 +153,7 @@ impl Installed {
             other_build: x["otherBuild"] == true,
             withdrawn: Withdrawn::from_json(&x["withdrawn"]),
             dependency: x["dependency"] == true,
+            parts: x["parts"].as_array().into_iter().flatten().map(|q| (q["id"].as_str().unwrap_or_default().into(), q["name"].as_str().unwrap_or_default().into())).collect(),
         }
     }
 }
@@ -199,6 +205,29 @@ impl Offer {
         } else {
             &self.package.name
         }
+    }
+
+    /// Whether there is something to install: Install, Update, or the repository's build over a different one.
+    pub fn to_install(&self) -> bool {
+        self.installed.is_none() || self.update || self.other_build
+    }
+
+    /// Whether the part `id` is installed here.
+    pub fn has_part(&self, id: &str) -> bool {
+        self.record.parts.iter().any(|q| q.0 == id)
+    }
+
+    /// The optional parts an install from here takes; none said for a version without any.
+    pub fn optional(&self) -> Option<Vec<String>> {
+        let parts = &self.version.parts;
+        (!parts.is_empty()).then(|| parts.iter().filter(|q| q.ticked).map(|q| q.id.clone()).collect())
+    }
+
+    /// An optional part's name: as installed, else (the index carries none) what its ID adds to the package's.
+    pub fn part_name(&self, part: &Held) -> String {
+        let said = self.record.parts.iter().find(|q| q.0 == part.id).map_or(part.name.as_str(), |q| q.1.as_str());
+        let id = part.id.strip_prefix(&format!("{}.", self.package.id)).unwrap_or(&part.id);
+        crate::apps::prompt::clean(if said.is_empty() { id } else { said })
     }
 }
 
@@ -267,6 +296,13 @@ pub fn offers(listings: &[(String, Listing)], installed: &BTreeMap<String, Insta
                     o.built_in = true;
                     o.installed = oldest.cloned();
                     o.update = pick.is_some_and(|k| oldest.is_some_and(|b| older(b, &k.version)));
+                }
+            }
+            // A first install takes every optional part; an update those installed, a part new in it left out (RFC 0050).
+            if o.record.kind == "package" || !o.to_install() {
+                let here: Vec<bool> = o.version.parts.iter().map(|q| o.has_part(&q.id)).collect();
+                for (q, here) in o.version.parts.iter_mut().zip(here) {
+                    q.ticked = here;
                 }
             }
             out.push(o);

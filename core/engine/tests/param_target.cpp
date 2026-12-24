@@ -17,7 +17,7 @@ namespace
 {
     constexpr double  rate = 48000.0;
     constexpr clap_id gainParam = 7;
-    // The sequencer's Lock A values (plugins/step-sequencer/step_sequencer.cpp).
+    // The sequencer's Lock A values (test_sequencer.cpp).
     constexpr std::array<double, 16> locks{ 0.8, 0.2, 0.5, 0.35, 0.8, 0.2, 0.5, 0.35, 0.65, 0.15, 0.4, 0.25, 0.65, 0.15, 0.4, 0.25 };
 
     std::vector<float> render( const char* sequencer, const char* fixture, uint32_t block, bool map )

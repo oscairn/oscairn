@@ -124,6 +124,12 @@ fn sync_panels(current: ModelRc<GridPanel>, new: Vec<GridPanel>) -> Option<Model
     None
 }
 
+/// The learn button's icon (`GridTile.symbol`): the host's own, after a layout file's `ICONS`.
+const LEARN_ICON: i32 = oscairn_layout::ICONS.len() as i32 + 1;
+
+/// How often the keys held are asked for while a range's end is learned.
+pub const LEARN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
+
 /// A page with more parameters than this has tabs.
 const TABBED_ABOVE: usize = 24;
 
@@ -136,6 +142,8 @@ pub enum Request {
     Gesture,
     /// assignments.takeUp of this plugin (its node): what the panel plays of it by default becomes the Performance's (#287).
     TakeUp(u64),
+    /// session.status while a range's end is learned: the keys held (`heldNotes`).
+    Held,
     /// params.text for this parameter and value.
     Text(u32, u64),
     /// controllers.view: the page shown, for the screen knobs.
@@ -217,6 +225,19 @@ enum Edit {
     Value(usize, usize),
     /// A tile's dropdown is open.
     List(usize),
+    /// A range's learn button is lit (#531): the next key played or tapped, or the key the dial moves to and a press, sets
+    /// that end (`Learn`).
+    Learn(usize),
+}
+
+/// A range's end being learned: its parameter, the key the dial has moved to, the keys held as last answered (None before
+/// the first answer: what is down already is no choice), and whether an answer is out.
+#[derive(Default)]
+struct Learn {
+    param: u32,
+    key: i64,
+    held: Option<Vec<u64>>,
+    asked: bool,
 }
 
 /// The labels of a row or rail of tabs: each name's short form on one and on two lines, and the heading the names share
@@ -269,6 +290,7 @@ pub struct Screen {
     gap: f32,
     cursor: Option<usize>,
     edit: Edit,
+    learn: Learn,
     scroll: f32,
     list_cursor: usize,
     /// The dropdown's view over its values, continuous (see `Cursor`).
@@ -285,6 +307,8 @@ pub struct Screen {
     /// The page last published to the screen knobs.
     published: Value,
     height: f32,
+    /// The height for the tiles, the strips of tabs and the message line together (`GridState.room-height`).
+    room: f32,
     /// The page is taller than the view: the shared scroll bar shows, in the lane the tiles were laid out
     /// narrower by (issue #269).
     long: bool,
@@ -461,6 +485,7 @@ impl Screen {
             gap: grid::SECTION_GAP,
             cursor: None,
             edit: Edit::None,
+            learn: Learn::default(),
             scroll: 0.,
             list_cursor: 0,
             list_scroll: Cursor::default(),
@@ -471,6 +496,7 @@ impl Screen {
             message: String::new(),
             published: Value::Null,
             height: 0.,
+            room: 0.,
             long: false,
             waiting: vec![],
             out: vec![],
@@ -858,9 +884,33 @@ impl Screen {
         self.show();
     }
 
+    /// The height layout `l` would have: the room less its own strips of tabs, not those of the page shown now nor the message
+    /// line, which are the generated editor's while it is drawn and would keep a layout that fits out (#825).
+    fn layout_height(&self, l: &plugin_layout::Layout) -> f32 {
+        let Some(ui) = self.ui.upgrade().filter(|_| self.room > 0.) else { return 405. };
+        let (g, t) = (ui.global::<GridState>(), ui.global::<crate::Theme>());
+        let levels = [
+            l.pages.len() > 1,
+            l.pages.iter().any(|p| if p.groups.is_empty() { p.tabs.len() > 1 } else { p.groups.len() > 1 }),
+            l.pages.iter().any(|p| p.groups.iter().any(|g| g.1.len() > 1)),
+        ];
+        // A level's side is its own, else the one of the level over it, else the host's (TabPages).
+        let mut side = g.get_layout();
+        let mut height = self.room;
+        for (has, place) in levels.into_iter().zip(l.places) {
+            side = if place >= 0 { place } else { side };
+            height -= match side {
+                0 if has => t.get_touch() + t.get_gap(),
+                2 if has => g.get_strip_height(),
+                _ => 0.,
+            };
+        }
+        height
+    }
+
     /// The layout for the screen's size, or the generated editor: the pages built again when the choice changes.
     fn pick_layout(&mut self) {
-        let pick = plugin_layout::pick(&self.layouts, self.width, if self.height > 0. { self.height } else { 405. }).filter(|_| !self.generated);
+        let pick = plugin_layout::pick(&self.layouts, self.width, |l| self.layout_height(l)).filter(|_| !self.generated);
         if pick == self.picked && !self.model.pages.is_empty() {
             return;
         }
@@ -883,6 +933,10 @@ impl Screen {
         for p in pick.map_or(vec![], |k| self.layouts[k].pickers.clone()) {
             let Some(id) = free.next() else { break };
             self.params.push(Param { id, name: p.label, widget: "picker".into(), ..Param::default() });
+        }
+        // Then its keyboards (#531), which show the page's key ranges and set nothing of their own.
+        for id in free.take(pick.map_or(0, |k| self.layouts[k].keyboards)) {
+            self.params.push(Param { id, name: "Keyboard".into(), max: 127., stepped: true, widget: "keyboard".into(), ..Param::default() });
         }
         if let Some(k) = pick {
             for item in self.layouts[k].pages.iter().flat_map(|p| &p.items) {
@@ -1035,7 +1089,13 @@ impl Screen {
                 *r = r.max(grid::TILE);
             }
         }
-        row_h.iter_mut().filter(|r| **r == 0.).for_each(|r| *r = grid::TILE);
+        // A row whose controls are all hidden by their rules takes no room, nor the gap under it.
+        let ruled = |r: usize| l.pages.get(page).is_some_and(|p| p.items.iter().any(|x| x.tab == tab && x.place.is_some_and(|at| (at.y as usize..(at.y + at.h) as usize).contains(&r))));
+        let gone: Vec<bool> = (0..rows).map(|r| row_h[r] == 0. && ruled(r)).collect();
+        let live = gone.iter().filter(|g| !**g).count().max(1) as f32;
+        for (h, gone) in row_h.iter_mut().zip(&gone).filter(|(h, _)| **h == 0.) {
+            *h = if *gone { -self.gap } else { grid::TILE };
+        }
         let view = if self.height > 0. { self.height } else { 405. };
         // A page whose rows do not fit the view as tiles draws a row of one-row controls on one line each (`grid::LINE`):
         // a knob, a drawbar or an upright slider keeps its tile, and the page scrolls if it still does not fit.
@@ -1045,7 +1105,10 @@ impl Screen {
         let mut lined = vec![false; rows];
         for (r, h) in row_h.iter_mut().enumerate() {
             let on: Vec<_> = placed.iter().filter(|(_, at)| (at.y as usize..(at.y + at.h) as usize).contains(&r)).collect();
-            let tall = on.iter().any(|&&(param, at)| at.h > 1 || matches!(self.control(param), Control::Knob | Control::Drawbar | Control::VSlider))
+            if gone[r] {
+                continue;
+            }
+            let tall = on.iter().any(|&&(param, at)| at.h > 1 || matches!(self.control(param), Control::Knob | Control::Drawbar | Control::VSlider | Control::Keys))
                 || widgets.iter().any(|w| (w.place.y as usize..(w.place.y + w.place.h) as usize).contains(&r));
             let short = on.iter().all(|&&(param, _)| matches!(self.control(param), Control::Button | Control::Value | Control::Picker));
             if !tall && !on.is_empty() && (squeeze || short) {
@@ -1058,12 +1121,12 @@ impl Screen {
         // What the view has left is shared among the rows: in full by a row of drawbars or upright sliders (a longer
         // column to pull), at most a fifth of a tile by any other, so a page that fits is not stretched to a tall
         // window's height with its tiles mostly empty.
-        let share = ((view - self.gap * (rows as f32 - 1.) - row_h.iter().sum::<f32>()) / rows as f32).max(0.);
+        let share = ((view - self.gap * (rows as f32 - 1.) - row_h.iter().sum::<f32>()) / live).max(0.);
         let spare: Vec<f32> = (0..rows)
             .map(|r| {
                 let upright = placed.iter().any(|&(param, at)| (at.y as usize..(at.y + at.h) as usize).contains(&r) && matches!(self.control(param), Control::Drawbar | Control::VSlider))
                     || widgets.iter().any(|w| (w.place.y as usize..(w.place.y + w.place.h) as usize).contains(&r));
-                if upright { share } else { share.min(grid::TILE / 5.) }
+                if gone[r] { 0. } else if upright { share } else { share.min(grid::TILE / 5.) }
             })
             .collect();
         let row_y: Vec<f32> = row_h.iter().zip(&spare).scan(0., |y, (h, s)| Some(std::mem::replace(y, *y + h + s + self.gap))).collect();
@@ -1071,7 +1134,24 @@ impl Screen {
             let (top, end) = (at.y as usize, (at.y + at.h) as usize - 1);
             grid::Rect { x: at.x as f32 * (column + self.gap), y: row_y[top], w: at.w as f32 * column + (at.w - 1) as f32 * self.gap, h: row_y[end] + row_h[end] + spare[end] - row_y[top] }
         };
-        let mut tiles: Vec<grid::Tile> = placed.iter().map(|&(param, at)| grid::Tile { param, rect: cells(at), control: self.control(param), linked: false, line: lined[at.y as usize], stop: None }).collect();
+        let learns = |param: usize| l.pages.get(page).and_then(|p| p.items.iter().find(|x| x.param == param)).filter(|x| x.learn).and_then(|x| x.high);
+        let mut tiles: Vec<grid::Tile> = placed
+            .iter()
+            .flat_map(|&(param, at)| {
+                let (rect, control) = (cells(at), self.control(param));
+                let tile = |param, rect, control| grid::Tile { param, rect, control, linked: false, line: lined[at.y as usize], stop: None };
+                match learns(param).filter(|_| control == Control::Range) {
+                    // A learn button at each end, a touch target wide, and the range between them.
+                    Some(high) => {
+                        let end = grid::TOUCH + self.gap;
+                        let button = |x| grid::Rect { x, w: grid::TOUCH, ..rect };
+                        let lane = grid::Rect { x: rect.x + end, w: (rect.w - 2. * end).max(1.), ..rect };
+                        vec![tile(param, button(rect.x), Control::Learn), tile(param, lane, control), tile(high, button(rect.x + rect.w - grid::TOUCH), Control::Learn)]
+                    }
+                    None => vec![tile(param, rect, control)],
+                }
+            })
+            .collect();
         // A drawn widget's stops are tiles at their rectangles, in the widget's order, where its place comes in reading order.
         let widget_rects: Vec<grid::Rect> = widgets.iter().map(|w| cells(w.place)).collect();
         for (w, (widget, stops)) in widgets.iter().zip(&self.stops).enumerate() {
@@ -1216,7 +1296,7 @@ impl Screen {
         }
         // A button is pressed, not turned: no knob plays it.
         // A selection is the host's own (no screen knob plays it: the engine does not know it).
-        let mut shown: Vec<usize> = self.laid.tiles.iter().filter(|t| t.control != Control::Button && t.param < self.own).map(|t| t.param).collect();
+        let mut shown: Vec<usize> = self.laid.tiles.iter().filter(|t| !matches!(t.control, Control::Button | Control::Learn) && t.param < self.own).map(|t| t.param).collect();
         by_priority(&self.params, &mut shown);
         // A layout's selected table row and its detail come first, so the knobs play the row in view.
         let mut first: Vec<usize> = Vec::new();
@@ -1391,6 +1471,12 @@ impl Screen {
         if let Request::Data(node) = request {
             self.data_arrived(node, result.ok());
             return false;
+        }
+        if request == Request::Held {
+            self.learn.asked = false;
+            if let Ok(status) = &result {
+                self.held(status);
+            }
         }
         match (request, result) {
             (Request::List, Ok(r)) => self.listed(&r),
@@ -1605,6 +1691,21 @@ impl Screen {
             Edit::List(e) if e == k => (true, 0),
             _ => (false, 0),
         };
+        if matches!(t.control, Control::Learn | Control::Keys) {
+            let learning = self.learning();
+            let on = learning == Some(k);
+            let keys = t.control == Control::Keys;
+            let key = learning.filter(|_| keys).map(|_| self.learn.key);
+            let value = key.map_or(String::new(), crate::play::note_name);
+            let name = if keys { name } else { format!("Learn {}", p.name) };
+            let face = grid::Face { control: if keys { t.control } else { Control::Button }, name: &name, value: &value, norm: 0., on, cursor: self.cursor == Some(k), editing: false };
+            return GridTile { line: t.line, symbol: if keys { 0 } else { LEARN_ICON }, chosen: key.map_or(-1, |k| k as i32), ..grid::row_tile(t.rect, &face) };
+        }
+        // The end being learned is drawn as the one the dial has.
+        let (editing, part) = match self.learning().map(|l| self.learned_end(l)) {
+            Some((range, end)) if range == k => (true, end as i32),
+            _ => (editing, part),
+        };
         let is_stop = t.control == Control::Stop;
         let from = if p.bipolar() { 0.5 } else { 0. };
         GridTile {
@@ -1639,6 +1740,71 @@ impl Screen {
             // A physical control waiting to pick this parameter up: where it sits, on the value's scale.
             ghost: if is_stop { -1. } else { self.waiting.iter().find(|w| w.0 == self.node && w.1 == p.id).map_or(-1., |w| w.2 as f32) },
         }
+    }
+
+    /// The learn button lit, while the page has it (a page laid out anew may not).
+    pub fn learning(&self) -> Option<usize> {
+        let Edit::Learn(k) = self.edit else { return None };
+        self.laid.tiles.get(k).filter(|t| t.control == Control::Learn && self.params[t.param].id == self.learn.param).map(|_| k)
+    }
+
+    /// The range tile a learn button is beside, and the end it sets (0 low, 1 high).
+    fn learned_end(&self, button: usize) -> (usize, usize) {
+        match self.laid.tiles.get(button + 1) {
+            Some(r) if r.control == Control::Range && r.param == self.laid.tiles[button].param => (button + 1, 0),
+            _ => (button.saturating_sub(1), 1),
+        }
+    }
+
+    /// The end being learned set to `key`, the other end with it where the key is past it; learning is over.
+    fn learned(&mut self, key: i64) {
+        let Some((range, end)) = self.learning().map(|k| self.learned_end(k)) else { return };
+        self.edit = Edit::None;
+        let Some(low) = self.param_of(range, 0) else { return };
+        let Some(high) = self.param_of(range, 1) else { return };
+        let key = key as f64;
+        let ends = if end == 0 { (key, self.value(&high).max(key)) } else { (self.value(&low).min(key), key) };
+        for (p, to) in [(low, ends.0), (high, ends.1)] {
+            let to = to.clamp(p.min, p.max);
+            if to != self.value(&p) {
+                self.set_once(&p, to);
+            }
+        }
+    }
+
+    /// Whether to ask the engine which keys are held: an end is being learned and the last answer is in.
+    pub fn ask_held(&mut self) -> bool {
+        self.learning().is_some() && !std::mem::replace(&mut self.learn.asked, true)
+    }
+
+    /// The keys held (`session.status`): one that was not held at the last answer is the key played.
+    /// shortcut: a key down and up between two answers (30 ms) is missed; a notification of played keys would catch it.
+    fn held(&mut self, status: &Value) {
+        let now: Vec<u64> = status["heldNotes"].as_array().into_iter().flatten().flat_map(|h| h["keys"].as_array().into_iter().flatten()).filter_map(Value::as_u64).filter(|k| *k < 128).collect();
+        let played = self.learn.held.as_ref().and_then(|before| now.iter().find(|k| !before.contains(k)).copied());
+        self.learn.held = Some(now);
+        if let Some(key) = played {
+            self.learned(key as i64);
+        }
+    }
+
+    /// Each key's tint on the page's keyboard: 2 in the key range on the cursor's row (else the page's first), 1 in another's,
+    /// 0 in none.
+    fn key_tints(&self) -> Vec<i32> {
+        let ranges: Vec<&grid::Tile> = self.laid.tiles.iter().filter(|t| t.control == Control::Range && self.params[t.param].field == "keyLow").collect();
+        let row = self.cursor.and_then(|c| self.laid.tiles.get(c)).map(|t| t.rect.y);
+        let chosen = ranges.iter().position(|t| Some(t.rect.y) == row).unwrap_or(0);
+        let mut tints = vec![0; 128];
+        for (k, t) in ranges.iter().enumerate() {
+            let low = &self.params[t.param];
+            let Some(high) = self.high(low) else { continue };
+            for (key, tint) in tints.iter_mut().enumerate() {
+                if (self.value(low)..=self.value(high)).contains(&(key as f64)) {
+                    *tint = (*tint).max(if k == chosen { 2 } else { 1 });
+                }
+            }
+        }
+        tints
     }
 
     /// A panel's view drawn from the values now, and what `f` makes of it with what it reads.
@@ -1721,9 +1887,11 @@ impl Screen {
         // whose sections join has none).
         let gap = crate::theme::section_gap(&ui, grid::SECTION_GAP);
         let height = g.get_view_height();
-        if (width - self.width).abs() > 0.5 || (height - self.height).abs() > 0.5 || gap != self.gap {
+        let room = g.get_room_height();
+        if (width - self.width).abs() > 0.5 || (height - self.height).abs() > 0.5 || (room - self.room).abs() > 0.5 || gap != self.gap {
             self.width = width;
             self.height = height;
+            self.room = room;
             self.gap = gap;
             self.relayout();
         }
@@ -1783,6 +1951,9 @@ impl Screen {
         let tiles: Vec<GridTile> = (0..self.laid.tiles.len()).map(|k| self.tile_data(k)).collect();
         if let Some(m) = sync(g.get_tiles(), tiles, tile_same) {
             g.set_tiles(m);
+        }
+        if self.laid.tiles.iter().any(|t| t.control == Control::Keys) {
+            put!(get_key_tints, set_key_tints, self.key_tints());
         }
         let cards: Vec<GridCard> = self.laid.cards.iter().map(|c| GridCard { x: c.x, y: c.y, w: c.w, h: c.h }).collect();
         put!(get_cards, set_cards, cards);
@@ -2094,7 +2265,11 @@ impl Screen {
             }
         }
         match t.control {
-            Control::Value => {}
+            Control::Value | Control::Keys => {}
+            Control::Learn => {
+                self.learn = Learn { param: p.id, key: self.value(&p).round() as i64, ..Learn::default() };
+                self.edit = Edit::Learn(k);
+            }
             // An item picker opens its picker over the page (the shell shows it); nothing changes until a choice there.
             Control::Picker => {
                 if let Some(k) = self.picker_of(p.id).cloned() {
@@ -2409,6 +2584,13 @@ impl Screen {
                 self.edit = Edit::None;
             }
             (Edit::List(_), Action::Cancel(_)) => self.edit = Edit::None,
+            (Edit::Learn(_), Action::Move { by, .. }) => self.learn.key = (self.learn.key + by as i64).clamp(0, 127),
+            (Edit::Learn(_), Action::Arrow { dx, dy }) => self.learn.key = (self.learn.key + (dx - dy) as i64).clamp(0, 127),
+            (Edit::Learn(_), Action::Confirm(_)) => {
+                self.learned(self.learn.key);
+                self.edit = Edit::None;
+            }
+            (Edit::Learn(_), Action::Cancel(_)) => self.edit = Edit::None,
             (Edit::Value(k, part), Action::Move { by, .. }) => self.dial(k, part, by),
             (Edit::Value(k, part), Action::Arrow { dx, dy }) => self.dial(k, part, dx - dy),
             (Edit::Value(k, 0), Action::Confirm(_)) if self.laid.tiles[k].control == Control::Range => {
@@ -2669,10 +2851,19 @@ impl Screen {
     pub fn tap(&mut self, tile: i32, stop: i32) {
         let k = tile as usize;
         let Some(t) = self.laid.tiles.get(k).cloned() else { return };
+        let learning = self.learning();
+        if learning.is_some() && t.control == Control::Keys && stop >= 0 {
+            self.learned(stop as i64);
+            return self.show();
+        }
         self.end_gestures();
         self.edit = Edit::None;
         self.cursor = Some(k);
         self.strip = None;
+        // A second tap on the lit button lets go.
+        if learning == Some(k) {
+            return self.show();
+        }
         let p = self.params[t.param].clone();
         if self.lists() {
             // A row tapped is chosen; a drag or a wheel changes it.

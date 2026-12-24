@@ -188,6 +188,16 @@ impl Cursor {
         };
         self.to(at)
     }
+    /// `moved`, but past the view's edge the view turns: the row the cursor left is at the other edge, so the next steps move the
+    /// cursor alone. For a list whose rows are dear to repaint on each step (the item picker, RFC 0052).
+    pub fn turned(self, by: i64) -> Cursor {
+        let next = self.moved(by);
+        match (self.at, next.at) {
+            (Some(was), Some(at)) if next.offset() > self.offset() => self.scrolled(was * UNIT).to(at),
+            (Some(was), Some(at)) if next.offset() < self.offset() => self.scrolled(((was + 1) * UNIT).saturating_sub(self.view_h())).to(at),
+            _ => next,
+        }
+    }
     /// The cursor on `at` (a tap's item), the view scrolled the least that shows its row whole.
     pub fn to(self, at: usize) -> Cursor {
         if self.count == 0 {
@@ -290,6 +300,27 @@ mod tests {
         assert!(t.read(&json!([])).is_empty());
         assert!(t.read(&json!("m")).is_empty());
         assert!(t.read(&json!(1.5)).is_empty());
+    }
+
+    #[test]
+    fn a_turning_view_moves_once_a_view_and_skips_no_row() {
+        let mut c = Cursor { view: 6400, ..Cursor::new(23, 6) }.turned(1);
+        let mut turns = vec![];
+        for by in [1; 22].into_iter().chain([-1; 22]) {
+            let next = c.turned(by);
+            assert_eq!(next.at, c.at.map(|a| (a as i64 + by) as usize));
+            assert!(next.whole().contains(&next.at.unwrap()), "the cursor's row is whole: {next:?}");
+            if next.offset() != c.offset() {
+                assert!(next.whole().contains(&c.at.unwrap()), "the row left is still there: {next:?}");
+                turns.push(next.offset());
+            }
+            c = next;
+        }
+        // Down: row 5 to the top, row 10, row 15, the end. Up: row 17 to the foot, then 12, 7 and the start.
+        assert_eq!(turns, [5_000, 10_000, 15_000, 16_600, 11_600, 6_600, 1_600, 0]);
+        // A fast turn of the dial, further than a view: the least that shows its row.
+        let far = Cursor { view: 6400, ..Cursor::new(23, 6) }.to(2).turned(15);
+        assert_eq!((far.at, far.offset()), (Some(17), 18_000 - 6_400));
     }
 
     #[test]

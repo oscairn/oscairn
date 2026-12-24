@@ -892,7 +892,9 @@ fn light_theme_renders_the_stage_screens() {
         // A dark-only literal ink fills whole glyphs (thousands of pixels); the few hundred scattered here are the
         // antialiased edges of white thumbs and on-accent text over the light background (the PART page has many, #531).
         assert!(dark_ink < 0.000_5, "{name}: {:.2}% of the screen in a dark theme's text color", dark_ink * 100.0);
-        let dark = s.pixels.iter().filter(|p| 0.2126 * f64::from(p.r) + 0.7152 * f64::from(p.g) + 0.0722 * f64::from(p.b) < 80.0).count();
+        // The PART page's keyboard has black keys in every theme.
+        let key = g.get_black_key().to_argb_u8();
+        let dark = s.pixels.iter().filter(|p| (p.r, p.g, p.b) != (key.red, key.green, key.blue)).filter(|p| 0.2126 * f64::from(p.r) + 0.7152 * f64::from(p.g) + 0.0722 * f64::from(p.b) < 80.0).count();
         assert!(dark * 50 < s.pixels.len(), "{name}: the screen is mostly dark");
         shot(s, name);
     };
@@ -1841,6 +1843,7 @@ mod widget_check;
 #[cfg(feature = "widgets")]
 mod widget_windows;
 mod part_page;
+mod part_zones;
 mod keyboard;
 mod pages;
 mod chain;
@@ -1862,6 +1865,9 @@ mod library_catalog;
 mod library_import;
 mod library_shots;
 mod library_shell;
+#[cfg(unix)]
+mod logs;
+mod settings_diagnostics;
 mod settings_fake;
 mod settings;
 mod settings_second;

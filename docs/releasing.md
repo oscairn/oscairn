@@ -107,8 +107,8 @@ two things in the Actions cache between runs, through one composite action, `.gi
   files are newer. The release scripts keep these folders when `OSCAIRN_KEEP_CARGO=1` (the workflow sets it)
   instead of deleting `build-release/`.
 
-Not cached, and why: the FetchContent downloads (samplepack, and JUCE for the Modular instrument) are the configure step, 25 s in
-the Linux release's log, with juceaide when JUCE is fetched, not worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
+Not cached, and why: the FetchContent downloads (samplepack, and what carries the DAW plugin's formats) are part of the configure step, not
+worth an entry, and the checkout is not patched. The preinstalled packages (`tools/preinstalled.txt`): the fetch
 reads the signed root and index and every piece on each run on purpose, and takes seconds (6 packages, 2 MB).
 The Rust toolchain: `tools/install-rust.sh` takes under a minute. The CI image `oscairn-ci-rust:24.04` is not in
 this repository and CI does not use it (the jobs run on the hosted runners).
@@ -253,6 +253,10 @@ What is realistic, and what is not known:
   runner's .NET, Android and Haskell toolchains first; if the runner still runs out, name a larger runner in
   `OSCAIRN_FANTOM_RUNNER` (repository Settings, Variables).
 - The job uses an arm64 runner because the builder container and the bundle have only been built on arm64.
+- The licenses: the bundle holds the text of every license in it (Settings > About > Licenses) and a written offer
+  of the source; beside it the job publishes `oscairn-<version>-fantom-0-sources.tar` (500 MB, made by
+  `os/build.sh sources`), the source of everything in it. The two must stay together wherever the bundle is offered:
+  [os/README.md, "Licenses"](../os/README.md#licenses).
 - Nothing in this job, or in its cache handling, has been run on GitHub yet. The first run is its test.
 
 ## A device's upgrade build
@@ -276,6 +280,24 @@ oscairn-sign update update.key fantom-07 0.1.0-alpha.1 oscairn-fantom-07.oupdate
 echo 0.1.0-alpha.1 > oscairn-fantom-07.release
 gh release upload v0.1.0-alpha.1 oscairn-fantom-07.oupdate oscairn-fantom-07.release
 ```
+
+## The repository in system images
+
+A system image (the FANTOM-0's bundle, the others `os/build.sh` makes) carries the official repository's signed root, index
+and revocation list, so that a device that is never online still learns what was withdrawn, and one whose
+`packages.oscairn.org` is gone knows its mirrors ([RFC 0031](rfcs/0031-package-repository-and-distribution.md#the-revocation-list),
+issue 77). It carries no packages. The build itself fetches nothing: make the snapshot first, in `build-os/Preinstalled` (not in git):
+
+```sh
+rm -rf build-os/Preinstalled
+python3 -I tools/preinstall-fetch.py --oscairn-sign build/package-cargo/release/oscairn-sign \
+    --list /dev/null --platform linux-arm64 --out build-os/Preinstalled
+```
+
+`os/scripts/container-build.sh` copies it into the source it builds and `oscairn.mk` installs it as `/usr/bin/Preinstalled`, beside the
+engine, which reads it at the first start of each release. Without it the build says so and goes on, and
+the image ships no list. The `fantom-0` job of the release workflow makes it, and fails if the repository
+does not verify. Fetch it again for each release: it is as old as the day it was made.
 
 ## A prebuilt base for the bundle
 
@@ -335,7 +357,7 @@ organization's package settings.
 **Using it.** The `fantom-0` job pulls the image for the current key, copies `/work` into its folder
 (`docker run --rm -v "$work":/dst <image> cp -a /work/. /dst/`), and runs `os/fantom-bundle.sh` as now: `container-build.sh`
 applies the defconfig, finds the base built and builds the four packages and the root filesystem. Its own ccache
-(Oscairn's compile, JUCE) stays in the Actions cache. A missing image fails the job with the workflow to run, rather than
+(Oscairn's compile) stays in the Actions cache. A missing image fails the job with the workflow to run, rather than
 building the base inside the release. The time is then Oscairn's own build, which has not been measured on this runner (an estimate, from the
 Linux arm64 release's 15 min cold: tens of minutes, not the full Buildroot build).
 
@@ -345,7 +367,7 @@ read only when a base is rebuilt) and the job's small ccache. Old bases are remo
 
 **Why not the SDK.** `make sdk` gives a relocatable toolchain and sysroot, and Oscairn could then be built with cmake
 outside Buildroot and added to a base root filesystem. That is a second way to build the Oscairn package, to be kept equal to
-`oscairn.mk` (its cmake options, the vendored Rust crates, JUCE, the install hooks); the plan above keeps the one.
+`oscairn.mk` (its cmake options, the vendored Rust crates, the install hooks); the plan above keeps the one.
 
 ## The first run
 
@@ -372,7 +394,7 @@ tools/release-macos.sh
 ```
 
 It needs a clean tree (a release is built from a commit, so its source is that commit),
-CMake, Ninja, Xcode's command-line tools and the Rust toolchain (`tools/install-rust.sh`), and the network the first time (JUCE, and the crates `oscairn-ui` needs). It deletes
+CMake, Ninja, Xcode's command-line tools and the Rust toolchain (`tools/install-rust.sh`), and the network the first time (samplepack, and the crates `oscairn-ui` needs). It deletes
 and rebuilds `build-release/`, builds the app in Release for arm64 and macOS 13.3 or later
 (the oldest with floating-point `std::to_chars`), checks that no program or plugin in it links
 anything but the system's libraries or has an rpath, signs it, and writes
@@ -394,7 +416,7 @@ tools/release-linux.sh
 ```
 
 On a Linux machine (x86_64 or arm64; the tarball is for the CPU it is built on), with a clean
-tree, CMake, Ninja, a C++20 compiler, Python 3, the network the first time (JUCE, for the Modular instrument, and the
+tree, CMake, Ninja, a C++20 compiler, Python 3, the network the first time (samplepack and the
 preinstalled packages) and the development packages the build needs: `libasound2-dev`,
 `libcurl4-openssl-dev`, `libfreetype-dev`, `libfontconfig1-dev`, `libx11-dev`, `libxext-dev`,
 `libxinerama-dev`, `libxrandr-dev`, `libxcursor-dev` and `libxi-dev`. `OSCAIRN_BUILD_JOBS` limits the build's
@@ -528,8 +550,7 @@ dmg they are in. None of the secrets is set yet, and neither path has been tried
 AGPL-3.0, `CREDITS.md`, `SOURCE.txt` (where the source of this exact commit is), and the
 notices of what is built in: CLAP (MIT), Oscairn's CLAP extensions (MIT), miniz (MIT),
 Monocypher (BSD-2-Clause or CC0), Lucide (ISC), Inter (OFL 1.1, also in each theme's
-`fonts/`), and, for the Modular instrument, JUCE's license and its `JUCE.spdx.json` and in
-`Licenses/JUCE/` zlib, which `juce_core` carries; and, for the DAW plugin, clap-wrapper (MIT), the VST 3 SDK (MIT) and, on
+`fonts/`), and, for the DAW plugin, clap-wrapper (MIT), the VST 3 SDK (MIT) and, on
 macOS, AudioUnitSDK (Apache-2.0). sheredom's json.h is public domain and needs none.
 The preinstalled packages' own licenses go in `Licenses/Packages/<package ID>/`: each package's
 license texts and notices as it carries them, and `PACKAGE.txt` with its license expression and
@@ -537,8 +558,7 @@ its source's address and revision, which `SOURCE.txt` points to; under the GPL t
 directions to the source the license asks for, so a package's source repository must stay
 available as long as the release is offered. The LV2 host (jalv's ISC) is not in the macOS
 app or the Linux tarball. The tarball's `Licenses/` is made by the same
-[`tools/release-licenses.sh`](../tools/release-licenses.sh). When Modular links another JUCE module, check `JUCE.spdx.json` for what it vendors
-and add those notices to the script.
+[`tools/release-licenses.sh`](../tools/release-licenses.sh).
 
 `SOURCE.txt` points at the commit on GitHub, so a dmg is only complete once its commit is
 pushed: build releases from a pushed tag.

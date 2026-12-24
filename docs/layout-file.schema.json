@@ -246,6 +246,7 @@
             "stepper",
             "button",
             "range",
+            "keyboard",
             "label",
             "image",
             "view",
@@ -288,6 +289,9 @@
         },
         "high": {
           "$ref": "#/$defs/parameter"
+        },
+        "learn": {
+          "type": "boolean"
         },
         "icon": {
           "enum": [
@@ -461,6 +465,23 @@
           "then": {
             "required": [
               "parameter"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "element": {
+                "const": "keyboard"
+              }
+            },
+            "required": [
+              "element"
+            ]
+          },
+          "then": {
+            "required": [
+              "place"
             ]
           }
         },

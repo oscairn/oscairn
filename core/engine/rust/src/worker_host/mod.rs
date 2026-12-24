@@ -212,6 +212,14 @@ impl<T> Drop for Held<'_, T> {
         }
     }
 }
+/// A worker's name in the logs, shared with the thread that reads its output; the last of them frees it, which is told to
+/// ThreadSanitizer too (an Arc's count is not instrumented either).
+struct LogName(Mutex<String>);
+impl Drop for LogName {
+    fn drop(&mut self) {
+        tsan::acquire(&self.0);
+    }
+}
 fn f64_of(a: &AtomicU64) -> f64 {
     f64::from_bits(a.load(Relaxed))
 }
@@ -396,6 +404,7 @@ pub(crate) struct Process {
     pub restarted: AtomicU64,
     pub gave_up: AtomicBool,
     pub restart_grace: AtomicBool, // the restart under way is the first within a minute: its start has the grace
+    log_name: Arc<LogName>,        // its ring's: its first plugin's, once it loads one
     records: PathBuf,              // recovery records of this worker's nodes; an unprivileged worker's home
     pub user: u32,                 // the user the worker runs as; 0: the engine's (os::worker_user)
     supervision: Mutex<Supervision>,
@@ -412,6 +421,17 @@ pub(crate) static SLOTS: AtomicI32 = AtomicI32::new(0);
 /// Every worker with a node, one audio thread each, counts toward whether workers may spin (audioThreads, against the cores).
 pub(crate) static AUDIO_THREADS: AtomicU32 = AtomicU32::new(0);
 pub(crate) static CORES: LazyLock<u32> = LazyLock::new(os::usable_cores);
+/// The rings' folder, when this process's supervisor keeps logs (RFC 0038): then the workers' output is kept here, each in
+/// its plugin's ring, and what goes wrong with them is said on stderr with its level.
+static LOG: LazyLock<Option<PathBuf>> = LazyLock::new(oscairn_log::folder);
+static MISSES: LazyLock<Mutex<oscairn_log::Misses>> = LazyLock::new(Default::default);
+/// Never on the audio thread. One line, whatever a plugin's ID holds.
+fn say(line: &str) {
+    if LOG.is_some() {
+        let line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("{line}\n").as_bytes());
+    }
+}
 const MAX_RESTARTS: usize = 3;
 const MIB64: u64 = 64 << 20;
 
@@ -481,6 +501,7 @@ impl Process {
             restarted: AtomicU64::new(0),
             gave_up: AtomicBool::new(false),
             restart_grace: AtomicBool::new(true),
+            log_name: Arc::new(LogName(Mutex::new("worker".into()))),
             records,
             user,
             supervision: Mutex::new(Supervision::default()),
@@ -561,7 +582,11 @@ impl Process {
     /// start's two halves: the process spawned and told to initialize, then its answer awaited, so several can start at
     /// once (prestartWorkers). Under control.
     pub fn spawn(&self) -> R<()> {
-        let (socket, pid) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string(), self.user, &self.records)?;
+        let (socket, pid, output) = os::spawn(&self.program, &self.policy_limit.to_string(), &self.slot.load(Relaxed).to_string(), self.user, &self.records, LOG.is_some())?;
+        if let (Some(folder), Some(output)) = (&*LOG, output) {
+            let name = self.log_name.clone();
+            oscairn_log::capture_worker(folder, Box::new(move || lock(&name.0).clone()), pid as u32, output);
+        }
         self.ctl().socket = socket;
         self.ctl().owed = 0; // the worker before's
         self.pid.store(pid, SeqCst);
@@ -597,11 +622,19 @@ impl Process {
     /// Loads a plugin into the worker. The reply is its node's index and description; the caller then attaches it. A load
     /// gets the full 30 s, whatever the requests' timeout. Under control.
     pub fn load(&self, path: &[u8], id: &[u8], memory_room: u64) -> R<Reader> {
+        self.name_log(id);
         let socket = self.socket();
         self.receive_timeout(socket, 30i64.max(self.reply_seconds));
         let r = self.exchange(&Writer(Vec::new()).u8(wire::LOAD).str(path).str(id).u64(memory_room).0, false);
         self.receive_timeout(socket, self.reply_seconds);
         r
+    }
+    /// Its ring named by its first plugin, before the load where the ID is known (an empty one asks for the file's first).
+    fn name_log(&self, id: &[u8]) {
+        let mut name = lock(&self.log_name.0);
+        if *name == "worker" && !id.is_empty() {
+            *name = oscairn_log::worker_name(&String::from_utf8_lossy(id));
+        }
     }
     /// The socket's receive timeout, which also bounds a whole reply (receive).
     fn receive_timeout(&self, socket: Socket, seconds: i64) {
@@ -640,6 +673,7 @@ impl Process {
             f.reason = why.clone();
             f.text = why.clone();
         }
+        self.say_failed(&why);
         self.failed.store(true, SeqCst);
         FAILURES.fetch_add(1, Relaxed);
         let pid = self.pid.load(SeqCst);
@@ -867,6 +901,7 @@ impl Process {
             f.reason = why.into();
             f.text = why.into();
         }
+        self.say_failed(why);
         self.failed.store(true, SeqCst);
         FAILURES.fetch_add(1, Relaxed);
         if !self.reaped.load(SeqCst) {
@@ -875,6 +910,18 @@ impl Process {
             os::reap(pid, true);
             self.reaped.store(true, SeqCst);
         }
+    }
+    /// The failure in the log, with the plugin it is put down to; else every one in the worker.
+    fn say_failed(&self, why: &str) {
+        if LOG.is_none() {
+            return;
+        }
+        let blamed = lock(&self.failure).blamed;
+        let nodes = lock(&self.nodes);
+        let one = nodes.iter().find(|n| n.get().worker_node() == blamed);
+        let mut ids: Vec<_> = one.map_or_else(|| nodes.iter().collect(), |n| vec![n]).iter().map(|n| String::from_utf8_lossy(n.get().id())).collect();
+        ids.dedup();
+        say(&format!("<3>plugin {} failed: {why}", ids.join(", ")));
     }
     fn kill_unreaped(&self) {
         let pid = self.pid.load(SeqCst);
@@ -1094,6 +1141,9 @@ impl Process {
                     continue;
                 }
             }
+            if tick.is_multiple_of(100) && LOG.is_some() && !self.offline {
+                self.say_missed();
+            }
             let now = sys::steady_ns();
             let mut why = String::new();
             for n in lock(&self.nodes).iter() {
@@ -1112,6 +1162,16 @@ impl Process {
             if !why.is_empty() {
                 self.fail(&why);
             }
+        }
+    }
+    /// The blocks its plugins missed in the last second, in the log (RFC 0038's deadline-miss history).
+    fn say_missed(&self) {
+        let mut misses = lock(&MISSES);
+        for n in lock(&self.nodes).iter() {
+            misses.add(&String::from_utf8_lossy(n.get().id()), n.get().new_misses());
+        }
+        for line in misses.due(oscairn_log::now()) {
+            say(&format!("<4>{line}"));
         }
     }
     /// A worker reaped with this status: failed, a plugin's crash (not a kill from outside) put down to the node it was in.
@@ -1178,6 +1238,7 @@ impl Process {
             } else {
                 format!("{refusal}; not restarted after {MAX_RESTARTS} restarts within a minute")
             });
+            self.say_failed(&self.failure());
             return;
         }
         if split {
@@ -1678,6 +1739,8 @@ pub(crate) fn load_plugin(
         let r = process.load(path, id, memory_room)?;
         let engine = Arc::new(Engine { path: path.to_vec(), id: id.to_vec(), description: r.data.get(r.at + 4..).unwrap_or_default().to_vec() });
         let host = Node::attach(process.clone(), r, engine, true)?;
+        process.name_log(host.id());
+        say(&format!("oscairn: worker {} runs plugin {}", process.pid.load(Relaxed), String::from_utf8_lossy(host.id())));
         process.fit_limit(!pooled)?;
         Ok(host)
     };

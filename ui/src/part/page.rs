@@ -60,6 +60,12 @@ const RESERVE: u32 = 71;
 const PRIORITY: u32 = 72;
 const KEY: u32 = 80;
 const SCALE: u32 = 81;
+/// Zone n's (1 to `ZONES`) lowest and highest key, lowest and highest velocity and whether it is there, from `ZONE * n + 100`.
+const ZONE: u32 = 10;
+const ZONE_BASE: u32 = 100;
+/// The zones the page has room for: the layout file names a row for each.
+/// shortcut: a part's zones past the eighth are set on the chain screen; more rows when anyone makes that many.
+pub const ZONES: u32 = 8;
 /// Hidden facts for visibility rules: the part takes notes, it is no bus, it has note input wires, a key of its own, an
 /// instrument (what Power switches).
 const TAKES_NOTES: u32 = 90;
@@ -67,6 +73,8 @@ const NOT_BUS: u32 = 91;
 const HAS_INPUT: u32 = 92;
 const OWN_KEY: u32 = 93;
 const HAS_INSTRUMENT: u32 = 94;
+/// The part's own range shows: it has no zones, or it limits them.
+const OWN_RANGE: u32 = 95;
 
 /// What `parts.input`'s `receive` names, the pedals first, with the page's names (the pedals under a Pedals heading).
 const CLASSES: [(&str, &str); 10] = [
@@ -126,8 +134,6 @@ impl Screen {
     /// The part's own settings as the PART page shows them: its parameters (as `params.list` gives a plugin's), their
     /// values, the texts of each value shown, and what is marked edited. What was said last (a refusal) is `said`.
     pub fn page(&self) -> Page {
-        // shortcut: the PART page shows one zone, the part's first (its input's), as the Part settings list does; a lane
-        // per zone of a split needs the zones' keys on the chain's lanes and a layout element that repeats per zone.
         let mut list = Vec::new();
         let mut values = Vec::new();
         let mut texts = HashMap::new();
@@ -167,12 +173,26 @@ impl Screen {
         put(param(PAN, "Pan", -1., 1., false), pan, vec![pan_text(pan)]);
         let (low, high, transpose) = self.zone();
         let (low_velocity, high_velocity) = self.velocities();
-        let ranged = |field: &str, id: u32, name: &str, min: i64| json!({"id": id, "name": name, "module": "Part", "field": field, "index": 1, "minimum": min, "maximum": 127, "defaultValue": if id.is_multiple_of(2) { min } else { 127 }, "stepped": true});
+        let ranged_at = |field: &str, id: u32, name: &str, min: i64, index: u32| json!({"id": id, "name": name, "module": "Part", "field": field, "index": index, "minimum": min, "maximum": 127, "defaultValue": if id.is_multiple_of(2) { min } else { 127 }, "stepped": true});
+        let ranged = |field: &str, id: u32, name: &str, min: i64| ranged_at(field, id, name, min, 1);
         put(ranged("keyLow", KEY_LOW, "Lowest key", 0), low as f64, (0..128).map(note_name).collect());
         put(ranged("keyHigh", KEY_HIGH, "Highest key", 0), high as f64, (0..128).map(note_name).collect());
         // A velocity of 0 is no note: the lowest a zone takes reads as 1.
         put(ranged("velocityLow", VELOCITY_LOW, "Lowest velocity", 1), low_velocity.max(1) as f64, (1..128).map(|v| v.to_string()).collect());
         put(ranged("velocityHigh", VELOCITY_HIGH, "Highest velocity", 1), high_velocity.max(1) as f64, (1..128).map(|v| v.to_string()).collect());
+        // A lane for each zone, named by its number and its instrument: "1 Piano".
+        let zones = self.zones();
+        for n in 1..=ZONES {
+            let zone = zones.get(n as usize - 1);
+            let at = ZONE_BASE + ZONE * n;
+            let name = zone.map_or_else(|| format!("Zone {n}"), |z| format!("{n} {}", z.name));
+            let (keys, velocities) = zone.map_or(((0, 127), (0, 127)), |z| (z.keys, z.velocities));
+            put(ranged_at("keyLow", at, &name, 0, n + 1), keys.0 as f64, (0..128).map(note_name).collect());
+            put(ranged_at("keyHigh", at + 1, &format!("{name}, highest key"), 0, n + 1), keys.1 as f64, (0..128).map(note_name).collect());
+            put(ranged_at("velocityLow", at + 2, &format!("{n} Velocity"), 1, n + 1), velocities.0.max(1) as f64, (1..128).map(|v| v.to_string()).collect());
+            put(ranged_at("velocityHigh", at + 3, &format!("{n} Highest velocity"), 1, n + 1), velocities.1.max(1) as f64, (1..128).map(|v| v.to_string()).collect());
+            put(read_only(at + 4, &format!("Zone {n} shown")), zone.is_some() as u8 as f64, vec![]);
+        }
         let (octave, semitones) = self.octave_split(transpose);
         put(param(TRANSPOSE, "Transpose", -11., 11., true), semitones as f64, (-11..=11).map(signed).collect());
         put(param(OCTAVE, "Octave", -2., 2., true), octave as f64, (-2..=2).map(signed).collect());
@@ -226,7 +246,7 @@ impl Screen {
             put(param(SEND + n, &name, 0., 1., false), fraction(level, 1.) as f64, vec![super::db(level)]);
             put(read_only(SEND_SHOWN + n, &format!("Send {n} shown")), bus.is_some() as u8 as f64, vec![]);
         }
-        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some())] {
+        for (id, name, on) in [(TAKES_NOTES, "Takes notes", notes), (NOT_BUS, "Not a bus", not_bus), (HAS_INPUT, "Has key input", !self.input_wires().is_empty()), (OWN_KEY, "Own key", self.part["key"].is_object()), (HAS_INSTRUMENT, "Has an instrument", self.instrument().is_some()), (OWN_RANGE, "Own range", notes && (zones.is_empty() || self.limited))] {
             put(read_only(id, name), on as u8 as f64, vec![]);
         }
         // The edited mark where there is a reference to differ from: the sound, edited since it was loaded. The part's
@@ -305,6 +325,10 @@ impl Screen {
                     }
                     Outcome::Stay
                 }
+                id if (ZONE_BASE + ZONE..ZONE_BASE + ZONE * (ZONES + 1)).contains(&id) => {
+                    self.set_zone_end((id - ZONE_BASE) / ZONE, (id - ZONE_BASE) % ZONE, to);
+                    Outcome::Stay
+                }
                 CURVE => {
                     let (curves, now) = self.curves();
                     if let Some(&c) = curves.get(to.max(0) as usize).filter(|_| to as usize != now) {
@@ -379,6 +403,60 @@ impl Screen {
         }
     }
 
+    /// The part's zones (edit::zone_split), none while it has only one: each one's name, and its keys as they are played.
+    fn zones(&self) -> Vec<Zone> {
+        let Some(split) = crate::edit::zone_split(&self.graph, &self.part).filter(|_| self.part["input"]["kind"] == "notes") else { return vec![] };
+        let lanes = split["lanes"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if lanes.len() < 2 {
+            return vec![];
+        }
+        let transpose = self.zone().2;
+        lanes
+            .iter()
+            .map(|l| {
+                let zone = &l["zones"][0];
+                let key = |i: usize, or: i64| played(zone["keys"][i].as_i64().unwrap_or(or), transpose);
+                let velocity = |i: usize, or: f64| (zone["velocities"][i].as_f64().unwrap_or(or) * 127.).round() as i64;
+                Zone { name: crate::edit::lane_name(&self.graph, &self.part, l), keys: (key(0, 0), key(1, 127)), velocities: (velocity(0, 0.), velocity(1, 1.)) }
+            })
+            .collect()
+    }
+
+    /// One end of zone `n` set (0 lowest key, 1 highest, 2 lowest velocity, 3 highest) as the part's own range's is: the low
+    /// end pushes the high one up, the high end stops at the low one. `parts.lane` takes the lane whole.
+    fn set_zone_end(&mut self, n: u32, end: u32, to: i64) {
+        let Some(zone) = self.zones().into_iter().nth(n as usize - 1) else { return };
+        let keys = end < 2;
+        let (low, high) = if keys { zone.keys } else { (zone.velocities.0.max(1), zone.velocities.1.max(1)) };
+        let to = to.clamp(if keys { 0 } else { 1 }, 127);
+        let now = if end.is_multiple_of(2) { (to, high.max(to)) } else { (low, to.max(low)) };
+        if now == (low, high) {
+            return;
+        }
+        let transpose = self.zone().2;
+        let Some(split) = crate::edit::zone_split(&self.graph, &self.part).and_then(|s| s["id"].as_u64()) else { return };
+        let index = n as usize - 1;
+        let Some(lane) = self.part["splits"].as_array_mut().and_then(|s| s.iter_mut().find(|s| s["id"].as_u64() == Some(split))).and_then(|s| s["lanes"].get_mut(index)) else { return };
+        let list = lane["zones"].as_array().cloned().unwrap_or_default();
+        lane["zones"] = Value::Array(super::edit_zones(list, |z| {
+            // Only an end that moved is written: the other may be past what the keyboard plays through the transpose.
+            let (field, moved) = if keys { ("keys", [low != now.0, high != now.1]) } else { ("velocities", [low != now.0, high != now.1]) };
+            for (i, to) in [now.0, now.1].into_iter().enumerate().filter(|(i, _)| moved[*i]) {
+                z[field][i] = if keys {
+                    json!(sounding(to, transpose))
+                } else if to <= 1 {
+                    json!(0) // 1, the least the page shows, is every velocity
+                } else if to == 127 {
+                    json!(1)
+                } else {
+                    json!(to as f64 / 127.)
+                };
+            }
+        }));
+        let params = crate::chain::lane_params(self.id, split, index, lane);
+        self.edit("parts.lane", params);
+    }
+
     /// The curves offered, the zone's own among them when it is none of `CURVES`, and the place of the zone's.
     fn curves(&self) -> (Vec<f64>, usize) {
         let now = self.part["input"]["zones"][0]["curve"].as_f64().unwrap_or(1.);
@@ -411,6 +489,24 @@ impl Screen {
         }
         self.send_input();
     }
+}
+
+/// A zone as the page shows it: its instrument's name, and its lowest and highest key and velocity.
+struct Zone {
+    name: String,
+    keys: (i64, i64),
+    velocities: (i64, i64),
+}
+
+/// The key played that reaches a zone as `key`: a zone sees the keys after the part's transpose. Its ends at the keyboard's
+/// own stay there.
+pub(crate) fn played(key: i64, transpose: i64) -> i64 {
+    if key == 0 || key == 127 { key } else { (key - transpose).clamp(0, 127) }
+}
+
+/// The key a zone sees when `key` is played.
+pub(crate) fn sounding(key: i64, transpose: i64) -> i64 {
+    if key == 0 || key == 127 { key } else { (key + transpose).clamp(0, 127) }
 }
 
 /// A transpose in semitones as octaves and the semitones left, each toward zero: +13 is +1 and +1, −13 is −1 and −1.

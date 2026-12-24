@@ -677,6 +677,84 @@ fn rolands_system_next_time_is_asked_first() {
     assert_eq!(value_of(r.ui(), "Roland's system"), "Off ›");
 }
 
+/// What os/scripts/device-licenses.py makes, in a folder of the test's own: two packages, one with a text of `lines` lines.
+fn device_licenses(name: &str, lines: usize) -> std::path::PathBuf {
+    let dir = folder(name);
+    std::fs::create_dir_all(dir.join("texts")).unwrap();
+    let index = json!({"offer": "Ask for the source code.", "components": [
+        {"name": "busybox", "version": "1.38.0", "license": "GPL-2.0, bzip2-1.0.6", "texts": [{"name": "LICENSE", "text": "a.txt"}, {"name": "bzip2/LICENSE", "text": "b.txt"}]},
+        {"name": "zlib", "version": "1.3.2", "license": "Zlib", "texts": [{"name": "LICENSE", "text": "gone.txt"}]}]});
+    std::fs::write(dir.join("index.json"), index.to_string()).unwrap();
+    std::fs::write(dir.join("texts/a.txt"), (1..=lines).map(|i| format!("Line {i}\n")).collect::<String>()).unwrap();
+    std::fs::write(dir.join("texts/b.txt"), "The bzip2 license\n").unwrap();
+    dir
+}
+
+// On a device image About opens the image's licenses: the written offer and every package its build named, each with its
+// license and its texts whole, all by the dial, Confirm and Cancel, which goes back a level to the row it came from.
+#[test]
+fn the_licenses_are_read_without_touch() {
+    let mut r = Rig::new("licenses", Some("fantom-07"), Fake::new());
+    r.e.roland = Some(false);
+    r.c.set_licenses(device_licenses("licenses-device", 3000));
+    r.page(Id::About);
+    assert_eq!(labels(r.ui()), ["Oscairn", "Source", "Engine", "License", "Licenses", "Roland's system"]);
+    r.press_row("Roland's system");
+    assert_eq!(r.notice.take().expect("still its own row").0, "Start Roland's system next time?");
+    r.c.noticed(Some(1));
+    r.press_row("Licenses");
+    assert_eq!(r.c.path(), ["Settings", "About", "Licenses"]);
+    assert_eq!(labels(r.ui()), ["Source code", "busybox 1.38.0", "zlib 1.3.2"], "every package of the index");
+    assert!(rows(r.ui()).iter().all(|x| !x.cursor), "a level starts on no row");
+    r.press_row("Source code");
+    assert_eq!((r.c.path().last().unwrap().as_str(), labels(r.ui())), ("Source code", vec!["Ask for the source code.".to_string()]));
+    r.act(Action::Cancel(None));
+    assert_eq!(rows(r.ui()).iter().position(|x| x.cursor), Some(0), "back on the row it came from");
+
+    r.press_row("busybox 1.38.0");
+    assert_eq!(info(r.ui()).join(" "), "busybox Version 1.38.0 License GPL-2.0, bzip2-1.0.6");
+    assert_eq!(labels(r.ui())[..3], ["[LICENSE]", "", "Line 1"]);
+    assert!(rows(r.ui()).len() < 100, "only the lines in view are made");
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Confirm(None));
+    assert_eq!(r.c.path().len(), 4, "a line opens nothing");
+    r.act(Action::End(1));
+    assert_eq!(labels(r.ui()).last().unwrap(), "The bzip2 license", "the last line of the last text is reached");
+    let view = r.ui().global::<crate::PartState>().get_view().to_string();
+    let total = view.rsplit(' ').next().unwrap();
+    assert!(view.contains(&format!("–{total} of ")), "and the line under it counts them: {view:?}");
+    r.act(Action::Cancel(None));
+    r.act(Action::Cancel(None));
+    assert_eq!(rows(r.ui()).iter().position(|x| x.cursor), Some(1), "back on busybox");
+
+    // A text that is not there is said, the list as it was.
+    r.press_row("zlib 1.3.2");
+    assert_eq!(r.c.path().last().unwrap(), "Licenses");
+    assert!(r.danger_lines().join(" ").contains("gone.txt"), "{:?}", r.danger_lines());
+    r.act(Action::Cancel(None));
+    r.act(Action::Cancel(None));
+    assert_eq!(r.c.path(), ["Settings", "About"]);
+    assert_eq!(rows(r.ui()).iter().position(|x| x.cursor), Some(4), "back on Licenses");
+    // Another page, and About again: closed.
+    r.press_row("Licenses");
+    r.page(Id::Appearance);
+    r.page(Id::About);
+    assert_eq!(labels(r.ui()).len(), 6);
+}
+
+// An index that cannot be read is said on About, not shown as a short list.
+#[test]
+fn licenses_that_cannot_be_read_are_said() {
+    let mut r = Rig::desktop("licenses-broken");
+    let dir = device_licenses("licenses-broken-device", 1);
+    std::fs::write(dir.join("index.json"), "{\"offer\": \"Ask.\"}").unwrap();
+    r.c.set_licenses(dir);
+    r.page(Id::About);
+    r.press_row("Licenses");
+    assert_eq!(r.c.path(), ["Settings", "About"]);
+    assert!(r.danger_lines().join(" ").contains("The licenses could not be read: index.json"), "{:?}", r.danger_lines());
+}
+
 // Only the profile that says it offers Roland's system (the FANTOM-07's rolandNextBoot) is asked about it: another
 // device's profile (the KICK) is not even asked, so it has no row however the engine would answer (B5).
 #[test]
@@ -971,6 +1049,27 @@ fn canceling_an_install_asks_nothing() {
     assert!(r.e.calls.is_empty(), "cancel sends nothing: {:?}", r.e.methods());
     assert!(r.e.called("packages.install").is_empty(), "cancel sends nothing");
     assert!(rows(r.ui()).iter().all(|x| !x.off), "the rows are not left faint");
+}
+
+// An install under way says the bytes as they arrive, and Cancel stops it: the rows come back, and it says so (RFC 0050).
+#[test]
+fn an_install_says_its_bytes_and_is_canceled() {
+    let mut r = available();
+    (r.e.progress, r.e.job_polls) = (Some((12 << 20, 340 << 20)), 3);
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Move { pane: None, by: 1 }); // Beta Pack
+    r.tool("Update");
+    r.answer_notice("Update");
+    assert!(r.c.bar_tools().iter().all(|t| t.label != "Cancel install"), "nothing to cancel before the job says so");
+    r.later();
+    assert_eq!(r.said(), "Installing Beta Pack 2.5.0... 12.0 MB of 340.0 MB");
+    r.tool("Refresh");
+    assert!(r.e.called("packages.cancel").is_empty(), "the other actions wait");
+    r.tool("Cancel install");
+    r.later_all();
+    assert_eq!(r.e.called("packages.cancel").len(), 1);
+    assert!(r.danger_lines().join(" ").contains("Canceled. Nothing was installed."), "{:?}", r.danger_lines());
+    assert!(r.c.bar_tools().iter().all(|t| t.label != "Cancel install") && rows(r.ui()).iter().all(|x| !x.off), "the page is as before");
 }
 
 // A failed install says the engine's words, the rows come back, nothing is read again (P).

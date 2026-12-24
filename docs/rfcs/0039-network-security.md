@@ -27,10 +27,16 @@ Checked when built and tested; the sections below say how.
       authority, and, on macOS, the refusal alone. In the booted QEMU image with a network card,
       curl and the web test binary fetched over HTTPS from a test authority's server, and curl
       from a public site with the image's bundle; an untrusted certificate and a wrong host name
-      were refused. Size [below](#the-tls-library). Not yet, so the gate is not met:
-      `control-repository-web` run inside the booted image, which has no Python; the
-      last-known-time rule ([below](#https-fetching-and-the-clock)); the trusted case on macOS,
-      which needs the test authority in the keychain; Mbed TLS 4.1, an open question) (#151)
+      were refused. Size [below](#the-tls-library). 2026-12-22: `control-repository-web` passed over
+      HTTPS inside the booted QEMU image, by hand (a second disk with Python and the test's
+      programs; the image's kernel, C library, libcurl, Mbed TLS and CA bundle), a certificate from
+      an unknown authority, for another name or expired refused. `os/build.sh test-https` checks the
+      image's own engine against good and bad certificates, a server that never answers and an unset
+      clock; the image build fails when libcurl's CA bundle is missing; CI runs
+      `control-repository-web` and the Rust transport's tests over HTTPS on Linux. Not yet: the saved
+      time floor, which waits for RFC 0035 step 6 ([below](#https-fetching-and-the-clock)); the
+      trusted case on macOS, which needs the test authority in the keychain; Mbed TLS 4.1, an open
+      question) (#151)
 - [ ] 2. The firewall: default deny, rules generated from the enabled services (#153)
 - [ ] 3. The network gateway: a process apart from the engine, WebSocket over TLS, limits (#155)
 - [ ] 4. Pairing, client keys, revocation and sessions (#155)
@@ -545,7 +551,9 @@ unauthenticated exception (a source allow-list, Play methods only). RFC 0003's b
 - **System over the network:** allowed by default for the owner's laptop, or off unless the
   owner enables it per device, with code installs always confirmed on the device's screen?
 - **Mbed TLS 4.1 versus the 3.6 Buildroot packages:** carry our own package, or wait for
-  Buildroot; and whether libcurl and libwebsockets build against 4.x.
+  Buildroot; and whether libcurl and libwebsockets build against 4.x. As of 2026-12-22 Buildroot's
+  master still packages 3.6.7, 3.6 support ends in March 2027, and libcurl 8.22.0's source has code
+  for 4.x; no build against it was tried.
 - **mutual TLS or a signed challenge** for native clients.
 - **Network MIDI:** RTP-MIDI is not designed in any RFC; its session protocol's authentication,
   if any, needs checking before it is offered.

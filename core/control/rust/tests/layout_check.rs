@@ -128,6 +128,10 @@ fn the_part_page_s_layout_file_passes() {
             11 => param(id, "Part", "velocityHigh", 1),
             _ => param(id, "Part", "", 0),
         })
+        // Zone n's range (ui/src/part/page.rs ZONE): its keys, its velocities and whether it shows.
+        .chain((1..=8).flat_map(|n: u32| {
+            ["keyLow", "keyHigh", "velocityLow", "velocityHigh", ""].into_iter().zip(100 + 10 * n..).map(move |(field, id)| param(id, "Part", field, if field.is_empty() { 0 } else { u64::from(n) + 1 }))
+        }))
         .map(|p| Param { name: format!("P{}", p.id), stepped: true, ..p })
         .collect();
     assert_eq!(check(&text, "part.json", &ps), Ok(()));

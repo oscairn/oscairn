@@ -15,7 +15,7 @@ With WEB-RPC-SERVER, the same from a local web server instead. Over HTTPS (RFC 0
 certificate from an authority the system does not trust is refused. The rest runs over HTTPS
 only where the system trusts a test authority, which the test cannot arrange itself:
 OSCAIRN_TEST_CA names a folder holding that authority's ca.pem and ca.key (set up in a throwaway
-VM or container); a wrong host name is then refused too.
+VM or container); a wrong host name and an expired certificate are then refused too.
 """
 import gzip
 import hashlib
@@ -172,12 +172,13 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
         return out
 
     def release(at, package_id, version):
-        """A version as a site's index gives it, and its manifest."""
+        """A version as a site's index gives it, and its manifest (None: withdrawn, its files not published)."""
         root = json.loads((at / 'repository.json').read_text())
         index = json.loads(gzip.decompress((at / root['index']['path']).read_bytes()))
         v = next(v for p in index['packages'] if p['id'] == package_id for v in p['versions'] if v['version'] == version)
         listed = v['manifest']['sha256']
-        return v, json.loads((at / 'blobs' / listed[:2] / listed).read_bytes())
+        file = at / 'blobs' / listed[:2] / listed
+        return v, json.loads(file.read_bytes()) if file.is_file() else None
 
     def manifest_of(olib):
         with zipfile.ZipFile(olib) as z:
@@ -206,7 +207,7 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
         # Over HTTP (RFC 0031 step 2), from a local server: the tree at /, a tampered mirror at
         # /bad/ and a good one at /good/. The root lists both mirrors, the bad one first, and a
         # blob base nothing answers. Every request is logged, and chosen ones are cut short.
-        state = {'log': [], 'cut': set(), 'site': None, 'bad': None, 'fail': {}}
+        state = {'log': [], 'cut': set(), 'site': None, 'bad': None, 'good': None, 'fail': {}, 'held': {}, 'down': None}  # down: what the base answers instead of the tree
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
@@ -221,7 +222,14 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                     self.send_header('Content-Length', '0')
                     self.end_headers()
                     return
-                for prefix, root in (('/bad/', state['bad']), ('/good/', state['site']), ('/', state['site'])):
+                if state['down'] and not self.path.startswith(('/bad/', '/good/')):
+                    status, body = state['down']
+                    self.send_response(status)
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                for prefix, root in (('/bad/', state['bad']), ('/good/', state['good'] or state['site']), ('/', state['site'])):
                     if self.path.startswith(prefix):
                         relative = self.path[len(prefix):]
                         break
@@ -248,7 +256,15 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.close_connection = True
                     return
-                self.wfile.write(body)
+                if self.path in state['held']:  # half of it, then nothing until released
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    state['held'].pop(self.path).wait(30)
+                    body = body[len(body) // 2:]
+                try:
+                    self.wfile.write(body)
+                except OSError:
+                    pass  # canceled
 
         openssl = shutil.which('openssl')
         trusted = Path(os.environ['OSCAIRN_TEST_CA']) if os.environ.get('OSCAIRN_TEST_CA') else None
@@ -260,14 +276,14 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                 '-keyout', folder / 'ca.key', '-out', folder / 'ca.pem')
             return folder
 
-        def serve(ca=None):
-            """A server for the tree on 127.0.0.1, and its address: over HTTPS for localhost, signed by ca, if given."""
+        def serve(ca=None, days=2):
+            """A server for the tree on 127.0.0.1, and its address: over HTTPS for localhost, signed by ca for that many days (-1: expired), if given."""
             server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
             if ca:
-                name = temp / f'localhost-{ca.name}'
+                name = temp / f'localhost-{ca.name}{days}'
                 run(openssl, 'req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', name.with_suffix('.key'), '-out', name.with_suffix('.csr'))
                 name.with_suffix('.ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature,keyEncipherment\nauthorityKeyIdentifier=keyid\n')
-                run(openssl, 'x509', '-req', '-days', '2', '-set_serial', str(int.from_bytes(os.urandom(8), 'big')), '-in', name.with_suffix('.csr'),
+                run(openssl, 'x509', '-req', '-days', str(days), '-set_serial', str(int.from_bytes(os.urandom(8), 'big')), '-in', name.with_suffix('.csr'),
                     '-CA', ca / 'ca.pem', '-CAkey', ca / 'ca.key', '-extfile', name.with_suffix('.ext'), '-out', name.with_suffix('.pem'))
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.load_cert_chain(name.with_suffix('.pem'), name.with_suffix('.key'))
@@ -404,6 +420,137 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                   'when every place fails, each is asked twice and named with its reason: ' + fifth['error'])
             state['fail'] = {}
 
+            # An install says how many bytes have arrived, and one canceled ends at once, installs
+            # nothing and keeps nothing it fetched (RFC 0050).
+            downloads = home / '.download'
+            gate = threading.Event()
+            state['held'] = {'/bad/' + blob_path: gate}
+            number = rpc('packages.install', {'source': base, 'id': 'org.kick.test.synth'})['job']
+            seen = {}
+            for _ in range(600):
+                seen = rpc('packages.job', {'job': number})
+                if seen['state'] != 'running' or seen.get('progress', {}).get('downloaded', 0) >= synth_size // 2:
+                    break
+                time.sleep(0.05)
+            progress = seen.get('progress', {'downloaded': 0, 'total': 0})
+            check(seen['state'] == 'running' and synth_size // 2 <= progress['downloaded'] < progress['total'] and progress['total'] >= synth_size,
+                  f'a running install says the bytes here and in all ({synth_size} its largest): ' + json.dumps(progress))
+            rpc('packages.cancel', {'job': number + 1}, expect_error=True)
+            check(rpc('packages.cancel', {'job': number}) == {'accepted': True}, 'an install is canceled')
+            gate.set()
+            for _ in range(600):
+                seen = rpc('packages.job', {'job': number})
+                if seen['state'] != 'running':
+                    break
+                time.sleep(0.05)
+            check(seen['state'] == 'failed' and seen['reason'] == 'canceled' and 'progress' not in seen and store() == [] and leftovers() == [] and not downloads.exists(),
+                  'and leaves nothing behind: ' + seen['error'] + ' ' + json.dumps(leftovers()))
+
+            # The cache holds one package's downloads: another's go before an install fetches its own.
+            downloads.mkdir()
+            (downloads / ('f' * 64)).write_text('from another package')
+            state['fail'] = {prefix + blob_path: [504, 504] for prefix in ('/bad/', '/good/', '/')}
+            job('packages.install', {'source': base, 'id': 'org.kick.test.synth'})
+            check(downloads.exists() and not (downloads / ('f' * 64)).exists(), "another package's downloads are cleared, this one's kept: " + json.dumps(sorted(e.name[:20] for e in downloads.iterdir())))
+            state['fail'] = {}
+
+            # A damaged blob in the cache is refused once and not kept to refuse the next attempt.
+            (downloads / synth_blob).write_bytes(b'!' * synth_size)
+            damaged = job('packages.install', {'source': base, 'id': 'org.kick.test.synth'})
+            gone = not downloads.exists()
+            again = job('packages.install', {'source': base, 'id': 'org.kick.test.synth'})
+            check(damaged['state'] == 'failed' and gone and again['state'] == 'done' and not downloads.exists(), 'a damaged download is refused once: ' + damaged['error'] + ' ' + again['error'])
+            rpc('plugins.remove', {'format': 'clap', 'id': 'org.kick.test.synth', 'version': '1.0.0'})
+            # The repository's address going away (RFC 0031, "Mirrors"): a repository this device knows is read
+            # whole from a mirror its last root named, held to the root key and serials it knows.
+            state['bad'] = temp / 'web7'  # the serial before: a mirror that stopped following
+            state['down'] = (404, b'')
+            fetched()
+            unknown = job('packages.list', {'source': base})
+            rpc('packages.addRepository', {'address': base, 'key': keys['root'][1], 'name': 'Test repository'})
+            never = job('packages.list', {'source': base})
+            check(unknown['state'] == 'failed' and never['state'] == 'failed' and not any(path.startswith(('/bad/', '/good/')) for path in fetched()),
+                  'an address down with no mirrors known asks nowhere else: ' + never['error'])
+            state['down'] = None
+            job('packages.list', {'source': base})  # its root names the mirrors, kept
+            fetched()
+            for what, down in (('gone', (404, b'')), ('failing', (503, b'')), ('serving something else', (200, b'<html>This domain is for sale</html>'))):
+                state['down'] = down
+                listing = job('packages.list', {'source': base})
+                paths = fetched()
+                check(listing['state'] == 'done' and listing['serial'] == 8 and listing['name'] == 'Test repository' and len(listing['packages']) == 5 and
+                      '/bad/repository.json' in paths and '/good/repository.json' in paths,
+                      f'with its address {what}, a repository is listed from its mirror, passing over one behind: ' + listing['error'] + ' ' + json.dumps(paths))
+            state['down'] = (404, b'')
+            sixth = job('packages.install', {'source': base, 'id': 'org.kick.test.synth'})
+            check(sixth['state'] == 'done' and len(store()) == 1 and leftovers() == [] and rpc('packages.installed')['packages'][0]['repository'] == base.rstrip('/'),
+                  'and a package installs from the mirror, recorded as from the repository itself: ' + sixth['error'])
+            # A mirror with a root signed by another key, itself trusted for repositories, is not this repository.
+            other_repo = temp / 'other-submissions'
+            shutil.copytree(repo, other_repo)
+            (temp / 'impostor-index.pub').write_bytes((keys['impostor-index'][1] + '\n').encode())
+            run(tool, 'file', temp / 'impostor.key', temp / 'impostor-index.pub', temp / 'impostor-index.sig')
+            other_config = json.loads((other_repo / 'repository-config.json').read_text())
+            other_config.update(rootKey=keys['impostor'][1], indexKey={'key': keys['impostor-index'][1], 'signature': json.loads((temp / 'impostor-index.sig').read_text())[0]['signature']})
+            (other_repo / 'repository-config.json').write_text(json.dumps(other_config))
+            rpc('trust.set', {'key': keys['impostor'][1], 'name': 'Other', 'scope': ['repositories']})
+            state['bad'] = site('impostor-mirror', 9, source=other_repo, index='impostor-index')
+            state['fail'] = {'/good/repository.json': [502, 502]}
+            listing = job('packages.list', {'source': base})
+            check(listing['state'] == 'failed' and f'its mirror {base}bad/: ' in listing['error'] and keys['impostor'][0] in listing['error'] and f'its mirror {base}good/: ' in listing['error'] and
+                  'answered 404' in listing['error'] and 'answered 502' in listing['error'],
+                  'a mirror under another root key is refused, and with every place failing the error names each: ' + listing['error'])
+            state.update(fail={}, down=None, bad=state['site'])
+
+            # A mirror as tools/package-repository/mirror.py makes it from the web: with the repository's own
+            # address and the other mirror gone, a device lists and installs from it alone (#85's gate).
+            def mirror(to=temp / 'mirrored'):
+                state['log'].clear()
+                out = subprocess.run([sys.executable, '-I', builder.parents[2] / 'mirror.py', '--oscairn-sign', tool, '--out', to, '--repository', base, '--root-key', keys['root'][1]],
+                                     capture_output=True, text=True, timeout=300)
+                return out, to
+            made, mirrored = mirror()
+            check(made.returncode == 0, 'mirror.py copies the repository: ' + made.stderr[-600:] + made.stdout)
+            rpc('plugins.remove', {'format': 'clap', 'id': 'org.kick.test.synth', 'version': '1.0.0'})
+            shutil.rmtree(home / '.download', ignore_errors=True)  # nothing kept from before
+            state.update(down=(404, b''), bad=temp / 'nothing', good=mirrored)
+            listing = job('packages.list', {'source': base})
+            alone = job('packages.install', {'source': base, 'id': 'org.kick.test.synth'})
+            check(listing['state'] == 'done' and alone['state'] == 'done' and len(store()) == 1, 'with one mirror left, a device lists and installs from it: ' + listing['error'] + alone['error'])
+            state.update(down=None, bad=state['site'], good=None)
+            made, _ = mirror()
+            check(made.returncode == 0 and fetched() == ['/repository.json', '/repository.sig'], 'run again with nothing new, it fetches the root alone: ' + made.stdout + made.stderr[-600:])
+
+            # It follows a takedown: the withdrawn version's files go, and the rest stay.
+            before = {f.name for f in (mirrored / 'blobs').rglob('*') if f.is_file()}
+            revoked = json.loads((repo / 'revoked.json').read_text())
+            (repo / 'revoked.json').write_text(json.dumps(dict(revoked, versions=[{'id': 'org.kick.test.synth', 'version': '1.0.0', 'reason': 'a test', 'date': '2026-11-11'}])))
+            state['site'] = site('web10', 10, '--previous-site', state['site'])
+            made, _ = mirror()
+            after = {f.name for f in (mirrored / 'blobs').rglob('*') if f.is_file()}
+            check(made.returncode == 0 and synth_blob in before and synth_blob not in after and after == set((state['site'] / 'blobs.txt').read_text().split()) and
+                  (mirrored / 'repository.json').read_bytes() == (state['site'] / 'repository.json').read_bytes(), 'a mirror brought up to date drops what was withdrawn, and only that: ' + made.stdout + made.stderr[-600:])
+
+            # A blob no place has whole, an older root, or one not the repository's: the copy stays as it was.
+            whole = {f: f.read_bytes() for f in mirrored.rglob('*') if f.is_file()}
+            spoiled = temp / 'web-spoiled'
+            shutil.copytree(state['site'], spoiled)
+            lost = next(f for f in sorted((spoiled / 'blobs').rglob('*')) if f.is_file() and f.stat().st_size)
+            lost.write_bytes(b'!' + lost.read_bytes()[1:])
+            (mirrored / 'blobs' / lost.parent.name / lost.name).unlink()
+            whole.pop(mirrored / 'blobs' / lost.parent.name / lost.name)
+            current, state['site'] = state['site'], spoiled
+            made, _ = mirror()
+            check(made.returncode != 0 and 'not the file its listing names' in made.stderr and {f: f.read_bytes() for f in mirrored.rglob('*') if f.is_file()} == whole, 'a tampered blob is not copied: ' + made.stderr[-400:])
+            state['site'] = temp / 'web8'
+            made, _ = mirror()
+            check(made.returncode != 0 and 'older than the copy' in made.stderr, 'an older root is refused: ' + made.stderr[-400:])
+            state['site'] = temp / 'impostor-mirror'
+            made, _ = mirror()
+            check(made.returncode != 0 and 'the root names root key' in made.stderr, "another key's root is refused: " + made.stderr[-400:])
+            state['site'] = current
+            (repo / 'revoked.json').write_text(json.dumps(revoked))
+
             # Certificates are checked: a refused one fetches nothing. Python's own client
             # reaching the server with the authority shows the refusal is the certificate's.
             if not openssl:
@@ -419,8 +566,12 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
                 if trusted:
                     refused = job('packages.list', {'source': base.replace('localhost', '127.0.0.1')})
                     check(refused['state'] == 'failed' and fetched() == [], 'a certificate for another host name is refused: ' + refused['error'])
+                    other, address = serve(trusted, days=-1)
+                    refused = job('packages.list', {'source': address})
+                    check(refused['state'] == 'failed' and fetched() == [], 'an expired certificate is refused: ' + refused['error'])
+                    other.shutdown()
                 else:
-                    print('OSCAIRN_TEST_CA not set; HTTPS with a trusted certificate and a wrong host name not checked')
+                    print('OSCAIRN_TEST_CA not set; HTTPS with a trusted certificate, a wrong host name and an expired certificate not checked')
         finally:
             p.stdin.close()
             p.wait(timeout=30)
@@ -857,11 +1008,11 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
     home.mkdir()
     at = temp / 'revoking'  # the repository's address, holding each site in turn
 
-    def publish(name, serial, revoked=None, change=None):
+    def publish(name, serial, revoked=None, change=None, index='index'):
         (repo / 'revoked.json').write_text(json.dumps({'format': 'oscairn.repository-revocations', 'version': 1, 'keys': [], 'builds': [], 'versions': [], **(revoked or {})}))
         # Every release counts as published (--previous is the same tree), so a revoked key's stay
         # listed rather than refused as new ones.
-        out = site(name, serial, '--previous', repo)
+        out = site(name, serial, '--previous', repo, index=index)
         if change:  # the root changed after it was built, and signed again
             root = json.loads((out / 'repository.json').read_text())
             change(out, root)
@@ -946,13 +1097,17 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
         check(state['state'] == 'done' and release(out, 'org.kick.duo', '1.0.0')[0].get('noExport') == [elsewhere] and
               (temp / 'revoking24-exports' / f'org.kick.duo-1.0.0-{here}.olib').is_file() and not (temp / 'revoking24-exports' / f'org.kick.duo-1.0.0-{elsewhere}.olib').exists(),
               'another platform\'s build revoked: this device installs, and only that platform\'s archive is not made: ' + state['error'])
-        rpc('plugins.remove', {'format': 'clap', 'id': 'org.kick.duo', 'version': '1.0.0'})
         out = publish('revoking25', 25, {'builds': [{'sha256': digest[here], **build_revoked}], 'versions': [{'id': 'org.kick.test.synth', 'version': '1.0.0', **withdrawal}]})
+        before = record('org.kick.duo').get('withdrawn', 'absent')
+        job('packages.list', {'source': str(at)})
+        check(before is None and record('org.kick.duo').get('withdrawn') == {'repository': 'Test repository', **build_revoked} and any(x['id'] == 'org.kick.duo' for x in store()),
+              'an installed build the list revokes is reported as withdrawn, and not removed: ' + json.dumps(record('org.kick.duo')))
+        rpc('plugins.remove', {'format': 'clap', 'id': 'org.kick.duo', 'version': '1.0.0'})
         state = job('packages.install', {'source': str(at), 'id': 'org.kick.duo'})
         check(state['state'] == 'failed' and 'org.kick.duo 1.0.0 was withdrawn by Test repository: a test build revocation' in state['error'] and
-              release(out, 'org.kick.duo', '1.0.0')[0].get('noExport') == [here] and release(out, 'org.kick.test.synth', '1.0.0')[0].get('noExport') is True and
+              release(out, 'org.kick.duo', '1.0.0')[0].get('noExport') == [here] and release(out, 'org.kick.test.synth', '1.0.0')[0].get('noExport') is True and release(out, 'org.kick.test.synth', '1.0.0')[1] is None and
               not (temp / 'revoking25-exports' / f'org.kick.test.synth-1.0.0-{here}.olib').exists(),
-              'this platform\'s build revoked refuses it here; a withdrawn version has no ready-made archive: ' + state['error'])
+              'this platform\'s build revoked refuses it here, its files not published; nor are a withdrawn version\'s, which has no ready-made archive: ' + state['error'])
         # An archive installed from a file is checked against the lists kept from the repositories on, with no network (decided 2026-11-12).
         error = rpc('library.install', {'file': str(temp / 'site-exports' / f'org.kick.test.synth-1.0.0-{here}.olib')}, expect_error=True)
         refused = rpc('library.install', {'file': str(temp / 'site-exports' / f'org.kick.duo-1.0.0-{here}.olib')}, expect_error=True)
@@ -963,6 +1118,49 @@ with tempfile.TemporaryDirectory(prefix='oscairn-repository-') as temporary:
         rpc('packages.enableRepository', {'address': str(at), 'enabled': False})
         installed = rpc('library.install', {'file': str(temp / 'site-exports' / f'org.kick.duo-1.0.0-{here}.olib')})
         check(any(p['id'] == 'org.kick.duo' for p in store()), 'with that repository off, its list no longer applies to files')
+
+        # The official repository's list, as this device keeps it, applies to every other repository's
+        # packages by key and by build, not by version: an ID and version there may be another package here.
+        rpc('packages.enableRepository', {'address': str(at), 'enabled': True})
+        publish('revoking26', 26)
+        official = home / 'Repositories' / '6a7eceba0a34104fea44e99e8c904fc53f410b4ad7ee615bbb51bf6876630841' / 'org.oscairn.main.revocations.json'
+        official.parent.mkdir(parents=True, exist_ok=True)
+
+        def officially(**revoked):
+            official.write_text(json.dumps({'format': 'oscairn.repository-revocations', 'version': 1, 'keys': [], 'builds': [], 'versions': [], **revoked}))
+            return job('packages.list', {'source': str(at)})
+        state = officially(builds=[{'sha256': digest[here], **build_revoked}], versions=[{'id': 'org.kick.test.synth', 'version': '1.0.0', **withdrawal}])
+        refused = job('packages.install', {'source': str(at), 'id': 'org.kick.duo'})
+        check(state['state'] == 'done' and withdrawn(state, 'org.kick.test.synth')['1.0.0'] is None and
+              refused['state'] == 'failed' and 'org.kick.duo 1.0.0 was withdrawn by Oscairn: a test build revocation' in refused['error'] and
+              record('org.kick.duo').get('withdrawn') == {'repository': 'Oscairn', **build_revoked} and record('org.kick.test.synth').get('withdrawn', 'absent') is None,
+              'a build the official list revokes is refused from another repository, and reported where installed; the versions it withdraws are its own: ' + refused['error'] + ' ' + json.dumps(records()))
+        state = officially(keys=[{'key': keys['publisher'][1], **revocation}])
+        refused = job('packages.install', {'source': str(at), 'id': 'org.kick.factory', 'version': '1.1.0'})
+        check(withdrawn(state, 'org.kick.factory')['1.1.0'] == {'repository': 'Oscairn', **revocation} and refused['state'] == 'failed' and
+              'org.kick.factory 1.1.0 was withdrawn by Oscairn: a test key revocation' in refused['error'] and record('org.kick.test.synth').get('withdrawn') == {'repository': 'Oscairn', **revocation},
+              'a key the official list revokes is refused from another repository, and what it signed reported: ' + refused['error'])
+        official.unlink()
+
+        # A stolen index key: the repository moves to a new one and revokes the old. The thief then signs a
+        # newer root with the old key and a list leaving it out; this device remembers.
+        config = json.loads((repo / 'repository-config.json').read_text())
+        old = config['indexKey']
+        (temp / 'new-index.pub').write_bytes((keys['impostor-index'][1] + '\n').encode())
+        run(tool, 'file', temp / 'root.key', temp / 'new-index.pub', temp / 'new-index.sig')
+        config['indexKey'] = {'key': keys['impostor-index'][1], 'signature': json.loads((temp / 'new-index.sig').read_text())[0]['signature']}
+        (repo / 'repository-config.json').write_text(json.dumps(config))
+        publish('revoking27', 27, {'keys': [{'key': keys['index'][1], 'reason': 'stolen', 'date': '2026-11-13'}]}, index='impostor-index')
+        state = job('packages.list', {'source': str(at)})
+        check(state['state'] == 'done' and state['serial'] == 27, 'a repository changes its index key and revokes the old one: ' + state['error'])
+        config['indexKey'] = old
+        (repo / 'repository-config.json').write_text(json.dumps(config))
+        publish('revoking99', 99)
+        before = kept_list()
+        state = job('packages.list', {'source': str(at)})
+        seen = json.loads((home / 'repositories.json').read_text())['seen'][keys['root'][1]]['org.example.test']
+        check(state['state'] == 'failed' and f"its index key {keys['index'][0]} was revoked by this repository (stolen)" in state['error'] and seen == 27 and kept_list() == before,
+              'a newer root signed with the revoked index key is refused, and nothing of it is kept: ' + state['error'])
     finally:
         p.stdin.close()
         p.wait(timeout=30)

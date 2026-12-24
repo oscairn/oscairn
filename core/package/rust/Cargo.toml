@@ -22,6 +22,11 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 serde = { version = "1", default-features = false, features = ["std"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
+# Apple silicon's SHA-256 instructions, 5 times the software's speed; x86 finds its own without this.
+# shortcut: a Linux device hashes in software; drop target_os once a device build has compiled sha2-asm's assembly.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "0.10", default-features = false, features = ["asm"] }
+
 # The free room where a package is staged (std has no statvfs): src/space.rs, a safe wrapper, so the crate keeps
 # forbidding unsafe code. In Cargo.lock already (tempfile's), so a device's offline crates package has it.
 [target.'cfg(unix)'.dependencies]

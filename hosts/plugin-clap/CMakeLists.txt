@@ -68,7 +68,7 @@ if(TARGET oscairn_plugin_rust) # the Rust shell alone follows the DAW's transpor
         set(oscairn_rust_shell oscairn_clap_rust)
     endif()
     add_test(NAME plugin-clap-transport COMMAND "${plugin_clap_transport_test}" $<TARGET_FILE:${oscairn_rust_shell}>
-        $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_delay>)
+        $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn-test-delay>)
     set_tests_properties(plugin-clap-transport PROPERTIES TIMEOUT 180)
     # clap_shell.cpp's checks on the Rust shell, as a Rust host: the descriptor, ports, parameters, notes at many block sizes, automation, state
     add_test(NAME plugin-clap-shell-rust COMMAND "${plugin_clap_shell_test}" $<TARGET_FILE:${oscairn_rust_shell}> $<TARGET_FILE:oscairn_basic_synth>)

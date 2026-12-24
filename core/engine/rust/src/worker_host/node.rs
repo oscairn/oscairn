@@ -129,6 +129,7 @@ pub(crate) struct Node {
     // which busy_blocks counts apart); panics sent right after a block not rendered (missed).
     pub(super) late: AtomicU64,
     pub(super) silent: AtomicU64,
+    misses_told: AtomicU64, // the supervisor's: deadline_misses as it last put them in the log
     pub(super) busy_blocks: AtomicU64,
     pub(super) miss_panics: AtomicU64,
     pub(super) called: AtomicU64,
@@ -350,6 +351,7 @@ impl Node {
             busy: AtomicBool::new(false),
             late: AtomicU64::new(0),
             silent: AtomicU64::new(0),
+            misses_told: AtomicU64::new(0),
             busy_blocks: AtomicU64::new(0),
             miss_panics: AtomicU64::new(0),
             called: AtomicU64::new(0),
@@ -424,6 +426,20 @@ impl Node {
     }
     pub(super) fn worker_node(&self) -> u32 {
         self.node.load(Relaxed)
+    }
+    /// Every block past its time: the plugin's own, and those played late or silenced.
+    pub(super) fn deadline_misses(&self) -> u64 {
+        self.shared().deadlineMisses.load(SeqCst) + self.late.load(Relaxed) + self.silent.load(Relaxed)
+    }
+    /// Those since the last call. The supervisor's thread.
+    pub(super) fn new_misses(&self) -> u64 {
+        let all = self.deadline_misses();
+        let told = self.misses_told.swap(all, Relaxed);
+        if all < told {
+            all // a restarted worker's plugin counts from 0
+        } else {
+            all - told
+        }
     }
     pub(super) fn id(&self) -> &[u8] {
         &self.id

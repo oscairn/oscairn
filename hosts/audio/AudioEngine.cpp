@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -137,19 +138,23 @@ namespace oscairn::host
         session_        = std::make_unique<Session>( sampleRate_, maxFrames, Lv2BufferLimits{}, channelMap_.layout() );
         surfaces_       = std::make_unique<ControllerSurfaces>( *session_ );
         session_->setBundledPlugins( pluginDir );
-        const auto seq   = session_->add( "sequencer", pluginDir + "/oscairn-step-sequencer.clap" );
+        // The step sequencer is moving to a repository of its own (#441): without it there is no Sequencer part.
+        const auto seqFile = pluginDir + "/oscairn-step-sequencer.clap";
+        const bool hasSeq  = std::filesystem::exists( seqFile );
+        const auto seq     = hasSeq ? session_->add( "sequencer", seqFile ) : 0;
         const auto synth = session_->add( "synth", pluginDir + "/oscairn-basic-synth.clap" );
-        const auto delay = session_->add( "delay", pluginDir + "/oscairn-delay.clap" );
-        // The startup Performance, in parts like any other: a Synth part the keys play (the
+        // The startup Performance, in parts like any other: a Synth part the keys play
         // and a Sequencer part whose step sequencer plays the same
         // synth. The nodes keep the names the panel layouts bind to.
         const auto synthPart = session_->addPart( "Synth" );
         session_->insertIntoPart( synthPart, 0, synth );
-        session_->insertIntoPart( synthPart, 1, delay );
-        PartInput generates; generates.kind = PartInput::Kind::None;
-        const auto groovebox = session_->addPart( "Sequencer", generates );
-        session_->insertIntoPart( groovebox, 0, seq );
-        session_->connectNotes( seq, synth );
+        if( hasSeq )
+        {
+            PartInput generates; generates.kind = PartInput::Kind::None;
+            const auto groovebox = session_->addPart( "Sequencer", generates );
+            session_->insertIntoPart( groovebox, 0, seq );
+            session_->connectNotes( seq, synth );
+        }
         session_->commit();
         session_->clearHistory(); // undo starts from the startup instrument
 #endif
@@ -506,7 +511,7 @@ namespace oscairn::host
             // The device's underruns and overruns, where its host reports them (ALSA's); else the callbacks that came a buffer late.
             status.audioUnderruns=stats.xruns>=0?uint64_t(stats.xruns):lateCallbacks_.load(std::memory_order_relaxed);
             if(stats.latencyMs>0)outputLatencyMs_.store(std::max(stats.latencyMs,1000.0*info_.frames/std::max(1.0,info_.rate)),std::memory_order_relaxed);
-            if(stats.errors){const auto error=stream_->lastError();if(!error.empty()&&error!=lastDeviceError_){lastDeviceError_=error;std::fprintf(stderr,"oscairn: the audio device reported: %s\n",error.c_str());}}
+            if(stats.errors){const auto error=stream_->lastError();if(!error.empty()&&error!=lastDeviceError_){lastDeviceError_=error;std::fprintf(stderr,"%soscairn: the audio device reported: %s\n",std::getenv("OSCAIRN_LOG_DIR")?"<4>":"",error.c_str());}}
         }
         status.audioDeviceList=deviceList_;
         status.audioReady=started_.load() && !reopenings_ && !silent_;

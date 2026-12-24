@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "oscairn/discovery.h"
-#include "Extract.h"
 #include <iostream>
 #ifdef __linux__
 #include <fcntl.h>
@@ -18,6 +17,7 @@
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define OSCAIRN_SCAN_SANITIZED 1
 #endif
+extern "C" int rust_extract(const char* extractor, const char* file); // engine/rust/src/package.rs
 int main(int argc,char** argv) {
     try {
         // --extract <extractor> <file>: an item's metadata (RFC 0023 step 4), from an untrusted file.
@@ -44,7 +44,7 @@ int main(int argc,char** argv) {
         if(!kick::clap::confineHelper(1ull<<30)){std::cerr<<"cannot limit scanner memory\n";return 3;}
         _setmode(_fileno(stdout),_O_BINARY); // the answer's bytes as they are, no CR added
 #endif
-        if(extract){const auto out=oscairn::extract(argv[2],file);std::cout.write(out.data(),std::streamsize(out.size()));return 0;}
+        if(extract)return rust_extract(argv[2],file.c_str());
         const auto result=kick::clap::encodeScan(oscairn::inspectPlugin(argv[2],std::string(argv[1])=="--presets"));
         std::cout.write(result.data(),result.size());return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

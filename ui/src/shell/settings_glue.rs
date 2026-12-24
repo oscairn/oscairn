@@ -15,22 +15,38 @@ pub fn theme_followed() {
     })
 }
 
+/// Looks for the work's end every few frames, only while there is some.
+fn await_work(id: usize, awaited: std::sync::mpsc::Receiver<crate::settings_diagnostics::Done>) {
+    slint::Timer::single_shot(Duration::from_millis(50), move || match awaited.try_recv() {
+        Ok(done) => with_app(id, |a| a.on_settings(|s| s.worked(done))),
+        Err(std::sync::mpsc::TryRecvError::Empty) => await_work(id, awaited),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+    });
+}
+
 impl App {
     /// Something for the Settings app, then what it asks the engine sent, and the menu or question it has ready opened.
     pub(super) fn on_settings<R>(&mut self, f: impl FnOnce(&mut settings_app::Screen) -> R) -> R {
         let r = f(&mut self.settings);
+        let mut unsent = vec![];
         for send in std::mem::take(&mut self.settings.out) {
             let call = send.call;
             let (method, params) = (call.method, call.params.clone());
+            let kept = matches!(call.step, settings_app::Step::Diagnostics(_)).then(|| call.clone());
             let request = Request::SettingsApp(call);
             match send.after {
-                None => self.send(request, method, params),
+                None => {
+                    if !self.sent(request, method, params) {
+                        unsent.extend(kept);
+                    }
+                }
                 Some(after) => {
                     let id = me();
                     slint::Timer::single_shot(after, move || with_app(id, |a| a.send(request, method, params)));
                 }
             }
         }
+        self.settings_work(unsent);
         // A theme chosen, the bar's meters, the control popup's switch or the Tab placement changed are shown from the event loop: putting a
         // theme in the window runs the handlers of the screens, which this cannot be inside of.
         let (theme, meters, popup, placement) = self.settings.take_look();
@@ -88,6 +104,24 @@ impl App {
             self.show_bar();
         }
         r
+    }
+
+    /// What the Diagnostics page reads and writes, off the UI thread, and the calls of its that had no engine to go to: answered
+    /// as failed, as what it collects is wanted most then.
+    fn settings_work(&mut self, unsent: Vec<settings_app::Call>) {
+        let id = me();
+        for work in self.settings.take_work() {
+            let (done, awaited) = std::sync::mpsc::channel();
+            std::thread::spawn(move || done.send(work()));
+            await_work(id, awaited);
+        }
+        for (after, done) in self.settings.take_later() {
+            slint::Timer::single_shot(after, move || with_app(id, |a| a.on_settings(|s| s.worked(done))));
+        }
+        for call in unsent {
+            let why = crate::client::Error { code: 0, message: "no engine".into(), data: Default::default() };
+            self.on_settings(|s| s.reply(call, Err(why)));
+        }
     }
 
     /// A navigation action or tap for the Settings app, and where it takes the shell.

@@ -41,6 +41,7 @@ use std::rc::Rc;
 
 mod page;
 pub use page::LAYOUT as PAGE_LAYOUT;
+pub(crate) use page::{played, sounding};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -81,7 +82,7 @@ enum Item {
     Solo,
     /// The part's note input (its input wires): off, it takes no new notes and held ones end.
     InputOn,
-    /// The part's instrument plugin: off, it rings out and is not run.
+    /// The part's power: off, its plugins ring out and are not run.
     PluginOn,
     Output,
     Key,
@@ -189,6 +190,12 @@ pub struct Screen {
     /// left while they stay within an octave of it (part/page.rs `octave_split`), so Octave + at −1 shows +1 and −1,
     /// not 0 and +11, and Transpose + at −12 shows −1 and +1, not 0 and −11.
     octave: Option<i64>,
+    /// The part's own range limited its zones since the part was opened: the page keeps its row, so widening it to every key
+    /// does not take the row away from under the dial.
+    limited: bool,
+    /// Each part's plugins that played when its power went off: power on brings back those, not the ones already off.
+    /// shortcut: kept while the app runs; after a restart power on wakes every plugin. The engine would have to store it.
+    asleep: HashMap<u64, Vec<u64>>,
     /// Requests for the shell to send.
     pub out: Vec<Out>,
 }
@@ -200,7 +207,7 @@ impl Screen {
         let state = window.global::<PartState>();
         state.set_rows(ModelRc::from(rows.clone()));
         state.set_info(ModelRc::from(info.clone()));
-        Screen { ui: window.as_weak(), graph: Value::Null, id: 0, part: Value::Null, inputs: vec![], outputs: vec![], perf_key: Value::Null, scales: vec![], removing: false, asking: false, active: false, cursor: Cursor::new(0, 1), editing: false, menu: None, info_cursor: Cursor::new(0, 1), rows, info, keys: true, said: String::new(), octave: None, out: vec![] }
+        Screen { ui: window.as_weak(), graph: Value::Null, id: 0, part: Value::Null, inputs: vec![], outputs: vec![], perf_key: Value::Null, scales: vec![], removing: false, asking: false, active: false, cursor: Cursor::new(0, 1), editing: false, menu: None, info_cursor: Cursor::new(0, 1), rows, info, keys: true, said: String::new(), octave: None, limited: false, asleep: HashMap::new(), out: vec![] }
     }
 
     /// The input that plays this part, for its keyboard: the first device rule that names a connected
@@ -248,6 +255,7 @@ impl Screen {
         self.removing = false;
         self.asking = false;
         self.octave = None;
+        self.limited = false;
         self.info_cursor = Cursor::new(0, 1);
         self.say(String::new());
         self.load();
@@ -262,6 +270,8 @@ impl Screen {
 
     fn load(&mut self) {
         self.part = self.graph["parts"].as_array().and_then(|p| p.iter().find(|p| p["id"].as_u64() == Some(self.id))).cloned().unwrap_or(Value::Null);
+        let (low, high, _) = self.zone();
+        self.limited |= (low, high) != (0, 127) || self.velocities() != (0, 127);
     }
 
     /// controls.changed: this part's level, pan and mute moved live (its level and pan not while the dial has them).
@@ -597,8 +607,30 @@ impl Screen {
     }
 
     fn plugin_on(&self) -> bool {
-        let node = self.instrument();
-        self.graph["nodes"].as_array().into_iter().flatten().any(|n| n["id"].as_u64() == node && n["enabled"] != false)
+        self.part.is_object() && !crate::edit::asleep(&self.graph, &self.part)
+    }
+
+    /// The part's power (#531): off puts every plugin of it to sleep, on wakes those that played before.
+    fn set_power(&mut self, on: bool) {
+        let mut flat = Vec::new();
+        chain_nodes(&self.part["chain"], &self.part["splits"], 0, &mut flat);
+        let Some(nodes) = self.graph["nodes"].as_array_mut() else { return };
+        let mut turn: Vec<&mut Value> = nodes.iter_mut().filter(|n| n["id"].as_u64().is_some_and(|id| flat.contains(&id)) && (n["enabled"] != false) != on).collect();
+        if on {
+            let slept = self.asleep.remove(&self.id).unwrap_or_default();
+            // None of them there (the app restarted, the chain changed): all of the part's.
+            if turn.iter().any(|n| n["id"].as_u64().is_some_and(|id| slept.contains(&id))) {
+                turn.retain(|n| n["id"].as_u64().is_some_and(|id| slept.contains(&id)));
+            }
+        } else {
+            self.asleep.insert(self.id, turn.iter().filter_map(|n| n["id"].as_u64()).collect());
+        }
+        for n in turn {
+            n["enabled"] = json!(on);
+            self.out.push((Request::Edit, "graph.enable", json!({"node": n["id"], "enabled": on})));
+        }
+        self.out.push((Request::Edit, "graph.commit", json!({})));
+        self.say(String::new());
     }
 
     /// What the part is made of, read only: its sound and engine, where it plays, its sends and effects.
@@ -978,11 +1010,9 @@ impl Screen {
                 self.say(String::new());
             }
             Item::PluginOn => {
-                let (Some(node), on) = (self.instrument(), !self.plugin_on()) else { return Outcome::Stay };
-                if let Some(n) = self.graph["nodes"].as_array_mut().and_then(|ns| ns.iter_mut().find(|x| x["id"].as_u64() == Some(node))) {
-                    n["enabled"] = json!(on);
+                if self.instrument().is_some() {
+                    self.set_power(!self.plugin_on());
                 }
-                self.edit("graph.enable", json!({"node": node, "enabled": on}));
             }
             Item::Devices => self.menu = Some((Menu::Devices, Cursor::new(0, 1))),
             Item::MidiOut => self.menu = Some((Menu::MidiOut, Cursor::new(0, 1))),

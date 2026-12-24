@@ -111,8 +111,8 @@ Checked when built and tested; the sections below say how.
       read, not an install from the web.
       2026-11-12: per-platform fetches, each piece from the mirrors, the blob base and the
       address in turn and resumed by a range request (step 1's pieces).
-      Not yet: fetching the root from a mirror when the repository's own address
-      is down) (#74)
+      2026-12-22: the root and index read from a mirror when the repository's own address fails
+      ([mirrors](#mirrors)); `control-repository-web`, `packages_install.rs` for the Rust session) (#74, #85)
 - [ ] 3. Publishing: the `oscairn publish` command, checks, immutable versions and yanking (#76)
 - [ ] 4. Revocation lists and the takedown process
       (built 2026-11-11: the list's format specified ([the revocation list](#the-revocation-list));
@@ -127,10 +127,15 @@ Checked when built and tested; the sections below say how.
       an archive installed from a file checked against the last list kept from each repository
       on, with no network; a revoked build refused only on its own platform, whose ready-made
       archive is not made, nor a withdrawn version's or a revoked key's package's;
-      `control-repository`. Not yet: the takedown policy, the
-      official list in system images, revoked builds in what is installed, remembering revoked
-      index keys; the official list applying to another repository is not tested, nor the publish
-      job removing a ready-made archive already uploaded (no test runs the workflow)) (#77)
+      `control-repository`. 2026-12-22: the takedown policy written
+      ([POLICY.md](../../tools/package-repository/template/POLICY.md)); publishing deletes the files only
+      withdrawn releases and revoked builds have (`package-repository-publish` runs the workflow's own
+      scripts); revoked builds reported in what is installed; index keys a list revoked remembered; the
+      official list tested applying to another repository; a system image's snapshot carrying the signed
+      list to an offline device (`control-preinstall`), which the image build installs when it was
+      fetched ([releasing](../releasing.md#the-repository-in-system-images)). Not yet: an image with it
+      booted on a device; the Rust session reading the snapshot; the policy published in the live
+      repository) (#77)
 - [ ] 5. Discovery: Install… in the Library, the Catalog app, compatibility filters
       (built 2026-11-07 on the desktop, [interim](#in-the-library) until the Catalog app:
       Install… with Catalog and File; the Catalog listing the enabled repositories' packages of
@@ -157,7 +162,11 @@ Checked when built and tested; the sections below say how.
       `control-repository`, `desktop-gaps`. Not
       yet: `packages.updates`, update lists and a card on Home, Performances' locks, apps) (#81)
 - [ ] 7. Offline and multi-device: fetching for a device, USB subsets, a paired computer as a source (#83)
-- [ ] 8. The official repository goes public: hosting, mirrors, policy (#85)
+- [ ] 8. The official repository goes public: hosting, mirrors, policy
+      (2026-12-22: devices go on from a mirror when the repository's address fails; `mirror.py` makes and
+      updates one; `mirrors` checked by the index builder; the policy, and the root key ceremony and what
+      to do when a key is lost ([KEYS.md](../../tools/package-repository/template/KEYS.md)). Not yet, the
+      owner's: two mirrors hosted and listed (the live repository lists none), the ceremony held) (#85)
 - [ ] 9. Each version's plugins in the index; repositories' kept state keyed by their root key
       ([finding missing plugins](#finding-missing-plugins))
       (built 2026-11-11: serials seen and kept indexes keyed by root key and repository ID,
@@ -767,7 +776,8 @@ search:
   before anything of it is checked further or kept, with both keys' IDs: "its root key is …, not
   the one this device has for it (…); nothing from it was used". The snapshot that comes with the
   app is read only with a shipped repository's key ([preinstalled packages](#preinstalled-packages)).
-  Mirrors change nothing: the root is fetched from the repository's own address, and the index and
+  Mirrors change nothing: the root is fetched from the repository's own address, or when that fails
+  from a mirror under the same rule, and the index and
   blobs a mirror serves are checked by the hashes in that root. A folder or an address not added
   yet (Settings reads one before asking to trust its key) may have any key trusted for
   `repositories`; a folder copy is then named and recorded as the known repository with its key.
@@ -776,8 +786,8 @@ search:
   through a system image or by the user removing and adding it again
   ([keys](#keys-1)). So the rule stays strict. `control-repository`, `control-preinstall`.
 - **Freezing:** a stale mirror can keep serving an old, valid root. Without a clock a device
-  cannot tell. It fetches the root from the repository's own address when it can and blobs
-  from mirrors; with a clock it shows the root's age.
+  cannot tell. It fetches the root from the repository's own address when it can, from a mirror
+  only when that fails, and blobs from mirrors; with a clock it shows the root's age.
 
 ## Publishing
 
@@ -1678,20 +1688,21 @@ publishers' keys for content, not for code: a new code publisher is approved onc
   and applied on devices 2026-11-11 ([below](#the-revocation-list)). Revised the same day from
   the owner's request: what is installed is never deleted or disabled silently, so a revoked build
   no longer stops loading on refresh; the user is told, where they look, and offered to remove or
-  replace it, and nothing interrupts on stage. The official list is to travel in system images
-  too (not built).
+  replace it, and nothing interrupts on stage. The official list travels in system images
+  too (built 2026-12-22, [releasing](../releasing.md#the-repository-in-system-images)).
 - **Takedown for safety** (malware, a build that harms devices): the version is revoked and its
-  blobs removed.
+  blobs removed. The index builder names them (`removed.txt`: what only a withdrawn version, a revoked
+  key's release or a revoked build has) and the publish job deletes them.
 - **Takedown for rights** (a copyright claim): the blobs are removed from the repository and
   its mirrors and the index marks the version removed. Copies already installed are not
   revoked: that is a legal matter between the parties, not a safety one.
-- A published policy says who decides, how to report, and how a publisher appeals. Every
+- A published policy ([POLICY.md](../../tools/package-repository/template/POLICY.md)) says who decides,
+  how to report, and how a publisher appeals. Every
   takedown is a commit in the submissions repository, so the record is public.
 
 ### The revocation list
 
-Specified and built on devices 2026-11-11 (step 4; the takedown policy and system images are
-not). Until then the root named a list and the index builder wrote `revoked.json` into it, but
+Specified and built on devices 2026-11-11 (step 4). Until then the root named a list and the index builder wrote `revoked.json` into it, but
 no entry format was specified beyond a `reason`, and nothing applied it.
 
 **Format.** `revocations/<sha256>.json`, what the maintainers keep as `revoked.json`:
@@ -1787,8 +1798,12 @@ decided 2026-11-12).
   archive. Nothing removes or disables it, and nothing interrupts: the Catalog's row says
   "Withdrawn by <repository>: <reason>", with Update to a newer version when there is one, and its
   details say "<name> <version> was withdrawn by <repository>: <reason>", how to replace it, and to
-  remove it from the Library's list. A revoked build in what is installed is not reported:
-  `packages.json` does not record build digests.
+  remove it from the Library's list. A revoked build is known by the digest of the build in the
+  store, read only when a list that applies names builds (built 2026-12-22).
+- **An index key a kept list revoked** is refused, whatever a later root's own list says (built
+  2026-12-22): a thief holding it cannot come back with a newer root that leaves the revocation out.
+  Every list kept from that root key counts, not only this repository ID's. So a list goes on naming an old index key for good, and
+  the index builder refuses one that stops.
 - **Rollback:** the list rides the root's serial, which a device refuses to see go down per root
   key and repository ID ([kept state](#kept-state-keyed-by-the-root-key)), so an older list comes
   only with an older root, refused before anything is kept.
@@ -1797,19 +1812,16 @@ decided 2026-11-12).
 newest; an installed one reported and kept; a revoked key's package refused; an older root (and its
 list) refused, the newer list still kept; a list without its date, one whose `keys` is not a list
 and a root naming none each refusing the repository, keeping nothing. `desktop-gaps` tests the
-Catalog's offer and wording. Not tested: the official list applying to another repository (its key
-cannot sign a test repository).
+Catalog's offer and wording. The official list applying to another repository is tested with a list
+put where the device keeps it (2026-12-22), since its key cannot sign a test repository.
 
 `control-repository` also tests (2026-11-12) another platform's revoked build leaving this
 device's install and export, this platform's refusing the install, a withdrawn version having no
 export, and files refused for a withdrawn version or this platform's revoked build until the
 repository is turned off.
 
-Not built: the takedown policy; the
-official list in system images; a revoked build stopping to
-load, which the revision above drops; remembering an index key a list revoked, so that a stolen index key
-signing a later root with a list that leaves itself out is still refused (today the serial alone
-protects a device that saw the revocation only until the thief publishes a higher serial).
+Dropped by the revision above: a revoked build stopping to load. The Rust session does not read the
+shipped snapshot yet, so a product built on it takes the list from the network alone.
 
 ### What scanning can do
 
@@ -1989,6 +2001,18 @@ Anyone can mirror the repository by copying the static tree: the root, its signa
 CDN's own copy. The root lists mirrors and devices try them in turn. Mirrors need no trust: a
 device checks the root's signature and every file's hash, and refuses a root with a lower
 serial than one it has seen ([freshness](#signatures-and-freshness)).
+`tools/package-repository/mirror.py` makes and updates such a tree, checked, without what was withdrawn.
+
+**When the repository's own address fails** (built 2026-12-22): gone, answering an error, or answering
+with something else, as a lapsed domain does. A device keeps the mirrors the last root it read named, by
+the repository's address (`Repositories/<root key>/<SHA-256 of the address>.mirrors.json`, the first
+eight that are web addresses), and reads the repository whole from each in turn: root, revocation
+list and index from the same mirror, since a root and an index from different places may not match.
+Each is held to what the address is: the root key recorded for it, no revoked index key, and no serial lower than
+seen, so a stale mirror is passed over. What is installed is recorded as from the repository, not
+the mirror. When every place fails the error names each. A folder or an address the device does not know
+has no mirrors, and a device with the time unknown asks nowhere. A device that never read the repository
+learns its mirrors from the snapshot its app or system image carries.
 
 ### What the project sets up
 
@@ -2004,6 +2028,9 @@ serial than one it has seen ([freshness](#signatures-and-freshness)).
 5. **The keys and the secret,** below.
 
 ### Keys
+
+The ceremony, replacing a key and what to do when one is lost or stolen, step by step:
+[KEYS.md](../../tools/package-repository/template/KEYS.md).
 
 - **The root key** is made on an offline machine and stays offline with the maintainers, with a
   backup. It signs only the index key. Devices trust the repository by its fingerprint.
@@ -2047,8 +2074,8 @@ waits on them. What remains, in order:
 2. HTTPS on Linux devices: done by RFC 0039's step 1 (libcurl with Mbed TLS in the image,
    `JUCE_USE_CURL` on); the core's `Transport` did not change. A device whose time is unknown
    fetches nothing from the web and says to set the time first (RFC 0035, decided 2026-11-08).
-3. `.orepo` files, each installed package recording its repository, and the root fetched from a
-   mirror when the repository's own address is down. (The desktop installing from an address and
+3. `.orepo` files, and each installed package recording its repository. The root fetched from a
+   mirror when the repository's own address is down: done 2026-12-22. (The desktop installing from an address and
    a device's list of repositories: done 2026-11-07, see Progress.)
 4. Tests for the free-space refusal and a drive pulled midway.
 5. Step 3's `oscairn publish`: pack (or take) the release, run the checks the submissions

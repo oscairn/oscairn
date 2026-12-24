@@ -1,6 +1,6 @@
 {
   "format": "oscairn.layout", "version": 1,
-  "screen": {"mode": "full", "min": {"width": 320, "height": 200}, "grid": {"columns": 24, "rows": 8}},
+  "screen": {"mode": "full", "min": {"width": 320, "height": 200}, "grid": {"columns": 24, "rows": 19}},
   "pages": [
     {"id": "main", "title": "Main", "elements": [
       {"element": "button", "parameter": {"id": 1}, "icon": "edit", "place": {"x": 0, "y": 0, "w": 15, "h": 1}},
@@ -13,12 +13,29 @@
       {"element": "button", "parameter": {"id": 16}, "place": {"x": 18, "y": 1, "w": 6, "h": 1}},
       {"element": "slider", "parameter": {"id": 6}, "place": {"x": 0, "y": 2, "w": 12, "h": 1}},
       {"element": "slider", "parameter": {"id": 7}, "place": {"x": 12, "y": 2, "w": 12, "h": 1}},
-      {"element": "range", "label": "Range", "parameter": {"module": "Part", "field": "keyLow", "index": 1}, "high": {"module": "Part", "field": "keyHigh", "index": 1}, "place": {"x": 0, "y": 3, "w": 24, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
-      {"element": "range", "label": "Velocity", "parameter": {"module": "Part", "field": "velocityLow", "index": 1}, "high": {"module": "Part", "field": "velocityHigh", "index": 1}, "place": {"x": 0, "y": 4, "w": 12, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
-      {"element": "stepper", "parameter": {"id": 12}, "place": {"x": 12, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
-      {"element": "stepper", "parameter": {"id": 13}, "place": {"x": 18, "y": 4, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
-      {"element": "button", "parameter": {"id": 17}, "place": {"x": 0, "y": 5, "w": 9, "h": 1}, "visible": {"parameter": {"id": 91}, "value": 1}},
-      {"element": "button", "parameter": {"id": 18}, "place": {"x": 15, "y": 5, "w": 9, "h": 1}}
+      {"element": "range", "label": "Range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 1}, "high": {"module": "Part", "field": "keyHigh", "index": 1}, "place": {"x": 0, "y": 3, "w": 24, "h": 1}, "visible": {"parameter": {"id": 95}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 2}, "high": {"module": "Part", "field": "keyHigh", "index": 2}, "place": {"x": 0, "y": 4, "w": 24, "h": 1}, "visible": {"parameter": {"id": 114}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 3}, "high": {"module": "Part", "field": "keyHigh", "index": 3}, "place": {"x": 0, "y": 5, "w": 24, "h": 1}, "visible": {"parameter": {"id": 124}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 4}, "high": {"module": "Part", "field": "keyHigh", "index": 4}, "place": {"x": 0, "y": 6, "w": 24, "h": 1}, "visible": {"parameter": {"id": 134}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 5}, "high": {"module": "Part", "field": "keyHigh", "index": 5}, "place": {"x": 0, "y": 7, "w": 24, "h": 1}, "visible": {"parameter": {"id": 144}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 6}, "high": {"module": "Part", "field": "keyHigh", "index": 6}, "place": {"x": 0, "y": 8, "w": 24, "h": 1}, "visible": {"parameter": {"id": 154}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 7}, "high": {"module": "Part", "field": "keyHigh", "index": 7}, "place": {"x": 0, "y": 9, "w": 24, "h": 1}, "visible": {"parameter": {"id": 164}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 8}, "high": {"module": "Part", "field": "keyHigh", "index": 8}, "place": {"x": 0, "y": 10, "w": 24, "h": 1}, "visible": {"parameter": {"id": 174}, "value": 1}},
+      {"element": "range", "learn": true, "parameter": {"module": "Part", "field": "keyLow", "index": 9}, "high": {"module": "Part", "field": "keyHigh", "index": 9}, "place": {"x": 0, "y": 11, "w": 24, "h": 1}, "visible": {"parameter": {"id": 184}, "value": 1}},
+      {"element": "keyboard", "place": {"x": 0, "y": 12, "w": 24, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 2}, "high": {"module": "Part", "field": "velocityHigh", "index": 2}, "place": {"x": 0, "y": 13, "w": 12, "h": 1}, "visible": {"parameter": {"id": 114}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 3}, "high": {"module": "Part", "field": "velocityHigh", "index": 3}, "place": {"x": 12, "y": 13, "w": 12, "h": 1}, "visible": {"parameter": {"id": 124}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 4}, "high": {"module": "Part", "field": "velocityHigh", "index": 4}, "place": {"x": 0, "y": 14, "w": 12, "h": 1}, "visible": {"parameter": {"id": 134}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 5}, "high": {"module": "Part", "field": "velocityHigh", "index": 5}, "place": {"x": 12, "y": 14, "w": 12, "h": 1}, "visible": {"parameter": {"id": 144}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 6}, "high": {"module": "Part", "field": "velocityHigh", "index": 6}, "place": {"x": 0, "y": 15, "w": 12, "h": 1}, "visible": {"parameter": {"id": 154}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 7}, "high": {"module": "Part", "field": "velocityHigh", "index": 7}, "place": {"x": 12, "y": 15, "w": 12, "h": 1}, "visible": {"parameter": {"id": 164}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 8}, "high": {"module": "Part", "field": "velocityHigh", "index": 8}, "place": {"x": 0, "y": 16, "w": 12, "h": 1}, "visible": {"parameter": {"id": 174}, "value": 1}},
+      {"element": "range", "parameter": {"module": "Part", "field": "velocityLow", "index": 9}, "high": {"module": "Part", "field": "velocityHigh", "index": 9}, "place": {"x": 12, "y": 16, "w": 12, "h": 1}, "visible": {"parameter": {"id": 184}, "value": 1}},
+      {"element": "range", "label": "Velocity", "parameter": {"module": "Part", "field": "velocityLow", "index": 1}, "high": {"module": "Part", "field": "velocityHigh", "index": 1}, "place": {"x": 0, "y": 17, "w": 12, "h": 1}, "visible": {"parameter": {"id": 95}, "value": 1}},
+      {"element": "stepper", "parameter": {"id": 12}, "place": {"x": 12, "y": 17, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "stepper", "parameter": {"id": 13}, "place": {"x": 18, "y": 17, "w": 6, "h": 1}, "visible": {"parameter": {"id": 90}, "value": 1}},
+      {"element": "button", "parameter": {"id": 17}, "place": {"x": 0, "y": 18, "w": 9, "h": 1}, "visible": {"parameter": {"id": 91}, "value": 1}},
+      {"element": "button", "parameter": {"id": 18}, "place": {"x": 15, "y": 18, "w": 9, "h": 1}}
     ]},
     {"id": "input", "title": "Input", "elements": [
       {"element": "label", "text": "Input", "place": {"x": 0, "y": 0, "w": 24, "h": 1}},

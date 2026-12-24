@@ -18,11 +18,14 @@ the repository's static tree to --out:
                                each ready-made archive's stable address, a page sending the
                                browser on to <exportDownload><id>/<file>
     blobs.txt                  the SHA-256 of every blob, each in --cache under that name
+    removed.txt                the SHA-256 of each blob only withdrawn versions, revoked keys' releases
+                               and revoked builds have, for publishing to delete
     exports.txt                "<package ID> <file>" for each ready-made archive, in --exports
 
 Releases are in package format 4 (RFC 0050: a manifest of parts, each listing its files as packs,
 blobs and chunks); an earlier format is refused. A submission may leave out blobs found in --cache.
-The index is version 2, naming each version's manifest and signature and listing its parts.
+The index is version 2, naming each version's manifest and signature and listing its parts. A
+withdrawn release whose archive is gone (taken down) is left out of it.
 
 Standard library only. Exits 1 and lists every problem when anything is wrong.
 """
@@ -50,6 +53,7 @@ HEX64 = re.compile(r"^[0-9a-f]{64}$")
 HEX128 = re.compile(r"^[0-9a-f]{128}$")
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MAX_TEXT = 4096  # bytes; a device refuses longer text
+MAX_MIRRORS = 8  # a device tries no more (core/control/src/packages.cpp, maxMirrors)
 # Each revocation list and the fields of its entries, beside `reason` and `date`, with their shapes.
 REVOCATIONS = {"keys": {"key": HEX64}, "versions": {"id": ID, "version": VERSION}, "builds": {"sha256": HEX64}}
 
@@ -587,10 +591,11 @@ def read_release4(r, path, publishers, tool, archive, cache, claimed, problems, 
     }
 
 
-def check4(packages, problems):
+def check4(packages, problems, excused=lambda r, where, what: False):
     """The rules across a version 4 repository (RFC 0050): one listing per (kind, ID, version)
     forever, a plugin version's builds never changed, each asset library and plugin ID under one
-    publisher, and every asset library a plugin needs carried by its package or by one here."""
+    publisher, and every asset library a plugin needs carried by its package or by one here, unless
+    `excused` (a published release whose need was taken down)."""
     listings, builds, owners, carried = {}, {}, {}, {}
     releases = [(r, f"packages/{r['id']}/{r['release']}.json") for rs in packages.values() for r, _ in rs]
     for r, where in releases:
@@ -618,8 +623,9 @@ def check4(packages, problems):
         for plugin in r["_manifest"]["plugins"]:
             for need in plugin.get("assets", []):
                 have = ([own[need["id"]]] if need["id"] in own else []) + carried.get(need["id"], [])
-                if not any(version_key(v) >= version_key(need["version"]) for v in have):
-                    problems.add(where, f"{plugin['id']} needs the asset library {need['id']} {need['version']} or later, which neither its package nor this repository has")
+                what = f"{plugin['id']} needs the asset library {need['id']} {need['version']} or later, which neither its package nor this repository has"
+                if not any(version_key(v) >= version_key(need["version"]) for v in have) and not excused(r, where, what):
+                    problems.add(where, what)
 
 
 def assemble4(path, r, platform, cache):
@@ -654,6 +660,24 @@ def unchanged(previous, root, problems):
         old, new = load(old_path, problems), load(new_path, problems) if new_path.is_file() else None
         if old and (new is None or old.get("key") != new.get("key")):
             problems.add(new_path, "a publisher's key changed or was removed; key replacement is not built yet")
+
+
+def unrevoked(previous, before, config, revoked, publishers, problems):
+    """A device refuses an index key by the last list it kept, so a list must go on naming each one it
+    revoked: only a publisher's key may leave it (an appeal granted). And an index key that was
+    replaced must be in the list, or whoever holds the old one can still sign."""
+    now, theirs = {e["key"] for e in revoked["keys"]}, {p["key"] for p in publishers.values()}
+    for e in (before or {}).get("keys", []):
+        if e["key"] not in now and e["key"] not in theirs:
+            problems.add("revoked.json", f"no longer revokes {e['key']}, which is no publisher's key: an old index key stays revoked, or devices take it again")
+    if (previous / "repository-config.json").is_file():
+        old, new = index_key(load(previous / "repository-config.json", problems) or {}), index_key(config)
+        if old and old != new and old not in now:
+            problems.add("revoked.json", f"does not revoke the index key repository-config.json had before, {old}")
+
+
+def index_key(config):
+    return config["indexKey"].get("key") if isinstance(config.get("indexKey"), dict) else None
 
 
 def read_revocations(path, config, problems):
@@ -691,7 +715,7 @@ def read_revocations(path, config, problems):
         problems.add(where, "not format oscairn.repository-revocations, version 1")
     for name in sorted(set(revoked) - {"format", "version", *REVOCATIONS}):
         problems.add(where, f"unknown member `{name}`")
-    own = {config.get("rootKey"): "root key", config.get("indexKey", {}).get("key") if isinstance(config.get("indexKey"), dict) else None: "index key"}
+    own = {config.get("rootKey"): "root key", index_key(config): "index key"}
     for list_name, fields in REVOCATIONS.items():
         entries = revoked.get(list_name)
         if not isinstance(entries, list):
@@ -738,6 +762,12 @@ def read_revocations(path, config, problems):
             if list_name == "keys" and entry["key"] in own:
                 problems.add(at, f"revokes this repository's own {own[entry['key']]}: every device would refuse the repository")
     return revoked if len(problems) == before else None
+
+
+def withdrawn(path, revoked, publishers):
+    """Whether the list withdraws a release record's version, or revokes its publisher's key."""
+    key = publishers.get(str((load(path, Problems()) or {}).get("publisher")), {}).get("key")
+    return any((e["id"], e["version"]) == (path.parent.name, path.stem) for e in revoked["versions"]) or any(e["key"] == key for e in revoked["keys"])
 
 
 def valid_date(value):
@@ -828,14 +858,34 @@ def main():
     export_download = config.get("exportDownload")  # none: no ready-made archives
     if export_download is not None and not (isinstance(export_download, str) and export_download.startswith("https://") and export_download.endswith("-")):
         problems.add("repository-config.json", "`exportDownload` is not an https:// address ending in `-` (the tag's start, as `blobBase`)")
+    mirrors = config.get("mirrors", [])
+    if not isinstance(mirrors, list) or not all(isinstance(m, str) and re.match(r"^(https://[^/\s]|http://127\.0\.0\.1[:/])\S*$", m) for m in mirrors):
+        problems.add("repository-config.json", "`mirrors` is not a list of https:// addresses")
+    elif len(mirrors) > MAX_MIRRORS or len({m.rstrip("/") for m in mirrors}) != len(mirrors):
+        problems.add("repository-config.json", f"`mirrors` names one twice, or more than the {MAX_MIRRORS} a device tries")
     if not args.check or config.get("rootKey"):
         check_delegation(config, args.oscairn_sign, problems)
     if args.previous:
         unchanged(args.previous, root, problems)
 
     publishers = read_publishers(root, problems)
-    packages = {}
+    revoked = read_revocations(root / "revoked.json", config, problems)
+    before = None  # the list published last
+    if args.previous and (args.previous / "revoked.json").is_file():
+        before = read_revocations(args.previous / "revoked.json", {}, problems)
+    if args.previous and revoked is not None:
+        unrevoked(args.previous, before, config, revoked, publishers, problems)
+    packages, gone = {}, set()
     for path in sorted((root / "packages").glob("*/*.json")):
+        # A withdrawn release whose archive was taken down too: devices still report it installed, by the
+        # list, and there is nothing to list. Withdrawn first while the archive is there, so that
+        # removed.txt names its blobs; when it never was, they are deleted by hand.
+        if revoked is not None and withdrawn(path, revoked, publishers) and fetch(load(path, Problems()) or {}, path, args.cache, Problems()) is None:
+            print(f"note: {path.relative_to(root)}: withdrawn, and its archive is gone; left out of the index", file=sys.stderr)
+            if not (before and withdrawn(path, before, publishers)):
+                print(f"warning: {path.relative_to(root)}: its archive went before it was withdrawn, so its blobs are not known here; delete them from the releases by hand", file=sys.stderr)
+            gone.add((path.parent.name, path.stem))
+            continue
         got = read_release(path, root, publishers, args.oscairn_sign, args.cache, problems)
         if got:
             packages.setdefault(got[0]["id"], []).append(got)
@@ -845,17 +895,24 @@ def main():
         owners = {r["publisher"] for r, _ in releases}
         if len(owners) > 1:
             problems.add(f"packages/{pid}", f"a package keeps its publisher; these releases name {sorted(owners)}")
-    check4(packages, problems)
+
+    def excused(r, where, what):  # a takedown must not stop publishing over a release that needed it
+        ok = bool(gone) and args.previous is not None and (args.previous / "packages" / r["id"] / f"{r['release']}.json").is_file()
+        if ok:
+            print(f"warning: {where}: {what}; allowed, since releases were taken down", file=sys.stderr)
+        return ok
+
+    check4(packages, problems, excused)
     typed4(packages, args.cache, problems)
     # Dependencies: every package a release needs is here, at the version it needs or later.
     for pid, releases in sorted(packages.items()):
         for r, _ in releases:
             for need in r["_needs_packages"]:
                 have = [x for x, _ in packages.get(need.get("id"), []) if x.get("yanked") is None]
-                if not any(version_key(x["release"]) >= version_key(need.get("version", "")) for x in have):
-                    problems.add(f"packages/{pid}/{r['release']}.json", f"needs the package {need.get('id')} {need.get('version')} or later, which this repository does not have")
+                where, what = f"packages/{pid}/{r['release']}.json", f"needs the package {need.get('id')} {need.get('version')} or later, which this repository does not have"
+                if not any(version_key(x["release"]) >= version_key(need.get("version", "")) for x in have) and not excused(r, where, what):
+                    problems.add(where, what)
 
-    revoked = read_revocations(root / "revoked.json", config, problems)
     if revoked is not None:
         releases = [r for rs in packages.values() for r, _ in rs]
         # A revoked publisher key: devices list every version it signed as withdrawn (by the
@@ -871,7 +928,7 @@ def main():
                 if r["publisher"] == pid and not (args.previous and (args.previous / "packages" / r["id"] / f"{r['release']}.json").is_file()):
                     problems.add(f"packages/{r['id']}/{r['release']}.json", f"its publisher's key is revoked (revoked.json: keys[{n}]); no new release signed by it is accepted")
             print(f"note: publishers/{pid}.json: its key is revoked (revoked.json: keys[{n}]); its published releases stay listed, and devices show them withdrawn and never install them", file=sys.stderr)
-        published = {(r["id"], r["release"]) for r in releases}
+        published = {(r["id"], r["release"]) for r in releases} | gone
         for n, e in enumerate(revoked["versions"]):
             if (e["id"], e["version"]) not in published:
                 print(f"warning: revoked.json: versions[{n}]: {e['id']} {e['version']} is not a release in this repository", file=sys.stderr)
@@ -885,7 +942,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         exports_dir = args.exports or Path(temporary)
         exports_dir.mkdir(parents=True, exist_ok=True)
-        index_packages, blobs, exported = publish(packages, publishers, revoked, export_download, args, exports_dir, problems)
+        index_packages, blobs, removed, exported = publish(packages, publishers, revoked, export_download, args, exports_dir, problems)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
@@ -913,26 +970,27 @@ def main():
         "revocations": write_named(out, "revocations", dumps(revoked), ".json"),
         "deltas": delta(args.previous_site, index, config, args.oscairn_sign, out),
         "blobBase": blob_base,
-        "mirrors": config.get("mirrors", []),
+        "mirrors": mirrors,
     }
     (out / "repository.json").write_bytes(dumps(root_file) + b"\n")
     (out / "blobs.txt").write_text("".join(b + "\n" for b in sorted(blobs)))
+    (out / "removed.txt").write_text("".join(b + "\n" for b in sorted(removed)))
     print(f"serial {args.serial}: {len(index_packages)} packages, {sum(len(p['versions']) for p in index_packages)} versions, {len(blobs)} blobs, {len(exported)} ready-made archives")
     return 0
 
 
 def publish(packages, publishers, revoked, export_download, args, exports_dir, problems):
     """Each release's blobs, and its ready-made archives assembled from them into exports_dir, each
-    checked with `oscairn-sign verify` (RFC 0031). Returns the index's packages, every blob and the
-    archives made."""
+    checked with `oscairn-sign verify` (RFC 0031). Returns the index's packages, every blob, those
+    only something withdrawn has (not among them) and the archives made."""
     revoked_builds = {e["sha256"] for e in revoked["builds"]}
     withdrawn = {(e["id"], e["version"]) for e in revoked["versions"]}
     revoked_keys = {e["key"] for e in revoked["keys"]}
-    index_packages, blobs, exported = [], set(), []
+    index_packages, blobs, removed, exported = [], set(), set(), []
     for pid in sorted(packages):
         releases = sorted(packages[pid], key=lambda g: version_key(g[0]["release"]))
         for r, v in releases:
-            publish4(pid, r, v, publishers[r["publisher"]]["key"] in revoked_keys or (pid, r["release"]) in withdrawn, revoked_builds, export_download, args, exports_dir, problems, blobs, exported)
+            publish4(pid, r, v, publishers[r["publisher"]]["key"] in revoked_keys or (pid, r["release"]) in withdrawn, revoked_builds, export_download, args, exports_dir, problems, blobs, removed, exported)
         newest = releases[-1][0]
         publisher = publishers[newest["publisher"]]
         index_packages.append({
@@ -944,13 +1002,17 @@ def publish(packages, publishers, revoked, export_download, args, exports_dir, p
             "tags": newest.get("tags", []),
             "versions": [v for _, v in releases],
         })
-    return index_packages, blobs, exported
+    return index_packages, blobs, removed - blobs, exported
 
 
-def publish4(pid, r, v, withdrawn, revoked_builds, export_download, args, exports_dir, problems, blobs, exported):
+def publish4(pid, r, v, withdrawn, revoked_builds, export_download, args, exports_dir, problems, blobs, removed, exported):
     """A version 4 release's blobs (stored when it was read) and its ready-made archives, one per
     platform with builds or one for a package with none, each checked with `oscairn-sign verify`."""
-    blobs.update(r["_blobs"])
+    # What nothing may install is not served: all of a withdrawn release, and a revoked build's part.
+    kept = set() if withdrawn else {sha256(r["_manifest_bytes"]), sha256(r["_signature_bytes"])}.union(
+        *(named for p, named, _ in r["_parts"] if not any(b["sha256"] in revoked_builds for b in p.get("builds", []))))
+    blobs.update(kept)
+    removed.update(set(r["_blobs"]) - kept)
     targets = sorted(v["platforms"]) or [None]
     shared = sum(size["size"] for p, _, size in r["_parts"] if p["kind"] != "build")
     if not export_download or withdrawn or any(shared + (v["platforms"][t]["size"] if t else 0) > MAX_ARCHIVE for t in targets):

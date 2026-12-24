@@ -193,7 +193,9 @@ namespace oscairn
     Package4 readPackage4(const PackageSource& source, const fs::path& into, const std::string& device, const std::vector<std::string>& optional, const fs::path& keep, const std::vector<HeldPart>& skip)
     {
         if(into.has_parent_path()) fs::create_directories(into.parent_path());
-        const auto doc = call(request("read", source, device, optional, skip) + ",\"into\":" + detail::quote(into.string()) + (keep.empty() ? std::string() : ",\"keep\":" + detail::quote(keep.string())) + '}');
+        std::error_code e;
+        const auto room = fs::space(into.has_parent_path() ? into.parent_path() : fs::path("."), e).available;
+        const auto doc = call(request("read", source, device, optional, skip) + (e ? std::string() : ",\"room\":" + std::to_string(room)) + ",\"into\":" + detail::quote(into.string()) + (keep.empty() ? std::string() : ",\"keep\":" + detail::quote(keep.string())) + '}');
         auto p = manifestOf(doc.get());
         size_t n = 0;
         each(detail::member(doc.get(), "parts"), [&](V e) {

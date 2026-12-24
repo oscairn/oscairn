@@ -4,7 +4,7 @@
 //! revocation lists kept beside each repository's index, withdrawals, and the list of repositories
 //! this device knows, each named apart.
 
-use super::repository::{self, Index, Revocations};
+use super::repository::{self, sha256_hex, Index, Revocations};
 use super::{data_home, write_atomically};
 use crate::json::{self, quote, Value};
 use oscairn_package::signing::key_id;
@@ -290,27 +290,37 @@ pub fn keep_revocations(index: &Index) -> Result<(), String> {
 /// The lists last read from repositories with this root key, one per repository ID its roots gave;
 /// one that no longer reads is left out.
 pub fn kept_revocations(root_key: &str) -> Result<Vec<Revocations>, String> {
-    let mut out = Vec::new();
     if key_id(root_key).is_empty() {
-        return Ok(out); // a path from a key: 64 hex digits only
+        return Ok(Vec::new()); // a path from a key: 64 hex digits only
     }
     let _lock = lock();
-    let Ok(dir) = std::fs::read_dir(kept()?.join(root_key)) else { return Ok(out) };
-    for entry in dir {
-        let Ok(entry) = entry else { break };
-        let file = entry.path();
-        if !entry.file_name().to_string_lossy().ends_with(".revocations.json") {
-            continue;
-        }
-        match std::fs::metadata(&file) {
-            Ok(m) if m.is_file() && m.len() <= 4 << 20 => {}
-            _ => continue,
-        }
-        if let Ok(r) = repository::revocations(&std::fs::read(&file).unwrap_or_default()) {
-            out.push(r);
-        }
+    Ok(repository::kept_revocations(&kept()?.join(root_key)))
+}
+
+/// The mirrors tried for a repository, the first its root names.
+const MAX_MIRRORS: usize = 8;
+
+/// Repositories/<root key>/<SHA-256 of the address>.mirrors.json: by the address, so they are known while it is down.
+fn mirrors_file(r: &Repository) -> Result<PathBuf, String> {
+    Ok(kept()?.join(&r.key).join(format!("{}.mirrors.json", sha256_hex(r.address.as_bytes()))))
+}
+
+/// The mirrors the last root read from a repository named (RFC 0031, "Mirrors").
+pub fn keep_mirrors(r: &Repository, mirrors: &[String]) -> Result<(), String> {
+    let list: Vec<String> = mirrors.iter().filter(|m| web(m)).take(MAX_MIRRORS).map(|m| quote(m)).collect();
+    let file = mirrors_file(r)?;
+    let _lock = lock();
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
     }
-    Ok(out)
+    write_atomically(&file, &format!("[{}]\n", list.join(",")))
+}
+
+pub fn kept_mirrors(r: &Repository) -> Result<Vec<String>, String> {
+    let file = mirrors_file(r)?;
+    let _lock = lock();
+    let doc = read_small(&file, 1024 * 1024, 4);
+    Ok(elements(doc.as_ref()).iter().map(|v| str(Some(v))).filter(|m| web(m)).take(MAX_MIRRORS).collect())
 }
 
 /// The revocation lists that apply to a release: those of the repository it is from (`own`, by this

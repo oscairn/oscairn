@@ -360,9 +360,9 @@ Decided 2026-11-08, from what the milestone test found:
      and launcher-style patterns and scenes), settled on or combined later
    - [ ] swing and further sequencer workflow, following that choice
    - [ ] keep the shared theme and generated-editor contract current as screens are added
-5. **Modular instrument** ([plugins/modular](../plugins/modular/README.md))
+5. **Modular instrument** (moving to a repository of its own, #441)
    - [x] chillbeast's engine with its history, wrapped as a CLAP instrument with factory
-     presets and bundled in the desktop app; playable
+     presets; playable
    - [ ] the patch editor
    - [ ] the upstream sample-grid fix
    - [ ] native sound contexts

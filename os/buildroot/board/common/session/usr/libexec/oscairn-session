@@ -2,8 +2,10 @@
 # The Oscairn session: the engine, and the device's Wayland compositor on the display with the
 # Rust UI in it (docs/rust-ui.md), with no X server; the UI straight on the display through KMS
 # where the compositor can show nothing. Each is restarted if it
-# exits. Progress goes to the console; the engine's output to /var/log/oscairn-engine.log, the
-# UI's to /var/log/oscairn-ui.log. The engine gets the options the profile asks for
+# exits. Progress goes to the console; the engine's output and the UI's to the log reader
+# (oscairn-log, the UI's program by another name), which keeps them in RAM in /run/oscairn/log and
+# writes only warnings to the disk; /var/log/oscairn-engine.log and oscairn-ui.log lead there. An
+# image without the UI has no reader: /var/log/oscairn-engine.log is the file itself. The engine gets the options the profile asks for
 # (/etc/default/oscairn-engine, written from the profile when the image is built).
 #
 # Headless, when the profile has no screen or the board shows no display: the engine alone.
@@ -85,12 +87,29 @@ export OSCAIRN_RELIABILITY="${OSCAIRN_RELIABILITY:-desktop}"
 [ -n "${OSCAIRN_AUDIO_THREAD_CORES:-}" ] && export OSCAIRN_AUDIO_THREAD_CORES
 # Each plugin worker's allowance per block (the profile's compute.workerAllowance).
 [ -n "${OSCAIRN_WORKER_BUDGET_US:-}" ] && export OSCAIRN_WORKER_BUDGET_US
+# sink NAME SOURCE: makes ready and sets $sink, what the program NAME writes to. read_log NAME SOURCE
+# PID: reads it, once the program is started (each waits for the other to open the fifo). Whatever
+# becomes of the reader the cat reads on: a full pipe would stall the engine, a closed one end it.
+[ -x /usr/bin/oscairn-log ] && export OSCAIRN_LOG_DIR=/run/oscairn/log
+sink() {
+	sink=/var/log/$1.log
+	[ -n "${OSCAIRN_LOG_DIR:-}" ] || return 0
+	ln -sf "$OSCAIRN_LOG_DIR/$2.log" "$sink"
+	rm -f "/run/oscairn/$1.out"
+	if mkfifo -m 600 "/run/oscairn/$1.out"; then sink=/run/oscairn/$1.out; else sink=/dev/null; fi
+}
+read_log() {
+	[ -n "${OSCAIRN_LOG_DIR:-}" ] && [ -p "/run/oscairn/$1.out" ] || return 0
+	( /usr/bin/oscairn-log --log "$2" --pid "$3"; exec cat ) < "/run/oscairn/$1.out" > /dev/null 2>&1 &
+}
 keep_engine() {
 	eval "set -- $OSCAIRN_ENGINE_ARGS"
 	while true; do
 		rm -f /run/oscairn/engine.sock
-		/usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> /var/log/oscairn-engine.log 2>&1 &
+		sink oscairn-engine engine
+		/usr/bin/oscairn-engine --socket /run/oscairn/engine.sock --plugins /usr/lib/clap "$@" >> "$sink" 2>&1 &
 		pid=$!
+		read_log oscairn-engine engine $pid
 		sleep 5
 		kill -0 "$pid" 2>/dev/null && say "engine running (pid $pid)" && grep "audio output" /var/log/oscairn-engine.log | tail -n 1 > /dev/console
 		wait "$pid"
@@ -124,8 +143,10 @@ while true; do
 	else
 		set -- env SLINT_BACKEND=linuxkms-software SLINT_KMS_ROTATION="${OSCAIRN_UI_ROTATION:-0}" "$@"
 	fi
-	"$@" >> /var/log/oscairn-ui.log 2>&1 &
+	sink oscairn-ui shell
+	"$@" >> "$sink" 2>&1 &
 	pid=$!
+	read_log oscairn-ui shell $pid
 	sleep 5
 	kill -0 "$pid" 2>/dev/null && say "Rust UI running (pid $pid)" && grep "oscairn" /var/log/oscairn-ui.log | tail -n 1 > /dev/console
 	wait "$pid"

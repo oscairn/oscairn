@@ -179,8 +179,9 @@ The format, as devices read it ([RFC 0031](../../../docs/rfcs/0031-package-repos
 - `keys`: publisher keys revoked, each a whole public key (not its 16-digit ID). Every package
   the key signed is withdrawn on devices: from this repository's listing, and from every
   repository's when this is the official one. An old index key goes here too when it is
-  replaced; a device refuses a root whose own list revokes its root key or the index key that
-  signed it.
+  replaced, and stays: a device refuses a root whose own list revokes its root key or the index key
+  that signed it, and an index key revoked by a list it has read, whatever a later root says. The
+  checks refuse an index key replaced and not listed, and one taken off the list.
 - `versions`: package versions withdrawn (`id` and `version`), in this repository only.
 - `builds`: plugin builds revoked by their digest, as the archive's manifest lists it. Only its
   own platform is affected: a device on that platform never installs it (from any repository,
@@ -196,21 +197,20 @@ never offered or installed, even when named.
 
 **What devices do.** A device reads the list with the signed root on every refresh. The Catalog
 shows a withdrawn version as "withdrawn by <repository>: <reason>" and never offers it. A copy
-already installed (its version withdrawn, or signed by a revoked key) is reported to its user
-with the reason, with Update when a newer version exists and how to remove it; it is never
-deleted or disabled, and nothing interrupts. Devices do not record build digests of what is
-installed, so a revoked build already installed is not reported. An archive installed from a file
+already installed (its version withdrawn, signed by a revoked key, or holding a revoked build) is
+reported to its user with the reason, with Update when a newer version exists and how to remove
+it; it is never deleted or disabled, and nothing interrupts. An archive installed from a file
 (a ready-made archive, say) is checked against the list each repository a device has on gave it
-last, with no network. A withdrawn version's ready-made archives, and a revoked build's
-platform's, are removed from the releases at the next publish.
+last, with no network. A withdrawn version's files and ready-made archives, and a revoked build's
+platform's, are removed from the releases at the next publish, but for files another version uses.
 
 **Adding an entry.** Open a pull request that adds the entry to `revoked.json` with its reason
 and today's date; `CODEOWNERS` requires a maintainer's review. The check runs
 `scripts/build-index.py`, which refuses a list a device could not read, and more: a list
 missing, an entry without its fields or with an unknown one, a key or digest not 64 lowercase
 hex digits, a package ID or version not shaped as a release's, a date that is not a real
-`YYYY-MM-DD` day, an empty reason, a repeated entry or member, text over 4096 bytes, and an
-entry revoking this repository's own root key or current index key. Each problem names the entry
+`YYYY-MM-DD` day, an empty reason, a repeated entry or member, text over 4096 bytes, an
+entry revoking this repository's own root key or current index key, and an old index key missing. Each problem names the entry
 (`revoked.json: keys[0]: ...`). A withdrawn version that names no release here is a warning, not
 a refusal. When a key in `publishers/` is revoked, the releases it signed that are already
 published stay listed, so devices can say why they are withdrawn, and a new release signed by it
@@ -222,11 +222,8 @@ with the root's serial: no older list can be served without its older root, whic
 refuse. A root without one, or with one a device cannot read, makes that repository unusable on
 devices until fixed.
 
-**Takedown policy.**
-
-> **TODO (owner): not written yet.** Who decides a takedown, how to report a package (for
-> safety, or for rights), and how a publisher appeals. Until it is written, no takedown process is
-> published.
+**Takedown policy.** [POLICY.md](POLICY.md): when a package is taken down, who decides, how to report one, how
+a publisher appeals, and the steps to carry one out.
 
 ## For maintainers
 
@@ -296,19 +293,35 @@ blobs.
 - **The index key** is in the `OSCAIRN_INDEX_KEY` Actions secret. It signs the root
   (`repository.json`) on every publish.
 
-Making them, on an offline machine:
+[KEYS.md](KEYS.md) is how they are made (the root key ceremony), kept, replaced, and what to do when
+one is lost or stolen. Replacing the index key also puts the old one in `revoked.json`'s `keys`.
 
-```sh
-oscairn-sign key root.key            # prints the root key's ID and public key
-oscairn-sign key index.key           # the same for the index key
-printf '%s\n' <index public key> > index-key.pub
-oscairn-sign file root.key index-key.pub index-key.sig
-```
+### Mirrors
 
-Put the root public key in `repository-config.json` as `rootKey`, and the index public key and
-the signature from `index-key.sig` as `indexKey`. Put the whole of `index.key` in the
-`OSCAIRN_INDEX_KEY` secret, then delete that copy. **Replacing the index key** is the same with a
-new `index.key`; add the old one to `revoked.json`'s `keys`.
+A mirror is the repository's static tree at another address, on another host, so that devices go on
+when this one is down. Devices check everything they read, so a mirror needs no trust and no key.
+
+1. **Make it**, on any machine with Python, an Oscairn checkout and `oscairn-sign`:
+
+   ```sh
+   python3 -I tools/package-repository/mirror.py --oscairn-sign <path> --out mirror/
+   ```
+
+   It reads the live repository, checks it, and writes `repository.json`, `repository.sig`, `index/`,
+   `revocations/` and `blobs/<ab>/<sha256>` for every platform. Run again, it fetches only what is
+   new, and deletes what was withdrawn or replaced. When anything fails, `mirror/` stays as it was.
+2. **Serve it** from any static host over `https://`. Uploading to object storage, send `blobs/`,
+   `index/` and `revocations/` first, then `repository.sig` and `repository.json`, then delete what is
+   no longer there. Run both on a schedule.
+3. **List it** here: add its address to `repository-config.json`'s `mirrors` (`https://` addresses, at most eight,
+   in the order devices try them) and merge. Every device that then reads the repository remembers its mirrors.
+
+What a device does with them: package files come from the mirrors in turn, then `blobBase`, then this
+repository's address. The root and index come from this repository's address, and when that fails, from
+each mirror in turn, held to the same root key and to a serial no lower than any the device has seen. A device that has
+never read the repository knows no mirrors, unless its system image or app came with a snapshot of it.
+
+What a mirror does not cover: the pages under `exports/` (downloads by hand), and publishing.
 
 ### Setting up
 

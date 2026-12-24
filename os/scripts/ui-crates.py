@@ -47,8 +47,11 @@ def hashes(crates):
 def downloads(crates):
     # The version names the package's build folder: a different crate list is a different version, so Buildroot unpacks it afresh.
     version = hashlib.sha256("".join(f"{n}-{v}-{c}\n" for n, v, c in crates).encode()).hexdigest()[:8]
-    lines = [f"OSCAIRN_UI_CRATES_VERSION = {version}", "OSCAIRN_UI_CRATES_EXTRA_DOWNLOADS = \\"]
-    lines += [f"\thttps://static.crates.io/crates/{n}/{n}-{v}.crate \\" for n, v, _ in crates]
+    # The first crate is the package's main source: legal-info skips a package that has none, notices and sources both.
+    (name, first, _), *rest = crates
+    lines = [f"OSCAIRN_UI_CRATES_VERSION = {version}", f"OSCAIRN_UI_CRATES_SITE = https://static.crates.io/crates/{name}",
+             f"OSCAIRN_UI_CRATES_SOURCE = {name}-{first}.crate", "OSCAIRN_UI_CRATES_EXTRA_DOWNLOADS = \\"]
+    lines += [f"\thttps://static.crates.io/crates/{n}/{n}-{v}.crate \\" for n, v, _ in rest]
     return "\n".join(lines).rstrip(" \\") + "\n"
 
 
@@ -70,6 +73,6 @@ if sys.argv[1:] == ["--check"]:
     print(f"{len(crates)} crates, current")
 else:
     open(HASHES, "w").write(hashes(crates))
-    license_line = "OSCAIRN_UI_CRATES_LICENSE = " + ", ".join(licenses()) + " (each crate's own)\n"
+    license_line = "OSCAIRN_UI_CRATES_LICENSE = " + ", ".join(licenses()) + " (each crate its own)\n"
     open(CRATES, "w").write(header + license_line + downloads(crates))
     print(f"{len(crates)} crates written")

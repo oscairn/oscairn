@@ -7,7 +7,8 @@ an implemented capability.
 
 | Task | Documentation |
 | --- | --- |
-| Build and run Oscairn | [Project README](../README.md) |
+| Build and run Oscairn on a computer, in a DAW or on a device | [Getting started](getting-started.md) |
+| See which devices Oscairn runs on, or add one | [Supported devices](supported-devices.md) |
 | Write an instrument, effect or sequencer | [Developer guide](developer-guide.md), [reference plugins](../plugins/README.md) |
 | See the decisions every plugin follows: ABI, package, item types, models, saved states, layouts | [Plugin architecture](plugin-porting.md#plugin-architecture) |
 | Bring an existing CLAP plugin to Oscairn | [Writing and porting plugins](plugin-porting.md) |
@@ -22,7 +23,7 @@ an implemented capability.
 | Write a MIDI effect or route audio-generated notes | [MIDI references](../plugins/midi-effects/README.md), [hybrid routing and feedback](architecture.md#midi-effects-hybrid-plugins-and-feedback) |
 | Export plugin state or edit sample properties | [Sound-management controls](control-protocol.md#state-export-presets-and-patch-properties) |
 | Choose or build the main sequencer | [Sequencer evaluation](sequencer-evaluation.md) |
-| See why the Modular instrument was ported as it was | [Modular engine evaluation](modular-engine-evaluation.md), [the wrapper](../plugins/modular/README.md) |
+| See why the Modular instrument was ported as it was | [Modular engine evaluation](modular-engine-evaluation.md) |
 | Design parts, routing, mixer, plugin editors or control assignments | [Performance UI RFC](rfcs/0011-performance-ui-and-editors.md) (in progress: steps 1 to 4 and undo built) |
 | Drive external MIDI/CV gear, sync clocks or link several devices in one setlist | [Sync and multi-device RFC](rfcs/0012-sync-external-midi-and-multi-device.md) (in progress: MIDI out and clock out built) |
 | Build native sample support or choose a sample format | [SFZ-based native samples and conversion plan](rfcs/0008-sfz-native-samples-and-conversion.md), [player/format research](sample-players-and-formats.md), [ESP notes](yamaha-esp-samples-research.md) (first one-region slice implemented; multisample planned) |
@@ -38,6 +39,7 @@ an implemented capability.
 | Prepare a Roland FANTOM-0, or map its panel | [Running on a FANTOM-0](fantom-0.md), [panel map schema](panel-map.schema.json) |
 | Describe a device, or check whether a Performance fits its CPU and memory | [Device profiles](rfcs/0024-device-profiles.md), [profile schema](profile.schema.json), [resource budgets](rfcs/0025-resource-budgets.md) (both in progress) |
 | Understand Home, the top bar and how screens flow | [System shell RFC](rfcs/0030-system-shell-launcher-and-navigation.md) (proposed; Home built) |
+| Use Oscairn as a plugin in a DAW | [What works today](getting-started.md#the-daw-plugin), [DAW plugin RFC](rfcs/0047-daw-plugin.md) (in progress) |
 | Use native plugins in other DAWs or standalone | [Planned delivery contract](rfcs/0006-packages-and-portability.md#native-plugins-in-daws-and-standalone-applications) |
 | Plan installer-free transfers and shared plugin dependencies | [Packages and cross-device portability](rfcs/0006-packages-and-portability.md) (in part: archives carry signed plugin builds into a plugin store), [package repository](rfcs/0031-package-repository-and-distribution.md) (in progress; the official repository is live) |
 | Plan an arpeggiator or a script block | [Arpeggiator](rfcs/0032-arpeggiator.md), [script block](rfcs/0033-script-block.md) (both proposed) |

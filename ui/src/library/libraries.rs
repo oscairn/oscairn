@@ -493,6 +493,12 @@ impl Screen {
                 self.start_job(JobKind::RemovePlugin(plugin.title()), "plugins.remove", params, "Removing...");
             }
             NoticeFor::Uninstall(id, name) if choice == Some(0) => self.start_job(JobKind::Uninstall(name), "library.uninstall", json!({"library": id}), "Uninstalling..."),
+            NoticeFor::RemovePart(id, part, name) if choice == Some(0) => {
+                // The page closes as it does for an install: what it showed is no longer so.
+                self.leave();
+                self.leave();
+                self.start_job(JobKind::RemovePart(name), "packages.removePart", json!({"id": id, "part": part}), "Removing...");
+            }
             _ => {}
         }
     }

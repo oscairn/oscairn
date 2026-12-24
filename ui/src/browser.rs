@@ -34,20 +34,28 @@ pub struct Browser {
     pub info_cursor: Cursor,
     /// The dial changes the value under the cursor.
     pub editing: bool,
+    /// The dial past the view's edge turns the view (`Cursor::turned`) in place of scrolling it by a row.
+    pub turns: bool,
     count: usize,
     /// This screen is the one shown: only it writes the window's list (the Part screen shares it).
     active: bool,
 }
 
+/// The line under a list: which of its `count` rows are in view.
+pub fn view_line(noun: &str, count: usize, cursor: &Cursor) -> String {
+    let whole = cursor.whole();
+    if count == 0 { String::new() } else { format!("{noun} {}–{} of {count}", whole.start + 1, whole.end) }
+}
+
 impl Browser {
     pub fn new(ui: &Shell) -> Browser {
-        Browser { ui: ui.as_weak(), rows: Rc::new(VecModel::default()), info: Rc::new(VecModel::default()), cursor: Cursor::new(0, 1), info_cursor: Cursor::new(0, 1), editing: false, count: 0, active: false }
+        Browser { ui: ui.as_weak(), rows: Rc::new(VecModel::default()), info: Rc::new(VecModel::default()), cursor: Cursor::new(0, 1), info_cursor: Cursor::new(0, 1), editing: false, turns: false, count: 0, active: false }
     }
 
     /// A Browser that shows nothing (no window): for a screen's pure logic in a test.
     #[cfg(test)]
     pub fn detached() -> Browser {
-        Browser { ui: slint::Weak::default(), rows: Rc::new(VecModel::default()), info: Rc::new(VecModel::default()), cursor: Cursor::new(0, 1), info_cursor: Cursor::new(0, 1), editing: false, count: 0, active: false }
+        Browser { ui: slint::Weak::default(), rows: Rc::new(VecModel::default()), info: Rc::new(VecModel::default()), cursor: Cursor::new(0, 1), info_cursor: Cursor::new(0, 1), editing: false, turns: false, count: 0, active: false }
     }
 
     /// Makes these the models the window shows: the screen that is shown does it.
@@ -106,19 +114,20 @@ impl Browser {
         let at = cursor.at;
         let editing = self.editing;
         let shown: Vec<SettingData> = rows.into_iter().enumerate().skip(shown_rows.start).take(shown_rows.len()).map(|(i, r)| SettingData { cursor: at == Some(i), editing: editing && at == Some(i), ..r }).collect();
-        self.show_prepared(name, title, noun, count, cursor, shown, info);
+        let view = view_line(noun, count, &cursor);
+        self.show_prepared(name, title, view, count, cursor, shown, info);
     }
 
     #[allow(clippy::too_many_arguments)] // the prepared page mirrors `show`'s title and list arguments
     /// Shows an already fitted page of `rows`; `count` is the whole list's length. The caller constructs only the
-    /// visible rows, which is the virtualized List path (the Library's item picker).
-    pub fn show_prepared(&mut self, name: &str, title: &str, noun: &str, count: usize, cursor: Cursor, rows: Vec<SettingData>, info: Vec<InfoLine>) {
+    /// visible rows, which is the virtualized List path (the Library's item picker), and `view`, the line under them: written
+    /// once, as a line written twice is repainted though it ends the same.
+    pub fn show_prepared(&mut self, name: &str, title: &str, view: String, count: usize, cursor: Cursor, rows: Vec<SettingData>, info: Vec<InfoLine>) {
         let Some(ui) = self.ui.upgrade().filter(|_| self.active) else { return };
         let state = ui.global::<PartState>();
         self.count = count;
         self.cursor = cursor;
         let first = self.cursor.first;
-        let whole = self.cursor.whole();
         update_held(&self.rows, rows, state.get_held() && self.cursor.limit() > 0);
         let per = state.get_info_per_view().max(1) as usize;
         self.info_cursor = self.info_cursor.fitted(info.len(), per, 0);
@@ -129,7 +138,7 @@ impl Browser {
         state.set_shift(self.cursor.shift as i32);
         state.set_name(name.into());
         state.set_title(title.into());
-        state.set_view(if self.count == 0 { String::new() } else { format!("{noun} {}–{} of {}", whole.start + 1, whole.end, self.count) }.into());
+        state.set_view(view.into());
     }
 
     pub fn say(&self, text: &str) {
@@ -161,7 +170,7 @@ impl Browser {
         match self.cursor.at.filter(|_| self.editing) {
             Some(at) => Nav::Dial(at, by),
             None => {
-                self.shift(by);
+                self.cursor = if self.turns { self.cursor.turned(by) } else { self.cursor.moved(by) };
                 Nav::None
             }
         }
@@ -226,6 +235,7 @@ mod tests {
             cursor: Cursor::new(0, 10),
             info_cursor: Cursor::new(0, 10),
             editing: false,
+            turns: false,
             count: 0,
             active: false,
         }

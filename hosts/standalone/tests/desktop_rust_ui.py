@@ -219,6 +219,25 @@ class Run:
             return [pid for pid in engines_of(self.ui.pid) if alive(pid)]
         return [pid for pid, _, command in processes() if self.runtime in command]
 
+    def log(self, source='engine'):
+        """The ring of a source (core/log/rust), in the runtime folder."""
+        text = ''
+        for name in (source + '.log.1', source + '.log'):
+            try:
+                with open(os.path.join(self.runtime, 'log', name), errors='replace') as f:
+                    text += f.read()
+            except FileNotFoundError:
+                pass
+        return text
+
+    def kept(self):
+        """The warnings and errors on the disk."""
+        try:
+            with open(os.path.join(self.folder, 'data', 'Logs', 'system.log'), errors='replace') as f:
+                return f.read()
+        except FileNotFoundError:
+            return ''
+
     def clean(self):
         if self.ui.poll() is None:
             self.ui.kill()
@@ -245,17 +264,42 @@ def main():
         mode = os.stat(run.runtime).st_mode & 0o777
         assert WINDOWS or mode == 0o700, f'the runtime folder is {oct(mode)}, not private'  # Windows: its DACL, which the engine checks
         # The engine ran on the null device alone, and no MIDI port is open (--audio null).
-        log = open(os.path.join(run.runtime, 'engine.log')).read()
+        until(lambda: 'MIDI inputs open' in run.log(), 10)
+        log = run.log()
         assert 'oscairn: audio output "null"' in log and 'oscairn: 0 MIDI inputs open' in log and \
             'audio output "' not in log.replace('audio output "null"', '') and not re.search(r'oscairn: [1-9][0-9]* MIDI inputs open', log), \
             f'the engine did not run on the null device alone\n{log}'
         code = run.end()
         assert code == 0, f'SIGTERM: the program ended with {code}\n{run.text(run.err)}'
         assert until(lambda: not alive(engine), 10), 'the engine outlived the program'
-        assert not run.leftovers(), f'processes of the run are left: {run.leftovers()}'
+        assert until(lambda: not run.leftovers(), 10), f'processes of the run are left: {run.leftovers()}'
+        # The end of the engine's log is on the disk, for the support file (RFC 0038).
+        boots = os.path.join(run.folder, 'data', 'Logs', 'boots')
+        tails = [os.path.join(boots, b, 'engine.log') for b in os.listdir(boots)]
+        assert len(tails) == 1 and 'audio output "null"' in open(tails[0], errors='replace').read(), f'the log is not kept: {tails}'
         print('quit: ok')
     finally:
         run.clean()
+
+    # Its log readers killed: the program and the engine go on, whatever they write after.
+    if not WINDOWS:
+        run = Run(ui, out, 'readers')
+        try:
+            engine = run.answering()
+            readers = until(lambda: len(r := [pid for pid, _, command in processes() if ' --log ' in command and run.runtime in command]) == 2 and r, 10)
+            assert readers, 'the program does not keep two logs'
+            for pid in readers:
+                os.kill(pid, KILL)
+            assert until(lambda: not [pid for pid in readers if alive(pid)], 10)
+            os.kill(engine, KILL)
+            second = until(lambda: (p := run.engine()) and p != engine and p, 30)
+            assert second and until(lambda: status(run.runtime) is not None, 60), f'no engine after the readers\n{run.text(run.err)}'
+            assert until(lambda: 'the engine ended' in run.text(run.err), 10), 'the program has lost its stderr with its reader'
+            assert until(lambda: re.search(rf'engine\[{second}\]', run.log()), 10), 'the second engine has no log'
+            assert run.end() == 0
+            print('readers: ok')
+        finally:
+            run.clean()
 
     run = Run(ui, out, 'restart')
     try:
@@ -265,7 +309,11 @@ def main():
         assert second, f'the engine was not started again\n{run.text(run.err)}'
         assert until(lambda: status(run.runtime) is not None, 60), 'the second engine does not answer'
         assert run.ui.poll() is None, 'the program ended with its engine'
-        assert 'the engine ended' in run.text(run.err), 'the program did not say the engine ended'
+        assert until(lambda: 'the engine ended' in run.text(run.err), 10), 'the program did not say the engine ended'
+        if not WINDOWS:  # its own stderr is not taken over there (ui/src/logs.rs)
+            assert until(lambda: ' E shell[' in run.log('shell'), 10), f'the program does not keep its own log\n{run.log("shell")}'
+            assert until(lambda: re.search(r'\+[0-9.]+ E shell\[[0-9]+\]: oscairn: the engine ended', run.kept()), 30), f'the error is not on the disk within seconds\n{run.kept()}'
+        assert re.search(rf'engine\[{first}\]', run.log()) and until(lambda: re.search(rf'engine\[{second}\]', run.log()), 10), 'both engines are in the log'
         assert run.end() == 0
         assert until(lambda: not alive(second), 10), 'the second engine outlived the program'
         print('restart: ok')
@@ -282,7 +330,7 @@ def main():
             os.kill(pid, KILL)
         code = run.ui.wait(timeout=30)
         assert code == 1, f'given up: the program ended with {code}, not 1\n{run.text(run.err)}'
-        assert 'would not stay up' in run.text(run.err), 'the program did not say so'
+        assert until(lambda: 'would not stay up' in run.text(run.err), 10), 'the program did not say so'
         assert len(set(seen)) == 4 and not run.engine(), 'a fifth engine ran'
         print('give up: ok')
     finally:
@@ -311,7 +359,7 @@ def main():
     run = Run(os.path.join(alone, 'oscairn-ui' + EXE), out, 'missing')
     try:
         code = run.ui.wait(timeout=30)
-        assert code == 1 and 'no engine at' in run.text(run.err), f'no engine: status {code}\n{run.text(run.err)}'
+        assert code == 1 and until(lambda: 'no engine at' in run.text(run.err), 10), f'no engine: status {code}\n{run.text(run.err)}'
         print('missing: ok')
     finally:
         run.clean()

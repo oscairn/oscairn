@@ -30,6 +30,8 @@ libc = "0.2"
 regex = "1.13.1"
 # The layout reader the plugin check shares (core/layout/rust, RFC 0049 step 2): what a layout file draws.
 oscairn-layout = { path = "../core/layout/rust" }
+# The logs: the reader of the engine's and this program's output, and what Diagnostics shows (RFC 0038).
+oscairn-log = { path = "../core/log/rust" }
 # The `widgets` feature: Slint's run-time compiler, at the UI's Slint version. `internal` for create_embedded, which a
 # ComponentContainer's factory needs (hidden API in 1.18.1; tested by src/widgets.rs's tests at every upgrade).
 slint-interpreter = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "internal"], optional = true }

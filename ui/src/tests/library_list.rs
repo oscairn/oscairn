@@ -266,3 +266,51 @@ fn the_right_knob_keeps_the_cursor_in_view_in_every_list() {
         assert!(rows(r.ui()).iter().any(|x| x.cursor), "turned back the cursor stays in the view");
     }
 }
+
+// RFC 0052: items whose plugin's package is not installed have a tab of their own while there are some, greyed, with why, and
+// read-only; a folder indexed in place is read-only too but not one of them. With the plugin installed the tab goes.
+#[test]
+fn items_whose_plugin_is_not_installed_are_listed_greyed() {
+    let voicing = |id: &str, name: &str| {
+        let mut i = stored("org.example.organ.voicing", id, name).tags(&["organ"]).locked("friend");
+        i.read_only = true;
+        i
+    };
+    let mut in_place = stored("org.example.loop", "loop", "Fine").tags(&["organ"]);
+    (in_place.read_only, in_place.in_place) = (true, true);
+    let mut items = library();
+    items.extend([voicing("v1", "Old Organ"), voicing("v2", "Old"), in_place]);
+    let mut r = Rig::new(items);
+    assert_eq!(tabs(r.ui()), ["Performances", "Sounds", "Inactive items"]);
+    assert!(rows(r.ui()).iter().all(|r| !r.off), "a Performance is not greyed, locked or not");
+    // By the dial: up from the first row to the tabs, along to the third, a press.
+    r.act(Action::Move { pane: None, by: 1 });
+    r.act(Action::Move { pane: None, by: -1 });
+    r.act(Action::Move { pane: None, by: 2 });
+    r.act(Action::Confirm(None));
+    assert_eq!(labels(r.ui()), ["Old", "Old Organ"]);
+    assert_eq!(footer(r.ui()).1, "Inactive items 1–2 of 2");
+    for row in rows(r.ui()) {
+        assert!(row.off, "greyed");
+        assert_eq!((row.value.as_str(), row.accessible.to_string()), ("Needs the plugin, not installed  ·  organ", format!("{}, Needs the plugin, not installed", row.label)));
+    }
+    let organ = r.side().into_iter().find(|s| s.label == "organ").expect("the items' tag");
+    assert_eq!(organ.value, "2", "the tags count the inactive items alone");
+    assert!(!r.side_labels().contains(&"warm".to_string()), "and the other kinds' tags are not there");
+    // A press opens nothing: the menu, whose edits are off.
+    r.e.calls.clear();
+    r.act(Action::Arrow { dx: 0, dy: 1 });
+    r.press_row("Old");
+    assert!(r.e.calls.is_empty(), "nothing asked of the engine: {:?}", r.e.calls);
+    let (_, entries) = r.c.take_menu().expect("the item's menu");
+    let off: Vec<String> = entries.iter().filter(|e| !e.enabled).map(|e| e.label.clone()).collect();
+    assert_eq!(off, ["Edit name, description and tags...", "Color", "Copy into my own, to edit"]);
+    // The plugin arrives: the items are no longer read-only, with nothing installed again.
+    for i in r.e.items.iter_mut().filter(|i| i.library == "friend" && i.kind != "performance") {
+        i.read_only = false;
+    }
+    r.c.open();
+    r.settle();
+    assert_eq!(tabs(r.ui()), ["Performances", "Sounds"]);
+    assert_eq!(footer(r.ui()).1, "Performances 1–4 of 4", "back on the Performances");
+}

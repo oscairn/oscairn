@@ -48,7 +48,9 @@
 //! An app's own request that several apps could answer with no choice made, or that only the shell's own apps answer,
 //! is canceled rather than shown as a chooser over the asker.
 
-use super::{Answerer, Manifest, Registry, SPAWNING};
+#[cfg(not(target_os = "linux"))]
+use super::SPAWNING;
+use super::{Answerer, Manifest, Registry};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -520,10 +522,7 @@ impl Worker {
             command.env("OSCAIRN_APP_DATA", data);
         }
         // Its stdout and stderr: one pipe, read here (made under the lock, so no other spawn inherits an end).
-        let (reader, writer) = {
-            let _held = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
-            std::io::pipe().map_err(|e| e.to_string())?
-        };
+        let (reader, writer) = crate::logs::pipe().map_err(|e| e.to_string())?;
         command.stdout(writer.try_clone().map_err(|e| e.to_string())?).stderr(writer);
         let raw: RawFd = fd.as_raw_fd();
         // Its cgroup, made before it starts: with one, the kernel holds its memory and no RLIMIT_AS is set.

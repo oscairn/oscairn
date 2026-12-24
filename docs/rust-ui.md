@@ -573,7 +573,8 @@ a panel under it for what is chosen.
   lines; a wire a user drew is thicker; a bus is a line per channel, eight at most; with Meters on a wire that carries
   sound (above -60 dB) takes the level's color: positive, `warning` from -12 dB, `danger` from -3.
 - **Panel:** for a plugin: Connect audio to..., Connect notes to..., Keyboard (the keys and MIDI, where the profile
-  offers the on-screen keyboard), Connect lane to..., Turn off or on, Open part or Remove, a disabled "Plugin view" when
+  offers the on-screen keyboard), Connect lane to..., Turn off or on, Remove (or, for a part's
+  plugin, Edit first, which opens it in Part Edit, and Part settings), a disabled "Plugin view" when
   it has a window of its own; a row per lane that reaches a control or a parameter with Disconnect; each input with
   sources and a row per source: On, level, M, S, Disconnect (wires drawn by hand), and the channel of notes from the
   keys. For a part: Open part, Expand or Collapse. Cells wrap onto more rows by the width and the rows are paged.
@@ -644,8 +645,9 @@ list. Back returns to the one it was opened from; Play's Cancel goes to where Pl
 
 A part opens (from Play, the Parts list, Routing) as Part Edit: a chain column at the left (`src/edit.rs`,
 `slint/partedit.slint`) and the chosen tile's editor in the pane beside it (`src/shell/edit_glue.rs`). The column
-lists PART, the chain's plugins in signal order (a split's lanes one after another, each tile named with its
-"Zone N" or "Lane N"; side-by-side branches and zone headers are still to come), the sends and "+ Add". A column
+lists PART, the chain's plugins in signal order, the sends and "+ Add". With more than one zone, a header ("1 Rhodes":
+the zone's number and instrument) stands over each zone's plugins; the dial passes it and a tap does nothing. The two
+lanes of any other split are side by side, and three or more are listed in order, each tile named "Lane N". A column
 longer than the screen scrolls as the shared lists do (issue #269): the shared scroll bar in its lane beside the tiles, a finger drag
 by the pixel (it chooses nothing, and a graph read again or a meter's tick leaves the view there), and the dial keeping the
 chosen tile whole by the least scroll. A tile's
@@ -662,7 +664,24 @@ and lane inside one) then `graph.commit`, the moved tile kept chosen; the first 
 Move down are greyed, as both are on PART, the sends and "+ Add". A plugin's Parameters on the chain screen open Part Edit on that plugin, and Back returns
 to the chain. The top bar is "Part N · name" (then the plugin's name), with Routing
 (no part switcher: parts are chosen from Play or the Parts list). The pane is the theme's `Pane` (`theme.slint`): it starts on the pixel after the splitter, its content
-keeps the margin, and a bar docked to its bottom spans its full width. Tests: `src/tests/part_edit.rs`.
+keeps the margin, and a bar docked to its bottom spans its full width. Tests: `src/tests/part_edit.rs` and
+`src/tests/part_zones.rs`.
+
+- **Zones** (`src/part/page.rs`): with more than one zone, PART's Main page has a lane for each over the keyboard and a
+  velocity range for each, up to eight zones (more are edited on the chain screen). A change sends that lane whole
+  (`parts.lane`). Keys read and are set as they are played: the engine applies the part's transpose before the zones
+  see a key. The part's own Range and Velocity then show only when they limit something, and stay while the part is open.
+- **Learn** (`src/params.rs`): the target button at each end of a key range (the layout file's `learn`). A press lights
+  it, marks that end and lights its key on the keyboard. The next key played sets the end (`session.status`'s
+  `heldNotes`, asked every 30 ms only while learning; a key already held is not taken), as does a tap on the keyboard,
+  or the dial and a press. A second tap on the button, or Cancel (Back to the column, as from any value being changed),
+  leaves the end as it was.
+- **Power** (`src/part.rs`): PART's power switches every plugin of the part (`graph.enable` for each, one
+  `graph.commit`). Turned on again, only those that played before come back; when that is not known (the app was
+  restarted) all do. While all are off PART's tile is hollow, dimmed and named "PART · Off", and its pane says "Off · plugins asleep".
+- **"+ Add", Zone** (`src/chain.rs`): "Split at C4" or "Layer", then an instrument. On a part with one zone its chain
+  moves into zone 1 of a new split and the instrument goes into zone 2; on a part with zones another is added, split an
+  octave above the highest zone's start. One commit holds it all, and a zone the engine refuses is taken back.
 
 ### Insert chain, parameter pages and the sound chooser
 
@@ -823,7 +842,7 @@ code from an unknown source and the refusal for a revoked key, Install anyway); 
 (`export.rs`: edited parts' Sounds, signature or a new key, written beside and renamed over an old file); the Libraries
 menu (`libraries.rs`: folders indexed in place, a hidden tag shown again, plugins in the store with builds and removal,
 a library uninstalled); the Catalog (`catalog.rs`, `catalog_flow.rs`: repositories read with `packages.list` jobs polled
-by `packages.job`, tabs, a package's details, install and update, trust questions); importing parts and scenes
+by `packages.job`, tabs, a package's details and optional parts, install, update and cancel, trust questions); importing parts and scenes
 (`import.rs`). Long requests go through `jobs.rs`, each asked again while the engine is busy.
 
 ## Settings
@@ -837,7 +856,7 @@ screen under the shared tab family (a strip or a rail by the theme's `tabPlaceme
 page a `Page` that makes its rows and the panel's lines and takes a press, a menu's choice, a question's answer and the
 keyboard's text.
 
-- **Pages and where they show:** Appearance, Top bar, MIDI controllers, Package repositories, Signing keys and About on every
+- **Pages and where they show:** Appearance, Top bar, MIDI controllers, Package repositories, Signing keys, Diagnostics and About on every
   profile; **Audio** only where the profile does not fix the audio device (`audio.device` absent: a computer, and the devices
   that leave the choice to the engine), so not on the keyboard, where the engine says `fixed`. A page for hardware a product
   lacks is not there at all (the reference's Bluetooth, network, storage and date pages have no request and are not built).
@@ -897,7 +916,8 @@ Catalog's rows are columns (name, version, publisher, state and summary) each sh
 bundle, the install folder on Linux), on `engine.sock` in a private folder (`OSCAIRN_RUNTIME_DIR`, else `XDG_RUNTIME_DIR/oscairn`
 on Linux, else `/tmp/oscairn-UID`), with `--device-profile desktop` (or the `--profile` given) and the engine's own options out
 of its command line (`--plugins`, `--play`, `--startup-performance` and the audio options of `oscairn-engine --help`), its output
-in `engine.log` beside the socket. The engine does what the JUCE host did in process: `--device-profile desktop` is the computer's
+read into `log/engine.log` beside the socket by a log reader (`logs.rs`, `oscairn-ui --log engine`; [RFC 0038](rfcs/0038-diagnostics-backup-and-reset.md#built-logs-the-screen-and-the-support-file)), and this
+program's own stderr into `log/shell.log`. The engine does what the JUCE host did in process: `--device-profile desktop` is the computer's
 profile (cores, memory, desktop reliability, every app; no screen, which the UI sizes itself), so the engine applies the session's
 setup, the capture length and the compute environment as it does on a device (`applyDeviceProfile`, `setUpSession`), finds the
 plugins beside itself (`plugins/`, else `../lib/clap`) and reopens the last Performance (`--play` plays the startup instrument
@@ -913,7 +933,8 @@ On macOS `oscairn-ui` is the bundle's main executable (`CFBundleExecutable`), so
 construction; the engine inside the bundle has no Dock icon (`LSUIElement` in `hosts/engine/Info.plist`).
 `hosts/standalone/tests/desktop_rust_ui.py` (ctest `desktop-rust-ui`) runs the real `oscairn-ui --no-window` (a hidden flag: the
 supervision alone, ended by SIGTERM) against the real engine on the null device: `--version`, the engine's socket answering, its
-log (null device alone, no MIDI port), the quit stopping the engine, a killed engine started again, an engine given up after
+log (null device alone, no MIDI port), the quit stopping the engine and leaving the log's end in `Logs/`, its log readers killed with nothing
+stalled or ended, a killed engine started again and the error on the disk, an engine given up after
 the fourth end (status 1), a second launch finding the engine and starting none, and no engine beside the program (status 1).
 
 ### Desktop: still to do

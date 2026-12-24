@@ -64,6 +64,28 @@ def older(a, b):
     return parts(a) < parts(b)
 
 
+def checked_root(tool, repository, root_key):
+    """The root and its signatures as published, and the root read: signed by the index key, which the root key signed."""
+    root_bytes, signature_bytes = fetch(repository + '/repository.json', 1 << 20), fetch(repository + '/repository.sig', 64 << 10)
+    root = json.loads(root_bytes)
+    if root.get('format') != 'oscairn.repository' or root.get('version') != 1:
+        fail('repository.json is not format oscairn.repository, version 1')
+    if root['rootKey'] != root_key:
+        fail(f'the root names root key {root["rootKey"]}, not {root_key}')
+    index_key = root['indexKey']['key']
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        (work / 'repository.json').write_bytes(root_bytes)
+        (work / 'repository.sig').write_bytes(signature_bytes)
+        (work / 'index-key').write_bytes((index_key + '\n').encode())
+        (work / 'index-key.sig').write_text(json.dumps([{'key': root_key, 'signature': root['indexKey']['signature']}]))
+        if sign(tool, 'verify-file', work / 'index-key', work / 'index-key.sig').split()[2:] != [root_key]:
+            fail('the index key is not signed by the root key')
+        if index_key not in [line.split()[2] for line in sign(tool, 'verify-file', work / 'repository.json', work / 'repository.sig').splitlines()]:
+            fail('the root is not signed by its index key')
+    return root_bytes, signature_bytes, root
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--oscairn-sign', required=True, type=Path)
@@ -93,30 +115,9 @@ def main():
         file.write_bytes(data)
         return file
 
-    # The root, signed by the index key, which the official root key signed.
-    root_bytes = fetch(REPOSITORY + '/repository.json', 1 << 20)
+    root_bytes, signature_bytes, root = checked_root(a.oscairn_sign, REPOSITORY, ROOT_KEY)
     keep('repository.json', root_bytes)
-    keep('repository.sig', fetch(REPOSITORY + '/repository.sig', 64 << 10))
-    root = json.loads(root_bytes)
-    if root.get('format') != 'oscairn.repository' or root.get('version') != 1:
-        fail('repository.json is not format oscairn.repository, version 1')
-    if root['rootKey'] != ROOT_KEY:
-        fail(f'the root names root key {root["rootKey"]}, not the official one')
-    index_key = root['indexKey']['key']
-    work = a.out.parent / (a.out.name + '.check')
-    work.mkdir()
-    try:
-        (work / 'index-key').write_bytes((index_key + '\n').encode())
-        (work / 'index-key.sig').write_text(json.dumps([{'key': ROOT_KEY, 'signature': root['indexKey']['signature']}]))
-        if sign(a.oscairn_sign, 'verify-file', work / 'index-key', work / 'index-key.sig').split()[2:] != [ROOT_KEY]:
-            fail('the index key is not signed by the official root key')
-        signers = [line.split()[2] for line in sign(a.oscairn_sign, 'verify-file', a.out / 'repository.json', a.out / 'repository.sig').splitlines()]
-        if index_key not in signers:
-            fail('the root is not signed by its index key')
-    finally:
-        for f in work.iterdir():
-            f.unlink()
-        work.rmdir()
+    keep('repository.sig', signature_bytes)
 
     # Every file the root names, by its hash and size: the index, revocations and deltas.
     def named(entry):

@@ -603,6 +603,8 @@ namespace oscairn
     {
         std::error_code error;
         const auto dayAgo = fs::file_time_type::clock::now() - std::chrono::hours(24);
+        // And the package downloads (RFC 0050) nothing has been added to for 7 days.
+        if(const auto added = fs::last_write_time(home / ".download", error); !error && added < dayAgo - std::chrono::hours(6 * 24)) fs::remove_all(home / ".download", error);
         for(const auto& entry : fs::directory_iterator(home, error))
         {
             const auto name = entry.path().filename().string();

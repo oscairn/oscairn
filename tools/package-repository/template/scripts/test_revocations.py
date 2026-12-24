@@ -9,8 +9,10 @@ the index with revocation lists: valid ones pass and are published as given; eac
 is refused with a message naming the entry and the problem (a list missing, a key that is not 64
 hex digits, a bad date, an empty reason, an unknown field, a repeated entry or member, revoking
 the root or index key, and more). A withdrawn version naming no release is a warning, and a
-revoked publisher key keeps its published releases listed but refuses a new one. The keys live
-only in a temporary folder.
+revoked publisher key keeps its published releases listed but refuses a new one. What is withdrawn
+has its blobs named for removal, and leaves the index once its archive is gone; an old index key is
+revoked and stays so; and the configuration's mirrors are checked. The keys live only in a temporary
+folder.
 """
 import gzip
 import hashlib
@@ -19,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -68,7 +71,8 @@ def main(tool):
             Path(str(build) + ".sig").unlink(missing_ok=True)
             out = run(tool, "build", keys / "publisher.key", "clap", "com.example.organ", version, "linux-arm64", build)
             assert out.returncode == 0, out.stderr
-            out = run(tool, "plugin-package", "--license", "MIT", "--key", keys / "publisher.key",
+            (temp / "COPYING").write_text("The same terms for every version\n")  # a blob the versions share
+            out = run(tool, "plugin-package", "--license", "MIT", "--license-file", temp / "COPYING", "--key", keys / "publisher.key",
                       folder / f"{version}.olib", "clap", "com.example.organ", version, "Example Organ", f"linux-arm64={build}")
             assert out.returncode == 0, out.stderr
             data = (folder / f"{version}.olib").read_bytes()
@@ -173,6 +177,104 @@ def main(tool):
             check([v["version"] for p in index["packages"] for v in p["versions"]] == ["2.1.0"], "and stays listed, for devices to show withdrawn")
         out, _ = build(revoked_publisher)
         check(out.returncode == 1 and "2.1.0.json: its publisher's key is revoked" in out.stderr, "without --previous every release is new, so refused: " + out.stderr.strip())
+
+        # Takedown: what nothing may install is not published. A withdrawn version's blobs leave blobs.txt for
+        # removed.txt, but for those another release has; and once its archive is gone too, it leaves the index.
+        def blobs(site):
+            return [set((site / name).read_text().split()) for name in ("blobs.txt", "removed.txt")]
+
+        def listed(site):
+            root = json.loads((site / "repository.json").read_text())
+            index = json.loads(gzip.decompress((site / root["index"]["path"]).read_bytes()))
+            return [v["version"] for p in index["packages"] for v in p["versions"]]
+        def manifest_of(version):
+            with zipfile.ZipFile(repo / "packages" / "com.example.organ" / f"{version}.olib") as z:
+                return z.read("library.json"), {Path(n).name for n in z.namelist() if n.startswith("blobs/")}
+        release("2.2.0")
+        shared = manifest_of("2.1.0")[1] & manifest_of("2.2.0")[1]
+        out, site = build(base)
+        every, removed = blobs(site)
+        check(out.returncode == 0 and removed == set(), "with nothing withdrawn nothing is removed: " + out.stderr.strip())
+        out, site = build(dict(base, versions=[dict(entry["versions"], version="2.2.0")]))
+        kept, removed = blobs(site)
+        check(out.returncode == 0 and removed and kept and kept | removed == every and not kept & removed and shared & kept and listed(site) == ["2.1.0", "2.2.0"],
+              f"a withdrawn version stays listed, its blobs ({len(removed)}) removed and the other version's ({len(kept)}) kept: " + out.stderr.strip())
+        out, site = build(dict(base, keys=[dict(entry["keys"], key=made["publisher"])]), "--previous", repo)
+        check(out.returncode == 0 and blobs(site) == [set(), every], "a revoked key's blobs are all removed: " + out.stderr.strip())
+        manifest = manifest_of("2.2.0")[0]
+        part = next(p for p in json.loads(manifest)["parts"] if p["kind"] == "build")
+        out, site = build(dict(base, builds=[dict(entry["builds"], sha256=part["builds"][0]["sha256"])]))
+        check(out.returncode == 0 and part["listing"]["sha256"] in blobs(site)[1] and hashlib.sha256(manifest).hexdigest() in blobs(site)[0], "a revoked build's part is removed, and its release's manifest kept: " + out.stderr.strip())
+
+        withdrawal = dict(base, versions=[dict(entry["versions"], version="2.2.0")])
+        build(withdrawal)
+        shutil.rmtree(previous)
+        shutil.copytree(repo, previous)  # published, withdrawn
+        (repo / "packages" / "com.example.organ" / "2.2.0.olib").unlink()
+        shutil.rmtree(temp / "cache")
+        out, site = build(withdrawal, "--previous", previous)
+        check(out.returncode == 0 and listed(site) == ["2.1.0"] and "withdrawn, and its archive is gone" in out.stderr and "warning" not in out.stderr,
+              "a withdrawn version whose archive is gone leaves the index: " + out.stderr.strip())
+        (previous / "revoked.json").write_text(json.dumps(base))
+        out, _ = build(withdrawal, "--previous", previous)
+        check(out.returncode == 0 and "its archive went before it was withdrawn" in out.stderr, "one never withdrawn while its archive was there is built, with a warning: " + out.stderr.strip())
+        out, _ = build(base, "--previous", previous)
+        check(out.returncode == 1 and "2.2.0.json: the archive cannot be fetched" in out.stderr, "a version not withdrawn without its archive is refused: " + out.stderr.strip())
+        release("2.2.0")
+
+        # A release that needed what was taken down still builds when it was published; a new one is refused.
+        folder = repo / "packages" / "com.example.needs"
+        folder.mkdir()
+        assets = temp / "assets"
+        assets.mkdir()
+        (assets / "voice.bin").write_bytes(b"a voice")
+        out = run(tool, "package", "--key", keys / "publisher.key", "--id", "com.example.needs", "--name", "Needs", "--release", "1.0.0", "--license", "MIT",
+                  "--assets", "com.example.voices", "1.0.0", "Voices", assets, "--package-dependency", "com.example.organ", "2.2.0", folder / "1.0.0.olib")
+        assert out.returncode == 0, out.stderr
+        data = (folder / "1.0.0.olib").read_bytes()
+        (folder / "1.0.0.json").write_text(json.dumps({
+            "format": "oscairn.repository-release", "version": 1, "id": "com.example.needs", "release": "1.0.0", "publisher": "com.example", "summary": "Needs the organ",
+            "license": "MIT", "dependencies": {"packages": [{"id": "com.example.organ", "version": "2.2.0"}]},
+            "archive": {"path": "1.0.0.olib", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}, "yanked": None}))
+        out, _ = build(base)
+        check(out.returncode == 0, "a release that needs another builds: " + out.stderr.strip())
+        shutil.rmtree(previous)
+        shutil.copytree(repo, previous)
+        (repo / "packages" / "com.example.organ" / "2.2.0.olib").unlink()
+        shutil.rmtree(temp / "cache")
+        out, _ = build(withdrawal, "--previous", previous)
+        check(out.returncode == 0 and "needs the package com.example.organ 2.2.0 or later" in out.stderr and "allowed, since releases were taken down" in out.stderr,
+              "and still does once that one is taken down: " + out.stderr.strip())
+        (previous / "packages" / "com.example.needs" / "1.0.0.json").unlink()
+        out, _ = build(withdrawal, "--previous", previous)
+        check(out.returncode == 1 and "needs the package com.example.organ 2.2.0 or later" in out.stderr, "a new release needing it is refused: " + out.stderr.strip())
+        shutil.rmtree(folder)
+        release("2.2.0")
+
+        # The index key: one replaced goes in the list, and stays; a publisher's key may leave it (an appeal granted).
+        shutil.rmtree(previous)
+        shutil.copytree(repo, previous)
+        config = json.loads((repo / "repository-config.json").read_text())
+        old = run(tool, "key", keys / "old-index.key").stdout.split()[2]
+        (previous / "repository-config.json").write_text(json.dumps(dict(config, indexKey={"key": old, "signature": ""})))
+        (previous / "revoked.json").write_text(json.dumps(base))
+        out, _ = build(base, "--previous", previous)
+        check(out.returncode == 1 and f"does not revoke the index key repository-config.json had before, {old}" in out.stderr, "an index key replaced and not revoked is refused: " + out.stderr.strip())
+        out, _ = build(dict(base, keys=[dict(entry["keys"], key=old)]), "--previous", previous)
+        check(out.returncode == 0, "and passes once revoked: " + out.stderr.strip())
+        (previous / "repository-config.json").write_text(json.dumps(config))
+        (previous / "revoked.json").write_text(json.dumps(dict(base, keys=[dict(entry["keys"], key=old), dict(entry["keys"], key=made["publisher"])])))
+        out, _ = build(base, "--previous", previous)
+        check(out.returncode == 1 and f"no longer revokes {old}" in out.stderr and made["publisher"] not in out.stderr, "an old index key taken off the list is refused, a publisher's is not: " + out.stderr.strip())
+
+        # Mirrors: https:// addresses, each once, no more than a device tries.
+        for mirrors, expect in ((["https://a.example/x", "https://b.example"], None), ([], None), ("https://a.example", "is not a list of https:// addresses"), (["http://a.example"], "is not a list of https:// addresses"),
+                                (["https://a b.example"], "is not a list of https:// addresses"), ([7], "is not a list of https:// addresses"), (["https://a.example", "https://a.example/"], "names one twice"),
+                                ([f"https://m{n}.example" for n in range(9)], "names one twice, or more than the 8")):
+            (repo / "repository-config.json").write_text(json.dumps(dict(config, mirrors=mirrors)))
+            out, site = build(base)
+            check(expect in out.stderr and out.returncode == 1 if expect else out.returncode == 0 and json.loads((site / "repository.json").read_text())["mirrors"] == mirrors,
+                  f"mirrors {json.dumps(mirrors)}: " + out.stderr.strip())
     finally:
         shutil.rmtree(temp, ignore_errors=True)
     print("FAILED" if failures else "PASSED")

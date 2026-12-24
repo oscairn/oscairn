@@ -93,7 +93,7 @@ From the repository root, with `SOCKET` pointing to that private test socket:
 
 ```sh
 # Configuration only; neither command starts playback.
-python3 hosts/engine/examples/shared-effects.py "$SOCKET"
+python3 hosts/engine/examples/shared-effects.py "$SOCKET" --delay build/plugins/oscairn-test-delay.clap
 python3 hosts/engine/examples/tracks-and-patterns.py "$SOCKET"
 ```
 

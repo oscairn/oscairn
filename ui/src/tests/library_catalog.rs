@@ -310,3 +310,94 @@ fn a_refused_install_is_said() {
     catalog(&mut r, &[]);
     assert_eq!(r.c.path(), ["Library", "Catalog"]);
 }
+
+/// A package with two optional parts and a required one; the index names none of them.
+pub(super) fn organ() -> serde_json::Value {
+    let part = |id: &str, role: &str, items: u64| json!({"kind": "library", "role": role, "id": format!("org.example.organ.{id}"), "version": "1.0.0", "name": "", "items": items, "size": 1_048_576, "installed": 2_097_152});
+    let mut v = version("1.0.0", json!({"oscairn.performance": 1}));
+    v["parts"] = json!([part("init", "required", 1), part("examples", "optional", 24), part("more", "optional", 1)]);
+    package("org.example.organ", "Pipe Organ", vec![v])
+}
+
+/// The checkboxes of the page shown: each one's label, value, whether it is on, and whether it is dimmed.
+fn boxes(ui: &Shell) -> Vec<(String, String, bool, bool)> {
+    rows(ui).iter().filter(|r| r.switch).map(|r| (r.label.to_string(), r.value.to_string(), r.on, r.off)).collect()
+}
+
+fn organ_here(version: &str, parts: serde_json::Value) -> serde_json::Value {
+    json!({"id": "org.example.organ", "version": version, "kind": "package", "repository": "https://repo.example", "sha256": format!("sha-{version}-0123456789abcdef"), "signers": [], "otherBuild": false, "withdrawn": null, "dependency": false, "parts": parts})
+}
+
+// A package's optional parts are checkboxes on its page, on for a first install; what is turned off is left out of it.
+#[test]
+fn optional_parts_are_chosen_for_a_first_install() {
+    let mut r = rig();
+    r.e.repo_packages[0].1 = Ok(vec![organ()]);
+    catalog(&mut r, &[]);
+    r.press_row("Pipe Organ  1.0.0");
+    let on = |label: &str, what: &str, on: bool| (label.to_string(), what.to_string(), on, false);
+    assert_eq!(boxes(r.ui()), [on("examples", "24 items, 2.0 MB", true), on("more", "1 item, 2.0 MB", true)], "the required part is no choice");
+    r.press_row("examples");
+    r.press_row("more");
+    r.press_row("more");
+    assert_eq!(boxes(r.ui()).iter().map(|b| b.2).collect::<Vec<_>>(), [false, true]);
+    r.press_row("Install");
+    r.later_all();
+    assert_eq!(r.e.called("packages.install")[0]["optional"], json!(["org.example.organ.more"]));
+}
+
+// An update takes the optional parts installed; one new in it is off until chosen. One this device cannot install has no
+// choice to make.
+#[test]
+fn an_update_keeps_the_choice_and_leaves_a_new_part_out() {
+    let mut r = rig();
+    let named = json!([{"kind": "library", "role": "optional", "id": "org.example.organ.examples", "version": "0.9.0", "name": "Organ Examples"}]);
+    r.e.installed_packages = vec![organ_here("0.9.0", named)];
+    r.e.repo_packages[0].1 = Ok(vec![organ()]);
+    catalog(&mut r, &[]);
+    r.press_row("Pipe Organ  0.9.0");
+    assert_eq!(boxes(r.ui()).iter().map(|b| (b.0.as_str(), b.2)).collect::<Vec<_>>(), [("Organ Examples", true), ("more", false)]);
+    r.press_row("Update to 1.0.0");
+    r.later_all();
+    assert_eq!(r.e.called("packages.install")[0]["optional"], json!(["org.example.organ.examples"]));
+    let mut r = rig();
+    let mut cannot = organ();
+    cannot["versions"][0]["incompatible"] = json!("it has no build for this device");
+    r.e.repo_packages[0].1 = Ok(vec![cannot]);
+    catalog(&mut r, &[]);
+    r.press_row("Pipe Organ  1.0.0");
+    r.press_row("examples");
+    assert_eq!(boxes(r.ui()).iter().map(|b| (b.2, b.3)).collect::<Vec<_>>(), [(true, true); 2], "dimmed, and a press does nothing");
+}
+
+// On the page of a package installed and current a checkbox acts at once: adding a part installs it alone, removing one
+// asks first and says whose items used it.
+#[test]
+fn a_part_is_added_to_and_removed_from_a_package_installed() {
+    let mut r = rig();
+    let named = json!([{"kind": "library", "role": "optional", "id": "org.example.organ.examples", "version": "1.0.0", "name": "Organ Examples"}]);
+    r.e.installed_packages = vec![organ_here("1.0.0", named)];
+    r.e.repo_packages[0].1 = Ok(vec![organ()]);
+    catalog(&mut r, &[]);
+    r.press_row("Pipe Organ  1.0.0");
+    assert_eq!(boxes(r.ui()).iter().map(|b| (b.0.as_str(), b.2)).collect::<Vec<_>>(), [("Organ Examples", true), ("more", false)]);
+    r.press_row("Organ Examples");
+    let (title, _, choices) = r.c.take_notice().expect("the question");
+    assert_eq!((title.as_str(), choices), ("Remove Organ Examples?", vec!["Remove".to_string(), "Cancel".to_string()]));
+    r.c.noticed(Some(1));
+    r.settle();
+    assert!(r.e.called("packages.removePart").is_empty(), "Cancel removes nothing");
+    assert_eq!(r.c.path(), ["Library", "Catalog", "Pipe Organ"], "still on its page");
+    r.press_row("Organ Examples");
+    r.c.take_notice().unwrap();
+    r.c.noticed(Some(0));
+    r.settle();
+    assert_eq!(r.e.called("packages.removePart"), [json!({"id": "org.example.organ", "part": "org.example.organ.examples"})]);
+    assert_eq!(footer(r.ui()).0, "Organ Examples removed. Yours that used it: Evening Strings.");
+    catalog(&mut r, &[]);
+    r.press_row("Pipe Organ  1.0.0");
+    r.press_row("more");
+    r.later_all();
+    assert_eq!(r.e.called("packages.addPart"), [json!({"id": "org.example.organ", "part": "org.example.organ.more"})]);
+    assert!(r.e.called("packages.install").is_empty(), "the rest of it is not touched");
+}

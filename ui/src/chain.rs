@@ -54,6 +54,9 @@ const CROSSOVER: (f64, f64, f64) = (20., 20000., 1000.);
 pub enum Request {
     /// Any edit: its refusal is said.
     Edit,
+    /// graph.add for a new zone's instrument, then the lane made for it (`parts.addSplit` or `parts.addLane`).
+    Zone,
+    ZoneLane,
     /// graph.add for a plugin to be inserted at `index`: its node comes back.
     Add(usize),
     /// parts.insert of that node: refused, it is removed again.
@@ -172,6 +175,31 @@ struct Pending {
     joiner: u64,
 }
 
+/// A zone being added (`add_zone`): its instrument's node, the key it starts at (None: a layer), and once its lane is made,
+/// what takes it away again if the instrument is refused.
+#[derive(Clone, Debug, PartialEq)]
+struct NewZone {
+    node: u64,
+    from: Option<i64>,
+    undo: Option<(&'static str, Value)>,
+}
+
+/// A lane's keys, every key when it has no zone.
+pub(crate) fn keys_of(lane: &Value) -> (i64, i64) {
+    let keys = &lane["zones"][0]["keys"];
+    (keys[0].as_i64().unwrap_or(0), keys[1].as_i64().unwrap_or(127))
+}
+
+/// `parts.lane` for a lane as it is now: the engine takes the lane whole.
+pub(crate) fn lane_params(part: u64, split: u64, lane: usize, l: &Value) -> Value {
+    json!({
+        "part": part, "split": split, "lane": lane,
+        "zones": l["zones"].as_array().cloned().unwrap_or_default(),
+        "level": l["level"].as_f64().unwrap_or(1.), "pan": l["pan"].as_f64().unwrap_or(0.),
+        "mute": l["mute"].as_bool().unwrap_or(false), "solo": l["solo"].as_bool().unwrap_or(false),
+    })
+}
+
 /// What a split of that kind is called.
 fn split_kind(kind: &str) -> &'static str {
     match kind {
@@ -206,6 +234,8 @@ fn stepped(was: f64, by: i64, step: f64, least: f64) -> f64 {
 }
 
 pub struct Screen {
+    /// A zone "+ Add" is making.
+    new_zone: Option<NewZone>,
     b: Browser,
     graph: Value,
     id: u64,
@@ -270,6 +300,7 @@ impl Screen {
             presets: vec![],
             presets_error: String::new(),
             drag: None,
+            new_zone: None,
             ui: ui.as_weak(),
             reloading: String::new(),
             out: vec![],
@@ -390,6 +421,59 @@ impl Screen {
         self.say("");
         self.placing = place;
         self.out.push((Request::Add(index), "graph.add", json!({"name": name, "path": plugin.path, "pluginId": plugin.id})));
+    }
+
+    /// Part Edit's "+ Add", Zone (#531): `plugin` in a zone of its own, from key `from` up with the zones that reach it ending
+    /// below, or over every key. `graph.add`, then the lane: another of the part's zones, else a split its chain moves into.
+    pub fn add_zone(&mut self, id: u32, from: Option<i64>, plugin: &Plugin) {
+        self.id = id as u64;
+        self.say("");
+        self.new_zone = Some(NewZone { node: 0, from, undo: None });
+        let name = self.unique_name(&plugin.name);
+        self.out.push((Request::Zone, "graph.add", json!({"name": name, "path": plugin.path, "pluginId": plugin.id})));
+    }
+
+    /// The new zone's lane is made (`r`: the split's id, or the lane's place in the split there): the part's chain moved into
+    /// zone 1 when the split is new, the keys divided, and the instrument put in. Its answer commits it all.
+    fn fill_zone(&mut self, r: &Value) {
+        let Some(mut zone) = self.new_zone.take() else { return };
+        let Some(part) = self.part().cloned() else { return };
+        let had = crate::edit::zone_split(&self.graph, &part).cloned();
+        let id = self.id;
+        let mut send = |method, params| self.out.push((Request::Edit, method, params));
+        let (split, lane, lanes) = match had.as_ref().and_then(|s| s["id"].as_u64()) {
+            Some(split) => {
+                let lane = r["lane"].as_u64().unwrap_or(0);
+                zone.undo = Some(("parts.removeLane", json!({"part": id, "split": split, "lane": lane})));
+                (split, lane, had.as_ref().and_then(|s| s["lanes"].as_array()).cloned().unwrap_or_default())
+            }
+            None => {
+                let split = r["split"].as_u64().unwrap_or(0);
+                zone.undo = Some(("parts.removeSplit", json!({"part": id, "split": split})));
+                // shortcut: the plugins before the chain's first split move; one after the zones stays and both play through it.
+                for (i, node) in part["chain"].as_array().into_iter().flatten().map_while(Value::as_u64).enumerate() {
+                    send("parts.removeNode", json!({"part": id, "node": node}));
+                    send("parts.insert", json!({"part": id, "split": split, "lane": 0, "index": i, "node": node}));
+                }
+                (split, 1, vec![json!({"zones": []})])
+            }
+        };
+        if let Some(from) = zone.from {
+            let ending = |l: &Value, keys: (i64, i64)| {
+                let mut l = l.clone();
+                l["zones"] = Value::Array(edit_zones(l["zones"].as_array().cloned().unwrap_or_default(), |z| z["keys"] = json!([keys.0, keys.1])));
+                l
+            };
+            for (k, l) in lanes.iter().enumerate() {
+                let (low, high) = keys_of(l);
+                if low < from && from <= high {
+                    send("parts.lane", lane_params(id, split, k, &ending(l, (low, from - 1))));
+                }
+            }
+            send("parts.lane", lane_params(id, split, lane as usize, &ending(&json!({}), (from, 127))));
+        }
+        self.out.push((Request::Insert(zone.node), "parts.insert", json!({"part": id, "split": split, "lane": lane, "index": 0, "node": zone.node})));
+        self.new_zone = Some(zone);
     }
 
     /// The chain a node is in (the part's own, or a lane) and its place there.
@@ -904,8 +988,32 @@ impl Screen {
                     self.out.push((Request::Insert(node), "parts.insert", params));
                 }
             }
-            (Request::Insert(_), Ok(_)) => self.out.push((Request::Edit, "graph.commit", json!({}))),
+            (Request::Zone, Ok(r)) => {
+                let split = self.part().and_then(|p| crate::edit::zone_split(&self.graph, p)).map(|s| s["id"].clone());
+                let (Some(node), Some(zone)) = (r["node"].as_u64(), self.new_zone.as_mut()) else { return false };
+                zone.node = node;
+                self.out.push(match split {
+                    Some(split) => (Request::ZoneLane, "parts.addLane", json!({"part": self.id, "split": split})),
+                    None => (Request::ZoneLane, "parts.addSplit", json!({"part": self.id, "index": 0, "kind": "copy"})),
+                });
+            }
+            (Request::ZoneLane, Ok(r)) => self.fill_zone(&r),
+            (Request::ZoneLane, Err(e)) => {
+                if let Some(zone) = self.new_zone.take() {
+                    self.out.push((Request::Edit, "graph.remove", json!({"node": zone.node})));
+                    self.out.push((Request::Edit, "graph.commit", json!({})));
+                }
+                self.say(&crate::client::refusal(&e));
+                return true;
+            }
+            (Request::Insert(_), Ok(_)) => {
+                self.new_zone = None;
+                self.out.push((Request::Edit, "graph.commit", json!({})));
+            }
             (Request::Insert(node), Err(e)) => {
+                if let Some((method, params)) = self.new_zone.take().and_then(|z| z.undo) {
+                    self.out.push((Request::Edit, method, params));
+                }
                 // The JUCE insertPlugin takes the node out again when the insert is refused.
                 self.out.push((Request::Edit, "graph.remove", json!({"node": node})));
                 self.out.push((Request::Edit, "graph.commit", json!({})));
@@ -941,7 +1049,7 @@ impl Screen {
                 self.out.push((Request::Edit, "graph.commit", json!({})));
             }
             (Request::Splitter | Request::Joiner | Request::NewSplit, Err(e)) => return self.split_failed(&e.message),
-            (Request::Add(_) | Request::Edit, Err(e)) if e.code != 0 => {
+            (Request::Add(_) | Request::Zone | Request::Edit, Err(e)) if e.code != 0 => {
                 self.say(&crate::client::refusal(&e));
                 return true;
             }
@@ -1074,12 +1182,7 @@ impl Screen {
     /// The `parts.lane` request for a lane as it is now: the whole lane, as `editLane` sends it.
     fn send_lane(&mut self, split: u64, lane: usize) {
         let Some(l) = self.lane(split, lane) else { return };
-        let params = json!({
-            "part": self.id, "split": split, "lane": lane,
-            "zones": l["zones"].as_array().cloned().unwrap_or_default(),
-            "level": l["level"].as_f64().unwrap_or(1.), "pan": l["pan"].as_f64().unwrap_or(0.),
-            "mute": l["mute"].as_bool().unwrap_or(false), "solo": l["solo"].as_bool().unwrap_or(false),
-        });
+        let params = lane_params(self.id, split, lane, l);
         self.edit("parts.lane", params);
     }
 

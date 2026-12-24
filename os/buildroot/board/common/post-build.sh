@@ -7,6 +7,16 @@ target=$1
 # X.org package would start an X server on it at boot.
 rm -f "$target/etc/init.d/S40xorg"
 
+# What the Licenses screen shows (os/scripts/container-build.sh collects it when the whole image is made).
+licenses=$BASE_DIR-legal/device
+if [ ! -f "$licenses/index.json" ]; then
+	echo "post-build: no licenses in $licenses; build the whole image (os/build.sh <defconfig>, or with the target all)" >&2
+	exit 1
+fi
+rm -rf "$target/usr/share/oscairn/licenses"
+mkdir -p "$target/usr/share/oscairn"
+cp -R "$licenses" "$target/usr/share/oscairn/licenses"
+
 # The image must agree with the device profile it starts the app with (RFC 0035, optional
 # hardware): nothing of a feature the profile lacks, everything of one it declares.
 here=$(cd "$(dirname "$0")" && pwd)

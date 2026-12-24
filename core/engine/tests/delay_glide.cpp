@@ -20,7 +20,7 @@ int main( int argc, char** argv )
 {
     if( argc != 2 )
     {
-        std::fprintf( stderr, "usage: delay-glide path/to/oscairn-delay.clap\n" );
+        std::fprintf( stderr, "usage: delay-glide path/to/oscairn-test-delay.clap\n" );
         return 2;
     }
     constexpr double   rate  = 48000.0;

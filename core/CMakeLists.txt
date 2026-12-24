@@ -306,7 +306,7 @@ function(oscairn_worker_transcripts)
         ENVIRONMENT "OSCAIRN_WORKER_RECORD=${transcripts}|${CMAKE_BINARY_DIR}/worker-vectors/${target}|$<TARGET_FILE:oscairn-plugin-worker>|${CMAKE_BINARY_DIR}|${PROJECT_SOURCE_DIR}")
 endfunction()
 
-add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp plugin-host/src/extract.cpp)
+add_executable(oscairn-plugin-scan plugin-host/src/scan.cpp)
 target_link_libraries(oscairn-plugin-scan PRIVATE oscairn_plugin_host)
 install(TARGETS oscairn-plugin-scan RUNTIME DESTINATION bin)
 
@@ -338,11 +338,11 @@ endif()
 
 add_executable(oscairn-sequencer-timing-test engine/tests/sequencer_timing.cpp)
 target_link_libraries(oscairn-sequencer-timing-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-timing COMMAND oscairn-sequencer-timing-test $<TARGET_FILE:oscairn_step_sequencer>)
+add_test(NAME sequencer-timing COMMAND oscairn-sequencer-timing-test $<TARGET_FILE:oscairn-test-sequencer>)
 
 add_executable(oscairn-sequencer-tracks-test engine/tests/sequencer_tracks.cpp)
 target_link_libraries(oscairn-sequencer-tracks-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-tracks COMMAND oscairn-sequencer-tracks-test $<TARGET_FILE:oscairn_step_sequencer>)
+add_test(NAME sequencer-tracks COMMAND oscairn-sequencer-tracks-test $<TARGET_FILE:oscairn-test-sequencer>)
 
 add_executable(oscairn-host-policy-test engine/tests/host_policy.cpp)
 target_link_libraries(oscairn-host-policy-test PRIVATE oscairn_plugin_host)
@@ -354,20 +354,20 @@ add_test(NAME chain-mono COMMAND oscairn-chain-mono-test $<TARGET_FILE:kick-clap
 
 add_executable(oscairn-midi-clock-test engine/tests/midi_clock.cpp)
 target_link_libraries(oscairn-midi-clock-test PRIVATE oscairn_engine)
-add_test(NAME midi-clock COMMAND oscairn-midi-clock-test $<TARGET_FILE:oscairn_step_sequencer>)
+add_test(NAME midi-clock COMMAND oscairn-midi-clock-test $<TARGET_FILE:oscairn-test-sequencer>)
 
 add_executable(oscairn-graph-test engine/tests/graph_test.cpp)
 target_link_libraries(oscairn-graph-test PRIVATE oscairn_engine)
-add_test(NAME graph COMMAND oscairn-graph-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
-    $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
+add_test(NAME graph COMMAND oscairn-graph-test $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:kick-clap-fixture-normal>)
 
 add_executable(oscairn-param-target-test engine/tests/param_target.cpp)
 target_link_libraries(oscairn-param-target-test PRIVATE oscairn_engine)
-add_test(NAME param-target COMMAND oscairn-param-target-test $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
+add_test(NAME param-target COMMAND oscairn-param-target-test $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:kick-clap-fixture-normal>)
 
 add_executable(oscairn-sequencer-params-test engine/tests/sequencer_params.cpp)
 target_link_libraries(oscairn-sequencer-params-test PRIVATE oscairn_engine)
-add_test(NAME sequencer-params COMMAND oscairn-sequencer-params-test $<TARGET_FILE:oscairn_step_sequencer>)
+add_test(NAME sequencer-params COMMAND oscairn-sequencer-params-test $<TARGET_FILE:oscairn-test-sequencer>)
 
 add_executable(oscairn-basic-synth-value-text-test engine/tests/basic_synth_value_text.cpp)
 target_link_libraries(oscairn-basic-synth-value-text-test PRIVATE oscairn_engine ${CMAKE_DL_LIBS})
@@ -397,7 +397,7 @@ add_test(NAME splitters COMMAND oscairn-splitters-test $<TARGET_FILE:oscairn_spl
 
 add_executable(oscairn-delay-glide-test engine/tests/delay_glide.cpp)
 target_link_libraries(oscairn-delay-glide-test PRIVATE oscairn_engine)
-add_test(NAME delay-glide COMMAND oscairn-delay-glide-test $<TARGET_FILE:oscairn_delay>)
+add_test(NAME delay-glide COMMAND oscairn-delay-glide-test $<TARGET_FILE:oscairn-test-delay>)
 
 add_executable(oscairn-midi-input-test engine/tests/midi_input.cpp)
 target_link_libraries(oscairn-midi-input-test PRIVATE oscairn_engine)
@@ -491,11 +491,6 @@ if(NOT CMAKE_CROSSCOMPILING)
         COMMENT "cargo build the package reader's tests" VERBATIM)
     add_test(NAME package-rust COMMAND ${package_cargo} --offline WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
     set_tests_properties(package-rust PROPERTIES TIMEOUT 300)
-    # The extractor's Rust port (package/rust/src/extract.rs) against the C++ (plugin-host/src/extract.cpp):
-    # the same files through both, every byte compared (package/rust/tests/extract.rs, which builds its oracle).
-    add_test(NAME extract-rust COMMAND ${package_cargo} --offline the_rust_port_answers_what_the_cpp_does
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/package/rust")
-    set_tests_properties(extract-rust PROPERTIES TIMEOUT 300)
 endif()
 # The per-block cost budgets (docs/developer-guide.md): work counted, not timed. The core's (run.rs, cost_budget: entries,
 # slots, ranking, calls into the C++; counters compiled in cargo's test build only) and the worker round trips' engine side.
@@ -558,7 +553,7 @@ set_tests_properties(widget-data PROPERTIES TIMEOUT 30)
 oscairn_rust_worker(oscairn-size-hostile-worker oscairn_size_hostile_worker_main)
 add_test(NAME worker-host COMMAND oscairn-worker-host-test $<TARGET_FILE:oscairn-plugin-worker>
     $<TARGET_FILE:kick-clap-fixture-normal> $<TARGET_FILE:oscairn-audio-fixture> $<TARGET_FILE:oscairn_transpose>
-    $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:oscairn_step_sequencer> $<TARGET_FILE:oscairn_basic_synth>
+    $<TARGET_FILE:oscairn_midi_delay> $<TARGET_FILE:oscairn-test-sequencer> $<TARGET_FILE:oscairn_basic_synth>
     $<TARGET_FILE:oscairn-size-hostile-worker>)
 set_tests_properties(worker-host PROPERTIES TIMEOUT 60)
 # RFC 0019: a plugin's window opens, edits and closes while audio plays, also over a restart of its worker (#126).
@@ -582,6 +577,17 @@ add_test(NAME worker-failures COMMAND oscairn-worker-failures-test $<TARGET_FILE
     $<TARGET_FILE:kick-clap-fixture-process_crash> $<TARGET_FILE:kick-clap-fixture-process_hang> $<TARGET_FILE:kick-clap-fixture-slow>
     $<TARGET_FILE:kick-clap-fixture-leak> ${worker_timing})
 set_tests_properties(worker-failures PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+if(NOT WIN32) # a Windows worker's output stays the engine's (engine/rust/src/worker_host/os_windows.rs)
+    add_executable(oscairn-worker-logs-test engine/tests/worker_logs.cpp)
+    target_link_libraries(oscairn-worker-logs-test PRIVATE oscairn_engine)
+    add_test(NAME worker-logs COMMAND oscairn-worker-logs-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:kick-clap-fixture-normal>
+        $<TARGET_FILE:kick-clap-fixture-noisy> $<TARGET_FILE:kick-clap-fixture-slow> $<TARGET_FILE:kick-clap-fixture-process_crash> ${worker_timing})
+    set_tests_properties(worker-logs PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+endif()
+# The logs' crate (log/rust, RFC 0038): the rings, the line, what is kept on the disk.
+add_test(NAME log-rust COMMAND ${CMAKE_COMMAND} -E env RUSTUP_TOOLCHAIN=${OSCAIRN_RUST_VERSION} ${SAMPLEPACK_CARGO} test --offline
+    --target-dir "${CMAKE_BINARY_DIR}/hardware-timeline-cargo" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/log/rust")
+set_tests_properties(log-rust PROPERTIES TIMEOUT 300)
 # RFC 0045: a worker that answered nothing for a while is serviced less often.
 add_executable(oscairn-worker-service-test engine/tests/worker_service.cpp)
 target_link_libraries(oscairn-worker-service-test PRIVATE oscairn_engine)
@@ -846,6 +852,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME image-profile-consistency COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_image_profile.py")
     add_test(NAME session-headless-engine-args COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_engine_args.py")
     add_test(NAME release-plan COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/test_release_plan.py")
+    add_test(NAME image-licenses COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/os/scripts/test_licenses.py")
     # core/clap-ext is oscairn-clap at the commit upstream.json pins; skipped without the network.
     add_test(NAME clap-ext-upstream COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/check-clap-ext.py")
     set_tests_properties(clap-ext-upstream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
@@ -874,12 +881,12 @@ add_executable(oscairn-plugin-selection-test engine/tests/plugin_selection.cpp)
 target_link_libraries(oscairn-plugin-selection-test PRIVATE oscairn_control)
 target_include_directories(oscairn-plugin-selection-test PRIVATE clap-host/tests)
 add_test(NAME plugin-selection COMMAND oscairn-plugin-selection-test
-    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:oscairn_step_sequencer>
+    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-test-sequencer>
     $<TARGET_FILE:oscairn-plugin-scan> $<TARGET_FILE:kick-clap-fixture-crash>)
 set_tests_properties(plugin-selection PROPERTIES TIMEOUT 30)
 if(OSCAIRN_LV2)
     add_test(NAME plugin-selection-lv2 COMMAND oscairn-plugin-selection-test
-        $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:oscairn_step_sequencer>
+        $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn-test-sequencer>
         $<TARGET_FILE:oscairn-plugin-scan> $<TARGET_FILE:kick-clap-fixture-crash>
         "${CMAKE_CURRENT_BINARY_DIR}/lv2-host/tests/test fixture.lv2")
     set_tests_properties(plugin-selection-lv2 PROPERTIES TIMEOUT 30)
@@ -888,7 +895,7 @@ endif()
 add_executable(oscairn-effect-contexts-test engine/tests/effect_contexts.cpp)
 target_link_libraries(oscairn-effect-contexts-test PRIVATE oscairn_control_json)
 target_include_directories(oscairn-effect-contexts-test PRIVATE clap-host/tests)
-add_test(NAME effect-contexts COMMAND oscairn-effect-contexts-test $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:oscairn_basic_synth>)
+add_test(NAME effect-contexts COMMAND oscairn-effect-contexts-test $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:oscairn_basic_synth>)
 set_tests_properties(effect-contexts PROPERTIES TIMEOUT 60)
 
 # The benches that play plugins at the real block rate, in Rust (core/engine/rust/src/bench; the graph's, RFC 0034, is
@@ -924,7 +931,7 @@ endif()
 add_executable(oscairn-parallel-render-test engine/tests/parallel_render.cpp)
 target_link_libraries(oscairn-parallel-render-test PRIVATE oscairn_engine)
 target_include_directories(oscairn-parallel-render-test PRIVATE clap-host/tests)
-add_test(NAME parallel-render COMMAND oscairn-parallel-render-test $<TARGET_FILE:oscairn_transpose> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn_delay>)
+add_test(NAME parallel-render COMMAND oscairn-parallel-render-test $<TARGET_FILE:oscairn_transpose> $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-delay>)
 set_tests_properties(parallel-render PROPERTIES TIMEOUT 60 ENVIRONMENT "OSCAIRN_AUDIO_HELPERS=3;OSCAIRN_HELPERS_WORTH_US=0") # every wave on the helpers
 
 # Phase 4: a new sample rate activates every plugin again at it, in the engine and in workers.
@@ -946,7 +953,7 @@ add_executable(oscairn-sysex-test engine/tests/sysex.cpp)
 target_link_libraries(oscairn-sysex-test PRIVATE oscairn_engine)
 target_include_directories(oscairn-sysex-test PRIVATE clap-host/tests)
 add_dependencies(oscairn-sysex-test oscairn-sysex-fixture oscairn-plugin-worker)
-add_test(NAME sysex COMMAND oscairn-sysex-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:oscairn-sysex-fixture> $<TARGET_FILE:oscairn_delay> $<TARGET_FILE:kick-clap-fixture-normal>)
+add_test(NAME sysex COMMAND oscairn-sysex-test $<TARGET_FILE:oscairn-plugin-worker> $<TARGET_FILE:oscairn-sysex-fixture> $<TARGET_FILE:oscairn-test-delay> $<TARGET_FILE:kick-clap-fixture-normal>)
 set_tests_properties(sysex PROPERTIES TIMEOUT 60 ENVIRONMENT OSCAIRN_WORKER_BUDGET_US=50000)
 # A worker lying about its block, its file, its description and its replies: the engine contains each (hostile.rs).
 oscairn_rust_worker(oscairn-protocol-hostile-worker oscairn_protocol_hostile_worker_main)
@@ -1154,25 +1161,25 @@ add_executable(oscairn-worker-recovery-test engine/tests/worker_recovery.cpp)
 target_link_libraries(oscairn-worker-recovery-test PRIVATE oscairn_engine)
 add_test(NAME worker-recovery COMMAND oscairn-worker-recovery-test $<TARGET_FILE:oscairn-plugin-worker>
     $<TARGET_FILE:kick-clap-fixture-note_crash> $<TARGET_FILE:kick-clap-fixture-process_crash>
-    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sampler> $<TARGET_FILE:oscairn_delay>)
+    $<TARGET_FILE:oscairn_basic_synth> $<TARGET_FILE:oscairn-test-sampler> $<TARGET_FILE:oscairn-test-delay>)
 set_tests_properties(worker-recovery PROPERTIES TIMEOUT 60 ENVIRONMENT OSCAIRN_WORKER_BUDGET_US=50000)
 
 # The existing graph tests again, with every CLAP plugin in a worker: native sound and effect
 # contexts, sound assets and tails across the boundary included (RFC 0010 step 5).
 set(worker_tests
-    "graph|oscairn-graph-test|$<TARGET_FILE:oscairn_step_sequencer>|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn_delay>|$<TARGET_FILE:kick-clap-fixture-normal>"
+    "graph|oscairn-graph-test|$<TARGET_FILE:oscairn-test-sequencer>|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn-test-delay>|$<TARGET_FILE:kick-clap-fixture-normal>"
     "pressure|oscairn-pressure-test|$<TARGET_FILE:oscairn_basic_synth>"
     "sound-contexts|oscairn-sound-contexts-test|$<TARGET_FILE:oscairn_basic_synth>"
-    "effect-contexts|oscairn-effect-contexts-test|$<TARGET_FILE:oscairn_delay>|$<TARGET_FILE:oscairn_basic_synth>"
+    "effect-contexts|oscairn-effect-contexts-test|$<TARGET_FILE:oscairn-test-delay>|$<TARGET_FILE:oscairn_basic_synth>"
     "clap-presets|oscairn-clap-presets-test|$<TARGET_FILE:kick-clap-fixture-normal>"
     "chain-mono|oscairn-chain-mono-test|$<TARGET_FILE:kick-clap-fixture-normal>"
-    "param-target|oscairn-param-target-test|$<TARGET_FILE:oscairn_step_sequencer>|$<TARGET_FILE:kick-clap-fixture-normal>"
+    "param-target|oscairn-param-target-test|$<TARGET_FILE:oscairn-test-sequencer>|$<TARGET_FILE:kick-clap-fixture-normal>"
     "audio-routing|oscairn-audio-routing-test|$<TARGET_FILE:oscairn-audio-fixture>"
     "graph-lifecycle|oscairn-graph-lifecycle-test|$<TARGET_FILE:oscairn-lifecycle-fixture>"
     "note-routing|oscairn-note-routing-test|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn-lifecycle-fixture>|$<TARGET_FILE:kick-clap-fixture-normal>"
     "prepared-instances|oscairn-prepared-instances-test|$<TARGET_FILE:kick-clap-fixture-normal>"
     "midi-effects|oscairn-midi-effects-test|$<TARGET_FILE:oscairn_transpose>|$<TARGET_FILE:oscairn_midi_delay>|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn-audio-midi-fixture>"
-    "parallel-render|oscairn-parallel-render-test|$<TARGET_FILE:oscairn_transpose>|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn_delay>"
+    "parallel-render|oscairn-parallel-render-test|$<TARGET_FILE:oscairn_transpose>|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn-test-delay>"
     "voice-extension|oscairn-voice-extension-test|$<TARGET_FILE:oscairn_basic_synth>|$<TARGET_FILE:oscairn-voice-fixture>"
     "shared-engine|oscairn-shared-engine-test|$<TARGET_FILE:oscairn_basic_synth>")
 foreach(entry IN LISTS worker_tests)

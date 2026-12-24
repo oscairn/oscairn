@@ -9,7 +9,7 @@
 //   and one sent at the step's sample applies to it.
 
 #include "oscairn/transport.h"
-#include "../../../plugins/step-sequencer/Parameters.h"
+#include "test_sequencer.h"
 
 #include <kick_clap/Discovery.h>
 #include "loaded.h"
@@ -79,7 +79,7 @@ int main( int argc, char** argv )
 {
     if( argc != 2 )
     {
-        std::fprintf( stderr, "usage: sequencer-params path/to/oscairn-step-sequencer.clap\n" );
+        std::fprintf( stderr, "usage: sequencer-params path/to/oscairn-test-sequencer.clap\n" );
         return 2;
     }
     const auto scan = kick::clap::inspect( argv[1] );

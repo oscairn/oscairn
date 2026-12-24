@@ -16,6 +16,13 @@ fi
 rm -rf src && mkdir src
 git config --global --add safe.directory /src
 git -C /src ls-files -z --cached --others --exclude-standard | rsync -a --from0 --files-from=- /src/ src/
+# The official repository's signed root, index and revocation list, for a device that is never online
+# (docs/releasing.md, "The repository in system images"): not in git, so copied when it was fetched.
+if [ -f /src/build-os/Preinstalled/repository.json ]; then
+	cp -R /src/build-os/Preinstalled src/os/Preinstalled
+else
+	echo "container-build: no build-os/Preinstalled; the image ships no revocation list (docs/releasing.md)" >&2
+fi
 
 out=/work/output/$defconfig
 export BR2_DL_DIR=/work/dl BR2_CCACHE_DIR=/work/ccache
@@ -45,6 +52,63 @@ if [ "${OSCAIRN_BASE_MODE:-}" = base ]; then
 		du -sh "$out"/build "$out"/host "$out"/staging "$out"/target 2> /dev/null || true
 	fi
 	exit 0
+fi
+
+# What the image owes its licenses (RFC 0035, "License compliance"), collected in an output folder of its own: it only
+# unpacks the packages, and a prebuilt base has no sources left to take their license files from.
+legal=$out-legal
+configure_legal() {
+	make -s -C buildroot O="$legal" BR2_EXTERNAL=/work/src/os/buildroot "$defconfig"
+}
+collect_legal() {
+	configure_legal
+	rm -rf "$legal/stamp" "$legal/build"
+	make -C buildroot O="$legal" legal-info
+	rm -rf "$legal/build" # 7 GB of unpacked sources
+	rust=$(/opt/rust/cargo/bin/rustup show active-toolchain 2> /dev/null | cut -d ' ' -f 1)
+	[ -n "$rust" ] || rust=$(ls "$RUSTUP_HOME/toolchains" | head -n 1)
+	python3 src/os/scripts/device-licenses.py "$legal/legal-info" "$legal/device" \
+		--rust-notices "$RUSTUP_HOME/toolchains/$rust/share/doc/rust/COPYRIGHT-library.html" "${rust%%-*}"
+}
+
+case ${1:-} in
+sources) # os/build.sh sources: the archive published beside the image
+	collect_legal
+	git -C buildroot archive --format=tar.gz --prefix="buildroot-$BUILDROOT_VERSION/" \
+		-o "$legal/legal-info/buildroot-$BUILDROOT_VERSION.tar.gz" HEAD
+	cp src/os/legal/SOURCES.txt "$legal/legal-info/"
+	tar -C "$legal" -cf "/out/$defconfig-sources.tar" legal-info
+	exit 0
+	;;
+cve) # os/build.sh cve: the packages' known vulnerabilities, the NVD database beside the downloads
+	shift
+	configure_legal
+	mkdir -p /out/cve
+	report=/out/cve/$defconfig
+	make -s --no-print-directory -C buildroot O="$legal" "$@" show-info > "$legal/show-info.json"
+	buildroot/utils/generate-cyclonedx -i "$legal/show-info.json" -o "$legal/sbom.json"
+	# cve-check would clone every day of the database's history; it pulls a clone it finds.
+	nvd=/work/dl/buildroot-nvd
+	[ -d $nvd/git/.git ] || git clone -q --depth 1 https://github.com/fkie-cad/nvd-json-data-feeds/ $nvd/git
+	buildroot/support/scripts/cve-check -i "$legal/sbom.json" -o "$report.cdx.json" --nvd-path $nvd
+	python3 src/os/scripts/cve-report.py "$report.cdx.json" > "$report.md"
+	cat "$report.md"
+	exit 0
+	;;
+esac
+
+# An image holds its licenses: collected when the whole image is made, and again only when what decides them changed.
+# shortcut: a vendored license text alone changed is not seen until then; `sources`, for releases, always collects.
+whole=1
+for target; do
+	case $target in *=*) ;; all) whole=1 && break ;; *) whole=0 ;; esac
+done
+if [ $whole = 1 ]; then
+	stamp=$(cd src && find os CMakeLists.txt LICENSE CREDITS.md $(find . -name Cargo.lock) -type f -exec sha256sum {} + | sort | sha256sum)
+	if [ "$(cat "$legal/stamp" 2> /dev/null)" != "$stamp" ]; then
+		collect_legal
+		echo "$stamp" > "$legal/stamp"
+	fi
 fi
 
 make -C buildroot O="$out" "$@"

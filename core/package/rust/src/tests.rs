@@ -849,6 +849,9 @@ fn the_free_room_is_read_from_the_file_system() {
     let free = crate::space::available(&t.0).expect("the temp folder's drive is readable");
     assert!(free > 0, "the temp folder's drive reports {free} bytes free");
     assert_eq!(crate::space::available(&t.0.join("no-such-folder")), None, "a folder that is not there cannot be read");
+    // What `read` checks against: the room given, else the file system's.
+    assert!(crate::read::room(&t.0, &Selection::default()).is_some_and(|room| room > 0), "a selection that names no room is checked against the drive's");
+    assert_eq!(crate::read::room(&t.0, &Selection { room: Some(7), ..Selection::default() }), Some(7));
 }
 
 /// The assets part's pack rewritten with Voicings/a.json deflated, declared `declared` bytes long.

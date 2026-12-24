@@ -1,0 +1,14 @@
+The source of an Oscairn device image, collected by os/build.sh sources.
+
+sources/          the source of every package on the device, with the patches applied to it, in their order (series).
+                  oscairn-local/oscairn-local.tar.gz is Oscairn itself with the scripts that build the image (os/).
+host-sources/     the same for the tools the build makes for itself, the compiler (GCC, binutils) included.
+buildroot-*.tar.gz  Buildroot, which builds the packages.
+buildroot.config  the image's configuration.
+manifest.csv, licenses/    each package with its license, and the license texts (host-*: the build's tools).
+
+Not here: the source of NXP's firmware in an i.MX8M image, which NXP gives out as binaries under its own license
+(licenses/firmware-imx-*); and the Rust compiler, a released toolchain from https://www.rust-lang.org (the release is named in Oscairn's
+os/docker/Dockerfile).
+
+To build the image, unpack oscairn-local.tar.gz and see os/README.md in it, "Building".

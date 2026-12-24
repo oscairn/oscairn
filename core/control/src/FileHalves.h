@@ -29,6 +29,8 @@ const Control::Repository* knownAs(const std::vector<Control::Repository>& known
 std::vector<std::string> recordedKeys(const std::vector<Control::Repository>& known,const std::vector<Control::Repository>& ships,const std::string& source,const std::filesystem::path& snapshot);
 void keepRevocations(const repository::Index& index);
 std::vector<repository::Revocations> keptRevocations(const std::string& rootKey);
+void keepMirrors(const Control::Repository& r,const std::vector<std::string>& mirrors);
+std::vector<std::string> keptMirrors(const Control::Repository& r);
 struct Lists { std::vector<repository::Revocations> own, official; std::string ownName, officialName; };
 Control::Withdrawal withdrawal(const Lists& l,const std::string& id,const std::string& version,const std::vector<std::string>& signers,const std::vector<std::string>& builds={});
 std::string withdrawnSaying(const std::string& id,const std::string& version,const Control::Withdrawal& w);

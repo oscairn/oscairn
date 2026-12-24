@@ -779,31 +779,6 @@ pub(super) fn present(r: &Recorded, libraries: &[InstalledLibrary], assets: &Pat
     Ok(false)
 }
 
-fn mark_withdrawn(packages_list: &mut [InstalledPackage]) -> Result<(), String> {
-    // shortcut: deviceRepositories_ and hideOfficial_ are not on Rust Session yet (repositories.rs in PR #756).
-    let official = packages::official();
-    let known = packages::listed(vec![official.clone()], false)?;
-    let official_name = known.first().map_or_else(|| official.name.clone(), |r| r.name.clone());
-    let official_lists = packages::kept_revocations(&official.key)?;
-    let mut by_key = BTreeMap::new();
-    for p in packages_list {
-        let mut lists = Lists { own: Vec::new(), official: official_lists.clone(), own_name: String::new(), official_name: official_name.clone() };
-        if let Some(r) = known.iter().find(|r| r.address == p.repository) {
-            let own = match by_key.get(&r.key) {
-                Some(cached) => cached,
-                None => {
-                    let loaded = packages::kept_revocations(&r.key)?;
-                    by_key.entry(r.key.clone()).or_insert(loaded)
-                }
-            };
-            lists.own.clone_from(own);
-            lists.own_name.clone_from(&r.name);
-        }
-        p.withdrawn = packages::withdrawal(&lists, &p.id, &p.version, &p.signers, &[]);
-    }
-    Ok(())
-}
-
 pub(super) fn dir_bytes(root: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![root.to_path_buf()];
@@ -944,10 +919,16 @@ impl Session {
         let libraries = l.installed();
         let assets = performance::assets_root()?;
         let mut out = Vec::new();
+        let mut builds = Vec::new(); // each recorded one's plugin builds here
         {
             let _lock = RECORDED_MUTEX.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             for r in read_recorded()?.0 {
                 if present(&r, &libraries, &assets)? {
+                    let mut here = Vec::new();
+                    for (f, i, v) in &r.plugins {
+                        here.extend(stored_plugin(f, i, v)?);
+                    }
+                    builds.push(here);
                     let mut pkg = r.package;
                     // Recorded before records carried names: a plugin package's first plugin's.
                     if pkg.name.is_empty() && pkg.kind == "plugin" {
@@ -997,8 +978,39 @@ impl Session {
                 }
             }
         }
-        mark_withdrawn(&mut out)?;
+        self.mark_withdrawn(&mut out, &builds)?;
         Ok(out)
+    }
+
+    /// `Session::markWithdrawn`: each one's withdrawal, by the revocation lists last read. A revoked build is known by the
+    /// digest of the build that is here (`builds`: the first ones' plugin builds, by path), read only when a list that
+    /// applies names builds.
+    fn mark_withdrawn(&self, packages_list: &mut [InstalledPackage], builds: &[Vec<PathBuf>]) -> Result<(), String> {
+        let known = self.repositories().map_err(|e| e.to_string())?;
+        let official_name = known.first().map(|r| r.name.clone()).unwrap_or_default();
+        let official_lists = packages::kept_revocations(&packages::official().key)?;
+        let mut by_key = BTreeMap::new();
+        for (i, p) in packages_list.iter_mut().enumerate() {
+            let mut lists = Lists { own: Vec::new(), official: official_lists.clone(), own_name: String::new(), official_name: official_name.clone() };
+            if let Some(r) = known.iter().find(|r| r.address == p.repository) {
+                let own = match by_key.get(&r.key) {
+                    Some(cached) => cached,
+                    None => {
+                        let loaded = packages::kept_revocations(&r.key)?;
+                        by_key.entry(r.key.clone()).or_insert(loaded)
+                    }
+                };
+                lists.own.clone_from(own);
+                lists.own_name.clone_from(&r.name);
+            }
+            let digests: Vec<String> = if lists.own.iter().chain(&lists.official).any(|r| !r.builds.is_empty()) {
+                builds.get(i).into_iter().flatten().map(|path| self.build_digest(&path.to_string_lossy(), false)).collect()
+            } else {
+                Vec::new()
+            };
+            p.withdrawn = packages::withdrawal(&lists, &p.id, &p.version, &p.signers, &digests);
+        }
+        Ok(())
     }
 
     /// `Session::packageRemoval` (`packages.removal`).

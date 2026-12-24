@@ -4,7 +4,7 @@
 # core/CMakeLists.txt). The engine core's static library carries the host.
 [workspace]
 resolver = "2"
-members = ["engine/rust", "clap-host/rust", "package/rust", "control/rust", "layout/rust", "hardware/rust", "private-file/rust", "../hosts/plugin-core/rust", "../hosts/plugin-clap/rust", "../hosts/common/rust", "../hosts/render/rust", "../hosts/engine/rust", "../tools/engine-timing/rust", "lv2-host/rust"]
+members = ["engine/rust", "clap-host/rust", "package/rust", "control/rust", "layout/rust", "hardware/rust", "private-file/rust", "../hosts/plugin-core/rust", "../hosts/plugin-clap/rust", "../hosts/common/rust", "../hosts/render/rust", "../hosts/engine/rust", "../tools/engine-timing/rust", "lv2-host/rust", "log/rust"]
 exclude = ["engine/rust/bindgen", "clap-host/rust/vendor", "control/rust/vendor"]
 
 [profile.release]

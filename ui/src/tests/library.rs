@@ -174,11 +174,13 @@ impl Rig {
 }
 
 // Opening the screen asks for the Performances (the most the engine gives a time), the libraries installed, the
-// plugin packages installed and the packages that come with the release; nothing else, and nothing again at rest.
+// plugin packages installed, the packages that come with the release and whether any item is inactive; nothing else, and
+// nothing again at rest.
 #[test]
 fn opening_asks_for_what_it_shows() {
     let r = Rig::new(library());
-    assert_eq!(r.e.methods(), ["library.query", "library.libraries", "packages.installed", "packages.preinstalled"]);
+    assert_eq!(r.e.methods(), ["library.query", "library.libraries", "packages.installed", "packages.preinstalled", "library.query"]);
+    assert_eq!(r.e.calls[4].1, json!({"limit": 1000}));
     assert_eq!(r.e.calls[0].1, json!({"kind": "performance", "limit": 1000}));
     assert_eq!(r.e.calls[1].1, json!({}));
     assert!(r.delayed.is_empty(), "nothing is asked again at rest: {:?}", r.delayed);
@@ -275,6 +277,7 @@ pub const INVENTED: &[&str] = &[
     "Warm Bass",
     "x",
     "",
+    "Organ Examples",
 ];
 
 // The names the Library's fixtures put in an item, a publisher, a signer, a package or a summary come from the invented list:

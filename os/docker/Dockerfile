@@ -1,10 +1,10 @@
 # Build environment for the Oscairn OS images: Buildroot's host requirements, and QEMU to
-# boot the test image. Debian 13 (trixie).
+# boot the test image. Debian 13 (trixie). python3-setuptools: the distutils that Buildroot's cve-check imports.
 FROM debian:trixie
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         bash bc binutils build-essential bzip2 ca-certificates cpio file g++ gcc git gzip \
-        libncurses-dev make patch perl python3 rsync sed tar unzip wget xz-utils \
+        libncurses-dev make patch perl python3 python3-setuptools rsync sed tar unzip wget xz-utils \
         cmake ninja-build pkg-config \
         qemu-system-arm qemu-utils python3-pil \
     && rm -rf /var/lib/apt/lists/*

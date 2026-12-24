@@ -33,6 +33,7 @@ mod meters;
 pub use meters::{PartMeter, WireMeter};
 pub mod timing;
 mod library;
+mod packages_fetch;
 mod packages_install;
 pub use hosts::{
     AudioDevice, AudioDevices, AudioHost, AudioSetting, ControllerHost, ControllerProfile, HostError, Lamp, LampHost, Lamps, MidiPort,

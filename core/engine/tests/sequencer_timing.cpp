@@ -17,7 +17,7 @@ int main( int argc, char** argv )
 {
     if( argc != 2 )
     {
-        std::fprintf( stderr, "usage: sequencer-timing path/to/oscairn-step-sequencer.clap\n" );
+        std::fprintf( stderr, "usage: sequencer-timing path/to/oscairn-test-sequencer.clap\n" );
         return 2;
     }
 

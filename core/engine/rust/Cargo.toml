@@ -33,6 +33,8 @@ oscairn-plugin = { path = "../../../sdk/rust/oscairn-plugin" }
 oscairn-clap-host = { path = "../../clap-host/rust" }
 clap-sys = { path = "../../clap-host/rust/vendor/clap-sys-0.5.0" }
 oscairn-clap-sys = { path = "../../clap-host/rust/vendor/oscairn-clap-sys" }
+# The workers' output and what goes wrong with them, in the logs (RFC 0038).
+oscairn-log = { path = "../../log/rust" }
 # The Rust LV2 host (core/lv2-host/rust), only with the lv2 feature (OSCAIRN_LV2=ON, OSCAIRN_LV2_HOST=rust).
 oscairn-lv2-host = { path = "../../lv2-host/rust", optional = true }
 # The package reader (src/package.rs), only with the package feature: the host's build has it, the engine's own tests do not compile its crates.

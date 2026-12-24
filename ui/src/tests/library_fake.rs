@@ -117,6 +117,9 @@ pub struct Library {
     pub repo_packages: Vec<(String, Result<Vec<Value>, String>)>,
     /// How many times a job is asked about before it ends.
     pub job_polls: u32,
+    /// The bytes downloaded and in all that an install says while it runs, and the jobs canceled.
+    pub progress: Option<(u64, u64)>,
+    pub canceled: Vec<u64>,
     /// The jobs started: what each is, and how many questions it has had.
     jobs: Vec<(Value, u32)>,
     /// The packages installed from a repository: `packages.installed`'s records.
@@ -152,6 +155,8 @@ impl Library {
             repos: vec![],
             repo_packages: vec![],
             job_polls: 1,
+            progress: None,
+            canceled: vec![],
             jobs: vec![],
             installed_packages: vec![],
             trusted: vec![],
@@ -378,10 +383,19 @@ impl Library {
                 self.jobs.push((json!({"method": method, "params": p}), 0));
                 Ok(json!({"job": self.jobs.len()}))
             }
+            "packages.removePart" => {
+                self.fields(p, &["id", "part"], &["id", "part"])?;
+                Ok(json!({"accepted": true, "warnings": [{"kind": "sound", "id": "s", "name": "Evening Strings"}]}))
+            }
+            "packages.cancel" => {
+                self.fields(p, &["job"], &["job"])?;
+                self.canceled.extend(p["job"].as_u64());
+                Ok(json!({"accepted": true}))
+            }
             "packages.list" | "packages.install" => {
                 let install = method == "packages.install";
                 if install {
-                    self.fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "grant"], &["source", "id"])?;
+                    self.fields(p, &["source", "id", "version", "acceptUnsignedCode", "replace", "grant", "optional"], &["source", "id"])?;
                 } else {
                     self.fields(p, &["source"], &["source"])?;
                 }
@@ -398,7 +412,16 @@ impl Library {
                 let (what, asked) = self.jobs[at - 1].clone();
                 let id = at as u64;
                 let mut doc = json!({"job": id, "state": "running", "error": "", "reason": "", "repository": "", "name": "", "claimedName": "", "rootKey": "", "serial": 1, "packages": [], "package": "", "version": "", "installed": {"added": 0, "skipped": 0, "notes": [], "code": []}});
+                if self.canceled.contains(&id) {
+                    doc["state"] = json!("failed");
+                    doc["reason"] = json!("canceled");
+                    doc["error"] = json!("the install was canceled; nothing was installed");
+                    return Ok(doc);
+                }
                 if asked <= self.job_polls {
+                    if let (Some((here, total)), true) = (self.progress, what["method"] != "packages.list") {
+                        doc["progress"] = json!({"downloaded": here, "total": total});
+                    }
                     return Ok(doc);
                 }
                 let params = what["params"].clone();

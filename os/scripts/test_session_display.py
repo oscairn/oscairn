@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 
 script = (Path(__file__).resolve().parents[1] / "buildroot/board/common/session/usr/libexec/oscairn-session").read_text()
-loop = script[script.index("export XKB_CONFIG_ROOT="):]
+# With no log reader (the script's test of it is before these), the functions name the plain log file.
+loop = script[script.index("sink() {"):script.index("keep_engine() {")] + script[script.index("export XKB_CONFIG_ROOT="):]
 with tempfile.TemporaryDirectory(prefix="oscairn-session-test-") as temporary:
     root = Path(temporary)
     # The compositor ends as an ordinary crash (1), then as unable to show anything (69); the UI on

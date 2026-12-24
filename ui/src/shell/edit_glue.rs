@@ -112,6 +112,12 @@ impl App {
                 self.edit_adding = true;
                 self.on_chain(|c| c.insert(part, node, after, &plugin));
             }
+            crate::edit::Add::Zone { from, plugin } => {
+                self.recent_plugins.retain(|r| *r != plugin.id);
+                self.recent_plugins.insert(0, plugin.id.clone());
+                self.edit_adding = true;
+                self.on_chain(|c| c.add_zone(part, from, &plugin));
+            }
             crate::edit::Add::Send(bus) => {
                 let name = self.last_graph["parts"].as_array().into_iter().flatten().find(|p| p["id"].as_u64() == Some(bus)).and_then(|p| p["name"].as_str()).unwrap_or("a bus");
                 self.edit.want = Some((0, format!("Send to {name}")));
@@ -121,9 +127,16 @@ impl App {
         }
     }
 
+    /// A tap on the column's row `row`, `x` across it: the tile there, if one is.
+    pub(super) fn edit_tap_at(&mut self, row: i32, x: f32) {
+        if let Some(i) = self.edit.tile_at(row, x) {
+            self.edit_tap(i);
+        }
+    }
+
     /// A tap on a tile: it is chosen and the column has the dial; "+ Add" opens the insert effects.
     pub(super) fn edit_tap(&mut self, i: usize) {
-        if i >= self.edit.tiles.len() {
+        if self.edit.tiles.get(i).is_none_or(|t| t.kind == Kind::Zone) {
             return;
         }
         self.edit.go(i);

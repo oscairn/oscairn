@@ -168,20 +168,22 @@ pub(in crate::session) fn bundled_plugin_in(roots: &[PathBuf], format: &str, id:
 
 impl Session {
     /// The startup Performance (AudioEngine's) from the plugins in `plugins`, on an audio layout whose outputs are named: a
-    /// Synth part, the synth into the delay, and a Sequencer part whose step sequencer plays the synth, with undo starting there.
+    /// Synth part with the synth, and a Sequencer part whose step sequencer plays the synth, with undo starting there.
+    /// The step sequencer is moving to a repository of its own (#441): without it there is no Sequencer part.
     pub fn startup(rate: f64, frames: u32, inputs: Vec<Port>, outputs: Vec<Port>, output_names: Vec<String>, plugins: &Path) -> Result<Session, String> {
         let mut session = Session::with_layout_named(rate, frames, inputs, outputs, output_names)?;
         session.set_bundled_plugins(vec![plugins.to_owned()]);
         let file = |name: &str| plugins.join(name).to_string_lossy().into_owned();
-        let seq = session.add("sequencer", &file("oscairn-step-sequencer.clap"), "")?;
+        let seq_file = file("oscairn-step-sequencer.clap");
+        let seq = if Path::new(&seq_file).exists() { Some(session.add("sequencer", &seq_file, "")?) } else { None };
         let synth = session.add("synth", &file("oscairn-basic-synth.clap"), "")?;
-        let delay = session.add("delay", &file("oscairn-delay.clap"), "")?;
         let synth_part = session.add_part("Synth", PartInput::default(), None)?;
         session.insert_into_part(synth_part, 0, synth, ChainPlace::default())?;
-        session.insert_into_part(synth_part, 1, delay, ChainPlace::default())?;
-        let groovebox = session.add_part("Sequencer", PartInput { kind: InputKind::None, ..PartInput::default() }, None)?;
-        session.insert_into_part(groovebox, 0, seq, ChainPlace::default())?;
-        session.connect_notes(seq, synth)?;
+        if let Some(seq) = seq {
+            let groovebox = session.add_part("Sequencer", PartInput { kind: InputKind::None, ..PartInput::default() }, None)?;
+            session.insert_into_part(groovebox, 0, seq, ChainPlace::default())?;
+            session.connect_notes(seq, synth)?;
+        }
         session.commit()?;
         session.clear_history();
         Ok(session)

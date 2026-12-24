@@ -469,13 +469,14 @@ fn a_plugin_is_turned_off_removed_or_opened_in_its_part() {
     assert_eq!(sent[0].2, json!({"node": 8, "userWires": "reconnect"}));
     assert_eq!(sent[1].1, "graph.commit");
     assert_eq!(panel(&ui)[0].0, "Select a plugin to wire it, or to set the level of each source into it.", "what was removed is not chosen");
-    // Expanded, a part's plugin: Open part, no Remove.
+    // Expanded, a part's plugin: Edit opens it in Part Edit, Part settings the part's page; no Remove.
     let _file = super::ROUTING_FILE.lock().unwrap_or_else(|e| e.into_inner()); // whoever rewrites routing-view.txt holds this
     r.tap_tool(1);
     r.graph(&g);
     r.tap(1, at(&ui, "Chorus"));
-    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Connect audio to...".to_string(), "Turn off".into(), "Open part".into()]));
-    assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Open part"), Outcome::OpenPart(10));
+    assert_eq!(panel(&ui)[0], ("Chorus  ·  Keys".to_string(), vec!["Edit".to_string(), "Connect audio to...".into(), "Turn off".into(), "Part settings".into()]));
+    assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Edit"), Outcome::EditNode(10, 2));
+    assert_eq!(press_cell(&mut r, &ui, "Chorus  ·  Keys", "Part settings"), Outcome::OpenPart(10));
     r.tap_tool(1); // as it was
 }
 

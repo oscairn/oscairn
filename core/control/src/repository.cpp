@@ -70,13 +70,14 @@ namespace oscairn::repository
                 if(!in.read(bytes.data(), std::streamsize(bytes.size()))) bad(path + " cannot be read");
                 return bytes;
             }
-            void fetch(const std::string& sha256, uint64_t size, const fs::path& to) override
+            void fetch(const std::string& sha256, uint64_t size, const fs::path& to, const std::function<void(uint64_t)>& here) override
             {
                 const auto file = local(blobPath(sha256));
                 std::error_code e;
                 if(fs::file_size(file, e) != size || e) bad("the package file is not on this drive, or not the size the index gives: " + blobPath(sha256));
                 fs::copy_file(file, to, fs::copy_options::overwrite_existing);
                 if(assets::sha256File(to) != sha256) { fs::remove(to, e); bad("the package file is not the one the index names: " + blobPath(sha256)); }
+                if(here) here(size);
             }
             fs::path local(const std::string& path) override
             {
@@ -125,7 +126,7 @@ namespace oscairn::repository
                 }
                 bad("cannot fetch " + path + ": " + why);
             }
-            void fetch(const std::string& sha256, uint64_t size, const fs::path& to) override
+            void fetch(const std::string& sha256, uint64_t size, const fs::path& to, const std::function<void(uint64_t)>& here) override
             {
                 const auto tail = sha256.substr(0, 2) + "/" + sha256;
                 std::vector<std::string> from;
@@ -141,6 +142,7 @@ namespace oscairn::repository
                         std::error_code e;
                         uint64_t have = fs::exists(to, e) ? fs::file_size(to, e) : 0;
                         if(have > size) { fs::remove(to, e); have = 0; }
+                        if(here) here(have);
                         std::ofstream out(to, std::ios::binary | std::ios::app);
                         bool first = true;
                         int status = 206;
@@ -153,6 +155,7 @@ namespace oscairn::repository
                                 first = false;
                                 if(have + n > size) return false;
                                 out.write(data, std::streamsize(n)); have += n;
+                                if(here) here(have);
                                 return bool(out);
                             });
                         }
@@ -163,6 +166,7 @@ namespace oscairn::repository
                         if(have < size) { because(why, "the download from " + url + " was cut short; installing again resumes it"); continue; }
                         if(assets::sha256File(to) == sha256) return;
                         fs::remove(to, e); // a mirror's bad copy: refused, and the next one tried
+                        if(here) here(0);
                         because(why, url + " served a file that is not the one the index names");
                     }
                     catch(const std::runtime_error& e) { because(why, e.what()); }
@@ -251,6 +255,20 @@ namespace oscairn::repository
             if(r.id.empty() || r.version.empty()) bad("a withdrawn version has no package ID or version");
         });
         entries("builds", out.builds, [](V e, Revoked& r) { r.sha256 = text(detail::member(e, "sha256"), "revocation list: sha256"); if(!hex(r.sha256, 64)) bad("a revoked build's sha256 is not 64 lowercase hex digits"); });
+        return out;
+    }
+
+    std::vector<Revocations> keptRevocations(const fs::path& folder)
+    {
+        std::vector<Revocations> out;
+        std::error_code e;
+        for(fs::directory_iterator i(folder, e), end; !e && i != end; i.increment(e))
+        {
+            const auto file = i->path();
+            if(!file.filename().string().ends_with(".revocations.json") || fs::file_size(file, e) > (4u << 20) || e) continue;
+            std::ifstream in(file, std::ios::binary);
+            try { out.push_back(revocations({std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()})); } catch(const std::runtime_error&) {}
+        }
         return out;
     }
 
@@ -353,6 +371,12 @@ namespace oscairn::repository
         }
         for(const auto* key : {&index.rootKey, &index.indexKey})
             if(std::find(revoked.begin(), revoked.end(), *key) != revoked.end()) bad("it is signed by a revoked key (" + signing::keyId(*key) + ")");
+        // An index key a list this device kept revokes stays revoked: whoever stole it could sign a newer root whose own list
+        // leaves it out. Every list from this root key counts, as such a root could claim another repository ID.
+        if(!cache.empty())
+            for(const auto& list : keptRevocations(cache / index.rootKey))
+                for(const auto& k : list.keys)
+                    if(k.key == index.indexKey) bad("its index key " + signing::keyId(k.key) + " was revoked by this repository (" + k.reason + "); nothing from it was used");
         if(!signing::verify(delegation, signing::indexMessage(index.indexKey + "\n"))) bad("its index key is not signed by its root key");
         const auto signatureBytes = source.read("repository.sig", maxSignatures);
         const auto signatureDoc = Doc{json_parse(signatureBytes.data(), signatureBytes.size()), &std::free};

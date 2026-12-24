@@ -19,6 +19,8 @@ pub enum Kind {
     AddBuild(String),
     /// library.uninstall: the library's name.
     Uninstall(String),
+    /// packages.removePart: the part's name.
+    RemovePart(String),
     /// plugins.remove: the plugin's name and version.
     RemovePlugin(String),
     /// library.addFolder: the folder's name.
@@ -111,6 +113,11 @@ impl Screen {
             Kind::AddBuild(platform) => format!("Added the {platform} build."),
             Kind::Uninstall(name) => format!("{name} uninstalled."),
             Kind::RemovePlugin(name) => format!("{name} removed."),
+            Kind::RemovePart(name) => {
+                // The user's own items that used what it held (each `{kind,id,name}`): said, never refused.
+                let used: Vec<String> = r["warnings"].as_array().into_iter().flatten().map(|w| crate::apps::prompt::clean(w["name"].as_str().unwrap_or_default())).collect();
+                format!("{name} removed.{}", if used.is_empty() { String::new() } else { format!(" Yours that used it: {}.", used.join(", ")) })
+            }
             Kind::AddFolder(name) => format!("{name} is indexed in place."),
             Kind::RemoveFolder => String::new(),
             Kind::Import => "Performance imported.".into(),
@@ -125,6 +132,7 @@ impl Screen {
         self.query();
         self.push(Request::Libraries, "library.libraries", json!({}));
         self.push(Request::Plugins, "packages.installed", json!({}));
+        self.look_inactive();
     }
 }
 

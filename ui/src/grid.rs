@@ -166,6 +166,10 @@ pub enum Control {
     Stop = 11,
     /// A layout's `item-picker` (RFC 0052): the Library's item row, its label and what it plays; a press opens the picker.
     Picker = 12,
+    /// The 128 keys with the page's key ranges tinted (a layout file's `keyboard`, #531).
+    Keys = 13,
+    /// The learn button at an end of a key range (its `learn`, #531), drawn as a `Button`.
+    Learn = 14,
 }
 
 /// Off and On (or 0 and 1, a plugin without names for them): a switch, not two buttons.
@@ -193,6 +197,7 @@ pub fn control(p: &Param, labels: &[String], params: &[Param]) -> Control {
         "switch" => Control::Switch,
         "range" => Control::Range,
         "picker" => Control::Picker,
+        "keyboard" => Control::Keys,
         _ if (2..=MAX_CHOICES).contains(&count) && !(count == 2 && labels.len() == 2 && on_off(&labels[0], &labels[1])) && !(count == 2 && labels.len() < 2) => Control::Buttons,
         _ if count == 2 => Control::Switch,
         _ if count > 2 && count <= MAX_LISTED => Control::List,

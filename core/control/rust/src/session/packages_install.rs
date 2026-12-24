@@ -9,6 +9,7 @@
 
 use super::assets::{library_name, register_library, remove_library};
 use super::export::{assets_of, content_ref, resolve_asset, with_build_names};
+use super::packages_fetch::{fetch_all, reuse, Download, CANCELED};
 use super::packages_read::{
     app_folder, app_versions, asset_installed_libraries, asset_library_root, asset_library_version, bad, make_tree_writable, open_library, present,
     read_bounded, read_recorded, recorded_file, remove_app, same_version, settle_apps, store_folder, stored_builds, stored_plugin, write_recorded,
@@ -19,9 +20,9 @@ use super::performance::{assets_root, missing_items_of, saved_item_dependencies,
 use super::{samples, Session};
 use crate::files::info::{self, Origin};
 use crate::files::item_types::{self, ItemType};
-use crate::files::library::{remove_stale_staging, reserved_name, staging_folder};
-use crate::files::packages::{self, Lists, Withdrawal};
-use crate::files::repository::{self, Seen};
+use crate::files::library::{remove_stale_staging, reserved_name, staging_folder, time_known};
+use crate::files::packages::{self, Lists, Repository, Withdrawal};
+use crate::files::repository::{self, Index, Seen};
 use crate::files::setlist;
 use crate::files::signing::{self, read_signatures, write_signatures};
 use crate::files::{data_home, write_atomically, write_atomically_bytes};
@@ -175,6 +176,8 @@ pub struct PackageJob {
     pub package: String,
     pub version: String,
     pub installed: Installed,
+    /// While an install runs: the bytes downloaded, and those to download in all as far as is known yet.
+    pub progress: Option<(u64, u64)>,
 }
 
 /// Failure starting a package job (`packages.list`, and in slice 7b `packages.install` / `addPart`).
@@ -198,11 +201,29 @@ struct PackageWorkShared {
     parts: Vec<Staged4>,
     source: String,
     models_for_in_repo: bool,
+    /// The user canceled the install (`cancel_package_job`), not the session going: its downloads go too.
+    canceled: bool,
+}
+
+impl PackageWorkShared {
+    /// Ends a canceled install, its thread done: what it staged and downloaded is removed (RFC 0050).
+    fn end_canceled(&mut self) {
+        self.unpacked = false;
+        for x in self.parts.drain(..) {
+            let _ = fs::remove_dir_all(&x.into);
+        }
+        clear_downloads();
+        self.job.state = "failed".to_owned();
+        self.job.error = CANCELED.to_owned();
+        self.job.reason = "canceled".to_owned();
+    }
 }
 
 struct PackageWork {
     id: u64,
-    cancel: Arc<AtomicBool>,
+    /// An install's download; a listing's has only its `cancel`.
+    download: Arc<Download>,
+    install: bool,
     shared: Arc<Mutex<PackageWorkShared>>,
     accept_unsigned: bool,
     consent: BTreeMap<String, AppConsent>,
@@ -212,7 +233,7 @@ struct PackageWork {
 
 impl Drop for PackageWork {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.download.cancel.store(true, Ordering::Relaxed);
         if let Some(handle) = self.thread.take() {
             let _ = handle.join();
         }
@@ -1397,6 +1418,18 @@ fn downloads_dir() -> Result<PathBuf, String> {
     Ok(data_home()?.join(".download"))
 }
 
+fn clear_downloads() {
+    if let Ok(dir) = downloads_dir() {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// What the reader refuses is not kept: a damaged blob in the cache would refuse every attempt after. A package there is no
+/// room for is sound, and its downloads wait for the user to make room.
+fn spoils_downloads(e: &oscairn_package::Error) -> bool {
+    matches!(e, oscairn_package::Error::Refused(why) if !why.starts_with(pkg_read::NO_ROOM))
+}
+
 struct RemoveOnDrop(Option<PathBuf>);
 
 impl Drop for RemoveOnDrop {
@@ -1415,7 +1448,7 @@ fn blob_bytes(from: &mut dyn repository::Source, sha256: &str, size: u64, what: 
     let _gone;
     let file = if local.as_os_str().is_empty() {
         let partial = data_home()?.join(format!(".install-{sha256}.partial"));
-        from.fetch(sha256, size, &partial)?;
+        from.fetch(sha256, size, &partial, &mut |_| {})?;
         _gone = RemoveOnDrop(Some(partial.clone()));
         partial
     } else {
@@ -1435,15 +1468,18 @@ fn blob_bytes(from: &mut dyn repository::Source, sha256: &str, size: u64, what: 
 }
 
 /// `restore4` (`packages.cpp:284`): fetch (or read in place from a folder) and stage a format 4
-/// release, skipping already-held parts and older asset libraries.
+/// release, skipping already-held parts and older asset libraries; refused if the lists withdraw it.
+#[allow(clippy::too_many_arguments)]
 fn restore4(
     from: &mut dyn repository::Source,
     package: &repository::Package,
     pick: &repository::Version,
     into: &Path,
     optional: &[String],
-    mut skip: Vec<SkipPart>,
+    held: &[SkipPart],
     asset_versions: &BTreeMap<String, String>,
+    lists: &Lists,
+    download: &Download,
 ) -> Result<Package4, String> {
     let what = format!("{} {}", package.id, pick.version);
     if pick.manifest_size > MAX_MANIFEST_BYTES || pick.signature_size > 4096 {
@@ -1467,6 +1503,22 @@ fn restore4(
     let Some(OpenedPackage4 { manifest, .. }) = open_package4(&box_dir)? else {
         return Err(format!("refused: {what} is not a package with parts, though its index says so"));
     };
+    let this_platform = platform();
+    // Refused before anything is fetched: a repository no longer has a revoked build's files.
+    let mut signers = if package.publisher_key.is_empty() { Vec::new() } else { vec![package.publisher_key.clone()] };
+    let mut builds = Vec::new();
+    for q in &manifest.parts {
+        for b in &q.builds {
+            if q.platform == this_platform {
+                builds.push(b.sha256.clone());
+            }
+            signers.extend(b.signatures.iter().map(|s| key_id(&s.key)));
+        }
+    }
+    let w = packages::withdrawal(lists, &package.id, &pick.version, &signers, &builds);
+    if !w.reason.is_empty() {
+        return Err(refuse(packages::withdrawn_saying(&package.id, &pick.version, &w)));
+    }
     let mut container = Container::open(&box_dir).map_err(format_package4_error)?.with_store(cache.clone());
     let local_manifest = from.local(&repository::blob_path(&pick.manifest_sha256))?;
     if !local_manifest.as_os_str().is_empty() {
@@ -1475,6 +1527,7 @@ fn restore4(
             container = container.with_tree(root.to_path_buf());
         }
     }
+    let mut skip = held.to_vec();
     // An asset library newer here than the one it carries stays (RFC 0050, decision 7): that part is not fetched.
     for q in &manifest.parts {
         if q.kind == Kind::Assets {
@@ -1492,22 +1545,28 @@ fn restore4(
             }
         }
     }
-    let this_platform = platform();
     let selection = Selection {
         platform: Some(this_platform.clone()),
         optional: optional.to_vec(),
         skip: skip.clone(),
         room: None,
     };
+    let refused = |e: oscairn_package::Error| {
+        if spoils_downloads(&e) {
+            clear_downloads();
+        }
+        format_package4_error(e)
+    };
     for round in 0u8.. {
-        let missing = pkg_read::missing(&container, &selection).map_err(format_package4_error)?;
+        let mut missing = pkg_read::missing(&container, &selection).map_err(refused)?;
         if missing.is_empty() {
             break;
         }
         if round == 2 {
             return Err(format!("refused: the repository does not hold every file of {what}"));
         }
-        if round == 1 {
+        // The blobs, not the listings that name them (kept by an earlier attempt, they are not asked for again).
+        if !missing.iter().all(|(sha, _)| manifest.parts.iter().any(|q| q.listing == *sha)) {
             // Room for what is fetched and, beside it, what is staged from it (RFC 0050's free space check).
             let mut bytes: u64 = 0;
             for (_, sz) in &missing {
@@ -1530,17 +1589,14 @@ fn restore4(
                     ));
                 }
             }
+            missing = reuse(&data_home()?, &container, &manifest, held, missing, &cache, &download.cancel);
         }
-        for (sha, sz) in missing {
-            let partial = cache.join(format!("{sha}.partial"));
-            from.fetch(&sha, sz, &partial)?;
-            fs::rename(&partial, cache.join(&sha)).map_err(|e| format!("{}: {e}", cache.join(&sha).display()))?;
-        }
+        fetch_all(&*from, &missing, &cache, download)?;
     }
     if let Some(parent) = into.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let pkg = pkg_read::read(&container, into, &selection).map_err(format_package4_error)?;
+    let pkg = pkg_read::read(&container, into, &selection).map_err(refused)?;
     let keep = data_home()?.join("Parts");
     for (part, state) in pkg.manifest.parts.iter().zip(&pkg.parts) {
         if matches!(state, PartState::Read { .. }) {
@@ -1589,6 +1645,7 @@ struct ResolveCtx<'a> {
     have: &'a [InstalledPackage],
     held: &'a [SkipPart],
     asset_versions: &'a BTreeMap<String, String>,
+    download: &'a Download,
     fetched: Vec<Option<Fetched4>>,
     staging_dirs: Vec<PathBuf>,
     order: Vec<usize>,
@@ -1611,25 +1668,9 @@ impl ResolveCtx<'_> {
         };
         let into = staging_folder("install")?;
         self.staging_dirs.push(into.clone());
-        let got = restore4(self.from, p, v, &into, &picked, self.held.to_vec(), self.asset_versions)?;
+        let got = restore4(self.from, p, v, &into, &picked, self.held, self.asset_versions, self.lists, self.download)?;
         if got.manifest_sha256 != v.manifest_sha256 || got.manifest.id != p.id || got.manifest.release != v.version {
             return Err(format!("refused: the package file for {} {} is not the release the index names", p.id, v.version));
-        }
-        let mut signers = if p.publisher_key.is_empty() { Vec::new() } else { vec![p.publisher_key.clone()] };
-        let mut builds = Vec::new();
-        for q in &got.manifest.parts {
-            for b in &q.builds {
-                if q.platform == self.this_platform {
-                    builds.push(b.sha256.clone());
-                }
-                for s in &b.signatures {
-                    signers.push(key_id(&s.key));
-                }
-            }
-        }
-        let w = packages::withdrawal(self.lists, &p.id, &v.version, &signers, &builds);
-        if !w.reason.is_empty() {
-            return Err(refuse(packages::withdrawn_saying(&p.id, &v.version, &w)));
         }
         let idx = self.fetched.len();
         self.fetched.push(Some(Fetched4 { package: got, into, optional: picked }));
@@ -1749,6 +1790,53 @@ fn open_source(source: &str, cancel: Arc<AtomicBool>) -> Result<Box<dyn reposito
     } else {
         repository::folder(Path::new(source))
     }
+}
+
+/// The keys a repository is read with: those trusted for repositories, those revoked, and the only ones its source may have.
+struct RootKeys {
+    trusted: Vec<String>,
+    revoked: Vec<String>,
+    expected: Vec<String>,
+}
+
+/// `readRepository` (`packages.cpp`): a repository's root and index read and checked from `source`, its serial taken, and
+/// its revocation list and mirrors kept. When a known repository's web address fails, each mirror its last root named is
+/// read in its place: held to the root key recorded for that address and to the serials seen, so a mirror can serve this
+/// repository, not older than seen, or nothing. Returns the place that answered, and its index.
+fn read_repository(source: &str, cancel: &Arc<AtomicBool>, keys: &RootKeys, known: &[Repository], seen: &mut Seen) -> Result<(Box<dyn repository::Source>, Index), String> {
+    let kept_dir = data_home()?.join("Repositories");
+    let read = |place: &str, seen: &mut Seen| {
+        let mut from = open_source(place, Arc::clone(cancel))?;
+        let index = repository::open(from.as_mut(), &keys.trusted, &keys.revoked, seen, Some(&kept_dir), &keys.expected)?;
+        packages::see(&index.root_key, &index.repository, index.serial, &keys.trusted)?;
+        packages::keep_revocations(&index)?;
+        if let Some(r) = packages::known_as(known, source, &index.root_key) {
+            packages::keep_mirrors(r, &index.mirrors)?;
+        }
+        Ok::<_, String>((from, index))
+    };
+    let mut why = match read(source, seen) {
+        Ok(got) => return Ok(got),
+        Err(e) => e,
+    };
+    let at = packages::address_of(source);
+    if let Some(r) = known.iter().find(|r| r.address == at).filter(|_| packages::web(source) && time_known()) {
+        for m in packages::kept_mirrors(r)? {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            // `seen` keeps what the repository's own address said, for the refusal, unless this mirror answers.
+            let mut there = Seen::default();
+            match read(&m, &mut there) {
+                Ok(got) => {
+                    *seen = there;
+                    return Ok(got);
+                }
+                Err(e) => why += &format!("; its mirror {m}: {e}"),
+            }
+        }
+    }
+    Err(why)
 }
 
 impl Session {
@@ -3069,15 +3157,11 @@ impl Session {
         let (trusted, revoked) = extract_trust_keys(&all_keys);
         let known = self.repositories().map_err(|e| FindItemError::Failed(e.to_string()))?;
         let ships = self.shipped_repositories();
-        let kept_dir = data_home().map_err(FindItemError::Failed)?.join("Repositories");
+        let mut keys = RootKeys { trusted, revoked, expected: Vec::new() };
         let mut out = Vec::new();
         for r in known.iter().filter(|r| r.enabled) {
-            let mut from = open_source(&r.address, Arc::new(AtomicBool::new(false)))?;
-            let expected = packages::recorded_keys(&known, &ships, &r.address, &self.packages_install.preinstall_folder);
-            let mut seen = Seen::default();
-            let index = repository::open(from.as_mut(), &trusted, &revoked, &mut seen, Some(&kept_dir), &expected)?;
-            packages::see(&index.root_key, &index.repository, index.serial, &trusted)?;
-            packages::keep_revocations(&index)?;
+            keys.expected = packages::recorded_keys(&known, &ships, &r.address, &self.packages_install.preinstall_folder);
+            let (_, index) = read_repository(&r.address, &Arc::new(AtomicBool::new(false)), &keys, &known, &mut Seen::default())?;
             for p in &index.packages {
                 for v in &p.versions {
                     if !v.yanked.is_empty() || (!v.channel.is_empty() && v.channel != "stable") {
@@ -3149,20 +3233,21 @@ impl Session {
         let ships = self.shipped_repositories();
         let expected = packages::recorded_keys(&known, &ships, source, &self.packages_install.preinstall_folder);
         let official_name = known.first().map(|r| r.name.clone()).unwrap_or_default();
-        let kept_dir = data_home().map_err(PackageJobError::Failed)?.join("Repositories");
+        let keys = RootKeys { trusted, revoked, expected };
 
         self.packages_install.package_jobs += 1;
         let id = self.packages_install.package_jobs;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let download = Arc::new(Download::default());
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,
             parts: Vec::new(),
             source: String::new(),
             models_for_in_repo: false,
+            canceled: false,
         }));
         let source_owned = source.to_owned();
-        let cancel_bg = Arc::clone(&cancel);
+        let download_bg = Arc::clone(&download);
         let shared_bg = Arc::clone(&shared);
 
         // Drop the previous completed job (joins its thread) before starting the next.
@@ -3170,14 +3255,11 @@ impl Session {
         let handle = thread::spawn(move || {
             let mut out = PackageJob { id, ..PackageJob::default() };
             let run = (|| -> Result<(), String> {
-                let mut from = open_source(&source_owned, cancel_bg)?;
                 let mut seen = Seen::default();
-                let open_res = repository::open(&mut *from, &trusted, &revoked, &mut seen, Some(&kept_dir), &expected);
+                let read = read_repository(&source_owned, &download_bg.cancel, &keys, &known, &mut seen);
                 out.root_key = seen.root_key;
                 out.claimed_name = seen.name;
-                let index = open_res?;
-                packages::see(&index.root_key, &index.repository, index.serial, &trusted)?;
-                packages::keep_revocations(&index)?;
+                let (_, index) = read?;
                 if let Some(r) = packages::known_as(&known, &source_owned, &index.root_key) {
                     out.name = r.name.clone();
                 }
@@ -3317,7 +3399,8 @@ impl Session {
         });
         self.packages_install.package_work = Some(PackageWork {
             id,
-            cancel,
+            download,
+            install: false,
             shared,
             accept_unsigned: false,
             consent: BTreeMap::new(),
@@ -3366,24 +3449,25 @@ impl Session {
                 asset_versions.insert(a, v);
             }
         }
-        let kept_dir = home.join("Repositories");
+        let keys = RootKeys { trusted, revoked, expected };
         let consent = self.packages_install.app_consent.clone();
 
         self.packages_install.package_jobs += 1;
         let job_id = self.packages_install.package_jobs;
-        let cancel = Arc::new(AtomicBool::new(false));
+        let download = Arc::new(Download::default());
         let shared = Arc::new(Mutex::new(PackageWorkShared {
             job: PackageJob { id: job_id, state: "running".to_owned(), ..PackageJob::default() },
             unpacked: false,
             parts: Vec::new(),
             source: packages::address_of(source),
             models_for_in_repo: false,
+            canceled: false,
         }));
         let source_owned = source.to_owned();
         let id_owned = id.to_owned();
         let version_owned = version.to_owned();
         let optional_owned = optional.map(<[String]>::to_vec);
-        let cancel_bg = Arc::clone(&cancel);
+        let download_bg = Arc::clone(&download);
         let shared_bg = Arc::clone(&shared);
 
         self.packages_install.package_work = None;
@@ -3398,14 +3482,11 @@ impl Session {
             let this_platform = platform();
 
             let outcome: Result<Vec<Staged4>, String> = (|| {
-                let mut from = open_source(&source_owned, cancel_bg)?;
                 let mut seen = Seen::default();
-                let open_res = repository::open(&mut *from, &trusted, &revoked, &mut seen, Some(&kept_dir), &expected);
+                let read = read_repository(&source_owned, &download_bg.cancel, &keys, &known, &mut seen);
                 root_key = seen.root_key;
                 claimed = seen.name;
-                let index = open_res?;
-                packages::see(&index.root_key, &index.repository, index.serial, &trusted)?;
-                packages::keep_revocations(&index)?;
+                let (mut from, index) = read?;
                 repository_id = index.repository.clone();
                 serial = index.serial;
                 if let Some(r) = packages::known_as(&known, &source_owned, &index.root_key) {
@@ -3468,12 +3549,17 @@ impl Session {
                     have: &have,
                     held: &held,
                     asset_versions: &asset_versions,
+                    download: &download_bg,
                     fetched: Vec::new(),
                     staging_dirs: Vec::new(),
                     order: Vec::new(),
                     chain: vec![id_owned.clone()],
                     planned: BTreeSet::from([id_owned.clone()]),
                 };
+                // The cache holds one package's downloads: another's, left by an attempt that failed, go first.
+                if !downloads_dir()?.join(format!("manifest-{}", pick.manifest_sha256)).exists() {
+                    clear_downloads();
+                }
                 let res = (|| -> Result<Vec<Staged4>, String> {
                     ctx.fetch(package, pick, optional_owned.as_deref())?;
                     ctx.visit(0)?;
@@ -3528,10 +3614,14 @@ impl Session {
                     guard.job.error = error;
                 }
             }
+            if guard.canceled {
+                guard.end_canceled();
+            }
         });
         self.packages_install.package_work = Some(PackageWork {
             id: job_id,
-            cancel,
+            download,
+            install: true,
             shared,
             accept_unsigned,
             consent,
@@ -3658,9 +3748,7 @@ impl Session {
                     let _ = fs::remove_dir_all(&x.into);
                 }
                 if done.state == "done" {
-                    if let Ok(dl) = downloads_dir() {
-                        let _ = fs::remove_dir_all(dl);
-                    }
+                    clear_downloads();
                 }
             }
             let mut guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3670,8 +3758,29 @@ impl Session {
             guard.job.installed = done.installed;
             return Ok(guard.job.clone());
         }
-        let guard = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(guard.job.clone())
+        let mut job = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).job.clone();
+        if work.install && job.state == "running" {
+            job.progress = Some((work.download.here.load(Ordering::Relaxed), work.download.total.load(Ordering::Relaxed)));
+        }
+        Ok(job)
+    }
+
+    /// Stops an install the user canceled: nothing is installed and its downloads are removed. One that ended already is
+    /// left as it ended, and so is a listing.
+    pub fn cancel_package_job(&mut self, id: u64) -> Result<(), String> {
+        let Some(work) = self.packages_install.package_work.as_mut().filter(|w| w.id == id) else {
+            return Err(format!("no package job {id}"));
+        };
+        let mut guard = work.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !work.install || guard.job.state != "running" {
+            return Ok(());
+        }
+        guard.canceled = true;
+        work.download.cancel.store(true, Ordering::Relaxed);
+        if guard.unpacked {
+            guard.end_canceled(); // its thread is done; else the thread ends it
+        }
+        Ok(())
     }
 
     /// RFC 0052: describes a model package's soft `modelsFor` relation: whether the target package
@@ -3759,4 +3868,40 @@ fn cached_index_has(file: &Path, id: &str, least: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    // The reader's own refusals: one for want of room keeps what was downloaded, one of a damaged package does not.
+    #[test]
+    fn downloads_outlast_a_refusal_for_want_of_room() {
+        let home = std::env::temp_dir().join(format!("oscairn-no-room-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(home.join("src")).unwrap();
+        fs::write(home.join("src/a.wav"), b"sound").unwrap();
+        let manifest = format!(
+            concat!(
+                r#"{{"format":"oscairn.package","version":4,"id":"org.example.a","name":"A","release":"1.0.0","license":"MIT","dependencies":{{"packages":[]}},"plugins":[],"#,
+                r#""parts":[{{"kind":"assets","role":"required","id":"org.example.a.wav","version":"1.0.0","name":"A","license":"MIT","listing":{{"sha256":"{}","size":1}},"installed":1}}]}}"#,
+            ),
+            "a".repeat(64)
+        );
+        let manifest = oscairn_package::manifest::Manifest::parse(manifest.as_bytes()).unwrap();
+        let file = home.join("a.olib");
+        oscairn_package::write::write(&file, &manifest, &[home.join("src")], None).unwrap();
+        let full = Selection { room: Some(0), ..Selection::default() };
+        let no_room = pkg_read::read(&Container::open(&file).unwrap(), &home.join("into"), &full).err().unwrap();
+        assert!(matches!(no_room, oscairn_package::Error::Refused(_)) && !spoils_downloads(&no_room), "{no_room}");
+
+        let mut bytes = fs::read(&file).unwrap();
+        let at = bytes.windows(5).position(|w| w == b"sound").unwrap();
+        bytes[at] = b'S';
+        fs::write(&file, bytes).unwrap();
+        let damaged = pkg_read::read(&Container::open(&file).unwrap(), &home.join("into"), &Selection::default()).err().unwrap();
+        assert!(spoils_downloads(&damaged), "{damaged}");
+        let _ = fs::remove_dir_all(&home);
+    }
 }

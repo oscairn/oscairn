@@ -109,7 +109,7 @@ a local model can take with this text as its brief; **judgment** marks one that 
 - [x] 15. **Install-time warning and link** (bounded). The approval shows the not-installed warning
       with the link when a trusted repository has the plugin's package; the install is never refused or
       extended for it. Both layers, `packages.cpp` and the Rust package code.
-- [ ] 16. **Activation when the type arrives** (judgment: library index and read-only state). Dormant items
+- [x] 16. **Activation when the type arrives** (judgment: library index and read-only state). Dormant items
       are listed greyed and read-only, absent from pickers, and work with no reinstall once the
       declaring package is installed; removing that package makes them dormant again.
       Built but for the greyed rows in the Library.
@@ -498,7 +498,9 @@ changes already select Sounds. Not an owner decision: nothing a player has today
   text changes, off the frame (asynchronously; until it answers, a calm loading row shows, never a
   warning), at most 1000 items as `library.query` caps them, `total` telling there are
   more. Only the visible page of rows is built (a virtualized list, about 8 rows on the FANTOM), so a
-  frame's cost does not grow with the list. Choosing sends one request and closes; the page redraws the
+  frame's cost does not grow with the list. A step of the dial inside the view repaints the two rows it is about;
+  one past its edge turns the view, the row left kept at the other edge, so the whole list is repainted once a
+  view and not on every step. Choosing sends one request and closes; the page redraws the
   name when the answer comes.
 - **No live audio preview.** Each preview would be a `set_item` (a file read and a model build) per
   cursor move, and an undo step each. Choosing is cheap to undo instead. A preview may come later if a

@@ -227,6 +227,14 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker pull "$BASE" || { echo "::error::$BASE is not published: run the FANTOM base workflow first (docs/releasing.md)"; exit 1; }
 
+      - name: The packages repository's signed root, index and revocation list, for the image
+        if: matrix.kind == 'fantom'
+        run: |
+          tools/install-rust.sh
+          version=$(sed -n 's/^set(OSCAIRN_RUST_VERSION \([0-9.]*\))$/\1/p' CMakeLists.txt)
+          (cd core && cargo "+$version" build --release --locked -p oscairn-package --bin oscairn-sign)
+          python3 -I tools/preinstall-fetch.py --oscairn-sign core/target/release/oscairn-sign --list /dev/null --platform linux-arm64 --out build-os/Preinstalled
+
       - name: Build the bundle
         id: bundle
         if: matrix.kind == 'fantom'
@@ -239,6 +247,8 @@ jobs:
           sudo chown -R 1000:1000 "$work"
           # As root, so that the script can write the tarball beside the folder the container filled.
           sudo -E timeout 335m env OSCAIRN_OS_VOLUME="$work" os/fantom-bundle.sh BR2_JLEVEL="$(nproc)"
+          # The source its licenses ask for, published beside it (docs/releasing.md "The FANTOM-0 bundle").
+          sudo -E env OSCAIRN_OS_VOLUME="$work" os/build.sh sources oscairn_fantom_bundle_defconfig
 
       - name: Return the cached folders to the runner
         if: matrix.kind == 'fantom' && always()
@@ -265,6 +275,7 @@ jobs:
           version=$version${label:+-$label}
           bundle=build-release/oscairn-$version-$TARGET-bundle.tar.gz
           mv build-os/oscairn-fantom-bundle.tar.gz "$bundle"
+          mv build-os/oscairn_fantom_bundle_defconfig-sources.tar "build-release/oscairn-$version-$TARGET-sources.tar"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
 
@@ -314,7 +325,7 @@ jobs:
         if: needs.plan.outputs.publish == 'true'
         run: |
           set -e
-          files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' ')')
+          files=$(find build-release -maxdepth 1 '(' -name '*.dmg' -o -name '*.pkg' -o -name '*.tar.gz' -o -name '*.tar' ')')
           for f in $files; do
             case $f in (*"${TAG#v}"*) ;; (*) echo "::error::$f does not carry the version of $TAG"; exit 1;; esac
           done
@@ -324,7 +335,7 @@ jobs:
       - name: SHA-256 sums
         run: |
           mkdir dist
-          cp build-release/*.dmg build-release/*.pkg build-release/*.tar.gz dist/ 2>/dev/null || true
+          cp build-release/*.dmg build-release/*.pkg build-release/*.tar.gz build-release/*.tar dist/ 2>/dev/null || true
           cd dist
           [ ! -d ../build-release/upgrade ] || cp ../build-release/upgrade/* .
           [ -n "$(ls)" ] || { echo "::error::no files were built"; exit 1; }

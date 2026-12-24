@@ -7,14 +7,18 @@ import { ScrollBar } from "part.slint";
 
 export struct EditTile {
     name: string,
-    // 0 PART, 1 an instrument, 2 an effect, 3 notes and the rest, 4 a send, 5 "+ Add"
+    // 0 PART, 1 an instrument, 2 an effect, 3 notes and the rest, 4 a send, 5 "+ Add", 6 a zone's header
     kind: int,
     // What it does while off (`graph.get`'s `offMode`, #477): 0 it plays, 1 bypassed (what reaches it passes
-    // through), 2 silent off (nothing passes).
+    // through), 2 silent off (nothing passes), 3 PART with the part's power off.
     look: int,
     failed: bool,
-    // The lane a tile of a split is in ("" in the part's own chain): drawn after a branch glyph.
-    branch: string,
+    // In a lane or a zone: set in from the left.
+    indent: bool,
+    // Its row, and its place and width across the column (0 to 1): the two lanes of a split are side by side.
+    row: int,
+    x: float,
+    w: float,
     // The level bars: the part's recent peaks, one per channel of its sound, on the Mixer's -60..+6 dB
     // scale (empty on a tile that carries no audio, a MIDI effect's).
     peaks: [float],
@@ -23,6 +27,7 @@ export struct EditTile {
 export global EditState {
     in property <[EditTile]> tiles;
     in property <int> chosen;
+    in property <int> rows;
     // The dial and buttons move the column's cursor (else the pane's).
     in property <bool> column-focus;
     // The chosen plugin does not play: said at the top of its pane ("Bypassed · passes through", "Off ·
@@ -30,7 +35,9 @@ export global EditState {
     in property <string> off-note;
     in property <bool> off-red;
     callback tapped(int);
-    // The column's scroll (nav::Cursor): how far, and the view's height, in thousandths of a tile's pitch.
+    // A tap on a row, this far across the column (0 to 1).
+    callback tapped-at(int, float);
+    // The column's scroll (nav::Cursor): how far, and the view's height, in thousandths of a row's pitch.
     in property <int> offset;
     in-out property <int> rows-view;
     callback scrolled(int);
@@ -39,23 +46,25 @@ export global EditState {
 
 // One tile: a stripe in its kind's color (the Parts list's chip colors), the name, a level bar per channel of the
 // part's sound at its foot, and the dot: filled while it plays; bypassed, a hollow ring with the signal line
-// through it and the tile dimmed; silent off, a red square and the tile outlined in the danger color.
+// through it and the tile dimmed; the part's power off, the ring alone; silent off, a red square and the tile outlined in the danger color.
 component Tile inherits Rectangle {
+    // A zone's header is its name alone.
+    property <bool> header: data.kind == 6;
     in property <EditTile> data;
     in property <bool> chosen;
     in property <bool> cursor;
     // Bypassed: the tile is dimmed; silent off: outlined in the danger color, its contents as they are.
-    property <float> ink: data.look == 1 ? Theme.dim : 1;
-    property <length> indent: data.branch != "" ? Theme.pad : 0px;
+    property <float> ink: data.look == 1 || data.look == 3 ? Theme.dim : 1;
+    property <length> indent: data.indent ? Theme.pad : 0px;
     property <color> stripe: data.look == 2 ? Theme.danger : data.failed ? Theme.danger : Theme.kind-color(data.kind);
     border-radius: Theme.corner;
-    background: Theme.surface;
+    background: root.header ? transparent : Theme.surface;
     // The chosen tile while the pane has the dial, and a silent-off one always: outlined (the danger color for silent
     // off; the cursor draws over the chosen tile otherwise).
     border-width: data.look == 2 || root.chosen ? Theme.cursor-width : 0px;
     border-color: data.look == 2 ? Theme.danger : Theme.border;
     // Bypassed: its stripe, name and dot faint (not the tile, which keeps the column's surface).
-    Rectangle {
+    if !root.header: Rectangle {
         opacity: root.ink;
         x: root.indent;
         width: Theme.stripe;
@@ -66,10 +75,10 @@ component Tile inherits Rectangle {
         opacity: root.ink;
         x: root.indent + Theme.stripe + Theme.pad-tight;
         width: parent.width - self.x - (data.kind == 5 ? Theme.pad-tight : Theme.touch / 2);
-        text: (data.branch != "" ? "⑂ " + data.branch + " · " : "") + data.name;
-        color: data.kind == 5 ? Theme.muted : Theme.text;
-        font-size: data.kind == 0 ? Theme.small : Theme.body;
-        font-weight: data.kind == 0 ? 700 : 400;
+        text: data.look == 3 ? data.name + " · Off" : data.name;
+        color: data.kind == 5 || root.header ? Theme.muted : Theme.text;
+        font-size: data.kind == 0 || root.header ? Theme.small : Theme.body;
+        font-weight: data.kind == 0 || root.header ? 700 : 400;
         overflow: elide;
         vertical-alignment: center;
     }
@@ -91,15 +100,15 @@ component Tile inherits Rectangle {
             background: Theme.positive;
         }
     }
-    if data.kind != 5: Rectangle {
+    if data.kind != 5 && !root.header: Rectangle {
         opacity: root.ink;
         x: parent.width - Theme.touch / 4 - 5px;
         y: (parent.height - 10px) / 2;
         width: 10px;
         height: 10px;
         border-radius: data.look == 2 ? 0px : self.width / 2;
-        background: data.look == 2 ? Theme.danger : data.look == 1 ? transparent : root.stripe;
-        border-width: data.look == 1 ? 1.5px : 0px;
+        background: data.look == 2 ? Theme.danger : data.look == 1 || data.look == 3 ? transparent : root.stripe;
+        border-width: data.look == 1 || data.look == 3 ? 1.5px : 0px;
         border-color: root.stripe;
         if data.look == 1: Rectangle {
             x: -2px;
@@ -122,19 +131,20 @@ export component EditColumn inherits Rectangle {
     property <length> view-h: max(0px, root.height - 2 * Theme.margin);
     property <int> view: round((root.view-h + Theme.pad-tight) / root.pitch * 1000);
     // The scroll bar's lane at the tiles' right, when the chain is longer than the column; the tiles are narrower by it.
-    property <bool> long: EditState.tiles.length * 1000 > root.view;
+    property <bool> long: EditState.rows * 1000 > root.view;
     property <length> lane: root.long ? Theme.scroll-lane + Theme.scroll-gap : 0px;
     changed view => { EditState.rows-view = view; EditState.resized(); }
     init => { EditState.rows-view = view; }
-    Rectangle {
+    tiles := Rectangle {
         x: Theme.margin;
         y: Theme.margin;
         width: parent.width - 2 * Theme.margin - root.lane;
         height: root.view-h;
         clip: true;
         for t[i] in EditState.tiles: Tile {
-            y: i * root.pitch - EditState.offset * root.pitch / 1000;
-            width: parent.width;
+            x: t.x * tiles.width + (t.x > 0 ? Theme.pad-tight / 2 : 0px);
+            y: t.row * root.pitch - EditState.offset * root.pitch / 1000;
+            width: t.w * tiles.width - (t.w < 1 ? Theme.pad-tight / 2 : 0px);
             height: root.tile-h;
             data: t;
             chosen: i == EditState.chosen;
@@ -158,7 +168,7 @@ export component EditColumn inherits Rectangle {
                     let y = self.press-y + self.from-offset * root.pitch / 1000;
                     // The gap between two tiles is no tile.
                     if (self.armed && !self.dragging && e.kind == PointerEventKind.up && mod(y, root.pitch) < root.tile-h) {
-                        EditState.tapped(floor(y / root.pitch));
+                        EditState.tapped-at(floor(y / root.pitch), self.mouse-x / self.width);
                     }
                     self.armed = false;
                     self.dragging = false;
@@ -180,7 +190,7 @@ export component EditColumn inherits Rectangle {
         x: parent.width - Theme.margin - Theme.scroll-lane;
         y: Theme.margin;
         height: root.view-h;
-        total: EditState.tiles.length;
+        total: EditState.rows;
         offset: EditState.offset;
         view: root.view;
         scrolled(to) => { EditState.scrolled(to); }

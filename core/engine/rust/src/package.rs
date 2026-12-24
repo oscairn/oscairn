@@ -6,8 +6,8 @@
 //!   container at all, or its manifest's format is not `oscairn.package` (a version 3 archive or package folder).
 //! - `{"op":"missing","container","stores","trees","platform","optional","skip"}`: the blobs a download must still
 //!   fetch (read::missing), each `{sha256,size}`.
-//! - `{"op":"read","container","stores","trees","into","platform","optional","skip","keep"}`: everything checked
-//!   and staged into `into`, one folder per part, each part's root and files (path and SHA-256);
+//! - `{"op":"read","container","stores","trees","into","platform","optional","skip","keep","room"}`: everything checked
+//!   and, when it fits the bytes free (`room`, read from the file system without it), staged into `into`, one folder per part, each part's root and files (path and SHA-256);
 //!   each listing read is kept in `keep` as `<sha256>.json` (RFC 0050, "Chunks").
 //!
 //! - `{"op":"write",...}`: writes a package (write_package below), for exports.
@@ -17,7 +17,7 @@ use oscairn_package::container::Container;
 use oscairn_package::manifest::Kind;
 use oscairn_package::read::{missing, read, read_manifest, PartState, Selection, SkipPart};
 use serde_json::{json, Value};
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::{Path, PathBuf};
 
 fn container(r: &Value) -> Result<Container, String> {
@@ -71,7 +71,7 @@ fn selection(r: &Value) -> Selection {
                 })
             })
             .collect(),
-        ..Selection::default()
+        room: r["room"].as_u64(),
     }
 }
 
@@ -166,5 +166,30 @@ pub unsafe extern "C" fn rust_package_free(answer: *mut c_char) {
     if !answer.is_null() {
         // SAFETY: the string rust_package_call made, handed back once.
         drop(unsafe { CString::from_raw(answer) });
+    }
+}
+
+/// `oscairn-plugin-scan --extract <extractor> <file>` (core/plugin-host/src/scan.cpp): the file's metadata on stdout
+/// (oscairn_package::extract), or why it cannot be read on stderr. The helper's exit code.
+///
+/// # Safety
+/// Both are NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn rust_extract(extractor: *const c_char, file: *const c_char) -> c_int {
+    use std::io::Write;
+    // SAFETY: the caller's contract: NUL-terminated strings, alive for the call.
+    let (extractor, file) = unsafe { (CStr::from_ptr(extractor), CStr::from_ptr(file)) };
+    #[cfg(unix)]
+    let file = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(file.to_bytes()); // any bytes are a file's name here
+    #[cfg(not(unix))]
+    let file = &*file.to_string_lossy();
+    let answer = oscairn_package::extract::extract(&extractor.to_string_lossy(), Path::new(file));
+    let mut out = std::io::stdout();
+    match answer.and_then(|a| out.write_all(&a).and_then(|()| out.flush()).map_err(|e| e.to_string())) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "{e}");
+            1
+        }
     }
 }

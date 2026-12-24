@@ -50,8 +50,7 @@ user's theme directory, then applies it. (The jump to the old plugin browser's *
 theme** selector and **Plugins** menu is gone with the JUCE app, #285.) Built-in **Oscairn Dark**, **Oscairn
 Light** and **Oscairn Classic** are ordinary theme folders shipped with the app: Dark and
 Light in the soft style below, Classic in the outlined style the app first had, and **Oscairn
-Block** with joined, square sections. An installable example is
-[Midnight](../hosts/standalone/theme-examples/midnight/theme.json).
+Block** with joined, square sections.
 
 Appearance is a per-user, per-device preference shared by all Oscairn layouts and UI
 processes. Other running UI processes pick up a selection within approximately one second;

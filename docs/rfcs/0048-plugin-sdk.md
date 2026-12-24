@@ -102,7 +102,7 @@ and fully custom drawing go through the custom UI process below.
 **(b) A UI process rendering into a surface the shell composites.**
 Costs one process per open plugin UI and a copy of pixels into the shell. Gets crash isolation
 (the shell shows "this screen stopped", switches to the generated editor, restarts the UI),
-the same sandbox as apps ([RFC 0022](0022-apps-and-requests.md#sandboxing)), the same
+the same sandbox as apps ([RFC 0022](0022-apps-and-requests.md#permissions)), the same
 supervision, and the same memory accounting ([RFC 0025](0025-resource-budgets.md)). It is
 exactly how RFC 0022 already treats third-party code that draws, and it matches how
 [workers](0010-plugin-worker-isolation.md) treat third-party code that makes sound.

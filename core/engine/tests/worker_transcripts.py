@@ -47,12 +47,19 @@ def processes(folder):
 PATHS = re.compile(rb'(oscairn-worker-|/osc-|oscairn-[a-z-]*-|(?:/T/|<tmp>/)[^/\0]*?)\d[\d-]*')
 ROOTS = []
 
+# The tests' sequencer and delay were Oscairn's own plugins when the vectors were recorded, and are fixtures since (#441).
+MOVED = {
+    b'<build>/test-plugins/oscairn-test-sequencer.clap': b'<build>/plugins/oscairn-step-sequencer.clap',
+    b'<build>/plugins/oscairn-test-delay.clap': b'<build>/plugins/oscairn-delay.clap',
+}
+
 
 def blank_path(path):
     for root, word in ROOTS:
         if path.startswith(root):
             path = word + path[len(root):]
             break
+    path = MOVED.get(path, path)
     return PATHS.sub(lambda m: m.group(1) + b'#', path)
 
 

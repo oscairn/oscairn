@@ -156,6 +156,8 @@ namespace oscairn
     // (RFC 0031, an archive made for one device). One for `device` must be there; an empty
     // `device` allows any to be absent. A build that is there is checked whole either way.
     // A package of format 4 (RFC 0050) is read by the Rust reader and returned as the version 3 package it holds (packageView).
+    // The version 3 path is the last archive reader in C++ and only this C++ Session's (the Rust one refuses version 3): it
+    // goes with format 3 (#799) or with this Session (#23), whichever is first.
     Package readPackage(const std::filesystem::path& archive, const std::filesystem::path& into, const std::string& device = platform());
 
     /// A package of format version 4 (RFC 0050, docs/library-archive.md "Version 4"): one signed

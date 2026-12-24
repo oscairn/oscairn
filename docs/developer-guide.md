@@ -63,17 +63,15 @@ ctest --test-dir build-dev --output-on-failure
 build-dev/clap-tools-cargo/*/release/kick-clap-scan build-dev/plugins/oscairn-basic-synth.clap
 build-dev/hosts/oscairn-render reference.wav --seconds 4 \
     build-dev/plugins/oscairn-step-sequencer.clap \
-    build-dev/plugins/oscairn-basic-synth.clap \
-    build-dev/plugins/oscairn-delay.clap
+    build-dev/plugins/oscairn-basic-synth.clap
 ```
 
-The tests' sampler, a small plugin built from [core/engine/tests/test_sampler.cpp](../core/engine/tests/test_sampler.cpp), is built with them; nothing is fetched for it.
+The tests' sampler and delay, small plugins built from [core/engine/tests/test_sampler.cpp](../core/engine/tests/test_sampler.cpp) and
+[test_delay.cpp](../core/engine/tests/test_delay.cpp), are built with them; nothing is fetched for them.
 The renderer writes an offline WAV; it does not open an audio device. Socket tests need
 permission to bind local sockets. For live output build the [desktop/helper](../hosts/README.md).
 For LV2 add `-DOSCAIRN_LV2=ON` and install Lilv/LV2 development packages as described in
-the [LV2 guide](../core/lv2-host/README.md). No build needs JUCE but one: it requires Rust (see below), and
-`-DOSCAIRN_MODULAR=ON` also builds the
-[Modular instrument](../plugins/modular/README.md), which downloads and links JUCE (the release builds pass it).
+the [LV2 guide](../core/lv2-host/README.md). No build needs JUCE.
 
 Every configuration needs Rust 1.95.0 through rustup (`tools/install-rust.sh`): the sample pack
 library and the engine core are built with cargo. The engine core, which holds the engine thread's
@@ -113,7 +111,6 @@ group by area:
 | `engine-process-*` | Starting and reconnecting to an engine process | default, on Unix |
 | `desktop-*`, `midi-monitor` | The desktop app's models and screens, the MIDI monitor | `OSCAIRN_STANDALONE` (`midi-monitor` also with `OSCAIRN_ENGINE`) |
 | `lv2-*`, `*-lv2`, `plugin-state` | LV2 hosting | `OSCAIRN_LV2` |
-| `modular` | The Modular instrument | `OSCAIRN_MODULAR` |
 
 #### Timing tests
 
@@ -317,7 +314,7 @@ and print its messages
 
 The [reference plugins](../plugins/README.md) are working code rather than pseudocode.
 Basic Synth shows an instrument on the SDK's `sound-contexts-plugin.hpp` with `oscairn.ui`
-roles, pitch bend and the mod wheel; Delay shows native effect contexts, state and a `mix`
+roles, pitch bend and the mod wheel; the Test Delay shows native effect contexts, state and a `mix`
 role ([what each demonstrates](plugin-porting.md#examples)).
 For an in-tree native instrument, copy `plugins/basic-synth/basic_synth.cpp` into a new
 plugin directory. Change its descriptor ID, name and vendor before loading it alongside
@@ -424,7 +421,7 @@ and DSP history independent. Follow the exact threading, pinning, IDs and retire
 contract in [RFC 0005](rfcs/0005-sound-contexts.md) and its
 [C header](../core/clap-ext/include/oscairn-clap/sound-contexts.h). The extension is a draft,
 not a standard CLAP extension. Plugins must still behave normally in hosts that do not use it.
-Native Delay now implements independent effect contexts; see [the contract below](#insert-chains-and-shared-effects).
+The Test Delay ([test_delay.cpp](../core/engine/tests/test_delay.cpp)) implements independent effect contexts; see [the contract below](#insert-chains-and-shared-effects).
 
 Ordinary instruments need no custom extension for the host pool. Today it supports
 instruments with note input, audio output, no audio input and no note/MIDI output. It has
@@ -697,7 +694,7 @@ A shared effect instance processes the summed input with one setting/state. Two 
 nodes with different settings need independent processing state, even if both receive the same
 instrument. Each needs its own mutable DSP state (delay/reverb buffers, envelopes, filter
 history); executable code and explicitly shared immutable resources may be shared.
-Native Delay implements [effect-contexts.h](../core/clap-ext/include/oscairn-clap/effect-contexts.h).
+The Test Delay implements [effect-contexts.h](../core/clap-ext/include/oscairn-clap/effect-contexts.h).
 Create a sibling using `Control::addEffectContext(name, source)` / `effects.create`, then
 use ordinary graph routes, parameters and state saving. Each sibling is a distinct graph
 node and CLAP interface sharing native resources. Its engine/module survives removal of

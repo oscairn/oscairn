@@ -137,6 +137,7 @@ namespace oscairn
         uint64_t addPackagePart(const std::string& id, const std::string& part) override;
         std::vector<Control::RemovalWarning> removePackagePart(const std::string& id, const std::string& part) override;
         PackageJob packageJob(uint64_t id) override;
+        void cancelPackageJob(uint64_t id) override;
         std::vector<InstalledPackage> installedPackages() override;
         PackageRemoval packageRemoval(const std::string& id, const std::string& version = {}) override;
         std::vector<PackagePart> uninstallPackage(const std::string& id, const std::string& version, const std::vector<std::string>& withUnused, bool allUnused, bool evenIfUsed, bool withData = false) override;
@@ -1150,7 +1151,7 @@ namespace oscairn
         Preinstall preinstall_;                  // how it goes; control thread only
         void advancePreinstall();                // service() and preinstalled(): its next step
         std::vector<Repository> shipped() const;     // the official repository and the device's: their root keys trusted for repositories without trust.json
-        void markWithdrawn(std::vector<InstalledPackage>& packages); // each one's withdrawal, by the revocation lists last read (packages.cpp)
+        void markWithdrawn(std::vector<InstalledPackage>& packages, const std::vector<std::vector<std::string>>& builds); // each one's withdrawal, by the revocation lists last read; builds: the first ones' plugin builds here, by path (packages.cpp)
         std::string revokedFile(const Package& package); // an archive from a file against those lists of the repositories on: the refusal, or empty (packages.cpp)
         std::string revokedFile(const Package4& package);
         // RFC 0052: describes a model package's soft `modelsFor` relation: whether the target package

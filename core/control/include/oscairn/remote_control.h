@@ -115,6 +115,7 @@ namespace oscairn
         uint64_t addPackagePart(const std::string& id, const std::string& part) override;
         std::vector<Control::RemovalWarning> removePackagePart(const std::string& id, const std::string& part) override;
         PackageJob packageJob(uint64_t id) override;
+        void cancelPackageJob(uint64_t id) override;
         Preinstall preinstalled() override;
         std::vector<InstalledPackage> installedPackages() override;
         PackageRemoval packageRemoval(const std::string& id, const std::string& version = {}) override;

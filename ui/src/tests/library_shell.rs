@@ -28,8 +28,13 @@ impl Shelf {
 
     /// Answers every request the shell makes until it is quiet for a moment, as a real engine would.
     pub(super) fn serve(&mut self) {
+        self.serve_until(|_| false);
+    }
+
+    /// The same, or until `done`: a job that never ends is asked about for ever.
+    fn serve_until(&mut self, done: impl Fn(&Shelf) -> bool) {
         let mut quiet = 0;
-        while quiet < 5 {
+        while quiet < 5 && !done(self) {
             slint::platform::update_timers_and_animations(); // a step asked again later is a timer
             let Some(request) = self.f.engine.try_request(Duration::from_millis(120)) else {
                 quiet += 1;
@@ -268,4 +273,61 @@ fn the_install_prompt_marks_an_unknown_publisher_on_the_shell() {
     s.serve();
     assert!(!ns.get_open());
     assert_eq!(s.e.called("packages.install").len(), 1, "declined: not sent again");
+}
+
+// A package from the Catalog to Cancel without touch: its optional parts' checkboxes are turned by the dial, the install
+// says the bytes as they arrive, and Cancel is reached on the top bar and stops it (RFC 0050).
+#[test]
+fn a_package_is_chosen_installed_and_canceled_by_the_dial() {
+    let mut s = Shelf::new("library-cancel");
+    let ui = s.ui();
+    s.e.repos = vec![("https://repo.example".into(), "Example".into(), true)];
+    s.e.repo_packages = vec![("https://repo.example".into(), Ok(vec![super::library_catalog::organ()]))];
+    shell::goto(shell::Screen::Library);
+    s.serve();
+    let step = |by: i32| shell::act(Action::Move { pane: None, by });
+    let press = || shell::act(Action::Confirm(None));
+    let bar = || ui.global::<Bar>().get_actions().iter().map(|a| (a.label.to_string(), a.cursor)).collect::<Vec<_>>();
+    // Up from the list to the bar, then along it.
+    let bar_press = |label: &str| {
+        for by in [-1, 1] {
+            for _ in 0..30 {
+                if bar().iter().any(|a| a.0 == label && a.1) {
+                    return press();
+                }
+                step(by);
+            }
+        }
+        panic!("{label} not reached: {:?}", bar());
+    };
+    let row_press = |label: &str| {
+        for by in [-1, 1] {
+            for _ in 0..30 {
+                if rows(&ui).iter().any(|r| r.label == label && r.cursor) {
+                    return press();
+                }
+                step(by);
+            }
+        }
+        panic!("{label} not reached: {:?}", labels(&ui));
+    };
+    bar_press("Install...");
+    // The Catalog is first, and opened by the dial the menu has its cursor there.
+    press();
+    s.serve();
+    assert_eq!(title(&ui), "Library › Catalog");
+    row_press("Pipe Organ  1.0.0");
+    s.serve();
+    row_press("examples");
+    assert!(!rows(&ui)[1].on, "the checkbox is turned off");
+    (s.e.progress, s.e.job_polls) = (Some((12 << 20, 340 << 20)), 60);
+    row_press("Install");
+    s.serve_until(|_| footer(&ui).0.contains("MB"));
+    assert_eq!(footer(&ui).0, "Installing org.example.organ 1.0.0... 12.0 MB of 340.0 MB");
+    assert_eq!(s.e.called("packages.install")[0]["optional"], json!(["org.example.organ.more"]));
+    bar_press("Cancel install");
+    s.serve();
+    assert_eq!(s.e.called("packages.cancel").len(), 1);
+    assert_eq!(footer(&ui).0, "Canceled. Nothing was installed.");
+    assert!(bar().iter().all(|a| a.0 != "Cancel install"), "gone with the install: {:?}", bar());
 }

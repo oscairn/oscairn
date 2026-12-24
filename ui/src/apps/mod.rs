@@ -587,11 +587,11 @@ mod tests {
     #[test]
     fn every_process_is_started_through_spawn() {
         const TEST_ONLY: &[&str] = &["tests.rs", "tests", "theme/tests.rs"];
-        // The guarded forms themselves: the one spawn, the one connect, and the app's output pipe, made under the lock.
+        // The guarded forms themselves: the one spawn, the one connect, and the one pipe, made under the lock.
         const EXEMPT: &[(&str, &str)] =
             &[("apps/mod.rs", "command.spawn()"), ("apps/mod.rs", "std::os::unix::net::UnixStream::connect(path)"),
             ("apps/mod.rs", "uds_windows::UnixStream::connect(path)"),
-            ("apps/host.rs", "std::io::pipe()")];
+            ("logs.rs", "std::io::pipe()")];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         for (declared, by) in [("main.rs", "#[cfg(test)]\nmod tests;"), ("theme.rs", "#[cfg(test)]\nmod tests;")] {
             // A Windows checkout may have CRLF line ends.

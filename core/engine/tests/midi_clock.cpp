@@ -31,7 +31,7 @@ int main( int argc, char** argv )
 {
     if( argc != 2 )
     {
-        std::fprintf( stderr, "usage: midi-clock path/to/oscairn-step-sequencer.clap\n" );
+        std::fprintf( stderr, "usage: midi-clock path/to/oscairn-test-sequencer.clap\n" );
         return 2;
     }
 

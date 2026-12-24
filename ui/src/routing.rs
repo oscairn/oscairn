@@ -64,6 +64,8 @@ pub enum Outcome {
     Back,
     /// A part's Part screen.
     OpenPart(u32),
+    /// Part Edit of this part on this plugin's editor.
+    EditNode(u32, u64),
     /// The playing keyboard for this input (empty: the built-in keys).
     Keys(String),
     /// The Controls page (a control's pill was chosen).
@@ -75,6 +77,7 @@ pub enum Outcome {
 enum Act {
     None,
     OpenPart(u64),
+    EditNode(u64, u64),
     ToggleExpand(u64),
     ConnectAudio,
     ConnectNotes,
@@ -1016,7 +1019,9 @@ impl Screen {
             let off = self.g.disabled(node);
             cells.push(Self::cell(Act::Power(node, off), if off { "Turn on" } else { "Turn off" }, 0.7));
             if chosen.part != 0 {
-                cells.push(Self::cell(Act::OpenPart(chosen.part), "Open part", 0.8));
+                // Its editor first, where the cursor lands (#531).
+                cells.insert(0, Self::cell(Act::EditNode(chosen.part, node), "Edit", 0.7));
+                cells.push(Self::cell(Act::OpenPart(chosen.part), "Part settings", 1.0));
             } else {
                 cells.push(Self::cell(Act::Remove(node), "Remove", 0.7));
             }
@@ -1353,6 +1358,7 @@ impl Screen {
         match act {
             Act::None => {}
             Act::OpenPart(id) => return Outcome::OpenPart(id as u32),
+            Act::EditNode(part, node) => return Outcome::EditNode(part as u32, node),
             Act::ToggleExpand(id) => self.toggle_expand(id),
             Act::ConnectAudio => self.ready_menu = self.connect_menu(false),
             Act::ConnectNotes => self.ready_menu = self.connect_menu(true),

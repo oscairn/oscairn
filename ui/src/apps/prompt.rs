@@ -444,7 +444,7 @@ mod tests {
             "engine.timing", "keys.list", "keys.make", "memory.alwaysAvailable",
             "memory.closed", "memory.launch", "memory.letGo", "memory.lock",
             "memory.release", "memory.shell", "memory.state", "memory.unlock",
-            "midi.ignore", "packages.addPart", "packages.addRepository", "packages.enableRepository",
+            "midi.ignore", "packages.addPart", "packages.addRepository", "packages.cancel", "packages.enableRepository",
             "packages.findItem", "packages.install", "packages.installed", "packages.job", "packages.list",
             "packages.preinstalled", "packages.removal", "packages.removePart", "packages.removeRepository",
             "packages.repositories", "packages.setDeviceRepositories", "packages.uninstall", "panel.lamps",

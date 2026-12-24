@@ -471,6 +471,10 @@ work. Structural CLAP port changes fail the instance until reloaded, preserving 
 route identities. See [the control contract](control-protocol.md#audio-routing) and
 [device selection](../hosts/README.md#audio-device-channels).
 
+An effect's side input (sidechain) is one of these routes: Part Edit's Sidechain wires a device input
+or another part into it, kept in the Performance as a user wire. An audio input port a device adds
+later (USB audio, #438) shows there with the others.
+
 ### Physical controls, takeover and direct position access (planned)
 
 The shared **controller-mapping service** owns soft takeover (pickup), bank/scene

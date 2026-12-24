@@ -8,6 +8,7 @@
 //!                        [--state FILE] [--asset NAME=FILE] [--library FILE] [--sound ITEM]
 //!   oscairn-plugin-check --install FILE synth|effect
 //!   oscairn-plugin-check PLUGIN ID synth|effect --state-from OLD-BUILD OLD-VERSION [--param ID=VALUE] [--sound-changes]
+//! An effect's side inputs are fed a second signal, wired as Part Edit's Sidechain does; the output names them.
 //! docs/plugin-porting.md says what each option checks. Prints one line per check ("ok: ..." or "FAIL: ..."), then PASSED or
 //! FAILED; exit 1 on a failure, 2 for a bad command line.
 
@@ -19,7 +20,7 @@ use oscairn_control::files::{build_inside, real_folder, written};
 use oscairn_control::json::{self, Value};
 use oscairn_control::rpc::field_name;
 use oscairn_control::session::{
-    Budget, ChainPlace, DeviceRule, EndpointKind, ExportSigning, InputKind, InstallError, MidiEndpoint, PartInput, PartMidiOut, SessionAudio, VersionError, VersionJob,
+    Budget, ChainPlace, DeviceRule, EndpointKind, ExportSigning, InputKind, InstallError, MidiEndpoint, PartInput, PartMidiOut, SessionAudio, VersionError, VersionJob, Wire, GRAPH_INPUT,
 };
 use oscairn_control::Session;
 use oscairn_engine_core::graph::Port;
@@ -42,6 +43,7 @@ type Res<T = ()> = Result<T, String>;
 const BLOCK: u32 = 256;
 const RATE: u32 = 48000;
 const SECONDS: u32 = 2;
+const SIDE_PORT: u32 = 1; // the audio input port the side inputs are fed from (wire_sidechains)
 
 static FAILURES: AtomicU32 = AtomicU32::new(0);
 static IN_SOUND: AtomicBool = AtomicBool::new(false); // --sound: the part came from a library Sound
@@ -151,7 +153,7 @@ impl std::ops::DerefMut for Rig {
     }
 }
 fn new_session() -> Res<Rig> {
-    let mut s = Session::with_layout(f64::from(RATE), BLOCK, vec![Port { id: 0, channels: 2 }], vec![Port { id: 0, channels: 2 }])?;
+    let mut s = Session::with_layout(f64::from(RATE), BLOCK, vec![Port { id: 0, channels: 2 }, Port { id: SIDE_PORT, channels: 2 }], vec![Port { id: 0, channels: 2 }])?;
     if OFFLINE.load(SeqCst) {
         s.set_offline();
     }
@@ -171,10 +173,10 @@ struct Rendered {
 }
 
 /// Two seconds: notes at .1 to .6 s and .8 to 1.1 s for a synth; for an effect a two-tone signal that drops at .6 s and stops
-/// at 1.2 s. Interleaved stereo.
+/// at 1.2 s, and for its side inputs (wire_sidechains) a 110 Hz sawtooth, rich in harmonics, as loud and as long. Interleaved stereo.
 fn render(s: &mut Rig, synth: bool, dry: bool) -> Res<Rendered> {
     let n = BLOCK as usize;
-    let (mut in_l, mut in_r, mut l, mut r) = (vec![0f32; n], vec![0f32; n], vec![0f32; n], vec![0f32; n]);
+    let (mut in_l, mut in_r, mut side, mut l, mut r) = (vec![0f32; n], vec![0f32; n], vec![0f32; n], vec![0f32; n], vec![0f32; n]);
     let mut out = Rendered::default();
     let rate = f64::from(RATE);
     let mut at = 0;
@@ -186,7 +188,7 @@ fn render(s: &mut Rig, synth: bool, dry: bool) -> Res<Rendered> {
                 events.push(Event::note(i % 2 == 0, if i < 2 { 60 } else { 67 }, 0.8, t - at, 0, 0));
             }
         }
-        for (i, (a, b)) in in_l.iter_mut().zip(&mut in_r).enumerate() {
+        for (i, ((a, b), key)) in in_l.iter_mut().zip(&mut in_r).zip(&mut side).enumerate() {
             let t = f64::from(at + i as u32) / rate;
             let v = if t < 1.2 {
                 ((0.2 * (std::f64::consts::TAU * 220.0 * t).sin() + 0.1 * (std::f64::consts::TAU * 1700.0 * t).sin()) * if t < 0.6 { 1.0 } else { 0.25 }) as f32
@@ -195,10 +197,11 @@ fn render(s: &mut Rig, synth: bool, dry: bool) -> Res<Rendered> {
             };
             *a = v;
             *b = v;
+            *key = if t < 1.2 { ((2.0 * (110.0 * t).fract() - 1.0) * if t < 0.6 { 0.3 } else { 0.075 }) as f32 } else { 0.0 };
         }
         s.service()?;
         let outputs = [l.as_mut_ptr(), r.as_mut_ptr()];
-        let ok = if synth { s.audio.process_with(&[], &outputs, BLOCK, &events, &[], &[]) } else { s.audio.process_with(&[in_l.as_ptr(), in_r.as_ptr()], &outputs, BLOCK, &events, &[], &[]) };
+        let ok = if synth { s.audio.process_with(&[], &outputs, BLOCK, &events, &[], &[]) } else { s.audio.process_with(&[in_l.as_ptr(), in_r.as_ptr(), side.as_ptr(), side.as_ptr()], &outputs, BLOCK, &events, &[], &[]) };
         if !ok {
             check(false, "render");
             return Ok(out);
@@ -279,6 +282,17 @@ fn plays(r: &Rendered, note_effect: bool, what: &str) {
     } else {
         check(finite(&r.audio) && level > 1e-6, &format!("{what}: rms {}", f6(level)));
     }
+}
+/// An effect's side inputs (every audio input but its main one) fed the check's sidechain signal by wires, as Part Edit's
+/// Sidechain makes them: a vocoder or a ducker at 100% wet is silent, or does nothing, without one (#830). Saved with the part.
+fn wire_sidechains(s: &mut Session, node: u32) -> Res {
+    let ports = s.graph().node(node).ok_or("no such node")?.host.ports(true, |ports| ports.iter().map(|p| (p.id, p.name.to_string_lossy().into_owned(), p.channels, p.flags & 1 != 0)).collect::<Vec<_>>()); // bit 0: CLAP's main flag
+    let main = ports.iter().position(|p| p.3).unwrap_or(0);
+    for (_, (port, name, channels, _)) in ports.into_iter().enumerate().filter(|&(i, ref p)| i != main && p.2 > 0) {
+        s.connect_ports(Wire { from: GRAPH_INPUT, to: node, from_port: SIDE_PORT, to_port: port, channels: (0..channels).map(|c| (c % 2, c)).collect(), ..Wire::default() })?;
+        println!("side input {port} ({name}): fed a 110 Hz sawtooth");
+    }
+    Ok(())
 }
 /// A MIDI output for a part's MIDI out to reach, so a note effect's notes can be seen.
 fn midi_output(s: &mut Session) {
@@ -979,6 +993,9 @@ fn state_from(o: &StateFrom) -> Res {
             part = s.add_part("Part", if notes { PartInput::default() } else { audio_input() }, None)?;
             s.insert_into_part(part, 0, node, ChainPlace::default())?;
         }
+        if !notes {
+            wire_sidechains(&mut s, node)?;
+        }
         if note_effect {
             s.set_part_midi_out(part, midi_out_all())?;
         }
@@ -1176,6 +1193,9 @@ fn full_check(mut o: Options) -> Res {
             let n = first_node(&a)?;
             node = n.id;
             stored = n.path;
+        }
+        if !synth {
+            wire_sidechains(&mut a, node)?;
         }
         if note_effect {
             a.set_part_midi_out(part, midi_out_all())?;

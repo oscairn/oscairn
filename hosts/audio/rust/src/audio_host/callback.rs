@@ -73,6 +73,8 @@ pub(super) fn unpack(word: u64) -> ([u8; 3], usize, u8) {
 pub(super) struct Shared {
     /// The Session plays: the stream open has its channels and the Session its rate. Else the callback is silent.
     pub started: AtomicBool,
+    /// The stream open has the audio inputs asked for. Else the graph's input is silent.
+    pub captures: AtomicBool,
     pub rate: Real,
     /// Each stream opened: the callback's own counts begin again.
     pub streams: AtomicU32,
@@ -94,6 +96,7 @@ impl Default for Shared {
     fn default() -> Self {
         Shared {
             started: AtomicBool::default(),
+            captures: AtomicBool::new(true),
             rate: Real::default(),
             streams: AtomicU32::default(),
             callbacks: AtomicU64::default(),
@@ -277,6 +280,7 @@ impl AudioSink for Player {
         let (ni, no) = (inputs.len().min(CHANNELS), outputs.len().min(CHANNELS));
         outs.iter_mut().zip(outputs).for_each(|(slot, channel)| *slot = Some(channel.as_mut_slice()));
         let latency = shared.latency_ms.get() * 1e6;
+        state.map.set_captures(shared.captures.load(Acquire));
         state.map.process(&ins[..ni], &mut outs[..no], frames, |ins, outs, frames, offset| {
             let mut from = [std::ptr::null::<f32>(); CHANNELS];
             from.iter_mut().zip(ins).for_each(|(p, channel)| *p = channel.as_ptr());
@@ -382,6 +386,11 @@ mod tests {
         }
         player.shared.rate.set(48000.0);
         assert!(!quiet(&inputs, 3), "and plays on");
+        player.shared.captures.store(false, Release);
+        assert!(quiet(&inputs[..1], 3), "an input that lacks a channel is not heard at all");
+        player.shared.captures.store(true, Release);
+        quiet(&inputs, 3);
+        assert!(!quiet(&inputs, 3), "and is once it is there");
         Ok(())
     }
 

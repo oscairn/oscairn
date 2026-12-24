@@ -124,8 +124,8 @@ fn the_callback_allocates_nothing_with_notes_the_transport_and_an_input() -> Res
     config.set_option("--audio-inputs", "0,1").map_err(|e| e.message())?; // the callback has an input to hand over too
     let mut engine = AudioEngine::new(config, None, Some(Backend::Null(backend.clone())), |rate, frames, layout| {
         let ports = |ports: &[oscairn_audio_host::channel_map::AudioPort]| ports.iter().map(|p| Port { id: p.id, channels: p.channels }).collect();
-        let names = layout.outputs.iter().map(|p| p.name.clone()).collect();
-        Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names, std::path::Path::new(&plugins))
+        let names = |ports: &[oscairn_audio_host::channel_map::AudioPort]| ports.iter().map(|p| p.name.clone()).collect();
+        Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names(&layout.inputs), names(&layout.outputs), std::path::Path::new(&plugins))
     })?;
     engine.run(|| true, |_| {}); // no tick yet
     let mut stream = backend.playing().ok_or("no stream is playing")?;

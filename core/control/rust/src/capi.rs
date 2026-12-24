@@ -91,10 +91,11 @@ pub unsafe extern "C" fn oscairn_session_new(
             // SAFETY: the caller's arrays of `input_count` and `output_count` ports.
             let ports =
                 |p: *const OscairnPort, n: u32| unsafe { slice(p, n as usize) }.iter().map(|p| Port { id: p.id, channels: p.channels }).collect::<Vec<_>>();
-            let mut output_names = unsafe { slice(outputs, output_count as usize) }
-                .iter()
-                .map(|p| text(p.name).unwrap_or("Main").to_owned())
-                .collect::<Vec<_>>();
+            // SAFETY: as `ports`; each name is NUL-terminated or null.
+            let names = |p: *const OscairnPort, n: u32, unnamed: &str| {
+                unsafe { slice(p, n as usize) }.iter().map(|p| text(p.name).unwrap_or(unnamed).to_owned()).collect::<Vec<_>>()
+            };
+            let mut output_names = names(outputs, output_count, "Main");
             let mut outputs = ports(outputs, output_count);
             if outputs.is_empty() {
                 outputs.push(Port { id: 0, channels: 2 });
@@ -108,7 +109,7 @@ pub unsafe extern "C" fn oscairn_session_new(
                 policy.scan = s.to_owned();
             }
             oscairn_engine_core::set_placement_policy(policy);
-            Session::startup(rate, frames, ports(inputs, input_count), outputs, output_names, Path::new(plugins))
+            Session::startup(rate, frames, ports(inputs, input_count), outputs, names(inputs, input_count, "Input"), output_names, Path::new(plugins))
         };
         match start() {
             Ok(session) => Box::into_raw(Box::new(session)),

@@ -240,6 +240,7 @@ pub(super) struct Devices {
     source: String,       // of the device: user, profile, default, null, none
     notice: String,       // audio.devices'
     device_notice: String, // the status's
+    no_input: String, // why the open device plays without the audio input asked for; empty: it has it, or none was
     candidates: Vec<(Setup, String)>, // what the stand-in stands in for
     generation: u64,
     names: [Vec<String>; 2],
@@ -292,6 +293,7 @@ impl Devices {
             source: String::new(),
             notice: String::new(),
             device_notice: String::new(),
+            no_input: String::new(),
             candidates: candidates.into_iter().map(|c| (Setup { output: c.output, input: c.input, rate, frames }, c.source)).collect(),
             list_changes: 0,
             watched_at: now,
@@ -392,13 +394,14 @@ impl Devices {
         self.open_stream(&Setup::default(), Open::StandIn)
     }
 
-    /// `AudioEngine::openStream`, without its start.
+    /// `AudioEngine::openStream`, without its start. Where the audio input does not open or lacks the channels asked for, the
+    /// output opens alone and the graph's input is silent: playing never waits for a microphone.
     fn open_stream(&mut self, setup: &Setup, how: Open) -> Result<(), String> {
         if how != Open::AfterStandIn {
             self.close();
         }
         let r = make_stream_request(&self.config, &setup.output, &setup.input, setup.rate, setup.frames);
-        let request = StreamRequest {
+        let mut request = StreamRequest {
             output: r.output,
             input: r.input,
             output_channels: r.output_channels,
@@ -407,6 +410,7 @@ impl Devices {
             rate: r.rate,
             frames: r.frames,
         };
+        let mut no_input = String::new();
         let (stream, caps) = if how == Open::StandIn {
             let wanted = self.candidates.first().map(|(setup, _)| setup.clone()).unwrap_or_default();
             let rate = if wanted.rate > 0.0 { wanted.rate } else { 48000.0 };
@@ -416,7 +420,17 @@ impl Devices {
             // Asked before they are opened: some devices (ALSA's hardware ones) take one open at a time.
             let input = if request.input_channels > 0 { self.backend.describe(&setup.input, true) } else { None };
             let caps = [self.backend.describe(&setup.output, false), input];
-            (self.backend.open(&request, self.player.clone())?, caps)
+            let stream = match self.backend.open(&request, self.player.clone()) {
+                Err(why) if request.input_channels > 0 => {
+                    let name = if request.input.is_empty() { "default".into() } else { std::mem::take(&mut request.input) };
+                    request.input_channels = 0;
+                    let stream = self.backend.open(&request, self.player.clone())?;
+                    no_input = format!("the {name} audio input did not open: {why}");
+                    stream
+                }
+                opened => opened?,
+            };
+            (stream, caps)
         };
         self.close();
         let info = stream.info();
@@ -428,13 +442,24 @@ impl Devices {
         (self.setup, self.opened) = if self.silent {
             Default::default() // no device: the lists are the system's, and none is gone
         } else {
-            (Setup { output: info.output.clone(), input: info.input.clone(), rate: info.rate, frames: info.frames }, info.output.clone())
+            // An input that is missing stays the one wanted: the next opening tries it again.
+            let input = if info.input_channels > 0 { info.input.clone() } else { setup.input.clone() };
+            (Setup { output: info.output.clone(), input, rate: info.rate, frames: info.frames }, info.output.clone())
         };
 
         // AudioEngine::prepare: whether the engine's channels are there. A mono device plays the left of the default pair.
         let c = &self.config;
         let outputs = if !c.explicit_outputs && info.output_channels == 1 { 1 } else { ChannelMap::required(&c.outputs).max(c.device_channels) };
-        self.playable = info.rate > 0.0 && info.frames > 0 && ChannelMap::required(&c.inputs) <= info.input_channels && outputs <= info.output_channels;
+        self.playable = info.rate > 0.0 && info.frames > 0 && outputs <= info.output_channels;
+        let captures = ChannelMap::required(&c.inputs) <= info.input_channels;
+        if !captures && no_input.is_empty() {
+            no_input = format!("the audio input {} lacks the channels asked for", info.input);
+        }
+        if !no_input.is_empty() && no_input != self.no_input {
+            eprintln!("oscairn: no audio input, so it is silent: {no_input}");
+        }
+        self.no_input = no_input;
+        self.shared.captures.store(captures, Release);
         self.unsettled = true;
         // Until the device says what it is (`status`): a block and one more.
         self.shared.latency_ms.set(2000.0 * f64::from(info.frames) / info.rate.max(1.0));
@@ -612,15 +637,19 @@ impl Devices {
             self.backend.list(input).iter().filter(|name| !self.fixed || *name == open).map(|name| describe(name, input)).collect()
         };
         let playing = self.stream.is_some();
+        let mut notice = self.notice.clone();
+        if !self.no_input.is_empty() {
+            notice += &format!("{}No audio input, so it is silent: {}", if notice.is_empty() { "" } else { "; " }, self.no_input);
+        }
         AudioDevices {
             outputs: list(false, &self.setup.output),
             inputs: if takes_input { list(true, &self.setup.input) } else { Vec::new() },
             output: self.setup.output.clone(),
-            input: if takes_input { self.setup.input.clone() } else { String::new() },
+            input: if takes_input && self.no_input.is_empty() { self.setup.input.clone() } else { String::new() },
             sample_rate: if playing { self.info.rate } else { 0.0 },
             buffer_size: if playing { self.info.frames } else { 0 },
             source: self.source.clone(),
-            notice: self.notice.clone(),
+            notice,
             fixed: self.fixed,
         }
     }
@@ -636,8 +665,9 @@ impl Devices {
             frames: asked.buffer_size.unwrap_or(previous.frames),
         };
         self.notice.clear();
-        if let Err(error) = self.open_playable(&next) {
-            let back = self.open_playable(&previous);
+        // An input chosen here must open; one kept from before may be missing, as when the engine starts.
+        if let Err(error) = self.open_playable(&next, asked.input.is_some()) {
+            let back = self.open_playable(&previous, false);
             if back.is_err() {
                 self.opened.clear();
             }
@@ -667,8 +697,11 @@ impl Devices {
         Ok(self.list())
     }
 
-    fn open_playable(&mut self, setup: &Setup) -> Result<(), String> {
+    fn open_playable(&mut self, setup: &Setup, with_input: bool) -> Result<(), String> {
         self.reopen(setup, Open::Instead)?;
+        if with_input && !self.no_input.is_empty() {
+            return Err(self.no_input.clone());
+        }
         if self.playable { Ok(()) } else { Err("it lacks the channels this engine plays".into()) }
     }
 
@@ -690,7 +723,7 @@ impl Devices {
                 let channel = |&i: &u32| DeviceChannel { device_channel: i, name: if i < count { format!("{kind} {}", u64::from(i) + 1) } else { "Unavailable".into() }, available: i < count };
                 selected.iter().map(channel).collect()
             };
-            status.inputs = channels("Input", &self.config.inputs, self.info.input_channels);
+            status.inputs = channels("Input", &self.config.inputs, if self.no_input.is_empty() { self.info.input_channels } else { 0 });
             status.outputs = channels("Output", &self.config.outputs, self.info.output_channels);
             status.sample_rate = self.info.rate;
             status.buffer_size = self.info.frames;

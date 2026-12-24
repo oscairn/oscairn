@@ -75,8 +75,8 @@ fn config(options: &[(&str, &str)]) -> AudioConfiguration {
 fn engine(plugins: &std::path::Path, config: AudioConfiguration, backend: Option<&NullBackend>) -> Result<AudioEngine, String> {
     AudioEngine::new(config, None, backend.map(|b| Backend::Null(b.clone())), |rate, frames, layout| {
         let ports = |ports: &[AudioPort]| ports.iter().map(|p| Port { id: p.id, channels: p.channels }).collect();
-        let names = layout.outputs.iter().map(|p| p.name.clone()).collect();
-        Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names, plugins)
+        let names = |ports: &[AudioPort]| ports.iter().map(|p| p.name.clone()).collect();
+        Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names(&layout.inputs), names(&layout.outputs), plugins)
     })
 }
 fn pump(engine: &mut AudioEngine, ms: u64) {

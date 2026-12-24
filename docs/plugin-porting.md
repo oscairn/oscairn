@@ -765,6 +765,29 @@ differently: the parts sharing an instance share its voice pool (the Basic Synth
 shared voice budget rather than the pool limits in practice); a plugin meant to share should have
 a pool sized for several parts.
 
+### Side inputs (sidechain, modulator)
+
+An effect may declare audio inputs beside its main one: a compressor's key, a vocoder's modulator.
+Give the main input `CLAP_AUDIO_PORT_IS_MAIN` and the others not (where no input says it is the
+main one, the first is), a stable ID and a name a musician reads ("Modulator"): when an effect has
+several, Part Edit lists them by name. The host feeds a side input only what the musician chose:
+
+- In Part Edit, a plugin with a side input has **Sidechain** on the bar. Its sources are the
+  device's audio inputs (a stereo pair, or one channel of it on both sides) and the other parts and
+  buses, taken before their faders, so a muted part still keys. A part the effect itself plays into
+  is not offered: that would be a loop.
+- The choice is a user wire into the port
+  ([RFC 0011](rfcs/0011-performance-ui-and-editors.md)), saved with the Performance. Where the
+  device lacks the input it comes from, the wire stays and the port is silent.
+- A side input nothing feeds is silence, not a missing buffer: `process` always gets every port the
+  plugin declared. Decide what silence means (a compressor may key from its main input).
+- A mono side input takes a stereo source summed at -3 dB; a stereo one takes a mono source on both
+  sides.
+
+`oscairn-plugin-check` feeds each side input a signal of its own, so an effect that is all wet
+sounds in the check. The vocoder fixture (`core/engine/tests/audio_fixture.cpp`,
+`org.oscairn.test.vocoder`) is the smallest example.
+
 ### Several output ports
 
 A part can take each of a plugin's audio output ports into a lane of its own, each with its own
@@ -1784,7 +1807,8 @@ writing tests:
   platform's build; `oscairn-plugin-check --install FILE synth|effect` on that platform installs
   it and checks it opens from the store and plays. A note effect (CLAP feature `note-effect`,
   or note ports in and out with no audio output) is played notes and must send notes on, through
-  its part's MIDI out, instead of making sound. It prints one line per check, and what the
+  its part's MIDI out, instead of making sound. An effect's side inputs are fed a 110 Hz sawtooth
+  beside the main input's two tones, and the output names each. It prints one line per check, and what the
   plugin cost while it played (its busiest 256-frame block at 48 kHz as a share of the block's
   time, and its memory) as the `--estimate` for `oscairn-sign plugin-package`.
   The check renders faster than real time, so when the plugin offers `clap.render` and its

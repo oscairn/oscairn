@@ -43,6 +43,8 @@
 // Rendering is told clap.render offline when the plugin offers that extension without a hard real-time requirement (the check
 // renders faster than real time, so a plugin that streams from disk waits for its data); the output says which mode it used.
 // A read-only parameter is an output, not a saved setting: it is left out of the parameter comparisons and listed in the report.
+// An effect's side inputs (every audio input port but the main one) are fed a second signal, wired in the Performance as Part
+// Edit's Sidechain does, so an effect that needs one to sound (a vocoder's modulator) is checked with it; the output names them.
 // A note effect (CLAP feature note-effect, or notes in and out with no audio output) makes no
 // sound: it is played notes, as a synth is, and checked for notes out instead, through its part's MIDI out.
 #include "oscairn/session.h"
@@ -97,16 +99,17 @@ namespace
     void write(const fs::path& f, const std::string& text) { std::ofstream(f, std::ios::binary | std::ios::trunc) << text; }
     void device(const fs::path& home) { fs::create_directories(home); ::setenv("OSCAIRN_DATA_HOME", home.c_str(), 1); }
     constexpr uint32_t block = 256, rate = 48000, seconds = 2;
-    const AudioLayout stereoIn{{{0, "In", 2, 0}}, {{0, "Main", 2, 0}}};
+    const AudioLayout stereoIn{{{0, "In", 2, 0}, {1, "Sidechain", 2, 0}}, {{0, "Main", 2, 0}}};
     uint32_t notesOut = 0; // note ons the last render's parts sent to MIDI out
     std::vector<std::string> notesSent; // every MIDI message the last render's parts sent out, with its block: a note effect's output
 
     // Two seconds: notes at .1 to .6 s and .8 to 1.1 s for a synth; for an effect a two-tone
-    // signal that drops at .6 s and stops at 1.2 s. Interleaved stereo.
+    // signal that drops at .6 s and stops at 1.2 s, and for its side inputs (wireSidechains) a 110 Hz
+    // sawtooth, rich in harmonics, as loud and as long. Interleaved stereo.
     std::vector<float> render(Session& s, bool synth, bool dry = false)
     {
-        std::vector<float> inL(block), inR(block), l(block), r(block), out;
-        const float* in[2]{inL.data(), inR.data()};
+        std::vector<float> inL(block), inR(block), side(block), l(block), r(block), out;
+        const float* in[4]{inL.data(), inR.data(), side.data(), side.data()};
         float* o[2]{l.data(), r.data()};
         notesOut = 0; notesSent.clear();
         for(uint32_t at = 0; at < rate * seconds; at += block)
@@ -120,9 +123,10 @@ namespace
                 const double t = double(at + i) / rate;
                 const float v = t < 1.2 ? float((.2 * std::sin(6.283185307179586 * 220 * t) + .1 * std::sin(6.283185307179586 * 1700 * t)) * (t < .6 ? 1 : .25)) : 0.f;
                 inL[i] = inR[i] = v;
+                side[i] = t < 1.2 ? float((2 * std::fmod(110 * t, 1.) - 1) * (t < .6 ? .3 : .075)) : 0.f;
             }
             s.service();
-            if(!s.process(synth ? nullptr : in, synth ? 0 : 2, o, 2, block, events)) { check(false, "render"); return out; }
+            if(!s.process(synth ? nullptr : in, synth ? 0 : 4, o, 2, block, events)) { check(false, "render"); return out; }
             for(uint32_t i = 0; i < block; ++i) { out.push_back(dry ? inL[i] : l[i]); out.push_back(dry ? inR[i] : r[i]); }
             for(const auto& m : s.midiOutput())
             {
@@ -153,6 +157,26 @@ namespace
         if(noteEffect) check(notesOut > 0, what + " (transforms notes): " + std::to_string(notesOut) + " note ons out");
         else if(content && finite(r) && rms(r) <= 1e-6) check(false, what + ": the content (state and assets) did not produce sound: rms " + std::to_string(rms(r)));
         else check(finite(r) && rms(r) > 1e-6, what + ": rms " + std::to_string(rms(r)));
+    }
+    // An effect's side inputs (every audio input but its main one) fed the check's sidechain signal by wires, as Part Edit's
+    // Sidechain makes them: a vocoder or a ducker at 100% wet is silent, or does nothing, without one (#830). Saved with the part.
+    void wireSidechains(Session& s, NodeId node)
+    {
+        for(const auto& n : s.graphState().topology.nodes)
+        {
+            if(n.id != node) continue;
+            const auto main = std::find_if(n.inputs.begin(), n.inputs.end(), [](const auto& p) { return p.flags & CLAP_AUDIO_PORT_IS_MAIN; });
+            const size_t skip = main == n.inputs.end() ? 0 : size_t(main - n.inputs.begin());
+            for(size_t i = 0; i < n.inputs.size(); ++i)
+            {
+                const auto& port = n.inputs[i];
+                if(i == skip || !port.channels) continue;
+                Wire w; w.from = graphInput; w.to = node; w.fromPort = 1; w.toPort = port.id;
+                for(uint32_t c = 0; c < port.channels; ++c) w.channels.emplace_back(c % 2, c);
+                s.connectPorts(w);
+                std::printf("side input %u (%s): fed a 110 Hz sawtooth\n", port.id, port.name.c_str());
+            }
+        }
     }
     // A MIDI output for a part's MIDI out to reach, so a note effect's notes can be seen.
     void midiOutput(Session& s) { Control::SessionStatus status; status.midiOutputs = {{MidiEndpoint::Kind::Usb, 1, "Check"}}; s.setHostStatus(status); }
@@ -702,6 +726,7 @@ void stateFrom(const std::string& plugin, const std::string& id, bool synth, con
             part = s.addPart("Part", notes ? PartInput{} : PartInput{PartInput::Kind::Audio, 0});
             s.insertIntoPart(part, 0, node);
         }
+        if(!notes) wireSidechains(s, node);
         if(noteEffect) s.setPartMidiOut(part, {{{DeviceRule::Kind::All}}, 0});
         s.commit();
         if(!stateFile.empty())
@@ -893,6 +918,7 @@ int main(int argc, char** argv)
                 node = a.graphState().topology.nodes.at(0).id;
                 stored = a.graphState().topology.nodes.at(0).plugin.path;
             }
+            if(!synth) wireSidechains(a, node);
             if(noteEffect) a.setPartMidiOut(part, {{{DeviceRule::Kind::All}}, 0});
             a.commit();
             check(a.sessionStatus().failures.empty(), "loads in a part");

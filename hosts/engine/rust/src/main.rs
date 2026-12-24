@@ -175,8 +175,8 @@ fn message(e: RecordError) -> String {
 /// The Session on the device's rate and channels: the startup Performance, and what the profile sets up.
 fn session(rate: f64, frames: u32, layout: &AudioLayout, plugins: &Path, profile: Option<&Profile>) -> Result<Session, String> {
     let ports = |ports: &[AudioPort]| ports.iter().map(|p| Port { id: p.id, channels: p.channels }).collect();
-    let names = layout.outputs.iter().map(|p| p.name.clone()).collect();
-    let mut session = Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names, plugins).map_err(|e| format!("the session did not start: {e}"))?;
+    let names = |ports: &[AudioPort]| ports.iter().map(|p| p.name.clone()).collect();
+    let mut session = Session::startup(rate, frames, ports(&layout.inputs), ports(&layout.outputs), names(&layout.inputs), names(&layout.outputs), plugins).map_err(|e| format!("the session did not start: {e}"))?;
     session.use_own_assets();
     if let Some(profile) = profile {
         // The setup that holds whichever UI runs: the budget, memory classes, repositories and capture, from the profile and

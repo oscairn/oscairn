@@ -377,6 +377,7 @@ pub struct ChannelMap {
     max_frames: u32,
     output_buffer: Vec<f32>,
     mapped_outputs: [bool; MAX_AUDIO_CHANNELS as usize],
+    captures: bool,
 }
 
 impl ChannelMap {
@@ -395,7 +396,12 @@ impl ChannelMap {
         for &c in &config.outputs {
             mapped_outputs[c as usize] = true;
         }
-        Ok(ChannelMap { config, max_frames, output_buffer, mapped_outputs })
+        Ok(ChannelMap { config, max_frames, output_buffer, mapped_outputs, captures: true })
+    }
+
+    /// Whether the device has the inputs of the map. False: `process` needs none and renders with none.
+    pub fn set_captures(&mut self, captures: bool) {
+        self.captures = captures;
     }
 
     pub fn configuration(&self) -> &AudioConfiguration {
@@ -434,6 +440,7 @@ impl ChannelMap {
     where
         F: FnMut(&[&[f32]], &mut [&mut [f32]], u32, u32) -> bool,
     {
+        let mapped_inputs: &[u32] = if self.captures { &self.config.inputs } else { &[] };
         let ni = inputs.len();
         let no = outputs.len();
         let mono_default = !self.config.explicit_outputs && no == 1;
@@ -441,14 +448,14 @@ impl ChannelMap {
             || frames == 0
             || ni > MAX_AUDIO_CHANNELS as usize
             || no > MAX_AUDIO_CHANNELS as usize
-            || ni < Self::required(&self.config.inputs) as usize
+            || ni < Self::required(mapped_inputs) as usize
             || (!mono_default && no < Self::required(&self.config.outputs) as usize)
         {
             Self::silence(outputs, frames);
             return false;
         }
         let frame_count = frames as usize;
-        for &c in &self.config.inputs {
+        for &c in mapped_inputs {
             match inputs.get(c as usize) {
                 Some(Some(slice)) if slice.len() >= frame_count => {}
                 _ => {
@@ -468,7 +475,7 @@ impl ChannelMap {
             return false;
         }
 
-        let input_count = self.config.inputs.len();
+        let input_count = mapped_inputs.len();
         let output_count = self.config.outputs.len();
         let mut ok = true;
         let mut offset = 0u32;
@@ -479,7 +486,7 @@ impl ChannelMap {
 
             let empty: &[f32] = &[];
             let mut in_slices: [&[f32]; MAX_AUDIO_CHANNELS as usize] = [empty; MAX_AUDIO_CHANNELS as usize];
-            for (i, &c) in self.config.inputs.iter().enumerate() {
+            for (i, &c) in mapped_inputs.iter().enumerate() {
                 if let Some(Some(slice)) = inputs.get(c as usize) {
                     in_slices[i] = &slice[offset_usize..offset_usize + n_usize];
                 }

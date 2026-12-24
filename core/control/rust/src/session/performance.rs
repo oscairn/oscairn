@@ -1123,8 +1123,10 @@ impl Session {
             banks.push(join(&list));
         }
         let source = if self.clock_source() == crate::transport::ClockSource::Internal { "internal" } else { "midi" };
-        // shortcut: the default audio layout only (no audio.set layouts in the Rust layer yet), whose outputs have no flags.
-        let outputs: Vec<String> = self.graph.output_ports().iter().map(|p| format!(r#"{{"id":{},"channels":{},"flags":0}}"#, p.id, p.channels)).collect();
+        // The host's audio layout, whose ports have no flags.
+        let port = |p: &oscairn_engine_core::graph::Port| format!(r#"{{"id":{},"channels":{},"flags":0}}"#, p.id, p.channels);
+        let inputs: Vec<String> = self.graph.input_ports().iter().map(port).collect();
+        let outputs: Vec<String> = self.graph.output_ports().iter().map(port).collect();
         // Scenes: all each holds, its scope; the parameters scenes leave alone; and the scene last selected.
         let mut scenes = Vec::new();
         for sc in self.scenes() {
@@ -1232,11 +1234,12 @@ impl Session {
             let head = r#"{"format":"oscairn.performance","version":14,"info":"#;
             // shortcut: the sections the Rust Session does not save yet, as the C++ writes them empty or at their defaults.
             let tail = format!(
-                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":[],"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input},"lock":{{"plugins":{}}}}}"#,
+                r#","libraries":{},"dependencies":{},"transport":{{"tempo":{},"clockSource":{}}},"audioInputs":{},"audioOutputs":{},"nodes":{},"wires":{},"parts":{},"mappings":{},"pads":{{"bank":{},"banks":{}}},"key":{},"master":{},"scenes":{},"sceneUntouched":{},"scene":{},"controls":{},"assignments":{}{unlinked}{momentary}{input},"lock":{{"plugins":{}}}}}"#,
                 join(&named),
                 dependencies,
                 numeric(self.shared.tempo.load(std::sync::atomic::Ordering::SeqCst))?,
                 json::quote(source),
+                join(&inputs),
                 join(&outputs),
                 join(&nodes),
                 join(&wires),

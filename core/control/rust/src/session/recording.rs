@@ -252,8 +252,7 @@ impl Session {
             let mut offset = 0_u32;
             for p in ports {
                 if p.id == port {
-                    // shortcut: every input is "Input", until the Session keeps the layout's input names (#830).
-                    let name = if input { self.output_port_name(port).unwrap_or("Main") } else { "Input" };
+                    let name = if input { self.output_port_name(port).unwrap_or("Main") } else { self.input_port_name(port).unwrap_or("Input") };
                     return Some((offset, p.channels, name.to_owned()));
                 }
                 offset = offset.saturating_add(p.channels);

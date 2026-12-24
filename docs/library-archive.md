@@ -766,8 +766,8 @@ and versions (at most 128) hold no character of Unicode's Cc, Cf or White_Space 
 plugin appears once and has a build; each build names a plugin; a plugin has at most one build per
 platform; one part per (kind, ID) for assets and library parts, one licenses part, one build part
 per (platform, path); one app part per (app ID, platform), and one version per app; no two parts share a listing; package and part names at most 128 characters; at most 4,096
-parts, 1,024 plugins, 256 package dependencies, 256 asset libraries per plugin and 256 GiB
-installed. A package with build or app parts names its license, or each such part names its own. A
+parts, 1,024 plugins, 256 package dependencies, 256 asset libraries per plugin, 256 GiB
+installed and 64 MiB of part listings together (refused by their sizes here, before one is read). A package with build or app parts names its license, or each such part names its own. A
 build or app part's `license` is its own, else the manifest's; an assets or library part's is its own (a library
 part may name none). A part's `source` is its own, else the manifest's. A build under the GPL, LGPL
 or AGPL, and an app, assets or library part under one of them, needs a source and a licenses part; a

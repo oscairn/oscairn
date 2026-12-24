@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 pub const MAX_MANIFEST: u64 = 16 << 20;
 pub const MAX_SIGNATURE: u64 = 4096;
+/// One part's listing, and all of a package's together: a read keeps every one in memory.
 pub const MAX_LISTING: u64 = 64 << 20;
 pub const MAX_PARTS: usize = 4096;
 pub const MAX_PLUGINS: usize = 1024;
@@ -247,12 +248,13 @@ impl Manifest {
         let mut builds = BTreeSet::new();
         let mut apps = BTreeSet::new();
         let mut app_versions = std::collections::BTreeMap::new();
-        let mut installed = 0u64;
+        let (mut installed, mut listed) = (0u64, 0u64);
         for p in &self.parts {
             if !listings.insert(&p.listing) {
                 return Err(refused(format!("two parts with one listing: {}", p.listing)));
             }
             installed = installed.saturating_add(p.installed);
+            listed = listed.saturating_add(p.listing_size);
             match p.kind {
                 Kind::Assets | Kind::Library if !ids.insert((p.kind, &p.id)) => {
                     return Err(refused(format!("two {} parts with the ID {}", p.kind.name(), p.id)))
@@ -282,6 +284,9 @@ impl Manifest {
         }
         if installed > MAX_INSTALLED {
             return Err(refused("it takes more than 256 GiB installed"));
+        }
+        if listed > MAX_LISTING {
+            return Err(refused("its parts' listings take more than 64 MiB together"));
         }
         for plugin in &self.plugins {
             if !builds.iter().any(|(f, i, v, _)| (*f, *i, *v) == (&plugin.format, &plugin.id, &plugin.version)) {

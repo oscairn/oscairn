@@ -710,6 +710,7 @@ A device enforces these, refusing the package with a reason:
 | Parts per package | 4,096 |
 | Plugins per package | 1,024; build entries per part 64 |
 | Listing | 64 MiB, 1,048,576 files, 64 MiB of names, paths at most 1,024 bytes |
+| Listings per package | 64 MiB together, by the sizes in the manifest, before any is read |
 | Pack | 64 MiB as stored, 65,536 entries, each entry at most its listed size |
 | File | 64 GiB (4,096 chunks of 16 MiB) |
 | Chunks per package | 262,144 |
